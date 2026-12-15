@@ -171,7 +171,8 @@ header of that name, compared without case, is already there. Responses given as
 alone. Applying the same rules twice changes nothing.
 
 `standard_headers()` adds what `baukit-http` and `baukit-auth` send: `X-Request-Id` on every
-response, `Retry-After` (integer seconds, minimum 0) on 429, and `WWW-Authenticate` on 401.
+response, `Retry-After` (integer seconds, minimum 0) on 429, and `WWW-Authenticate` on the 401 of
+an operation with a security scheme. A signed webhook answers 401 without a challenge.
 `request_id_header`, `retry_after_header`, and `www_authenticate_header` return the same headers
 for products that add them to a custom selector.
 

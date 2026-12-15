@@ -237,6 +237,10 @@ restore the old pins. Run it by hand with:
 ```sh
 scripts/check-release.sh --overlay testing
 ```
+
+When a tunnel publishes the registry on another port, set
+`BAUKIT_REGISTRY_ADDRESS=registry.example.com=registry.example.com:8443`. All three scripts then look up
+the digests at that address. The certificate has to fit it, so `localhost` is refused.
 {% if context.platform %}
 ## Canary releases
 
@@ -250,6 +254,8 @@ A check without requests to the canary fails. When the service has little traffi
 `canary.traffic.enabled: true` next to `canary.enabled`: the chart then runs a loadtester that sends
 requests to the canary pods during the analysis. Users reach the new image only after it answered a first
 round of these requests with 2xx.
+A kustomize patch on an API HTTPRoute matches nothing here, because Flagger writes `{{ context.app_name }}-api`
+itself and resets edits to it. Add a path to `route.hosts[].paths` instead.
 {% endif %}
 ## Releases
 

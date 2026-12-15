@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.48.0
+
+### Minor Changes
+
+- With popup sign-in, `securityHeaders` sends no opener policy for `/sign-in-popup.html`. A sign-in popup that starts on that page of your app keeps its opener. Before, Chromium and WebKit cut it off on the way to the identity provider, and the result never came back.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.48.0 train.
+
 ## 0.47.1
 
 ### Patch Changes

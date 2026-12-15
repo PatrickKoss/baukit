@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.48.0
+
+- Update typescript-eslint from 8.71.0 to 8.71.2. `@typescript-eslint/no-unsafe-enum-assignment` no longer walks every nested type, which exhausted the heap of Node in packages with many zod schemas.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.48.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.48.0
+
 ## 0.47.1
 
 ### Patch Changes

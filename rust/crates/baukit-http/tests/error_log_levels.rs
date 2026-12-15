@@ -2,7 +2,10 @@
 //! HTTP boundary logs the 500 with its cause chain. Runs as its own test binary so its
 //! subscriber sees every callsite.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{Router, body::Body, http::Request, http::StatusCode, routing::get};
 use baukit_http::{ApiError, HttpOptions, finalize};
@@ -122,5 +125,37 @@ async fn a_failed_request_logs_one_error_and_warns_in_inner_spans()
             .any(|m| m.contains("error=An internal error occurred")),
         "{messages:?}"
     );
+    Ok(())
+}
+
+async fn database_is_down() -> ApiError {
+    ApiError::unavailable(Duration::from_secs(5)).service_wide()
+}
+
+#[tokio::test]
+async fn an_unavailable_answer_logs_where_it_came_from() -> Result<(), Box<dyn std::error::Error>> {
+    let log = EventLog::default();
+    let _guard = baukit_test::capture_default(tracing_subscriber::registry().with(log.clone()));
+    let app = finalize(
+        Router::new().route("/items", get(database_is_down)),
+        HttpOptions::default(),
+    );
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/items?secret=1")
+                .body(Body::empty())?,
+        )
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let warnings = log.at(Level::WARN);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let fields = &warnings[0].fields;
+    for expected in ["error_log_levels.rs:", "retry_after_s=5"] {
+        assert!(fields.contains(expected), "{fields}");
+    }
+    assert!(!fields.contains("secret"), "{fields}");
     Ok(())
 }

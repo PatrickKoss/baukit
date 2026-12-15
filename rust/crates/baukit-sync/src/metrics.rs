@@ -55,6 +55,7 @@ pub fn describe() {
 }
 
 /// Counts `rows` returned by one pull page.
+#[cfg(any(feature = "sqlx-postgres", test))]
 pub(crate) fn record_pull_rows(rows: usize) {
     let rows = u64::try_from(rows).unwrap_or(u64::MAX);
     metrics::counter!(SYNC_PULL_ROWS_TOTAL).increment(rows);

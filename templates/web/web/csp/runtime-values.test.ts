@@ -211,5 +211,6 @@ describe('security headers middleware', () => {
   it('keeps the popup and its opener connected with popup sign-in', () => {
     expect(openerPolicy(true, '/')).toBe('same-origin-allow-popups');
     expect(openerPolicy(true, '/callback?code=x&state=y')).toBeUndefined();
+    expect(openerPolicy(true, '/sign-in-popup.html')).toBeUndefined();
   });
 });

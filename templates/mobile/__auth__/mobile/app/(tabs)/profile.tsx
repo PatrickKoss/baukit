@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 import { useSignOut } from '../../src/profile-menu';
+import { titledScreenStyles } from '../../src/screen-styles';
 import { useTheme, type AppTheme } from '../../src/theme';
 
 export default function ProfileScreen(): ReactElement {
@@ -39,12 +40,11 @@ export default function ProfileScreen(): ReactElement {
 }
 
 function createStyles(theme: AppTheme) {
-  return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: theme.color.background },
-    page: { gap: theme.space.medium, padding: theme.space.large },
-    title: { color: theme.color.text, fontSize: 28, fontWeight: '700' },
-    text: { color: theme.color.text },
-    error: { color: theme.color.error },
-    link: { color: theme.color.error, paddingVertical: theme.space.small + 4 },
-  });
+  return {
+    ...titledScreenStyles(theme),
+    ...StyleSheet.create({
+      error: { color: theme.color.error },
+      link: { color: theme.color.error, paddingVertical: theme.space.small + 4 },
+    }),
+  };
 }

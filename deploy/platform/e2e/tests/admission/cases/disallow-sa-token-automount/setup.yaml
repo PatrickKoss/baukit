@@ -48,3 +48,8 @@ spec:
             httpGet: {path: /live, port: 8080}
           startupProbe:
             httpGet: {path: /live, port: 8080}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}

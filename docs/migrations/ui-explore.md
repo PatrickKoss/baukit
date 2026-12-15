@@ -26,11 +26,14 @@ fails.
    Pass your own catalog object to `noKeysOf`, or leave that property out.
 4. Write the file extension in every relative import that `spec.ts` and `e2e/qa.config.ts` reach, as in
    `'../src/product.ts'`. Bombadil does not resolve an import without it.
-5. Add `'e2e/explore/*.test.ts'` to `include` in `web/vitest.config.ts`, and `scripts/ui-explore.test.mjs`
+5. Export the type `QaConfig` from `e2e/qa.config.ts`, because `web/e2e/explore/stubs.ts` imports it. An older
+   config has `qaConfig` without the type. Copy the interface `QaConfig`, and each `Qa*` type that it names and
+   your file lacks, from the template. Then write `export const qaConfig: QaConfig = {`.
+6. Add `'e2e/explore/*.test.ts'` to `include` in `web/vitest.config.ts`, and `scripts/ui-explore.test.mjs`
    to the `test:scripts` script of `web/package.json`.
-6. Run `make ui-explore`. Products without a backend have no root `Makefile` and run
+7. Run `make ui-explore`. Products without a backend have no root `Makefile` and run
    `make -f make/baukit.mk ui-explore`.
-7. Add each path that `everyApiCallHasAStub` reports to `apiStubs` in `e2e/qa.config.ts`. The template now
+8. Add each path that `everyApiCallHasAStub` reports to `apiStubs` in `e2e/qa.config.ts`. The template now
    stubs the telemetry relay, `/me/consents/*`, the sign-out of the browser session and the discovery
    document of the identity provider.
 

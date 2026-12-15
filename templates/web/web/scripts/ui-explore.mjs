@@ -15,7 +15,7 @@ const ISOLATED = 'BAUKIT_UI_EXPLORE_ISOLATED';
 const PORT = process.env.E2E_WEB_PORT ?? '4173';
 const ORIGIN = `http://localhost:${PORT}`;
 const TRACE = 'reports/ui-explore/trace';
-const SERVER_START_MS = 30_000;
+const SERVER_START_MS = Number(process.env.UI_EXPLORE_START_MS ?? 30_000);
 const POLL_MS = 100;
 const STOP_MS = Number(process.env.UI_EXPLORE_STOP_MS ?? 10_000);
 const VIOLATION = 2;
@@ -117,15 +117,17 @@ async function waitForServer(server) {
   const abort = new AbortController();
   void server.closed.then(() => abort.abort());
   const deadline = Date.now() + SERVER_START_MS;
+  let answer = 'nothing';
   while (Date.now() < deadline && !abort.signal.aborted) {
-    const ready = await fetch(ORIGIN).then(
-      (response) => response.ok,
-      () => false,
-    );
-    if (ready && !abort.signal.aborted) return;
+    const response = await fetch(ORIGIN).catch(({ message, cause }) => {
+      answer = [message, cause?.message || cause?.code].filter(Boolean).join(', ');
+    });
+    if (response?.ok && !abort.signal.aborted) return;
+    if (response !== undefined) answer = `status ${response.status}`;
     await sleep(POLL_MS);
   }
-  throw new Error(`the server for ${ORIGIN} did not start`);
+  const outcome = abort.signal.aborted ? 'it ended' : `last answer: ${answer}`;
+  throw new Error(`the server for ${ORIGIN} did not start (${outcome})`);
 }
 
 async function chromePath() {

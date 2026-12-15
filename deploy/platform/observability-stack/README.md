@@ -139,6 +139,20 @@ below 1.07 GiB per day (about 12.7 KiB/s). On the 2 Gi local PVC it leaves
 9 KiB/s). `local-footprint.md` records no log or trace ingest rates, so these
 are budgets, not measurements.
 
+## Prometheus memory
+
+`prometheusSpec.runtime.goGC` is 50, where Prometheus defaults to 75. The garbage
+collector then runs when the heap has grown by half, so the peak is lower and the
+CPU time a little higher. The operator writes the value into the configuration and
+Prometheus reloads it, but the memory in use stays where it was until the pod
+restarts. After a change of `goGC`, restart it once and read the memory after that:
+
+```sh
+kubectl -n observability delete pod -l app.kubernetes.io/name=prometheus
+```
+
+Prometheus replays its WAL before it is ready, and scrapes nothing until then.
+
 ## Agent access
 
 `make observe-forward` (`deploy/platform/observe-forward.sh`) port-forwards Prometheus, Alertmanager,
@@ -152,21 +166,26 @@ e2e suite `tests/observe-access` checks that the Viewer token reads and that Gra
 annotation and a dashboard write with 403. [The triage guide](../../../docs/guide/triage.md#reach-the-platform-stack)
 covers mcp-grafana as the optional route.
 
-## Dropped histograms
+## Dropped series
 
-The apiserver and kubelet ServiceMonitors drop the `_bucket` series of
+K3s serves the metrics of the API server, etcd and the scheduler on the kubelet endpoint too. The
+kubelet ServiceMonitor drops `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`,
+`scheduler_*`, `watch_cache_*` and `workqueue_*`, because the `apiserver` job stores them already. A
+query of your own on one of them needs `job="apiserver"`.
+
+The apiserver ServiceMonitor drops the `_bucket` series of
 `apiserver_request_body_size`, `apiserver_response_sizes`, `apiserver_storage_list`,
 `apiserver_watch_cache_initialization`, `apiserver_watch_cache_read_wait`,
 `apiserver_watch_events_dispatch`, `apiserver_watch_list` and `etcd_request_duration`. The Kyverno
 ServiceMonitors in `kyverno-monitoring` drop the buckets of
-`kyverno_validating_policy_execution_duration`. K3s serves the apiserver's metrics on the kubelet
-endpoint too, so both monitors carry the drop. No rule, alert or dashboard reads these buckets, and
+`kyverno_validating_policy_execution_duration`. No rule, alert or dashboard reads these buckets, and
 the `_sum` and `_count` series stay, so a rate or a mean still works; a quantile does not.
 
 `deploy/platform/lint/check_dropped_series.py` runs in `validate.sh`. It collects every
 `metricRelabelings` drop by `__name__` from the stack values and the Kyverno monitoring values, then
 fails when a metric name in the rendered charts or in `deploy/`, `templates/` or `docs/` matches
-one. To read a dropped bucket again, remove it from the drop regex in the same change.
+one. For the kubelet drop it fails only on a query whose `job` matcher takes the kubelet without the
+apiserver. To read a dropped bucket again, remove it from the drop regex in the same change.
 
 ## Signal ownership
 

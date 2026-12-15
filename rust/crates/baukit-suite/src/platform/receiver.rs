@@ -215,17 +215,24 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let value = values.next()?.to_str().ok()?;
     values.next().is_none().then_some(value)
 }
+/// Retry hint for a 503 while the inbox or the handler cannot take an event.
+const UNAVAILABLE_RETRY_SECONDS: u64 = 5;
+
 fn api_error(error: PlatformError) -> ApiError {
     let status = match error {
         PlatformError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         PlatformError::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
         PlatformError::EventIdConflict => StatusCode::CONFLICT,
     };
-    ApiError::new(
+    let response = ApiError::new(
         status,
         error.to_string(),
         "The platform event could not be received",
-    )
+    );
+    if error == PlatformError::Unavailable {
+        return response.with_retry_after(UNAVAILABLE_RETRY_SECONDS);
+    }
+    response
 }
 
 struct TimedHandler<H> {

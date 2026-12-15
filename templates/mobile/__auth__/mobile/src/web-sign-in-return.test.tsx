@@ -23,7 +23,7 @@ const originalStorage = Object.getOwnPropertyDescriptor(window, 'sessionStorage'
 
 function loadPage(initialUrl: string, signedIn: boolean) {
   function Layout(): ReactElement {
-    useSignInReturn(signedIn);
+    useSignInReturn(signedIn, true);
     return <Slot />;
   }
   return renderRouter(

@@ -1,0 +1,39 @@
+id: rust-sql-limited-lock-in-subquery
+snapshots:
+  "async fn purge() { query(&format!(\"DELETE FROM {table} WHERE id = ANY (SELECT id FROM {table} LIMIT 10 FOR UPDATE)\")).execute(pool).await }\n":
+    labels:
+    - source: "\"DELETE FROM {table} WHERE id = ANY (SELECT id FROM {table} LIMIT 10 FOR UPDATE)\""
+      style: primary
+      start: 34
+      end: 115
+  "const CLAIM: &str = r#\"\n    UPDATE jobs SET state = 'running'\n    WHERE id in (\n        SELECT id FROM jobs\n        LIMIT $1\n        FOR NO KEY UPDATE SKIP LOCKED\n    )\n    RETURNING id\n\"#;\n":
+    labels:
+    - source: |-
+        r#"
+            UPDATE jobs SET state = 'running'
+            WHERE id in (
+                SELECT id FROM jobs
+                LIMIT $1
+                FOR NO KEY UPDATE SKIP LOCKED
+            )
+            RETURNING id
+        "#
+      style: primary
+      start: 20
+      end: 188
+  "const PURGE: &str = \"DELETE FROM notes WHERE id IN (SELECT id FROM notes WHERE deleted_at < $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)\";\n":
+    labels:
+    - source: "\"DELETE FROM notes WHERE id IN (SELECT id FROM notes WHERE deleted_at < $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)\""
+      style: primary
+      start: 20
+      end: 140
+  "const PURGE: &str = \"DELETE FROM notes \\\n    WHERE (owner_id, id) IN ( \\\n        SELECT owner_id, id FROM notes WHERE deleted_at < least($1, coalesce($2, now())) \\\n        FOR UPDATE SKIP LOCKED LIMIT $3)\";\n":
+    labels:
+    - source: |-
+        "DELETE FROM notes \
+            WHERE (owner_id, id) IN ( \
+                SELECT owner_id, id FROM notes WHERE deleted_at < least($1, coalesce($2, now())) \
+                FOR UPDATE SKIP LOCKED LIMIT $3)"
+      style: primary
+      start: 20
+      end: 205

@@ -12,6 +12,7 @@ import unittest.mock
 from pathlib import Path
 
 import test_check_deploy_values as fixtures
+from process_runner import run_process
 
 CHECK_PATH = Path(__file__).resolve().parent / "check-deploy-config.py"
 SPEC = importlib.util.spec_from_file_location("check_deploy_config", CHECK_PATH)
@@ -128,6 +129,13 @@ class DeployConfigTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = directory.name
 
+    def test_the_script_runs_on_its_own(self) -> None:
+        result = run_process(
+            [sys.executable, str(CHECK_PATH)], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, check.USAGE_EXIT, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_every_process_gets_the_environment_of_its_container(self) -> None:
         product = Product(self.directory)
         product.add("purge.yaml", PURGE)
@@ -233,6 +241,23 @@ class DeployConfigTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("deploy/gitops/production: renders no container", stderr)
         self.assertNotIn("testing", stderr)
+
+    def test_a_release_with_a_chart_ref_is_checked_also_with_an_external_release(self) -> None:
+        environment = fixtures.ENVIRONMENT.replace(
+            "    worker:\n", "    worker:\n      env: [{name: DEMO__TYPO, value: hidden}]\n"
+        )
+        product = Product(self.directory, environment)
+        fixtures.use_chart_ref(product.root)
+        status, stderr = product.check("--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("DEMO__TYPO", stderr)
+
+    def test_a_release_without_a_process_fails_also_with_an_external_release(self) -> None:
+        product = Product(self.directory)
+        fixtures.use_chart_ref(product.root, "oci://registry.example/umbrella")
+        status, stderr = product.check("--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("HelmRelease demo installs oci://registry.example/umbrella", stderr)
 
 
 if __name__ == "__main__":

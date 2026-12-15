@@ -13,6 +13,9 @@ use axum::{
 use baukit_http::ApiError;
 use std::sync::Arc;
 
+/// Retry hint for a 503 while the database or the rate limiter cannot serve the request.
+const STORAGE_RETRY_SECONDS: u64 = 5;
+
 pub struct SuiteHttpState<A> {
     pub api: Arc<A>,
 }
@@ -69,18 +72,34 @@ impl HttpError {
         Self::internal_response(error)
     }
 }
+fn unavailable(code: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        code,
+        "Suite is temporarily unavailable",
+    )
+    .with_retry_after(STORAGE_RETRY_SECONDS)
+}
 impl From<SuiteServiceError> for HttpError {
     fn from(error: SuiteServiceError) -> Self {
         use LinkProtocolError as P;
         use SuiteServiceError as E;
         use SuiteStoreError as S;
         let code = error.code();
+        if error.is_database_outage() {
+            tracing::error!(%error, "Suite store unavailable");
+            return unavailable(code).service_wide().into();
+        }
         let status = match &error {
             E::Protocol(P::NotFound) | E::Store(S::NotFound) => StatusCode::NOT_FOUND,
             E::Protocol(P::ReturnUrlInvalid | P::PeerUnknown) => StatusCode::BAD_REQUEST,
             E::Protocol(P::Disabled) => StatusCode::FORBIDDEN,
             E::Protocol(P::AccountMismatch) | E::LinkInactive | E::Store(S::LinkInactive) => {
                 StatusCode::CONFLICT
+            }
+            E::RateLimiter | E::Store(S::Timeout) => {
+                tracing::error!(%error, "Suite request failed");
+                return unavailable(code).into();
             }
             E::SignatureInvalid => StatusCode::UNAUTHORIZED,
             E::LinkRevoked | E::Store(S::LinkRevoked) => StatusCode::GONE,
@@ -140,4 +159,37 @@ pub(super) fn api<A: SuiteApi>(state: &SuiteHttpState<A>) -> Result<&A, HttpErro
 
 pub(super) fn user(context: SuiteUser) -> Result<SuiteUser, HttpError> {
     Ok(context)
+}
+
+/// Documents the 503 of a database that is down on every suite route.
+pub(super) struct DocumentedOutage;
+impl utoipa::Modify for DocumentedOutage {
+    fn modify(&self, document: &mut utoipa::openapi::OpenApi) {
+        use utoipa::openapi::{ContentBuilder, Ref, RefOr, response::ResponseBuilder};
+        let response = ResponseBuilder::new()
+            .description("suite_unavailable: retry after the seconds in `Retry-After`")
+            .content(
+                "application/json",
+                ContentBuilder::new()
+                    .schema(Some(Ref::from_schema_name("ErrorResponse")))
+                    .build(),
+            )
+            .build();
+        for item in document.paths.paths.values_mut() {
+            for operation in [
+                &mut item.get,
+                &mut item.post,
+                &mut item.patch,
+                &mut item.delete,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                operation
+                    .responses
+                    .responses
+                    .insert("503".to_owned(), RefOr::T(response.clone()));
+            }
+        }
+    }
 }

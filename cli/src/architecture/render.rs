@@ -23,6 +23,8 @@ const MCP_CLIENT: &str = "MCP client";
 const API: &str = "API";
 const WORKER: &str = "Worker";
 const MIGRATE: &str = "Migration job";
+const OUTSIDE_CHART: &str = "Process outside the chart";
+const UNSTATED: &str = "not stated";
 const POSTGRES: &str = "PostgreSQL";
 const USERS: &str = "Users";
 
@@ -171,6 +173,9 @@ fn container_view(facts: &Facts, flows: &[Flow], out: &mut String) {
         );
         zone(&mut chart, "Data", &[POSTGRES]);
     }
+    if flows.iter().any(|flow| flow.from == OUTSIDE_CHART) {
+        zone(&mut chart, "Outside the app chart", &[OUTSIDE_CHART]);
+    }
     let external: Vec<&str> = facts.recipients.keys().map(String::as_str).collect();
     zone(&mut chart, "External services", &external);
     for flow in flows {
@@ -200,15 +205,16 @@ fn process(caller: Caller) -> &'static str {
         Caller::Api => API,
         Caller::Worker => WORKER,
         Caller::MigrationJob => MIGRATE,
+        Caller::OutsideChart => OUTSIDE_CHART,
     }
 }
 
 fn flows(facts: &Facts) -> Vec<Flow> {
     let components = facts.components;
-    let mut flows = Vec::new();
     if !components.backend() {
-        return flows;
+        return external_flows(facts);
     }
+    let mut flows = Vec::new();
     let signed_in = facts.auth.is_some();
     let stored = &facts.stored;
     if components.web() {
@@ -278,16 +284,19 @@ fn external_flows(facts: &Facts) -> Vec<Flow> {
             "outbound allowlist"
         };
         for (caller, data) in &recipient.calls {
-            flows.push(
+            let from = process(*caller);
+            let flow = if *caller == Caller::OutsideChart {
+                Flow::new(from, name, UNSTATED, UNSTATED, "none")
+            } else {
                 Flow::new(
-                    process(*caller),
+                    from,
                     name,
                     "HTTPS via baukit-egress",
                     identity,
                     CONTROL_EGRESS,
                 )
-                .carrying(data),
-            );
+            };
+            flows.push(flow.carrying(data));
         }
     }
     flows

@@ -198,7 +198,7 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: node
+          install_args: node aqua:ast-grep/ast-grep aqua:astral-sh/ruff
       - name: Install Corepack
         run: sh templates/common/scripts/install-corepack.sh
       # mise lists this Temurin build as 25.0.4.1+1.0.LTS and cannot resolve the mise.toml pin on a fresh runner.

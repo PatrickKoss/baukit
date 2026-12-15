@@ -74,6 +74,9 @@ pub enum SuiteStoreError {
     PayloadInvalid(#[from] crate::domain::PayloadError),
     #[error("suite persistence failed: {0}")]
     Storage(String),
+    /// The database serves nobody right now. The same call can succeed later.
+    #[error("suite database is down: {0}")]
+    Unavailable(String),
     #[error("suite persistence timed out")]
     Timeout,
     /// The foreign key refused a sealed secret, because its data key is gone. The transaction stays

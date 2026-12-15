@@ -6,6 +6,13 @@ use crate::{
     manifest::{MANIFEST_SCHEMA_VERSION, default_backend_coverage_lines, default_webkit_repeats},
 };
 
+/// Without a worker, the chart's maintenance `CronJob` runs `purge` from the API image.
+const MAINTENANCE_IMAGE: &str = r#"[backend.image]
+binaries = ["api", "purge", "migrate"]
+runtime_binaries = [{ stage = "api", binary = "purge" }]
+
+"#;
+
 pub(crate) fn options_capabilities(options: &NewOptions) -> Capabilities {
     Capabilities {
         analytics: AnalyticsAdapter::Posthog,
@@ -48,6 +55,11 @@ pub(crate) fn render_manifest(context: &TemplateContext, options: &NewOptions) -
     } else {
         String::new()
     };
+    let image_manifest = if options.components.backend() && !options.components.worker() {
+        MAINTENANCE_IMAGE
+    } else {
+        ""
+    };
     let consumers = "[\"generated/openapi.d.ts\"]";
     format!(
         "schema_version = {MANIFEST_SCHEMA_VERSION}\n\
@@ -61,6 +73,7 @@ name = \"{}\"\n\
 \n\
 {}\
 \n\
+{image_manifest}\
 [dependencies.baukit]\n\
 {}\n\
 \n\

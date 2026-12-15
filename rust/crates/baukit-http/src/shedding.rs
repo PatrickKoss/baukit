@@ -36,7 +36,7 @@ impl ConcurrencyGate {
                 tracing::debug!("request shed: no concurrency permit within the queue timeout");
                 metrics::counter!(HTTP_REQUESTS_SHED_TOTAL, "reason" => CONCURRENCY_REASON)
                     .increment(1);
-                Err(ApiError::unavailable(SHED_RETRY_AFTER).service_wide())
+                Err(ApiError::shed(SHED_RETRY_AFTER).service_wide())
             }
         }
     }

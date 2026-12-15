@@ -323,6 +323,7 @@ migrations = 30
 "rust/fuzz/**" = ["fuzz"]
 "scripts/fuzz.sh" = ["fuzz"]
 "scripts/cli-tests.sh" = ["cli"]
+"scripts/template_duplicates.py" = ["template-duplicates"]
 "cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
 "scripts/keycloak-browser.sh" = ["keycloak-browser"]

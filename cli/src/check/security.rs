@@ -9,7 +9,7 @@ use super::{CheckContext, Finding, Rule, relative, walk};
 
 mod access_probes;
 mod credentials;
-mod dockerfile;
+pub(super) mod dockerfile;
 mod image_cargo;
 mod yaml_tree;
 

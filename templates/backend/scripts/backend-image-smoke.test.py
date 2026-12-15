@@ -7,8 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -53,7 +55,7 @@ case $1 in
     case "$*" in
       *psql*DROP*) echo dropped >>"$FAKE/dropped" ;;
       *psql*) cat >"$FAKE/sql" ;;
-      *readyz*) [ -f "$FAKE/ready" ] ;;
+      *"sh -s 9090") cat >"$FAKE/probe"; [ -f "$FAKE/ready" ] ;;
     esac
     ;;
   inspect) if [ -f "$FAKE/stopped" ]; then echo false; else echo true; fi ;;
@@ -135,9 +137,49 @@ class BackendImageSmokeTest(unittest.TestCase):
         self.assertIn("__DATABASE__URL=postgres://image_smoke_", self.recorded("env"))
         self.assertIn("PRODUCT_SETTING=1\n", self.recorded("env"))
 
-    def test_sign_in_settings_come_from_the_product_only(self) -> None:
+    def test_sign_in_and_redis_settings_come_from_the_product_only(self) -> None:
         self.assertEqual(self.smoke().returncode, 0)
-        self.assertNotIn("__AUTH__", self.recorded("env"))
+        for setting in ("__AUTH__", "__RATE_LIMIT__"):
+            self.assertNotIn(setting, self.recorded("env"))
+        self.assertNotIn("-redis", self.recorded("started"))
+
+    def test_redis_starts_when_a_setting_names_it(self) -> None:
+        self.write("compose.yaml", "services:\n  redis:\n    image: redis:8\n")
+        self.write("backend/image-smoke.env", "APP__CACHE_URL=redis://127.0.0.1:6379/\n")
+        result = self.smoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-redis", self.recorded("started"))
+
+    def probe(self, status: int) -> int:
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(status if self.path == "/readyz" else 404)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        tools = self.fake / "debian"
+        tools.mkdir(exist_ok=True)
+        bash = tools / "bash"
+        if not bash.exists():
+            bash.symlink_to(shutil.which("bash") or "")
+        with HTTPServer(("127.0.0.1", 0), Answer) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            result = subprocess.run(
+                [shutil.which("sh") or "", "-s", str(server.server_port)],
+                input=self.recorded("probe"),
+                env={"PATH": str(tools)},
+                text=True,
+                check=False,
+            )
+            server.shutdown()
+        return result.returncode
+
+    def test_the_probe_works_in_a_database_image_without_wget(self) -> None:
+        self.assertEqual(self.smoke().returncode, 0)
+        self.assertEqual(self.probe(200), 0)
+        self.assertNotEqual(self.probe(503), 0)
 
     def test_builds_share_the_cargo_cache_of_this_checkout_only(self) -> None:
         self.assertEqual(self.smoke().returncode, 0)

@@ -282,7 +282,8 @@ cancelled. Running jobs get a cancellation request, which the runner sees throug
 succeeded, cancelled and failed jobs, plus a batch size up to
 `MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE`. One call deletes one batch and returns counts per status.
 It never touches pending or running rows. The daily maintenance run calls it for succeeded and
-cancelled jobs after 30 days. Failed jobs stay until you repair or delete them. The snippet for your
+cancelled jobs after the retention passed to `PostgresJobStore::purges`, 30 days in a generated
+product. Failed jobs stay until you repair or delete them. The snippet for your
 own call is in `templates/worker/docs/durable-jobs.md`.
 
 Two builders on the store keep jobs out of cleanup:
@@ -299,7 +300,7 @@ Every baukit crate with expiring tables exports `purges`, a list with one entry 
 ```rust,ignore
 Purges::new()
     .with_all(baukit_auth::purges(pool))
-    .with_all(PostgresJobStore::new(pool.clone()).purges())
+    .with_all(PostgresJobStore::new(pool.clone()).purges(FINISHED_JOB_RETENTION))
     .with("exports", move |now| delete_old_exports(exports.clone(), now))
 ```
 
@@ -313,6 +314,15 @@ job retry. Without a worker, the chart's `maintenance` CronJob runs the `purge` 
 per table and exits with an error after a failed purge. The run counts
 `maintenance_deleted_rows_total` and `maintenance_purges_total` by table. Prometheus does not scrape the
 CronJob, so read its counts in the log.
+
+The CronJob starts `/app/purge` in the API image, so `baukit.toml` builds the binary into it. `baukit check
+maintenance` fails when the image lacks it:
+
+```toml
+[backend.image]
+binaries = ["api", "purge", "migrate"]
+runtime_binaries = [{ stage = "api", binary = "purge" }]
+```
 
 `BaukitMaintenanceStale` fires when no run of the worker succeeded for 50 hours, and
 `BaukitMaintenancePurgeFailed` names a table whose last purge failed. For the CronJob,

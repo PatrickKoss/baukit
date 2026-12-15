@@ -4,6 +4,10 @@ All notable changes to `baukit-openapi` are documented here.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-14
+
+- Fix: `standard_headers` documents `WWW-Authenticate` only on the 401 of an operation with a security scheme. It also documented a Bearer challenge for `/platform/inbound`, which checks an HMAC signature and never sends one. Regenerate `openapi.json` and the client types.
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

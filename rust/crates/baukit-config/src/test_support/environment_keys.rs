@@ -206,8 +206,11 @@ impl EnvironmentKeys {
             format!("does not load from its variable{hint} ({error})")
         })?;
         for (path, _) in values {
-            let (from_variable, from_file) = (actual.source(path), expected.source(path));
-            if from_variable.is_none() || from_variable != from_file {
+            let reached = actual
+                .source(path)
+                .zip(expected.source(path))
+                .is_some_and(|(from_variable, from_file)| same_value(from_variable, from_file));
+            if !reached {
                 return Err(format!("{} does not reach it", self.variable(path)));
             }
         }
@@ -230,7 +233,7 @@ impl EnvironmentKeys {
 ///
 /// The sources show a secret's value, which the configuration redacts.
 struct Loaded {
-    settings: String,
+    settings: Vec<String>,
     sources: Value,
 }
 
@@ -245,12 +248,12 @@ impl Loaded {
     {
         let layers = isolated::<T>(loader, file, variables)?;
         Ok(Self {
-            settings: format!("{:?}", layers.load_unchecked::<T>()?),
+            settings: lines_in_any_order(&layers.load_unchecked::<T>()?),
             sources: layers.merged()?.cache,
         })
     }
 
-    fn source(&self, path: &str) -> Option<String> {
+    fn source(&self, path: &str) -> Option<&Value> {
         let mut value = &self.sources;
         for key in path.split('.') {
             let ValueKind::Table(table) = &value.kind else {
@@ -258,8 +261,39 @@ impl Loaded {
             };
             value = table.get(key)?;
         }
-        Some(value.to_string())
+        Some(value)
     }
+}
+
+/// Equal for the same text of each scalar, because a variable holds `7` as text and a file as a
+/// number. The keys of a table have no order.
+fn same_value(left: &Value, right: &Value) -> bool {
+    match (&left.kind, &right.kind) {
+        (ValueKind::Table(left), ValueKind::Table(right)) => {
+            left.len() == right.len()
+                && left.iter().all(|(key, value)| {
+                    right.get(key).is_some_and(|other| same_value(value, other))
+                })
+        }
+        (ValueKind::Array(left), ValueKind::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| same_value(left, right))
+        }
+        _ => left.to_string() == right.to_string(),
+    }
+}
+
+/// Equal for equal settings, also when a `HashMap` iterates in another order.
+fn lines_in_any_order(settings: &impl fmt::Debug) -> Vec<String> {
+    let mut lines: Vec<String> = format!("{settings:#?}")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    lines.sort_unstable();
+    lines
 }
 
 fn merge(target: &mut Map<String, Json>, source: Map<String, Json>) {

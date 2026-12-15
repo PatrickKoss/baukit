@@ -33,6 +33,29 @@ release_pin() {
   printf '%s\n' "$pin"
 }
 
+# Installs the plugin ARTIFACT into DIRECTORY with falcoctl, retrying with a growing pause because the
+# registry answers 429 under load. BAUKIT_FALCO_PLUGIN_ATTEMPTS and BAUKIT_FALCO_PLUGIN_BACKOFF_SECONDS
+# override the defaults.
+install_plugin() {
+  local falcoctl_digest=$1 artifact=$2 directory=$3
+  local attempts=${BAUKIT_FALCO_PLUGIN_ATTEMPTS:-4}
+  local backoff=${BAUKIT_FALCO_PLUGIN_BACKOFF_SECONDS:-5}
+  local attempt
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if docker run --rm --read-only --tmpfs /tmp --tmpfs /etc/falcoctl -e HOME=/tmp --user "$(id -u):$(id -g)" \
+      -v "$directory:/plugins" "docker.io/falcosecurity/falcoctl@$falcoctl_digest" \
+      artifact install "$artifact" --plugins-dir /plugins \
+      --rulesfiles-dir /tmp --allowed-types plugin --resolve-deps=false >&2; then
+      return 0
+    fi
+    if ((attempt < attempts)); then
+      sleep $((backoff * attempt))
+    fi
+  done
+  printf 'ERROR: falcoctl could not install %s in %d attempts\n' "$artifact" "$attempts" >&2
+  return 1
+}
+
 # Prints a directory holding libk8saudit.so, downloaded once per plugin digest with falcoctl.
 k8saudit_plugin_dir() {
   local reference falcoctl_digest digest target staging
@@ -48,10 +71,7 @@ k8saudit_plugin_dir() {
     mkdir -p "$plugin_cache"
     staging=$(mktemp -d "$plugin_cache/.k8saudit.XXXXXX")
     chmod 0777 "$staging"
-    if ! docker run --rm --read-only --tmpfs /tmp --tmpfs /etc/falcoctl -e HOME=/tmp --user "$(id -u):$(id -g)" \
-      -v "$staging:/plugins" "docker.io/falcosecurity/falcoctl@$falcoctl_digest" \
-      artifact install "${reference%%:*}@sha256:$digest" --plugins-dir /plugins \
-      --rulesfiles-dir /tmp --allowed-types plugin --resolve-deps=false >&2; then
+    if ! install_plugin "$falcoctl_digest" "${reference%%:*}@sha256:$digest" "$staging"; then
       rm -rf -- "$staging"
       return 1
     fi

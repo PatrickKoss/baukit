@@ -164,6 +164,57 @@ Suite subjects have the form `{identity_domain}|{claim}`. Build them from the au
 
 `@baukit/suite-client` runs the link flow in web and native apps. Construct `SuiteClient` with your authenticated transport and one `SuiteSession` per signed-in session, then use `ConnectedApps` to list and connect peers. The snippet in its README shows `connectedApps.connect('beta')`. The OAuth redirect uses `OAuthSessionCoordinator` from `@baukit/integrations-client`, the same one the [integrations guide](integrations.md) uses.
 
+React products build one runtime per signed-in account with `createSuiteRuntime` and put it into `SuiteRuntimeProvider`. The screens then use `useConnectedApps`, `useSuiteAuthorize` and `useSuiteLinked` from `@baukit/suite-client/react`. When the account changes, build a new runtime. Requests of the old one then fail with `unauthenticated`, and its results reach no screen. That code never starts a sign-in. Only `signedIn: false` does.
+
+On web, `api` is your `@baukit/api-runtime` runtime:
+
+```tsx
+const keyValue = {
+  get: async (key: string) => sessionStorage.getItem(key),
+  set: async (key: string, value: string) => sessionStorage.setItem(key, value),
+  delete: async (key: string) => sessionStorage.removeItem(key),
+};
+
+const runtime = useMemo(
+  () =>
+    createSuiteRuntime({
+      platform: 'web',
+      origin: window.location.origin,
+      transport: suiteFetchTransport({ fetch: api.fetch, basePath: `${apiUrl}/v1` }),
+      isCurrentIdentity: () => currentSubject() === subject,
+      storage: createSuiteOAuthStorage(keyValue, { product: 'alpha', subject }),
+      randomUUID: () => crypto.randomUUID(),
+    }),
+  [subject],
+);
+
+return <SuiteRuntimeProvider runtime={runtime}>{children}</SuiteRuntimeProvider>;
+```
+
+With Expo, pass the scheme of the build and a native auth session. `secureStorage` is the storage port you give to `@baukit/auth-native`:
+
+```tsx
+createSuiteRuntime({
+  platform: 'native',
+  origin: `${appScheme()}://suite`,
+  transport: suiteFetchTransport({ fetch: api.fetch, basePath: `${apiUrl}/v1` }),
+  isCurrentIdentity: async () => (await auth.getSubject()) === subject,
+  storage: createSuiteOAuthStorage(secureStorage, { product: 'alpha', subject }),
+  randomUUID: () => Crypto.randomUUID(),
+  native: {
+    async run({ authorizationUrl, returnUrl }) {
+      const result = await WebBrowser.openAuthSessionAsync(authorizationUrl, returnUrl);
+      if (result.type === 'success') return { type: 'success', returnUrl: result.url };
+      if (result.type === 'cancel' || result.type === 'dismiss') return { type: 'cancelled' };
+      throw new SuiteFlowError('suite_unavailable');
+    },
+    cancel: () => WebBrowser.dismissAuthSession(),
+  },
+});
+```
+
+The [package README](../../typescript/packages/suite-client/README.md#react-hooks) describes the hooks.
+
 ## Sell plans on mobile
 
 `@baukit/purchases-core` runs a store purchase flow in a mobile app. `PurchaseFlow` takes a `PurchasesPort` and a backend from `createAccountPlanBackend`. It never trusts the store receipt for access. After a purchase, the flow waits for the hub's refreshed ticket to show the entitlement. `@baukit/purchases-revenuecat` implements the port on `react-native-purchases`. Use `createNoopPurchasesPort()` for builds without a store key. In an app with sign-in, use `PurchaseSession`. It identifies the store with the account that started last, also when accounts change during a request.

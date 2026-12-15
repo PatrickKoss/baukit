@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## 0.48.0
+
+- Add `createSuiteRuntime`, which builds the client, session, navigation store and connected apps store for one account. Requests of a replaced account fail with `unauthenticated` and their results reach no store.
+- Add `SuiteRuntimeProvider`, `useConnectedApps`, `useSuiteRefreshOnResume`, `useSuiteAuthorize` and `useSuiteLinked` in `@baukit/suite-client/react`. React is an optional peer dependency that only this subpath needs.
+- Add `createSuiteOAuthStorage`, which keeps one in-flight record per account in a `KeyValueStore` or `SecureStoragePort` and deletes an unreadable record. A product that moves to it from its own storage key loses a connect that is in flight during the update, and the user starts that connect again.
+- A request that the server answers with `profile_erased` keeps that code although the answer also ends the session. `useSuiteAuthorize` then waits for `switchAccount` or `retry` and starts no sign-in on its own.
+- `useConnectedApps` clears the result of the last operation when the screen unmounts, so it does not show again on the next visit. A product with its own screen binding calls `store.showResult()`.
+- `connect` and `run` resolve with `done`, `failed` or `skipped`, and `busyAction` names the running operation.
+- Add the text `Continue` to `suiteMessages`, for the button of the `redirect` state.
+- Add `SuiteConnectedAppsStore`. A load that began before an operation or before a newer load never replaces the list, and the list stays after a cancelled, denied or failed operation.
+- Add `createSuiteLoginClaims`, which stops a sign-in loop when a sign-in returns without a session.
+- Add `suiteFetchTransport`, `suiteIntentRoute`, `suiteLinkedUrl`, `defaultSuiteReplayDate`, `clampSuiteReplayDate` and `isSuiteReplayDate`.
+- `SuiteFlowError`, the failed state of `ConnectedApps` and the suite error notice carry the `details` of a server error.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.48.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.48.0
+  - @baukit/integrations-client@0.48.0
+  - @baukit/localization-core@0.48.0
+  - @baukit/type-guards@0.48.0
+
 ## 0.47.1
 
 ### Patch Changes

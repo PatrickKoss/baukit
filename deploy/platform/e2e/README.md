@@ -205,7 +205,9 @@ These cases show that requests and jobs survive disruptions of the pods and node
   `new-checkout`, and reads the new value over OFREP from the same flagd pod with no restart.
 - `tests/redis-tls` runs a second `redis-ha` with the ACL and TLS components in its own namespace. Server
   and client certificates renew every two minutes while a client with a certificate runs rate-limit
-  decisions over new and held connections. No decision may fail, and no container may restart. It also
+  decisions over new and held connections. No decision may fail, and no container may crash.
+  `container_restarts.py` accepts a restart only when the kubelet's event names the liveness probe and
+  the container then ended with exit code 0, which a container that hangs does not. The suite also
   checks that Redis refuses a certificate of another CA, that a password still works, that a
   removed ACL user is cut off, and that the Sentinels keep their quorum while the mounted key does not
   fit the certificate.

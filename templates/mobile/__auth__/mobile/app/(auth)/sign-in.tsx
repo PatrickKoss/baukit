@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 {% if context.pwa and not context.web %}import { useGlobalSearchParams } from 'expo-router';
 {% endif %}
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 {% if context.pwa and not context.web %}import { rememberSignInReturn } from '../../src/sign-in-return';
-{% endif %}import { useTheme, type AppTheme } from '../../src/theme';
+{% endif %}import { productScreenStyles } from '../../src/screen-styles';
+import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
 
@@ -15,7 +16,7 @@ export default function SignInScreen(): ReactElement {
   const insets = useSafeAreaInsets();
   const { mode, theme } = useTheme();
 {% if context.pwa and not context.web %}  const { returnTo } = useGlobalSearchParams();
-{% endif %}  const styles = createStyles(theme);
+{% endif %}  const styles = productScreenStyles(theme);
   return (
     <View style={[styles.safeArea, { paddingTop: insets.top }]} testID="sign-in-screen">
       <ScrollView contentContainerStyle={styles.page}>
@@ -44,23 +45,4 @@ export default function SignInScreen(): ReactElement {
       </ScrollView>
     </View>
   );
-}
-
-function createStyles(theme: AppTheme) {
-  return StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: theme.color.background },
-    page: { gap: theme.space.medium, padding: theme.space.large },
-    eyebrow: { color: theme.color.accentText, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
-    title: { color: theme.color.text, fontSize: 34, fontWeight: '700' },
-    subtitle: { color: theme.color.muted, fontSize: 16 },
-    card: {
-      gap: theme.space.small,
-      padding: theme.space.medium,
-      backgroundColor: theme.color.surface,
-      borderRadius: theme.radius.card,
-    },
-    sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-    error: { color: theme.color.error },
-    muted: { color: theme.color.muted, lineHeight: 21 },
-  });
 }

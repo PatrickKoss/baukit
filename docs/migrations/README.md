@@ -3,6 +3,122 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.47 to 0.48
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. "Strict" means a product with `profile = "strict"` in `baukit.toml`. Steps 22 to 24 are for
+platform operators.
+
+### Pins and generated files
+
+1. Bump the pins and install the 0.48 CLI and skills. Copy every template-owned file that changed, as
+   [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. The
+   [template changelog](../../templates/common/CHANGELOG.md) names them. `pnpm install` can also fail because
+   your old `pnpm-lock.yaml` names `@baukit/*` versions that are less than a day old. Add each version that pnpm
+   names to `minimumReleaseAgeExclude`, and delete those lines after the install.
+2. Write `account_deletion_url` in `data-inventory.toml` as a table and run `baukit compliance render`:
+
+   ```toml
+   account_deletion_url = { testing = "https://testing.example.com/delete", production = "https://example.com/delete" }
+   ```
+
+   `testing` may stay empty. With `[release] live = true`, the production link must be set and differ from the
+   testing one.
+3. Delete each entry of `[maintenance.unpurged-tables]` that `baukit check maintenance` calls unneeded.
+4. Name a process that your chart does not deploy, such as a backup job of the cluster, with
+   `callers = ["outside-chart"]` in its `[egress.*]` entry. Then run `make architecture`.
+
+### Backend
+
+5. Handle the new variants `SuiteStoreError::Unavailable`, `DataSubjectError::Unavailable` and
+   `ErasureError::SubjectsChanged` in your matches. Map a database outage in your own `SuiteReplaySource` or
+   `SuiteIdentitySource` to `SuiteStoreError::Unavailable`. Your own `ErasureStore` implements `lock_subjects` and
+   `fence_subject`.
+6. Write `.purges(baukit_jobs::FINISHED_JOB_RETENTION)` for `.purges()` of `PostgresJobStore`, or pass your own
+   retention and delete the closure that replaced the entry `job_outbox`.
+7. Refuse the NUL character once for all routes, because PostgreSQL cannot store it:
+   - Add `.layer(baukit_http::refuse_nul())` before `.with_state(state)` in `routes` of the API crate, and to
+     each router with product text that you merge outside `routes`. Leave out routes that check a signature.
+   - Delete your own layer or `ApiJson` wrapper for it. A handler that reads `axum::Json`, `Bytes` or a form is
+     not covered, so switch it to `ApiJson` or keep its check.
+   - Add `.layer(axum::Extension(NulInJson::Allowed))` to a route that judges each change of a batch on its own,
+     such as a sync push, and keep the check of its handler.
+   - Add `.status(When::Always, 400, "The URL holds a NUL character.")` after the other 400 rules in
+     `error_response_rules`. The error details name `url` or `body` and no longer a field.
+   - Copy `backend/tests/composed/nul_character.rs` and its line in `mod.rs`.
+8. Return the other accounts of a person from `ProductErasure::further_subjects` if one erasure removes several.
+   The service then locks and fences all of them before your `erase` runs. An erasure that wraps another one
+   passes the call on. A transaction of your own, such as an operator command, calls
+   `PostgresErasureStore::lock_subjects` once with all subjects and then `fence_subject` for each. Delete your
+   copy of the lock formula.
+9. Run `scripts/openapi.sh` and `scripts/openapi-client.sh`. The suite routes document the `503`, and
+   `session_expired` and `profile_erased` carry a `WWW-Authenticate` header.
+10. Products without a worker: add this to `baukit.toml` and run `baukit generate dockerfile`. The image had no
+    purge program, so each run of the `maintenance` CronJob failed.
+
+    ```toml
+    [backend.image]
+    binaries = ["api", "purge", "migrate"]
+    runtime_binaries = [{ stage = "api", binary = "purge" }]
+    ```
+11. Fix what the new rule `rust-sql-limited-lock-in-subquery` of `baukit check patterns` finds. Step 17 of
+    [Upgrading 0.46 to 0.47](#upgrading-046-to-047) shows the safe form.
+
+### Web and mobile
+
+12. Check code that relied on `maxRetryAfterMs` to shorten a `Retry-After`. A call whose `Retry-After` is longer
+    now fails at once, and the route stays held for the whole time. `maxCooldownMs` caps only the cooldown after
+    network failures. Set `maxRetryAfterHoldMs`, one hour by default, if you had lowered it for `Retry-After`.
+13. If `baukit doctor` names `createFetchHandler` in your service worker, do step 30 of
+    [Upgrading 0.44 to 0.45](#upgrading-044-to-045).
+14. Copy `mobile/src/screen-styles.ts` with the screens that import it.
+15. Pass `auth.ready` as the second argument of `useSignInReturn` in `mobile/app/_layout.tsx`, and list each
+    screen that a reload or a link may open in `LINKABLE_ROUTES` of `mobile/src/routes.ts`. A reload of any other
+    signed-in screen ends on the start screen.
+16. Products with connected apps can replace their own runtime, storage and page code with `createSuiteRuntime`
+    and the hooks of `@baukit/suite-client/react`. Show a "Continue" button that calls `approve` in state
+    `redirect` and one that calls `retry` in state `login`, because a person can return to those states with the
+    Back button. The [package README](../../typescript/packages/suite-client/README.md) shows the wiring. A
+    connection that a person has started while you deploy must be started again.
+17. Copy `web/nginx/30-baukit-runtime.sh` and `web/nginx/default.conf` together, and remove a
+    `location = /index.html` of your own, because nginx refuses two. To give `og:image` an absolute address, see
+    [Runtime values in the page](../guide/frontend.md#runtime-values-in-the-page). If your sign-in popup starts
+    on a page of your app, name that page `/sign-in-popup.html`, set `POPUP_SIGN_IN` to `true` and drop your own
+    nginx location for it.
+
+### Strict gate
+
+18. Add `<PREFIX>__RATE_LIMIT__REDIS_URL=redis://127.0.0.1:6379/` to `backend/image-smoke.env` if your API needs
+    Redis to start. If you changed `test_postgres_image` in `scripts/quality-gate.sh`, name that image at the
+    `postgres` service of `compose.yaml` instead.
+19. Copy `backend/.config/nextest.toml`. It ends a test after 15 minutes, so give a test of yours that runs
+    longer a `slow-timeout` override.
+20. Copy `scripts/test-inventory.py`, its test and `mobile/scripts/variant-environment.test.mjs`, and drop your own
+    versions.
+21. Lint each package with one `eslint . --max-warnings=0` again if you split that run because Node ran out of
+    memory, and remove an override of `typescript-eslint`. `@baukit/eslint-config` now brings 8.71.2, which needs
+    less memory for zod schemas.
+
+### Deployment
+
+22. Fix what `deploy-values` and `deploy-config` now report. Both fail for an overlay whose HelmRelease installs no
+    `baukit-app` chart. Both now follow `spec.chartRef`, so they check values that they skipped before.
+    `deploy-values` also fails on a kustomize patch whose
+    target matches no resource. Delete such a patch or correct its target.
+23. Before you set `canary.enabled` on a running release, follow "Turn the canary on for a running release" in the
+    [chart README](../../deploy/chart/baukit-app/README.md#turn-the-canary-on-for-a-running-release). The API
+    answers 404 for a while otherwise. A Secret that only one process needs can move to `existingSecretRefs` of
+    that process.
+
+### Platform operators
+
+24. Write `job="apiserver"` in your own queries on `aggregator_*`, `apiextensions_*`, `apiserver_*`, `etcd_*`,
+    `scheduler_*`, `watch_cache_*` and `workqueue_*` that name `job="kubelet"`.
+25. Restart Prometheus once after the upgrade, because a reload does not lower its memory:
+    `kubectl -n observability delete pod -l app.kubernetes.io/name=prometheus`.
+26. Expect `BaukitFalcoEventsDropped` when a Falco pod lost more than 0.1 percent of its events within 10 minutes,
+    no longer after one lost event.
+
 ## Upgrading 0.46 to 0.47
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
@@ -228,6 +344,10 @@ to the platform of the same release, so either can go first.
     the realm. It also needs the child theme `keycloak/themes/baukit-accessible-test`, so copy that directory if
     your product has none.
 
+The emulator start now opens the keyboard once and reads `adb shell dumpsys input_method`. If your tests use a
+fake `adb` of your own, let it answer that call with `mIsInputViewShown=true`. Otherwise the start fails with
+"the keyboard did not open".
+
 ### Strict gate
 
 27. List the steps that are empty on purpose under `[quality.allow_empty]`, and report a count from your own
@@ -431,6 +551,10 @@ Make the changes of steps 37 to 40 in your overlay before you move the platform 
     metrics when no client uses a key or certificate with a lifetime, the `data_key_*` metrics without managed
     data keys, and the `secret_reload*` metrics in a product that does not call `reload_secrets`. A failed run
     prints the names it found.
+30. Replace `createFetchHandler` of `@baukit/pwa-web` in `web/public/sw.js` or `src/sw.ts` with
+    `createFetchListener({...})`, which takes the same options. Register it with
+    `self.addEventListener('fetch', fetchListener)` in place of
+    `event.respondWith(handleFetch(event.request))`. Run `build:sw` to build the worker copy again.
 
 ## Upgrading 0.34 to 0.44
 

@@ -15,7 +15,7 @@ use baukit_http::IdempotencyKeyRule;
 use baukit_jobs::NewJob;
 use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
-use std::{future::Future, time::Duration};
+use std::{collections::BTreeSet, future::Future, time::Duration};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -187,7 +187,9 @@ where
     /// # Errors
     ///
     /// The errors of [`Self::preflight`], [`ErasureError::Database`] when product deletion or the
-    /// commit fails, and [`ErasureError::Jobs`] when queueing identity deletion fails. A failed
+    /// commit fails, and [`ErasureError::Jobs`] when queueing identity deletion fails.
+    /// [`ErasureError::SubjectsChanged`] when [`ProductErasure::further_subjects`] named a new
+    /// subject under the locks. A failed
     /// inline provider call is logged and returns the pending outcome.
     /// The returned future is `Send` for every deleter, including `Arc<dyn DynIdentityAccountDeleter>`.
     pub fn erase<'a, P: ProductErasure<S::UnitOfWork> + ?Sized>(
@@ -208,6 +210,7 @@ where
             if let Some(outcome) = replay_outcome(previous)? {
                 return Ok(outcome);
             }
+            let further = self.lock_subjects(&mut work, subject, product).await?;
             self.store
                 .guard(&mut work, subject, authenticated_at)
                 .await?;
@@ -223,6 +226,9 @@ where
             self.store
                 .record_operation(&mut work, subject, key, &outcome)
                 .await?;
+            for further_subject in &further {
+                self.store.fence_subject(&mut work, further_subject).await?;
+            }
             self.record_erased(&mut work, subject, outcome.operation_id)
                 .await?;
             let IdentityRetention::Delete {
@@ -249,6 +255,25 @@ where
                 .await)
         };
         async move { record_result(Step::ProductErase, erased.await) }.instrument(span)
+    }
+    /// Locks `subject` and the product's further subjects in one call and returns the further ones.
+    /// The product names them once to learn what to lock and once under the locks, where a guarded
+    /// write can no longer link another.
+    async fn lock_subjects<P: ProductErasure<S::UnitOfWork> + ?Sized>(
+        &self,
+        work: &mut S::UnitOfWork,
+        subject: &str,
+        product: &P,
+    ) -> Result<BTreeSet<String>, ErasureError> {
+        let named = further_subjects(work, subject, product).await?;
+        let subjects: Vec<&str> = named.iter().map(String::as_str).chain([subject]).collect();
+        self.store.lock_subjects(work, &subjects).await?;
+        let further = further_subjects(work, subject, product).await?;
+        if further.is_subset(&named) {
+            Ok(further)
+        } else {
+            Err(ErasureError::SubjectsChanged)
+        }
     }
     async fn record_erased(
         &self,
@@ -302,6 +327,19 @@ impl<D, A, S: ErasureStore> ErasureService<D, A, S> {
             Ok(())
         }
     }
+}
+
+async fn further_subjects<U, P: ProductErasure<U> + ?Sized>(
+    work: &mut U,
+    subject: &str,
+    product: &P,
+) -> Result<BTreeSet<String>, ErasureError> {
+    let mut further = BTreeSet::from_iter(product.further_subjects(work, subject).await?);
+    further.remove(subject);
+    for further_subject in &further {
+        validate_subject(further_subject)?;
+    }
+    Ok(further)
 }
 
 /// Keeps workers off a job while its inline attempt runs without a database lock.

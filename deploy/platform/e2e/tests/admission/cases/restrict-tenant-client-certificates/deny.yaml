@@ -5,7 +5,7 @@ metadata:
   namespace: e2e-tenant
 spec:
   secretName: admission-redis-client
-  commonName: other-tenant
+  commonName: other.e2e-tenant.svc
   duration: 1h
   privateKey:
     algorithm: ECDSA

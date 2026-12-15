@@ -100,6 +100,7 @@ mod extract;
 mod idempotency;
 mod locale;
 mod middleware;
+mod nul_refusal;
 mod options;
 mod precondition;
 pub mod retry;
@@ -130,6 +131,7 @@ pub use middleware::{
     current_deadline, extract_trace_context, inject_current_trace_context, inject_trace_context,
     layers,
 };
+pub use nul_refusal::{NulInJson, RefuseNul, RefuseNulLayer, refuse_nul};
 pub use options::{HttpOptions, HttpOptionsError, JsonRejectionCodes, ResponseCachePolicy};
 pub use precondition::{
     InvalidEtagPrefix, InvalidIfMatch, MAX_ETAG_PREFIX_BYTES, PreconditionError, Revision,

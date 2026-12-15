@@ -390,6 +390,7 @@ class ReleaseTrainFilesTest(unittest.TestCase):
                 "scripts/check-example-lockfiles.py",
                 "scripts/process_runner.py",
                 "scripts/cli_install.py",
+                "scripts/step_count.py",
                 "templates/common/CHANGELOG.md",
                 "README.md",
             ]:
@@ -664,6 +665,7 @@ class ReleaseTrainExampleLockfilesTest(unittest.TestCase):
             "scripts/process_runner.py",
             "scripts/cli_install.py",
             "scripts/check-version-coherence.py",
+            "scripts/step_count.py",
         ):
             destination = root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -733,14 +735,15 @@ class ReleaseTrainExampleLockfilesTest(unittest.TestCase):
             manifest = json.loads((ROOT / f"typescript/packages/{name}/package.json").read_text())
             manifests[name] = {"name": manifest["name"], "version": "0.7.1"}
             if name == "suite-client":
+                peers = [
+                    dependency
+                    for dependency in manifest["peerDependencies"]
+                    if dependency.startswith("@baukit/")
+                ]
                 manifests[name].update(
                     {
-                        "peerDependencies": {
-                            dependency: "^0.7.1" for dependency in manifest["peerDependencies"]
-                        },
-                        "devDependencies": {
-                            dependency: "workspace:*" for dependency in manifest["peerDependencies"]
-                        },
+                        "peerDependencies": {dependency: "^0.7.1" for dependency in peers},
+                        "devDependencies": {dependency: "workspace:*" for dependency in peers},
                     }
                 )
         for name, manifest in manifests.items():

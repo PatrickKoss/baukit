@@ -66,7 +66,8 @@ tests too. Set `features = "all"` when the step passes `--all-features`. A packa
 `backend/` needs its own entry.
 
 A `[[not_run]]` entry that matches no file, or only files that a step runs, fails, so the list cannot go
-stale.
+stale. With `optional = true` the entry passes in both cases. Use it for files that a template brings and a
+product may drop or run itself.
 
 ## Tests that started to run
 

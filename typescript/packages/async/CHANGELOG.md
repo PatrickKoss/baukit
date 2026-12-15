@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 0.48.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.48.0 train.
+
 ## 0.47.1
 
 ### Patch Changes

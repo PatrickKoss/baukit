@@ -59,6 +59,7 @@ cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
+template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
 fixture-ts-packages ts ts-install selected fixtures,native-android
 ts-unused ts ts-install selected -
@@ -607,6 +608,12 @@ step_ts_duplicates() {
   merge_base=$(git merge-base "${BAUKIT_GATE_BASE:-origin/main}" HEAD)
   (cd typescript && counted env PYTHONPATH=../scripts python3 ../templates/common/__strict__/scripts/new-clones.py "$merge_base" node_modules/.bin/jscpd)
 }
+step_template_duplicates() {
+  cli_built fixture-cli
+  [ -n "${BAUKIT_CLI_BUILT:-}" ] || cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  counted env PYTHONPATH=templates/common/scripts python3 scripts/template_duplicates.py \
+    cli/target/debug/baukit typescript/node_modules/.bin/jscpd
+}
 step_package_dependencies() { counted python3 scripts/check-package-dependencies.py; }
 run_browser_suite() {
   browser_report=$gate_log_dir/counts/ts-browser-$1.xml
@@ -688,7 +695,7 @@ step_target_dirs() {
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
     model-traces) echo rust/target/model-traces ;;
     vectors | twin-diff) echo rust/target/vectors ;;
-    cli-* | baukit-check | fixture-cli) echo cli/target ;;
+    cli-* | baukit-check | fixture-cli | template-duplicates) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
     proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;

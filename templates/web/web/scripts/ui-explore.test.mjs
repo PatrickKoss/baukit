@@ -28,7 +28,8 @@ import { createServer } from 'node:http';
 if (process.env.FAKE_VITE === 'fails') process.exit(1);
 writeFileSync('vite.pid', String(process.pid));
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
-createServer((_request, response) => response.end('ok')).listen(port, 'localhost');
+const reply = (response) => response.writeHead(process.env.FAKE_VITE === 'refuses' ? 503 : 200).end('ok');
+createServer((_request, response) => reply(response)).listen(port, 'localhost');
 `;
 // Like Bombadil, it starts Chrome in a process group of its own and leaves it running on SIGTERM.
 const BOMBADIL = `
@@ -154,6 +155,12 @@ for (const code of [0, 1]) {
   });
 }
 
+test('a server that refuses exits 1 with its last answer', async () => {
+  const run = await start({ FAKE_VITE: 'refuses', UI_EXPLORE_START_MS: '500' });
+  assert.equal(await run.exit, 1);
+  assert.match(run.stderr, /did not start \(last answer: status 503\)/);
+});
+
 for (const [signal, code] of [
   ['SIGINT', 130],
   ['SIGTERM', 143],
@@ -215,5 +222,5 @@ test('a failed build or a server that does not start exits 1', async () => {
 
   const run = await start({ FAKE_VITE: 'fails' });
   assert.equal(await run.exit, 1);
-  assert.match(run.stderr, /did not start/);
+  assert.match(run.stderr, /did not start \(it ended\)/);
 });

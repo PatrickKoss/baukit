@@ -106,6 +106,22 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         Ok(receipt)
     }
 
+    async fn lock_subjects(
+        &self,
+        work: &mut PgUnitOfWork,
+        subjects: &[&str],
+    ) -> Result<(), ErasureError> {
+        Self::lock_subjects(self, work.connection(), subjects).await
+    }
+
+    async fn fence_subject(
+        &self,
+        work: &mut PgUnitOfWork,
+        subject: &str,
+    ) -> Result<(), ErasureError> {
+        Self::fence_subject(self, work.connection(), subject).await
+    }
+
     async fn guard(
         &self,
         work: &mut PgUnitOfWork,

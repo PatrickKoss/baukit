@@ -66,7 +66,7 @@ spec:
             {{- with .Values.worker.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with include "baukit-app.envFrom" . }}
+          {{- with include "baukit-app.envFrom" (dict "root" . "process" "worker") }}
           {{- . | nindent 10 }}
           {{- end }}
           {{- if and .Values.worker.ops.enabled .Values.worker.startupProbe.enabled }}

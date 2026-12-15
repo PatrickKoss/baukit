@@ -3,7 +3,8 @@
 Headless suite linking for web and native clients. The package exports a typed
 HTTP client, OAuth session handling, authorize and connected-app state, return URL
 and native intent guards, peer opening, notices, and English, German and Spanish
-messages. It imports no React, Expo or browser globals.
+messages. It imports no Expo module. React hooks are in `@baukit/suite-client/react`, and
+only that subpath needs React.
 
 ## Client and session
 
@@ -43,6 +44,74 @@ from the connection announcement. A later `load()` clears `completed`.
 Share one `SuiteNavigationStore` between this caller and `SuiteLinkedMachine`.
 Its announcement guard deduplicates the native auth-session result and redirect
 notice by request id. The session redeems the code once even if both paths fire.
+
+## Runtime and storage
+
+`createSuiteRuntime` builds the client, the session and the stores for one signed-in
+account. The [suite guide](../../../docs/guide/suite-and-platform.md#the-client-side) has
+one example for web and one for Expo.
+
+- `transport` is your authenticated transport. `suiteFetchTransport({ fetch, basePath })`
+  builds one from a `fetch` that adds the token.
+- `isCurrentIdentity` says whether the account of this runtime is still signed in. The
+  runtime asks before and after each request and fails with `unauthenticated` when it is not.
+- `storage` comes from `createSuiteOAuthStorage(port, { product, subject })`. The port has
+  `get`, `set` and `delete`, so a `KeyValueStore` of `@baukit/data-contracts` and the
+  `SecureStoragePort` of `@baukit/auth-native` both fit. The record holds the state nonce, the
+  return URL without a code and the start time. It holds no token and no verifier. Each account has its
+  own record, and an unreadable one is deleted.
+- `native` runs the auth session. Throw for a result that is neither a success nor a
+  cancellation, because `cancelled` tells the user that they cancelled.
+- `loginClaims` allows one automatic sign-in per request, so a sign-in that returns without
+  a session shows an error instead of a loop. The default is `sessionStorage` on web and
+  memory on native.
+
+Call `deactivate()` on a runtime that you replace. `SuiteRuntimeProvider` does that for you.
+
+`runtime.store` is a `SuiteConnectedAppsStore` with `getSnapshot` and `subscribe`. Only its
+newest load publishes a list, and an operation makes every earlier load old. The last good
+list stays after a cancelled, denied or failed operation. `error.source` tells a failed load
+from a failed operation, and `error.details` holds what the server sent.
+
+## React hooks
+
+Put the runtime into `SuiteRuntimeProvider`, then use one hook per screen:
+
+```tsx
+import { useConnectedApps } from '@baukit/suite-client/react';
+
+const { peers, links, busyPeer, busyAction, error, notice, connect, run } = useConnectedApps({
+  noticeToken,
+  onAnnounce: announceNotice,
+});
+const result = await run('beta', 'disconnected', (client) => client.disconnect(linkId));
+if (result === 'done') closeDialog();
+```
+
+- `useConnectedApps` loads on mount. `connect` and `run` never reject: read `error` and
+  `notice`. Map `notice.kind` to your own text. Both resolve with `done`, `failed` or
+  `skipped`, and a connect that the user cancelled is `done`. `notice` and the error of an
+  operation are cleared when the screen unmounts.
+- `useSuiteRefreshOnResume(subscribe)` reloads when the user comes back to the app. A
+  navigation library that keeps a screen mounted reports its focus separately. Call `load`
+  there, and skip the first focus, because the hook loads on mount already.
+- `useSuiteAuthorize({ query, restoring, signedIn, auth })` runs the consent page. `auth` has
+  `signIn`, `signOut` and `displayName`. Reject from `signIn` when the sign-in fails.
+  The `failed` state has the `code` of that error, so reject with a `CodedError` of your own to
+  tell a failed sign-in from a failed account switch. An error without a code becomes
+  `suite_unavailable`. Show a button that calls `approve` in the `redirect` state. A browser can
+  restore this page when the user presses Back, and the button then follows the same URL again.
+- `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
+  callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`.
+- Both page hooks have `retry`. Offer it in the `login` state too, for a user who presses Back
+  at the identity provider.
+
+Only `signedIn: false` starts a sign-in. An `unauthenticated` failure does not. After
+`profile_erased` the consent page waits for the user, also when your 401 handler signed out.
+Offer `switchAccount` there.
+`suiteIntentRoute(scheme, intent)` maps a native intent to a route, and
+`defaultSuiteReplayDate`, `clampSuiteReplayDate` and `isSuiteReplayDate` cover the replay
+date picker.
 
 ## Pages and native intents
 

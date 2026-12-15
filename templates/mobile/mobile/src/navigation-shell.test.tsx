@@ -1,6 +1,6 @@
 {% raw %}import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Platform } from 'react-native';
-import { usePathname, useRouter } from 'expo-router';
+import { usePathname } from 'expo-router';
 import type { SectionTabs } from '@baukit/navigation/expo-router';
 import * as navigation from '@baukit/navigation/native';
 import { NavigationBar, WorkspacePicker } from './navigation-shell';
@@ -10,9 +10,11 @@ import { blendColors } from '@baukit/ui-tokens';
 
 const lightTheme = createTheme('light');
 
+const mockNavigate = jest.fn();
+const mockReplace = jest.fn();
 jest.mock('expo-router', () => ({
   usePathname: jest.fn(),
-  useRouter: jest.fn(),
+  useRouter: () => ({ navigate: mockNavigate, replace: mockReplace }),
 }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 12, left: 0, right: 0 }),
@@ -21,8 +23,6 @@ jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
   return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
-const navigate = jest.fn();
-const replace = jest.fn();
 const openTab = jest.fn();
 const tabs: SectionTabs = {
   navigation: {
@@ -39,14 +39,7 @@ const tabs: SectionTabs = {
 };
 beforeEach(async () => {
   await initializeI18n('en');
-  jest.mocked(useRouter).mockReturnValue({
-    ...jest.requireActual<typeof import('expo-router')>('expo-router').router,
-    navigate,
-    replace,
-  });
   jest.mocked(usePathname).mockReturnValue('/workspace/items');
-  navigate.mockClear();
-  replace.mockClear();
 });
 afterEach(() => {
   jest.restoreAllMocks();
@@ -68,7 +61,7 @@ it('rotates the current compact section and keeps the profile last', async () =>
     nativeEvent: {},
     preventDefault: jest.fn(),
   });
-  expect(navigate).toHaveBeenCalledWith('/workspace/privacy');
+  expect(mockNavigate).toHaveBeenCalledWith('/workspace/privacy');
   const links = screen.getAllByRole('link');
   expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'Profile' }));
 });
@@ -79,7 +72,7 @@ it('opens another compact section as the user left it', async () => {
     preventDefault: jest.fn(),
   });
   expect(openTab).toHaveBeenCalledWith({ name: 'index', params: undefined, merge: true });
-  expect(navigate).not.toHaveBeenCalled();
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
 it.each([false, true])(
   'applies section picker replacement=%s after closing on Android',
@@ -101,8 +94,8 @@ it.each([false, true])(
       nativeEvent: {},
       preventDefault: jest.fn(),
     });
-    expect(navigate).not.toHaveBeenCalled();
-    expect(replace).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
     expect(frames).toHaveLength(1);
     await act(() => {
@@ -111,13 +104,13 @@ it.each([false, true])(
       });
     });
     if (shouldReplace) {
-      expect(replace).toHaveBeenCalledWith('/workspace/privacy');
-      expect(replace).toHaveBeenCalledTimes(1);
-      expect(navigate).not.toHaveBeenCalled();
+      expect(mockReplace).toHaveBeenCalledWith('/workspace/privacy');
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
     } else {
-      expect(navigate).toHaveBeenCalledWith('/workspace/privacy');
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(replace).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith('/workspace/privacy');
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockReplace).not.toHaveBeenCalled();
     }
   },
 );

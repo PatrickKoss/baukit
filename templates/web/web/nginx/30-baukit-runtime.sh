@@ -1,11 +1,12 @@
 #!/bin/sh
-# Validates the BAUKIT_WEB_* runtime values, then writes /runtime-config.json and the CSP and opener
-# policy includes for nginx. The nginx image runs this before it starts and stops when it exits non-zero.
+# Validates the BAUKIT_WEB_* runtime values, then writes /runtime-config.json, index.html with its
+# @NAME@ slots filled, and the CSP and opener policy includes for nginx. The nginx image runs this before it starts and stops when it exits non-zero.
 set -eu
 
 spec_file=${BAUKIT_RUNTIME_SPEC:-/etc/nginx/baukit-web/runtime-values.conf}
 product_dir=${BAUKIT_PRODUCT_DIR:-/etc/nginx/baukit-web/product.d}
 template_file=${BAUKIT_CSP_TEMPLATE:-/etc/nginx/baukit-web/csp-template.txt}
+html_file=${BAUKIT_HTML_FILE:-/usr/share/nginx/html/index.html}
 out_dir=${BAUKIT_RUNTIME_DIR:-/tmp/baukit-web}
 
 newline='
@@ -64,6 +65,11 @@ clerk_origin() {
   printf 'https://%s' "$host"
 }
 
+# Spaces and backticks are escaped too, because they end or open an attribute without quotes.
+html_value() {
+  printf '%s' "$1" | sed "s/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/'/\&#39;/g; s/ /\&#32;/g; s/\`/\&#96;/g"
+}
+
 json_value() {
   case $2 in
     url) check_url "$1" "$3" ;;
@@ -93,10 +99,13 @@ for extra in "$product_dir"/*.values; do
   spec="$spec$newline$(cat "$extra")"
 done
 [ -f "$template_file" ] || fail "missing CSP template $template_file"
+[ -f "$html_file" ] || fail "missing page $html_file"
 
 mkdir -p "$out_dir"
 slots_file="$out_dir/slots"
 : >"$slots_file"
+html_slots_file="$out_dir/html-slots"
+: >"$html_slots_file"
 json=''
 known=' '
 while read -r name kind required key rest; do
@@ -129,6 +138,7 @@ while read -r name kind required key rest; do
         ;;
     esac
     printf '%s\n' "$name" >>"$slots_file"
+    printf '%s\n' "$name" >>"$html_slots_file"
     continue
   fi
   case $value in
@@ -144,6 +154,7 @@ while read -r name kind required key rest; do
     clerk-key) slot=$(clerk_origin "$name" "$value") ;;
   esac
   printf '%s %s\n' "$name" "$slot" >>"$slots_file"
+  printf '%s %s\n' "$name" "$(html_value "$value")" >>"$html_slots_file"
   json="$json${json:+,}\"$key\":$encoded"
 done <<EOF
 $spec
@@ -216,10 +227,47 @@ case $policy in
   *'"'* | *'$'* | *\\* | *'{'* | *'}'*) fail "the rendered CSP contains a character nginx would interpret" ;;
 esac
 
+# The CSP allows inline scripts by their hash, so <script> and <style> keep their text. A comment
+# keeps its text too, because a tag named in it starts no script.
+LC_ALL=C awk '
+  function filled(text,    result, slot) {
+    result = ""
+    while (match(text, /@[A-Z][A-Z0-9_]*@/)) {
+      slot = substr(text, RSTART + 1, RLENGTH - 2)
+      if (!(slot in value)) {
+        print "baukit-web: index.html uses @" slot "@, which no runtime value declares" > "/dev/stderr"
+        failed = 1
+        exit 1
+      }
+      result = result substr(text, 1, RSTART - 1) value[slot]
+      text = substr(text, RSTART + RLENGTH)
+    }
+    return result text
+  }
+  FILENAME == ARGV[1] { value[$1] = substr($0, length($1) + 2); next }
+  { page = page $0 "\n" }
+  END {
+    if (failed) exit 1
+    while (match(tolower(page), /<!--|<(script|style)[ \t\r\n>]/)) {
+      opening = substr(tolower(page), RSTART, RLENGTH)
+      closing = opening == "<!--" ? "-->" : "</" substr(opening, 2, RLENGTH - 2)
+      before = substr(page, 1, RSTART - 1)
+      page = substr(page, RSTART)
+      raw_end = index(tolower(page), closing)
+      if (raw_end == 0) raw_end = length(page) + 1
+      printf "%s%s", filled(before), substr(page, 1, raw_end - 1)
+      page = substr(page, raw_end)
+    }
+    printf "%s", filled(page)
+  }
+' "$html_slots_file" "$html_file" >"$out_dir/index.html.tmp" || exit 1
+rm -f "$html_slots_file"
+mv "$out_dir/index.html.tmp" "$out_dir/index.html"
+
 printf '%s%s%s\n' '{' "$json" '}' >"$out_dir/runtime-config.json.tmp"
 mv "$out_dir/runtime-config.json.tmp" "$out_dir/runtime-config.json"
 printf 'add_header Content-Security-Policy "%s" always;\n' "$policy" >"$out_dir/csp.conf.tmp"
 mv "$out_dir/csp.conf.tmp" "$out_dir/csp.conf"
 printf 'add_header Cross-Origin-Opener-Policy %s always;\n' "$opener_policy" >"$out_dir/opener-policy.conf.tmp"
 mv "$out_dir/opener-policy.conf.tmp" "$out_dir/opener-policy.conf"
-printf 'baukit-web: wrote %s/runtime-config.json and the security headers\n' "$out_dir"
+printf 'baukit-web: wrote %s/runtime-config.json, index.html and the security headers\n' "$out_dir"

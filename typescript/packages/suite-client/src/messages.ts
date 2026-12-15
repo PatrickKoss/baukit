@@ -11,6 +11,7 @@ export const enSuite = {
   'Connection details': 'Connection details',
   'Connect apps': 'Connect apps',
   'Connecting...': 'Connecting...',
+  Continue: 'Continue',
   'Switch account': 'Switch account',
   'Connect {app} with your {product} account {name}?':
     'Connect {app} with your {product} account {name}?',
@@ -126,6 +127,7 @@ export const deSuite = {
   'Connection details': 'Verbindungsdetails',
   'Connect apps': 'Apps verbinden',
   'Connecting...': 'Verbindung wird hergestellt...',
+  Continue: 'Weiter',
   'Switch account': 'Konto wechseln',
   'Connect {app} with your {product} account {name}?':
     '{app} mit deinem {product}-Konto {name} verbinden?',
@@ -247,6 +249,7 @@ export const esSuite = {
   'Connection details': 'Detalles de la conexión',
   'Connect apps': 'Conectar aplicaciones',
   'Connecting...': 'Conectando...',
+  Continue: 'Continuar',
   'Switch account': 'Cambiar de cuenta',
   'Connect {app} with your {product} account {name}?':
     '¿Conectar {app} con tu cuenta de {product} {name}?',

@@ -6,14 +6,19 @@ use axum::{
     http::request::Parts,
 };
 use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 
-use crate::{ApiError, JsonRejectionCodes};
+use crate::{
+    ApiError, JsonRejectionCodes, NulInJson,
+    nul_refusal::{holds_escaped_nul, refused},
+};
 
 /// A JSON body extractor whose rejections use Baukit's standard error envelope.
 ///
 /// This delegates parsing to Axum's [`Json`] extractor. The configured JSON
 /// rejection mode maps failures to safe [`ApiError`] values containing the
-/// current request ID.
+/// current request ID. Inside [`refuse_nul`](crate::refuse_nul) it also refuses a body
+/// that holds a NUL character.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ApiJson<T>(
     /// The successfully deserialized request body.
@@ -33,8 +38,16 @@ where
             .get::<JsonRejectionCodes>()
             .cloned()
             .unwrap_or_default();
-        Json::<T>::from_request(request, state)
-            .await
+        let nul = request.extensions().get().copied().unwrap_or_default();
+        let parsed = match nul {
+            NulInJson::Allowed => Json::<T>::from_request(request, state).await,
+            NulInJson::Refused => match Json::<Box<RawValue>>::from_request(request, state).await {
+                Ok(Json(body)) if holds_escaped_nul(body.get()) => return Err(refused("body")),
+                Ok(Json(body)) => Json::from_bytes(body.get().as_bytes()),
+                Err(rejection) => Err(rejection),
+            },
+        };
+        parsed
             .map(|Json(value)| Self(value))
             .map_err(|rejection| ApiError::json_rejection(&rejection, &codes))
     }

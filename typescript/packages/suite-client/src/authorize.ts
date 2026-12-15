@@ -1,12 +1,7 @@
 import { isNonEmptyString } from '@baukit/type-guards';
 import type { SuiteClient } from './api.js';
-import {
-  suiteErrorCode,
-  suiteErrorDetails,
-  type SuiteErrorDetails,
-  type AuthorizationInput,
-  type AuthorizationPreview,
-} from './api.js';
+import type { SuiteErrorDetails, AuthorizationInput, AuthorizationPreview } from './api.js';
+import { suiteFailure } from './failure.js';
 export type AuthorizeState =
   | { readonly type: 'loading' | 'login' | 'framed' | 'web_required' | 'invalid' | 'submitting' }
   | { readonly type: 'consent' | 'hint_mismatch'; readonly preview: AuthorizationPreview }
@@ -92,12 +87,7 @@ export class SuiteAuthorizeMachine {
     }
   }
   private fail(error: unknown): AuthorizeState {
-    const details = suiteErrorDetails(error);
-    return this.set({
-      type: 'failed',
-      code: suiteErrorCode(error),
-      ...(details === undefined ? {} : { details }),
-    });
+    return this.set({ type: 'failed', ...suiteFailure(error) });
   }
   private set(state: AuthorizeState): AuthorizeState {
     this.#state = state;

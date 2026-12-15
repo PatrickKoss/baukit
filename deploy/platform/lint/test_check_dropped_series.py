@@ -21,6 +21,12 @@ spec:
           - action: drop
             regex: (apiserver_watch_list|etcd_request_duration)(_[a-z]+)*_bucket
             sourceLabels: [__name__]
+    kubelet:
+      serviceMonitor:
+        metricRelabelings:
+          - action: drop
+            regex: (apiserver|workqueue)_.*
+            sourceLabels: [__name__]
 """
 KYVERNO = """apiVersion: v1
 kind: ConfigMap
@@ -80,6 +86,19 @@ class DroppedSeriesTest(unittest.TestCase):
     def test_bucket_drop_limited_by_le_does_not_count(self) -> None:
         status, errors = self.run_check("rate(apiserver_request_duration_seconds_bucket[5m]) > 1")
         self.assertEqual((status, errors), (0, ""))
+
+    def test_a_kubelet_drop_counts_only_for_a_query_of_that_job(self) -> None:
+        status, errors = self.run_check('workqueue_depth{job="kubelet", metrics_path="/metrics"}')
+        self.assertEqual(status, 1)
+        self.assertIn("reads workqueue_depth", errors)
+        for query in (
+            'workqueue_depth{job="apiserver"}',
+            'workqueue_depth{job=~"apiserver|kubelet"}',
+            'workqueue_depth{namespace="flux-system"}',
+            "sum(workqueue_depth)",
+        ):
+            with self.subTest(query):
+                self.assertEqual(self.run_check(query), (0, ""))
 
 
 if __name__ == "__main__":

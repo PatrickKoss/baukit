@@ -166,6 +166,9 @@ pub enum DataSubjectError {
     /// A database operation failed, without exposing its diagnostic content.
     #[error("data subject database unavailable")]
     Database,
+    /// PostgreSQL or its pool serves nobody right now. The same call can succeed later.
+    #[error("data subject database is down")]
+    Unavailable,
     /// A durable enqueue or lease operation failed.
     #[error("data subject job store unavailable")]
     Jobs,
@@ -192,6 +195,9 @@ impl From<sqlx::Error> for DataSubjectError {
             error = baukit_jobs::database_error_without_values(&error),
             "data subject storage failed"
         );
+        if baukit_jobs::is_database_outage(&error) {
+            return Self::Unavailable;
+        }
         Self::Database
     }
 }
@@ -201,6 +207,9 @@ impl From<baukit_jobs::StoreError> for DataSubjectError {
             error = error.without_values(),
             "data subject job storage failed"
         );
+        if error.is_database_outage() {
+            return Self::Unavailable;
+        }
         Self::Jobs
     }
 }

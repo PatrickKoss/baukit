@@ -89,6 +89,7 @@ describe('breaker-v1.json against the origin cooldown', () => {
         networkFailureThreshold: integer(policy, 'consecutive_timeouts'),
         networkFailureCooldownMs: integer(policy, 'open_base_ms'),
         maxCooldownMs: integer(policy, 'open_max_ms'),
+        maxRetryAfterHoldMs: integer(policy, 'open_max_ms'),
         jitterPercent: integer(policy, 'jitter_percent'),
         random: () => jitter,
       },

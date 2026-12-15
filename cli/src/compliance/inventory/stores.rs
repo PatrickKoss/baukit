@@ -235,11 +235,11 @@ pub fn play_data_safety(inventory: &Inventory) -> String {
         "- Do you provide a way for users to request that their data is deleted? {}",
         yes_no(deletes)
     );
-    if !inventory.store.account_deletion_url.is_empty() {
+    if !inventory.store.account_deletion_url.production.is_empty() {
         let _ = writeln!(
             out,
             "- Account deletion URL: {}",
-            inventory.store.account_deletion_url
+            inventory.store.account_deletion_url.production
         );
     }
     out.push_str("\n## Data types\n\n");
@@ -294,7 +294,7 @@ location = "US"
 data = ["user-content"]
 
 [store]
-account_deletion_url = "https://example.com/delete"
+account_deletion_url = { testing = "https://testing.example.com/delete", production = "https://example.com/delete" }
 accessed_apis = [{ category = "NSPrivacyAccessedAPICategoryUserDefaults", reasons = ["CA92.1"] }]
 "#;
 

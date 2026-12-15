@@ -77,6 +77,7 @@ def load_values_check() -> ModuleType:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {VALUES_CHECK}")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -302,7 +303,11 @@ def check_containers(documents: list[dict], binaries: Path, sources: Sources) ->
 
 
 def check_overlay(
-    chart: Path, overlay: Path, binaries: Path, placeholders: dict[str, str]
+    chart: Path,
+    overlay: Path,
+    binaries: Path,
+    placeholders: dict[str, str],
+    external_release: bool,
 ) -> tuple[int, list[str]]:
     try:
         documents = deploy_values.documents_of(
@@ -312,12 +317,16 @@ def check_overlay(
             documents = documents + deploy_values.render_release(chart, release)
     except deploy_values.RenderError as error:
         return 0, [str(error)]
+    release_expected = bool(deploy_values.helm_releases(documents)) or not external_release
     sources = Sources(
         secrets=deploy_values.secret_keys(documents),
         config_maps=config_maps(documents),
         placeholders=placeholders,
     )
-    return check_containers(documents, binaries, sources)
+    checked, errors = check_containers(documents, binaries, sources)
+    if checked == 0 and not errors and release_expected:
+        errors = [NO_PROCESS + deploy_values.other_charts(documents)]
+    return checked, errors
 
 
 def product_placeholders(root: Path) -> dict[str, str]:
@@ -332,9 +341,7 @@ def check(root: Path, chart: Path, binaries: Path, external_release: bool) -> tu
     placeholders = product_placeholders(root)
     overlays = deploy_values.overlays(root)
     for overlay in overlays:
-        checked, failures = check_overlay(chart, overlay, binaries, placeholders)
-        if checked == 0 and not failures and not external_release:
-            failures = [NO_PROCESS]
+        checked, failures = check_overlay(chart, overlay, binaries, placeholders, external_release)
         total += checked
         errors += [f"{overlay.relative_to(root)}: {failure}" for failure in failures]
     if not overlays and not external_release:
@@ -363,7 +370,8 @@ def main(argv: list[str]) -> int:
         print(f"deploy config: {error}", file=sys.stderr)
     if not errors:
         note(process_count(total))
-        print(f"deploy config: {total} processes load the configuration of their overlay")
+        loaded = f"{total} processes load the configuration of their overlay"
+        print(f"deploy config: {loaded if total else deploy_values.EXTERNAL_RELEASE}")
     return 1 if errors else 0
 
 

@@ -1793,7 +1793,10 @@ timeout_multiplier = 3.0
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
 additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
 
-=== 96 backend/.config/nextest.toml
+=== 171 backend/.config/nextest.toml
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 15 }
+
 [[profile.default.overrides]]
 filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
@@ -1825,21 +1828,21 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.47.1"
-baukit-config = "0.47.1"
-baukit-egress = "0.47.1"
-baukit-flags = "0.47.1"
-baukit-http = "0.47.1"
-baukit-openapi = "0.47.1"
-baukit-ops = "0.47.1"
-baukit-ratelimit = "0.47.1"
-baukit-runtime = "0.47.1"
-baukit-sim = "0.47.1"
-baukit-sync = "0.47.1"
-baukit-telemetry = "0.47.1"
-baukit-test = "0.47.1"
-baukit-trace = "0.47.1"
-baukit-jobs = "0.47.1"
+baukit-core = "0.48.0"
+baukit-config = "0.48.0"
+baukit-egress = "0.48.0"
+baukit-flags = "0.48.0"
+baukit-http = "0.48.0"
+baukit-openapi = "0.48.0"
+baukit-ops = "0.48.0"
+baukit-ratelimit = "0.48.0"
+baukit-runtime = "0.48.0"
+baukit-sim = "0.48.0"
+baukit-sync = "0.48.0"
+baukit-telemetry = "0.48.0"
+baukit-test = "0.48.0"
+baukit-trace = "0.48.0"
+baukit-jobs = "0.48.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1956,7 +1959,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.47.1"
+LABEL dev.baukit.version="0.48.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -1965,13 +1968,13 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.47.1"
+LABEL dev.baukit.version="0.48.0"
 ENTRYPOINT ["/app/migrate"]
 
 FROM ${RUNTIME_IMAGE} AS worker
 WORKDIR /app
 COPY --from=builder /out/worker /app/worker
-LABEL dev.baukit.version="0.47.1"
+LABEL dev.baukit.version="0.48.0"
 ENTRYPOINT ["/app/worker"]
 
 === 918 backend/clippy.toml
@@ -2325,7 +2328,7 @@ mod tests {
     }
 }
 
-=== 1036 backend/crates/snapshot-app-bin/src/maintenance.rs
+=== 1111 backend/crates/snapshot-app-bin/src/maintenance.rs
 use baukit_core::maintenance::Purges;
 use baukit_ops::maintenance::Maintenance;
 use jiff::SignedDuration;
@@ -2355,7 +2358,10 @@ pub fn purges(pool: &PgPool) -> Purges {
             SYNCED_TABLES,
             TOMBSTONE_RETENTION,
         ))
-        .with_all(baukit_jobs::PostgresJobStore::new(pool.clone()).purges())
+        .with_all(
+            baukit_jobs::PostgresJobStore::new(pool.clone())
+                .purges(baukit_jobs::FINISHED_JOB_RETENTION),
+        )
 }
 
 === 3172 backend/crates/snapshot-app-bin/src/probe.rs
@@ -3463,13 +3469,59 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 117 backend/tests/composed/mod.rs
+=== 136 backend/tests/composed/mod.rs
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
+mod nul_character;
 mod operator_routes;
 mod router_proptest;
 mod support;
+
+=== 1458 backend/tests/composed/nul_character.rs
+use std::{error::Error, net::SocketAddr};
+
+use axum::http::{Method, StatusCode};
+
+use super::support::{self, Quota};
+
+#[tokio::test]
+async fn a_nul_character_in_the_url_is_a_documented_400() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::GENEROUS)?;
+    let authorization = None;
+    let client: SocketAddr = "10.10.0.1:40000".parse()?;
+    for (method, url, authorization, status) in [
+        (
+            Method::GET,
+            "/items?note=a%00b",
+            authorization,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            Method::GET,
+            "/items/a%00b",
+            authorization,
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let request = support::request(method, url, client, authorization, Vec::new())?;
+        let reply = support::send(&composed.api.router, request).await?;
+        assert_eq!(reply.status, status, "{url}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_urls_count_against_the_rate_limit() -> Result<(), Box<dyn Error>> {
+    let composed = support::compose(&Quota::ONE)?;
+    let client: SocketAddr = "10.10.0.2:40000".parse()?;
+    for status in [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS] {
+        let request = support::request(Method::GET, "/items?note=a%00b", client, None, Vec::new())?;
+        let reply = support::send(&composed.api.router, request).await?;
+        assert_eq!(reply.status, status);
+    }
+    Ok(())
+}
 
 === 982 backend/tests/composed/operator_routes.rs
 use std::{
@@ -4393,7 +4445,7 @@ runbooks = "docs/runbooks"
 
 === 776 baukit.toml
 schema_version = 1
-template_version = "0.47.1"
+template_version = "0.48.0"
 
 [app]
 name = "snapshot-app"
@@ -4417,7 +4469,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.47.1"
+version = "0.48.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4471,7 +4523,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.47.1
+    tag: v0.48.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5012,11 +5064,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.47.1/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.48.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5465,7 +5517,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.47.1 --depth 1 \
+git clone --branch v0.48.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5965,17 +6017,18 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 2016 scripts/check-release.sh
+=== 2199 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
 # Usage: scripts/check-release.sh [--overlay NAME] [--between-releases]
 # BAUKIT_ROOT names a Baukit checkout you reviewed. Without it the script keeps one per version in the
 # user cache, and runs it only when its commit is the one that published the crates in backend/Cargo.lock.
+# BAUKIT_REGISTRY_ADDRESS=HOST=ADDRESS looks up the images of HOST at another address, such as a tunnel.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.47.1
+version=v0.48.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -6007,7 +6060,8 @@ export BAUKIT_TOOLS_DIR
 "$BAUKIT_ROOT/scripts/install-deploy-tools.sh" --only helm,kustomize >&2
 PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   --manifest-path "$BAUKIT_ROOT/cli/Cargo.toml" --bin baukit -- \
-  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" "$@"
+  release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
+  ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
 
 === 3230 scripts/contract-breaking.test.py
 #!/usr/bin/env python3

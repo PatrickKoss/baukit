@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
-use crate::{AuthProvider, Component, Components, QualityProfile, check::rule_names};
+use crate::{
+    AuthProvider, Component, Components, QualityProfile, check::rule_names,
+    release_check::RegistryAddress,
+};
 
 /// The full clap command tree, for help output and documentation tests.
 #[must_use]
@@ -246,6 +249,11 @@ pub struct ReleaseCheckCommand {
     /// and an image of another baukit version as notes. A digest the registry lacks still fails.
     #[arg(long)]
     pub between_releases: bool,
+    /// Another address for a registry that the pins name, for example
+    /// `registry.example.com=registry.example.com:8443` for a tunnel on another port. Repeat it for
+    /// more registries.
+    #[arg(long = "registry-address", value_name = "HOST=ADDRESS")]
+    pub registry_addresses: Vec<RegistryAddress>,
 }
 
 #[derive(Debug, Subcommand)]

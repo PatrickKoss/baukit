@@ -1,6 +1,6 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 
-import { type Browser, chromium, type Page } from 'playwright';
+import { type Browser, chromium, type Page, webkit } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { SECURITY_HEADERS, securityHeaders } from './index.js';
@@ -17,11 +17,20 @@ const APP_PAGE = `<!doctype html><title>app</title><button>Sign in</button><scri
   });
 </script>`;
 
+const START_PATH = '/sign-in-popup.html';
+const OTHER_START_PATH = '/sign-in-start';
+
 const servers: Server[] = [];
 let browser: Browser;
 let headersFor: HeadersFor;
 let app: string;
 let provider: string;
+
+function pageAt(url: string): string {
+  if (url.startsWith('/callback')) return CALLBACK_PAGE;
+  if (url !== START_PATH && url !== OTHER_START_PATH) return APP_PAGE;
+  return `<!doctype html><title>start</title><script>location.href = '${provider}'</script>`;
+}
 
 async function listen(host: string, listener: RequestListener): Promise<string> {
   const server = createServer(listener);
@@ -37,29 +46,27 @@ async function listen(host: string, listener: RequestListener): Promise<string> 
 beforeAll(async () => {
   app = await listen('localhost', ({ url = '/' }, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html', ...headersFor(url) });
-    response.end(url.startsWith('/callback') ? CALLBACK_PAGE : APP_PAGE);
+    response.end(pageAt(url));
   });
   provider = await listen('127.0.0.1', (_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(`<!doctype html><a href="${app}/callback?code=x&state=y">Allow</a>`);
   });
-  browser = await chromium.launch();
 });
 
-afterAll(async () => {
-  await browser.close();
+afterAll(() => {
   for (const server of servers) {
     server.close();
   }
 });
 
-/** Opens the provider in a popup from the app and follows its link back to the callback. */
-async function signIn(): Promise<{ page: Page; popup: Page }> {
+/** Opens `popupUrl` from the app and follows the provider's link back to the callback. */
+async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }> {
   const page = await browser.newPage();
   await page.goto(app);
   await page.evaluate((url) => {
     document.querySelector('button')?.addEventListener('click', () => window.open(url));
-  }, provider);
+  }, popupUrl);
   const opened = page.waitForEvent('popup');
   await page.click('button');
   const popup = await opened;
@@ -69,7 +76,16 @@ async function signIn(): Promise<{ page: Page; popup: Page }> {
   return { page, popup };
 }
 
-describe('a cross-origin sign-in popup', () => {
+describe.each([
+  ['chromium', chromium],
+  ['webkit', webkit],
+])('a cross-origin sign-in popup in %s', (_name, engine) => {
+  beforeAll(async () => {
+    browser = await engine.launch();
+  });
+
+  afterAll(() => browser.close());
+
   beforeEach(() => {
     headersFor = (requestUrl) => securityHeaders({ popupSignIn: true, requestUrl });
   });
@@ -79,6 +95,19 @@ describe('a cross-origin sign-in popup', () => {
 
     expect(await popup.title()).toBe('connected');
     await page.waitForFunction(() => document.title === 'received ?code=x&state=y');
+  });
+
+  it('returns the sign-in result when the popup starts on the sign-in page of the app', async () => {
+    const { page, popup } = await signIn(`${app}${START_PATH}`);
+
+    expect(await popup.title()).toBe('connected');
+    await page.waitForFunction(() => document.title === 'received ?code=x&state=y');
+  });
+
+  it('is cut off when the popup starts on another page of the app', async () => {
+    const { popup } = await signIn(`${app}${OTHER_START_PATH}`);
+
+    expect(await popup.title()).toBe('cut off');
   });
 
   it('is cut off by the headers of a product without popup sign-in', async () => {

@@ -4,6 +4,8 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-14
+
 ## [0.47.1] - 2026-12-14
 
 ## [0.47.0] - 2026-12-14

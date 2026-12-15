@@ -61,3 +61,12 @@ fn openapi_keeps_date_time_and_date_formats_for_jiff_types() {
     assert_eq!(since["type"], "string");
     assert_eq!(since["format"], "date");
 }
+#[test]
+fn openapi_documents_the_outage_answer_on_every_route() {
+    let document = serde_json::to_value(SuiteOpenApi::openapi()).expect("OpenAPI");
+    for (path, item) in document["paths"].as_object().expect("paths") {
+        for (method, operation) in item.as_object().expect("path item") {
+            assert!(operation["responses"]["503"].is_object(), "{method} {path}");
+        }
+    }
+}

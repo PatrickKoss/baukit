@@ -175,6 +175,29 @@ set route-specific body limits, for example with Axum's `DefaultBodyLimit`.
 
 The global `HttpOptions::body_size_limit` uses the configured body-too-large code.
 
+### NUL characters
+
+PostgreSQL cannot store U+0000 in `text` and `jsonb`. Add `refuse_nul()` to the product's router, and a
+request with the character gets `400 validation_failed` with the detail `url` or `body` instead of a failed
+database write:
+
+```rust
+use axum::{Extension, Router, routing::post};
+use baukit_http::{ApiJson, HttpOptions, NulInJson, finalize, refuse_nul};
+
+async fn save(ApiJson(_note): ApiJson<serde_json::Value>) {}
+
+let sync = post(save).layer(Extension(NulInJson::Allowed));
+let routes = Router::new().route("/notes", post(save)).route("/sync", sync);
+let app = finalize(routes.layer(refuse_nul()), HttpOptions::default());
+# let _: Router = app;
+```
+
+The layer checks the path and the query of every route. `ApiJson` checks the body, because it has the whole text
+in memory anyway: a streamed upload stays a stream, and the body limits stay as they are. A handler that reads
+its body with `Bytes` or `axum::Json` uses `baukit_core::limits::check_json_no_nul` itself. Give a route
+`NulInJson::Allowed` when one bad entry must not fail the whole request, as in a sync push.
+
 ## Request locale extraction
 
 `RequestLocale` selects only from product-configured locales. Put `RequestLocaleConfig` in Axum

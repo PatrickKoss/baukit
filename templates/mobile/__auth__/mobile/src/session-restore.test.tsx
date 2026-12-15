@@ -1,0 +1,90 @@
+import { useEffect, useState, type ReactElement } from 'react';
+import { Text } from 'react-native';
+import { act, screen } from '@testing-library/react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { renderRouter } from 'expo-router/testing-library';
+
+import { useSignInReturn } from './sign-in-return';
+
+interface RestoredSession {
+  readonly signedIn: boolean;
+  readonly ready: boolean;
+}
+
+const screenOptions = { headerShown: false };
+
+function LinkedScreen(): ReactElement {
+  const { code } = useLocalSearchParams();
+  return <Text>{`Linked with ${String(code)}`}</Text>;
+}
+
+async function openApp(initialUrl: string) {
+  let restore: (next: RestoredSession) => void = () => undefined;
+  function Layout(): ReactElement {
+    const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
+    useEffect(() => {
+      restore = setSession;
+    }, []);
+    useSignInReturn(session.signedIn, session.ready);
+    return (
+      <Stack screenOptions={screenOptions}>
+        <Stack.Protected guard={!session.signedIn}>
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+        <Stack.Protected guard={session.signedIn}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="delete-profile" />
+          <Stack.Screen name="profile" />
+        </Stack.Protected>
+        <Stack.Screen name="linked" />
+      </Stack>
+    );
+  }
+  await renderRouter(
+    {
+      _layout: Layout,
+      index: () => <Text>Start screen</Text>,
+      'sign-in': () => <Text>Sign-in screen</Text>,
+      'delete-profile': () => <Text>Delete profile screen</Text>,
+      profile: () => <Text>Profile screen</Text>,
+      linked: LinkedScreen,
+    },
+    { initialUrl },
+  );
+  return {
+    restore: (next: RestoredSession) =>
+      act(() => {
+        restore(next);
+      }),
+    restoreAndOpenProfile: () =>
+      act(() => {
+        restore({ signedIn: true, ready: true });
+        router.push('/profile');
+      }),
+  };
+}
+
+it('stays on the opened screen when the app restores the session', async () => {
+  const app = await openApp('/delete-profile');
+  await app.restore({ signedIn: true, ready: true });
+  expect(await screen.findByText('Delete profile screen')).toBeOnTheScreen();
+});
+
+it('keeps the query of a screen that needs no session while the session comes back', async () => {
+  const app = await openApp('/linked?code=one');
+  await app.restore({ signedIn: true, ready: true });
+  expect(await screen.findByText('Linked with one')).toBeOnTheScreen();
+});
+
+it('opens the start screen for a later sign-in when there was no session', async () => {
+  const app = await openApp('/delete-profile');
+  await app.restore({ signedIn: false, ready: true });
+  await app.restore({ signedIn: true, ready: true });
+  expect(await screen.findByText('Start screen')).toBeOnTheScreen();
+});
+
+it('leaves a screen that opened together with the session', async () => {
+  const app = await openApp('/');
+  await app.restoreAndOpenProfile();
+  expect(await screen.findByText('Profile screen')).toBeOnTheScreen();
+});

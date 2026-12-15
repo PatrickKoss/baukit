@@ -4,8 +4,10 @@ export interface CooldownOptions {
   readonly networkFailureThreshold?: number;
   /** First cooldown started by the network failure threshold, in milliseconds. Defaults to 30,000. */
   readonly networkFailureCooldownMs?: number;
-  /** Cap for every cooldown, including doubled ones and `Retry-After` holds. Defaults to 300,000. */
+  /** Cap for a cooldown started by network failures, including doubled ones. Defaults to 300,000. */
   readonly maxCooldownMs?: number;
+  /** Cap for the hold of a `Retry-After`, in milliseconds. Defaults to 3,600,000. */
+  readonly maxRetryAfterHoldMs?: number;
   /** Share in percent taken off a network failure cooldown at random. Defaults to 20. */
   readonly jitterPercent?: number;
   /** Random source in `[0, 1]` for the jitter. Values outside are clamped. Defaults to `Math.random`. */
@@ -21,6 +23,7 @@ export interface CooldownOptions {
 const DEFAULT_NETWORK_FAILURE_THRESHOLD = 5;
 const DEFAULT_NETWORK_FAILURE_COOLDOWN_MS = 30_000;
 const DEFAULT_MAX_COOLDOWN_MS = 300_000;
+const DEFAULT_MAX_RETRY_AFTER_HOLD_MS = 3_600_000;
 const DEFAULT_JITTER_PERCENT = 20;
 const PERCENT = 100;
 const EXPONENT_BASE = 2;
@@ -63,6 +66,7 @@ export class OriginCooldown {
   readonly #threshold: number;
   readonly #networkCooldownMs: number;
   readonly #maxCooldownMs: number;
+  readonly #maxRetryAfterHoldMs: number;
   readonly #jitterRatio: number;
   readonly #random: () => number;
   readonly #now: () => number;
@@ -76,12 +80,14 @@ export class OriginCooldown {
     this.#networkCooldownMs =
       options.networkFailureCooldownMs ?? DEFAULT_NETWORK_FAILURE_COOLDOWN_MS;
     this.#maxCooldownMs = options.maxCooldownMs ?? DEFAULT_MAX_COOLDOWN_MS;
+    this.#maxRetryAfterHoldMs = options.maxRetryAfterHoldMs ?? DEFAULT_MAX_RETRY_AFTER_HOLD_MS;
     const jitterPercent = options.jitterPercent ?? DEFAULT_JITTER_PERCENT;
     if (!Number.isInteger(this.#threshold) || this.#threshold < 1) {
       throw new Error('networkFailureThreshold must be a positive integer');
     }
     assertNonNegative(this.#networkCooldownMs, 'networkFailureCooldownMs');
     assertNonNegative(this.#maxCooldownMs, 'maxCooldownMs');
+    assertNonNegative(this.#maxRetryAfterHoldMs, 'maxRetryAfterHoldMs');
     if (!Number.isFinite(jitterPercent) || jitterPercent < 0 || jitterPercent > PERCENT) {
       throw new Error('jitterPercent must be between 0 and 100');
     }
@@ -101,11 +107,11 @@ export class OriginCooldown {
   }
 
   /**
-   * Blocks the origin, or only `route` on it, for `delayMs` from now, capped, never shortening an
-   * existing cooldown.
+   * Blocks the origin, or only `route` on it, for `delayMs` from now, at most
+   * `maxRetryAfterHoldMs`, never shortening an existing cooldown.
    */
   coolDown(origin: string, delayMs: number, route?: string): void {
-    const until = this.#now() + Math.min(delayMs, this.#maxCooldownMs);
+    const until = this.#now() + Math.min(delayMs, this.#maxRetryAfterHoldMs);
     if (route !== undefined) {
       const key = routeKey(origin, route);
       this.#routes.set(key, Math.max(this.#routeRetryAt(key), until));
