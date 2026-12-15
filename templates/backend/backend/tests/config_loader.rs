@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::File,
     io::{Read, Seek, SeekFrom},
     process::{Command, ExitStatus, Stdio},
@@ -18,6 +18,7 @@ use {{ context.app_crate }}_bin::{ProductConfig, config_loader};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const CHILD_MODE: &str = "BAUKIT_CONFIG_LOADER_TEST_MODE";
+const COVERAGE_PROFILE_FILE: &str = "LLVM_PROFILE_FILE";
 const ENV_PREFIX: &str = "{{ context.app_env }}";
 const ORIGINS: &str = r#"["https://app.example.com", "http://127.0.0.1:5173"]"#;
 const COMMANDS: &[&str] = &[
@@ -226,11 +227,30 @@ fn read_all(file: &mut File) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(bytes)
 }
 
+fn keep_coverage_profile(command: &mut Command, profile_file: Option<OsString>) {
+    if let Some(profile_file) = profile_file {
+        command.env(COVERAGE_PROFILE_FILE, profile_file);
+    }
+}
+
+#[test]
+fn configured_command_keeps_the_coverage_profile_path() {
+    let mut command = Command::new("child");
+    command.env_clear();
+    keep_coverage_profile(&mut command, Some(OsString::from("cov-%p.profraw")));
+    let profile = command
+        .get_envs()
+        .find(|(key, _)| *key == COVERAGE_PROFILE_FILE)
+        .and_then(|(_, value)| value);
+    assert_eq!(profile, Some(OsStr::new("cov-%p.profraw")));
+}
+
 pub fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command {
     let mut command = Command::new(executable);
     let origins = if mode == "empty" { "[]" } else { ORIGINS };
+    command.env_clear();
+    keep_coverage_profile(&mut command, std::env::var_os(COVERAGE_PROFILE_FILE));
     command
-        .env_clear()
         .env(CHILD_MODE, mode)
         .env(format!("{ENV_PREFIX}__HTTP__CORS_ALLOWED_ORIGINS"), origins);
 {% if context.auth_enabled %}    command

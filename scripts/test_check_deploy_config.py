@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import importlib.util
 import io
@@ -164,6 +165,12 @@ class DeployConfigTest(unittest.TestCase):
         self.assertEqual(files["DEMO__PUSH__SENDER"], "mailto:placeholder@example.com")
         self.assertTrue(files["DEMO__DATABASE__URL"].startswith("postgres://"))
         self.assertNotIn("the-real-password", json.dumps(product.seen("api")))
+
+    def test_a_keyring_gets_a_placeholder_in_version_key_form(self) -> None:
+        sources = check.Sources(secrets={}, config_maps={}, placeholders={})
+        version, key = sources.placeholder("DEMO__CREDENTIAL_VAULT__KEYRING").split(":")
+        self.assertEqual(version, "1")
+        self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
 
     def test_a_key_only_one_process_rejects_names_that_process(self) -> None:
         worker = "    worker:\n      image: {tag: 1.0.0}\n"

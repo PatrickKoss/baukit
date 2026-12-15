@@ -59,6 +59,17 @@ async function settledHeadings(page: Page): Promise<readonly string[]> {
   return headings;
 }
 
+/** The scroll position once it stopped changing, because `scroll-behavior: smooth` animates it. */
+async function settledScrollY(page: Page): Promise<number> {
+  let top = Number.NaN;
+  await expect(async () => {
+    const before = top;
+    top = await scrollY(page);
+    expect(top).toBe(before);
+  }).toPass({ intervals: [SETTLED_MS], timeout: LOAD_TIMEOUT_MS });
+  return top;
+}
+
 /** Scrolls a little and remembers the screen as the user leaves it. */
 async function leave(page: Page, screen: string): Promise<Visit> {
   await expectScreen(page, screen);
@@ -66,7 +77,7 @@ async function leave(page: Page, screen: string): Promise<Visit> {
   await page.evaluate((top) => {
     window.scrollBy(0, top);
   }, SCROLL_BY);
-  return { screen, headings, scrollY: await scrollY(page) };
+  return { screen, headings, scrollY: await settledScrollY(page) };
 }
 
 async function expectVisit(page: Page, visit: Visit): Promise<void> {
