@@ -10,6 +10,13 @@
     },
     "test": {
       "dependsOn": ["build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/test-packed-exports.mjs",
+        "$TURBO_ROOT$/scripts/packed-source-maps.mjs",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.gate-reports.ts"
+      ],
       "outputs": []
     },
     "lint": {
