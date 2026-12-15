@@ -10,6 +10,7 @@
 - The admission suite fails when the API server's answer names another policy than the one of the case, and `validate.sh` checks offline that each deny manifest breaks one policy only.
 - Prometheus collects garbage at a heap growth of 50 percent instead of 75 (`prometheusSpec.runtime.goGC`), which leaves more room below its memory limit for a little more CPU time. Upgrade note: the new value only lowers the memory after a restart of the Prometheus pod. A reload of the configuration is not enough, so delete the pod once after the upgrade.
 - Kyverno's background controller has 192Mi of memory instead of 128Mi, which it nearly filled.
+- `lint/image-findings.toml` allows CVE-2026-108472 (command injection in xfs_admin, xfsprogs 7.0.1-r0) for hcloud-csi-driver v2.25.0. No upstream release ships the fixed xfsprogs yet, and the driver never runs xfs_admin. A platform that scans this image with its own allowlist needs the same entry.
 
 ## [0.47.1] - 2026-12-14
 
