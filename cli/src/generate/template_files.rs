@@ -29,6 +29,8 @@ const TEMPLATE_OWNED: &[&str] = &[
     ".github/workflows/**",
     // The Corepack lockfile that the workflows install from.
     ".github/corepack/**",
+    // The runner labels actionlint accepts in the owned workflows.
+    ".github/actionlint.yaml",
     // Docs that describe the owned tooling.
     "docs/quality-gate.md",
     "docs/gate-remote-hosts.md",
