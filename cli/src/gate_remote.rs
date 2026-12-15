@@ -20,6 +20,9 @@ pub struct RemoteStep {
     /// Variables of this host that the step also gets there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub environment: Vec<String>,
+    /// Most workers the step gets on that host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workers: Option<NonZeroU32>,
 }
 
 #[cfg(test)]
@@ -28,7 +31,8 @@ mod tests {
 
     #[test]
     fn a_step_survives_a_round_trip() {
-        let source = "memory-gib = 9\nshards = 2\nprepare = []\nenvironment = [\"E2E_PORT\"]\n";
+        let source =
+            "memory-gib = 9\nshards = 2\nprepare = []\nenvironment = [\"E2E_PORT\"]\nworkers = 3\n";
         let step: RemoteStep =
             toml::from_str(source).unwrap_or_else(|error| panic!("parse: {error}"));
         assert_eq!(step.memory_gib.get(), 9);
@@ -42,6 +46,7 @@ mod tests {
             "shards = 2\n",
             "memory-gib = 0\n",
             "memory-gib = 8\nshards = 0\n",
+            "memory-gib = 8\nworkers = 0\n",
             "memory-gib = 8\nhost = \"builder\"\n",
         ] {
             assert!(toml::from_str::<RemoteStep>(source).is_err(), "{source}");

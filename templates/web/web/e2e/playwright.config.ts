@@ -50,7 +50,7 @@ export default defineConfig({
     { name: 'mobile-safari', ...webkitProject, use: { ...devices['iPhone 14'] } },
   ],
   webServer: {
-    command: `pnpm exec vite preview --host localhost --port ${String(port)} --strictPort`,
+    command: `node node_modules/vite/bin/vite.js preview --host localhost --port ${String(port)} --strictPort`,
     cwd: webRoot,
     url: baseURL,
     reuseExistingServer: process.env['CI'] === undefined,
