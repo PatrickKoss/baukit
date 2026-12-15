@@ -16,6 +16,11 @@ PORTS = STACK.FixturePorts(api=8180, ops=9190, keycloak=8181)
 
 
 class WebSessionStackTest(unittest.TestCase):
+    def setUp(self) -> None:
+        user = patch.object(STACK, "container_user", return_value="1000:1000")
+        user.start()
+        self.addCleanup(user.stop)
+
     def test_override_publishes_no_host_ports_and_shares_the_keycloak_network(self) -> None:
         override = STACK.compose_override(
             Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
