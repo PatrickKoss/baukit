@@ -4,6 +4,7 @@
 
 {% if context.quality_strict and not context.web %}- `scripts/quality-gate.sh` defines `use_playwright_report` in every product. Before, a product step that ran Playwright outside `web/` ended with exit 127. Copy the file, and drop a definition of your own from `scripts/quality-gate.local.sh`.
 {% endif %}{% if context.backend %}- `scripts/backend-image-smoke.sh` replaces `@DATABASE_URL@` in `backend/image-smoke.env` with the URL of its fresh database. Before, an API with a second database setting never started, because the database has a random name. Copy the script with its test, and write for example `{{ context.app_env }}__APP_DATABASE__URL=@DATABASE_URL@`.
+{% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` starts the image with `BAUKIT_WEB_WORKOS_CLIENT_ID=client_smoke` when the caller sets none, as it does for the Clerk key. Before, the image check of a WorkOS product failed until its local step passed a client id. Copy the script, and drop that value from `scripts/quality-gate.local.sh`.
 {% endif %}
 ## [0.48.0] - 2026-12-14
 

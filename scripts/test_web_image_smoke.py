@@ -16,13 +16,17 @@ DOCKER = """#!/bin/sh
 printf '%s\\n' "$*" >>"$SMOKE_DOCKER_LOG"
 case "$1 $2" in
   "run --rm") printf "script-src 'self'\\n" ;;
-  "run -d") printf 'container\\n' ;;
+  "run -d")
+    while [ "$#" -gt 0 ] && [ "$1" != --env-file ]; do shift; done
+    [ "$#" -lt 2 ] || cat "$2" >>"$SMOKE_DOCKER_LOG"
+    printf 'container\\n' ;;
   "port container") printf '%s\\n' "$SMOKE_ADDRESS" ;;
   "ps "*) printf 'container\\n' ;;
 esac
 """
 HANGING_DOCKER = DOCKER.replace("printf '%s\\n' \"$SMOKE_ADDRESS\"", "exec sleep 60")
 WAIT_SECONDS = 20
+SPEC = "API_URL url required apiUrl\n"
 POLICY = "script-src 'self'; connect-src https://api.smoke.example.test; frame-ancestors 'none'"
 
 
@@ -57,11 +61,11 @@ def handler(asset: str) -> type[http.server.BaseHTTPRequestHandler]:
     return Image
 
 
-def write_product(root: Path, files: list[str], docker: str) -> dict[str, str]:
+def write_product(root: Path, files: list[str], docker: str, spec: str = SPEC) -> dict[str, str]:
     """Returns the environment that puts the fake docker on PATH."""
     for file in files:
         (root / file).parent.mkdir(parents=True, exist_ok=True)
-        (root / file).write_text("API_URL url required apiUrl\n")
+        (root / file).write_text(spec)
     (root / "web/scripts").mkdir(parents=True, exist_ok=True)
     shutil.copy(SMOKE, root / "web/scripts/image-smoke.sh")
     program = root / "bin/docker"
@@ -77,10 +81,12 @@ def write_product(root: Path, files: list[str], docker: str) -> dict[str, str]:
 
 
 class WebImageSmokeTests(unittest.TestCase):
-    def smoke(self, asset: str, files: list[str], *arguments: str) -> tuple[str, str]:
+    def smoke(
+        self, asset: str, files: list[str], *arguments: str, spec: str = SPEC
+    ) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            environment = write_product(root, files, DOCKER)
+            environment = write_product(root, files, DOCKER, spec)
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler(asset))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
@@ -115,6 +121,19 @@ class WebImageSmokeTests(unittest.TestCase):
         )
         self.assertIn("inline script hash(es) checked", output)
         self.assertIn("build -f ROOT/mobile/Dockerfile.web ", docker)
+
+    def test_a_workos_client_id_gets_a_smoke_value_that_fits_its_pattern(self) -> None:
+        spec = SPEC + (
+            "WORKOS_CLIENT_ID pattern:client_[A-Za-z0-9]+ required-unless:LOCAL_OIDC_ISSUER"
+            " workosClientId\n"
+        )
+        output, docker = self.smoke(
+            "/assets/index-1.js",
+            ["web/package.json", "web/Dockerfile", "web/nginx/runtime-values.conf"],
+            spec=spec,
+        )
+        self.assertIn("inline script hash(es) checked", output)
+        self.assertRegex(docker, r"BAUKIT_WEB_WORKOS_CLIENT_ID=client_[A-Za-z0-9]+\n")
 
     def test_a_stopped_run_removes_its_containers_and_image(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
