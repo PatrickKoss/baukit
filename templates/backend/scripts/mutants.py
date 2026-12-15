@@ -13,6 +13,14 @@ fail the run go first, then the other changed lines, then the rest of the worksp
 budgets come from `[quality.mutants_budget_seconds]` in baukit.toml: `first_run` until one mutant
 was tested, `later` after that. The second run in a row that tests no mutant fails.
 
+cargo-mutants runs the unmutated tests before it tests mutants, to check they pass and to set the
+timeout. The first call that finishes them stores their time in .mutants/baseline.json. Every later
+budgeted call skips them and passes the timeout cargo-mutants would set: that time times
+`timeout_multiplier` of backend/.cargo/mutants.toml, at least 20 seconds. A run that ends after the
+unmutated tests and before the first mutant does not count as one that tested no mutant. `full` and
+`make mutants-diff` always run the unmutated tests and refresh the stored time, so the nightly run
+fails when they do not pass.
+
 `full` mutates the whole workspace, or one shard of it, and refreshes the timing file.
 
 A survivor is a mutant no test caught. It fails the run when its file lies under a `kernels/`
@@ -35,6 +43,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -58,12 +67,17 @@ GATE = Path("scripts", "quality-gate.sh")
 STATE = Path(".mutants")
 NODE_MODULES = "node_modules"
 TIMING = "timing.json"
+BASELINE = "baseline.json"
+MUTANTS_SETTINGS = Path(WORKSPACE, ".cargo", "mutants.toml")
+# cargo-mutants 27.1.0 defaults for the timeout it sets from the unmutated tests.
+DEFAULT_TIMEOUT_MULTIPLIER = 5.0
+MINIMUM_TEST_TIMEOUT_SECONDS = 20
 PROGRESS = "progress.json"
 SETTINGS = "baukit.toml"
 BUDGET_KEY = "mutants_budget_seconds"
 DEFAULT_BUDGET_SECONDS = {"first_run": 300, "later": 60}
 PARTIAL = "partial"
-# One cargo-mutants call tests at most this many mutants; each call first runs the unmutated tests.
+# One cargo-mutants call tests at most this many mutants.
 BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
 RUNS_WITHOUT_A_MUTANT = 2
@@ -220,6 +234,43 @@ def store_timing(state: Path, measured: tuple[float, int], scope: str | None = N
     if scope:
         entry["scope"] = scope
     (state / TIMING).write_text(json.dumps(entry, indent=2, sort_keys=True) + "\n")
+
+
+def baseline_test_seconds(outcomes: dict) -> float | None:
+    """How long the unmutated tests took, or None when they did not run or did not pass."""
+    for outcome in outcomes.get("outcomes", []):
+        if outcome.get("scenario") != "Baseline" or outcome.get("summary") != "Success":
+            continue
+        for phase in outcome.get("phase_results", []):
+            if phase.get("phase") == "Test":
+                return phase.get("duration")
+    return None
+
+
+def store_baseline(state: Path, outcomes: dict) -> bool:
+    """Keep the time of the unmutated tests; False when the outcomes hold none."""
+    seconds = baseline_test_seconds(outcomes)
+    if seconds is None:
+        return False
+    entry = {
+        "test_seconds": seconds,
+        "recorded_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    (state / BASELINE).write_text(json.dumps(entry, indent=2, sort_keys=True) + "\n")
+    return True
+
+
+def skip_baseline(state: Path, root: Path) -> list[str]:
+    """Arguments that reuse the stored time of the unmutated tests; none before it was stored."""
+    path = state / BASELINE
+    if not path.is_file():
+        return []
+    seconds = json.loads(path.read_text())["test_seconds"]
+    settings = root / MUTANTS_SETTINGS
+    configured = tomllib.loads(settings.read_text()) if settings.is_file() else {}
+    multiplier = configured.get("timeout_multiplier", DEFAULT_TIMEOUT_MULTIPLIER)
+    timeout = max(MINIMUM_TEST_TIMEOUT_SECONDS, math.ceil(seconds * multiplier))
+    return ["--baseline=skip", "--timeout", str(timeout)]
 
 
 def load_progress(state: Path) -> Progress:
@@ -402,6 +453,7 @@ class BudgetedRun:
     outcomes: list[dict] = field(default_factory=list)
     tested: int = 0
     built: bool = False
+    measured: bool = False
     failed: bool = False
 
     def run(self) -> None:
@@ -415,8 +467,9 @@ class BudgetedRun:
             ]
             status: int | None = None
             try:
+                baseline = skip_baseline(self.state, ROOT)
                 status = cargo_mutants(
-                    self.database, self.state, output, [*files, *patterns], self.deadline
+                    self.database, self.state, output, [*baseline, *files, *patterns], self.deadline
                 )
             finally:
                 recorded = self.record(read_outcomes(output))
@@ -428,6 +481,7 @@ class BudgetedRun:
         A survivor that fails the run is not recorded as tested, so the next run tests it again.
         """
         found = outcomes.get("outcomes", [])
+        self.measured |= store_baseline(self.state, outcomes)
         self.built |= any(outcome.get("summary") == "Success" for outcome in found)
         names, tested = finished_mutants(outcomes)
         retest = {
@@ -458,9 +512,16 @@ def keep_out_of_the_result_cache() -> None:
 
 
 def report_empty_run(run: BudgetedRun, seconds: float) -> int:
+    keep_out_of_the_result_cache()
+    if run.measured:
+        print(
+            f"mutants: 0 mutants tested in {seconds:.0f} s; the unmutated tests passed and the "
+            "next runs skip them"
+        )
+        note("empty the budget ended after the unmutated tests")
+        return 0
     run.progress.empty_runs += 1
     store_progress(run.state, run.progress)
-    keep_out_of_the_result_cache()
     failed = run.progress.empty_runs >= RUNS_WITHOUT_A_MUTANT
     if failed:
         print(
@@ -534,6 +595,7 @@ def diff(arguments: argparse.Namespace) -> int:
         return 0
     with shared_postgres() as database:
         status = cargo_mutants(database, state, state / "diff", ["--in-diff", str(patch)])
+    store_baseline(state, read_outcomes(state / "diff"))
     print(f"mutants: ran in {time.monotonic() - started:.0f} s")
     if status not in CARGO_FINISHED:
         return 1
@@ -547,6 +609,7 @@ def full(arguments: argparse.Namespace) -> int:
     with shared_postgres() as database:
         status = cargo_mutants(database, state, state / "full", extra)
     outcomes = read_outcomes(state / "full")
+    store_baseline(state, outcomes)
     if measured := seconds_per_mutant(outcomes):
         store_timing(state, measured)
     if status not in CARGO_FINISHED:

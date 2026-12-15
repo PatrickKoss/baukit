@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.backend %}- The root `.dockerignore` leaves out every path a `.gitignore` of the product ignores. Before, the backend image build took `.mutants`, the gate output folders, `web/.env` and `mobile/.env` into its context and the BuildKit cache, because the Dockerfile copies the whole context when `BAUKIT_CONTEXT` is `.`. One run put 31 GB of `.mutants` into the cache. Copy the root `.dockerignore`, and keep your own lines for paths only your product ignores.
+{% endif %}{% if context.quality_strict and context.backend %}- `scripts/mutants.py` runs the unmutated tests once, stores their time in `.mutants/baseline.json`, and later cargo-mutants calls skip them with the timeout that time sets. Before, every batch of the `mutants` step ran the whole unmutated suite first, so a product whose suite takes longer than the budget never tested a mutant and failed after its second empty run. A run that ends after the unmutated tests and before the first mutant no longer counts as empty. Copy `scripts/mutants.py` and `scripts/mutants.test.py`.
 {% endif %}
 ## [0.49.0] - 2026-12-15
 
