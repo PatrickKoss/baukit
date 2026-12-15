@@ -980,6 +980,29 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(variables["BAUKIT_GATE_WORKERS"], str(min(8, memory_gib)))
                 self.assertEqual(variables["NEXTEST_TEST_THREADS"], str(min(6, memory_gib)))
 
+    def test_the_steps_worker_limit_caps_every_worker_variable_on_the_host(self):
+        workers = {"CARGO_BUILD_JOBS": None, "BAUKIT_GATE_WORKERS": None, "E2E_WORKERS": 8}
+        request = {"memory_gib": 64, "worker_memory_mb": 1024, "workers": workers, "max_workers": 3}
+        with unittest.mock.patch.object(host_side.os, "cpu_count", return_value=16):
+            variables = host_side.worker_variables(request)
+        self.assertEqual(set(variables.values()), {"3"})
+
+    def test_the_worker_limit_goes_from_baukit_toml_to_the_host_request(self):
+        settings = {"gate": {"remote": {"rust-tests": {"memory-gib": 8, "workers": 3}}}}
+        self.assertIsNone(remote.remote_error(settings, {"rust-tests": ()}, []))
+        steps = remote.remote_steps(settings)
+        gate = remote.GateFacts(("gate",), "baukit.toml", {"rust-tests": ()}, {}, 1024, {})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "request.json"
+            remote.write_request(remote.Remote(steps), gate, "rust-tests", {}, path)
+            request = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(request["host_request"]["max_workers"], 3)
+        for workers in (0, "3", True):
+            settings = {"gate": {"remote": {"rust-tests": {"memory-gib": 8, "workers": workers}}}}
+            with self.subTest(workers=workers):
+                error = remote.remote_error(settings, {"rust-tests": ()}, [])
+                self.assertIn("workers must be a positive integer", error or "accepted")
+
 
 class HostFileTests(unittest.TestCase):
     def setUp(self):

@@ -48,6 +48,9 @@ path = ["~/.local/share/mise/shims", "~/.cargo/bin"]
 environment = { DOCKER_HOST = "unix:///run/user/1000/docker.sock" }
 ```
 
+`workers = N` in `[gate.remote.STEP]` caps the workers of that step on a host. Without it the host's cores
+and `memory-gib` set them.
+
 A step over its memory limit fails, so start high and lower the limit after you watched the step in
 `systemd-cgtop` on the host. `sh scripts/quality-gate.sh --plan` prints the steps that may leave and
 contacts no host.

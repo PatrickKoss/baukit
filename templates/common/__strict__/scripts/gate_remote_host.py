@@ -488,7 +488,8 @@ def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) ->
 def worker_variables(request: dict) -> dict[str, str]:
     """The gate's worker variables for this host's cores and the memory limit of the step."""
     memory_mb = request["memory_gib"] * MB_PER_GIB
-    cores = max(1, min(os.cpu_count() or 1, memory_mb // max(1, request["worker_memory_mb"])))
+    cores = min(os.cpu_count() or 1, memory_mb // max(1, request["worker_memory_mb"]))
+    cores = max(1, min(cores, request.get("max_workers") or cores))
     return {
         name: str(min(worker_count(name, cores, memory_mb), limit or cores))
         for name, limit in request["workers"].items()
