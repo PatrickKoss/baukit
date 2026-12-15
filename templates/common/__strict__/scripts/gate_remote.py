@@ -771,6 +771,20 @@ def run_request(path: Path, parent: int) -> int:
         return 1
 
 
+def give_back_slots(remote: Remote, log_directory: Path) -> None:
+    """Frees the slots that this run kept on the hosts that took its steps."""
+    names = {name for step in remote.steps for name in claimed_hosts(log_directory, step)}
+    for host in remote.hosts:
+        if host.name not in names or not host.slots:
+            continue
+        request = {"host": host.request(), "run": remote.run.name}
+        stdin = f"{json.dumps(request)}\n".encode()
+        try:
+            checked(host_program(host, remote.run, "release"), PREPARE_TIMEOUT_SECONDS, stdin=stdin)
+        except RemoteError as error:
+            print(f"gate: {host.name} keeps the slot of this run: {error}", flush=True)
+
+
 def commits(git: Git, base: str) -> dict[str, str]:
     """The commits a step needs on the other host: the tree, main and the base it compares with."""
     found = {

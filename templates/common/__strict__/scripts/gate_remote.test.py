@@ -537,6 +537,33 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests passed on builder", self.passing_run())
         self.assertFalse(slot.exists())
 
+    def test_the_run_keeps_its_slot_between_its_steps_and_gives_it_back_at_its_end(self):
+        slot = self.root / "slot"
+        self.hosts_file("builder", slots=[str(slot)])
+        steps = STEPS.replace("LIST\n", "later web rust-tests selected -\nLIST\n").replace(
+            "  *) count",
+            f'  later) cat {slot}/owner > "$HOME/held"; count uncounted "reads" ;;\n  *) count',
+        )
+        self.write("steps.sh", steps.replace("CHECKER", CHECKER))
+        self.commit()
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertIn("baukit gate: remote steps in ", (self.home / "held").read_text())
+        self.assertFalse(slot.exists())
+        (self.root / "hosts/builder/fail").touch()
+        self.failing_run("--no-cache")
+        self.assertFalse(slot.exists())
+
+    def test_a_slot_another_run_holds_is_taken_only_once_it_stayed_idle(self):
+        slot = self.root / "slot"
+        held = host_side.take_slot(slot, "gate in /root for run a", "gate in /root")
+        self.assertTrue(held)
+        self.assertTrue(host_side.take_slot(slot, "gate in /root for run a", "gate in /root"))
+        self.assertFalse(host_side.take_slot(slot, "gate in /root for run b", "gate in /root"))
+        self.assertFalse(host_side.take_slot(slot, "gate in /other for run b", "gate in /other"))
+        idle = time.time() - host_side.SLOT_IDLE_SECONDS - 1
+        os.utime(slot / "owner", (idle, idle))
+        self.assertTrue(host_side.take_slot(slot, "gate in /root for run b", "gate in /root"))
+
     def test_a_step_whose_checkout_moved_fails(self):
         self.write("rust-tests.sh", TESTS + "git checkout --quiet --detach HEAD^\n")
         self.commit()
@@ -635,6 +662,16 @@ class StopTests(RemoteGateCase):
         gate.kill()
         gate.wait()
         self.assert_gone(pids)
+
+    def test_a_killed_gate_gives_the_slot_back(self):
+        slot = self.root / "slot"
+        self.hosts_file("builder", slots=[str(slot)])
+        gate, pids = self.running_gate(BAUKIT_GATE_REMOTE_SILENCE_SECONDS="2")
+        self.assertTrue(slot.exists())
+        gate.kill()
+        gate.wait()
+        self.assert_gone(pids)
+        self.assertFalse(slot.exists())
 
     def test_a_broken_connection_stops_the_step_there_and_fails_it_here(self):
         builder = self.root / "hosts/builder"

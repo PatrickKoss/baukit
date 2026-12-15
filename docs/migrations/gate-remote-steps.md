@@ -80,3 +80,6 @@ Copy `scripts/gate*.py` with their tests, and then:
 1. Name variables such as `BAUKIT_KEYCLOAK_URL` or `OIDC_AUTHORITY` in `environment` of
    `[gate.remote.STEP]` if the step needs them. The gate counts `KEY`, `KEYS`, `AUTH`, `OAUTH` and
    `AUTHORIZATION` as a secret only as a whole word between underscores, so it no longer refuses them.
+2. Copy `docs/gate-remote-hosts.md`. A gate run now keeps the slot it takes on a host from its first step
+   there until the run ends, also when other steps run on your machine in between. A run that dies between
+   two steps leaves the slot for two hours. Delete the folder by hand if you need the host sooner.
