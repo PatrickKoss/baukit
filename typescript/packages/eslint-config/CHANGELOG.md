@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update typescript-eslint from 8.75.0 to 8.76.0. It still accepts TypeScript below 6.1.
+
 ## 0.49.1
 
 ### Patch Changes
