@@ -10,6 +10,12 @@ crates and packages your product uses.
    into its context and the BuildKit cache. Add a line for each path your own `.gitignore` files add. An image
    that copied git-ignored build output now fails with a `not found` error; build that output in a
    `[backend.image] pre_build` step instead.
+2. Strict products with a backend: copy `scripts/mutants.py` and `scripts/mutants.test.py`. The `mutants` step
+   runs the unmutated tests once and stores their time in `.mutants/baseline.json`; later calls skip them. A
+   suite that takes longer than `first_run` no longer makes the step fail before it tests a mutant. Raise
+   `later` in `[quality.mutants_budget_seconds]` until it fits one mutant's run of the whole suite.
+   On the shared PostgreSQL server of `rust-tests` and `mutants`, `container()` of a `baukit-test` fixture is
+   `None`; a test that reaches the container calls `with_own_container()`.
 
 ## Upgrading 0.48 to 0.49
 

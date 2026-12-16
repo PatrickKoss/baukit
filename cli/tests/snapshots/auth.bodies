@@ -8703,7 +8703,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 501 mobile/pnpm-workspace.yaml
+=== 537 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
 
@@ -8721,6 +8721,8 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  semver@6: 6.3.2
+  semver@7: 7.8.6
   terser@5: 5.51.4
   ws@7: 7.5.14
   ws@8: 8.23.1
@@ -17874,7 +17876,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.9.1"
 }
 
-=== 398 web/pnpm-workspace.yaml
+=== 434 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -17889,6 +17891,8 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  semver@6: 6.3.2
+  semver@7: 7.8.6
   terser@5: 5.51.4
   ws@7: 7.5.14
   ws@8: 8.23.1

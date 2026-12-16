@@ -142,7 +142,19 @@ while done < plan["build_steps"]:
     built.write_text(str(done))
 output = Path(arguments[arguments.index("--output") + 1], "mutants.out")
 output.mkdir(parents=True)
-outcomes = [{"scenario": "Baseline", "summary": "Success", "phase_results": [{"duration": 1}]}]
+outcomes = []
+with open(os.environ["FAKE_BASELINES"], "a") as baselines:
+    if "--baseline=skip" in arguments:
+        baselines.write("skip --timeout " + arguments[arguments.index("--timeout") + 1] + "\\n")
+    else:
+        time.sleep(plan.get("baseline_seconds", 0))
+        baselines.write("run\\n")
+        phases = [
+            {"phase": "Build", "duration": 0.5},
+            {"phase": "Test", "duration": plan.get("baseline_test_seconds", 1)},
+        ]
+        outcomes.append({"scenario": "Baseline", "summary": "Success", "phase_results": phases})
+        (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 patterns = [arguments[i + 1] for i, part in enumerate(arguments) if part == "--re"]
 for entry in plan["mutants"]:
     if patterns and not any(re.search(pattern, entry["name"]) for pattern in patterns):
@@ -232,6 +244,7 @@ class DiffStepTest(unittest.TestCase):
             "FAKE_PLAN": str(self.base / "plan.json"),
             "FAKE_CALLS": str(self.base / "calls"),
             "FAKE_SERVER": str(self.base / "server"),
+            "FAKE_BASELINES": str(self.base / "baselines"),
             "PYTHONDONTWRITEBYTECODE": "1",
             "BAUKIT_GATE_LOG_DIR": str(self.logs),
         }
@@ -247,8 +260,8 @@ class DiffStepTest(unittest.TestCase):
             f"[quality.mutants_budget_seconds]\nfirst_run = {first_run}\nlater = {later}\n"
         )
 
-    def plan(self, *entries: dict, build_steps: int = 0) -> None:
-        plan = {"mutants": entries, "build_steps": build_steps}
+    def plan(self, *entries: dict, build_steps: int = 0, **baseline: float) -> None:
+        plan = {"mutants": entries, "build_steps": build_steps, **baseline}
         (self.base / "plan.json").write_text(json.dumps(plan))
 
     def start(self, *arguments: str) -> subprocess.Popen:
@@ -272,6 +285,12 @@ class DiffStepTest(unittest.TestCase):
 
     def mutated(self) -> list[str]:
         return [line.split()[2] for line in self.calls() if line != "start"]
+
+    def baselines(self) -> list[str]:
+        path = self.base / "baselines"
+        lines = path.read_text().splitlines() if path.exists() else []
+        path.unlink(missing_ok=True)
+        return lines
 
     def server(self) -> list[str]:
         path = self.base / "server"
@@ -449,6 +468,32 @@ class DiffStepTest(unittest.TestCase):
         while not condition():
             self.assertLess(time.monotonic(), gives_up, "condition not met in time")
             time.sleep(0.05)
+
+    def test_the_unmutated_tests_run_once_and_set_the_timeout_of_later_calls(self) -> None:
+        settings = self.root / "backend/.cargo/mutants.toml"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("timeout_multiplier = 3.0\n")
+        self.plan(planned("route"), planned("fee", KERNEL), baseline_test_seconds=30.2)
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.baselines(), ["run", "skip --timeout 91"])
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.baselines(), ["skip --timeout 91", "skip --timeout 91"])
+        settings.unlink()
+        self.plan(planned("route", changed=True), baseline_test_seconds=2)
+        self.assertEqual(self.step("--no-budget")[0], 0)
+        self.assertEqual(self.baselines(), ["run"])
+        self.step()
+        self.assertEqual(self.baselines(), ["skip --timeout 20"])
+
+    def test_a_run_that_ends_after_the_unmutated_tests_is_not_an_empty_run(self) -> None:
+        self.budget(2, 2)
+        self.plan(planned("slow", seconds=60), baseline_seconds=0.5)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("the unmutated tests passed and the next runs skip them", output)
+        self.assertTrue(self.not_stored())
+        self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
+        self.assertEqual(self.baselines(), ["run", "skip --timeout 20", "skip --timeout 20"])
 
     def test_a_bad_budget_is_refused(self) -> None:
         self.budget(0, 1)
