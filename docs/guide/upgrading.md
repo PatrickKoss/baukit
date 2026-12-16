@@ -325,6 +325,9 @@ the release for a step that has to happen on one side first. Then roll out the p
    the values in `base` to testing and production at once, while both still run the old images. Put a value that
    needs the new image, such as a process that the old image does not have, into the overlay of an environment
    after that environment runs the new image.
+   Flux can reconcile the new values once against the old chart, before the source controller has fetched the
+   new tag. The HelmRelease then shows a values schema Warning event for that attempt. The next reconcile uses
+   the new chart, and the Warning needs no action.
 2. Let `release.yml` pin the new images in testing. The chart runs the `migrate` image as a Job before it changes
    the pods, so new tables, triggers and grants are there when the new code starts. The old pods still run during
    the Job, so a migration may not remove what they read.
