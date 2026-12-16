@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.49.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.49.1 train.
+- Updated dependencies
+  - @baukit/async@0.49.1
+  - @baukit/integrations-client@0.49.1
+  - @baukit/localization-core@0.49.1
+  - @baukit/type-guards@0.49.1
+
 ## 0.49.0
 
 ### Minor Changes

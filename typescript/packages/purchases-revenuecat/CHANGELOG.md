@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.49.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.49.1 train.
+- Updated dependencies
+  - @baukit/purchases-core@0.49.1
+
 ## 0.49.0
 
 - `RevenueCatModule` takes and returns the new `RevenueCatPackage`, `RevenueCatOffering` and `RevenueCatOfferings` types, which hold only the fields the adapter reads. The `react-native-purchases` default export still fits, and test fakes no longer set deprecated SDK fields.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.1] - 2026-12-16
+
 ## [0.49.0] - 2026-12-15
 
 - The README waits for the Canary to exist before it waits for `Initialized` when a running release turns `canary.enabled` on. Under Flux the first `kubectl wait` failed at once on the missing Canary.

@@ -5,17 +5,28 @@ crates and packages your product uses.
 
 ## Unreleased
 
-1. Copy the template's root `.dockerignore`. It leaves out every path a `.gitignore` of the product ignores, so
+## Upgrading 0.49 to 0.49.1
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.47 or 0.48 applies the 0.48 and 0.49 steps below first. "Strict" means a product
+with `profile = "strict"` in `baukit.toml`.
+
+1. Bump the pins and install the 0.49.1 CLI and skills. Copy every template-owned file that changed, as
+   [Copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files) shows. For a strict
+   backend these are `scripts/mutants.py` and `scripts/mutants.test.py`: the `mutants` step runs the unmutated
+   tests once, stores their time in `.mutants/baseline.json`, and later calls skip them. A suite that takes
+   longer than `first_run` no longer makes the step fail before it tests a mutant. Raise `later` in
+   `[quality.mutants_budget_seconds]` until it fits one mutant's run of the whole suite.
+2. Copy the template's root `.dockerignore`. It leaves out every path a `.gitignore` of the product ignores, so
    the backend image build no longer sends `.mutants`, the gate output folders or `web/.env` and `mobile/.env`
    into its context and the BuildKit cache. Add a line for each path your own `.gitignore` files add. An image
    that copied git-ignored build output now fails with a `not found` error; build that output in a
    `[backend.image] pre_build` step instead.
-2. Strict products with a backend: copy `scripts/mutants.py` and `scripts/mutants.test.py`. The `mutants` step
-   runs the unmutated tests once and stores their time in `.mutants/baseline.json`; later calls skip them. A
-   suite that takes longer than `first_run` no longer makes the step fail before it tests a mutant. Raise
-   `later` in `[quality.mutants_budget_seconds]` until it fits one mutant's run of the whole suite.
-   On the shared PostgreSQL server of `rust-tests` and `mutants`, `container()` of a `baukit-test` fixture is
-   `None`; a test that reaches the container calls `with_own_container()`.
+3. Products with `web/` or `mobile/`: add `semver@6: 6.3.2` and `semver@7: 7.8.6` to the `overrides` of their
+   `pnpm-workspace.yaml` and run `corepack pnpm install`. They fix GHSA-rfgr-cjwv-66j6, which osv-scanner
+   reports.
+4. On the shared PostgreSQL server of `rust-tests` and `mutants`, `container()` of a `baukit-test` fixture is
+   `None`. A test that reaches the container calls `with_own_container()`.
 
 ## Upgrading 0.48 to 0.49
 
