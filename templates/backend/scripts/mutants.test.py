@@ -147,7 +147,15 @@ with open(os.environ["FAKE_BASELINES"], "a") as baselines:
     if "--baseline=skip" in arguments:
         baselines.write("skip --timeout " + arguments[arguments.index("--timeout") + 1] + "\\n")
     else:
+        log = output / "log"
+        log.mkdir()
+        (log / "baseline.log").write_text(
+            "*** baseline\\n*** cargo nextest run --no-run\\n*** result: Success\\n"
+            "*** cargo nextest run\\n"
+        )
         time.sleep(plan.get("baseline_seconds", 0))
+        with open(log / "baseline.log", "a") as ended:
+            ended.write("*** result: Success\\n")
         baselines.write("run\\n")
         phases = [
             {"phase": "Build", "duration": 0.5},
@@ -473,6 +481,7 @@ class DiffStepTest(unittest.TestCase):
         settings = self.root / "backend/.cargo/mutants.toml"
         settings.parent.mkdir(parents=True)
         settings.write_text("timeout_multiplier = 3.0\n")
+        self.budget(60, 60)
         self.plan(planned("route"), planned("fee", KERNEL), baseline_test_seconds=30.2)
         self.assertEqual(self.step()[0], 0)
         self.assertEqual(self.baselines(), ["run", "skip --timeout 91"])
@@ -494,6 +503,31 @@ class DiffStepTest(unittest.TestCase):
         self.assertTrue(self.not_stored())
         self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
         self.assertEqual(self.baselines(), ["run", "skip --timeout 20", "skip --timeout 20"])
+
+    def test_unmutated_tests_longer_than_the_first_run_budget_defer_later_runs(self) -> None:
+        self.budget(2, 1)
+        self.plan(planned("a", changed=True), baseline_seconds=60)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("the unmutated tests did not finish within 2 s", output)
+        self.assertTrue(self.not_stored())
+        for _ in range(2):
+            status, output = self.step()
+            self.assertEqual((status, self.calls()), (0, []), output)
+            self.assertIn("deferred to nightly", output)
+        self.budget(30, 30)
+        self.plan(planned("a", changed=True))
+        self.assertEqual((self.step()[0], self.mutated()), (0, ["a"]))
+        self.assertEqual(self.baselines(), ["run"])
+
+    def test_unmutated_tests_timed_without_a_budget_over_first_run_defer(self) -> None:
+        self.plan(planned("a", changed=True), baseline_test_seconds=40)
+        self.assertEqual(self.step("--no-budget")[0], 0)
+        self.budget(30, 30)
+        self.plan(planned("b", changed=True))
+        status, output = self.step()
+        self.assertEqual((status, self.calls()), (0, []), output)
+        self.assertIn("the unmutated tests take 40 s, more than the first_run budget", output)
 
     def test_a_bad_budget_is_refused(self) -> None:
         self.budget(0, 1)

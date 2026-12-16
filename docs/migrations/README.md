@@ -5,6 +5,29 @@ crates and packages your product uses.
 
 ## Unreleased
 
+## Upgrading 0.49.1 to 0.49.2
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.49.0 applies the 0.49.1 steps below first. "Strict" means a product with
+`profile = "strict"` in `baukit.toml`.
+
+1. Bump the pins and install the 0.49.2 CLI and skills. Strict backends: copy `scripts/mutants.py`,
+   `scripts/mutants.test.py`, `backend/.cargo/mutants.toml` and `docs/quality-gate.md`. When `first_run` of
+   `[quality.mutants_budget_seconds]` cannot hold the unmutated tests, the `mutants` step now passes with `deferred
+   to nightly` instead of failing after two runs without a mutant. "Nightly" means a scheduled run of `make
+   mutants` or `make mutants-diff`; a product without one tests no mutant at all until it raises `first_run` above
+   the time of its suite, build included. A product that set `additional_cargo_test_args` of its own in
+   `backend/.cargo/mutants.toml` moves `--workspace` to `additional_cargo_args`.
+2. Backends with a dedicated PostgreSQL cluster: copy `deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml`
+   and its `production` twin. They pin the PostgreSQL 18.7 trixie rebuild, which fixes CVE-2026-150246.
+3. Products with `web/` or `mobile/`: `@baukit/eslint-config` uses typescript-eslint 8.76.0, whose
+   `prefer-optional-chain` also flags a null check followed by a property comparison. Write `x?.prop === value`
+   where the result is the same, which holds when `value` cannot be `undefined`.
+4. Products with `web/`: set `vite` to 8.4.4 in `web/package.json` and run `corepack pnpm install`. It fixes
+   GHSA-p4f5-76q4-ffq7, which osv-scanner reports for vite 8.3.6 and older. vite 8.4 can split shared modules into
+   more chunks; `node csp/check-build.ts dist` names every script missing from `web/csp/script-inventory.json`, and
+   each one needs an entry with its purpose.
+
 ## Upgrading 0.49 to 0.49.1
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

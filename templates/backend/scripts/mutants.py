@@ -17,7 +17,12 @@ cargo-mutants runs the unmutated tests before it tests mutants, to check they pa
 timeout. The first call that finishes them stores their time in .mutants/baseline.json. Every later
 budgeted call skips them and passes the timeout cargo-mutants would set: that time times
 `timeout_multiplier` of backend/.cargo/mutants.toml, at least 20 seconds. A run that ends after the
-unmutated tests and before the first mutant does not count as one that tested no mutant. `full` and
+unmutated tests and before the first mutant does not count as one that tested no mutant.
+
+Every mutant runs the whole test suite. When the budget of a `first_run` ends while the unmutated
+tests still run, or the stored time of the unmutated tests is at least `first_run`, no run of the
+step can test a mutant: the run passes, stores that budget in .mutants/baseline.json, and later
+runs print "deferred to nightly" until `first_run` is raised above it. `full` and
 `make mutants-diff` always run the unmutated tests and refresh the stored time, so the nightly run
 fails when they do not pass.
 
@@ -260,12 +265,51 @@ def store_baseline(state: Path, outcomes: dict) -> bool:
     return True
 
 
+def store_unfinished_baseline(state: Path, budget: float) -> None:
+    """Keep the budget within which the unmutated tests did not finish."""
+    entry = {
+        "unfinished_within_seconds": budget,
+        "recorded_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    (state / BASELINE).write_text(json.dumps(entry, indent=2, sort_keys=True) + "\n")
+
+
+def unmutated_tests_cut(output: Path) -> bool:
+    """Whether cargo-mutants stopped after building the unmutated tree and before its tests ended.
+
+    cargo-mutants 27.1.0 logs each command of the unmutated run in log/baseline.log, with a
+    `*** result:` line after each one that ended, and writes no outcome for an interrupted run.
+    """
+    log = output / "mutants.out" / "log" / "baseline.log"
+    if not log.is_file():
+        return False
+    results = [line for line in log.read_text().splitlines() if line.startswith("*** result:")]
+    return results == ["*** result: Success"]
+
+
+def unmutated_tests_over(state: Path, first_run: float) -> str | None:
+    """Why no budgeted run can test a mutant, or None while one can."""
+    path = state / BASELINE
+    if not path.is_file():
+        return None
+    stored = json.loads(path.read_text())
+    seconds = stored.get("test_seconds")
+    if seconds is not None and seconds >= first_run:
+        return f"the unmutated tests take {seconds:.0f} s, more than the first_run budget"
+    bound = stored.get("unfinished_within_seconds")
+    if bound is None or bound < first_run:
+        return None
+    return f"the unmutated tests did not finish within {bound:.0f} s, the first_run budget"
+
+
 def skip_baseline(state: Path, root: Path) -> list[str]:
     """Arguments that reuse the stored time of the unmutated tests; none before it was stored."""
     path = state / BASELINE
     if not path.is_file():
         return []
-    seconds = json.loads(path.read_text())["test_seconds"]
+    seconds = json.loads(path.read_text()).get("test_seconds")
+    if seconds is None:
+        return []
     settings = root / MUTANTS_SETTINGS
     configured = tomllib.loads(settings.read_text()) if settings.is_file() else {}
     multiplier = configured.get("timeout_multiplier", DEFAULT_TIMEOUT_MULTIPLIER)
@@ -447,6 +491,7 @@ class BudgetedRun:
 
     database: SharedPostgres
     state: Path
+    budget: float
     deadline: float
     progress: Progress
     pending: list[Candidate]
@@ -455,6 +500,7 @@ class BudgetedRun:
     built: bool = False
     measured: bool = False
     failed: bool = False
+    cut_in_baseline: bool = False
 
     def run(self) -> None:
         output = self.state / "budget"
@@ -473,6 +519,10 @@ class BudgetedRun:
                 )
             finally:
                 recorded = self.record(read_outcomes(output))
+            stopped_unmeasured = status is None and not baseline and not self.measured
+            if stopped_unmeasured and unmutated_tests_cut(output):
+                store_unfinished_baseline(self.state, self.budget)
+                self.cut_in_baseline = True
             self.failed = status is not None and (status not in CARGO_FINISHED or not recorded)
 
     def record(self, outcomes: dict) -> bool:
@@ -511,8 +561,16 @@ def keep_out_of_the_result_cache() -> None:
         Path(log_directory, f"{STEP}{NO_STORE_SUFFIX}").touch()
 
 
-def report_empty_run(run: BudgetedRun, seconds: float) -> int:
+def report_empty_run(run: BudgetedRun, seconds: float, first_run: float) -> int:
     keep_out_of_the_result_cache()
+    if run.cut_in_baseline and run.budget >= first_run:
+        print(
+            f"mutants: 0 mutants tested; the unmutated tests did not finish within "
+            f"{run.budget:.0f} s, so later runs defer to the nightly run. Raise first_run in "
+            f"[quality.{BUDGET_KEY}] of {SETTINGS} to test mutants in this step"
+        )
+        note("empty the unmutated tests take longer than the budget of this step")
+        return 0
     if run.measured:
         print(
             f"mutants: 0 mutants tested in {seconds:.0f} s; the unmutated tests passed and the "
@@ -535,7 +593,11 @@ def report_empty_run(run: BudgetedRun, seconds: float) -> int:
     return int(failed)
 
 
-def budgeted_diff(state: Path, changed: list[dict], budget: float, started: float) -> int:
+def budgeted_diff(
+    state: Path, changed: list[dict], budgets: tuple[float, float], started: float
+) -> int:
+    """Test mutants for the first of `budgets` (this run's, first_run) seconds."""
+    budget, first_run = budgets
     order = candidates(changed, listed_mutants(), ROOT)
     if not order:
         print("mutants: the workspace has no mutants")
@@ -549,14 +611,14 @@ def budgeted_diff(state: Path, changed: list[dict], budget: float, started: floa
         pending = order
     print(f"mutants: no timing from a full run yet; testing for up to {budget:.0f} s")
     with shared_postgres() as database:
-        run = BudgetedRun(database, state, started + budget, progress, pending)
+        run = BudgetedRun(database, state, budget, started + budget, progress, pending)
         run.run()
     seconds = time.monotonic() - started
     if run.failed:
         report({"outcomes": run.outcomes}, ROOT)
         return 1
     if run.tested == 0 and run.pending:
-        return report_empty_run(run, seconds)
+        return report_empty_run(run, seconds, first_run)
     status = report({"outcomes": run.outcomes}, ROOT)
     left = sum(candidate.rank < Rank.WORKSPACE for candidate in run.pending)
     print(
@@ -584,7 +646,13 @@ def diff(arguments: argparse.Namespace) -> int:
         later = arguments.budget or budgets["later"]
         if seconds is None:
             first = arguments.budget or budgets["first_run"]
-            return budgeted_diff(state, changed, first if cold(state) else later, started)
+            if reason := unmutated_tests_over(state, first):
+                print(f"mutants: {reason}; deferred to nightly. Run it by hand: make mutants-diff")
+                note(f"skipped {mutants} mutants that the nightly run tests")
+                note("empty the unmutated tests take longer than the budget of this step")
+                return 0
+            budget = first if cold(state) else later
+            return budgeted_diff(state, changed, (budget, first), started)
         if reason := deferral(mutants, seconds, later):
             print(f"mutants: {reason}; deferred to nightly. Run it by hand: make mutants-diff")
             note(f"skipped {mutants} mutants that the nightly run tests")
