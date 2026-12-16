@@ -5,7 +5,9 @@ metadata:
   name: canary
 spec:
   description: >-
-    The baukit-app chart with canary.enabled and autoscaling.enabled hands its API Deployment to Flagger. Flagger creates
+    The release starts with canary.enabled off and its own route. The chart README's steps turn the canary on while
+    a probe through Traefik gets only 200s. The baukit-app chart with canary.enabled and autoscaling.enabled then has
+    handed its API Deployment to Flagger. Flagger creates
     echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
     rollout="canary". The echo counts the requests it answers, and the first new pod template gets
     requests only from the canary.traffic loadtester. It never answered a 5xx, and Flagger promotes
@@ -41,7 +43,7 @@ spec:
             content: kubectl -n flagger-system delete networkpolicy "loadtester-in-$NAMESPACE" --ignore-not-found
       try:
         - script:
-            timeout: 8m
+            timeout: 16m
             content: |
               set -eu
               # The test namespace is not a tenant; admit its echo pods to the collector's OTLP port
@@ -91,7 +93,9 @@ spec:
               YAML
               bash ../../product-gateway.sh "$NAMESPACE" echo-canary.localhost echo-canary-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --wait --timeout 4m
+                --values values.yaml --set canary.enabled=false --set canary.traffic.enabled=false \
+                --wait --timeout 4m
+              bash turn-canary-on.sh "$NAMESPACE" echo-canary.localhost
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
