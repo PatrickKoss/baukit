@@ -3070,7 +3070,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 500 mobile/pnpm-workspace.yaml
+=== 536 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
   unrs-resolver: true
@@ -3087,6 +3087,8 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  semver@6: 6.3.2
+  semver@7: 7.8.6
   terser@5: 5.51.4
   ws@7: 7.5.14
   ws@8: 8.23.1
