@@ -12,6 +12,11 @@ crates and packages your product uses.
    tests no mutant at all until it raises `first_run` above the time of its suite, build included. A product
    that set `additional_cargo_test_args` of its own in `backend/.cargo/mutants.toml` moves `--workspace` to
    `additional_cargo_args`.
+2. Backends with a dedicated PostgreSQL cluster: copy `deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml`
+   and its `production` twin. They pin the PostgreSQL 18.7 trixie rebuild, which fixes CVE-2026-150246.
+3. Products with `web/` or `mobile/`: `@baukit/eslint-config` uses typescript-eslint 8.76.0, whose
+   `prefer-optional-chain` also flags a null check followed by a property comparison. Write `x?.prop === value`
+   where the result is the same, which holds when `value` cannot be `undefined`.
 
 ## Upgrading 0.49 to 0.49.1
 
