@@ -23,6 +23,10 @@ the steps name. A product on 0.49.0 applies the 0.49.1 steps below first. "Stric
 3. Products with `web/` or `mobile/`: `@baukit/eslint-config` uses typescript-eslint 8.76.0, whose
    `prefer-optional-chain` also flags a null check followed by a property comparison. Write `x?.prop === value`
    where the result is the same, which holds when `value` cannot be `undefined`.
+4. Products with `web/`: set `vite` to 8.4.4 in `web/package.json` and run `corepack pnpm install`. It fixes
+   GHSA-p4f5-76q4-ffq7, which osv-scanner reports for vite 8.3.6 and older. vite 8.4 can split shared modules into
+   more chunks; `node csp/check-build.ts dist` names every script missing from `web/csp/script-inventory.json`, and
+   each one needs an entry with its purpose.
 
 ## Upgrading 0.49 to 0.49.1
 

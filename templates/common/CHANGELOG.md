@@ -6,6 +6,7 @@
 
 {% if context.quality_strict and context.backend %}- The `mutants` step passes and prints `deferred to nightly` when `first_run` of `[quality.mutants_budget_seconds]` cannot hold the unmutated tests: their run was cut off at that budget, or their stored time is at least that long. Before, such a product failed the step after its second run without a mutant, and the only way out was a budget above its suite. A cut-off run stores its budget in `.mutants/baseline.json`; raising `first_run` above it tests mutants again. `backend/.cargo/mutants.toml` passes `--workspace` to the build as well as the tests, so the tests run on the binaries the build made instead of compiling the workspace a second time. Copy `scripts/mutants.py`, `scripts/mutants.test.py`, `backend/.cargo/mutants.toml` and `docs/quality-gate.md`.
 {% endif %}{% if context.backend %}- The dedicated PostgreSQL cluster of `deploy/gitops/testing` and `deploy/gitops/production` pins the PostgreSQL 18.7 trixie rebuild, which fixes CVE-2026-150246 in shadow-utils. Copy `deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml` and its `production` twin, or set the new digest in yours.
+{% endif %}{% if context.web %}- `web/package.json` pins vite 8.4.4, which fixes GHSA-p4f5-76q4-ffq7 in vite 8.3.6 and older. Its bundler can split shared modules into more chunks than vite 8.3 did; `node csp/check-build.ts dist` then names each new script, and `web/csp/script-inventory.json` needs a purpose for it. Set vite to 8.4.4 and run `corepack pnpm install`.
 {% endif %}
 ## [0.49.1] - 2026-12-16
 
