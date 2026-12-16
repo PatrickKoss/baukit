@@ -247,8 +247,7 @@ export function createReturnUrlValidator(policy: OAuthReturnUrlPolicy): OAuthRet
   return (returnUrl) => {
     const parsed = parseUrl(returnUrl);
     return (
-      parsed !== null &&
-      parsed.username === '' &&
+      parsed?.username === '' &&
       parsed.password === '' &&
       exactOrigin(parsed) === origin &&
       paths.has(parsed.pathname)
