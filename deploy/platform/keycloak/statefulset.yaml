@@ -37,7 +37,7 @@ spec:
         # It also writes the credentials from the mounted Secrets into keycloak.conf on a memory
         # volume, so no credential sits in a container's environment (disallow-secrets-in-env).
         - name: wait-for-database
-          image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+          image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:

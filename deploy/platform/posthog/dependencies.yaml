@@ -353,7 +353,7 @@ spec:
             - name: data
               mountPath: /data
         - name: redis-exporter
-          image: docker.io/oliver006/redis_exporter:v1.97.0@sha256:f5f903fbe77571d455ede0453b084d6840bc62fc105efac001034421cab83b99
+          image: docker.io/oliver006/redis_exporter:v1.100.0@sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
           imagePullPolicy: IfNotPresent
           args: [--redis.addr=redis://127.0.0.1:6379]
           ports:
@@ -536,7 +536,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: redpanda
-          image: redpandadata/redpanda:v26.2.8@sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d
+          image: redpandadata/redpanda:v26.3.2@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd
           imagePullPolicy: IfNotPresent
           args:
             - redpanda
