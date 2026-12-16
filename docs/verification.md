@@ -207,14 +207,17 @@ Results land in `.ci-gate/mutants/`, Stryker reports in each package's `reports/
 ### Nightly rotation
 
 A night has no time for every Rust mutant. `scripts/mutants.py` splits the mutants of each package
-into `NIGHT_SHARDS` shards. Each of the two nightly jobs runs one of them. The UTC date alone picks
+into `NIGHT_SHARDS` shards. Each of the twelve nightly jobs runs one of them. The UTC date alone picks
 the shard, so a cycle of consecutive nights on the same code tests every mutant once. A commit that
 adds or removes mutants moves the borders between the shards, so a mutant can wait for the next
 cycle. The job log names the shard and the nights in a cycle.
 
-A sample of mutants from every crate, timed on a workstation, sized the shards. They leave a hosted
-runner room to be half as slow again and still end well before GitHub's limit. Raise `NIGHT_SHARDS`
-when the job log shows shards near it.
+Hosted nightly runs sized the shards. At 18 shards a job tested two thirds to four fifths of its
+shard's own-package mutants in 330 minutes and none of the 90 to 140 that its packages missed and
+that then face the whole workspace, at several minutes each. 144 shards make a shard an eighth of
+that size. Twelve jobs hold twelve of the 20 hosted runners a free account runs at once, so pull
+requests still get runners at night. Raise `NIGHT_SHARDS` when the job log shows shards near the
+limit.
 
 A job stops by itself before GitHub's time limit. Such a shard, and one in which cargo-mutants fails
 in a package, prints that it does not count as covered, fails the job and stores no timing. The

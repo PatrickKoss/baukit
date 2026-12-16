@@ -44,8 +44,8 @@ class RotationTest(unittest.TestCase):
 class NightlyRunTest(MutationRun):
     def setUp(self) -> None:
         super().setUp()
-        self.names = [mutant("store", line) for line in range(1, 42)]
-        self.names += [mutant("api", line) for line in range(1, 20)]
+        self.names = [mutant("store", line) for line in range(1, mutants.NIGHT_SHARDS + 24)]
+        self.names += [mutant("api", line) for line in range(1, mutants.NIGHT_SHARDS + 2)]
         self.list_mutants(rust=self.names)
 
     def nightly(self, day: date = ANY_DAY, *arguments: str, job: int = 1) -> tuple[int, str]:
