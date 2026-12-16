@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-16
+
 - Image bumps, each pinned by tag and digest: CloudNativePG PgBouncer 1.26.2, PostgreSQL 18.7 trixie rebuild 18.7-202612140810 (also in the backend templates), redis_exporter v1.100.0, kube-state-metrics v2.21.0, Alertmanager v0.35.1, node-exporter v1.13.1, Alloy v1.23.0, Traefik v3.8.2, keycloak-config-cli 6.6.0-26.5.5, Redpanda v26.3.2 and the CSI sidecars csi-attacher v4.13.1, csi-provisioner v6.4.1, csi-resizer v2.3.1, csi-node-driver-registrar v2.18.1 and livenessprobe v2.20.1.
 - `lint/image-findings.toml` allows CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 until 2027-01-16. They are Go standard library flaws fixed in Go 1.26.12 and 1.27.5 (97044 and 97047 also in golang.org/x/net v0.64.0), and the newest upstream release of each listed image is still built without the fix. prometheus-operator and prometheus-config-reloader v0.96.0 clear them, but need the kube-prometheus-stack 96 chart major, so they stay on v0.95.2. It also allows CVE-2026-150246, a shadow-utils local privilege escalation, in the PostgreSQL 18.7 and Redpanda images. A platform that scans these images with its own allowlist needs the same entries.
 

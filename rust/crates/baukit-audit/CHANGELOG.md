@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-16
+
 ## [0.49.1] - 2026-12-16
 
 ## [0.49.0] - 2026-12-15
