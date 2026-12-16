@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.1] - 2026-12-16
+
 ## [0.49.0] - 2026-12-15
 
 - `BaukitFalcoEventsDropped` names the syscall kind and direction that lost the most events to a full ring buffer (labels `drop` and `dir` of `falcosecurity_scap_n_drops_buffer_total`), or says that no ring buffer drop was counted.

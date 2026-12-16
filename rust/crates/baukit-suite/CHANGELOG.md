@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.1] - 2026-12-16
+
 ## [0.49.0] - 2026-12-15
 
 - Breaking: `HubClient::report_erasure(erasure_id, report)` replaces `report_erasure_completed(erasure_id)`. It sends `POST /platform/v1/erasures/{erasureId}/receipts` with `{"state": "completed"}` for `ErasureReport::Completed` or `{"state": "failed", "errorCode"}` for `ErasureReport::Failed { error_code }`, and returns the hub's `ErasureReceipt`. The old method posted to `/completion`, which the hub does not have, so every report got 404. A test now checks every `HubClient` request path, method, query, `Idempotency-Key` header and body against `fixtures/platform-api/v1/openapi.json`.

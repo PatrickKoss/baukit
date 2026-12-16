@@ -1,6 +1,6 @@
 {
   "name": "@baukit/suite-client",
-  "version": "0.49.0",
+  "version": "0.49.1",
   "description": "Headless suite linking, authorization state and connected app clients.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -84,8 +84,8 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/integrations-client": "^0.49.0",
-    "@baukit/localization-core": "^0.49.0",
+    "@baukit/integrations-client": "^0.49.1",
+    "@baukit/localization-core": "^0.49.1",
     "react": "^19.2.0"
   },
   "peerDependenciesMeta": {
@@ -94,8 +94,8 @@
     }
   },
   "dependencies": {
-    "@baukit/async": "^0.49.0",
-    "@baukit/type-guards": "^0.49.0",
+    "@baukit/async": "^0.49.1",
+    "@baukit/type-guards": "^0.49.1",
     "@noble/curves": "1.9.7"
   }
 }
