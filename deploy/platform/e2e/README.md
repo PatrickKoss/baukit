@@ -194,7 +194,9 @@ These cases show that requests and jobs survive disruptions of the pods and node
   starts the API again and runs `trace-fixture.sh otlp`: a pull with a cursor past the owner's
   revision gets 409 `resync_required`, and `otlp_trace.py` fails unless Tempo returns that request's
   trace, found by its `traceparent`, with the 409 span and the SyncPull `Begin` protocol event.
-- `tests/canary` promotes a release whose only requests come from the chart's `canary.traffic`
+- `tests/canary` starts the release with the canary off and turns it on with the chart README's
+  steps for a running release, while a probe through Traefik must get only 200s. It then promotes a
+  release whose only requests come from the chart's `canary.traffic`
   loadtester and that never answered a 5xx. A second promotion runs under `edge-load.sh` and must fail
   no request. Then the `echo-faulty` image answers the loadtester with 500 and fails the pre-rollout
   webhook twice, and the suite fails if the route gives it any weight. The `echo-fading` image passes

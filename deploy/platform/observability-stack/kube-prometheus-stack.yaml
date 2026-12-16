@@ -93,8 +93,8 @@ spec:
         secrets:
           - alertmanager-routing
         image:
-          sha: 5f6e66c01bd610aef6dd671642a52eee775fd3a89bd8788ebada33efaf373d10
-          tag: v0.35.0
+          sha: 03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09
+          tag: v0.35.1
         replicas: 1
         resources:
           requests:
@@ -224,8 +224,8 @@ spec:
     kube-state-metrics:
       priorityClassName: platform-standard
       image:
-        sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
-        tag: v2.20.0
+        sha: sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+        tag: v2.21.0
       replicas: 1
       # The chart default without secrets: no dashboard or alert reads kube_secret_*, and the
       # collector would need list and watch on every Secret.
@@ -444,9 +444,9 @@ spec:
           drop: [ALL]
       namespaceOverride: observability-agents
       image:
-        digest: sha256:8c9bac11973b94b59be88d6e11fee4429aa743c8846cdc75d65b18db33f6a106
+        digest: sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
         distroless: true
-        tag: v1.12.1
+        tag: v1.13.1
       # The first two are the chart's defaults. Reading interface details from /sys spins while
       # another process holds the kernel's network lock, so netclass asks over netlink instead.
       extraArgs:

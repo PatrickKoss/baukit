@@ -49,7 +49,7 @@ spec:
   instances: 1
   # A single instance cannot move during a drain, so its PDB stays off until 2+ instances.
   enablePDB: false
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:aa612272d7842711011a266d763111ff0ada3a61b7c040d1e6905654fdd5b0f5
   enableSuperuserAccess: false
   inheritedMetadata:
     labels:

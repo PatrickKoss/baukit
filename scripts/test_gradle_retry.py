@@ -15,6 +15,7 @@ fi
 echo BUILD SUCCESSFUL
 """
 PLUGIN_FAILURE = "Plugin Repositories (could not resolve plugin artifact 'x.gradle.plugin:1.0.0')"
+RATE_LIMITED = "Could not GET 'https://repo.example/x.pom'. Received status code 429 from server"
 
 
 class GradleRetryTest(unittest.TestCase):
@@ -47,6 +48,9 @@ class GradleRetryTest(unittest.TestCase):
     def test_a_failed_plugin_download_is_retried_and_the_log_holds_the_last_run(self) -> None:
         self.assertEqual(self.assemble(1, PLUGIN_FAILURE), (0, 2))
         self.assertIn("BUILD SUCCESSFUL", self.log.read_text())
+
+    def test_a_download_the_repository_refused_is_retried(self) -> None:
+        self.assertEqual(self.assemble(1, RATE_LIMITED), (0, 2))
 
     def test_another_failure_is_not_retried(self) -> None:
         self.assertEqual(self.assemble(1, "Compilation error"), (1, 1))

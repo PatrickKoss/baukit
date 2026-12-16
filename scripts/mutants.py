@@ -89,8 +89,8 @@ STRYKER_SANDBOXES = Path(TYPESCRIPT, ".stryker-tmp")
 STATE = Path(".ci-gate", "mutants")
 TIMING = "timing.json"
 FULL_SHARDS = 2
-NIGHT_JOBS = 2
-NIGHT_SHARDS = 18
+NIGHT_JOBS = 12
+NIGHT_SHARDS = 144
 NIGHTS = NIGHT_SHARDS // NIGHT_JOBS
 # Ends before the 360 minutes of the nightly job, so the run can still say what it left out.
 NIGHT_LIMIT_SECONDS = 330 * 60

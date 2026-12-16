@@ -65,8 +65,7 @@ export function isOwnedBy(
   marker: OwnedNotificationMarker | null,
 ): marker is OwnedNotificationMarker {
   return (
-    marker !== null &&
-    marker.namespace === namespace &&
+    marker?.namespace === namespace &&
     identifier === ownedNotificationIdentifier(namespace, marker.logicalId)
   );
 }

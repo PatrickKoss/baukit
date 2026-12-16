@@ -17,7 +17,7 @@ use tokio::{sync::Notify, time::Instant};
 
 const PGBOUNCER_IMAGE: &str = "ghcr.io/cloudnative-pg/pgbouncer";
 const PGBOUNCER_TAG: &str =
-    "1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b";
+    "1.26.2@sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d";
 const PGBOUNCER_PORT: u16 = 6432;
 const POSTGRES_PORT: u16 = 5432;
 const QUIET_WINDOW: Duration = Duration::from_secs(3);
