@@ -2168,7 +2168,7 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 736 backend/.cargo/mutants.toml
+=== 872 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
@@ -2177,8 +2177,10 @@ test_tool = "nextest"
 timeout_multiplier = 3.0
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
-# the unmutated run, which sets the timeout, with the tests of the mutated crate alone.
-additional_cargo_test_args = ["--workspace", "--run-ignored=all"]
+# the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
+# goes to the build too, so the tests run on what the build compiled instead of compiling again.
+additional_cargo_args = ["--workspace"]
+additional_cargo_test_args = ["--run-ignored=all"]
 
 === 171 backend/.config/nextest.toml
 [profile.default]

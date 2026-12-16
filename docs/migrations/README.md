@@ -5,6 +5,14 @@ crates and packages your product uses.
 
 ## Unreleased
 
+1. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py`, `backend/.cargo/mutants.toml` and
+   `docs/quality-gate.md`. When `first_run` of `[quality.mutants_budget_seconds]` cannot hold the unmutated
+   tests, the `mutants` step now passes with `deferred to nightly` instead of failing after two runs without a
+   mutant. "Nightly" means a scheduled run of `make mutants` or `make mutants-diff`; a product without one
+   tests no mutant at all until it raises `first_run` above the time of its suite, build included. A product
+   that set `additional_cargo_test_args` of its own in `backend/.cargo/mutants.toml` moves `--workspace` to
+   `additional_cargo_args`.
+
 ## Upgrading 0.49 to 0.49.1
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
