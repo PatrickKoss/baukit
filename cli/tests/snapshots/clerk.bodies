@@ -2047,21 +2047,24 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 872 backend/.cargo/mutants.toml
+=== 1157 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
-timeout_multiplier = 3.0
+timeout_multiplier = 2.0
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
-additional_cargo_test_args = ["--run-ignored=all"]
+# A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
+# the tests that the stop cut short.
+additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]
 
-=== 251 backend/.config/nextest.toml
+=== 651 backend/.config/nextest.toml
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 15 }
 
@@ -2072,6 +2075,18 @@ priority = 100
 [[profile.default.overrides]]
 filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
+
+# backend/.cargo/mutants.toml selects this profile. A mutant stops at its first failing test, so the
+# unit tests and the tests of the library crates run before the tests of the binary crate.
+[profile.mutants]
+
+[[profile.mutants.overrides]]
+filter = 'not package(snapshot-app-bin) | (package(snapshot-app-bin) & kind(lib))'
+priority = 40
+
+[[profile.mutants.overrides]]
+filter = 'all()'
+priority = 0
 
 === 12 backend/.dockerignore
 target
@@ -14668,6 +14683,61 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+=== 1812 scripts/mutants_cargo.py
+#!/usr/bin/env python3
+"""The cargo that cargo-mutants calls during a mutation run.
+
+It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
+containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
+stops the run at once, before the tests that started containers clean up after themselves, and
+cargo-mutants stops a test run that times out the same way.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+from pathlib import Path
+
+from process_runner import start_process
+from shared_postgres import remove_leftover_containers
+
+CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
+TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
+STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+SIGNALLED_EXIT = 128
+
+
+def runs_tests(arguments: list[str]) -> bool:
+    if arguments[:1] == ["test"]:
+        return True
+    return arguments[:2] == ["nextest", "run"] and "--no-run" not in arguments
+
+
+def remove_leftovers() -> None:
+    tree = Path(os.environ[TREE_VARIABLE])
+    remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+
+
+def main(arguments: list[str]) -> int:
+    tests = runs_tests(arguments)
+    if tests:
+        remove_leftovers()
+    # cargo-mutants stops a run with SIGTERM to its process group: cargo gets it too, and this
+    # process waits for cargo to end before it removes what the tests left.
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    with start_process([os.environ[CARGO_VARIABLE], *arguments]) as process:
+        status = process.wait()
+    if tests:
+        remove_leftovers()
+    return status if status >= 0 else SIGNALLED_EXIT - status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
@@ -15707,100 +15777,6 @@ if [ "$found_example" = "false" ]; then
 else
   echo "setup: local environment files are current"
 fi
-
-=== 3233 scripts/shared_postgres.py
-"""The PostgreSQL server the tests of a mutation run share."""
-
-from __future__ import annotations
-
-import contextlib
-import json
-import select
-import shutil
-import subprocess
-import time
-from pathlib import Path
-from threading import Lock
-
-from process_runner import run_process, start_process
-
-URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
-TEST_LABEL = "label=dev.baukit.test=true"
-MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
-STOP_SECONDS = 30
-
-
-class SharedPostgres:
-    """Starts the server when the first test run asks for its URL.
-
-    `holder` is a command that prints the URL and removes the server when its stdin closes, which
-    also happens when this process is killed.
-    """
-
-    def __init__(self, holder: list[str], cwd: Path) -> None:
-        self.command = holder
-        self.cwd = cwd
-        self.holder: subprocess.Popen | None = None
-        self.address: str | None = None
-        self.lock = Lock()
-
-    def __enter__(self) -> SharedPostgres:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        if self.holder is None:
-            return
-        with contextlib.suppress(OSError):
-            self.holder.stdin.close()
-        self.holder.terminate()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            self.holder.wait(STOP_SECONDS)
-        self.holder.stdout.close()
-
-    def url(self, deadline: float | None) -> str | None:
-        """The server's superuser URL, or None when it is not ready at the deadline."""
-        with self.lock:
-            if self.address is None:
-                self.address = self.start(deadline)
-            return self.address
-
-    def start(self, deadline: float | None) -> str | None:
-        # Its own session: a signal to this process group must not stop the removal.
-        self.holder = start_process(
-            self.command,
-            cwd=self.cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
-        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
-        if not select.select([self.holder.stdout], [], [], timeout)[0]:
-            return None
-        address = self.holder.stdout.readline().strip()
-        if not address:
-            raise SystemExit("mutants: the shared PostgreSQL server did not start")
-        return address
-
-
-def remove_leftover_containers(directory: Path) -> None:
-    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
-    if shutil.which("docker") is None:
-        return
-    listing = run_process(
-        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
-        capture_output=True,
-        text=True,
-    )
-    identities = listing.stdout.split()
-    if not identities:
-        return
-    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
-    for container in json.loads(found.stdout or "[]"):
-        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
-        if manifest and Path(manifest).is_relative_to(directory):
-            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
-            run_process(command, capture_output=True)
 
 === 678 scripts/step_count.py
 """Tells the gate what a step checked. Outside a gate step it does nothing."""

@@ -3,10 +3,13 @@
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
-timeout_multiplier = 3.0
+timeout_multiplier = 2.0
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
-additional_cargo_test_args = ["--run-ignored=all"]
+# A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
+# the tests that the stop cut short.
+additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]

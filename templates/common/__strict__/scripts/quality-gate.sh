@@ -754,10 +754,12 @@ step_proof_mutants() {
 }
 
 # mutants runs cargo-mutants on the branch diff when the estimate fits the budget and defers to the
-# nightly workflow otherwise. Without a nightly timing it tests what the budget allows. mutants-full is not in --list-steps: the nightly workflow runs it.
+# nightly workflow otherwise. Without a nightly timing it tests what the budget allows.
+# BAUKIT_BASE_REVISION sets the base and BAUKIT_MUTANTS_BUDGET the budget in seconds. mutants-full is not in --list-steps: the nightly workflow runs it.
 step_mutants() {
   use_base_revision
-  counted python3 scripts/mutants.py diff --base "$base_revision"
+  counted python3 scripts/mutants.py diff --base "$base_revision" \
+    ${BAUKIT_MUTANTS_BUDGET:+--budget "$BAUKIT_MUTANTS_BUDGET"}
 }
 
 step_mutants_full() {

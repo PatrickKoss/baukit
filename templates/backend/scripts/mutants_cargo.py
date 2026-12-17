@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""The cargo that cargo-mutants calls during a mutation run.
+
+It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
+containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
+stops the run at once, before the tests that started containers clean up after themselves, and
+cargo-mutants stops a test run that times out the same way.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+from pathlib import Path
+
+from process_runner import start_process
+from shared_postgres import remove_leftover_containers
+
+CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
+TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
+STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+SIGNALLED_EXIT = 128
+
+
+def runs_tests(arguments: list[str]) -> bool:
+    if arguments[:1] == ["test"]:
+        return True
+    return arguments[:2] == ["nextest", "run"] and "--no-run" not in arguments
+
+
+def remove_leftovers() -> None:
+    tree = Path(os.environ[TREE_VARIABLE])
+    remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+
+
+def main(arguments: list[str]) -> int:
+    tests = runs_tests(arguments)
+    if tests:
+        remove_leftovers()
+    # cargo-mutants stops a run with SIGTERM to its process group: cargo gets it too, and this
+    # process waits for cargo to end before it removes what the tests left.
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    with start_process([os.environ[CARGO_VARIABLE], *arguments]) as process:
+        status = process.wait()
+    if tests:
+        remove_leftovers()
+    return status if status >= 0 else SIGNALLED_EXIT - status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

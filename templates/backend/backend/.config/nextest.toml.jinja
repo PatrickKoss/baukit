@@ -8,3 +8,15 @@ priority = 100
 {% endif %}[[profile.default.overrides]]
 filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
+
+# backend/.cargo/mutants.toml selects this profile. A mutant stops at its first failing test, so the
+# unit tests and the tests of the library crates run before the tests of the binary crate.
+[profile.mutants]
+
+[[profile.mutants.overrides]]
+filter = 'not package({{ context.app_name }}-bin) | (package({{ context.app_name }}-bin) & kind(lib))'
+priority = 40
+
+[[profile.mutants.overrides]]
+filter = 'all()'
+priority = 0
