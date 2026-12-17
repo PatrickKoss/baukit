@@ -9,6 +9,7 @@ crates and packages your product uses.
    step no longer fails after two runs without a mutant. A gate in a fresh worktree builds `.mutants/target` from
    scratch, and when that takes longer than `first_run` the step passes, stays out of the result cache and leaves
    the mutants to `make mutants-diff` and the nightly run.
+2. Strict products: copy `scripts/gate.test.py`. Its teardown tests no longer fail on a branch that is behind main.
 
 ## Upgrading 0.49.1 to 0.49.2
 

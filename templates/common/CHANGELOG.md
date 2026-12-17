@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.quality_strict and context.backend %}- The `mutants` step no longer fails after two runs that tested no mutant. A run whose budget ends before the first mutant passes, stays out of the result cache and prints where it stopped; the next run gets `first_run` again and builds on in `.mutants/target`. A gate in a fresh worktree builds from scratch every time, so it failed the step whenever that build took longer than `first_run`.
+{% endif %}{% if context.quality_strict %}- The teardown tests of `scripts/gate.test.py` start the gate in their temporary directory. Run from the product checkout, the gate under test fetched `origin` and refused to start on a branch behind main, so those tests failed on any branch that was not up to date.
 {% endif %}
 ## [0.49.2] - 2026-12-16
 

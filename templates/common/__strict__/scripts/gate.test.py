@@ -1180,6 +1180,7 @@ class TeardownTests(unittest.TestCase):
                 "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS": "2",
                 **(environment or {}),
             },
+            cwd=root,
             **options,
         )
 
