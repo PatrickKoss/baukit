@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.49.3] - 2026-12-17
+
 ## [0.49.2] - 2026-12-16
 
 - Image bumps, each pinned by tag and digest: CloudNativePG PgBouncer 1.26.2, PostgreSQL 18.7 trixie rebuild 18.7-202612140810 (also in the backend templates), redis_exporter v1.100.0, kube-state-metrics v2.21.0, Alertmanager v0.35.1, node-exporter v1.13.1, Alloy v1.23.0, Traefik v3.8.2, keycloak-config-cli 6.6.0-26.5.5, Redpanda v26.3.2 and the CSI sidecars csi-attacher v4.13.1, csi-provisioner v6.4.1, csi-resizer v2.3.1, csi-node-driver-registrar v2.18.1 and livenessprobe v2.20.1.

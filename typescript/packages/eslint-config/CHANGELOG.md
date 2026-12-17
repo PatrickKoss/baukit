@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.49.3
+
+### Patch Changes
+
+- Release the coordinated baukit 0.49.3 train.
+- Updated dependencies
+  - @baukit/ui-tokens@0.49.3
+
 ## 0.49.2
 
 - Update typescript-eslint from 8.75.0 to 8.76.0. It still accepts TypeScript below 6.1.

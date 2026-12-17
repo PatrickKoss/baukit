@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 0.49.3
+
+### Patch Changes
+
+- Release the coordinated baukit 0.49.3 train.
+- Updated dependencies
+  - @baukit/a11y-core@0.49.3
+  - @baukit/ui-tokens@0.49.3
+
 ## 0.49.2
 
 ### Patch Changes
