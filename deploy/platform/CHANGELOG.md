@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-17
+
 ## [0.49.3] - 2026-12-17
 
 - k8s-sidecar 2.17.0 for the Grafana dashboard sidecar, pinned by tag and digest. It clears the busybox, OpenSSL and Python findings of 2.14.3.

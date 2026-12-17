@@ -3,7 +3,23 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
-## Unreleased
+## Upgrading 0.49.3 to 0.50.0
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.49.2 applies the 0.49.3 steps below first. "Strict" means a product with
+`profile = "strict"` in `baukit.toml`.
+
+1. Bump the pins and install the 0.50.0 CLI and skills. Backends: copy `scripts/mutants.py`,
+   `scripts/mutants_cargo.py`, `scripts/shared_postgres.py`, `scripts/mutants.test.py` and
+   `backend/.cargo/mutants.toml`, and add the `[profile.mutants]` table and its two overrides from the fresh
+   `backend/.config/nextest.toml`. Strict backends also copy `scripts/quality-gate.sh` and `docs/quality-gate.md`;
+   `BAUKIT_MUTANTS_BUDGET` then sets the budget of the `mutants` step in seconds. `mutants.toml` passes
+   `--profile=mutants`, so nextest fails every mutant until the profile exists. Install cargo-mutants 27.1.0 as
+   before: the script now calls the `cargo-mutants` binary itself. A container your tests start without baukit-test
+   needs the labels of `baukit_test::container_labels()`, or at least `dev.baukit.test=true` and
+   `dev.baukit.test.manifest-dir` with the crate's `CARGO_MANIFEST_DIR`, or it stays until the step ends. A nextest
+   setup script that starts a server for every test run, such as Keycloak, moves to `[quality.mutants_fixtures]` in
+   `baukit.toml` for the mutation runs and skips its start when the variables the fixture exports are set.
 
 ## Upgrading 0.49.2 to 0.49.3
 

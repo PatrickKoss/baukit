@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-17
+
+{% if context.backend %}- A mutant's test run stops at its first failing test, and the new `mutants` profile of `backend/.config/nextest.toml` runs the unit tests and the library crates' tests before the tests of the binary crate. cargo-mutants runs cargo through the new `scripts/mutants_cargo.py`, which removes the containers and networks the stopped tests left in `.mutants/tree` before and after each test run; before, every caught mutant left four to eight containers until the step ended, enough to fill memory and the Docker address pools in a long run. `timeout_multiplier` drops from 3.0 to 2.0. The step selects each batch of mutants through a diff of their lines instead of `--file`, so a batch no longer builds and tests every "delete field" mutant of its files. `[quality.mutants_fixtures]` in `baukit.toml` names servers, such as Keycloak, that every test run of a mutation run shares. Copy `scripts/mutants.py`, `scripts/mutants_cargo.py`, `scripts/shared_postgres.py`, `scripts/mutants.test.py`, `backend/.cargo/mutants.toml` and the `mutants` profile of `backend/.config/nextest.toml`.{% if context.quality_strict %} `BAUKIT_MUTANTS_BUDGET` sets the budget of the `mutants` step in seconds; copy `scripts/quality-gate.sh` and `docs/quality-gate.md` too.{% endif %} Containers your tests start themselves need the labels of `baukit_test::container_labels()`.
+{% endif %}
 ## [0.49.3] - 2026-12-17
 
 {% if context.quality_strict and context.backend %}- The `mutants` step no longer fails after two runs that tested no mutant. A run whose budget ends before the first mutant passes, stays out of the result cache and prints where it stopped; the next run gets `first_run` again and builds on in `.mutants/target`. A gate in a fresh worktree builds from scratch every time, so it failed the step whenever that build took longer than `first_run`.

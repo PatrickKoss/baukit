@@ -201,7 +201,7 @@ fn the_strict_mutation_run_shares_one_postgres_server_and_removes_it() -> anyhow
     std::fs::create_dir(&tools)?;
     for (name, body) in [
         ("docker", FAKE_MUTANTS_DOCKER),
-        ("cargo", FAKE_MUTANTS_CARGO),
+        ("cargo-mutants", FAKE_MUTANTS_CARGO),
     ] {
         std::fs::write(tools.join(name), body)?;
         std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755))?;

@@ -2047,21 +2047,24 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 872 backend/.cargo/mutants.toml
+=== 1157 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
-timeout_multiplier = 3.0
+timeout_multiplier = 2.0
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
-additional_cargo_test_args = ["--run-ignored=all"]
+# A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
+# the tests that the stop cut short.
+additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]
 
-=== 251 backend/.config/nextest.toml
+=== 651 backend/.config/nextest.toml
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 15 }
 
@@ -2072,6 +2075,18 @@ priority = 100
 [[profile.default.overrides]]
 filter = 'test(/^(postgres_outage|conformance)::/)'
 priority = 50
+
+# backend/.cargo/mutants.toml selects this profile. A mutant stops at its first failing test, so the
+# unit tests and the tests of the library crates run before the tests of the binary crate.
+[profile.mutants]
+
+[[profile.mutants.overrides]]
+filter = 'not package(snapshot-app-bin) | (package(snapshot-app-bin) & kind(lib))'
+priority = 40
+
+[[profile.mutants.overrides]]
+filter = 'all()'
+priority = 0
 
 === 12 backend/.dockerignore
 target
@@ -2100,26 +2115,26 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.49.3"
-baukit-config = "0.49.3"
-baukit-egress = "0.49.3"
-baukit-flags = "0.49.3"
-baukit-http = "0.49.3"
-baukit-openapi = "0.49.3"
-baukit-ops = "0.49.3"
-baukit-ratelimit = "0.49.3"
-baukit-runtime = "0.49.3"
-baukit-sim = "0.49.3"
-baukit-sync = "0.49.3"
-baukit-telemetry = "0.49.3"
-baukit-test = "0.49.3"
-baukit-trace = "0.49.3"
-baukit-audit = "0.49.3"
-baukit-auth = "0.49.3"
-baukit-credential-vault = "0.49.3"
-baukit-data-subject = "0.49.3"
-baukit-erasure = "0.49.3"
-baukit-jobs = "0.49.3"
+baukit-core = "0.50.0"
+baukit-config = "0.50.0"
+baukit-egress = "0.50.0"
+baukit-flags = "0.50.0"
+baukit-http = "0.50.0"
+baukit-openapi = "0.50.0"
+baukit-ops = "0.50.0"
+baukit-ratelimit = "0.50.0"
+baukit-runtime = "0.50.0"
+baukit-sim = "0.50.0"
+baukit-sync = "0.50.0"
+baukit-telemetry = "0.50.0"
+baukit-test = "0.50.0"
+baukit-trace = "0.50.0"
+baukit-audit = "0.50.0"
+baukit-auth = "0.50.0"
+baukit-credential-vault = "0.50.0"
+baukit-data-subject = "0.50.0"
+baukit-erasure = "0.50.0"
+baukit-jobs = "0.50.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2236,13 +2251,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.49.3"
+LABEL dev.baukit.version="0.50.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.49.3"
+LABEL dev.baukit.version="0.50.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2251,7 +2266,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.49.3"
+LABEL dev.baukit.version="0.50.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -5904,7 +5919,7 @@ runbooks = "docs/runbooks"
 
 === 953 baukit.toml
 schema_version = 1
-template_version = "0.49.3"
+template_version = "0.50.0"
 
 [app]
 name = "snapshot-app"
@@ -5935,7 +5950,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.49.3"
+version = "0.50.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -6013,7 +6028,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.49.3
+    tag: v0.50.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -6672,12 +6687,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.49.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.49.3/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.49.3/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.49.3/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.49.3/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.49.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -7041,7 +7056,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.49.3 --depth 1 \
+git clone --branch v0.50.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -8544,23 +8559,23 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.49.3",
-    "@baukit/analytics-core": "0.49.3",
-    "@baukit/api-runtime": "0.49.3",
-    "@baukit/data-contracts": "0.49.3",
-    "@baukit/navigation": "0.49.3",
-    "@baukit/ui-tokens": "0.49.3",
-    "@baukit/data-contracts-expo-sqlite": "0.49.3",
-    "@baukit/localization-core": "0.49.3",
-    "@baukit/preferences-core": "0.49.3",
-    "@baukit/analytics-posthog-native": "0.49.3",
-    "@baukit/purchases-core": "0.49.3",
-    "@baukit/purchases-revenuecat": "0.49.3",
-    "@baukit/auth-native": "0.49.3",
-    "@baukit/telemetry-native": "0.49.3",
-    "@baukit/async": "0.49.3",
-    "@baukit/type-guards": "0.49.3",
-    "@baukit/flags-core": "0.49.3",
+    "@baukit/a11y-core": "0.50.0",
+    "@baukit/analytics-core": "0.50.0",
+    "@baukit/api-runtime": "0.50.0",
+    "@baukit/data-contracts": "0.50.0",
+    "@baukit/navigation": "0.50.0",
+    "@baukit/ui-tokens": "0.50.0",
+    "@baukit/data-contracts-expo-sqlite": "0.50.0",
+    "@baukit/localization-core": "0.50.0",
+    "@baukit/preferences-core": "0.50.0",
+    "@baukit/analytics-posthog-native": "0.50.0",
+    "@baukit/purchases-core": "0.50.0",
+    "@baukit/purchases-revenuecat": "0.50.0",
+    "@baukit/auth-native": "0.50.0",
+    "@baukit/telemetry-native": "0.50.0",
+    "@baukit/async": "0.50.0",
+    "@baukit/type-guards": "0.50.0",
+    "@baukit/flags-core": "0.50.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-auth-session": "57.0.17",
@@ -8587,8 +8602,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.49.3",
-    "@baukit/eslint-config": "0.49.3",
+    "@baukit/csp": "0.50.0",
+    "@baukit/eslint-config": "0.50.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -13929,7 +13944,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.49.3
+version=v0.50.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -14355,6 +14370,61 @@ class LockfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+=== 1812 scripts/mutants_cargo.py
+#!/usr/bin/env python3
+"""The cargo that cargo-mutants calls during a mutation run.
+
+It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
+containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
+stops the run at once, before the tests that started containers clean up after themselves, and
+cargo-mutants stops a test run that times out the same way.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+from pathlib import Path
+
+from process_runner import start_process
+from shared_postgres import remove_leftover_containers
+
+CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
+TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
+STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+SIGNALLED_EXIT = 128
+
+
+def runs_tests(arguments: list[str]) -> bool:
+    if arguments[:1] == ["test"]:
+        return True
+    return arguments[:2] == ["nextest", "run"] and "--no-run" not in arguments
+
+
+def remove_leftovers() -> None:
+    tree = Path(os.environ[TREE_VARIABLE])
+    remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+
+
+def main(arguments: list[str]) -> int:
+    tests = runs_tests(arguments)
+    if tests:
+        remove_leftovers()
+    # cargo-mutants stops a run with SIGTERM to its process group: cargo gets it too, and this
+    # process waits for cargo to end before it removes what the tests left.
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    with start_process([os.environ[CARGO_VARIABLE], *arguments]) as process:
+        status = process.wait()
+    if tests:
+        remove_leftovers()
+    return status if status >= 0 else SIGNALLED_EXIT - status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
 
 === 1285 scripts/openapi-client.sh
 #!/bin/sh
@@ -15396,100 +15466,6 @@ else
   echo "setup: local environment files are current"
 fi
 
-=== 3233 scripts/shared_postgres.py
-"""The PostgreSQL server the tests of a mutation run share."""
-
-from __future__ import annotations
-
-import contextlib
-import json
-import select
-import shutil
-import subprocess
-import time
-from pathlib import Path
-from threading import Lock
-
-from process_runner import run_process, start_process
-
-URL_VARIABLE = "BAUKIT_TEST_POSTGRES_SERVER_URL"
-TEST_LABEL = "label=dev.baukit.test=true"
-MANIFEST_LABEL = "dev.baukit.test.manifest-dir"
-STOP_SECONDS = 30
-
-
-class SharedPostgres:
-    """Starts the server when the first test run asks for its URL.
-
-    `holder` is a command that prints the URL and removes the server when its stdin closes, which
-    also happens when this process is killed.
-    """
-
-    def __init__(self, holder: list[str], cwd: Path) -> None:
-        self.command = holder
-        self.cwd = cwd
-        self.holder: subprocess.Popen | None = None
-        self.address: str | None = None
-        self.lock = Lock()
-
-    def __enter__(self) -> SharedPostgres:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        if self.holder is None:
-            return
-        with contextlib.suppress(OSError):
-            self.holder.stdin.close()
-        self.holder.terminate()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            self.holder.wait(STOP_SECONDS)
-        self.holder.stdout.close()
-
-    def url(self, deadline: float | None) -> str | None:
-        """The server's superuser URL, or None when it is not ready at the deadline."""
-        with self.lock:
-            if self.address is None:
-                self.address = self.start(deadline)
-            return self.address
-
-    def start(self, deadline: float | None) -> str | None:
-        # Its own session: a signal to this process group must not stop the removal.
-        self.holder = start_process(
-            self.command,
-            cwd=self.cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
-        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
-        if not select.select([self.holder.stdout], [], [], timeout)[0]:
-            return None
-        address = self.holder.stdout.readline().strip()
-        if not address:
-            raise SystemExit("mutants: the shared PostgreSQL server did not start")
-        return address
-
-
-def remove_leftover_containers(directory: Path) -> None:
-    """Remove the containers of tests that ran in `directory` and were killed before cleanup."""
-    if shutil.which("docker") is None:
-        return
-    listing = run_process(
-        ["docker", "ps", "--all", "--quiet", "--filter", TEST_LABEL],
-        capture_output=True,
-        text=True,
-    )
-    identities = listing.stdout.split()
-    if not identities:
-        return
-    found = run_process(["docker", "inspect", *identities], capture_output=True, text=True)
-    for container in json.loads(found.stdout or "[]"):
-        manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
-        if manifest and Path(manifest).is_relative_to(directory):
-            command = ["docker", "rm", "--force", "--volumes", container["Id"]]
-            run_process(command, capture_output=True)
-
 === 678 scripts/step_count.py
 """Tells the gate what a step checked. Outside a gate step it does nothing."""
 
@@ -15923,7 +15899,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.49.3"
+LABEL dev.baukit.version="0.50.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -17833,26 +17809,26 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.49.3",
-    "@baukit/analytics-core": "0.49.3",
-    "@baukit/api-runtime": "0.49.3",
-    "@baukit/data-contracts": "0.49.3",
-    "@baukit/navigation": "0.49.3",
-    "@baukit/ui-tokens": "0.49.3",
-    "@baukit/preferences-core": "0.49.3",
-    "@baukit/auth-web": "0.49.3",
-    "@baukit/telemetry-web": "0.49.3",
-    "@baukit/type-guards": "0.49.3",
-    "@baukit/flags-core": "0.49.3",
-    "@baukit/async": "0.49.3",
+    "@baukit/a11y-core": "0.50.0",
+    "@baukit/analytics-core": "0.50.0",
+    "@baukit/api-runtime": "0.50.0",
+    "@baukit/data-contracts": "0.50.0",
+    "@baukit/navigation": "0.50.0",
+    "@baukit/ui-tokens": "0.50.0",
+    "@baukit/preferences-core": "0.50.0",
+    "@baukit/auth-web": "0.50.0",
+    "@baukit/telemetry-web": "0.50.0",
+    "@baukit/type-guards": "0.50.0",
+    "@baukit/flags-core": "0.50.0",
+    "@baukit/async": "0.50.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.49.3",
-    "@baukit/eslint-config": "0.49.3",
-    "@baukit/auth-node": "0.49.3",
+    "@baukit/csp": "0.50.0",
+    "@baukit/eslint-config": "0.50.0",
+    "@baukit/auth-node": "0.50.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.0",

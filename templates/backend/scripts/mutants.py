@@ -41,30 +41,48 @@ modification time would make Cargo keep a build of mutated code. The working tre
 
 The tests behind `#[ignore]` run too. With scripts/quality-gate.sh they share one PostgreSQL server
 that starts with the first test run and goes when this script ends. Without it each test starts its
-own.
+own. `[quality.mutants_fixtures]` in baukit.toml names more servers to share, each with a holder
+command, for example `keycloak = ["python3", "backend/tests/support/fixtures.py", "keycloak"]`. The
+command runs from the repository root with the first test run, prints `NAME=VALUE` lines and an
+empty line, and removes its server when its stdin closes. The tests get those variables.
+
+A mutant stops its test run at the first failing test (`--max-fail=1:immediate` in
+backend/.cargo/mutants.toml), so cargo-mutants calls cargo through scripts/mutants_cargo.py, which
+removes the containers and networks the stopped tests left before and after each test run. It finds
+them by the `dev.baukit.test.manifest-dir` label that baukit-test puts on its containers.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
 import tomllib
+from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
 from pathlib import Path, PurePosixPath
 
+from mutants_cargo import CARGO_VARIABLE, STARTED_VARIABLE, TREE_VARIABLE
 from process_runner import run_process, start_process
-from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
+from shared_postgres import (
+    URL_VARIABLE,
+    SharedFixture,
+    SharedPostgres,
+    remove_leftover_containers,
+)
 from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +99,8 @@ MINIMUM_TEST_TIMEOUT_SECONDS = 20
 PROGRESS = "progress.json"
 SETTINGS = "baukit.toml"
 BUDGET_KEY = "mutants_budget_seconds"
+FIXTURES_KEY = "mutants_fixtures"
+CARGO_WRAPPER = Path("scripts", "mutants_cargo.py")
 DEFAULT_BUDGET_SECONDS = {"first_run": 300, "later": 60}
 PARTIAL = "partial"
 # One cargo-mutants call tests at most this many mutants.
@@ -121,6 +141,7 @@ class Candidate:
     name: str
     package: str
     file: str
+    line: int
     key: str
     rank: Rank
 
@@ -390,12 +411,62 @@ def wait_until(process: subprocess.Popen, deadline: float | None) -> int | None:
         raise
 
 
-def shared_postgres() -> SharedPostgres:
-    return SharedPostgres(["sh", str(GATE), "--test-postgres"], ROOT)
+@dataclass
+class SharedServers:
+    """The servers every test run of this script shares, started with the first one."""
+
+    postgres: SharedPostgres | None
+    fixtures: list[SharedFixture]
+    started: float = field(default_factory=time.time)
+
+    def environment(self, deadline: float | None) -> dict[str, str] | None:
+        """The variables that point the tests at the servers, or None when one is not ready."""
+        variables = {}
+        if self.postgres is not None:
+            address = self.postgres.url(deadline)
+            if address is None:
+                print(
+                    "mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr
+                )
+                return None
+            variables[URL_VARIABLE] = address
+        for fixture in self.fixtures:
+            found = fixture.environment(deadline)
+            if found is None:
+                print(f"mutants: the shared {fixture.name} was not ready in time", file=sys.stderr)
+                return None
+            variables |= found
+        return variables
+
+
+@contextlib.contextmanager
+def shared_servers() -> Iterator[SharedServers]:
+    settings_path = ROOT / SETTINGS
+    settings = tomllib.loads(settings_path.read_text()) if settings_path.is_file() else {}
+    holders = settings.get("quality", {}).get(FIXTURES_KEY, {})
+    with contextlib.ExitStack() as stack:
+        postgres = None
+        if (ROOT / GATE).is_file():
+            postgres = SharedPostgres(["sh", str(GATE), "--test-postgres"], ROOT)
+            stack.enter_context(postgres)
+        fixtures = [
+            stack.enter_context(SharedFixture(command, ROOT, name))
+            for name, command in sorted(holders.items())
+        ]
+        yield SharedServers(postgres, fixtures)
+
+
+def cargo_wrapper(state: Path) -> Path:
+    """An executable for CARGO, which cargo-mutants runs as it is, without an interpreter."""
+    wrapper = state / "cargo"
+    command = shlex.join([sys.executable, str(ROOT / CARGO_WRAPPER)])
+    wrapper.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    wrapper.chmod(0o755)
+    return wrapper
 
 
 def cargo_mutants(
-    database: SharedPostgres,
+    servers: SharedServers,
     state: Path,
     output: Path,
     extra: list[str],
@@ -404,19 +475,27 @@ def cargo_mutants(
     tree = state / "tree"
     copy_repository(tree)
     shutil.rmtree(output, ignore_errors=True)
-    command = ["cargo", "mutants", "--in-place", "--output", str(output), *extra]
-    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(state / "target")}
-    if (ROOT / GATE).is_file():
-        address = database.url(deadline)
-        if address is None:
-            print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
-            return None
-        environment[URL_VARIABLE] = address
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        raise SystemExit("mutants: cargo is not on PATH")
+    command = ["cargo-mutants", "mutants", "--in-place", "--output", str(output), *extra]
+    environment = {
+        **environment_without_counts(),
+        "CARGO": str(cargo_wrapper(state)),
+        CARGO_VARIABLE: cargo,
+        TREE_VARIABLE: str(tree),
+        STARTED_VARIABLE: str(servers.started),
+        "CARGO_TARGET_DIR": str(state / "target"),
+    }
+    shared = servers.environment(deadline)
+    if shared is None:
+        return None
+    environment |= shared
     try:
         with start_process(command, cwd=tree / WORKSPACE, env=environment) as process:
             status = wait_until(process, deadline)
     finally:
-        remove_leftover_containers(tree)
+        remove_leftover_containers(tree, servers.started)
     if status is not None and status not in CARGO_FINISHED:
         print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
     return status
@@ -428,15 +507,18 @@ def read_outcomes(output: Path) -> dict:
 
 
 def require_cargo_mutants() -> None:
-    found = run_process(["cargo", "mutants", "--version"], capture_output=True, text=True)
-    if found.returncode != 0:
+    if shutil.which("cargo-mutants") is None:
+        found = None
+    else:
+        found = run_process(["cargo-mutants", "mutants", "--version"], capture_output=True)
+    if found is None or found.returncode != 0:
         raise SystemExit(
             f"mutants: install it with `cargo install --locked cargo-mutants@{CARGO_MUTANTS}`"
         )
 
 
 def listed_mutants(*arguments: str) -> list[dict]:
-    command = ["cargo", "mutants", "--list", "--json", *arguments]
+    command = ["cargo-mutants", "mutants", "--list", "--json", *arguments]
     result = run_process(command, cwd=ROOT / WORKSPACE, capture_output=True, text=True, check=True)
     return json.loads(result.stdout) if result.stdout.strip() else []
 
@@ -455,7 +537,8 @@ def candidates(changed: list[dict], everything: list[dict], root: Path) -> list[
         if mutant["name"] in in_diff:
             rank = Rank.GUARDED_CHANGE if guards[mutant["file"]] else Rank.CHANGE
         key = f"{digests[mutant['file']]} {mutant['name']}"
-        found.append(Candidate(mutant["name"], mutant["package"], mutant["file"], key, rank))
+        line = mutant["span"]["start"]["line"]
+        found.append(Candidate(mutant["name"], mutant["package"], mutant["file"], line, key, rank))
     return sorted(found, key=lambda candidate: candidate.rank)
 
 
@@ -474,6 +557,24 @@ def name_pattern(name: str) -> str:
     return f"^{REGEX_SPECIAL.sub(lambda match: chr(92) + match[0], name)}$"
 
 
+def selection_patch(batch: list[Candidate], workspace: Path) -> str:
+    """A diff that adds the first line of each mutant, for `--in-diff`.
+
+    cargo-mutants 27.1.0 applies no name filter to its "delete field" mutants, and `--file` would
+    build and test every such mutant of the file. `--in-diff` selects them by line.
+    """
+    lines = defaultdict(set)
+    for candidate in batch:
+        lines[candidate.file].add(candidate.line)
+    patch = []
+    for name in sorted(lines):
+        source = (workspace / name).read_text(encoding="utf-8").splitlines()
+        patch += [f"--- a/{name}", f"+++ b/{name}"]
+        for added, line in enumerate(sorted(lines[name])):
+            patch += [f"@@ -{line - 1 - added},0 +{line},1 @@", f"+{source[line - 1]}"]
+    return "\n".join(patch) + "\n"
+
+
 def finished_mutants(outcomes: dict) -> tuple[set[str], int]:
     """The names with an outcome, and how many of them built and were tested."""
     names, tested = set(), 0
@@ -489,7 +590,7 @@ def finished_mutants(outcomes: dict) -> tuple[set[str], int]:
 class BudgetedRun:
     """Tests pending mutants batch by batch until a deadline."""
 
-    database: SharedPostgres
+    servers: SharedServers
     state: Path
     budget: float
     deadline: float
@@ -507,15 +608,14 @@ class BudgetedRun:
         while self.pending and not self.failed and time.monotonic() < self.deadline:
             batch = next_batch(self.pending)
             patterns = [part for item in batch for part in ("--re", name_pattern(item.name))]
-            # cargo-mutants 27.1.0 applies no name filter to its "delete field" mutants.
-            files = [
-                part for name in sorted({item.file for item in batch}) for part in ("--file", name)
-            ]
+            patch = self.state / "batch.diff"
+            patch.write_text(selection_patch(batch, ROOT / WORKSPACE))
+            selection = ["--in-diff", str(patch), *patterns]
             status: int | None = None
             try:
                 baseline = skip_baseline(self.state, ROOT)
                 status = cargo_mutants(
-                    self.database, self.state, output, [*baseline, *files, *patterns], self.deadline
+                    self.servers, self.state, output, [*baseline, *selection], self.deadline
                 )
             finally:
                 recorded = self.record(read_outcomes(output))
@@ -603,8 +703,8 @@ def budgeted_diff(
         progress.tested.clear()
         pending = order
     print(f"mutants: no timing from a full run yet; testing for up to {budget:.0f} s")
-    with shared_postgres() as database:
-        run = BudgetedRun(database, state, budget, started + budget, progress, pending)
+    with shared_servers() as servers:
+        run = BudgetedRun(servers, state, budget, started + budget, progress, pending)
         run.run()
     seconds = time.monotonic() - started
     if run.failed:
@@ -654,8 +754,8 @@ def diff(arguments: argparse.Namespace) -> int:
     if mutants == 0:
         note("empty the branch changes no line that has mutants")
         return 0
-    with shared_postgres() as database:
-        status = cargo_mutants(database, state, state / "diff", ["--in-diff", str(patch)])
+    with shared_servers() as servers:
+        status = cargo_mutants(servers, state, state / "diff", ["--in-diff", str(patch)])
     store_baseline(state, read_outcomes(state / "diff"))
     print(f"mutants: ran in {time.monotonic() - started:.0f} s")
     if status not in CARGO_FINISHED:
@@ -667,8 +767,8 @@ def diff(arguments: argparse.Namespace) -> int:
 def full(arguments: argparse.Namespace) -> int:
     state = ROOT / STATE
     extra = ["--shard", arguments.shard] if arguments.shard else []
-    with shared_postgres() as database:
-        status = cargo_mutants(database, state, state / "full", extra)
+    with shared_servers() as servers:
+        status = cargo_mutants(servers, state, state / "full", extra)
     outcomes = read_outcomes(state / "full")
     store_baseline(state, outcomes)
     if measured := seconds_per_mutant(outcomes):

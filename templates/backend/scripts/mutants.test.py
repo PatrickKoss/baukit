@@ -83,6 +83,29 @@ class SurvivorPolicyTest(unittest.TestCase):
         self.assertEqual(mutants.report(outcomes, self.root), 0)
 
 
+class SelectionPatchTest(unittest.TestCase):
+    def test_the_patch_adds_the_first_line_of_each_mutant_once(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            (workspace / "src").mkdir()
+            (workspace / "src/a.rs").write_text("one\ntwo\nthree\n")
+            (workspace / "src/b.rs").write_text("only\n")
+            batch = [
+                mutants.Candidate(name, "app", file, line, name, mutants.Rank.CHANGE)
+                for name, file, line in (
+                    ("a3", "src/a.rs", 3),
+                    ("a2", "src/a.rs", 2),
+                    ("a2-again", "src/a.rs", 2),
+                    ("b1", "src/b.rs", 1),
+                )
+            ]
+            self.assertEqual(
+                mutants.selection_patch(batch, workspace),
+                "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,0 +2,1 @@\n+two\n@@ -1,0 +3,1 @@\n+three\n"
+                "--- a/src/b.rs\n+++ b/src/b.rs\n@@ -0,0 +1,1 @@\n+only\n",
+            )
+
+
 class NodeModulesTest(unittest.TestCase):
     def test_the_copy_links_installed_node_modules_and_keeps_them_on_the_next_sync(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -101,7 +124,7 @@ class NodeModulesTest(unittest.TestCase):
 
 
 FAKE_CARGO = """#!INTERPRETER
-import json, os, re, signal, sys, time
+import json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
@@ -119,9 +142,23 @@ def mutant(entry):
     }
 
 
+def selected(entry):
+    if "--in-diff" not in arguments:
+        return True
+    patch = Path(arguments[arguments.index("--in-diff") + 1])
+    if patch.name != "batch.diff":
+        return entry["changed"]
+    added, name = set(), None
+    for line in patch.read_text().splitlines():
+        if line.startswith("+++ b/"):
+            name = line[len("+++ b/"):]
+        elif line.startswith("@@"):
+            added.add((name, int(line.split("+")[1].split(",")[0])))
+    return (entry["file"], 3) in added
+
+
 if "--list" in arguments:
-    chosen = [e for e in plan["mutants"] if "--in-diff" not in arguments or e["changed"]]
-    print(json.dumps([mutant(entry) for entry in chosen]))
+    print(json.dumps([mutant(entry) for entry in plan["mutants"] if selected(entry)]))
     sys.exit(0)
 
 signal.signal(signal.SIGINT, lambda *_: sys.exit(70))
@@ -130,6 +167,8 @@ with open(os.environ["FAKE_CALLS"], "a") as calls:
     calls.write("start\\n")
 with open(os.environ["FAKE_SERVER"], "a") as server:
     server.write("tests with " + os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL", "none") + "\\n")
+    if fixture := os.environ.get("FIXTURE_URL"):
+        server.write("fixture at " + fixture + "\\n")
 if counts := os.environ.get("BAUKIT_GATE_COUNTS"):
     with open(counts, "a") as output:
         output.write("checked 100 tests of a gate script\\n")
@@ -167,8 +206,10 @@ patterns = [arguments[i + 1] for i, part in enumerate(arguments) if part == "--r
 for entry in plan["mutants"]:
     if patterns and not any(re.search(pattern, entry["name"]) for pattern in patterns):
         continue
-    if "--in-diff" in arguments and not entry["changed"]:
+    if not selected(entry):
         continue
+    if plan.get("cargo_tests"):
+        subprocess.run([os.environ["CARGO"], "nextest", "run"], check=True)
     ends = time.monotonic() + entry.get("seconds", 0)
     while time.monotonic() < ends and os.getppid() == parent:
         time.sleep(0.05)
@@ -187,6 +228,47 @@ for entry in plan["mutants"]:
     )
     (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 sys.exit(0)
+"""
+FAKE_TEST_CARGO = """#!INTERPRETER
+import json, os, sys
+
+with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+    log.write("cargo " + " ".join(sys.argv[1:]) + "\\n")
+path = os.environ["FAKE_DOCKER"]
+state = json.load(open(path))
+state["containers"] += state.pop("left_by_tests", [])
+json.dump(state, open(path, "w"))
+"""
+FAKE_DOCKER = """#!INTERPRETER
+import json, os, sys
+
+path = os.environ["FAKE_DOCKER"]
+state = json.load(open(path))
+arguments = sys.argv[1:]
+with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+    log.write("docker " + " ".join(arguments) + "\\n")
+
+
+def users(name):
+    return {c["Id"]: {} for c in state["containers"] if name in c["Networks"]}
+
+
+if arguments[:2] == ["ps", "--all"]:
+    print("\\n".join(c["Id"] for c in state["containers"]))
+elif arguments[0] == "inspect":
+    found = [c for c in state["containers"] if c["Id"] in arguments[1:]]
+    print(json.dumps([
+        {"Id": c["Id"], "Config": {"Labels": c["Labels"]}, "NetworkSettings": {"Networks": {n: {} for n in c["Networks"]}}}
+        for c in found
+    ]))
+elif arguments[0] == "rm":
+    state["containers"] = [c for c in state["containers"] if c["Id"] != arguments[-1]]
+elif arguments[:2] == ["network", "inspect"]:
+    found = [n for n in state["networks"] if n["Name"] in arguments[2:]]
+    print(json.dumps([dict(n, Containers=users(n["Name"])) for n in found]))
+elif arguments[:2] == ["network", "rm"]:
+    state["networks"] = [n for n in state["networks"] if n["Id"] != arguments[-1]]
+json.dump(state, open(path, "w"))
 """
 SERVER_URL = "postgres://server"
 FAKE_GATE = f"""#!/bin/sh
@@ -234,18 +316,23 @@ class DiffStepTest(unittest.TestCase):
         shutil.copy(mutants.__file__, scripts / "mutants.py")
         for helper in ("process_runner.py", "step_count.py"):
             shutil.copy(Path(sys.modules["process_runner"].__file__).with_name(helper), scripts)
-        shutil.copy(sys.modules["shared_postgres"].__file__, scripts)
+        for helper in ("shared_postgres", "mutants_cargo"):
+            shutil.copy(sys.modules[helper].__file__, scripts)
         (scripts / "quality-gate.sh").write_text(FAKE_GATE)
         for name in (KERNEL, ROUTES):
             source = self.root / "backend" / name
             source.parent.mkdir(parents=True)
-            source.write_text("pub fn f() {}\n")
+            source.write_text("\n\npub fn f() {}\n")
         (self.root / ".gitignore").write_text(".mutants/\n__pycache__/\n")
         self.budget(30, 30)
-        cargo = self.base / "bin/cargo"
+        cargo = self.base / "bin/cargo-mutants"
         cargo.parent.mkdir()
         cargo.write_text(FAKE_CARGO.replace("INTERPRETER", sys.executable))
         cargo.chmod(0o755)
+        for name, script in (("cargo", FAKE_TEST_CARGO), ("docker", FAKE_DOCKER)):
+            (cargo.parent / name).write_text(script.replace("INTERPRETER", sys.executable))
+            (cargo.parent / name).chmod(0o755)
+        self.docker({"containers": [], "networks": []})
         self.environment = {
             "PATH": f"{cargo.parent}:{os.environ['PATH']}",
             "HOME": str(self.base),
@@ -253,6 +340,8 @@ class DiffStepTest(unittest.TestCase):
             "FAKE_CALLS": str(self.base / "calls"),
             "FAKE_SERVER": str(self.base / "server"),
             "FAKE_BASELINES": str(self.base / "baselines"),
+            "FAKE_DOCKER": str(self.base / "docker.json"),
+            "FAKE_DOCKER_LOG": str(self.base / "docker.log"),
             "PYTHONDONTWRITEBYTECODE": "1",
             "BAUKIT_GATE_LOG_DIR": str(self.logs),
         }
@@ -262,6 +351,13 @@ class DiffStepTest(unittest.TestCase):
 
     def git(self, *arguments: str) -> None:
         subprocess.run(["git", *arguments], cwd=self.root, check=True, env=self.environment)
+
+    def docker(self, state: dict) -> None:
+        (self.base / "docker.json").write_text(json.dumps(state))
+
+    def docker_calls(self) -> list[str]:
+        path = self.base / "docker.log"
+        return path.read_text().splitlines() if path.exists() else []
 
     def budget(self, first_run: int, later: int) -> None:
         (self.root / "baukit.toml").write_text(
@@ -369,7 +465,7 @@ class DiffStepTest(unittest.TestCase):
     def test_a_changed_file_is_tested_again(self) -> None:
         self.plan(planned("a"), planned("fee", KERNEL))
         self.step()
-        (self.root / "backend" / KERNEL).write_text("pub fn f() { g() }\n")
+        (self.root / "backend" / KERNEL).write_text("\n\npub fn f() { g() }\n")
         self.step()
         self.assertEqual(self.mutated(), ["fee"])
 
@@ -529,6 +625,68 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual((status, self.calls()), (0, []), output)
         self.assertIn("the unmutated tests take 40 s, more than the first_run budget", output)
+
+    def test_each_test_run_removes_the_containers_and_networks_the_tests_of_the_tree_left(
+        self,
+    ) -> None:
+        tree = self.root.resolve() / ".mutants/tree/backend/crates/app-api"
+
+        def container(identity: str, manifest: Path, *networks: str) -> dict:
+            labels = {"dev.baukit.test": "true", "dev.baukit.test.manifest-dir": str(manifest)}
+            return {"Id": identity, "Labels": labels, "Networks": list(networks)}
+
+        self.docker(
+            {
+                "containers": [
+                    container("killed-earlier", tree, "bridge"),
+                    container("other-checkout", self.base / "other", "bridge"),
+                ],
+                "left_by_tests": [container("stopped-test", tree, "test-net", "dev-net")],
+                "networks": [
+                    {"Id": "test-net", "Name": "test-net", "Created": "2999-01-01T00:00:00.1Z"},
+                    {"Id": "dev-net", "Name": "dev-net", "Created": "2020-01-01T00:00:00Z"},
+                ],
+            }
+        )
+        self.plan(planned("route", changed=True), cargo_tests=True)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        changes = [
+            line
+            for line in self.docker_calls()
+            if line.startswith(("cargo", "docker rm", "docker network rm"))
+        ]
+        self.assertEqual(
+            changes,
+            [
+                "docker rm --force --volumes killed-earlier",
+                "cargo nextest run",
+                "docker rm --force --volumes stopped-test",
+                "docker network rm test-net",
+            ],
+        )
+        state = json.loads((self.base / "docker.json").read_text())
+        self.assertEqual([c["Id"] for c in state["containers"]], ["other-checkout"])
+        self.assertEqual([n["Id"] for n in state["networks"]], ["dev-net"])
+
+    def test_the_fixtures_of_baukit_toml_are_shared_by_the_test_runs(self) -> None:
+        (self.root / "fixture.sh").write_text(
+            "trap 'echo fixture removed >> \"$FAKE_SERVER\"' EXIT\n"
+            "trap 'exit 143' TERM\n"
+            'echo fixture started >> "$FAKE_SERVER"\n'
+            "echo FIXTURE_URL=http://fixture\n"
+            "echo\n"
+            "cat >/dev/null\n"
+        )
+        with (self.root / "baukit.toml").open("a") as settings:
+            settings.write('[quality.mutants_fixtures]\nidentity = ["sh", "fixture.sh"]\n')
+        self.plan(planned("route", changed=True), planned("fee", KERNEL))
+        self.assertEqual(self.step()[0], 0)
+        tests = [f"tests with {SERVER_URL}", "fixture at http://fixture"]
+        self.assertEqual(
+            self.server(),
+            ["started", "fixture started", *tests, *tests, "fixture removed", "removed"],
+        )
 
     def test_a_bad_budget_is_refused(self) -> None:
         self.budget(0, 1)

@@ -185,6 +185,20 @@ When the unmutated tests do not finish within `first_run`, the step passes with 
 until `first_run` is raised above their time, build included.
 `scripts/mutants.py` rejects an unknown key and a value below 1.
 
+### `[quality.mutants_fixtures]`
+
+Servers the test runs of the `mutants` step and of `make mutants` share, one key per server, with
+its holder command as an array of strings. No entry by default.
+
+```toml
+[quality.mutants_fixtures]
+keycloak = ["python3", "backend/tests/support/fixtures.py", "keycloak"]
+```
+
+The command runs from the repository root before the first test run. It prints `NAME=VALUE` lines
+and then an empty line, keeps its server until its stdin closes, and then removes it. Every test run
+gets those variables. The server start counts against the step's budget.
+
 ### `[quality.lane_budget_seconds]`
 
 | Key | Type | Default |

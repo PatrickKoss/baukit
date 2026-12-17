@@ -4,6 +4,8 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-17
+
 ## [0.49.3] - 2026-12-17
 
 ## [0.49.2] - 2026-12-16
