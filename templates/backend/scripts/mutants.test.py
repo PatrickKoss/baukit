@@ -388,14 +388,15 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual((status, self.mutated()), (0, ["a"]), output)
         self.assertIn("testing for up to 1 s", self.step()[1])
 
-    def test_the_second_run_in_a_row_without_a_mutant_fails(self) -> None:
-        self.budget(1, 1)
+    def test_runs_that_end_in_the_build_pass_and_keep_the_first_run_budget(self) -> None:
+        self.budget(2, 1)
         self.plan(planned("a"), build_steps=1000)
-        self.assertEqual(self.step()[0], 0)
-        status, output = self.step()
-        self.assertEqual(status, 1, output)
-        self.assertIn("Raise first_run in [quality.mutants_budget_seconds]", output)
-        self.assertIn("0 mutants tested", output.splitlines()[-1])
+        for _ in range(3):
+            status, output = self.step()
+            self.assertEqual(status, 0, output)
+            self.assertIn("testing for up to 2 s", output)
+            self.assertRegex(output.splitlines()[-1], r"0 mutants tested, build not finished")
+            self.assertTrue(self.not_stored())
 
     def test_an_interrupted_run_keeps_what_it_measured(self) -> None:
         self.plan(planned("a"), planned("b", seconds=60))
@@ -494,14 +495,14 @@ class DiffStepTest(unittest.TestCase):
         self.step()
         self.assertEqual(self.baselines(), ["skip --timeout 20"])
 
-    def test_a_run_that_ends_after_the_unmutated_tests_is_not_an_empty_run(self) -> None:
+    def test_runs_after_one_that_ended_after_the_unmutated_tests_skip_them(self) -> None:
         self.budget(2, 2)
         self.plan(planned("slow", seconds=60), baseline_seconds=0.5)
         status, output = self.step()
         self.assertEqual(status, 0, output)
         self.assertIn("the unmutated tests passed and the next runs skip them", output)
         self.assertTrue(self.not_stored())
-        self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
+        self.assertEqual([self.step()[0], self.step()[0]], [0, 0])
         self.assertEqual(self.baselines(), ["run", "skip --timeout 20", "skip --timeout 20"])
 
     def test_unmutated_tests_longer_than_the_first_run_budget_defer_later_runs(self) -> None:

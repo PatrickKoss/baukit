@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.49.3
+
+### Patch Changes
+
+- Release the coordinated baukit 0.49.3 train.
+- Updated dependencies
+  - @baukit/data-contracts@0.49.3
+
 ## 0.49.2
 
 ### Patch Changes

@@ -5,6 +5,19 @@ crates and packages your product uses.
 
 ## Unreleased
 
+## Upgrading 0.49.2 to 0.49.3
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.49.1 applies the 0.49.2 steps below first. "Strict" means a product with
+`profile = "strict"` in `baukit.toml`.
+
+1. Bump the pins and install the 0.49.3 CLI and skills. Strict backends: copy `scripts/mutants.py`,
+   `scripts/mutants.test.py` and `docs/quality-gate.md`. The `mutants` step no longer fails after two runs
+   without a mutant. A gate in a fresh worktree builds `.mutants/target` from scratch, and when that takes longer
+   than `first_run` the step passes, stays out of the result cache and leaves the mutants to `make mutants-diff`
+   and the nightly run.
+2. Strict products: copy `scripts/gate.test.py`. Its teardown tests no longer fail on a branch that is behind main.
+
 ## Upgrading 0.49.1 to 0.49.2
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

@@ -11,7 +11,8 @@ included, stores the timing it measured and prints how many are left. Changed li
 fail the run go first, then the other changed lines, then the rest of the workspace.
 .mutants/progress.json records the tested mutants, so the next run continues with the others. The
 budgets come from `[quality.mutants_budget_seconds]` in baukit.toml: `first_run` until one mutant
-was tested, `later` after that. The second run in a row that tests no mutant fails.
+was tested, `later` after that. A run that tests no mutant passes, and the next run gets `first_run`
+and builds on in .mutants/target.
 
 cargo-mutants runs the unmutated tests before it tests mutants, to check they pass and to set the
 timeout. The first call that finishes them stores their time in .mutants/baseline.json. Every later
@@ -85,7 +86,6 @@ PARTIAL = "partial"
 # One cargo-mutants call tests at most this many mutants.
 BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
-RUNS_WITHOUT_A_MUTANT = 2
 # The gate stores no pass of a step that leaves this file in its log directory.
 NO_STORE_SUFFIX = ".no-store"
 STEP = "mutants"
@@ -580,17 +580,10 @@ def report_empty_run(run: BudgetedRun, seconds: float, first_run: float) -> int:
         return 0
     run.progress.empty_runs += 1
     store_progress(run.state, run.progress)
-    failed = run.progress.empty_runs >= RUNS_WITHOUT_A_MUTANT
-    if failed:
-        print(
-            f"mutants: {run.progress.empty_runs} runs in a row tested no mutant. Raise "
-            f"first_run in [quality.{BUDGET_KEY}] of {SETTINGS}, then rerun the step; "
-            "the build continues where it stopped"
-        )
     unfinished = "first mutant" if run.built else "build"
     print(f"mutants: 0 mutants tested, {unfinished} not finished after {seconds:.0f} s")
     note("empty the budget ended before the first mutant")
-    return int(failed)
+    return 0
 
 
 def budgeted_diff(
