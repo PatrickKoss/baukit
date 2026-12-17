@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict and context.backend %}- The `mutants` step no longer fails after two runs that tested no mutant. A run whose budget ends before the first mutant passes, stays out of the result cache and prints where it stopped; the next run gets `first_run` again and builds on in `.mutants/target`. A gate in a fresh worktree builds from scratch every time, so it failed the step whenever that build took longer than `first_run`.
+{% endif %}
 ## [0.49.2] - 2026-12-16
 
 {% if context.quality_strict and context.backend %}- The `mutants` step passes and prints `deferred to nightly` when `first_run` of `[quality.mutants_budget_seconds]` cannot hold the unmutated tests: their run was cut off at that budget, or their stored time is at least that long. Before, such a product failed the step after its second run without a mutant, and the only way out was a budget above its suite. A cut-off run stores its budget in `.mutants/baseline.json`; raising `first_run` above it tests mutants again. `backend/.cargo/mutants.toml` passes `--workspace` to the build as well as the tests, so the tests run on the binaries the build made instead of compiling the workspace a second time. Copy `scripts/mutants.py`, `scripts/mutants.test.py`, `backend/.cargo/mutants.toml` and `docs/quality-gate.md`.

@@ -5,6 +5,11 @@ crates and packages your product uses.
 
 ## Unreleased
 
+1. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`. The `mutants`
+   step no longer fails after two runs without a mutant. A gate in a fresh worktree builds `.mutants/target` from
+   scratch, and when that takes longer than `first_run` the step passes, stays out of the result cache and leaves
+   the mutants to `make mutants-diff` and the nightly run.
+
 ## Upgrading 0.49.1 to 0.49.2
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
