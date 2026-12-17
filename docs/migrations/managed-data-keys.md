@@ -30,7 +30,10 @@ Migration `0005_erasure_hash_keys.sql` does not let that happen. It fails with
 1. Let the open erasures finish. `SELECT count(*) FROM erasure_operations WHERE state <> 'completed'` must be
    0, or the identity provider keeps accounts that a user asked to delete.
 2. Stop every instance of the old release. It takes other advisory locks than the new one and does not see
-   the new fences, so the two must not run on one database.
+   the new fences, so the two must not run on one database. Under Flux this happens without you: once Flux
+   applies the new runtime Secret, pods of the old release crash at start. For the same reason no pod can go
+   back to the old image. Neither a Helm rollback nor a Flagger canary primary on the old image comes up
+   again, so back up the database before the upgrade and roll forward if it fails.
 3. Recreate the database. This removes the fences and the profiles together.
 4. End the sessions that the fences rejected. Recreate the development realm, or replace the signing keys of
    the identity provider and sign every user out. A token from before would otherwise open a new, empty
