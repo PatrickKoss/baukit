@@ -139,7 +139,8 @@ def remove_leftover_containers(directory: Path, networks_since: float | None = N
     for container in json.loads(found.stdout or "[]"):
         manifest = container["Config"]["Labels"].get(MANIFEST_LABEL)
         if manifest and Path(manifest).is_relative_to(directory):
-            networks |= set(container["NetworkSettings"]["Networks"] or {})
+            if networks_since is not None:
+                networks |= set(container["NetworkSettings"]["Networks"] or {})
             command = ["docker", "rm", "--force", "--volumes", container["Id"]]
             run_process(command, capture_output=True)
     if networks_since is not None:
