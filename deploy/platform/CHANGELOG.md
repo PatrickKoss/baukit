@@ -4,6 +4,9 @@
 
 ## [0.49.3] - 2026-12-17
 
+- k8s-sidecar 2.17.0 for the Grafana dashboard sidecar, pinned by tag and digest. It clears the busybox, OpenSSL and Python findings of 2.14.3.
+- `lint/image-findings.toml` allows CVE-2026-38754 and CVE-2026-97050 until upstream images ship the fixes. CVE-2026-38754 is a busybox ash heap overflow in IFS word splitting, fixed in Alpine busybox 1.37.0-r33 on 2026-12-17; none of the 19 listed Alpine images runs an ash shell over outside input. CVE-2026-97050 is the encoding/json flaw of the Go 1.26.12 and 1.27.5 release that 0.49.2 allowed the rest of; the scanner database scored it HIGH only on 2026-12-17, and the 23 listed images are still built without the fix. 0.49.2 to 0.49.3 also allows CVE-2026-119586 (SQLite) and CVE-2026-137717 (krb5) in the images that ship them. A platform that scans these images with its own allowlist needs the same entries.
+
 ## [0.49.2] - 2026-12-16
 
 - Image bumps, each pinned by tag and digest: CloudNativePG PgBouncer 1.26.2, PostgreSQL 18.7 trixie rebuild 18.7-202612140810 (also in the backend templates), redis_exporter v1.100.0, kube-state-metrics v2.21.0, Alertmanager v0.35.1, node-exporter v1.13.1, Alloy v1.23.0, Traefik v3.8.2, keycloak-config-cli 6.6.0-26.5.5, Redpanda v26.3.2 and the CSI sidecars csi-attacher v4.13.1, csi-provisioner v6.4.1, csi-resizer v2.3.1, csi-node-driver-registrar v2.18.1 and livenessprobe v2.20.1.
