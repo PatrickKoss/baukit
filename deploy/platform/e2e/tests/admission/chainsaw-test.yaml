@@ -78,6 +78,17 @@ spec:
             content: |
               set -eu
               failed=0
+              # kubectl replace reads the live object for its resourceVersion; the kubelet rewrites a
+              # Pod's status between that read and the write, which the server answers with Conflict.
+              send() {
+                tries=5
+                until output=$(kubectl "$verb" "$@" --dry-run=server 2>&1); do
+                  case $output in *"(Conflict)"*) ;; *) return 1 ;; esac
+                  tries=$((tries - 1))
+                  [ "$tries" -gt 0 ] || return 1
+                  sleep 1
+                done
+              }
               for dir in cases/*/; do
                 policy=$(basename "$dir")
                 if [ -f "$dir/setup.yaml" ]; then
@@ -100,7 +111,7 @@ spec:
                   done
                 fi
                 for manifest in "$dir"deny*.yaml; do
-                  if output=$(kubectl "$verb" "$@" --dry-run=server -f "$manifest" 2>&1); then
+                  if send "$@" -f "$manifest"; then
                     echo "$manifest: violating manifest was admitted"
                     failed=1
                   else
@@ -112,7 +123,7 @@ spec:
                   fi
                 done
                 for manifest in "$dir"admit*.yaml; do
-                  if ! output=$(kubectl "$verb" "$@" --dry-run=server -f "$manifest" 2>&1); then
+                  if ! send "$@" -f "$manifest"; then
                     echo "$manifest: compliant manifest was rejected: $output"
                     failed=1
                   fi
