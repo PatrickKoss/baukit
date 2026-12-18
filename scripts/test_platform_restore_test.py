@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -14,12 +15,18 @@ import time
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import IO, Any, ClassVar
 
 import yaml
-from process_runner import run_process, start_process
+from process_runner import start_process
 
 PLATFORM = Path(__file__).resolve().parent.parent / "deploy/platform"
+SCRIPT_TIMEOUT_SECONDS = 120
+
+
+def read_from_start(stream: IO[str]) -> str:
+    stream.seek(0)
+    return stream.read()
 
 
 def write_stub(directory: Path, name: str, body: str) -> None:
@@ -96,14 +103,27 @@ class RestoreTestScriptTest(unittest.TestCase):
     def run_script(
         self, container: dict[str, Any], env: dict[str, str]
     ) -> subprocess.CompletedProcess[str]:
-        return run_process(
-            ["sh", "-ec", self.script(container)],
-            env=env,
-            check=False,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-        )
+        """Run a container's script and end what it left running, as the container's end would."""
+        with (
+            tempfile.TemporaryFile("w+") as stdout,
+            tempfile.TemporaryFile("w+") as stderr,
+            start_process(
+                ["sh", "-ec", self.script(container)],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                start_new_session=True,
+            ) as process,
+        ):
+            try:
+                returncode = process.wait(timeout=SCRIPT_TIMEOUT_SECONDS)
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            return subprocess.CompletedProcess(
+                process.args, returncode, read_from_start(stdout), read_from_start(stderr)
+            )
 
     def writer_env(self) -> dict[str, str]:
         return self.container_env(
