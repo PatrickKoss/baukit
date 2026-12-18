@@ -229,7 +229,7 @@ async fn in_memory_items_match_postgres() -> Result<(), Box<dyn Error>> {
     let (_fixture, pool) = start_postgres().await?;
     assert_differential(
         DifferentialConfig::default(),
-        generate,
+        || generate,
         async || {
             sqlx::query(RESET).execute(&pool).await?;
             Ok::<_, sqlx::Error>(Subject::new(PostgresItemRepository::new(pool.clone())))

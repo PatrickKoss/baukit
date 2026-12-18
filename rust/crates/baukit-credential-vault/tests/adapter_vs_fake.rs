@@ -327,7 +327,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Test
     let (_fixture, pool) = postgres().await?;
     assert_differential(
         DifferentialConfig::default(),
-        generate,
+        || generate,
         async || emptied(&pool).await,
         memory,
     )

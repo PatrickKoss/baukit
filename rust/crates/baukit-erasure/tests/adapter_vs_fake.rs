@@ -693,7 +693,7 @@ async fn the_winner_of_a_race_never_changes_the_comparison() -> Result<(), Box<d
     };
     check_differential(
         config,
-        generate,
+        || generate,
         async || {
             Memory::new(RaceStart::FirstKey)
                 .await
@@ -733,7 +733,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<
     };
     check_differential(
         config,
-        generate,
+        || generate,
         async || {
             let database = match &local_template {
                 Some((_, databases, template)) => TestDatabase::Cloned(

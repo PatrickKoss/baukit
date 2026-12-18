@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- `backend/tests/adapter_vs_fake.rs` passes `|| generate` to `assert_differential`, which now builds a fresh generator for each seed. Make the same change in every differential test of your own.
+{% endif %}
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20
@@ -13,6 +16,7 @@
 {% endif %}{% if context.mobile %}- Mobile Android and iOS QA builds default to `Debug` with embedded JS (`FORCE_BUNDLING=1` on iOS) and `x86_64` on Android, reuse shared Gradle, ccache and CocoaPods caches, hash-gate `expo prebuild`, and support a warm Android emulator pool (`qa-android-pool-up` / `qa-android-pool-down`).{% if context.auth_enabled %} `.maestro/smoke.yaml` keeps real Keycloak UI sign-in (`shared/sign-in-ui.yaml`), while remaining flows use the QA-only session bootstrap (`src/sign-in/qa-bootstrap.ts`, verified absent from release bundles by `scripts/check-production-bundle.mjs`).{% endif %} Copy the updated `mobile/scripts/qa/` scripts, `mobile/Makefile`{% if context.auth_enabled %}, `mobile/src/sign-in/qa-bootstrap.ts`, `mobile/src/sign-in/qa-bootstrap.test.ts`, `mobile/scripts/check-production-bundle.mjs`, `mobile/metro.config.js` and `.maestro/shared/sign-in*.yaml`{% endif %}.
 {% endif %}{% if context.backend %}- `scripts/backend-image-smoke.sh` reuses BuildKit caches when `BAUKIT_BUILDX_BUILDER`, `BAUKIT_BUILDKIT_CACHE_FROM` or `BAUKIT_BUILDKIT_CACHE_TO` are set, and `baukit-test` shares Redis, Keycloak and PostgreSQL template databases across test runs. Copy `scripts/backend-image-smoke.sh` and `scripts/backend-image-smoke.test.py`.
 {% endif %}
+
 ## [0.51.0] - 2026-12-18
 
 {% if context.quality_strict and context.backend %}- The `mutants` step no longer runs the unmutated tests, which the `rust-tests` step of the same gate runs. On a cold build, such as the first gate in a fresh worktree, the build and those tests used up `first_run` before the first mutant, and a product whose tests took most of `first_run` deferred every run to the nightly run. The step passes cargo-mutants the timeout the time stored by `make mutants-diff` or the nightly run sets, at most half of `first_run`, and half of `first_run` without a stored time. A `.mutants/baseline.json` that 0.49.2 to 0.50.0 wrote after a cut-off run no longer defers the step. Copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`.

@@ -423,7 +423,7 @@ async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Test
     let (_container, pool) = fixture().await?;
     assert_differential(
         DifferentialConfig::default(),
-        generate,
+        || generate,
         async || {
             let subject = driver(PostgresStore { pool: pool.clone() });
             for owner in subject.owners {
