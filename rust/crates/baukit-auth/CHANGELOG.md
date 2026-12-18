@@ -4,7 +4,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
-- Startup identity-provider discovery retries that fail within the first 2 s (`STARTUP_GRACE`) log at DEBUG instead of WARN; later ones stay WARN. A success after retries logs one INFO line "connected after N attempts in X s".
+- Startup identity-provider discovery retries that fail within the first 2 s (`STARTUP_GRACE`) log at DEBUG instead of WARN; later ones stay WARN. A success after retries logs one INFO line "connected after retries" with the fields `attempts` and `elapsed_s`.
 
 ## [0.50.0] - 2026-12-17
 

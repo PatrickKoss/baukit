@@ -123,9 +123,7 @@ fn log_connected(connected: &StartupConnected) {
         dependency = connected.dependency,
         attempts = connected.attempts,
         elapsed_s = connected.elapsed.as_secs_f64(),
-        "connected after {} attempts in {:.2} s",
-        connected.attempts,
-        connected.elapsed.as_secs_f64()
+        "connected after retries"
     );
 }
 

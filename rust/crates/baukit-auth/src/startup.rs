@@ -64,9 +64,7 @@ where
             attempts = connected.attempts,
             elapsed_s = connected.elapsed.as_secs_f64(),
             discovery_url = %url,
-            "connected after {} attempts in {:.2} s",
-            connected.attempts,
-            connected.elapsed.as_secs_f64()
+            "connected after retries"
         );
     };
     retry_within_reporting(
@@ -231,7 +229,9 @@ mod tests {
         assert!(logs.contains("DEBUG"), "{logs}");
         assert!(!logs.contains("WARN"), "{logs}");
         assert!(
-            logs.contains("INFO") && logs.contains("connected after 2 attempts in "),
+            logs.contains("INFO")
+                && logs.contains("connected after retries")
+                && logs.contains("attempts=2"),
             "{logs}"
         );
     }

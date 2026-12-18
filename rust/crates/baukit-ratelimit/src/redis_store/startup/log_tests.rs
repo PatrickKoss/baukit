@@ -84,8 +84,7 @@ fn a_retried_connect_logs_one_info_line() {
     });
     assert_eq!(log.lines().count(), 1, "{log}");
     assert!(log.contains("INFO"), "{log}");
-    assert!(
-        log.contains("connected after 3 attempts in 0.60 s"),
-        "{log}"
-    );
+    assert!(log.contains("connected after retries"), "{log}");
+    assert!(log.contains("attempts=3"), "{log}");
+    assert!(log.contains("elapsed_s=0.6"), "{log}");
 }
