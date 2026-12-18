@@ -2,7 +2,9 @@
 
 use std::{error::Error, future::Future, time::Duration};
 
-use baukit_resilience::startup::{RetryAttempt, StartupError};
+use baukit_resilience::startup::{
+    RetryAttempt, StartupConnected, StartupError, retry_within_reporting,
+};
 use url::Url;
 #[cfg(test)]
 use {baukit_resilience::startup::RETRY_MAX, tokio::time::Instant};
@@ -33,20 +35,53 @@ where
 {
     let url = loggable_url(discovery_url);
     let log_retry = |retry: &RetryAttempt<'_, E>| {
-        tracing::warn!(
-            retry = retry.attempt.saturating_sub(1),
-            delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX),
+        let retry_number = retry.attempt.saturating_sub(1);
+        let delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX);
+        let elapsed_ms = u64::try_from(retry.elapsed.as_millis()).unwrap_or(u64::MAX);
+        if retry.within_grace() {
+            tracing::debug!(
+                retry = retry_number,
+                delay_ms,
+                elapsed_ms,
+                discovery_url = %url,
+                error = %retry.error_chain(),
+                "identity provider discovery failed, retrying"
+            );
+        } else {
+            tracing::warn!(
+                retry = retry_number,
+                delay_ms,
+                elapsed_ms,
+                discovery_url = %url,
+                error = %retry.error_chain(),
+                "identity provider discovery failed, retrying"
+            );
+        }
+    };
+    let log_connected = |connected: &StartupConnected| {
+        tracing::info!(
+            dependency = connected.dependency,
+            attempts = connected.attempts,
+            elapsed_s = connected.elapsed.as_secs_f64(),
             discovery_url = %url,
-            error = %retry.error_chain(),
-            "identity provider discovery failed, retrying"
+            "connected after {} attempts in {:.2} s",
+            connected.attempts,
+            connected.elapsed.as_secs_f64()
         );
     };
-    baukit_resilience::startup::retry_within(DEPENDENCY, budget, is_retryable, log_retry, attempt)
-        .await
-        .map_err(|failure| match failure {
-            StartupError::Permanent(error) => RetryFailure::Permanent(error),
-            StartupError::BudgetExhausted { last, .. } => RetryFailure::Exhausted(last),
-        })
+    retry_within_reporting(
+        DEPENDENCY,
+        budget,
+        is_retryable,
+        log_retry,
+        log_connected,
+        attempt,
+    )
+    .await
+    .map_err(|failure| match failure {
+        StartupError::Permanent(error) => RetryFailure::Permanent(error),
+        StartupError::BudgetExhausted { last, .. } => RetryFailure::Exhausted(last),
+    })
 }
 
 /// The URL without user info, query or fragment, safe to log and to put in an error.
@@ -158,6 +193,7 @@ mod tests {
         let output = Arc::new(Mutex::new(Vec::<u8>::new()));
         let writer = Captured(Arc::clone(&output));
         let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
             .without_time()
             .with_ansi(false)
             .with_writer(move || writer.clone())
@@ -192,6 +228,12 @@ mod tests {
         );
         assert!(logs.contains("error=OIDC discovery failed: down"), "{logs}");
         assert!(!logs.contains("hidden"), "{logs}");
+        assert!(logs.contains("DEBUG"), "{logs}");
+        assert!(!logs.contains("WARN"), "{logs}");
+        assert!(
+            logs.contains("INFO") && logs.contains("connected after 2 attempts in "),
+            "{logs}"
+        );
     }
 
     #[test]

@@ -144,3 +144,49 @@ async fn retries_log_the_source_chain_and_the_budget_keeps_the_first_error() {
         "discovery failed: connection refused"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn attempts_after_the_grace_leave_it_and_a_retried_success_is_reported() {
+    let calls = AtomicU32::new(0);
+    let mut graces = Vec::new();
+    let mut connected = None;
+    let result = retry_within_reporting(
+        "test",
+        BUDGET,
+        |_: &&str| true,
+        |retry: &RetryAttempt<'_, &str>| graces.push(retry.within_grace()),
+        |report: &StartupConnected| connected = Some(*report),
+        || {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if call == 0 {
+                    return Err("refused");
+                }
+                tokio::time::sleep(STARTUP_GRACE).await;
+                if call < 2 { Err("refused") } else { Ok(()) }
+            }
+        },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(graces, [true, false]);
+    let connected = connected.expect("a retried success is reported");
+    assert_eq!(connected.attempts, 3);
+    assert!(connected.elapsed >= STARTUP_GRACE * 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_try_success_is_not_reported() {
+    let mut reported = false;
+    let result = retry_within_reporting(
+        "test",
+        BUDGET,
+        |_: &&str| true,
+        |_| {},
+        |_| reported = true,
+        || async { Ok::<_, &str>(()) },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert!(!reported);
+}
