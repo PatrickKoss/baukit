@@ -3,31 +3,37 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
-## Unreleased
+## Upgrading 0.50.0 to 0.51.0
 
-1. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`. The `mutants`
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.49.3 applies the 0.50.0 steps below first. "Strict" means a product with
+`profile = "strict"` in `baukit.toml`.
+
+1. Bump the pins and install the 0.51.0 CLI and skills. The steps below name the files to copy from the fresh
+   render.
+2. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`. The `mutants`
    step skips the unmutated tests and spends its budget on the build and the mutants. A `.mutants/baseline.json`
    that holds only `unfinished_within_seconds` no longer defers the step; nothing needs to delete it.
-2. Products with `web/`: copy `web/scripts/playwright-image.sh` and `web/scripts/playwright-image.test.mjs`; strict
+3. Products with `web/`: copy `web/scripts/playwright-image.sh` and `web/scripts/playwright-image.test.mjs`; strict
    products also `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. A
    remote step gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as
    `--memory` and `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's
    limit. A Playwright `webServer` command must not call corepack, because the image has none and no network; use
    the template's `node node_modules/vite/bin/vite.js ...` form.
-3. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the `playwright install`
+4. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the `playwright install`
    line of `.github/workflows/ci.yml`. Preflight now checks the headless shell the tests launch, and
    `preflight.sh --playwright` runs only the browser check. Strict products also copy `scripts/quality-gate.sh` and
    `docs/gate-remote-hosts.md`: the `web-install` step installs the browsers, so `playwright` waits for them, also
    on a remote host, and the `preflight` step no longer does.
-4. Web products: copy `web/e2e/tests/qa-back.spec.ts`. Set `"scroll": true` on a row of
+5. Web products: copy `web/e2e/tests/qa-back.spec.ts`. Set `"scroll": true` on a row of
    `web/e2e/navigation-back.json` whose screens are all taller than the window. If your shell scrolls itself
    (`overflow: auto` with a fixed height), move scrolling to the window first, because `startScrollHistory` saves
    only the window position and the row fails otherwise.
-5. Web products: copy `web/src/navigation-shell.tsx`, `web/src/navigation-shell.test.tsx` and
+6. Web products: copy `web/src/navigation-shell.tsx`, `web/src/navigation-shell.test.tsx` and
    `web/src/styles.test.ts`, and prefix each `body:has(.bk-navigation[data-motion='standard'])` selector in
    `web/src/styles.css` with `html[data-navigation-placed] `. A product that renders the navigation elsewhere sets
    the attribute on `document.documentElement` in a layout effect after reading `document.body`'s layout once.
-6. Web apps: copy `web/csp/vite-plugin.ts` and `web/csp/vite-plugin.test.ts`. The CSP plugin sets
+7. Web apps: copy `web/csp/vite-plugin.ts` and `web/csp/vite-plugin.test.ts`. The CSP plugin sets
    `build.modulePreload.resolveDependencies` and keeps only the module preloads in `index.html`; Vite no longer
    preloads the chunks of an `import()`. WebKit from Playwright 1.66 downloaded each of them twice. If your
    `vite.config.ts` sets `resolveDependencies` itself, the plugin's value replaces yours. Copy
@@ -35,17 +41,17 @@ crates and packages your product uses.
    the test "the app downloads every script once while it starts" from `web/e2e/tests/qa-console.spec.ts`. Drop any
    filter your e2e code has for late or unused route preloads, and run `node csp/check-build.ts dist` after
    `pnpm build`.
-7. Mobile and Expo Router apps: a button whose label names its destination, such as "Back to items", calls
+8. Mobile and Expo Router apps: a button whose label names its destination, such as "Back to items", calls
    `useGoUp(destination)` from `@baukit/navigation/expo-router` instead of `useGoBack(destination)`. On the web
    `useGoBack` follows browser history, so after a section reopened on its last detail screen the button opened the
    screen the user came from. `useGoUp` pops to the destination when it is below in the stack and replaces the
    current screen with it otherwise. Keep `useGoBack` for a button labelled "Back". Check that each such row of
    `navigation-back.json` expects the named destination.
-8. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
+9. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
    screen reports its options, so it names the right route after an Android cold start from a link to a screen
    other than `/`. Products with sign-in also copy `src/app-shell-consent.test.tsx`, which renders `AppShell`
    without a router and mocks the marker.
-9. Backends: copy `pull` and `read_items` from `crates/<app>-postgres/src/lib.rs`. The pull calls
+10. Backends: copy `pull` and `read_items` from `crates/<app>-postgres/src/lib.rs`. The pull calls
    `SyncTrace::pull_failed(owner)` when its items query fails, before the transaction rolls back. A product with
    more tables calls it on the error of each query; otherwise trace validation rejects the pull that retries after
    a failover.

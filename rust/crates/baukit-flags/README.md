@@ -9,7 +9,7 @@ wrong type or an unreachable provider returns the caller's default with reason
 
 ```toml
 [dependencies]
-baukit-flags = { version = "0.50" }
+baukit-flags = { version = "0.51" }
 ```
 
 ## Adapters

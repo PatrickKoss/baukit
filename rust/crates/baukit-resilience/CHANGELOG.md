@@ -4,6 +4,8 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-18
+
 - `RetryAttempt` carries `elapsed`, and `RetryAttempt::within_grace` tells whether an attempt failed inside `STARTUP_GRACE` (2 s). New `retry_within_reporting` also calls `on_connected` with a `StartupConnected` when a success needed retries. Breaking only for code that builds a `RetryAttempt` by hand.
 
 ## [0.50.0] - 2026-12-17
