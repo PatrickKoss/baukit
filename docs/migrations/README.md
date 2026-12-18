@@ -44,6 +44,10 @@ crates and packages your product uses.
 8. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
    screen reports its options, so it names the right route after an Android cold start from a link to a screen
    other than `/`.
+9. Backends: copy `pull` and `read_items` from `crates/<app>-postgres/src/lib.rs`. The pull calls
+   `SyncTrace::pull_failed(owner)` when its items query fails, before the transaction rolls back. A product with
+   more tables calls it on the error of each query; otherwise trace validation rejects the pull that retries after
+   a failover.
 
 ## Upgrading 0.49.3 to 0.50.0
 
