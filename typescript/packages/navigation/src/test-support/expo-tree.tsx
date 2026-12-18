@@ -97,6 +97,11 @@ const routes: Record<string, { default: ComponentType; unstable_settings?: objec
   './settings.tsx': { default: () => <Screen name="Settings" /> },
 };
 
+/** The route tree as `renderRouter` of `expo-router/testing-library` takes it. */
+export const expoRoutes = Object.fromEntries(
+  Object.entries(routes).map(([file, module]) => [file.slice(2, -'.tsx'.length), module]),
+);
+
 /** Three tabs, a stack inside the second tab, and a screen above the tabs. */
 export const expoTree = Object.assign((id: string): unknown => routes[id], {
   keys: () => Object.keys(routes),

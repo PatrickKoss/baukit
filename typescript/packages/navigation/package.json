@@ -55,7 +55,7 @@
   "scripts": {
     "build": "node ../../scripts/build-dist.mjs tsconfig.json && cp src/web.css src/web.css.d.ts dist/",
     "prepare": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && vitest run --config vitest.config.ts --maxWorkers=4 && jest --ci --config jest.config.cjs --maxWorkers=4 && node ../../scripts/test-packed-exports.mjs",
+    "test": "tsc -p tsconfig.test.json && vitest run --config vitest.config.ts --maxWorkers=4 && jest --ci --config jest.config.cjs --maxWorkers=4 && jest --ci --config jest.expo.config.cjs --maxWorkers=4 && node ../../scripts/test-packed-exports.mjs",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check src *.json *.ts *.cjs",
     "test:browser": "vitest run --config vitest.browser.config.ts --maxWorkers=4"
@@ -73,6 +73,7 @@
     "vitest": "5.0.5",
     "@testing-library/react-native": "14.0.1",
     "jest": "29.7.0",
+    "jest-expo": "57.0.6",
     "@types/jest": "29.5.14",
     "@babel/core": "7.29.7",
     "@react-native/babel-preset": "0.86.3",
