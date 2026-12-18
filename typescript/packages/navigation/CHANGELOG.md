@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `startScrollHistory` saves the position of the last scroll event when the page unloads. A page that reflows while it unloads, for example after a font swap, no longer saves a position a few pixels off, also in the middle of the page where scroll anchoring moved it.
+
 ## 0.51.3
 
 ### Patch Changes
