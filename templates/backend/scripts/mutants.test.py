@@ -476,7 +476,7 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("testing for up to 2 s", output)
         last = output.splitlines()[-1]
-        self.assertRegex(last, r"0 mutants tested, build not finished after \d+ s$")
+        self.assertRegex(last, r"0 mutants tested, the first mutant not finished after \d+ s$")
         self.assertTrue(self.not_stored())
         self.assertFalse((self.root / ".mutants/timing.json").exists())
         status, output = self.step()
@@ -491,7 +491,9 @@ class DiffStepTest(unittest.TestCase):
             status, output = self.step()
             self.assertEqual(status, 0, output)
             self.assertIn("testing for up to 2 s", output)
-            self.assertRegex(output.splitlines()[-1], r"0 mutants tested, build not finished")
+            self.assertRegex(
+                output.splitlines()[-1], r"0 mutants tested, the first mutant not finished"
+            )
             self.assertTrue(self.not_stored())
 
     def test_an_interrupted_run_keeps_what_it_measured(self) -> None:
@@ -574,48 +576,48 @@ class DiffStepTest(unittest.TestCase):
             self.assertLess(time.monotonic(), gives_up, "condition not met in time")
             time.sleep(0.05)
 
-    def test_the_unmutated_tests_run_once_and_set_the_timeout_of_later_calls(self) -> None:
+    def test_budgeted_runs_skip_the_unmutated_tests_and_time_out_within_half_of_first_run(
+        self,
+    ) -> None:
         settings = self.root / "backend/.cargo/mutants.toml"
         settings.parent.mkdir(parents=True)
         settings.write_text("timeout_multiplier = 3.0\n")
         self.budget(60, 60)
-        self.plan(planned("route"), planned("fee", KERNEL), baseline_test_seconds=30.2)
+        self.plan(planned("route", changed=True), planned("fee", KERNEL), baseline_test_seconds=8.2)
         self.assertEqual(self.step()[0], 0)
-        self.assertEqual(self.baselines(), ["run", "skip --timeout 91"])
-        self.assertEqual(self.step()[0], 0)
-        self.assertEqual(self.baselines(), ["skip --timeout 91", "skip --timeout 91"])
-        settings.unlink()
-        self.plan(planned("route", changed=True), baseline_test_seconds=2)
+        self.assertEqual(self.baselines(), ["skip --timeout 30", "skip --timeout 30"])
         self.assertEqual(self.step("--no-budget")[0], 0)
         self.assertEqual(self.baselines(), ["run"])
         self.step()
+        self.assertEqual(self.baselines(), ["skip --timeout 25", "skip --timeout 25"])
+        self.plan(planned("route", changed=True), baseline_test_seconds=40)
+        self.step("--no-budget")
+        self.baselines()
+        self.step()
+        self.assertEqual(self.baselines(), ["skip --timeout 30"])
+        settings.unlink()
+        self.plan(planned("route", changed=True), baseline_test_seconds=2)
+        self.step("--no-budget")
+        self.baselines()
+        self.step()
         self.assertEqual(self.baselines(), ["skip --timeout 20"])
 
-    def test_runs_after_one_that_ended_after_the_unmutated_tests_skip_them(self) -> None:
-        self.budget(2, 2)
-        self.plan(planned("slow", seconds=60), baseline_seconds=0.5)
-        status, output = self.step()
-        self.assertEqual(status, 0, output)
-        self.assertIn("the unmutated tests passed and the next runs skip them", output)
-        self.assertTrue(self.not_stored())
-        self.assertEqual([self.step()[0], self.step()[0]], [0, 0])
-        self.assertEqual(self.baselines(), ["run", "skip --timeout 20", "skip --timeout 20"])
-
-    def test_unmutated_tests_longer_than_the_first_run_budget_defer_later_runs(self) -> None:
-        self.budget(2, 1)
+    def test_slow_unmutated_tests_take_none_of_the_budget(self) -> None:
+        self.budget(3, 3)
         self.plan(planned("a", changed=True), baseline_seconds=60)
         status, output = self.step()
-        self.assertEqual(status, 0, output)
-        self.assertIn("the unmutated tests did not finish within 2 s", output)
-        self.assertTrue(self.not_stored())
-        for _ in range(2):
-            status, output = self.step()
-            self.assertEqual((status, self.calls()), (0, []), output)
-            self.assertIn("deferred to nightly", output)
-        self.budget(30, 30)
+        self.assertEqual((status, self.mutated()), (0, ["a"]), output)
+        self.assertEqual(self.baselines(), ["skip --timeout 20"])
+
+    def test_a_stored_unfinished_bound_of_an_earlier_version_does_not_defer(self) -> None:
+        state = self.root / ".mutants"
+        state.mkdir()
+        (state / "baseline.json").write_text(json.dumps({"unfinished_within_seconds": 300}))
+        self.budget(300, 60)
         self.plan(planned("a", changed=True))
-        self.assertEqual((self.step()[0], self.mutated()), (0, ["a"]))
-        self.assertEqual(self.baselines(), ["run"])
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (0, ["a"]), output)
+        self.assertEqual(self.baselines(), ["skip --timeout 150"])
 
     def test_unmutated_tests_timed_without_a_budget_over_first_run_defer(self) -> None:
         self.plan(planned("a", changed=True), baseline_test_seconds=40)

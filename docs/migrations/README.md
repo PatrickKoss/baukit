@@ -3,6 +3,13 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+1. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`. The
+   `mutants` step skips the unmutated tests and spends its budget on the build and the mutants. A
+   `.mutants/baseline.json` that holds only `unfinished_within_seconds` no longer defers the step; nothing needs to
+   delete it.
+
 ## Upgrading 0.49.3 to 0.50.0
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
