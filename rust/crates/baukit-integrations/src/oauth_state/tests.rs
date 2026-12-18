@@ -276,3 +276,25 @@ async fn complete_reads_expiry_from_the_service_clock() {
         .expect_err("expired");
     assert!(matches!(error, OAuthStateError::Expired));
 }
+
+#[tokio::test]
+async fn the_memory_store_keeps_expiry_to_the_microsecond_like_postgres() {
+    let store = InMemoryOAuthStateStore::default();
+    let expires_at = Timestamp::new(1_800_000_000, 123_456_789).expect("timestamp");
+    let flow = PendingOAuthFlow {
+        state_hash: TokenHash([1; 32]),
+        binding_hash: TokenHash([2; 32]),
+        user: "user-1".into(),
+        provider: "github".into(),
+        redirect: "/linked".into(),
+        pkce_verifier: None,
+        expires_at,
+    };
+    store.insert(flow).await.expect("insert");
+
+    let ConsumeOutcome::Consumed(flow) = store.consume(&TokenHash([1; 32])).await.expect("consume")
+    else {
+        panic!("the flow was pending");
+    };
+    assert_eq!(flow.expires_at.subsec_nanosecond(), 123_456_000);
+}

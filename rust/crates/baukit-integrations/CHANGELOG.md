@@ -4,6 +4,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+- `InMemoryOAuthStateStore` stores `expires_at` to the microsecond, as `PostgresOAuthStateStore` does, so a consumed flow and a purge see the same expiry in both. `PostgresOAuthStateStore::insert` refuses a state hash that was already consumed, as the in-memory store did; before, it stored the flow and the next consume failed on the used marker. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

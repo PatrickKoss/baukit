@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `InMemoryConsentStore` records `recorded_at` to the microsecond, as `PostgresConsentStore` does. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

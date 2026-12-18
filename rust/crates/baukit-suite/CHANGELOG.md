@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

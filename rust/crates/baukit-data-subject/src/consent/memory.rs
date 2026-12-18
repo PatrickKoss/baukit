@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
+use baukit_core::fake::postgres_timestamp;
 use jiff::Timestamp;
 
 use super::{ConsentChange, ConsentError, ConsentRecord, ConsentStore};
@@ -36,6 +37,7 @@ impl ConsentStore for InMemoryConsentStore {
         changes: &[ConsentChange],
         at: Timestamp,
     ) -> Result<usize, ConsentError> {
+        let at = postgres_timestamp(at);
         let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
         let mut appended = 0;
         for change in changes {
