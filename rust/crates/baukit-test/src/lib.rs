@@ -111,6 +111,7 @@ pub use auth_negative::{
     AuthNegativeCase, AuthNegativeError, AuthNegativeReport, InvalidCredential,
     assert_auth_negative_suite, check_auth_negative_suite,
 };
+pub use baukit_core::fake::{FirstSeen, IdTaken, postgres_timestamp};
 pub use baukit_openapi::{
     SchemaError as OpenApiDriftError, assert_camel_case_names as assert_openapi_camel_case,
     assert_no_drift as assert_openapi_no_drift, check_camel_case_names as check_openapi_camel_case,
