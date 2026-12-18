@@ -36,10 +36,34 @@ export async function loadOtherSite(frame: AppFrame): Promise<void> {
 export const heading = (frame: AppFrame): string | null | undefined =>
   visible(frame, 'h1, [role="heading"]').at(-1)?.textContent;
 
+// WebKit throws a SecurityError on the 101st history update of a page within 10 seconds, and the
+// test files that run one after another share a page:
+// https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/History.cpp
+const HISTORY_WINDOW_MS = 10_000;
+const HISTORY_BUDGET = 70;
+
+const isTimes = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((time) => typeof time === 'number');
+
+function historyUpdates(): readonly number[] {
+  const ledger: unknown =
+    window.top === null ? undefined : Reflect.get(window.top, 'historyUpdates');
+  return isTimes(ledger) ? ledger : [];
+}
+
+async function keepHistoryBudget(): Promise<void> {
+  const recent = historyUpdates().filter((time) => Date.now() - time < HISTORY_WINDOW_MS);
+  const excess = recent.length - HISTORY_BUDGET;
+  const freedAt = recent[excess - 1];
+  if (excess <= 0 || freedAt === undefined) return;
+  await new Promise((resolve) => setTimeout(resolve, freedAt + HISTORY_WINDOW_MS - Date.now()));
+}
+
 export async function expectScreen(frame: AppFrame, name: string, path: string): Promise<void> {
   await expect
     .poll(() => [heading(frame), frame.window.location.pathname], { timeout: 5000 })
     .toEqual([name, path]);
+  await keepHistoryBudget();
 }
 
 /**
