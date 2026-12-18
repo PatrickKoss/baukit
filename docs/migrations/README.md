@@ -55,6 +55,9 @@ the steps name. A product on 0.49.3 applies the 0.50.0 steps below first. "Stric
    `SyncTrace::pull_failed(owner)` when its items query fails, before the transaction rolls back. A product with
    more tables calls it on the error of each query; otherwise trace validation rejects the pull that retries after
    a failover.
+11. Mobile apps: copy `src/navigation-back.test.tsx`, and with sign-in `src/account-deletion-path.test.tsx`.
+    Both run on Jest's fake timers, so the 32 ms timer that ends a tab transition no longer fires outside `act`
+    on a loaded host.
 
 ## Upgrading 0.49.3 to 0.50.0
 

@@ -77,8 +77,13 @@ function openApp(initialUrl: string) {
 }
 
 beforeEach(async () => {
+  jest.useFakeTimers();
   await initializeI18n('en');
   mockAuth = { ...signedOut, accessToken: 'token', subject: 'subject-123' };
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 it('reaches account deletion through the profile menu', async () => {

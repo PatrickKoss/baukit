@@ -112,8 +112,13 @@ function installBackButton(): () => Promise<boolean> {
 }
 
 beforeEach(async () => {
+  jest.useFakeTimers();
   jest.replaceProperty(Platform, 'OS', 'android');
   await initializeI18n('en');
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 it.each(rows)('goes back $name', async ({ start, steps, back }) => {

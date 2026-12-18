@@ -5705,7 +5705,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 3734 mobile/src/navigation-back.test.tsx
+=== 3805 mobile/src/navigation-back.test.tsx
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { BackHandler, Platform, Text } from 'react-native';
 import { ExpoRoot, Stack, router, usePathname, type Href } from 'expo-router';
@@ -5801,8 +5801,13 @@ function installBackButton(): () => Promise<boolean> {
 }
 
 beforeEach(async () => {
+  jest.useFakeTimers();
   jest.replaceProperty(Platform, 'OS', 'android');
   await initializeI18n('en');
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 it.each(rows)('goes back $name', async ({ start, steps, back }) => {
