@@ -117,6 +117,15 @@ evidence = [
 
 [[run]]
 step = "ts-check"
+files = ["typescript/packages/navigation/src/expo-router.native.test.tsx"]
+evidence = [
+  "turbo run build lint test",
+  { nearest = "package.json", text = "jest --ci --config jest.expo.config.cjs" },
+  { file = "typescript/packages/navigation/jest.expo.config.cjs", text = "testMatch: ['<rootDir>/src/{name}']" },
+]
+
+[[run]]
+step = "ts-check"
 files = ["typescript/packages/eslint-config/**/*.test.js"]
 evidence = ["turbo run build lint test", { nearest = "package.json", text = "node --test\"" }]
 

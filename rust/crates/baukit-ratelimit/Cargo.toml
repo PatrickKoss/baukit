@@ -47,3 +47,4 @@ testcontainers.workspace = true
 tokio.workspace = true
 tokio-rustls = { version = "0.26.6", default-features = false }
 tower = { workspace = true, features = ["util"] }
+tracing-subscriber.workspace = true

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## 0.51.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.51.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/analytics-core@0.51.0
+  - @baukit/async@0.51.0
+
 ## 0.50.0
 
 ### Minor Changes

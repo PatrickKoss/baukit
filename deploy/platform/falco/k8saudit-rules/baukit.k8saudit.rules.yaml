@@ -23,13 +23,14 @@
      ka.user.name endswith "-postgres" and ka.user.name contains val(ka.target.namespace) and
      ka.target.name contains "-postgres-")
 
-# The Tailscale operator lists and watches Secrets in its namespace for its proxies' auth keys and state,
-# and each proxy gets its own ts-* state Secret (lab audit log, 2026-12-11).
+# The Tailscale operator lists and watches Secrets in its namespace for its proxies' auth keys and state
+# (lab audit log, 2026-12-11). Since operator 1.106.3 each proxy runs as its own ts-<parent>-<suffix>
+# service account, whose Role names its ts-<parent>-<suffix>-<ordinal> state Secrets in resourceNames.
 - macro: baukit_tailscale_secret_read
   condition: >-
     (ka.target.namespace = tailscale and
      (ka.user.name = "system:serviceaccount:tailscale:operator" or
-      (ka.user.name = "system:serviceaccount:tailscale:proxies" and ka.verb = get and
+      (ka.user.name startswith "system:serviceaccount:tailscale:ts-" and ka.verb = get and
        ka.target.name startswith "ts-")))
 
 # Platform controllers that read Secrets by design, measured from the audit log of a full local

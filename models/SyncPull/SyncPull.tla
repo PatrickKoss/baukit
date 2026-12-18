@@ -308,6 +308,20 @@ Finish ==
     /\ page' = {}
     /\ UNCHANGED <<counter, srv, horizon, snap, hi, toRead, quiet>>
 
+(* A pull transaction that fails after its guard, for example on a database
+   that goes away mid-pull, rolls back and serves nothing. The client keeps
+   its cursor and replica, and the pass it sent. A pull from cursor 0 sent
+   none, because a resync or the first pull clears it. Failures stop with the
+   writers, so a quiet system still syncs. *)
+Abort ==
+    /\ ~quiet
+    /\ pc = "reading"
+    /\ pc' = "idle"
+    /\ page' = {}
+    /\ toRead' = {}
+    /\ pass' = IF cursor[1] = 0 THEN NoPass ELSE pass
+    /\ UNCHANGED <<counter, srv, horizon, cursor, replica, snap, hi, quiet>>
+
 Next ==
     \/ \E r \in Rows, l \in BOOLEAN : WriteOne(r, l)
     \/ \E r1, r2 \in Rows, l \in BOOLEAN : WriteSameRev(r1, r2, l)
@@ -317,6 +331,7 @@ Next ==
     \/ Begin
     \/ \E t \in Tables : ReadTable(t)
     \/ Finish
+    \/ Abort
     \/ Quiesce
 
 Spec == Init /\ [][Next]_vars

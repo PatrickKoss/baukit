@@ -300,8 +300,9 @@ step_markdown_links() {
 }
 
 step_preflight() {
-  sh scripts/preflight.sh
-  count uncounted "checks that the tools and ports of this machine are ready"
+{% if context.web %}  BAUKIT_PREFLIGHT_PLAYWRIGHT=0 sh scripts/preflight.sh
+{% else %}  sh scripts/preflight.sh
+{% endif %}  count uncounted "checks that the tools and ports of this machine are ready"
 }
 
 run_baukit_cli() {
@@ -866,6 +867,9 @@ step_spec_purposes() {
 
 step_web_install() {
   corepack "$pnpm_package" --dir web install --frozen-lockfile
+  if [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+    sh scripts/preflight.sh --playwright
+  fi
   count uncounted "installs the dependencies"
 }
 

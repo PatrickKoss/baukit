@@ -143,8 +143,10 @@ own code reads with `ConfigLoader::read_elsewhere(path, reason)`.
 
 At startup the API retries PostgreSQL, Redis and the identity provider for `startup.budget`
 seconds, 60 by default, with jittered backoff, then fails. Keep it inside your startup probe
-window. `startup` is a reserved top-level key, so a product field of that name stops receiving
-values. Pools come from `baukit_ops::connect_with_backoff(&config.database, budget)`, which also
+window. Failed attempts in the first 2 s log at DEBUG, since a new pod is often refused until its
+NetworkPolicy is in effect. Later ones log at WARN, and a connect that needed retries logs one INFO
+line "connected after retries" with the fields `attempts` and `elapsed_s`. `startup` is a reserved
+top-level key, so a product field of that name stops receiving values. Pools come from `baukit_ops::connect_with_backoff(&config.database, budget)`, which also
 sends the session timeouts from `DatabaseConfig`:
 
 | Key | Default (seconds) |

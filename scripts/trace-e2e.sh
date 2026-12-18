@@ -40,7 +40,7 @@ REFRESH_CANCEL_IDP_HOLD=6
 # One row a page, so every pull of the sync scenario crosses page boundaries.
 SYNC_PAGE=1
 ADMIN_PROXY_PORT=8099
-PROXY_IMAGE=python:3.15.3-alpine3.24@sha256:315e3e6a49546e67c43efebfa20a946677288ac700f2361a1726d04ed202a18c
+PROXY_IMAGE=python:3.15.3-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 # Not cli/target: build_cli builds without the compiler wrapper, and the gate's other lanes build cli/target with it.
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target/trace-e2e}
 

@@ -8,7 +8,9 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
-use baukit_resilience::startup::{RetryAttempt, StartupError, retry_within};
+use baukit_resilience::startup::{
+    RetryAttempt, StartupConnected, StartupError, retry_within_reporting,
+};
 
 use crate::{
     postgres_credentials::LoginSource,
@@ -56,11 +58,12 @@ pub async fn connect_with_backoff(
     budget: Duration,
 ) -> Result<PgPool, StartupError<sqlx::Error>> {
     let pool = pool_options(config);
-    retry_within(
+    retry_within_reporting(
         DEPENDENCY,
         budget,
         is_transient_connect_error,
         log_retry,
+        log_connected,
         || async { pool.clone().connect_with(connect_options(config)?).await },
     )
     .await
@@ -99,11 +102,12 @@ pub async fn connect_for_migrations(
                     .map(drop)
             })
         });
-    retry_within(
+    retry_within_reporting(
         DEPENDENCY,
         budget,
         is_transient_connect_error,
         log_retry,
+        log_connected,
         || async {
             pool.clone()
                 .connect_with(migration_connect_options(config)?)
@@ -126,12 +130,35 @@ pub fn is_transient_connect_error(error: &sqlx::Error) -> bool {
 }
 
 fn log_retry(retry: &RetryAttempt<'_, sqlx::Error>) {
-    tracing::warn!(
-        dependency = retry.dependency,
-        attempt = retry.attempt,
-        delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX),
-        error = %retry.error,
-        "dependency unavailable at startup, retrying"
+    let delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX);
+    let elapsed_ms = u64::try_from(retry.elapsed.as_millis()).unwrap_or(u64::MAX);
+    if retry.within_grace() {
+        tracing::debug!(
+            dependency = retry.dependency,
+            attempt = retry.attempt,
+            delay_ms,
+            elapsed_ms,
+            error = %retry.error,
+            "dependency unavailable at startup, retrying"
+        );
+    } else {
+        tracing::warn!(
+            dependency = retry.dependency,
+            attempt = retry.attempt,
+            delay_ms,
+            elapsed_ms,
+            error = %retry.error,
+            "dependency unavailable at startup, retrying"
+        );
+    }
+}
+
+fn log_connected(connected: &StartupConnected) {
+    tracing::info!(
+        dependency = connected.dependency,
+        attempts = connected.attempts,
+        elapsed_s = connected.elapsed.as_secs_f64(),
+        "connected after retries"
     );
 }
 

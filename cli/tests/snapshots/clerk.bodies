@@ -2116,27 +2116,27 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.50.0"
-baukit-config = "0.50.0"
-baukit-egress = "0.50.0"
-baukit-flags = "0.50.0"
-baukit-http = "0.50.0"
-baukit-openapi = "0.50.0"
-baukit-ops = "0.50.0"
-baukit-ratelimit = "0.50.0"
-baukit-runtime = "0.50.0"
-baukit-sim = "0.50.0"
-baukit-sync = "0.50.0"
-baukit-telemetry = "0.50.0"
-baukit-test = "0.50.0"
-baukit-trace = "0.50.0"
-baukit-audit = "0.50.0"
-baukit-auth = "0.50.0"
-baukit-credential-vault = "0.50.0"
-baukit-data-subject = "0.50.0"
-baukit-erasure = "0.50.0"
-baukit-jobs = "0.50.0"
-baukit-mcp = "0.50.0"
+baukit-core = "0.51.0"
+baukit-config = "0.51.0"
+baukit-egress = "0.51.0"
+baukit-flags = "0.51.0"
+baukit-http = "0.51.0"
+baukit-openapi = "0.51.0"
+baukit-ops = "0.51.0"
+baukit-ratelimit = "0.51.0"
+baukit-runtime = "0.51.0"
+baukit-sim = "0.51.0"
+baukit-sync = "0.51.0"
+baukit-telemetry = "0.51.0"
+baukit-test = "0.51.0"
+baukit-trace = "0.51.0"
+baukit-audit = "0.51.0"
+baukit-auth = "0.51.0"
+baukit-credential-vault = "0.51.0"
+baukit-data-subject = "0.51.0"
+baukit-erasure = "0.51.0"
+baukit-jobs = "0.51.0"
+baukit-mcp = "0.51.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2254,13 +2254,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2269,7 +2269,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -5857,7 +5857,7 @@ runbooks = "docs/runbooks"
 
 === 965 baukit.toml
 schema_version = 1
-template_version = "0.50.0"
+template_version = "0.51.0"
 
 [app]
 name = "snapshot-app"
@@ -5889,7 +5889,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.50.0"
+version = "0.51.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -5973,7 +5973,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.50.0
+    tag: v0.51.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -6636,12 +6636,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -7008,7 +7008,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.50.0 --depth 1 \
+git clone --branch v0.51.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -7088,7 +7088,7 @@ whole reason the gate exists.
 
 This product's MCP crate lives in the backend. The generated template starts
 with MCP disabled, and the backend mounts `/mcp` when `mcp.enabled` is true.
-Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
+Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
 the OAuth flow, client setup, personal access tokens and authentication
 policies. This page covers the steps inside this product.
 
@@ -8513,23 +8513,23 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.50.0",
-    "@baukit/analytics-core": "0.50.0",
-    "@baukit/api-runtime": "0.50.0",
-    "@baukit/data-contracts": "0.50.0",
-    "@baukit/navigation": "0.50.0",
-    "@baukit/ui-tokens": "0.50.0",
-    "@baukit/data-contracts-expo-sqlite": "0.50.0",
-    "@baukit/localization-core": "0.50.0",
-    "@baukit/preferences-core": "0.50.0",
-    "@baukit/analytics-posthog-native": "0.50.0",
-    "@baukit/purchases-core": "0.50.0",
-    "@baukit/purchases-revenuecat": "0.50.0",
-    "@baukit/auth-native": "0.50.0",
-    "@baukit/telemetry-native": "0.50.0",
-    "@baukit/async": "0.50.0",
-    "@baukit/type-guards": "0.50.0",
-    "@baukit/flags-core": "0.50.0",
+    "@baukit/a11y-core": "0.51.0",
+    "@baukit/analytics-core": "0.51.0",
+    "@baukit/api-runtime": "0.51.0",
+    "@baukit/data-contracts": "0.51.0",
+    "@baukit/navigation": "0.51.0",
+    "@baukit/ui-tokens": "0.51.0",
+    "@baukit/data-contracts-expo-sqlite": "0.51.0",
+    "@baukit/localization-core": "0.51.0",
+    "@baukit/preferences-core": "0.51.0",
+    "@baukit/analytics-posthog-native": "0.51.0",
+    "@baukit/purchases-core": "0.51.0",
+    "@baukit/purchases-revenuecat": "0.51.0",
+    "@baukit/auth-native": "0.51.0",
+    "@baukit/telemetry-native": "0.51.0",
+    "@baukit/async": "0.51.0",
+    "@baukit/type-guards": "0.51.0",
+    "@baukit/flags-core": "0.51.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@clerk/expo": "4.8.1",
     "expo": "57.0.33",
@@ -8557,8 +8557,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.50.0",
-    "@baukit/eslint-config": "0.50.0",
+    "@baukit/csp": "0.51.0",
+    "@baukit/eslint-config": "0.51.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -10974,7 +10974,7 @@ export function appScheme(): string {
   return typeof scheme === 'string' && scheme !== '' ? scheme : PRODUCT_NAME;
 }
 
-=== 1512 mobile/src/app-shell-consent.test.tsx
+=== 1580 mobile/src/app-shell-consent.test.tsx
 import { render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
@@ -10997,6 +10997,7 @@ jest.mock('./localization/i18n', () => ({
 jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: () => Promise.reject(new Error('no database')),
 }));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 
 import { AppShell, useAnalyticsConsent } from './app-shell';
 
@@ -12580,13 +12581,16 @@ const LINKABLE_ROUTES = [
  */
 export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGuard(LINKABLE_ROUTES);
 
-=== 2451 mobile/src/screen-marker.test.tsx
-import { Text } from 'react-native';
-import { Redirect, Slot } from 'expo-router';
+=== 4013 mobile/src/screen-marker.test.tsx
+import { act, render } from '@testing-library/react-native';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Linking, Platform, Text } from 'react-native';
+import { ExpoRoot, Redirect, Slot, Stack } from 'expo-router';
 import { renderRouter, screen } from 'expo-router/testing-library';
 
 import { ThemedErrorBoundary } from './app-status';
 import { initializeI18n } from './localization/i18n';
+import { PRODUCT_NAME } from './product';
 import { ScreenMarker } from './screen-marker';
 
 jest.mock('./theme', () => {
@@ -12659,18 +12663,78 @@ it('is gone when the screen throws', async () => {
   expect(screen.queryByTestId('screen</broken>')).toBeNull();
 });
 
-=== 738 mobile/src/screen-marker.tsx
-import type { ReactElement } from 'react';
-import { usePathname } from 'expo-router';
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+let openGate = (): void => undefined;
+
+function Gate({ children }: { readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    openGate = () => {
+      setOpen(true);
+    };
+  }, []);
+  return open ? children : null;
+}
+
+const gatedRoutes: Record<string, { readonly default: () => ReactNode }> = {
+  './_layout.tsx': {
+    default: () => (
+      <>
+        <Stack layout={({ children }) => <Gate>{children}</Gate>} />
+        <ScreenMarker />
+      </>
+    ),
+  },
+  './index.tsx': { default: () => <Text>Home</Text> },
+  './workspace/items.tsx': { default: () => <Text>Items</Text> },
+};
+
+it('names the route of an Android link that started the app once its screen shows', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`${PRODUCT_NAME}:///workspace/items`);
+  const context = Object.assign((id: string) => gatedRoutes[id], {
+    keys: () => Object.keys(gatedRoutes),
+    resolve: (id: string) => id,
+    id: 'app',
+  });
+  await render(<ExpoRoot context={context} />);
+  await screen.findByTestId(/^screen</);
+
+  await act(() => {
+    openGate();
+  });
+
+  expect(await screen.findByText('Items')).toBeTruthy();
+  expect(await screen.findByTestId('screen</workspace/items>')).toBeTruthy();
+});
+
+=== 1457 mobile/src/screen-marker.tsx
+import { type ReactElement, useEffect, useReducer } from 'react';
+import { useNavigationContainerRef, usePathname } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 /**
  * Names the open route to Maestro. It covers the screen without taking touches: Maestro on Android does not list a
  * 1-point marker in the corner, nor a view with zero opacity. Maestro also matches an `id` against the text after the
  * last `/`, so the id ends in `>` to keep `id: sign-in` from selecting the marker of the `/sign-in` route.
+ *
+ * Expo Router learns the route of an Android link that started the app only when its screen renders, and does not
+ * update `usePathname` then (`setFocusedState` in
+ * https://github.com/expo/expo/blob/main/packages/expo-router/src/useScreens.tsx). The marker renders again when the
+ * open screen reports its options, so it names that route also when the screen showed after a loading screen.
  */
 export function ScreenMarker(): ReactElement {
+  useRenderWithOpenScreen();
   return <View collapsable={false} style={styles.marker} testID={`screen<${usePathname()}>`} />;
+}
+
+function useRenderWithOpenScreen(): void {
+  const navigation = useNavigationContainerRef();
+  const [, render] = useReducer((renders: number) => renders + 1, 0);
+  useEffect(() => navigation.addListener('options', render), [navigation]);
 }
 
 const styles = StyleSheet.create({
@@ -14256,7 +14320,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.50.0
+version=v0.51.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -15063,7 +15127,7 @@ def sign_in(request: SignIn) -> str:
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
 
-=== 3801 scripts/preflight.sh
+=== 3820 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -15075,7 +15139,9 @@ if grep -Eq '^source[[:space:]]*=[[:space:]]*"git"' "$repository_root/baukit.tom
   uses_git_dependency=true
 fi
 
-if [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
+if [ "${1:-}" = "--playwright" ]; then
+  :
+elif [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
   echo "preflight: prebuilt-image mode skips build-only SSH checks"
 elif [ "$uses_git_dependency" = "true" ]; then
   if [ -z "${SSH_AUTH_SOCK:-}" ]; then
@@ -15111,9 +15177,19 @@ elif [ "$uses_git_dependency" = "true" ]; then
   esac
 fi
 
+only_playwright=false
+if [ "${1:-}" = "--playwright" ]; then
+  only_playwright=true
+  shift
+fi
+
 has_playwright=false
 if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|playwright)"' "$repository_root/web/package.json"; then
   has_playwright=true
+fi
+
+if [ "${BAUKIT_PREFLIGHT_PLAYWRIGHT:-1}" = 0 ]; then
+  has_playwright=false
 fi
 
 if [ "$has_playwright" = "true" ]; then
@@ -15138,34 +15214,38 @@ if [ "$has_playwright" = "true" ]; then
     exit 1
   fi
 
+  install_playwright_browsers() {
+    corepack pnpm exec playwright install "$@" chromium chromium-headless-shell webkit
+  }
+
   check_playwright_browsers() (
     cd "$repository_root/web"
-    corepack pnpm exec node -e '
-      const fs = require("node:fs");
-      const path = require("node:path");
-      const { chromium, webkit } = require("@playwright/test");
-      const cache = fs.realpathSync(path.resolve(process.env.PLAYWRIGHT_BROWSERS_PATH));
-      for (const browser of [chromium, webkit]) {
-        const executable = fs.realpathSync(browser.executablePath());
-        const relative = path.relative(cache, executable);
-        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
-          throw new Error("Playwright executable resolved outside PLAYWRIGHT_BROWSERS_PATH");
-        }
-        fs.accessSync(executable, fs.constants.X_OK);
-      }
-    ' >/dev/null 2>&1
+    locations=$(install_playwright_browsers --dry-run 2>/dev/null |
+      sed -n 's/^ *Install location: *//p')
+    [ -n "$locations" ] || exit 1
+    printf '%s\n' "$locations" | while IFS= read -r location; do
+      case "$location" in
+        "$PLAYWRIGHT_BROWSERS_PATH"/*) ;;
+        *) exit 1 ;;
+      esac
+      [ -f "$location/INSTALLATION_COMPLETE" ] || exit 1
+    done
   )
 
   if ! check_playwright_browsers; then
     (
       cd "$repository_root/web"
-      corepack pnpm exec playwright install chromium webkit
+      install_playwright_browsers
     )
     if ! check_playwright_browsers; then
       echo 'preflight: Playwright browser executables are missing from PLAYWRIGHT_BROWSERS_PATH.' >&2
       exit 1
     fi
   fi
+fi
+
+if [ "$only_playwright" = "true" ]; then
+  exit 0
 fi
 
 echo "preflight: environment is ready"
@@ -16170,7 +16250,7 @@ reports/
 # The image is the same in every environment; the BAUKIT_WEB_* variables set its origins at start.
 
 ARG NODE_IMAGE=node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
-ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.10-alpine@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a
+ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.11-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8
 # The build's working directory. A build against a local Baukit checkout passes the product's own
 # path, so the absolute file: paths in package.json and the relative ones in pnpm-lock.yaml name the
 # same packages.
@@ -16208,7 +16288,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -16467,6 +16547,66 @@ export const PAYMENT_PROVIDER: PaymentProvider | undefined = undefined;
   }
 }
 
+=== 2107 web/csp/vite-plugin.test.ts
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { build } from 'vite';
+
+import { contentSecurityPolicyPlugin } from './vite-plugin.ts';
+
+const directories: string[] = [];
+
+const APP_FILES: Record<string, string> = {
+  'index.html':
+    '<!doctype html><html><body><script type="module" src="/main.js"></script></body></html>',
+  'main.js':
+    "import { shared } from './shared.js';\ndocument.title = shared;\nvoid import('./route.js');\nvoid import('./other.js');\n",
+  'shared.js': "export const shared = 'shared';\n",
+  'route.js':
+    "import { shared } from './shared.js';\nimport { helper } from './helper.js';\nexport default shared + helper;\n",
+  'other.js': "import { helper } from './helper.js';\nexport default helper;\n",
+  'helper.js': "export const helper = 'helper';\n",
+};
+
+async function builtScripts(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'csp-preload-'));
+  directories.push(root);
+  await Promise.all(
+    Object.entries(APP_FILES).map(([name, source]) => writeFile(join(root, name), source)),
+  );
+  await build({
+    root,
+    logLevel: 'silent',
+    configFile: false,
+    plugins: [
+      contentSecurityPolicyPlugin({ styles: 'files', origins: () => ({}), runtimeDefaults: {} }),
+    ],
+  });
+  const assets = join(root, 'dist', 'assets');
+  const scripts = await Promise.all(
+    (await readdir(assets))
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => readFile(join(assets, name), 'utf8')),
+  );
+  return scripts.join('\n');
+}
+
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
+});
+
+describe('module preloads', () => {
+  it('leaves the preload of a lazy chunk out of the bundle, where it would lack integrity', async () => {
+    const scripts = await builtScripts();
+
+    expect(scripts).toMatch(/import\(`\.\/route-[\w-]+\.js`\)/u);
+    expect(scripts).not.toContain('__vite__mapDeps');
+  });
+});
+
 === 3756 web/docs/local-data-retention.md
 # Local data retention
 
@@ -16694,7 +16834,7 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   await expect(signedIn(page, user)).toBeVisible();
 });
 
-=== 1097 web/e2e/navigation-back.json
+=== 1117 web/e2e/navigation-back.json
 [
   {
     "name": "between two sections",
@@ -16703,7 +16843,8 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
       { "press": ["Profile", "App settings"], "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
-    "back": ["/?page=settings", "/"]
+    "back": ["/?page=settings", "/"],
+    "scroll": true
   },
   {
     "name": "between two screens of a section after a reload",
@@ -17243,7 +17384,7 @@ export const spawnRun: Run = (command, args, env) => {
   };
 };
 
-=== 2571 web/e2e/tests/console-warnings.ts
+=== 3081 web/e2e/tests/console-warnings.ts
 import type { Page } from '@playwright/test';
 
 export interface AllowedConsoleWarning {
@@ -17255,6 +17396,12 @@ export const CONSOLE_WARNING_ALLOWLIST: readonly AllowedConsoleWarning[] = [
   {
     message: 'Service Worker registration blocked by Playwright',
     reason: 'The browser gate blocks service workers so page.route can observe every request.',
+  },
+  {
+    message:
+      "This document is not cross-origin isolated because the Cross-Origin-Embedder-Policy header is missing (it must be 'require-corp'). window.crossOriginIsolated is false and SharedArrayBuffer is unavailable.",
+    reason:
+      'The app sends Cross-Origin-Opener-Policy and leaves out Cross-Origin-Embedder-Policy on purpose, because require-corp would block cross-origin media, the sign-in frame and analytics. WebKit from Playwright 1.66 logs this notice for every such document.',
   },
 ];
 
@@ -17469,7 +17616,7 @@ test.describe('axe', () => {
   }
 });
 
-=== 2801 web/e2e/tests/qa-console.spec.ts
+=== 3509 web/e2e/tests/qa-console.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
@@ -17508,6 +17655,23 @@ test('the served policy blocks an injected inline script and the collector sees 
 
   await expect.poll(() => violations.some((entry) => entry.includes('script-src'))).toBe(true);
   await expect(page.locator('body')).not.toHaveAttribute('data-injected', 'ran');
+});
+
+test('the app downloads every script once while it starts', async ({ page }) => {
+  const scriptRequests = new Map<string, number>();
+  page.on('request', (request) => {
+    if (request.resourceType() !== 'script') return;
+    scriptRequests.set(request.url(), (scriptRequests.get(request.url()) ?? 0) + 1);
+  });
+  await stubApi(page, qaConfig.apiStubs);
+  const [route] = qaConfig.routes;
+  if (route === undefined) return;
+
+  await openRoute(page, route.path, route.authenticated);
+  await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+
+  const repeated = [...scriptRequests].filter(([, count]) => count > 1).map(([url]) => url);
+  expect(repeated).toEqual([]);
 });
 
 for (const route of qaConfig.routes) {
@@ -18119,27 +18283,27 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.50.0",
-    "@baukit/analytics-core": "0.50.0",
-    "@baukit/api-runtime": "0.50.0",
-    "@baukit/data-contracts": "0.50.0",
-    "@baukit/navigation": "0.50.0",
-    "@baukit/ui-tokens": "0.50.0",
-    "@baukit/preferences-core": "0.50.0",
-    "@baukit/auth-web": "0.50.0",
-    "@baukit/telemetry-web": "0.50.0",
-    "@baukit/type-guards": "0.50.0",
-    "@baukit/flags-core": "0.50.0",
-    "@baukit/async": "0.50.0",
+    "@baukit/a11y-core": "0.51.0",
+    "@baukit/analytics-core": "0.51.0",
+    "@baukit/api-runtime": "0.51.0",
+    "@baukit/data-contracts": "0.51.0",
+    "@baukit/navigation": "0.51.0",
+    "@baukit/ui-tokens": "0.51.0",
+    "@baukit/preferences-core": "0.51.0",
+    "@baukit/auth-web": "0.51.0",
+    "@baukit/telemetry-web": "0.51.0",
+    "@baukit/type-guards": "0.51.0",
+    "@baukit/flags-core": "0.51.0",
+    "@baukit/async": "0.51.0",
     "@clerk/clerk-js": "6.38.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.50.0",
-    "@baukit/eslint-config": "0.50.0",
-    "@baukit/auth-node": "0.50.0",
+    "@baukit/csp": "0.51.0",
+    "@baukit/eslint-config": "0.51.0",
+    "@baukit/auth-node": "0.51.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.0",
@@ -18496,7 +18660,7 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 1648 web/scripts/playwright-image.sh
+=== 2310 web/scripts/playwright-image.sh
 #!/bin/sh
 # Runs the Playwright CLI of web/node_modules in one pinned image, so fonts, rendering and the
 # browsers' system libraries are the same on every machine. The container has no network.
@@ -18516,6 +18680,21 @@ case "$image" in
     ;;
 esac
 
+# The container runs under the Docker daemon's cgroup, outside the step's memory limit, so it gets
+# that limit itself: the gate's BAUKIT_GATE_MEMORY_BYTES, else this process's cgroup memory.max.
+memory_limit() {
+  if [ -n "${BAUKIT_GATE_MEMORY_BYTES:-}" ]; then
+    echo "$BAUKIT_GATE_MEMORY_BYTES"
+    return
+  fi
+  cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null || true)
+  limit=$(cat "${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}$cgroup/memory.max" 2>/dev/null || true)
+  case "$limit" in
+    '' | *[!0-9]*) ;;
+    *) echo "$limit" ;;
+  esac
+}
+
 arguments=$#
 user="$(id -u):$(id -g)"
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
@@ -18525,6 +18704,10 @@ case "$(docker info --format '{{json .SecurityOptions}}')" in
 esac
 set -- "$@" --rm --init --ipc=host --network none --platform linux/amd64 \
   --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
+memory=$(memory_limit)
+if [ -n "$memory" ]; then
+  set -- "$@" --memory "$memory" --memory-swap "$memory"
+fi
 for name in CI E2E_WORKERS E2E_WEB_PORT E2E_WEBKIT_SKIP E2E_ALL_PURPOSES PLAYWRIGHT_JSON_OUTPUT_FILE; do
   set -- "$@" --env "$name"
 done
@@ -18541,82 +18724,6 @@ while [ "$arguments" -gt 0 ]; do
   arguments=$((arguments - 1))
 done
 exec docker run "$@"
-
-=== 3386 web/scripts/playwright-image.test.mjs
-import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-const script = new URL('./playwright-image.sh', import.meta.url);
-
-async function checkout(t, { version = '1.66.0', securityOptions = '["name=seccomp"]' } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-playwright-image-'));
-  t.after(() => rm(root, { recursive: true }));
-  const web = join(root, 'web');
-  const playwright = join(web, 'node_modules', '@playwright', 'test');
-  await mkdir(join(web, 'scripts'), { recursive: true });
-  await mkdir(playwright, { recursive: true });
-  await copyFile(script, join(web, 'scripts', 'playwright-image.sh'));
-  await writeFile(join(playwright, 'package.json'), `{\n  "version": "${version}",\n}\n`);
-  const bin = join(root, 'bin');
-  await mkdir(bin);
-  await writeFile(
-    join(bin, 'docker'),
-    `#!/bin/sh\nif [ "$1" = info ]; then echo '${securityOptions}'; exit 0; fi\nprintf '%s\\n' "$@" > "${join(root, 'docker-arguments')}"\n`,
-  );
-  await chmod(join(bin, 'docker'), 0o755);
-  const run = (args, env = {}) =>
-    execFileSync('sh', [join(web, 'scripts', 'playwright-image.sh'), ...args], {
-      env: { PATH: `${bin}:${process.env.PATH}`, ...env },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  const dockerArguments = async () =>
-    (await readFile(join(root, 'docker-arguments'), 'utf8')).trimEnd().split('\n');
-  return { root, web, run, dockerArguments };
-}
-
-test('runs the Playwright CLI in the pinned image without a network', async (t) => {
-  const { root, web, run, dockerArguments } = await checkout(t);
-  const report = join(root, 'gate', 'counts', 'playwright.json');
-  run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
-  const args = await dockerArguments();
-  const image = args.findIndex((arg) =>
-    arg.startsWith('mcr.microsoft.com/playwright:v1.66.0-noble@sha256:'),
-  );
-  assert.deepEqual(args.slice(image + 1), [
-    'node',
-    'node_modules/@playwright/test/cli.js',
-    'test',
-    '--grep',
-    'two words',
-  ]);
-  const options = args.slice(0, image);
-  assert.equal(options[0], 'run');
-  assert.ok(options.includes('--network') && options[options.indexOf('--network') + 1] === 'none');
-  assert.ok(options.includes(`${root}:${root}`));
-  assert.ok(options.includes(`${join(root, 'gate', 'counts')}:${join(root, 'gate', 'counts')}`));
-  assert.equal(options[options.indexOf('--workdir') + 1], web);
-  assert.ok(options.includes('PLAYWRIGHT_JSON_OUTPUT_FILE'));
-  assert.equal(options[options.indexOf('--user') + 1], `${process.getuid()}:${process.getgid()}`);
-});
-
-test('runs as root in the container under rootless Docker, which is the calling user', async (t) => {
-  const { run, dockerArguments } = await checkout(t, {
-    securityOptions: '["name=seccomp","name=rootless","name=cgroupns"]',
-  });
-  run(['test']);
-  const args = await dockerArguments();
-  assert.equal(args[args.indexOf('--user') + 1], '0:0');
-});
-
-test('refuses an image of another Playwright version', async (t) => {
-  const { run } = await checkout(t, { version: '1.62.0' });
-  assert.throws(() => run(['test']), /@playwright\/test is 1\.62\.0, but the image is/);
-});
 
 === 874 web/scripts/screenshots.sh
 #!/bin/sh
@@ -21744,7 +21851,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
   };
 }
 
-=== 528 web/src/styles.test.ts
+=== 932 web/src/styles.test.ts
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -21757,6 +21864,16 @@ describe('interaction styling baseline', () => {
     expect(styles).toMatch(/:focus-visible\s*{/);
     expect(styles).toMatch(/min-block-size:\s*44px/);
     expect(styles).toMatch(/min-inline-size:\s*44px/);
+  });
+});
+
+describe('navigation inset motion', () => {
+  it('animates the rail inset only after the first placement', () => {
+    const transitionRules = [...styles.matchAll(/([^{}]+){[^{}]*transition:[^}]*margin-left/g)];
+    expect(transitionRules).not.toHaveLength(0);
+    for (const [, selector] of transitionRules) {
+      expect(selector?.trim()).toMatch(/^html\[data-navigation-placed\] /);
+    }
   });
 });
 

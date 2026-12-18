@@ -2,7 +2,9 @@
 
 use std::{error::Error, io, sync::Arc, time::Duration};
 
-use baukit_resilience::startup::{RetryAttempt, StartupError, retry_within};
+use baukit_resilience::startup::{
+    RetryAttempt, StartupConnected, StartupError, retry_within_reporting,
+};
 use redis::{ErrorKind, RedisError, ServerErrorKind};
 
 use super::{DEPENDENCY, RedisConnectionSettings, RedisRateLimitStore, link::Link};
@@ -25,9 +27,14 @@ impl RedisRateLimitStore {
         budget: Duration,
     ) -> Result<Self, StartupError<RateLimitStoreError>> {
         let settings = settings.into();
-        retry_within(DEPENDENCY, budget, is_transient, log_retry, || {
-            Link::connect(&settings)
-        })
+        retry_within_reporting(
+            DEPENDENCY,
+            budget,
+            is_transient,
+            log_retry,
+            log_connected,
+            || Link::connect(&settings),
+        )
         .await
         .map(Self::from_link)
     }
@@ -88,12 +95,35 @@ impl RedisRateLimitStore {
 }
 
 fn log_retry(retry: &RetryAttempt<'_, RateLimitStoreError>) {
-    tracing::warn!(
-        dependency = retry.dependency,
-        attempt = retry.attempt,
-        delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX),
-        error = %retry.error,
-        "dependency unavailable at startup, retrying"
+    let delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX);
+    let elapsed_ms = u64::try_from(retry.elapsed.as_millis()).unwrap_or(u64::MAX);
+    if retry.within_grace() {
+        tracing::debug!(
+            dependency = retry.dependency,
+            attempt = retry.attempt,
+            delay_ms,
+            elapsed_ms,
+            error = %retry.error,
+            "dependency unavailable at startup, retrying"
+        );
+    } else {
+        tracing::warn!(
+            dependency = retry.dependency,
+            attempt = retry.attempt,
+            delay_ms,
+            elapsed_ms,
+            error = %retry.error,
+            "dependency unavailable at startup, retrying"
+        );
+    }
+}
+
+fn log_connected(connected: &StartupConnected) {
+    tracing::info!(
+        dependency = connected.dependency,
+        attempts = connected.attempts,
+        elapsed_s = connected.elapsed.as_secs_f64(),
+        "connected after retries"
     );
 }
 
@@ -140,3 +170,6 @@ fn is_transient_kind(error: &RedisError) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod log_tests;

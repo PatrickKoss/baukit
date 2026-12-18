@@ -304,18 +304,19 @@ class K8sAuditReplayTest(unittest.TestCase):
 
     def test_tailscale_operator_and_proxies_read_only_their_own_secrets(self) -> None:
         operator = "system:serviceaccount:tailscale:operator"
-        proxies = "system:serviceaccount:tailscale:proxies"
+        proxy = "system:serviceaccount:tailscale:ts-web-abcde"
         expected = [
             (operator, "tailscale", "get", "operator"),
             (operator, "tailscale", "list"),
             (operator, "tailscale", "watch"),
-            (proxies, "tailscale", "get", "ts-web-abcde-0"),
+            (proxy, "tailscale", "get", "ts-web-abcde-0"),
         ]
         unexpected = [
             (operator, "postgres", "get", "postgres-cluster-app"),
-            (proxies, "tailscale", "get", "operator"),
-            (proxies, "tailscale", "list", "ts-web-abcde-0"),
-            (proxies, "postgres", "get", "ts-web-abcde-0"),
+            (proxy, "tailscale", "get", "operator"),
+            (proxy, "tailscale", "list", "ts-web-abcde-0"),
+            (proxy, "postgres", "get", "ts-web-abcde-0"),
+            ("system:serviceaccount:tailscale:proxies", "tailscale", "get", "ts-web-abcde-0"),
             ("system:serviceaccount:tailscale:other", "tailscale", "get", "ts-web-abcde-0"),
         ]
         with tempfile.TemporaryDirectory() as directory:

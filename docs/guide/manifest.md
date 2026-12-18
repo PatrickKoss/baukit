@@ -181,8 +181,8 @@ The gate prints a warning over budget and never fails on it.
 
 The seconds the `mutants` step may use, build included. `first_run` applies until the step has tested
 a mutant, `later` after that. `later` is also the limit for the estimate from a nightly full run.
-When the unmutated tests do not finish within `first_run`, the step passes with `deferred to nightly`
-until `first_run` is raised above their time, build included.
+The step skips the unmutated tests. When their time, stored by `make mutants-diff` or the nightly run,
+is at least `first_run`, the step passes with `deferred to nightly` until `first_run` is raised above it.
 `scripts/mutants.py` rejects an unknown key and a value below 1.
 
 ### `[quality.mutants_fixtures]`

@@ -20,6 +20,7 @@ jest.mock('./localization/i18n', () => ({
 jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: () => Promise.reject(new Error('no database')),
 }));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 
 import { AppShell, useAnalyticsConsent } from './app-shell';
 

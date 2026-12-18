@@ -1897,27 +1897,27 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.50.0"
-baukit-config = "0.50.0"
-baukit-egress = "0.50.0"
-baukit-flags = "0.50.0"
-baukit-http = "0.50.0"
-baukit-openapi = "0.50.0"
-baukit-ops = "0.50.0"
-baukit-ratelimit = "0.50.0"
-baukit-runtime = "0.50.0"
-baukit-sim = "0.50.0"
-baukit-sync = "0.50.0"
-baukit-telemetry = "0.50.0"
-baukit-test = "0.50.0"
-baukit-trace = "0.50.0"
-baukit-audit = "0.50.0"
-baukit-auth = "0.50.0"
-baukit-credential-vault = "0.50.0"
-baukit-data-subject = "0.50.0"
-baukit-erasure = "0.50.0"
-baukit-jobs = "0.50.0"
-baukit-mcp = "0.50.0"
+baukit-core = "0.51.0"
+baukit-config = "0.51.0"
+baukit-egress = "0.51.0"
+baukit-flags = "0.51.0"
+baukit-http = "0.51.0"
+baukit-openapi = "0.51.0"
+baukit-ops = "0.51.0"
+baukit-ratelimit = "0.51.0"
+baukit-runtime = "0.51.0"
+baukit-sim = "0.51.0"
+baukit-sync = "0.51.0"
+baukit-telemetry = "0.51.0"
+baukit-test = "0.51.0"
+baukit-trace = "0.51.0"
+baukit-audit = "0.51.0"
+baukit-auth = "0.51.0"
+baukit-credential-vault = "0.51.0"
+baukit-data-subject = "0.51.0"
+baukit-erasure = "0.51.0"
+baukit-jobs = "0.51.0"
+baukit-mcp = "0.51.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2035,13 +2035,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2050,7 +2050,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.50.0"
+LABEL dev.baukit.version="0.51.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -5806,7 +5806,7 @@ runbooks = "docs/runbooks"
 
 === 915 baukit.toml
 schema_version = 1
-template_version = "0.50.0"
+template_version = "0.51.0"
 
 [app]
 name = "snapshot-app"
@@ -5836,7 +5836,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.50.0"
+version = "0.51.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -5903,7 +5903,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.50.0
+    tag: v0.51.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -6493,11 +6493,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -6855,7 +6855,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.50.0 --depth 1 \
+git clone --branch v0.51.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6935,7 +6935,7 @@ whole reason the gate exists.
 
 This product's MCP crate lives in the backend. The generated template starts
 with MCP disabled, and the backend mounts `/mcp` when `mcp.enabled` is true.
-Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.50.0/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
+Baukit's [MCP guide](https://github.com/PatrickKoss/baukit/blob/v0.51.0/docs/guide/mcp.md) covers the configuration keys, the Helm `mcp` values,
 the OAuth flow, client setup, personal access tokens and authentication
 policies. This page covers the steps inside this product.
 
@@ -7596,7 +7596,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.50.0
+version=v0.51.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -8379,7 +8379,7 @@ def sign_in(request: SignIn) -> str:
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
 
-=== 3801 scripts/preflight.sh
+=== 3820 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -8391,7 +8391,9 @@ if grep -Eq '^source[[:space:]]*=[[:space:]]*"git"' "$repository_root/baukit.tom
   uses_git_dependency=true
 fi
 
-if [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
+if [ "${1:-}" = "--playwright" ]; then
+  :
+elif [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
   echo "preflight: prebuilt-image mode skips build-only SSH checks"
 elif [ "$uses_git_dependency" = "true" ]; then
   if [ -z "${SSH_AUTH_SOCK:-}" ]; then
@@ -8427,9 +8429,19 @@ elif [ "$uses_git_dependency" = "true" ]; then
   esac
 fi
 
+only_playwright=false
+if [ "${1:-}" = "--playwright" ]; then
+  only_playwright=true
+  shift
+fi
+
 has_playwright=false
 if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|playwright)"' "$repository_root/web/package.json"; then
   has_playwright=true
+fi
+
+if [ "${BAUKIT_PREFLIGHT_PLAYWRIGHT:-1}" = 0 ]; then
+  has_playwright=false
 fi
 
 if [ "$has_playwright" = "true" ]; then
@@ -8454,34 +8466,38 @@ if [ "$has_playwright" = "true" ]; then
     exit 1
   fi
 
+  install_playwright_browsers() {
+    corepack pnpm exec playwright install "$@" chromium chromium-headless-shell webkit
+  }
+
   check_playwright_browsers() (
     cd "$repository_root/web"
-    corepack pnpm exec node -e '
-      const fs = require("node:fs");
-      const path = require("node:path");
-      const { chromium, webkit } = require("@playwright/test");
-      const cache = fs.realpathSync(path.resolve(process.env.PLAYWRIGHT_BROWSERS_PATH));
-      for (const browser of [chromium, webkit]) {
-        const executable = fs.realpathSync(browser.executablePath());
-        const relative = path.relative(cache, executable);
-        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
-          throw new Error("Playwright executable resolved outside PLAYWRIGHT_BROWSERS_PATH");
-        }
-        fs.accessSync(executable, fs.constants.X_OK);
-      }
-    ' >/dev/null 2>&1
+    locations=$(install_playwright_browsers --dry-run 2>/dev/null |
+      sed -n 's/^ *Install location: *//p')
+    [ -n "$locations" ] || exit 1
+    printf '%s\n' "$locations" | while IFS= read -r location; do
+      case "$location" in
+        "$PLAYWRIGHT_BROWSERS_PATH"/*) ;;
+        *) exit 1 ;;
+      esac
+      [ -f "$location/INSTALLATION_COMPLETE" ] || exit 1
+    done
   )
 
   if ! check_playwright_browsers; then
     (
       cd "$repository_root/web"
-      corepack pnpm exec playwright install chromium webkit
+      install_playwright_browsers
     )
     if ! check_playwright_browsers; then
       echo 'preflight: Playwright browser executables are missing from PLAYWRIGHT_BROWSERS_PATH.' >&2
       exit 1
     fi
   fi
+fi
+
+if [ "$only_playwright" = "true" ]; then
+  exit 0
 fi
 
 echo "preflight: environment is ready"

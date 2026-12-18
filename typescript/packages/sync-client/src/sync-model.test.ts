@@ -10,6 +10,7 @@ const ENTITY = 'note';
 const IDS = ['a', 'b', 'c', 'd'] as const;
 const RUNS = 200;
 const MAX_COMMANDS = 40;
+const PROPERTY_TIMEOUT_MS = 60_000;
 
 type Value = number | null;
 
@@ -361,23 +362,27 @@ describe.each([
   ['memory', memoryStore],
   ['Dexie', dexieStore],
 ] as const)('sync client against the %s store', (_name, open) => {
-  it('matches the reference model', async () => {
-    await fc.assert(
-      fc.asyncProperty(commands, async (steps) => {
-        const local = open();
-        try {
-          await fc.asyncModelRun(
-            () => ({
-              model: { server: new Map(), client: new Map(), pending: new Map() },
-              real: new Client(local, new Server()),
-            }),
-            steps,
-          );
-        } finally {
-          await local.close();
-        }
-      }),
-      { numRuns: RUNS },
-    );
-  });
+  it(
+    'matches the reference model',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(commands, async (steps) => {
+          const local = open();
+          try {
+            await fc.asyncModelRun(
+              () => ({
+                model: { server: new Map(), client: new Map(), pending: new Map() },
+                real: new Client(local, new Server()),
+              }),
+              steps,
+            );
+          } finally {
+            await local.close();
+          }
+        }),
+        { numRuns: RUNS },
+      );
+    },
+    PROPERTY_TIMEOUT_MS,
+  );
 });

@@ -4,6 +4,12 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-18
+
+- `SyncTrace::pull_failed(owner)` writes the SyncPull `Abort` line for a pull that fails after `Begin`, such as
+  when PostgreSQL fails over between the guard and the items query. The SyncPull model gains the `Abort` action.
+  Before, the retried pull's second `Begin` failed trace validation.
+
 ## [0.50.0] - 2026-12-17
 
 ## [0.49.3] - 2026-12-17

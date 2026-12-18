@@ -7,7 +7,7 @@ pub use platform::*;
 
 {% endif %}use baukit_sync::{
     horizon::PullCursorError,
-    pull::{PullCursor, merge_pull_page},
+    pull::{PullCursor, PullWindow, merge_pull_page},
     purge::{PullGuardError, TombstoneTable},
     trace::{PullIsolation, SyncTrace, TracedRow},
 };
@@ -138,6 +138,27 @@ fn pull_error(error: PullGuardError) -> RepositoryError {
         PullGuardError::Cursor(_) => RepositoryError::InvalidCursor,
         error => RepositoryError::unavailable(error),
     }
+}
+
+/// The owner's item changes inside the pull window, at most `limit` of them.
+async fn read_items(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner: Uuid,
+    window: &PullWindow,
+    limit: i64,
+) -> Result<Vec<ChangeRow>, sqlx::Error> {
+    sqlx::query_as::<_, ChangeRow>(
+        "SELECT id, revision, name, deleted_at IS NOT NULL FROM items \
+         WHERE owner_id = $1 AND revision <= $2 AND (revision, id) > ($3, $4) \
+         ORDER BY revision, id LIMIT $5",
+    )
+    .bind(owner)
+    .bind(window.hi)
+    .bind(window.after.revision)
+    .bind(window.after.id)
+    .bind(limit)
+    .fetch_all(&mut **transaction)
+    .await
 }
 
 /// Allocates the owner's next revision in the write's transaction.
@@ -315,19 +336,13 @@ impl ItemRepository for PostgresItemRepository {
             )
             .await
             .map_err(pull_error)?;
-        let rows = sqlx::query_as::<_, ChangeRow>(
-            "SELECT id, revision, name, deleted_at IS NOT NULL FROM items \
-             WHERE owner_id = $1 AND revision <= $2 AND (revision, id) > ($3, $4) \
-             ORDER BY revision, id LIMIT $5",
-        )
-        .bind(owner)
-        .bind(window.hi)
-        .bind(window.after.revision)
-        .bind(window.after.id)
-        .bind(limit)
-        .fetch_all(&mut *transaction)
-        .await
-        .map_err(RepositoryError::unavailable)?;
+        let rows = match read_items(&mut transaction, owner, &window, limit).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                trace.pull_failed(owner).await;
+                return Err(RepositoryError::unavailable(error));
+            }
+        };
         let traced: Vec<(TracedRow, i64)> = rows
             .iter()
             .map(|&(id, revision, _, deleted)| {

@@ -142,6 +142,39 @@ describe('useGoBack', () => {
   });
 });
 
+describe('useGoUp', () => {
+  it('pops to the list when the section reopened on a detail screen', async () => {
+    await start('/');
+    await act('Open /library', '/library');
+    writeNote(app, 'kept');
+    await act('Open /library/7', '/library/7');
+    await act('Section index', '/');
+    await act('Section library', '/library/7');
+    await act('Back', '/');
+    await act('Section library', '/library/7');
+    await act('Up', '/library');
+    expect(note(app)).toBe('kept');
+  });
+
+  it('opens the destination after a cold deep link and stays in the app', async () => {
+    await start('/library/7');
+    await act('Up', '/library');
+  });
+
+  it('opens the destination instead of the screen that linked here', async () => {
+    await start('/plans');
+    await act('Open /library/8', '/library/8');
+    await act('Up', '/library');
+  });
+
+  it('leaves a screen above the tabs for its destination', async () => {
+    await start('/');
+    await act('Open /library', '/library');
+    await act('Open /settings', '/settings');
+    await act('Up', '/');
+  });
+});
+
 describe('pressSection', () => {
   it('opens a section as the user left it, and its first screen on a second press', async () => {
     await start('/');

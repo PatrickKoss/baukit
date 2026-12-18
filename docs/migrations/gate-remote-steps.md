@@ -22,10 +22,12 @@ The host needs:
 - Python 3.11.4 or newer, git and the tools of the step. `rust-tests` needs cargo-nextest and Docker,
   `playwright` needs the browsers and their system packages, which Playwright installs on Ubuntu and Debian
   only, or `playwright-image = true` for the host and Docker, which runs the browsers in the pinned
-  Playwright image. `docs/gate-remote-hosts.md` in your product has the details.
+  Playwright image. `playwright-image` is valid only in the hosts file; the gate refuses it in
+  `[gate.remote.STEP]`. `docs/gate-remote-hosts.md` in your product has the details.
 - its own rootless Docker daemon with `"cgroup-parent"` set to the host's slice, when the step's containers
   should count against that slice. Containers of a shared or rootful daemon run outside every limit of the
-  gate.
+  gate. `memory-gib` limits the step's processes and the container of `web/scripts/playwright-image.sh`,
+  which reads it from `BAUKIT_GATE_MEMORY_BYTES`, but no other container the step's tests start.
 
 ## Turn it on
 
