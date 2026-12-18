@@ -81,6 +81,8 @@ impl Product {
             .env("HOME", &self.home)
             .env_remove("XDG_CACHE_HOME")
             .env_remove("PLAYWRIGHT_BROWSERS_PATH")
+            .env_remove("BAUKIT_GATE_COUNTS")
+            .env_remove("BAUKIT_GATE_LOG_DIR")
             .env("BAUKIT_PREBUILT_IMAGES", "true")
             .env("TEST_INSTALL_LOG", self.install_log())
             .env(
