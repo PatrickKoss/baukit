@@ -13,7 +13,7 @@ code, and only the `expo-router` entry imports a router.
   It never imports React Native, including through `a11y-core`.
 - `@baukit/navigation/native` contains those components for React Native and
   React Native Web. Use `AppNavigation` as an Expo Router custom `tabBar`.
-- `@baukit/navigation/expo-router` contains `useGoBack`, `pressSection`,
+- `@baukit/navigation/expo-router` contains `useGoBack`, `useGoUp`, `pressSection`,
   `fullTabHistory` and `useWebHistorySnapshot` for Expo Router apps. It needs the
   optional peer `expo-router`.
 - `@baukit/navigation/web.css` styles the DOM entry with `--bk-*` variables.
@@ -81,10 +81,12 @@ import {
   fullTabHistory,
   pressSection,
   useGoBack,
+  useGoUp,
   useWebHistorySnapshot,
 } from '@baukit/navigation/expo-router';
 
-const goBack = useGoBack('/library'); // in a detail screen
+const goBack = useGoBack('/library'); // the "Back" button of a detail screen
+const backToLibrary = useGoUp('/library'); // a "Back to library" button
 
 <Tabs
   backBehavior="fullHistory"

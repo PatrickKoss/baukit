@@ -12,6 +12,9 @@ export { useWebHistorySnapshot } from './expo-web-history.js';
  * Returns the action of a Back button. It goes to the screen the user came from, and to `fallback`
  * when the app has none, as after a deep link. On the web it does what browser Back does, so it also
  * works after a reload, and it never leaves the app. `fallback` is the parent of the screen.
+ *
+ * A button whose label names its target, such as "Back to items", uses `useGoUp` instead: browser
+ * history can lead elsewhere, as when a section reopens on its last detail screen.
  */
 export function useGoBack(fallback: Href): () => void {
   const router = useRouter();
@@ -21,4 +24,17 @@ export function useGoBack(fallback: Href): () => void {
     else if (router.canGoBack()) router.back();
     else router.replace(fallback);
   }, [router, fallback]);
+}
+
+/**
+ * Returns the action of a button that names where it goes, such as "Back to items". It always arrives
+ * at `destination`, on every platform. When a screen below in the stack shows `destination`, it pops
+ * back to it, so that screen keeps its state. Otherwise it replaces the current screen with
+ * `destination`. It never follows browser history.
+ */
+export function useGoUp(destination: Href): () => void {
+  const router = useRouter();
+  return useCallback(() => {
+    router.dismissTo(destination);
+  }, [router, destination]);
 }
