@@ -28,6 +28,14 @@ crates and packages your product uses.
    `web/src/styles.test.ts`, and prefix each `body:has(.bk-navigation[data-motion='standard'])` selector in
    `web/src/styles.css` with `html[data-navigation-placed] `. A product that renders the navigation elsewhere sets
    the attribute on `document.documentElement` in a layout effect after reading `document.body`'s layout once.
+1. Web apps: copy `web/csp/vite-plugin.ts` and `web/csp/vite-plugin.test.ts`. The CSP plugin sets
+   `build.modulePreload.resolveDependencies` and keeps only the module preloads in `index.html`; Vite no longer
+   preloads the chunks of an `import()`. WebKit from Playwright 1.66 downloaded each of them twice. If your
+   `vite.config.ts` sets `resolveDependencies` itself, the plugin's value replaces yours. Copy
+   `web/e2e/tests/console-warnings.ts`, or add its WebKit Cross-Origin-Embedder-Policy entry to your allowlist, and
+   the test "the app downloads every script once while it starts" from `web/e2e/tests/qa-console.spec.ts`. Drop
+   any filter your e2e code has for late or unused route preloads, and run `node csp/check-build.ts dist` after
+   `pnpm build`.
 
 ## Upgrading 0.49.3 to 0.50.0
 

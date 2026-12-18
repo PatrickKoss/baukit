@@ -10,6 +10,12 @@ export const CONSOLE_WARNING_ALLOWLIST: readonly AllowedConsoleWarning[] = [
     message: 'Service Worker registration blocked by Playwright',
     reason: 'The browser gate blocks service workers so page.route can observe every request.',
   },
+  {
+    message:
+      "This document is not cross-origin isolated because the Cross-Origin-Embedder-Policy header is missing (it must be 'require-corp'). window.crossOriginIsolated is false and SharedArrayBuffer is unavailable.",
+    reason:
+      'The app sends Cross-Origin-Opener-Policy and leaves out Cross-Origin-Embedder-Policy on purpose, because require-corp would block cross-origin media, the sign-in frame and analytics. WebKit from Playwright 1.66 logs this notice for every such document.',
+  },
 ];
 
 export function isAllowedConsoleWarning(message: string): boolean {

@@ -22,7 +22,13 @@ import {
   type SlotValues,
   type StyleSources,
 } from '@baukit/csp';
-import { loadEnv, type Plugin, type ResolvedConfig, type Rollup } from 'vite';
+import {
+  loadEnv,
+  type Plugin,
+  type ResolvedConfig,
+  type ResolveModulePreloadDependenciesFn,
+  type Rollup,
+} from 'vite';
 
 import {
   policySlotValues,
@@ -189,6 +195,17 @@ export function securityHeadersMiddleware(policy: string, popupSignIn: boolean) 
   };
 }
 
+/**
+ * Keeps the module preloads Vite writes into the HTML, which `pinScripts` gives an `integrity`, and
+ * drops those its runtime helper adds for `import()`. WebKit does not apply the import map's
+ * integrity to such a link, so it downloaded each of those chunks twice.
+ */
+export const preloadOnlyFromHtml: ResolveModulePreloadDependenciesFn = (
+  _file,
+  deps,
+  { hostType },
+) => (hostType === 'html' ? deps : []);
+
 async function localRuntime(config: ResolvedConfig, defaults: RuntimeEnv): Promise<LocalRuntime> {
   const specs = await readRuntimeValueSpecs(config.root);
   const values = runtimeValues(specs, loadEnv(config.mode, config.envDir, ENV_PREFIXES), defaults);
@@ -216,6 +233,7 @@ export function contentSecurityPolicyPlugin(options: CspPluginOptions): Plugin {
   return {
     name: 'baukit-content-security-policy',
     enforce: 'post',
+    config: () => ({ build: { modulePreload: { resolveDependencies: preloadOnlyFromHtml } } }),
     configResolved(value) {
       config = value;
     },

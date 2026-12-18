@@ -38,6 +38,23 @@ test('the served policy blocks an injected inline script and the collector sees 
   await expect(page.locator('body')).not.toHaveAttribute('data-injected', 'ran');
 });
 
+test('the app downloads every script once while it starts', async ({ page }) => {
+  const scriptRequests = new Map<string, number>();
+  page.on('request', (request) => {
+    if (request.resourceType() !== 'script') return;
+    scriptRequests.set(request.url(), (scriptRequests.get(request.url()) ?? 0) + 1);
+  });
+  await stubApi(page, qaConfig.apiStubs);
+  const [route] = qaConfig.routes;
+  if (route === undefined) return;
+
+  await openRoute(page, route.path, route.authenticated);
+  await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+
+  const repeated = [...scriptRequests].filter(([, count]) => count > 1).map(([url]) => url);
+  expect(repeated).toEqual([]);
+});
+
 for (const route of qaConfig.routes) {
   test(`${route.name} emits no unexpected console warnings`, async ({ page }, testInfo) => {
     const unexpected = collectUnexpectedConsoleWarnings(page);
