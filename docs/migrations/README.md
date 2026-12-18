@@ -3,6 +3,17 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+1. Web products: copy `web/e2e/tests/qa-back.spec.ts`. Set `"scroll": true` on a row of
+   `web/e2e/navigation-back.json` whose screens are all taller than the window. If your shell scrolls itself
+   (`overflow: auto` with a fixed height), move scrolling to the window first, because `startScrollHistory`
+   saves only the window position and the row fails otherwise.
+2. Web products: copy `web/src/navigation-shell.tsx`, `web/src/navigation-shell.test.tsx` and
+   `web/src/styles.test.ts`, and prefix each `body:has(.bk-navigation[data-motion='standard'])` selector in
+   `web/src/styles.css` with `html[data-navigation-placed] `. A product that renders the navigation elsewhere sets
+   the attribute on `document.documentElement` in a layout effect after reading `document.body`'s layout once.
+
 ## Upgrading 0.49.3 to 0.50.0
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

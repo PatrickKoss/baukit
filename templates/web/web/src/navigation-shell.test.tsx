@@ -113,4 +113,23 @@ it('renders German navigation labels from the catalog', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Navigation einklappen' }));
   expect(screen.getByRole('button', { name: 'Navigation ausklappen' })).toBeTruthy();
 });
+it('marks the root as placed only after the navigation mounted', () => {
+  const root = document.documentElement;
+  expect(root.hasAttribute('data-navigation-placed')).toBe(false);
+  let placedDuringRender: boolean | undefined;
+  function Probe(): null {
+    placedDuringRender = root.hasAttribute('data-navigation-placed');
+    return null;
+  }
+  const { unmount } = render(
+    <>
+      <Probe />
+      <NavigationShell />
+    </>,
+  );
+  expect(placedDuringRender).toBe(false);
+  expect(root.hasAttribute('data-navigation-placed')).toBe(true);
+  unmount();
+  expect(root.hasAttribute('data-navigation-placed')).toBe(false);
+});
 {% endraw -%}

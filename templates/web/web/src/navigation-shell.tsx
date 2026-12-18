@@ -1,4 +1,4 @@
-{% raw %}import { useEffect, useRef, useState, type ReactElement } from 'react';
+{% raw %}import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import {
   AppNavigation,
   SectionPicker,
@@ -22,6 +22,20 @@ const itemsIcon: NavigationIcon = ({ size }) => (
     <path d="M4 5h16M4 12h16M4 19h16" stroke="currentColor" strokeWidth="2" />
   </svg>
 );
+
+const NAVIGATION_PLACED_ATTRIBUTE = 'data-navigation-placed';
+
+/** Marks the root after the first layout beside the navigation, so the inset animates on later changes but not on load. */
+function useNavigationPlaced(): void {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    document.body.getBoundingClientRect();
+    root.setAttribute(NAVIGATION_PLACED_ATTRIBUTE, '');
+    return () => {
+      root.removeAttribute(NAVIGATION_PLACED_ATTRIBUTE);
+    };
+  }, []);
+}
 
 /** The address without the origin. Other pages than home differ only in the query. */
 function currentAddress(): string {
@@ -74,6 +88,7 @@ export function NavigationShell({
   const copy = (useLanguage() === 'de' ? germanCatalog : englishCatalog).navigation;
   const { section, items } = navigationItems(copy);
   const [pathname, setPathname] = useState(currentAddress());
+  useNavigationPlaced();
   const locationChanged = useRef(onLocationChange);
   useEffect(() => {
     locationChanged.current = onLocationChange;

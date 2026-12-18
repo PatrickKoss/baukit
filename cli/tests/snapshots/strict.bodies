@@ -13056,7 +13056,7 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
-=== 1084 web/e2e/navigation-back.json
+=== 1104 web/e2e/navigation-back.json
 [
   {
     "name": "between two sections",
@@ -13065,7 +13065,8 @@ export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
       { "press": "App settings", "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
-    "back": ["/?page=settings", "/"]
+    "back": ["/?page=settings", "/"],
+    "scroll": true
   },
   {
     "name": "between two screens of a section after a reload",
@@ -16586,7 +16587,7 @@ it('has no serious or critical axe violations', async () => {
   );
 });
 
-=== 528 web/src/styles.test.ts
+=== 932 web/src/styles.test.ts
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -16599,6 +16600,16 @@ describe('interaction styling baseline', () => {
     expect(styles).toMatch(/:focus-visible\s*{/);
     expect(styles).toMatch(/min-block-size:\s*44px/);
     expect(styles).toMatch(/min-inline-size:\s*44px/);
+  });
+});
+
+describe('navigation inset motion', () => {
+  it('animates the rail inset only after the first placement', () => {
+    const transitionRules = [...styles.matchAll(/([^{}]+){[^{}]*transition:[^}]*margin-left/g)];
+    expect(transitionRules).not.toHaveLength(0);
+    for (const [, selector] of transitionRules) {
+      expect(selector?.trim()).toMatch(/^html\[data-navigation-placed\] /);
+    }
   });
 });
 

@@ -12,3 +12,13 @@ describe('interaction styling baseline', () => {
     expect(styles).toMatch(/min-inline-size:\s*44px/);
   });
 });
+
+describe('navigation inset motion', () => {
+  it('animates the rail inset only after the first placement', () => {
+    const transitionRules = [...styles.matchAll(/([^{}]+){[^{}]*transition:[^}]*margin-left/g)];
+    expect(transitionRules).not.toHaveLength(0);
+    for (const [, selector] of transitionRules) {
+      expect(selector?.trim()).toMatch(/^html\[data-navigation-placed\] /);
+    }
+  });
+});
