@@ -173,14 +173,28 @@ client holds them; a pull from cursor 0 carried no pass, so `Abort` restores `No
 needs `~quiet` like the writers, so `ResyncCompletes` still holds: failures stop when the system
 quiesces. `IndInv` stays inductive with `Abort` in `Next`.
 
-`Abort` comes before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a
-purge or erasure. When the connection itself is gone the server has already dropped that lock, so a
-purge of the same owner that commits between the failure and the line would show as a `Purge` during an
-open pull. That needs a tombstone of the same owner past its cutoff in that window.
+Two failures still have no line. Neither is a safety gap. A pull changes no server row, so a
+client that drops a pull's result is in a state the model reaches when that pull never ran: the
+same cursor, replica and pass, against whatever the writers and purges did meanwhile. The model
+checks that state, and `Begin` resyncs it when a purge moved the horizon past the cursor. Both
+cases make trace validation reject a correct run, and they need no model change.
 
-A failed commit after `Finish` is not covered: the line says the page was served, the client never got
-it, and its next pull reads rows the model already applied. A pull is read-only, so its commit fails
-only when the connection does.
+- A commit that fails after `Finish` was logged. `page_served` logs `Finish` before the commit, so
+  the line holds the lock that orders it against a purge. A pull is read-only, so its commit fails
+  only when the connection does. The client gets an error and keeps its old cursor, while the trace
+  spec has moved its cursor. The next pull reads rows the model already applied, and the trace is
+  rejected at the first read that returns a row the model's cursor has passed. A response lost after
+  a good commit does the same to the client, and no server-side line can see that.
+- A purge or an erasure that commits while a failed-over primary's connection is dead. `Abort` comes
+  before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a purge or an
+  erasure. When the connection is gone, the server dropped that lock with it, so a purge of the same
+  owner can commit before the server sees the failed query and logs `Abort`. The trace then shows a
+  `Purge` during an open pull, which the model's `Purge` forbids. The pull returned nothing, so the
+  client keeps its cursor, and the next `Begin` sees the raised horizon. It needs a tombstone of the
+  same owner past its cutoff in that window. An erasure in the window shows the same way.
+
+A trace from a failover test can therefore be rejected without a fault in the code. Read such a
+rejection against these two cases before you change the model.
 
 `sync_pull_trace_failed_pulls_match_the_model` (`tests/pull_trace.rs`) fails one pull in four before one
 of its table queries and writes `SyncPull/pull_failures-<seed>.ndjson`.
