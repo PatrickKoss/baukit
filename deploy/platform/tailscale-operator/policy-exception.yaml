@@ -39,9 +39,10 @@ metadata:
   annotations:
     baukit.dev/reason: >-
       The Tailscale operator creates one state and auth-key Secret per proxy it runs and watches
-      them to reconcile each proxy's tailnet node, and every proxy stores its tailscaled state in a
-      Secret it finds at start. Both Roles are scoped to the tailscale namespace, where only the
-      operator's own Secrets live, and the Secret names are generated per proxy at runtime.
+      them to reconcile each proxy's tailnet node. Its Role is scoped to the tailscale namespace,
+      where only the operator's own Secrets live, and the Secret names are generated per proxy at
+      runtime. Since chart 1.106.3 each proxy gets its own Role with get, patch and update on its
+      state Secrets by resourceNames, which the policy admits without this exception.
 spec:
   policyRefs:
     - kind: ValidatingPolicy
@@ -50,4 +51,4 @@ spec:
     - name: role
       expression: >-
         object.kind == "Role" && object.metadata.?namespace.orValue("") == "tailscale" &&
-        object.metadata.name in ["operator", "proxies"]
+        object.metadata.name == "operator"

@@ -3398,7 +3398,7 @@ reports/
 # The image is the same in every environment; the BAUKIT_WEB_* variables set its origins at start.
 
 ARG NODE_IMAGE=node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
-ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.10-alpine@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a
+ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.11-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8
 # The build's working directory. A build against a local Baukit checkout passes the product's own
 # path, so the absolute file: paths in package.json and the relative ones in pnpm-lock.yaml name the
 # same packages.

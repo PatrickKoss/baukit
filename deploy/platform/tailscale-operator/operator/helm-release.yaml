@@ -13,7 +13,7 @@ spec:
   chart:
     spec:
       chart: tailscale-operator
-      version: "1.104.7"
+      version: "1.106.6"
       sourceRef:
         kind: HelmRepository
         name: tailscale
@@ -35,7 +35,7 @@ spec:
         - tag:k8s-operator
       image:
         repository: tailscale/k8s-operator
-        digest: sha256:51ba104ff02afcc39f93189415c8b2f44fb6037e8592d626bfa52c3c8afc02f6
+        digest: sha256:b19cdc26d7e66fad97a70f1c79e332702bb116a835e473705a86a3f58b995580
         pullPolicy: IfNotPresent
       priorityClassName: platform-standard
       resources:
@@ -63,7 +63,7 @@ spec:
     proxyConfig:
       image:
         repository: tailscale/tailscale
-        digest: sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+        digest: sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
       defaultTags: tag:k8s
       defaultProxyClass: baukit
     apiServerProxyConfig:

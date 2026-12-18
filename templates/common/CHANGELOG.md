@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.web %}- `web/Dockerfile` builds on nginx-unprivileged 1.31.11-alpine, which drops the OpenSSL findings CVE-2026-107494 and CVE-2026-124709 of 1.31.10-alpine. Set `NGINX_IMAGE` in `web/Dockerfile` to `nginx/nginx-unprivileged:1.31.11-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8`.
+{% endif %}
 ## [0.50.0] - 2026-12-17
 
 {% if context.backend %}- A mutant's test run stops at its first failing test, and the new `mutants` profile of `backend/.config/nextest.toml` runs the unit tests and the library crates' tests before the tests of the binary crate. cargo-mutants runs cargo through the new `scripts/mutants_cargo.py`, which removes the containers and networks the stopped tests left in `.mutants/tree` before and after each test run; before, every caught mutant left four to eight containers until the step ended, enough to fill memory and the Docker address pools in a long run. `timeout_multiplier` drops from 3.0 to 2.0. The step selects each batch of mutants through a diff of their lines instead of `--file`, so a batch no longer builds and tests every "delete field" mutant of its files. `[quality.mutants_fixtures]` in `baukit.toml` names servers, such as Keycloak, that every test run of a mutation run shares. Copy `scripts/mutants.py`, `scripts/mutants_cargo.py`, `scripts/shared_postgres.py`, `scripts/mutants.test.py`, `backend/.cargo/mutants.toml` and the `mutants` profile of `backend/.config/nextest.toml`.{% if context.quality_strict %} `BAUKIT_MUTANTS_BUDGET` sets the budget of the `mutants` step in seconds; copy `scripts/quality-gate.sh` and `docs/quality-gate.md` too.{% endif %} Containers your tests start themselves need the labels of `baukit_test::container_labels()`.

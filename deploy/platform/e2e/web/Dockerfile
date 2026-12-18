@@ -1,6 +1,6 @@
 # Stand-in for a product web image in the e2e cluster. Like the image a product builds from
 # web/Dockerfile, it runs on a read-only root, writes only under /tmp and reads BAUKIT_WEB_* at start.
-ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.10-alpine@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a
+ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.11-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8
 FROM ${NGINX_IMAGE}
 USER root
 RUN apk upgrade --no-cache libssl3 libcrypto3 busybox busybox-binsh ssl_client
