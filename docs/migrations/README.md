@@ -3,6 +3,14 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+1. Products with `web/`: copy `web/scripts/playwright-image.sh` and `web/scripts/playwright-image.test.mjs`;
+   strict products also `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and
+   `docs/gate-remote-hosts.md`. A remote step
+   gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as `--memory` and
+   `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's limit.
+
 ## Upgrading 0.49.3 to 0.50.0
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
@@ -152,7 +160,8 @@ operators.
     credentials for them.
 18. Optional: cap a remote step's workers with `workers = N` in `[gate.remote.STEP]`. An 8 GiB `rust-tests`
     step builds with 5 cargo jobs without it.
-19. Optional, web: give a host `playwright-image = true` in `gate-hosts.toml` when it lacks Playwright's system
+19. Optional, web: give a host `playwright-image = true` in `gate-hosts.toml`, never in `[gate.remote.STEP]`,
+    where the gate refuses it, when it lacks Playwright's system
     packages, as Arch does. `playwright` and `webkit-repeats` then run in the pinned image without a network.
     Copy `web/scripts/playwright-image.sh`, `web/scripts/screenshots.sh` and `web/e2e/playwright.config.ts`
     with it.
