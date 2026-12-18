@@ -549,7 +549,9 @@ impl ConfigLoader {
     /// A setting whose name starts with `allow_` turns a check off. Outside the local
     /// environment, loading fails when one is true. It also fails when `database.url`,
     /// `database.listen_url` or `rate_limit.redis_url` points at this host, which is right only
-    /// for a proxy beside the process. `path` is the configuration path, such as
+    /// for a proxy beside the process. The reason lifts only that rule: an address that
+    /// [`ConfigLoader::requires_database`] or [`ConfigLoader::requires_redis`] makes mandatory
+    /// must still be set. `path` is the configuration path, such as
     /// `auth.allow_missing_azp`, and `reason` says why a deployment may run with it. A blank
     /// reason is refused.
     #[must_use]

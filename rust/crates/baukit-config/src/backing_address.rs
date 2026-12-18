@@ -16,7 +16,7 @@ pub(crate) const REDIS_URL: &str = "rate_limit.redis_url";
 /// Query parameters that replace the host of a PostgreSQL URL in SQLx.
 const HOST_PARAMETERS: [&str; 2] = ["host", "hostaddr"];
 
-const MISSING: &str = "must be set outside local, unless `allow_outside_local` gives a reason";
+const MISSING: &str = "must be set outside local";
 const NO_REASON: &str = "`allow_outside_local` names it without a reason";
 const LOCAL: &str =
     "must not point at this host outside local, unless `allow_outside_local` gives a reason";
@@ -54,17 +54,18 @@ pub(crate) fn refused<T: Default>(
     addresses
         .into_iter()
         .filter_map(|(path, url, is_local)| {
-            let message = if is_set(merged, path) {
-                is_reachable_only_here(url?, is_local).then_some(LOCAL)
-            } else {
+            if !is_set(merged, path) {
                 let needed =
                     required.contains(path) || (path == DATABASE_URL && database.is_some());
-                needed.then_some(MISSING)
-            }?;
+                return needed.then(|| ValidationError::new(path, MISSING));
+            }
+            if !is_reachable_only_here(url?, is_local) {
+                return None;
+            }
             let message = match reasons.get(path) {
                 Some(reason) if !reason.trim().is_empty() => return None,
                 Some(_) => NO_REASON,
-                None => message,
+                None => LOCAL,
             };
             Some(ValidationError::new(path, message))
         })
