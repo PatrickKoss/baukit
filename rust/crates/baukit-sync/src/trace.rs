@@ -15,7 +15,7 @@
 //! [`SyncTrace::finish`]. Every line carries the owner in `args.owner`, which
 //! `SyncPullTrace.project` splits on. A trace made with
 //! [`SyncTrace::for_client`] also names the pulling device in `args.client` on
-//! `Begin`, `ReadTable`, `ReadRow` and `Finish`. The projection gives each
+//! `Begin`, `ReadTable`, `ReadRow`, `Finish` and `Abort`. The projection gives each
 //! device its own part with the owner's writes and purges, so two devices of
 //! one owner check as two clients of the model's one-client view.
 //!
@@ -233,6 +233,15 @@ impl SyncTrace {
         self.0.finish_pull(owner_id, window, *next, more)
     }
 
+    /// A pull whose window [`Self::open_pull_window`] opened failed before
+    /// [`Self::page_served`] and serves nothing: `Abort`. Call it before the
+    /// transaction rolls back, so the line comes before any purge or erasure
+    /// that waited for the pull.
+    pub fn pull_failed(&self, owner_id: Uuid) -> impl Future<Output = ()> + Send {
+        protocol::abort();
+        self.0.abort_pull(owner_id)
+    }
+
     /// A write transaction stamped `rows` with `revision` and committed:
     /// `WriteOne` for one row, `WriteSameRev` for two live rows.
     pub fn committed_write(
@@ -315,6 +324,10 @@ mod protocol {
 
     pub(super) fn finish(more: bool) {
         protocol_event!(MODEL, "client", "Finish", { more: more });
+    }
+
+    pub(super) fn abort() {
+        protocol_event!(MODEL, "client", "Abort");
     }
 
     /// The model writes one row, or two live rows at one revision.
@@ -407,6 +420,10 @@ mod imp {
             _next: PullCursor,
             _more: bool,
         ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
+
+        pub(crate) fn abort_pull(&self, _owner: Uuid) -> impl Future<Output = ()> + Send {
             ready(())
         }
 
@@ -672,6 +689,12 @@ mod imp {
             }
         }
 
+        pub(crate) async fn abort_pull(&self, owner: Uuid) {
+            if let Some((sink, ())) = self.numbered(owner, |_| Ok(())) {
+                lines::abort(sink, self.puller(owner)).await;
+            }
+        }
+
         pub(crate) async fn write(&self, owner: Uuid, revision: i64, rows: &[TracedRow]) {
             let numbered = self.numbered(owner, |numbers| {
                 let mut sorted = rows.to_vec();
@@ -927,6 +950,10 @@ mod lines {
                 .state("rev", rev);
             sink.emit(record).await;
         }
+    }
+
+    pub(super) async fn abort<S: TraceSink + Sync>(sink: &S, puller: Puller<'_>) {
+        sink.emit(puller.record("Abort")).await;
     }
 
     /// `cursor_row` is `None` for a drained page.

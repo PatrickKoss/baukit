@@ -56,6 +56,7 @@ async fn product_steps_export_counts_and_never_ids() {
         trace
             .page_served(owner, &window, &window.drained_cursor(), false)
             .await;
+        trace.pull_failed(owner).await;
         trace.erased(owner, 3).await;
     }
     .instrument(tracing::info_span!("steps"))
@@ -70,6 +71,7 @@ async fn product_steps_export_counts_and_never_ids() {
             &[("limit", "50"), ("rows", "2"), ("table", "1")],
         ),
         event("client", "Finish", &[("more", "false")]),
+        event("client", "Abort", &[]),
         event("eraser", "Erase", &[]),
     ];
     assert_eq!(capture.protocol_events(), expected);

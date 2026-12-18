@@ -14,6 +14,7 @@ A paged sync pull for one owner against concurrent writers and tombstone purge. 
 | `Begin` | `open_pull_window` (`FOR KEY SHARE` plus `check_pass_position` in `horizon.rs`); resync on a cursor below the horizon or inside its revision |
 | `ReadTable` | one `SELECT ... WHERE revision > $cursor ORDER BY revision LIMIT n` per table (`baukit-sync/README.md` pull example) |
 | `Finish` | commit, then the client stores the largest revision it saw |
+| `Abort` | a pull transaction that fails after `open_pull_window`, for example when its database goes away; it rolls back and the client keeps its cursor |
 
 Writers are one interleaving of atomic commits: per-owner revisions serialize them, so two writers add
 nothing a single nondeterministic writer does not.
@@ -89,7 +90,7 @@ method only runs the step it wraps.
 the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
 An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
 `SyncTrace::finish` returns the first such error. Every line carries `args.owner`. A trace from
-`SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow` and `Finish`.
+`SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow`, `Finish` and `Abort`.
 `SyncPullTrace.project` reads `owner client`: the trace splits by owner, then each owner splits by client,
 and the owner's writes and purges, which carry no client, go into every client's part. Each part is then
 one client against the owner's whole server history, which is what the model describes. The split is sound
@@ -111,6 +112,7 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 | `ReadTable` | `ReadTable(table)` with `Limit` replaced by `TraceLimit`, the logged `limit` | `table_read` after each windowed table query | `limit`, `owner`, `rows` (how many the query returned), `table` | none |
 | `ReadRow` | none; checks that the last query returned the row at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
 | `Finish` | `Finish` | `page_served` after `merge_pull_page`, before the pull commits | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
+| `Abort` | `Abort` | `pull_failed` when a statement after `Begin` fails, before the transaction rolls back | `owner` | none |
 
 ### Paired test
 
@@ -155,6 +157,33 @@ catches the revert.
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
 | `traces/pull_trace_seed1_highest_cut_rejected_at_165.ndjson` | rejected at 165 | the first 165 lines of seed 1 with the merged-page fix reverted |
 | `traces/pull_trace_page3_seed1_highest_cut_rejected_at_129.ndjson` | rejected at 129 | the first 129 lines of page-3 seed 1 with the merged-page fix reverted |
+| `traces/pull_fails_after_begin.ndjson` | accepted | a pull fails after `Begin`, logs `Abort`, and the next pull starts from the old cursor |
+| `traces/failed_pull_without_abort_rejected_at_10.ndjson` | rejected at 10 | the same run without the `Abort` line: the next `Begin` finds a pull still open |
+| `traces/aborted_pull_moves_cursor_rejected_at_12.ndjson` | rejected at 12 | after the `Abort` the next pull reads as if the failed pull had moved the cursor |
+
+### Failed pulls
+
+A pull's table query can fail after `Begin`, for example when the PostgreSQL primary goes away in a
+failover. The client gets an error and pulls again from the cursor it kept. Without a line for the
+failure the next `Begin` finds the pull still open, and trace validation rejects it, as the
+`postgres-failover` platform e2e test showed.
+
+`Abort` takes an open pull back to idle and drops what it read. Cursor, replica and pass stay as the
+client holds them; a pull from cursor 0 carried no pass, so `Abort` restores `NoPass` there. `Abort`
+needs `~quiet` like the writers, so `ResyncCompletes` still holds: failures stop when the system
+quiesces. `IndInv` stays inductive with `Abort` in `Next`.
+
+`Abort` comes before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a
+purge or erasure. When the connection itself is gone the server has already dropped that lock, so a
+purge of the same owner that commits between the failure and the line would show as a `Purge` during an
+open pull. That needs a tombstone of the same owner past its cutoff in that window.
+
+A failed commit after `Finish` is not covered: the line says the page was served, the client never got
+it, and its next pull reads rows the model already applied. A pull is read-only, so its commit fails
+only when the connection does.
+
+`sync_pull_trace_failed_pulls_match_the_model` (`tests/pull_trace.rs`) fails one pull in four before one
+of its table queries and writes `SyncPull/pull_failures-<seed>.ndjson`.
 
 ### Resync passes (was: a paged resync can restart forever)
 
