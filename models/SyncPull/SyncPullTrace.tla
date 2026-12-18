@@ -17,7 +17,8 @@ TraceSchema ==
      Begin |-> [args |-> {"isolation", "resync"}, state |-> {"hi"}],
      ReadTable |-> [args |-> {"limit", "rows", "table"}, state |-> {}],
      ReadRow |-> [args |-> {"row", "table"}, state |-> {"live", "rev"}],
-     Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "cursor_row", "pass"}]]
+     Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "cursor_row", "pass"}],
+     Abort |-> [args |-> {}, state |-> {}]]
 
 INSTANCE BaukitTrace WITH traceVars <- <<vars, iso, lim>>, Schema <- TraceSchema
 
@@ -119,6 +120,12 @@ IsFinish ==
        ELSE Logged(logline.state, "cursor_row", cursor'[2])
     /\ UNCHANGED <<iso, lim>>
 
+\* The pull failed after its Begin and served nothing.
+IsAbort ==
+    /\ IsEvent("Abort")
+    /\ Abort
+    /\ UNCHANGED <<iso, lim>>
+
 TraceNext ==
     \/ IsWriteOne
     \/ IsWriteSameRev
@@ -128,6 +135,7 @@ TraceNext ==
     \/ IsReadTable
     \/ IsReadRow
     \/ IsFinish
+    \/ IsAbort
 
 TraceInit == Init /\ iso = "RC" /\ lim = 1 /\ TraceCursorInit
 

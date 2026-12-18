@@ -17,7 +17,9 @@
 //! per table query, as `pull_trace_page3` and `pull_trace_page50`. `pull_two_devices` pulls
 //! for two devices of one owner, each with its own cursor and replica; their lines name the
 //! device in `args.client`, and `SyncPullTrace.project` checks each device as the model's one
-//! client. Table `notes` is the model's table 1, `tags` table 2.
+//! client. `pull_failures` fails some pulls before a table query and logs
+//! `Abort`, as a pull does when its database goes away mid-pull. Table `notes`
+//! is the model's table 1, `tags` table 2.
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -46,6 +48,7 @@ const PAGE_3: NonZeroUsize = NonZeroUsize::new(3).expect("three is not zero");
 const PAGE_50: NonZeroUsize = NonZeroUsize::new(50).expect("fifty is not zero");
 const PURGE_LIMIT: NonZeroU32 = NonZeroU32::new(50).expect("fifty is not zero");
 const SEEDS: u64 = 8;
+const FAILURE_ODDS: usize = 4;
 const STEPS: usize = 40;
 
 const PURGEABLE: [TombstoneTable; 2] = [
@@ -104,6 +107,24 @@ async fn sync_pull_v7_ids_trace_matches_the_model() -> Result<(), TestError> {
     run_seeds("pull_v7", Ids::V7, PAGE).await
 }
 
+/// A pull may fail before either table query, as on a database that goes away
+/// mid-pull. It logs `Abort`, rolls back, and the client pulls again from the
+/// cursor it kept.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_trace_failed_pulls_match_the_model() -> Result<(), TestError> {
+    let (_fixture, pool) = fixture().await?;
+    for seed in 1..=SEEDS {
+        let run = TraceRun::new("pull_failures", seed)?;
+        let trace = SyncTrace::from_sink(SelectedTraceSink::from_env(run));
+        let mut machine = Machine::new(&pool, seed, &trace, Ids::V7, PAGE_3, &[]).await?;
+        machine.failures = true;
+        machine.run().await?;
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
 /// Two devices of one owner pull in turns while the writer and purger run.
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -154,6 +175,8 @@ struct Machine<'a> {
     reference: BTreeMap<Uuid, i64>,
     devices: Vec<Device>,
     next_value: i64,
+    /// Some pulls fail after their window opened.
+    failures: bool,
 }
 
 /// One device's trace, replica and cursor.
@@ -173,6 +196,13 @@ impl Device {
             pass_horizon: None,
         }
     }
+}
+
+/// How one pull ended.
+enum Pulled {
+    Served(Served),
+    Resync,
+    Failed,
 }
 
 /// A served page: rows, the cursor and pass horizon to send next, and `more`.
@@ -212,6 +242,7 @@ impl<'a> Machine<'a> {
             reference: BTreeMap::new(),
             devices,
             next_value: 0,
+            failures: false,
         })
     }
 
@@ -319,11 +350,15 @@ impl<'a> Machine<'a> {
             let concurrent = (self.random.below(3) == 0).then(|| self.writes());
             let page = self.pull(device, repeatable, concurrent.as_deref()).await?;
             let state = &mut self.devices[device];
-            let Some(page) = page else {
-                state.replica.clear();
-                state.cursor = PullCursor::START;
-                state.pass_horizon = None;
-                continue;
+            let page = match page {
+                Pulled::Served(page) => page,
+                Pulled::Resync => {
+                    state.replica.clear();
+                    state.cursor = PullCursor::START;
+                    state.pass_horizon = None;
+                    continue;
+                }
+                Pulled::Failed => continue,
             };
             for row in &page.rows {
                 apply_row(&mut state.replica, row);
@@ -337,13 +372,14 @@ impl<'a> Machine<'a> {
     }
 
     /// One pull transaction; `concurrent` commits from another connection
-    /// between the two table reads. `None` is a resync.
+    /// between the two table reads. With `failures`, one pull in
+    /// `FAILURE_ODDS` fails before one of its table queries.
     async fn pull(
         &mut self,
         device: usize,
         repeatable: bool,
         concurrent: Option<&[Write]>,
-    ) -> Result<Option<Served>, TestError> {
+    ) -> Result<Pulled, TestError> {
         let isolation = if repeatable {
             PullIsolation::RepeatableRead
         } else {
@@ -373,9 +409,14 @@ impl<'a> Machine<'a> {
                 if let Some(writes) = concurrent {
                     self.write(writes).await?;
                 }
-                return Ok(None);
+                return Ok(Pulled::Resync);
             }
             Err(error) => return Err(error.into()),
+        };
+        let fail_before = if self.failures {
+            Some(self.random.below(FAILURE_ODDS * TABLES.len()))
+        } else {
+            None
         };
         let mut per_table = Vec::new();
         for (index, table) in TABLES.iter().enumerate() {
@@ -384,20 +425,13 @@ impl<'a> Machine<'a> {
             {
                 self.write(writes).await?;
             }
+            if fail_before == Some(index) {
+                let unwritten = concurrent.filter(|_| index == 0);
+                return self.fail_pull(transaction, &trace, unwritten).await;
+            }
             let rows = read_table(&mut transaction, self.owner, table, &window, self.page).await?;
-            let traced: Vec<(TracedRow, i64)> = rows
-                .iter()
-                .map(|row| {
-                    let traced = TracedRow {
-                        table: index,
-                        id: row.id,
-                        live: !row.deleted,
-                    };
-                    (traced, row.revision)
-                })
-                .collect();
             trace
-                .table_read(self.owner, index, self.page, &traced)
+                .table_read(self.owner, index, self.page, &traced_rows(index, &rows))
                 .await;
             per_table.push(rows);
         }
@@ -409,12 +443,30 @@ impl<'a> Machine<'a> {
         trace
             .page_served(self.owner, &window, &page.next, page.more)
             .await;
-        Ok(Some(Served {
+        Ok(Pulled::Served(Served {
             rows: page.rows,
             next: page.next,
             pass_horizon,
             more: page.more,
         }))
+    }
+
+    /// The pull's next statement fails, as on a database that went away: the
+    /// pull logs `Abort` and rolls back, then `unwritten` commits.
+    async fn fail_pull(
+        &mut self,
+        mut transaction: Transaction<'_, Postgres>,
+        trace: &SyncTrace,
+        unwritten: Option<&[Write]>,
+    ) -> Result<Pulled, TestError> {
+        let failed = sqlx::query("SELECT 1 / 0").execute(&mut *transaction).await;
+        assert!(failed.is_err(), "division by zero must fail the pull");
+        trace.pull_failed(self.owner).await;
+        transaction.rollback().await?;
+        if let Some(writes) = unwritten {
+            self.write(writes).await?;
+        }
+        Ok(Pulled::Failed)
     }
 }
 
@@ -482,6 +534,19 @@ async fn upsert(
         .execute(&mut **transaction)
         .await?;
     Ok(())
+}
+
+fn traced_rows(table: usize, rows: &[Row]) -> Vec<(TracedRow, i64)> {
+    rows.iter()
+        .map(|row| {
+            let traced = TracedRow {
+                table,
+                id: row.id,
+                live: !row.deleted,
+            };
+            (traced, row.revision)
+        })
+        .collect()
 }
 
 async fn read_table(

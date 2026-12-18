@@ -281,6 +281,11 @@ deletes items, so it waits for an open pull and a later pull waits for it. It ra
 the purge horizon to one new revision, so every device's next pull gets `resync_required`, and a
 trace build logs it as SyncPull `Erase` (`SyncTrace::erased`).
 
+When a table query of the generated pull fails after `open_pull_window`, for example while
+PostgreSQL fails over, the pull calls `SyncTrace::pull_failed` before the transaction rolls back, and
+a trace build logs SyncPull `Abort`. A product that adds tables to the pull calls it on each query's
+error.
+
 ### Show status
 
 `SyncStatusStore` is the observable sync status. Call `setSyncing`, `setIdle`, `setFailure` and
