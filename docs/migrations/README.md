@@ -43,7 +43,8 @@ crates and packages your product uses.
    `navigation-back.json` expects the named destination.
 8. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
    screen reports its options, so it names the right route after an Android cold start from a link to a screen
-   other than `/`.
+   other than `/`. Products with sign-in also copy `src/app-shell-consent.test.tsx`, which renders `AppShell`
+   without a router and mocks the marker.
 9. Backends: copy `pull` and `read_items` from `crates/<app>-postgres/src/lib.rs`. The pull calls
    `SyncTrace::pull_failed(owner)` when its items query fails, before the transaction rolls back. A product with
    more tables calls it on the error of each query; otherwise trace validation rejects the pull that retries after

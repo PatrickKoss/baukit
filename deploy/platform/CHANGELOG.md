@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- The local alert sink, the netpol ipset check and the trace fixtures run on `python:3.15.3-alpine3.25` (`sha256:13776e2c...1d211b`), built 2026-12-16. Its busybox 1.38.0-r9 clears CVE-2026-140044 and CVE-2026-38754 of the alpine3.24 build.
+- PostHog's Postgres moves from `postgres:14.25-alpine3.23` (`sha256:cbc8ffe8...1abe0c`) to `postgres:14.25-alpine3.24` (`sha256:e7d9e6aa...43f20`). Trivy now reports the same ids for both builds, the libxml2 ones included, and the 3.24 build ships the newer busybox and libxml2 revisions. No 14.x build on Alpine 3.25 exists yet. PostgreSQL stays on 14.25.
+- `lint/image-findings.toml` allows CVE-2026-124747 for both images until upstream ships the fix. It is a heap overflow in busybox wget when it resumes an FTP download, fixed in Alpine busybox 1.38.0-r12 and 1.37.0-r35; neither container runs wget.
+- `lint/image-findings.toml` allows CVE-2026-124747 for the 19 other Alpine images that ship an unfixed busybox. Alpine fixes it in busybox 1.37.0-r24 (3.22), 1.37.0-r34 (3.23), 1.37.0-r35 (3.24) and 1.38.0-r12 (3.25), and no upstream image ships those yet. None of the workloads runs busybox wget against an FTP server. The PostHog entry adds four Linux kernel CVEs reported against the Debian 11 kernel headers (linux-libc-dev), which hold no kernel code.
+- The `tailscale-operator` base installs chart 1.106.6, with `tailscale/k8s-operator` (`sha256:b19cdc26...995580`) and `tailscale/tailscale` (`sha256:b6f00ab1...f94f45`) at v1.106.6. It clears CVE-2026-78661, CVE-2026-116591, CVE-2026-107494, CVE-2026-124709 and CVE-2026-140044 of 1.104.7. Since 1.106.3 each Service, Ingress and Connector proxy runs as its own `ts-<parent>-<suffix>` service account, with a Role that grants get, patch and update on its state Secrets by name, and the chart no longer ships the shared `proxies` Role. Proxy pods restart once on the upgrade. `tailscale-secret-rbac` now matches only the operator's Role, and the Falco macro `baukit_tailscale_secret_read` expects a proxy's `get` of a `ts-*` Secret from a `ts-*` service account instead of from `proxies`. The CRDs gain only optional fields.
+- The Loki gateway and the e2e echo and web images move to `nginx/nginx-unprivileged:1.31.11-alpine` (`sha256:49e1d015...d794b8`), built on Alpine 3.24.4. It clears CVE-2026-107494 and CVE-2026-124709; its busybox 1.37.0-r31 keeps CVE-2026-140044, CVE-2026-38754 and CVE-2026-124747 in `lint/image-findings.toml`.
+
 ## [0.50.0] - 2026-12-17
 
 ## [0.49.3] - 2026-12-17
