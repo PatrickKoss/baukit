@@ -3,6 +3,18 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Unreleased
+
+1. Mobile and Expo Router apps: a button whose label names its destination, such as "Back to items", calls
+   `useGoUp(destination)` from `@baukit/navigation/expo-router` instead of `useGoBack(destination)`. On the web
+   `useGoBack` follows browser history, so after a section reopened on its last detail screen the button opened the
+   screen the user came from. `useGoUp` pops to the destination when it is below in the stack and replaces the
+   current screen with it otherwise. Keep `useGoBack` for a button labelled "Back". Check that each such row of
+   `navigation-back.json` expects the named destination.
+2. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
+   screen reports its options, so it names the right route after an Android cold start from a link to a screen
+   other than `/`.
+
 ## Upgrading 0.49.3 to 0.50.0
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
