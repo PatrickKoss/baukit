@@ -15,7 +15,7 @@ SYSTEM_TOOLS = (
     *("awk", "bash", "cat", "cut", "dirname", "env", "grep", "head", "make", "mkdir", "python3"),
     *("rm", "sh", "sleep", "tail", "touch", "tr"),
 )
-MAESTRO_PIN = "2.13.0"
+MAESTRO_PIN = "2.14.0"
 GIB_IN_KIB = 1048576
 RUNTIMES = """\
 == Runtimes ==
