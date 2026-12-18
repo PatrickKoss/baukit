@@ -24,6 +24,8 @@ interface BackRow {
   readonly reload?: boolean;
   /** Accessible name of a field on the first screen that keeps its text until Back returns. */
   readonly field?: string;
+  /** Every screen of the visit is taller than the window, so leaving it must scroll the window. */
+  readonly scroll?: boolean;
 }
 
 interface Visit {
@@ -40,23 +42,34 @@ const rows: readonly BackRow[] = table;
 
 const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
 
-const headingsOf = (page: Page) => page.locator('h1, h2').filter({ visible: true }).allInnerTexts();
+/** Navigators that keep earlier screens mounted mark them inert and aria-hidden. */
+const OUTSIDE_HIDDEN_SCREENS = ':not([inert] *, [aria-hidden="true"] *)';
+
+const headingsOn = (page: Page) =>
+  page.locator(`:is(h1, h2)${OUTSIDE_HIDDEN_SCREENS}`).filter({ visible: true });
+
+const headingsOf = (page: Page) => headingsOn(page).allInnerTexts();
 
 async function expectScreen(page: Page, screen: string): Promise<void> {
   await expect(page).toHaveURL(screen);
-  await expect(page.locator('h1, h2').filter({ visible: true }).first()).toBeVisible();
-  await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+  await expect(headingsOn(page).first()).toBeVisible();
+  const loading = page
+    .getByText('Loading', { exact: false })
+    .and(page.locator(OUTSIDE_HIDDEN_SCREENS))
+    .filter({ visible: true });
+  await expect(loading).toHaveCount(0);
 }
 
 /** The headings once they stopped changing, because a screen may add them after its data. */
 async function settledHeadings(page: Page): Promise<readonly string[]> {
-  let headings: readonly string[] = [];
+  let headings: readonly string[] | undefined;
   await expect(async () => {
     const before = headings;
     headings = await headingsOf(page);
+    expect(headings).not.toEqual([]);
     expect(headings).toEqual(before);
   }).toPass({ intervals: [SETTLED_MS], timeout: LOAD_TIMEOUT_MS });
-  return headings;
+  return headings ?? [];
 }
 
 /** The scroll position once it stopped changing, because `scroll-behavior: smooth` animates it. */
@@ -71,13 +84,16 @@ async function settledScrollY(page: Page): Promise<number> {
 }
 
 /** Scrolls a little and remembers the screen as the user leaves it. */
-async function leave(page: Page, screen: string): Promise<Visit> {
+async function leave(page: Page, screen: string, scrolls: boolean): Promise<Visit> {
   await expectScreen(page, screen);
   const headings = await settledHeadings(page);
+  const before = await scrollY(page);
   await page.evaluate((top) => {
     window.scrollBy(0, top);
   }, SCROLL_BY);
-  return { screen, headings, scrollY: await settledScrollY(page) };
+  const after = await settledScrollY(page);
+  if (scrolls) expect(after, `${screen} scrolls the window`).toBeGreaterThan(before);
+  return { screen, headings, scrollY: after };
 }
 
 async function expectVisit(page: Page, visit: Visit): Promise<void> {
@@ -105,15 +121,16 @@ async function walk(page: Page, row: BackRow): Promise<readonly Visit[]> {
   await openRoute(page, row.start, qaConfig.authentication !== undefined);
   await expectScreen(page, row.start);
   if (row.field !== undefined) await page.getByLabel(row.field).fill(TYPED);
+  const scrolls = row.scroll === true;
   const visits = [];
   let screen = row.start;
   for (const step of row.steps) {
-    visits.push(await leave(page, screen));
+    visits.push(await leave(page, screen, scrolls));
     if (step.press !== undefined) await press(page, step.press);
     else await page.goto(step.open ?? step.screen);
     screen = step.screen;
   }
-  visits.push(await leave(page, screen));
+  visits.push(await leave(page, screen, scrolls));
   return visits;
 }
 

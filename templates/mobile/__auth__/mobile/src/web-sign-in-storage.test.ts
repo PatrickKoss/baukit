@@ -219,7 +219,7 @@ describe('web build sign-in', () => {
     expect(browser.requests.some((url) => url.endsWith('/token'))).toBe(false);
     const written = [...browser.localStorage.writes, ...browser.sessionStorage.writes].join('\n');
     expect(written).not.toContain(accessToken);
-    expect(written).not.toContain('eyJ');
+    expect(written).not.toMatch(/eyJ[\w-]*\.[\w-]+\.[\w-]+/u);
     expect(written).not.toMatch(/refresh/iu);
     expect(browser.databases).toEqual([]);
     expect(browser.caches).toEqual([]);

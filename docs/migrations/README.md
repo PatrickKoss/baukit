@@ -20,6 +20,14 @@ crates and packages your product uses.
    launch, and `preflight.sh --playwright` runs only the browser check. Strict products also copy
    `scripts/quality-gate.sh` and `docs/gate-remote-hosts.md`: the `web-install` step installs the browsers, so
    `playwright` waits for them, also on a remote host, and the `preflight` step no longer does.
+1. Web products: copy `web/e2e/tests/qa-back.spec.ts`. Set `"scroll": true` on a row of
+   `web/e2e/navigation-back.json` whose screens are all taller than the window. If your shell scrolls itself
+   (`overflow: auto` with a fixed height), move scrolling to the window first, because `startScrollHistory`
+   saves only the window position and the row fails otherwise.
+2. Web products: copy `web/src/navigation-shell.tsx`, `web/src/navigation-shell.test.tsx` and
+   `web/src/styles.test.ts`, and prefix each `body:has(.bk-navigation[data-motion='standard'])` selector in
+   `web/src/styles.css` with `html[data-navigation-placed] `. A product that renders the navigation elsewhere sets
+   the attribute on `document.documentElement` in a layout effect after reading `document.body`'s layout once.
 
 ## Upgrading 0.49.3 to 0.50.0
 

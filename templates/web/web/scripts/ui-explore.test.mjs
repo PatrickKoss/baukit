@@ -157,8 +157,13 @@ for (const code of [0, 1]) {
   });
 }
 
+const START_BUDGET_COVERING_NODE_STARTUP_MS = '5000';
+
 test('a server that refuses exits 1 with its last answer', async () => {
-  const run = await start({ FAKE_VITE: 'refuses', UI_EXPLORE_START_MS: '500' });
+  const run = await start({
+    FAKE_VITE: 'refuses',
+    UI_EXPLORE_START_MS: START_BUDGET_COVERING_NODE_STARTUP_MS,
+  });
   assert.equal(await run.exit, 1);
   assert.match(run.stderr, /did not start \(last answer: status 503\)/);
 });

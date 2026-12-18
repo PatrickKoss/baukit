@@ -6,7 +6,8 @@
       { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
-    "back": ["/?page=settings", "/"]
+    "back": ["/?page=settings", "/"],
+    "scroll": true
   },
   {
     "name": "between two screens of a section after a reload",
