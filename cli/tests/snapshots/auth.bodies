@@ -14751,7 +14751,7 @@ def sign_in(request: SignIn) -> str:
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
 
-=== 3801 scripts/preflight.sh
+=== 3820 scripts/preflight.sh
 #!/bin/sh
 set -eu
 
@@ -14763,7 +14763,9 @@ if grep -Eq '^source[[:space:]]*=[[:space:]]*"git"' "$repository_root/baukit.tom
   uses_git_dependency=true
 fi
 
-if [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
+if [ "${1:-}" = "--playwright" ]; then
+  :
+elif [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
   echo "preflight: prebuilt-image mode skips build-only SSH checks"
 elif [ "$uses_git_dependency" = "true" ]; then
   if [ -z "${SSH_AUTH_SOCK:-}" ]; then
@@ -14799,9 +14801,19 @@ elif [ "$uses_git_dependency" = "true" ]; then
   esac
 fi
 
+only_playwright=false
+if [ "${1:-}" = "--playwright" ]; then
+  only_playwright=true
+  shift
+fi
+
 has_playwright=false
 if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|playwright)"' "$repository_root/web/package.json"; then
   has_playwright=true
+fi
+
+if [ "${BAUKIT_PREFLIGHT_PLAYWRIGHT:-1}" = 0 ]; then
+  has_playwright=false
 fi
 
 if [ "$has_playwright" = "true" ]; then
@@ -14826,34 +14838,38 @@ if [ "$has_playwright" = "true" ]; then
     exit 1
   fi
 
+  install_playwright_browsers() {
+    corepack pnpm exec playwright install "$@" chromium chromium-headless-shell webkit
+  }
+
   check_playwright_browsers() (
     cd "$repository_root/web"
-    corepack pnpm exec node -e '
-      const fs = require("node:fs");
-      const path = require("node:path");
-      const { chromium, webkit } = require("@playwright/test");
-      const cache = fs.realpathSync(path.resolve(process.env.PLAYWRIGHT_BROWSERS_PATH));
-      for (const browser of [chromium, webkit]) {
-        const executable = fs.realpathSync(browser.executablePath());
-        const relative = path.relative(cache, executable);
-        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
-          throw new Error("Playwright executable resolved outside PLAYWRIGHT_BROWSERS_PATH");
-        }
-        fs.accessSync(executable, fs.constants.X_OK);
-      }
-    ' >/dev/null 2>&1
+    locations=$(install_playwright_browsers --dry-run 2>/dev/null |
+      sed -n 's/^ *Install location: *//p')
+    [ -n "$locations" ] || exit 1
+    printf '%s\n' "$locations" | while IFS= read -r location; do
+      case "$location" in
+        "$PLAYWRIGHT_BROWSERS_PATH"/*) ;;
+        *) exit 1 ;;
+      esac
+      [ -f "$location/INSTALLATION_COMPLETE" ] || exit 1
+    done
   )
 
   if ! check_playwright_browsers; then
     (
       cd "$repository_root/web"
-      corepack pnpm exec playwright install chromium webkit
+      install_playwright_browsers
     )
     if ! check_playwright_browsers; then
       echo 'preflight: Playwright browser executables are missing from PLAYWRIGHT_BROWSERS_PATH.' >&2
       exit 1
     fi
   fi
+fi
+
+if [ "$only_playwright" = "true" ]; then
+  exit 0
 fi
 
 echo "preflight: environment is ready"
@@ -18185,7 +18201,7 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 1648 web/scripts/playwright-image.sh
+=== 2310 web/scripts/playwright-image.sh
 #!/bin/sh
 # Runs the Playwright CLI of web/node_modules in one pinned image, so fonts, rendering and the
 # browsers' system libraries are the same on every machine. The container has no network.
@@ -18205,6 +18221,21 @@ case "$image" in
     ;;
 esac
 
+# The container runs under the Docker daemon's cgroup, outside the step's memory limit, so it gets
+# that limit itself: the gate's BAUKIT_GATE_MEMORY_BYTES, else this process's cgroup memory.max.
+memory_limit() {
+  if [ -n "${BAUKIT_GATE_MEMORY_BYTES:-}" ]; then
+    echo "$BAUKIT_GATE_MEMORY_BYTES"
+    return
+  fi
+  cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null || true)
+  limit=$(cat "${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}$cgroup/memory.max" 2>/dev/null || true)
+  case "$limit" in
+    '' | *[!0-9]*) ;;
+    *) echo "$limit" ;;
+  esac
+}
+
 arguments=$#
 user="$(id -u):$(id -g)"
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
@@ -18214,6 +18245,10 @@ case "$(docker info --format '{{json .SecurityOptions}}')" in
 esac
 set -- "$@" --rm --init --ipc=host --network none --platform linux/amd64 \
   --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
+memory=$(memory_limit)
+if [ -n "$memory" ]; then
+  set -- "$@" --memory "$memory" --memory-swap "$memory"
+fi
 for name in CI E2E_WORKERS E2E_WEB_PORT E2E_WEBKIT_SKIP E2E_ALL_PURPOSES PLAYWRIGHT_JSON_OUTPUT_FILE; do
   set -- "$@" --env "$name"
 done
@@ -18230,82 +18265,6 @@ while [ "$arguments" -gt 0 ]; do
   arguments=$((arguments - 1))
 done
 exec docker run "$@"
-
-=== 3386 web/scripts/playwright-image.test.mjs
-import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-const script = new URL('./playwright-image.sh', import.meta.url);
-
-async function checkout(t, { version = '1.66.0', securityOptions = '["name=seccomp"]' } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-playwright-image-'));
-  t.after(() => rm(root, { recursive: true }));
-  const web = join(root, 'web');
-  const playwright = join(web, 'node_modules', '@playwright', 'test');
-  await mkdir(join(web, 'scripts'), { recursive: true });
-  await mkdir(playwright, { recursive: true });
-  await copyFile(script, join(web, 'scripts', 'playwright-image.sh'));
-  await writeFile(join(playwright, 'package.json'), `{\n  "version": "${version}",\n}\n`);
-  const bin = join(root, 'bin');
-  await mkdir(bin);
-  await writeFile(
-    join(bin, 'docker'),
-    `#!/bin/sh\nif [ "$1" = info ]; then echo '${securityOptions}'; exit 0; fi\nprintf '%s\\n' "$@" > "${join(root, 'docker-arguments')}"\n`,
-  );
-  await chmod(join(bin, 'docker'), 0o755);
-  const run = (args, env = {}) =>
-    execFileSync('sh', [join(web, 'scripts', 'playwright-image.sh'), ...args], {
-      env: { PATH: `${bin}:${process.env.PATH}`, ...env },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  const dockerArguments = async () =>
-    (await readFile(join(root, 'docker-arguments'), 'utf8')).trimEnd().split('\n');
-  return { root, web, run, dockerArguments };
-}
-
-test('runs the Playwright CLI in the pinned image without a network', async (t) => {
-  const { root, web, run, dockerArguments } = await checkout(t);
-  const report = join(root, 'gate', 'counts', 'playwright.json');
-  run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
-  const args = await dockerArguments();
-  const image = args.findIndex((arg) =>
-    arg.startsWith('mcr.microsoft.com/playwright:v1.66.0-noble@sha256:'),
-  );
-  assert.deepEqual(args.slice(image + 1), [
-    'node',
-    'node_modules/@playwright/test/cli.js',
-    'test',
-    '--grep',
-    'two words',
-  ]);
-  const options = args.slice(0, image);
-  assert.equal(options[0], 'run');
-  assert.ok(options.includes('--network') && options[options.indexOf('--network') + 1] === 'none');
-  assert.ok(options.includes(`${root}:${root}`));
-  assert.ok(options.includes(`${join(root, 'gate', 'counts')}:${join(root, 'gate', 'counts')}`));
-  assert.equal(options[options.indexOf('--workdir') + 1], web);
-  assert.ok(options.includes('PLAYWRIGHT_JSON_OUTPUT_FILE'));
-  assert.equal(options[options.indexOf('--user') + 1], `${process.getuid()}:${process.getgid()}`);
-});
-
-test('runs as root in the container under rootless Docker, which is the calling user', async (t) => {
-  const { run, dockerArguments } = await checkout(t, {
-    securityOptions: '["name=seccomp","name=rootless","name=cgroupns"]',
-  });
-  run(['test']);
-  const args = await dockerArguments();
-  assert.equal(args[args.indexOf('--user') + 1], '0:0');
-});
-
-test('refuses an image of another Playwright version', async (t) => {
-  const { run } = await checkout(t, { version: '1.62.0' });
-  assert.throws(() => run(['test']), /@playwright\/test is 1\.62\.0, but the image is/);
-});
 
 === 874 web/scripts/screenshots.sh
 #!/bin/sh

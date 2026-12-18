@@ -17,6 +17,21 @@ case "$image" in
     ;;
 esac
 
+# The container runs under the Docker daemon's cgroup, outside the step's memory limit, so it gets
+# that limit itself: the gate's BAUKIT_GATE_MEMORY_BYTES, else this process's cgroup memory.max.
+memory_limit() {
+  if [ -n "${BAUKIT_GATE_MEMORY_BYTES:-}" ]; then
+    echo "$BAUKIT_GATE_MEMORY_BYTES"
+    return
+  fi
+  cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null || true)
+  limit=$(cat "${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}$cgroup/memory.max" 2>/dev/null || true)
+  case "$limit" in
+    '' | *[!0-9]*) ;;
+    *) echo "$limit" ;;
+  esac
+}
+
 arguments=$#
 user="$(id -u):$(id -g)"
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
@@ -26,6 +41,10 @@ case "$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')" 
 esac
 set -- "$@" --rm --init --ipc=host --network none --platform linux/amd64 \
   --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
+memory=$(memory_limit)
+if [ -n "$memory" ]; then
+  set -- "$@" --memory "$memory" --memory-swap "$memory"
+fi
 for name in CI E2E_WORKERS E2E_WEB_PORT E2E_WEBKIT_SKIP E2E_ALL_PURPOSES PLAYWRIGHT_JSON_OUTPUT_FILE; do
   set -- "$@" --env "$name"
 done

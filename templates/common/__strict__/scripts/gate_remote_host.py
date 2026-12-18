@@ -38,6 +38,8 @@ REF_ROOT = "refs/baukit-gate"
 DEPENDENCY_DIRECTORY = "git-dependencies"
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
 PLAYWRIGHT_IMAGE_VARIABLE = "BAUKIT_PLAYWRIGHT_IMAGE"
+MEMORY_VARIABLE = "BAUKIT_GATE_MEMORY_BYTES"
+BYTES_PER_GIB = 1024 * 1024 * 1024
 KEPT_VARIABLES = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "DBUS_SESSION_BUS_ADDRESS")
 REGULAR_FILE = "100"
 SECONDS_PER_DAY = 86_400
@@ -534,6 +536,7 @@ class StepRun:
             **worker_variables(request),
             **request["environment"],
             "BAUKIT_GATE_LOG_DIR": str(self.log_directory),
+            MEMORY_VARIABLE: str(int(request["memory_gib"] * BYTES_PER_GIB)),
         }
 
     def scope(self, name: str) -> list[str]:

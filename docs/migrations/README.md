@@ -9,6 +9,17 @@ crates and packages your product uses.
    `mutants` step skips the unmutated tests and spends its budget on the build and the mutants. A
    `.mutants/baseline.json` that holds only `unfinished_within_seconds` no longer defers the step; nothing needs to
    delete it.
+1. Products with `web/`: copy `web/scripts/playwright-image.sh` and `web/scripts/playwright-image.test.mjs`;
+   strict products also `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and
+   `docs/gate-remote-hosts.md`. A remote step
+   gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as `--memory` and
+   `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's limit.
+   A Playwright `webServer` command must not call corepack, because the image has none and no network; use the template's `node node_modules/vite/bin/vite.js ...` form.
+2. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the
+   `playwright install` line of `.github/workflows/ci.yml`. Preflight now checks the headless shell the tests
+   launch, and `preflight.sh --playwright` runs only the browser check. Strict products also copy
+   `scripts/quality-gate.sh` and `docs/gate-remote-hosts.md`: the `web-install` step installs the browsers, so
+   `playwright` waits for them, also on a remote host, and the `preflight` step no longer does.
 
 ## Upgrading 0.49.3 to 0.50.0
 
@@ -159,7 +170,8 @@ operators.
     credentials for them.
 18. Optional: cap a remote step's workers with `workers = N` in `[gate.remote.STEP]`. An 8 GiB `rust-tests`
     step builds with 5 cargo jobs without it.
-19. Optional, web: give a host `playwright-image = true` in `gate-hosts.toml` when it lacks Playwright's system
+19. Optional, web: give a host `playwright-image = true` in `gate-hosts.toml`, never in `[gate.remote.STEP]`,
+    where the gate refuses it, when it lacks Playwright's system
     packages, as Arch does. `playwright` and `webkit-repeats` then run in the pinned image without a network.
     Copy `web/scripts/playwright-image.sh`, `web/scripts/screenshots.sh` and `web/e2e/playwright.config.ts`
     with it.

@@ -23,15 +23,16 @@ async function checkout(t, { version = '1.66.0', securityOptions = '["name=secco
     `#!/bin/sh\nif [ "$1" = info ]; then echo '${securityOptions}'; exit 0; fi\nprintf '%s\\n' "$@" > "${join(root, 'docker-arguments')}"\n`,
   );
   await chmod(join(bin, 'docker'), 0o755);
+  const cgroupRoot = join(root, 'cgroup');
   const run = (args, env = {}) =>
     execFileSync('sh', [join(web, 'scripts', 'playwright-image.sh'), ...args], {
-      env: { PATH: `${bin}:${process.env.PATH}`, ...env },
+      env: { PATH: `${bin}:${process.env.PATH}`, BAUKIT_CGROUP_ROOT: cgroupRoot, ...env },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   const dockerArguments = async () =>
     (await readFile(join(root, 'docker-arguments'), 'utf8')).trimEnd().split('\n');
-  return { root, web, run, dockerArguments };
+  return { root, web, run, dockerArguments, cgroupRoot };
 }
 
 test('runs the Playwright CLI in the pinned image without a network', async (t) => {
@@ -71,4 +72,34 @@ test('runs as root in the container under rootless Docker, which is the calling 
 test('refuses an image of another Playwright version', async (t) => {
   const { run } = await checkout(t, { version: '1.62.0' });
   assert.throws(() => run(['test']), /@playwright\/test is 1\.62\.0, but the image is/);
+});
+
+const optionValue = (args, option) =>
+  args.includes(option) ? args[args.indexOf(option) + 1] : undefined;
+
+test("limits the container's memory to the gate's limit for the step, swap included", async (t) => {
+  const { run, dockerArguments } = await checkout(t);
+  run(['test'], { BAUKIT_GATE_MEMORY_BYTES: '10737418240' });
+  const args = await dockerArguments();
+  assert.equal(optionValue(args, '--memory'), '10737418240');
+  assert.equal(optionValue(args, '--memory-swap'), '10737418240');
+});
+
+test("falls back to the memory.max of the caller's cgroup, and to no limit without one", async (t) => {
+  const { run, dockerArguments, cgroupRoot } = await checkout(t);
+  const cgroup = execFileSync('sed', ['-n', 's/^0:://p', '/proc/self/cgroup'], {
+    encoding: 'utf8',
+  }).trim();
+  await mkdir(join(cgroupRoot, cgroup), { recursive: true });
+  for (const [limit, expected] of [
+    ['2147483648', '2147483648'],
+    ['max', undefined],
+  ]) {
+    await writeFile(join(cgroupRoot, cgroup, 'memory.max'), `${limit}\n`);
+    run(['test']);
+    assert.equal(optionValue(await dockerArguments(), '--memory'), expected);
+  }
+  await rm(join(cgroupRoot, cgroup, 'memory.max'));
+  run(['test']);
+  assert.equal(optionValue(await dockerArguments(), '--memory'), undefined);
 });

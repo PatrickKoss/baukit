@@ -965,6 +965,10 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIsNone(self.error({"webkit-repeats": {"memory-gib": 8, **table}}))
 
+    def test_playwright_image_belongs_to_a_host_not_a_step(self):
+        error = self.error({"playwright": {"memory-gib": 8, "playwright-image": True}})
+        self.assertIn("unknown keys: playwright-image", error or "accepted")
+
 
 class WorkerTests(unittest.TestCase):
     def test_each_cargo_job_gets_its_share_of_the_memory_limit(self):
@@ -979,6 +983,20 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(variables["CARGO_BUILD_JOBS"], jobs)
                 self.assertEqual(variables["BAUKIT_GATE_WORKERS"], str(min(8, memory_gib)))
                 self.assertEqual(variables["NEXTEST_TEST_THREADS"], str(min(6, memory_gib)))
+
+    def test_a_step_learns_its_memory_limit_in_bytes(self):
+        request = {
+            "repository": "repository",
+            "host": {"path": [], "environment": {}},
+            "memory_gib": 10,
+            "worker_memory_mb": 1024,
+            "workers": {},
+            "environment": {},
+        }
+        environment = {"XDG_RUNTIME_DIR": "/run/user/1000"}
+        with unittest.mock.patch.dict(os.environ, environment):
+            step = host_side.StepRun(request, Path("/nowhere"), unittest.mock.Mock(), "unit")
+        self.assertEqual(step.env["BAUKIT_GATE_MEMORY_BYTES"], str(10 << 30))
 
     def test_the_steps_worker_limit_caps_every_worker_variable_on_the_host(self):
         workers = {"CARGO_BUILD_JOBS": None, "BAUKIT_GATE_WORKERS": None, "E2E_WORKERS": 8}

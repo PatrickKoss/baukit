@@ -13,10 +13,16 @@ const FAKE_COREPACK: &str = r#"#!/bin/sh
 browsers=${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}
 case "$*" in
   *"install --frozen-lockfile"*) mkdir -p "$TEST_PLAYWRIGHT_MODULE" ;;
-  *"exec node -e"*) [ -f "$browsers/browser-installed" ] ;;
-  *"exec playwright install"*)
-    mkdir -p "$browsers"
-    : >"$browsers/browser-installed"
+  *"exec playwright install --dry-run chromium chromium-headless-shell webkit")
+    for browser in chromium-1 chromium_headless_shell-1 webkit-1; do
+      printf '  Install location:    %s\n' "$browsers/$browser"
+    done
+    ;;
+  *"exec playwright install"*" chromium chromium-headless-shell webkit")
+    for browser in chromium-1 chromium_headless_shell-1 webkit-1; do
+      mkdir -p "$browsers/$browser"
+      : >"$browsers/$browser/INSTALLATION_COMPLETE"
+    done
     (cd "$browsers" && pwd -P) >>"$TEST_INSTALL_LOG"
     ;;
   *) exit 2 ;;
@@ -25,7 +31,7 @@ esac
 const READERS: [&str; 3] = [
     "sh scripts/preflight.sh",
     "make --silent preflight",
-    "sh scripts/quality-gate.sh --step preflight",
+    "sh scripts/quality-gate.sh --step web-install",
 ];
 
 struct Product {
@@ -175,6 +181,43 @@ fn preflight_hands_its_command_the_directory_it_checked() -> Result<()> {
         seen.ends_with(&format!("\n{}\n", shared.display())),
         "{seen}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_missing_headless_shell_is_installed() -> Result<()> {
+    let product = Product::generate("shell-app")?;
+    let browsers = product.home.join(".cache/ms-playwright");
+    for browser in ["chromium-1", "webkit-1"] {
+        fs::create_dir_all(browsers.join(browser))?;
+        fs::write(browsers.join(browser).join("INSTALLATION_COMPLETE"), "")?;
+    }
+    product.run("sh scripts/preflight.sh", &product.root, None)?;
+    assert_eq!(product.installs()?, format!("{}\n", browsers.display()));
+    Ok(())
+}
+
+#[test]
+fn only_the_web_lane_of_the_gate_installs_browsers() -> Result<()> {
+    let product = Product::generate("lane-app")?;
+    product.run(
+        "sh scripts/quality-gate.sh --step preflight",
+        &product.root,
+        None,
+    )?;
+    product.run(
+        "BAUKIT_PLAYWRIGHT_IMAGE=1 sh scripts/quality-gate.sh --step web-install",
+        &product.root,
+        None,
+    )?;
+    assert!(!product.install_log().exists());
+    product.run(
+        "sh scripts/quality-gate.sh --step web-install",
+        &product.root,
+        None,
+    )?;
+    let shared = product.home.join(".cache/ms-playwright");
+    assert_eq!(product.installs()?, format!("{}\n", shared.display()));
     Ok(())
 }
 

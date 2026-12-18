@@ -1615,7 +1615,7 @@ fn release_emission_uses_registry_versions_and_reproducibility_files() -> anyhow
     assert!(preflight.contains("BAUKIT_PREBUILT_IMAGES"));
     assert!(preflight.contains("ssh-add -l"));
     assert!(preflight.contains("PLAYWRIGHT_BROWSERS_PATH"));
-    assert!(preflight.contains("executable resolved outside PLAYWRIGHT_BROWSERS_PATH"));
+    assert!(preflight.contains("chromium chromium-headless-shell webkit"));
     // Registry tarballs ship prebuilt `dist/`, so only non-Baukit packages need build approval.
     let web_workspace = fs::read_to_string(root.join("web/pnpm-workspace.yaml"))?;
     assert!(!web_workspace.contains("@baukit/"));
