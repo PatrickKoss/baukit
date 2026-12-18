@@ -8276,6 +8276,66 @@ export const PAYMENT_PROVIDER: PaymentProvider | undefined = undefined;
   }
 }
 
+=== 2107 web/csp/vite-plugin.test.ts
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { build } from 'vite';
+
+import { contentSecurityPolicyPlugin } from './vite-plugin.ts';
+
+const directories: string[] = [];
+
+const APP_FILES: Record<string, string> = {
+  'index.html':
+    '<!doctype html><html><body><script type="module" src="/main.js"></script></body></html>',
+  'main.js':
+    "import { shared } from './shared.js';\ndocument.title = shared;\nvoid import('./route.js');\nvoid import('./other.js');\n",
+  'shared.js': "export const shared = 'shared';\n",
+  'route.js':
+    "import { shared } from './shared.js';\nimport { helper } from './helper.js';\nexport default shared + helper;\n",
+  'other.js': "import { helper } from './helper.js';\nexport default helper;\n",
+  'helper.js': "export const helper = 'helper';\n",
+};
+
+async function builtScripts(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'csp-preload-'));
+  directories.push(root);
+  await Promise.all(
+    Object.entries(APP_FILES).map(([name, source]) => writeFile(join(root, name), source)),
+  );
+  await build({
+    root,
+    logLevel: 'silent',
+    configFile: false,
+    plugins: [
+      contentSecurityPolicyPlugin({ styles: 'files', origins: () => ({}), runtimeDefaults: {} }),
+    ],
+  });
+  const assets = join(root, 'dist', 'assets');
+  const scripts = await Promise.all(
+    (await readdir(assets))
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => readFile(join(assets, name), 'utf8')),
+  );
+  return scripts.join('\n');
+}
+
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
+});
+
+describe('module preloads', () => {
+  it('leaves the preload of a lazy chunk out of the bundle, where it would lack integrity', async () => {
+    const scripts = await builtScripts();
+
+    expect(scripts).toMatch(/import\(`\.\/route-[\w-]+\.js`\)/u);
+    expect(scripts).not.toContain('__vite__mapDeps');
+  });
+});
+
 === 454 web/e2e/explore/spec.ts
 import { englishCatalog } from '../../src/localization/en.ts';
 import { noKeysOf } from './texts.ts';
@@ -8689,7 +8749,7 @@ for (const theme of THEMES) {
   });
 }
 
-=== 2571 web/e2e/tests/console-warnings.ts
+=== 3081 web/e2e/tests/console-warnings.ts
 import type { Page } from '@playwright/test';
 
 export interface AllowedConsoleWarning {
@@ -8701,6 +8761,12 @@ export const CONSOLE_WARNING_ALLOWLIST: readonly AllowedConsoleWarning[] = [
   {
     message: 'Service Worker registration blocked by Playwright',
     reason: 'The browser gate blocks service workers so page.route can observe every request.',
+  },
+  {
+    message:
+      "This document is not cross-origin isolated because the Cross-Origin-Embedder-Policy header is missing (it must be 'require-corp'). window.crossOriginIsolated is false and SharedArrayBuffer is unavailable.",
+    reason:
+      'The app sends Cross-Origin-Opener-Policy and leaves out Cross-Origin-Embedder-Policy on purpose, because require-corp would block cross-origin media, the sign-in frame and analytics. WebKit from Playwright 1.66 logs this notice for every such document.',
   },
 ];
 
@@ -8915,7 +8981,7 @@ test.describe('axe', () => {
   }
 });
 
-=== 2801 web/e2e/tests/qa-console.spec.ts
+=== 3509 web/e2e/tests/qa-console.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
@@ -8954,6 +9020,23 @@ test('the served policy blocks an injected inline script and the collector sees 
 
   await expect.poll(() => violations.some((entry) => entry.includes('script-src'))).toBe(true);
   await expect(page.locator('body')).not.toHaveAttribute('data-injected', 'ran');
+});
+
+test('the app downloads every script once while it starts', async ({ page }) => {
+  const scriptRequests = new Map<string, number>();
+  page.on('request', (request) => {
+    if (request.resourceType() !== 'script') return;
+    scriptRequests.set(request.url(), (scriptRequests.get(request.url()) ?? 0) + 1);
+  });
+  await stubApi(page, qaConfig.apiStubs);
+  const [route] = qaConfig.routes;
+  if (route === undefined) return;
+
+  await openRoute(page, route.path, route.authenticated);
+  await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
+
+  const repeated = [...scriptRequests].filter(([, count]) => count > 1).map(([url]) => url);
+  expect(repeated).toEqual([]);
 });
 
 for (const route of qaConfig.routes) {
