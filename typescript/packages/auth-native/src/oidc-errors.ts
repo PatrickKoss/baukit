@@ -1,3 +1,5 @@
+import { isString } from '@baukit/type-guards';
+
 export type OidcErrorCode =
   | 'authorization_failed'
   | 'callback_state_mismatch'
@@ -33,17 +35,31 @@ export class OidcError extends Error {
   public readonly status: number | undefined;
   /** True only when retrying the failed operation may succeed without signing in again. */
   public readonly retryable: boolean;
+  /** The provider's OAuth `error` code, such as `access_denied`, when the provider sent one. */
+  public readonly providerError: string | undefined;
 
   public constructor(
     code: OidcErrorCode,
-    options: { readonly retryable?: boolean; readonly status?: number } = {},
+    options: {
+      readonly retryable?: boolean;
+      readonly status?: number;
+      readonly providerError?: string | undefined;
+    } = {},
   ) {
     super(SAFE_ERROR_MESSAGES[code]);
     this.name = 'OidcError';
     this.code = code;
     this.status = options.status;
     this.retryable = options.retryable ?? false;
+    this.providerError = options.providerError;
   }
+}
+
+const OAUTH_ERROR_CODE = /^[\x20\x21\x23-\x5B\x5D-\x7E]{1,128}$/;
+
+/** The OAuth `error` code when `value` uses only the RFC 6749 section 5.2 character set. */
+export function oauthErrorCode(value: unknown): string | undefined {
+  return isString(value) && OAUTH_ERROR_CODE.test(value) ? value : undefined;
 }
 
 /** Returns an allowlisted message without reflecting untrusted error content. */

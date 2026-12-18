@@ -4,7 +4,7 @@ import {
   decoratedAuthorizationState,
   type LoginOptions,
 } from './login-options.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError, oauthErrorCode } from './oidc-errors.js';
 import {
   base64UrlEncode,
   buildAuthorizationUrl,
@@ -157,7 +157,7 @@ export class OidcClient {
     const code = callback.searchParams.get('code');
     const returnedState = callback.searchParams.get('state');
     const returnedIssuer = callback.searchParams.get('iss');
-    const providerError = callback.searchParams.has('error');
+    const providerError = callback.searchParams.get('error');
     for (const parameter of CALLBACK_PARAMETERS) {
       callback.searchParams.delete(parameter);
     }
@@ -173,8 +173,8 @@ export class OidcClient {
     if (returnedIssuer !== null && normalizeIssuer(returnedIssuer) !== this.config.issuer) {
       throw new OidcError('issuer_mismatch');
     }
-    if (providerError) {
-      throw new OidcError('authorization_failed');
+    if (providerError !== null) {
+      throw new OidcError('authorization_failed', { providerError: oauthErrorCode(providerError) });
     }
     if (code === null) {
       throw new OidcError('callback_state_mismatch');

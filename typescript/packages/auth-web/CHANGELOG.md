@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `OidcError.providerError` holds the provider's OAuth `error` code from the callback, such as `access_denied`, when it uses only the RFC 6749 character set. `code` stays `authorization_failed`.
+
 ## 0.51.3
 
 ### Patch Changes

@@ -93,6 +93,16 @@ describe('OidcClient', () => {
     expect(tab.sessionStorage.length).toBe(0);
   });
 
+  it('drops a provider error code outside the OAuth character set', async () => {
+    const { tab, client } = setup();
+    const state = await loginState(client, tab);
+    tab.setCurrentUrl(`https://app.example.test/callback?error=%22%3Cscript%3E&state=${state}`);
+
+    expect(() => client.completeCallback()).toThrow(
+      expect.objectContaining({ code: 'authorization_failed', providerError: undefined }),
+    );
+  });
+
   it('requests prompt=login until a fresh sign-in is confirmed', async () => {
     const { browser, tab, client } = setup();
     client.requireFreshLogin();
@@ -146,6 +156,7 @@ describe('OidcClient', () => {
       caught = cause;
     }
     expect(caught).toBeInstanceOf(OidcError);
+    expect(caught).toMatchObject({ code: 'authorization_failed', providerError: 'access_denied' });
     expect(safeAuthErrorMessage(caught)).toBe('OIDC authorization failed.');
     expect(safeAuthErrorMessage(new Error(leakedDescription))).toBe('OIDC login failed.');
   });

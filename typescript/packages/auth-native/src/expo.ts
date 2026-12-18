@@ -7,6 +7,7 @@ import {
   decoratedAuthorizationState,
 } from './authorization-state.js';
 import { NativeOidcClient } from './index.js';
+import { oauthErrorCode } from './oidc-errors.js';
 import type {
   AuthorizationRequest,
   AuthorizationResult,
@@ -105,8 +106,8 @@ async function authorizeWithAuthSession(
     extraParams: {
       ...(request.audience === undefined ? {} : { audience: request.audience }),
       ...(request.resource === undefined ? {} : { resource: request.resource }),
+      ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
     },
-    ...(request.prompt === undefined ? {} : { prompt: AuthSession.Prompt.Login }),
     ...(state === undefined ? {} : { state }),
   });
   const result = await authRequest.promptAsync({
@@ -114,6 +115,10 @@ async function authorizeWithAuthSession(
   });
   if (result.type === 'cancel' || result.type === 'dismiss') {
     return { type: result.type };
+  }
+  if (result.type === 'error') {
+    const error = oauthErrorCode(result.params['error']);
+    return error === undefined ? { type: 'error' } : { type: 'error', error };
   }
   if (result.type !== 'success') {
     return { type: 'error' };
