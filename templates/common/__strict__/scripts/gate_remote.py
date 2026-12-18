@@ -53,6 +53,7 @@ from gate_remote_host import DEPENDENCY_DIRECTORY, EVENT_PREFIX, NO_STORE_SUFFIX
 from gate_results import (
     Git,
     ResultCache,
+    cache_root,
     context_variables,
     dirty_reason,
     path_dependency_reason,
@@ -797,15 +798,43 @@ def host_from(entry: dict) -> Host:
     return Host(**{**entry, "path": tuple(entry["path"]), "slots": tuple(entry["slots"])})
 
 
+def last_hosts_file(environment: Mapping[str, str], repository: str) -> Path:
+    """Names the host that last ran each step of the repository, kept across gate runs."""
+    return cache_root(environment).parent / "gate-remote-hosts" / f"{repository}.json"
+
+
+def last_hosts(path: Path) -> dict[str, str]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def last_host_first(hosts: list[Host], last: str | None) -> list[Host]:
+    """The host that ran the step last goes first, so its kept build stays warm."""
+    return sorted(hosts, key=lambda host: host.name != last)
+
+
+def remember_host(path: Path, step: str, host: str) -> None:
+    found = last_hosts(path)
+    found[step] = host
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(found), encoding="utf-8")
+
+
 def run_request(path: Path, parent: int) -> int:
     request = json.loads(path.read_text(encoding="utf-8"))
     step, log_directory = request["step"], path.parents[1]
     hosts, run = [host_from(entry) for entry in request["hosts"]], Run(**request["run"])
     connections: list[Connection] = []
     watched(connections, request["silence_seconds"], parent)
+    remembered = last_hosts_file(os.environ, run.repository)
+    hosts = last_host_first(hosts, last_hosts(remembered).get(step))
     claim(request, hosts, run, connections)
     if not connections:
         return NO_HOST_EXIT
+    remember_host(remembered, step, connections[0].host.name)
     names = [connection.host.name for connection in connections]
     claim_file(log_directory, step).write_text(json.dumps(names), encoding="utf-8")
     total = len(connections)

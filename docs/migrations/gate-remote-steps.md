@@ -61,6 +61,8 @@ A step over its memory limit fails, so start high and lower the limit after you 
 `systemd-cgtop` on the host. `sh scripts/quality-gate.sh --plan` prints the steps that may leave and
 contacts no host.
 
+A step goes back to the host that ran it last while that host is free.
+
 A step that needs a secret can't leave. Neither can Android builds, emulators, `images`, the installs and
 the web build. A step of your own in `scripts/quality-gate.local.sh` can be split when it runs only the
 shard that `BAUKIT_GATE_SHARD` names and writes `count shard RAN of TOTAL tests`.

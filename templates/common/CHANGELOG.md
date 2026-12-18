@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict and context.backend %}- `scripts/mutants.py` empties `.mutants/target` when `rustc -vV` of the backend's toolchain changes. Before, each toolchain bump left a whole build behind, in the worktree and in the checkout a gate host keeps for the product. Copy `scripts/mutants.py` and `scripts/mutants.test.py`.
+{% endif %}{% if context.quality_strict %}- `BAUKIT_GATE_REMOTE=prefer` in the environment sends each step that `[gate.remote.*]` lists to a free host first, however quiet this host is, and runs it here only when no host takes it. Without the variable a step leaves only while this host is busy, as before. Copy `scripts/gate.py`, `scripts/gate_remote.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`, and set the variable on a machine whose load rarely crosses the admission limits. A remote step goes back to the host that ran it last when that host is free, so the build that host keeps for the product stays warm.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20
@@ -12,6 +15,7 @@
 {% endif %}{% if context.web %}- Web Playwright suites serve the built `web/dist` directory statically through `web/scripts/serve-dist.mjs` instead of `vite preview`, combine `webkit-repeats` into a single pass, and{% if context.auth_enabled %} reuse a cookie-only `storageState` (`web/e2e/tests/session-state.ts`) across authenticated specs while sharing the local session stack (`scripts/web-session-stack.py`){% else %} reuse the static server inside `web/scripts/playwright-image.sh`{% endif %}. Copy `web/scripts/serve-dist.mjs`, `web/scripts/serve-dist.test.mjs`, `web/e2e/playwright.config.ts`, `web/scripts/playwright-image.sh`{% if context.auth_enabled %}, `web/e2e/tests/session-state.ts`, `scripts/web-session-stack.py`{% endif %} and `web/package.json`'s `test:scripts` entry.
 {% endif %}{% if context.mobile %}- Mobile Android and iOS QA builds default to `Debug` with embedded JS (`FORCE_BUNDLING=1` on iOS) and `x86_64` on Android, reuse shared Gradle, ccache and CocoaPods caches, hash-gate `expo prebuild`, and support a warm Android emulator pool (`qa-android-pool-up` / `qa-android-pool-down`).{% if context.auth_enabled %} `.maestro/smoke.yaml` keeps real Keycloak UI sign-in (`shared/sign-in-ui.yaml`), while remaining flows use the QA-only session bootstrap (`src/sign-in/qa-bootstrap.ts`, verified absent from release bundles by `scripts/check-production-bundle.mjs`).{% endif %} Copy the updated `mobile/scripts/qa/` scripts, `mobile/Makefile`{% if context.auth_enabled %}, `mobile/src/sign-in/qa-bootstrap.ts`, `mobile/src/sign-in/qa-bootstrap.test.ts`, `mobile/scripts/check-production-bundle.mjs`, `mobile/metro.config.js` and `.maestro/shared/sign-in*.yaml`{% endif %}.
 {% endif %}{% if context.backend %}- `scripts/backend-image-smoke.sh` reuses BuildKit caches when `BAUKIT_BUILDX_BUILDER`, `BAUKIT_BUILDKIT_CACHE_FROM` or `BAUKIT_BUILDKIT_CACHE_TO` are set, and `baukit-test` shares Redis, Keycloak and PostgreSQL template databases across test runs. Copy `scripts/backend-image-smoke.sh` and `scripts/backend-image-smoke.test.py`.
+
 {% endif %}
 ## [0.51.0] - 2026-12-18
 
