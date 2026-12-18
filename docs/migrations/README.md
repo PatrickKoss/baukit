@@ -35,6 +35,15 @@ crates and packages your product uses.
    the test "the app downloads every script once while it starts" from `web/e2e/tests/qa-console.spec.ts`. Drop any
    filter your e2e code has for late or unused route preloads, and run `node csp/check-build.ts dist` after
    `pnpm build`.
+7. Mobile and Expo Router apps: a button whose label names its destination, such as "Back to items", calls
+   `useGoUp(destination)` from `@baukit/navigation/expo-router` instead of `useGoBack(destination)`. On the web
+   `useGoBack` follows browser history, so after a section reopened on its last detail screen the button opened the
+   screen the user came from. `useGoUp` pops to the destination when it is below in the stack and replaces the
+   current screen with it otherwise. Keep `useGoBack` for a button labelled "Back". Check that each such row of
+   `navigation-back.json` expects the named destination.
+8. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
+   screen reports its options, so it names the right route after an Android cold start from a link to a screen
+   other than `/`.
 
 ## Upgrading 0.49.3 to 0.50.0
 

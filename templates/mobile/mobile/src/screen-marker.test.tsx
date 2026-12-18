@@ -1,9 +1,12 @@
-import { Text } from 'react-native';
-import { Redirect, Slot } from 'expo-router';
+import { act, render } from '@testing-library/react-native';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Linking, Platform, Text } from 'react-native';
+import { ExpoRoot, Redirect, Slot, Stack } from 'expo-router';
 import { renderRouter, screen } from 'expo-router/testing-library';
 
 import { ThemedErrorBoundary } from './app-status';
 import { initializeI18n } from './localization/i18n';
+import { PRODUCT_NAME } from './product';
 import { ScreenMarker } from './screen-marker';
 
 jest.mock('./theme', () => {
@@ -74,4 +77,52 @@ it('is gone when the screen throws', async () => {
   consoleError.mockRestore();
   expect(await screen.findByText('Something went wrong')).toBeTruthy();
   expect(screen.queryByTestId('screen</broken>')).toBeNull();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+let openGate = (): void => undefined;
+
+function Gate({ children }: { readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    openGate = () => {
+      setOpen(true);
+    };
+  }, []);
+  return open ? children : null;
+}
+
+const gatedRoutes: Record<string, { readonly default: () => ReactNode }> = {
+  './_layout.tsx': {
+    default: () => (
+      <>
+        <Stack layout={({ children }) => <Gate>{children}</Gate>} />
+        <ScreenMarker />
+      </>
+    ),
+  },
+  './index.tsx': { default: () => <Text>Home</Text> },
+  './workspace/items.tsx': { default: () => <Text>Items</Text> },
+};
+
+it('names the route of an Android link that started the app once its screen shows', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`${PRODUCT_NAME}:///workspace/items`);
+  const context = Object.assign((id: string) => gatedRoutes[id], {
+    keys: () => Object.keys(gatedRoutes),
+    resolve: (id: string) => id,
+    id: 'app',
+  });
+  await render(<ExpoRoot context={context} />);
+  await screen.findByTestId(/^screen</);
+
+  await act(() => {
+    openGate();
+  });
+
+  expect(await screen.findByText('Items')).toBeTruthy();
+  expect(await screen.findByTestId('screen</workspace/items>')).toBeTruthy();
 });

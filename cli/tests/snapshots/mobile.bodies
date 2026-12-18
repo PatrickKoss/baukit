@@ -5971,13 +5971,16 @@ import type { ExternalPathString, Href, RelativePathString } from 'expo-router';
 /** A link to a screen in `app/`. `pnpm run routes` generates the list behind `Href`. */
 export type AppRoute = Exclude<Extract<Href, string>, ExternalPathString | RelativePathString>;
 
-=== 2451 mobile/src/screen-marker.test.tsx
-import { Text } from 'react-native';
-import { Redirect, Slot } from 'expo-router';
+=== 4013 mobile/src/screen-marker.test.tsx
+import { act, render } from '@testing-library/react-native';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Linking, Platform, Text } from 'react-native';
+import { ExpoRoot, Redirect, Slot, Stack } from 'expo-router';
 import { renderRouter, screen } from 'expo-router/testing-library';
 
 import { ThemedErrorBoundary } from './app-status';
 import { initializeI18n } from './localization/i18n';
+import { PRODUCT_NAME } from './product';
 import { ScreenMarker } from './screen-marker';
 
 jest.mock('./theme', () => {
@@ -6050,18 +6053,78 @@ it('is gone when the screen throws', async () => {
   expect(screen.queryByTestId('screen</broken>')).toBeNull();
 });
 
-=== 738 mobile/src/screen-marker.tsx
-import type { ReactElement } from 'react';
-import { usePathname } from 'expo-router';
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+let openGate = (): void => undefined;
+
+function Gate({ children }: { readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    openGate = () => {
+      setOpen(true);
+    };
+  }, []);
+  return open ? children : null;
+}
+
+const gatedRoutes: Record<string, { readonly default: () => ReactNode }> = {
+  './_layout.tsx': {
+    default: () => (
+      <>
+        <Stack layout={({ children }) => <Gate>{children}</Gate>} />
+        <ScreenMarker />
+      </>
+    ),
+  },
+  './index.tsx': { default: () => <Text>Home</Text> },
+  './workspace/items.tsx': { default: () => <Text>Items</Text> },
+};
+
+it('names the route of an Android link that started the app once its screen shows', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`${PRODUCT_NAME}:///workspace/items`);
+  const context = Object.assign((id: string) => gatedRoutes[id], {
+    keys: () => Object.keys(gatedRoutes),
+    resolve: (id: string) => id,
+    id: 'app',
+  });
+  await render(<ExpoRoot context={context} />);
+  await screen.findByTestId(/^screen</);
+
+  await act(() => {
+    openGate();
+  });
+
+  expect(await screen.findByText('Items')).toBeTruthy();
+  expect(await screen.findByTestId('screen</workspace/items>')).toBeTruthy();
+});
+
+=== 1457 mobile/src/screen-marker.tsx
+import { type ReactElement, useEffect, useReducer } from 'react';
+import { useNavigationContainerRef, usePathname } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 /**
  * Names the open route to Maestro. It covers the screen without taking touches: Maestro on Android does not list a
  * 1-point marker in the corner, nor a view with zero opacity. Maestro also matches an `id` against the text after the
  * last `/`, so the id ends in `>` to keep `id: sign-in` from selecting the marker of the `/sign-in` route.
+ *
+ * Expo Router learns the route of an Android link that started the app only when its screen renders, and does not
+ * update `usePathname` then (`setFocusedState` in
+ * https://github.com/expo/expo/blob/main/packages/expo-router/src/useScreens.tsx). The marker renders again when the
+ * open screen reports its options, so it names that route also when the screen showed after a loading screen.
  */
 export function ScreenMarker(): ReactElement {
+  useRenderWithOpenScreen();
   return <View collapsable={false} style={styles.marker} testID={`screen<${usePathname()}>`} />;
+}
+
+function useRenderWithOpenScreen(): void {
+  const navigation = useNavigationContainerRef();
+  const [, render] = useReducer((renders: number) => renders + 1, 0);
+  useEffect(() => navigation.addListener('options', render), [navigation]);
 }
 
 const styles = StyleSheet.create({

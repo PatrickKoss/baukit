@@ -61,6 +61,8 @@ The fallback is the screen's semantic parent. A detail screen falls back to its 
 
 In an Expo Router app, call `useGoBack(fallback)` from `@baukit/navigation/expo-router`. It returns the action for the back control and works on Android, iOS and the web, also after a reload. `baukit/no-bare-router-back` reports a `router.back()` without a fallback.
 
+A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` from the same module instead. It always arrives at that destination. When a screen below in the stack shows it, the button pops back to it, so that screen keeps its state, as Android and iOS do. Otherwise it replaces the current screen with the destination. It never follows browser history, which can lead elsewhere: a section that reopens on its last detail screen has the screen the user came from behind it, not the list. Keep `useGoBack` for a control labelled only "Back".
+
 ## Back in an Expo Router app
 
 Back shows the screens in the order the user saw them. These settings from the mobile template do that:
@@ -97,7 +99,7 @@ Each app has one table, `navigation-back.json`. The web app keeps it in `web/e2e
 }
 ```
 
-`press` is the accessible name of a link or button, or a list of names to press in order when a menu opens first. When the app may run in several languages, put the labels of one control in a list inside that list: `[["Inbox", "Eingang"]]`, or `["Menu", ["Inbox", "Eingang"]]` after a menu. The web table takes one label per control. Each label is literal text, so `|` and other signs of a pattern have no meaning. Maestro taps the first element whose text or name matches, so use a name that only one element on the screen has. With `SectionPicker` on the screen, its label repeats the name of the tab, so press `["Workspace, Items", "Privacy"]` and not `"Workspace"`. A section with children only unfolds in the rail, so reach its screens with `open` when the row runs on wide screens too. `open` loads an address as a link from another app does. `back` lists every screen that Back shows, up to the first one. `button` names the app's own Back control on the last screen and the screen it opens.
+`press` is the accessible name of a link or button, or a list of names to press in order when a menu opens first. When the app may run in several languages, put the labels of one control in a list inside that list: `[["Inbox", "Eingang"]]`, or `["Menu", ["Inbox", "Eingang"]]` after a menu. The web table takes one label per control. Each label is literal text, so `|` and other signs of a pattern have no meaning. Maestro taps the first element whose text or name matches, so use a name that only one element on the screen has. With `SectionPicker` on the screen, its label repeats the name of the tab, so press `["Workspace, Items", "Privacy"]` and not `"Workspace"`. A section with children only unfolds in the rail, so reach its screens with `open` when the row runs on wide screens too. `open` loads an address as a link from another app does. `back` lists every screen that Back shows, up to the first one. `button` names the app's own Back control on the last screen and the screen it opens. A control labelled with a destination, such as "Back to items", opens that destination in every row.
 
 To add a row:
 
