@@ -9,6 +9,7 @@ use testcontainers::{
     core::{IntoContainerPort as _, WaitFor},
 };
 
+use crate::InspectContainer as _;
 use crate::fault::{FaultError, PostgresFault, reserve_host_port};
 #[cfg(feature = "sqlx-postgres")]
 use crate::postgres_database::{
@@ -16,7 +17,6 @@ use crate::postgres_database::{
 };
 #[cfg(feature = "sqlx-postgres")]
 use crate::{CleanupKind, OwnedResourceCheck};
-use crate::{InspectContainer as _, StartContainer as _};
 
 const POSTGRES_IMAGE_NAME: &str = "postgres";
 const POSTGRES_IMAGE_TAG: &str =
@@ -323,24 +323,26 @@ impl PostgresTestOptions {
     async fn start_container(
         &self,
     ) -> Result<(String, ContainerAsync<GenericImage>, u16), PostgresTestError> {
-        let request = GenericImage::new(self.image_name.clone(), self.image_tag.clone())
-            .with_exposed_port(POSTGRES_PORT.tcp())
-            .with_wait_for(WaitFor::message_on_stderr(
-                "database system is ready to accept connections",
-            ))
-            .with_wait_for(WaitFor::message_on_stdout(
-                "database system is ready to accept connections",
-            ))
-            .with_env_var("POSTGRES_USER", "postgres")
-            .with_env_var("POSTGRES_PASSWORD", "postgres")
-            .with_env_var("POSTGRES_DB", "postgres")
-            .with_labels(crate::container_labels());
-        let request = if self.stable_host_port {
-            request.with_mapped_port(reserve_host_port()?, POSTGRES_PORT.tcp())
-        } else {
-            request
-        };
-        let container = request.start_container().await?;
+        let container = crate::start_container_retrying(|| {
+            let request = GenericImage::new(self.image_name.clone(), self.image_tag.clone())
+                .with_exposed_port(POSTGRES_PORT.tcp())
+                .with_wait_for(WaitFor::message_on_stderr(
+                    "database system is ready to accept connections",
+                ))
+                .with_wait_for(WaitFor::message_on_stdout(
+                    "database system is ready to accept connections",
+                ))
+                .with_env_var("POSTGRES_USER", "postgres")
+                .with_env_var("POSTGRES_PASSWORD", "postgres")
+                .with_env_var("POSTGRES_DB", "postgres")
+                .with_labels(crate::container_labels());
+            Ok::<_, PostgresTestError>(if self.stable_host_port {
+                request.with_mapped_port(reserve_host_port()?, POSTGRES_PORT.tcp())
+            } else {
+                request
+            })
+        })
+        .await?;
         let host = container.inspect_host().await?;
         let port = container.inspect_host_port_ipv4(POSTGRES_PORT).await?;
         Ok((

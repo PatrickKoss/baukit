@@ -127,8 +127,9 @@ pub use connector::{
 };
 pub use container_labels::container_labels;
 pub use container_start::{
-    CONTAINER_CREATE_TIMEOUT, CONTAINER_INSPECT_TIMEOUT, ContainerStep, ContainerStepTimeout,
-    IMAGE_INSPECT_TIMEOUT, IMAGE_PULL_TIMEOUT, InspectContainer, StartContainer,
+    ADDRESS_IN_USE_ATTEMPTS, CONTAINER_CREATE_TIMEOUT, CONTAINER_INSPECT_TIMEOUT, ContainerStep,
+    ContainerStepTimeout, IMAGE_INSPECT_TIMEOUT, IMAGE_PULL_TIMEOUT, InspectContainer,
+    StartContainer, start_container_retrying,
 };
 pub use credential_probe::{
     CredentialProbeConformanceCases, CredentialProbeConformanceError, ScriptedCredentialProbeHttp,

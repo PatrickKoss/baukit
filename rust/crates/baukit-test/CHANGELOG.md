@@ -4,6 +4,7 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- `start_postgres`, `start_redis` and `KeycloakTestContainer::start` retry a container start that rootless Docker refuses with "address already in use", at most `ADDRESS_IN_USE_ATTEMPTS` times; any other error fails at once. `start_container_retrying` does the same for a request you build.
 - `baukit-test` re-exports `FirstSeen`, `IdTaken` and `postgres_timestamp` from `baukit_core::fake`.
 - Breaking: `assert_differential` and `check_differential` take a function that returns a new command generator, and call it once per seed. Write `|| generate` where you passed `generate`. A generator that keeps state, such as the ids it handed out, no longer carries it into the next seed, where it hid a planted bug.
 

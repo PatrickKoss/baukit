@@ -1,6 +1,6 @@
 use std::{fmt, time::Duration};
 
-use crate::{InspectContainer as _, StartContainer as _};
+use crate::InspectContainer as _;
 use aws_lc_rs::digest;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{
@@ -161,18 +161,21 @@ async fn start_own_container(
     realm_json: Vec<u8>,
 ) -> Result<KeycloakTestContainer, KeycloakTestError> {
     let admin_password = uuid::Uuid::new_v4().simple().to_string();
-    let container = GenericImage::new(KEYCLOAK_IMAGE, KEYCLOAK_TAG)
-        .with_exposed_port(KEYCLOAK_PORT.tcp())
-        .with_wait_for(WaitFor::message_on_stdout("Listening on:"))
-        .with_cmd(["start-dev", "--import-realm"])
-        .with_env_var("KC_HOSTNAME_STRICT", "false")
-        .with_env_var("KC_BOOTSTRAP_ADMIN_USERNAME", ADMIN_USERNAME)
-        .with_env_var("KC_BOOTSTRAP_ADMIN_PASSWORD", &admin_password)
-        .with_copy_to(IMPORT_PATH, realm_json)
-        .with_labels(crate::container_labels())
-        .with_startup_timeout(STARTUP_TIMEOUT)
-        .start_container()
-        .await?;
+    let container = crate::start_container_retrying(|| {
+        Ok::<_, KeycloakTestError>(
+            GenericImage::new(KEYCLOAK_IMAGE, KEYCLOAK_TAG)
+                .with_exposed_port(KEYCLOAK_PORT.tcp())
+                .with_wait_for(WaitFor::message_on_stdout("Listening on:"))
+                .with_cmd(["start-dev", "--import-realm"])
+                .with_env_var("KC_HOSTNAME_STRICT", "false")
+                .with_env_var("KC_BOOTSTRAP_ADMIN_USERNAME", ADMIN_USERNAME)
+                .with_env_var("KC_BOOTSTRAP_ADMIN_PASSWORD", &admin_password)
+                .with_copy_to(IMPORT_PATH, realm_json.clone())
+                .with_labels(crate::container_labels())
+                .with_startup_timeout(STARTUP_TIMEOUT),
+        )
+    })
+    .await?;
     let port = container
         .inspect_host_port_ipv4(KEYCLOAK_PORT.tcp())
         .await?;

@@ -551,14 +551,16 @@ pub async fn start_redis_with_stable_port() -> Result<RedisTestContainer, RedisT
 }
 
 async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, RedisTestError> {
-    let request = redis_image()
-        .with_tag(REDIS_IMAGE_TAG)
-        .with_labels(crate::container_labels());
-    let request = match host_port {
-        Some(host_port) => request.with_mapped_port(host_port, REDIS_PORT.tcp()),
-        None => request,
-    };
-    let container = request.start_container().await?;
+    let container = crate::start_container_retrying(|| {
+        let request = redis_image()
+            .with_tag(REDIS_IMAGE_TAG)
+            .with_labels(crate::container_labels());
+        Ok::<_, RedisTestError>(match host_port {
+            Some(host_port) => request.with_mapped_port(host_port, REDIS_PORT.tcp()),
+            None => request,
+        })
+    })
+    .await?;
     let host = container.inspect_host().await?;
     let port = container.inspect_host_port_ipv4(REDIS_PORT).await?;
     let connection_url = format!("redis://{host}:{port}/");

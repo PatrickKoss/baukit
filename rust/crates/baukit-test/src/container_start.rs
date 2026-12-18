@@ -21,6 +21,10 @@ pub const CONTAINER_CREATE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const CONTAINER_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
 const TESTCONTAINERS_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const NOT_FOUND: u16 = 404;
+/// Starts per request when rootless Docker refuses a start with "address already in use".
+pub const ADDRESS_IN_USE_ATTEMPTS: u32 = 3;
+const ADDRESS_IN_USE_PAUSE: Duration = Duration::from_millis(500);
+const ADDRESS_IN_USE: &str = "address already in use";
 
 /// The Docker call a container start was waiting on when its bound ran out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,6 +179,48 @@ async fn create<I: Image>(
     bounded(ContainerStep::Create, &image, limit, request.start()).await
 }
 
+/// Starts the request `build` returns, like [`StartContainer::start_container`], and builds and
+/// starts a new one when Docker refuses the start with "address already in use".
+///
+/// Rootless Docker's port forwarder sometimes reports a free host port as taken. The start is
+/// tried at most [`ADDRESS_IN_USE_ATTEMPTS`] times; any other error returns at once. `build` runs
+/// before each attempt, so a request with a reserved host port can reserve a new one.
+///
+/// # Errors
+///
+/// The error of `build`, or the start error of the last attempt.
+pub async fn start_container_retrying<I: Image, E: From<TestcontainersError>>(
+    mut build: impl FnMut() -> Result<ContainerRequest<I>, E>,
+) -> Result<ContainerAsync<I>, E> {
+    retry_address_in_use(|| {
+        let request = build();
+        async move { Ok(request?.start_container().await) }
+    })
+    .await
+}
+
+async fn retry_address_in_use<T, E, F>(mut start: impl FnMut() -> F) -> Result<T, E>
+where
+    E: From<TestcontainersError>,
+    F: Future<Output = Result<Result<T, TestcontainersError>, E>>,
+{
+    let mut attempt = 1;
+    loop {
+        match start().await? {
+            Err(error) if attempt < ADDRESS_IN_USE_ATTEMPTS && is_address_in_use(&error) => {
+                tracing::warn!(attempt, %error, "container start found its port taken; retrying");
+                attempt += 1;
+                tokio::time::sleep(ADDRESS_IN_USE_PAUSE).await;
+            }
+            result => return result.map_err(E::from),
+        }
+    }
+}
+
+fn is_address_in_use(error: &TestcontainersError) -> bool {
+    error.to_string().contains(ADDRESS_IN_USE)
+}
+
 /// Bounded host and port inspects for a started container.
 pub trait InspectContainer {
     /// Returns the host the container's ports are mapped on as text, like
@@ -256,6 +302,51 @@ mod tests {
                 .contains("container create for postgres:18 did not finish within 5"),
             "{error}"
         );
+    }
+
+    fn in_use() -> TestcontainersError {
+        TestcontainersError::Other(Box::new(std::io::Error::other(
+            "driver failed programming external connectivity: listen tcp4 0.0.0.0:5432: bind: address already in use",
+        )))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_that_finds_its_port_taken_is_retried() {
+        let mut starts = 0;
+        let result = retry_address_in_use(|| {
+            starts += 1;
+            let outcome = if starts < ADDRESS_IN_USE_ATTEMPTS {
+                Err(in_use())
+            } else {
+                Ok(starts)
+            };
+            std::future::ready(Ok::<_, TestcontainersError>(outcome))
+        })
+        .await;
+        assert_eq!(result.ok(), Some(ADDRESS_IN_USE_ATTEMPTS));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retries_stop_at_the_bound_and_skip_other_errors() {
+        let mut starts = 0;
+        let result = retry_address_in_use(|| {
+            starts += 1;
+            std::future::ready(Ok::<Result<(), _>, TestcontainersError>(Err(in_use())))
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(starts, ADDRESS_IN_USE_ATTEMPTS);
+
+        let mut starts = 0;
+        let result = retry_address_in_use(|| {
+            starts += 1;
+            std::future::ready(Ok::<Result<(), _>, TestcontainersError>(Err(
+                TestcontainersError::Io(std::io::Error::other("refused")),
+            )))
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(starts, 1);
     }
 
     #[tokio::test(start_paused = true)]
