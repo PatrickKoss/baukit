@@ -10,6 +10,12 @@ crates and packages your product uses.
    `docs/gate-remote-hosts.md`. A remote step
    gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as `--memory` and
    `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's limit.
+   A Playwright `webServer` command must not call corepack, because the image has none and no network; use the template's `node node_modules/vite/bin/vite.js ...` form.
+2. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the
+   `playwright install` line of `.github/workflows/ci.yml`. Preflight now checks the headless shell the tests
+   launch, and `preflight.sh --playwright` runs only the browser check. Strict products also copy
+   `scripts/quality-gate.sh` and `docs/gate-remote-hosts.md`: the `web-install` step installs the browsers, so
+   `playwright` waits for them, also on a remote host, and the `preflight` step no longer does.
 
 ## Upgrading 0.49.3 to 0.50.0
 
