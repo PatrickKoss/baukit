@@ -5,36 +5,35 @@ crates and packages your product uses.
 
 ## Unreleased
 
-1. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`. The
-   `mutants` step skips the unmutated tests and spends its budget on the build and the mutants. A
-   `.mutants/baseline.json` that holds only `unfinished_within_seconds` no longer defers the step; nothing needs to
-   delete it.
-1. Products with `web/`: copy `web/scripts/playwright-image.sh` and `web/scripts/playwright-image.test.mjs`;
-   strict products also `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and
-   `docs/gate-remote-hosts.md`. A remote step
-   gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as `--memory` and
-   `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's limit.
-   A Playwright `webServer` command must not call corepack, because the image has none and no network; use the template's `node node_modules/vite/bin/vite.js ...` form.
-2. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the
-   `playwright install` line of `.github/workflows/ci.yml`. Preflight now checks the headless shell the tests
-   launch, and `preflight.sh --playwright` runs only the browser check. Strict products also copy
-   `scripts/quality-gate.sh` and `docs/gate-remote-hosts.md`: the `web-install` step installs the browsers, so
-   `playwright` waits for them, also on a remote host, and the `preflight` step no longer does.
-1. Web products: copy `web/e2e/tests/qa-back.spec.ts`. Set `"scroll": true` on a row of
+1. Strict backends: copy `scripts/mutants.py`, `scripts/mutants.test.py` and `docs/quality-gate.md`. The `mutants`
+   step skips the unmutated tests and spends its budget on the build and the mutants. A `.mutants/baseline.json`
+   that holds only `unfinished_within_seconds` no longer defers the step; nothing needs to delete it.
+2. Products with `web/`: copy `web/scripts/playwright-image.sh` and `web/scripts/playwright-image.test.mjs`; strict
+   products also `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py` and `docs/gate-remote-hosts.md`. A
+   remote step gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as
+   `--memory` and `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's
+   limit. A Playwright `webServer` command must not call corepack, because the image has none and no network; use
+   the template's `node node_modules/vite/bin/vite.js ...` form.
+3. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the `playwright install`
+   line of `.github/workflows/ci.yml`. Preflight now checks the headless shell the tests launch, and
+   `preflight.sh --playwright` runs only the browser check. Strict products also copy `scripts/quality-gate.sh` and
+   `docs/gate-remote-hosts.md`: the `web-install` step installs the browsers, so `playwright` waits for them, also
+   on a remote host, and the `preflight` step no longer does.
+4. Web products: copy `web/e2e/tests/qa-back.spec.ts`. Set `"scroll": true` on a row of
    `web/e2e/navigation-back.json` whose screens are all taller than the window. If your shell scrolls itself
-   (`overflow: auto` with a fixed height), move scrolling to the window first, because `startScrollHistory`
-   saves only the window position and the row fails otherwise.
-2. Web products: copy `web/src/navigation-shell.tsx`, `web/src/navigation-shell.test.tsx` and
+   (`overflow: auto` with a fixed height), move scrolling to the window first, because `startScrollHistory` saves
+   only the window position and the row fails otherwise.
+5. Web products: copy `web/src/navigation-shell.tsx`, `web/src/navigation-shell.test.tsx` and
    `web/src/styles.test.ts`, and prefix each `body:has(.bk-navigation[data-motion='standard'])` selector in
    `web/src/styles.css` with `html[data-navigation-placed] `. A product that renders the navigation elsewhere sets
    the attribute on `document.documentElement` in a layout effect after reading `document.body`'s layout once.
-1. Web apps: copy `web/csp/vite-plugin.ts` and `web/csp/vite-plugin.test.ts`. The CSP plugin sets
+6. Web apps: copy `web/csp/vite-plugin.ts` and `web/csp/vite-plugin.test.ts`. The CSP plugin sets
    `build.modulePreload.resolveDependencies` and keeps only the module preloads in `index.html`; Vite no longer
    preloads the chunks of an `import()`. WebKit from Playwright 1.66 downloaded each of them twice. If your
    `vite.config.ts` sets `resolveDependencies` itself, the plugin's value replaces yours. Copy
    `web/e2e/tests/console-warnings.ts`, or add its WebKit Cross-Origin-Embedder-Policy entry to your allowlist, and
-   the test "the app downloads every script once while it starts" from `web/e2e/tests/qa-console.spec.ts`. Drop
-   any filter your e2e code has for late or unused route preloads, and run `node csp/check-build.ts dist` after
+   the test "the app downloads every script once while it starts" from `web/e2e/tests/qa-console.spec.ts`. Drop any
+   filter your e2e code has for late or unused route preloads, and run `node csp/check-build.ts dist` after
    `pnpm build`.
 
 ## Upgrading 0.49.3 to 0.50.0
