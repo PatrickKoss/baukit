@@ -6,7 +6,7 @@
 //! - [`breaker_set`]: [`BreakerSet`], one breaker per key under a shared policy.
 //! - [`deadline`]: [`Deadline`], a fixed point in time that caps timeouts, and
 //!   with the `task-deadline` feature a task-local current deadline.
-//! - `startup` (feature `startup`): `retry_within`, bounded connect retries at startup.
+//! - `startup` (feature `startup`): `retry_within` and `retry_within_reporting`, bounded connect retries at startup.
 //! - [`stale`]: [`StaleCache`], a single-flight cache that serves stale values on error.
 //!
 //! Every time-dependent decision takes `now` from a [`Clock`] and every random

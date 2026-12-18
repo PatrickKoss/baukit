@@ -13,6 +13,12 @@ use tokio::time::Instant;
 pub const RETRY_INITIAL: Duration = Duration::from_millis(250);
 /// Upper bound of every retry delay in [`retry_within`].
 pub const RETRY_MAX: Duration = Duration::from_secs(5);
+/// Time after the first attempt during which a failed attempt is expected startup noise.
+///
+/// A new pod often dials a dependency before its NetworkPolicy is in effect
+/// and gets refused for well under a second. Callers log attempts that fail
+/// inside this window at DEBUG and later ones at WARN; see [`RetryAttempt::within_grace`].
+pub const STARTUP_GRACE: Duration = Duration::from_secs(2);
 
 /// One failed transient attempt, handed to the `on_retry` callback of [`retry_within`].
 #[derive(Debug)]
@@ -25,6 +31,30 @@ pub struct RetryAttempt<'a, E> {
     pub delay: Duration,
     /// The error of the failed attempt.
     pub error: &'a E,
+    /// Time from the start of the first attempt until this attempt failed.
+    pub elapsed: Duration,
+}
+
+impl<E> RetryAttempt<'_, E> {
+    /// Returns `true` when the attempt failed inside [`STARTUP_GRACE`].
+    ///
+    /// Log such an attempt at DEBUG and every later one at WARN.
+    #[must_use]
+    pub fn within_grace(&self) -> bool {
+        self.elapsed < STARTUP_GRACE
+    }
+}
+
+/// A success after at least one failed attempt, handed to the `on_connected`
+/// callback of [`retry_within_reporting`]. Log it once at INFO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupConnected {
+    /// Dependency name passed to [`retry_within_reporting`].
+    pub dependency: &'static str,
+    /// Number of attempts made, the successful one included.
+    pub attempts: u32,
+    /// Time from the start of the first attempt until the success.
+    pub elapsed: Duration,
 }
 
 impl<E: Error + 'static> RetryAttempt<'_, E> {
@@ -136,13 +166,35 @@ pub async fn retry_within<T, E, F, Fut>(
     dependency: &'static str,
     budget: Duration,
     is_transient: impl Fn(&E) -> bool,
+    on_retry: impl FnMut(&RetryAttempt<'_, E>),
+    attempt: F,
+) -> Result<T, StartupError<E>>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    retry_within_reporting(dependency, budget, is_transient, on_retry, |_| {}, attempt).await
+}
+
+/// Like [`retry_within`], and calls `on_connected` once when an attempt
+/// succeeds after at least one failed one.
+///
+/// # Errors
+///
+/// The errors of [`retry_within`].
+pub async fn retry_within_reporting<T, E, F, Fut>(
+    dependency: &'static str,
+    budget: Duration,
+    is_transient: impl Fn(&E) -> bool,
     mut on_retry: impl FnMut(&RetryAttempt<'_, E>),
+    on_connected: impl FnOnce(&StartupConnected),
     mut attempt: F,
 ) -> Result<T, StartupError<E>>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
+    let started = Instant::now();
     let backoff = Backoff::new(RETRY_INITIAL, RETRY_MAX);
     let mut jitter = SplitMixRng::from_entropy();
     let deadline = Instant::now().checked_add(budget);
@@ -151,7 +203,16 @@ where
     loop {
         attempts = attempts.saturating_add(1);
         let error = match attempt().await {
-            Ok(value) => return Ok(value),
+            Ok(value) => {
+                if attempts > 1 {
+                    on_connected(&StartupConnected {
+                        dependency,
+                        attempts,
+                        elapsed: started.elapsed(),
+                    });
+                }
+                return Ok(value);
+            }
             Err(error) if !is_transient(&error) => return Err(StartupError::Permanent(error)),
             Err(error) => error,
         };
@@ -175,6 +236,7 @@ where
             attempt: attempts,
             delay,
             error: &error,
+            elapsed: started.elapsed(),
         });
         if first.is_none() {
             first = Some(Box::new(error));
