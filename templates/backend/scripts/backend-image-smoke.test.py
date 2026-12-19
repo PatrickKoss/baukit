@@ -29,6 +29,9 @@ ENTRYPOINT ["/app/api"]
 FAKE_DOCKER = """\
 #!/bin/sh
 echo "$*" >>"$FAKE/calls"
+if [ "$1" = buildx ] && [ "$2" = build ]; then
+  shift
+fi
 case $1 in
   build)
     for context; do :; done
@@ -97,15 +100,24 @@ class BackendImageSmokeTest(unittest.TestCase):
         path = self.fake / name
         return path.read_text(encoding="utf-8") if path.exists() else ""
 
-    def smoke(self) -> subprocess.CompletedProcess[str]:
+    def smoke(self, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        env = {
+            **os.environ,
+            "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}",
+            "FAKE": str(self.fake),
+        }
+        for key in (
+            "BAUKIT_BUILDX_BUILDER",
+            "BAUKIT_BUILDKIT_CACHE_FROM",
+            "BAUKIT_BUILDKIT_CACHE_TO",
+        ):
+            env.pop(key, None)
+        if extra_env:
+            env.update(extra_env)
         result = subprocess.run(
             ["sh", "scripts/backend-image-smoke.sh", "test-postgres"],
             cwd=self.root,
-            env={
-                **os.environ,
-                "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}",
-                "FAKE": str(self.fake),
-            },
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -254,6 +266,26 @@ class BackendImageSmokeTest(unittest.TestCase):
         result = self.smoke()
         self.assertEqual(result.returncode, 1)
         self.assertIn("no stage that starts", result.stderr)
+
+    def test_buildkit_cache_uses_buildx_with_scoped_cache(self) -> None:
+        result = self.smoke(
+            {
+                "BAUKIT_BUILDX_BUILDER": "baukit-docker-test",
+                "BAUKIT_BUILDKIT_CACHE_FROM": "type=gha,scope=auth-image",
+                "BAUKIT_BUILDKIT_CACHE_TO": "type=gha,mode=max,scope=auth-image",
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.recorded("calls").splitlines()
+        builds = [call for call in calls if call.startswith("buildx build ")]
+        self.assertEqual(len(builds), 2)
+        self.assertTrue(all("--builder baukit-docker-test " in call for call in builds))
+        self.assertTrue(
+            any("--cache-from type=gha,scope=auth-image-api" in call for call in builds)
+        )
+        self.assertTrue(
+            any("--cache-to type=gha,mode=max,scope=auth-image-migrate" in call for call in builds)
+        )
 
 
 if __name__ == "__main__":

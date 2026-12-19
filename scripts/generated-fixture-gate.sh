@@ -27,9 +27,13 @@ if [[ "$only_image" == 1 && "$skip_image" == 1 ]]; then
     echo "BAUKIT_FIXTURE_ONLY_IMAGE and BAUKIT_FIXTURE_SKIP_IMAGE cannot both be 1" >&2
     exit 2
 fi
-if [[ "$only_image" != 1 ]]; then
-    require_pinned_nextest generated-fixture-gate
-fi
+nextest_checked=0
+ensure_pinned_nextest() {
+    if [[ "$nextest_checked" != 1 ]]; then
+        require_pinned_nextest generated-fixture-gate
+        nextest_checked=1
+    fi
+}
 shared_stack_info=""
 teardown_shared_stack() {
     if [[ -n "${shared_stack_info:-}" && -f "$shared_stack_info" ]]; then
@@ -561,6 +565,9 @@ for flavor in "${flavors[@]}"; do
         (cd "$fixture" && MISE_CEILING_PATHS="$mise_ceiling" mise exec -- sh scripts/repo-lint.sh "$step")
     done
     split_fixture_workers
+    if "$backend" && [[ "$backend_tests_mode" != skip ]]; then
+        ensure_pinned_nextest
+    fi
     if "$backend" && [[ "$backend_tests_mode" != skip || ( "$flavor" == auth && "$skip_image" != 1 ) ]]; then
         ensure_shared_postgres
     fi

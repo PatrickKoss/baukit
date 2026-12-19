@@ -385,6 +385,7 @@ class TraceE2eImagesTest(unittest.TestCase):
         calls, bake = self.run_bake()
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("docker buildx bake --file ", calls[0])
+        self.assertIn(f" --allow=fs.read={(self.tools.root / 'tvb').resolve()} ", calls[0])
         self.assertTrue(calls[0].endswith(" --load default"), calls[0])
         self.assertEqual(bake["group"]["default"]["targets"], ["api", "worker", "migrate"])
         for target, image in (

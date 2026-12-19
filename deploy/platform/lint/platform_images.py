@@ -9,6 +9,7 @@ import datetime
 import itertools
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -302,6 +303,29 @@ def run_cache(layers: Path, work: Path) -> Path:
     return cache
 
 
+def worker_cache(base_cache: Path, slot: int) -> Path:
+    """Return an isolated Trivy cache dir per worker so BoltDB fanal locks never collide."""
+    if slot == 0:
+        return base_cache
+    slot_cache = base_cache.parent / f"{base_cache.name}-worker-{slot}"
+    slot_cache.mkdir(parents=True, exist_ok=True)
+    for db_name in ("db", "java-db"):
+        source = base_cache / db_name
+        link = slot_cache / db_name
+        if source.exists() and not link.exists() and not link.is_symlink():
+            link.symlink_to(source.resolve(), target_is_directory=True)
+    fanal_link = slot_cache / "fanal"
+    base_fanal = base_cache / "fanal"
+    if base_fanal.is_symlink():
+        shared_fanal = base_fanal.resolve().parent / f"fanal-worker-{slot}"
+        shared_fanal.mkdir(parents=True, exist_ok=True)
+        if not fanal_link.is_symlink() and not fanal_link.exists():
+            fanal_link.symlink_to(shared_fanal, target_is_directory=True)
+    else:
+        fanal_link.mkdir(parents=True, exist_ok=True)
+    return slot_cache
+
+
 def scan_images(
     images: Sequence[str],
     cache: Path,
@@ -310,26 +334,33 @@ def scan_images(
     max_workers: int = IMAGE_SCAN_WORKERS,
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """Per image, the gated finding IDs and the IDs at any severity."""
-    common = ["--cache-dir", str(cache), "--quiet"]
-    if config is not None:
-        common += ["--config", str(config)]
+    config_args = ["--config", str(config)] if config is not None else []
+    common = ["--cache-dir", str(cache), "--quiet", *config_args]
     for database in ("--download-db-only", "--download-java-db-only"):
         if run(["trivy", "image", *common, database])[0] != 0:
             raise ScanError(f"trivy {database} failed")
 
+    workers = max(1, min(max_workers, len(images))) if images else 1
+    slots: queue.Queue[Path] = queue.Queue()
+    for slot in range(workers):
+        slots.put(worker_cache(cache, slot))
+
     def scan_one(image: str) -> tuple[str, set[str], set[str]]:
-        command = [
-            "trivy", "image", *common,
-            "--skip-db-update", "--skip-java-db-update",
-            "--scanners", "vuln", "--timeout", SCAN_TIMEOUT,
-            "--ignore-unfixed", "--format", "json", image,
-        ]  # fmt: skip
-        image_gated, image_known = vulnerability_ids(trivy_json(command, run))
-        return image, image_gated, image_known
+        slot_cache = slots.get()
+        try:
+            command = [
+                "trivy", "image", "--cache-dir", str(slot_cache), "--quiet", *config_args,
+                "--skip-db-update", "--skip-java-db-update",
+                "--scanners", "vuln", "--timeout", SCAN_TIMEOUT,
+                "--ignore-unfixed", "--format", "json", image,
+            ]  # fmt: skip
+            image_gated, image_known = vulnerability_ids(trivy_json(command, run))
+            return image, image_gated, image_known
+        finally:
+            slots.put(slot_cache)
 
     gated: dict[str, set[str]] = {}
     known: dict[str, set[str]] = {}
-    workers = max(1, min(max_workers, len(images))) if images else 1
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for image, image_gated, image_known in pool.map(scan_one, images):
             gated[image] = image_gated

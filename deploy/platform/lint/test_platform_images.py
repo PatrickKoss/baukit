@@ -420,6 +420,9 @@ class ParallelScanImagesTests(unittest.TestCase):
         events: list[str] = []
         active = 0
         peak_active = 0
+        in_use_caches: set[str] = set()
+        cache_collisions: list[str] = []
+        seen_caches: set[str] = set()
         barrier = threading.Barrier(4, timeout=5)
 
         def fake_run(command: list[str]) -> tuple[int, str]:
@@ -429,15 +432,21 @@ class ParallelScanImagesTests(unittest.TestCase):
                     events.append(command[-1])
                 return 0, ""
             image = command[-1]
+            cache_dir = command[command.index("--cache-dir") + 1]
             self.assertIn("--skip-db-update", command)
             self.assertIn("--skip-java-db-update", command)
             with lock:
                 events.append(f"scan:{image}")
+                seen_caches.add(cache_dir)
+                if cache_dir in in_use_caches:
+                    cache_collisions.append(cache_dir)
+                in_use_caches.add(cache_dir)
                 active += 1
                 peak_active = max(peak_active, active)
             if image in images[:4]:
                 barrier.wait()
             with lock:
+                in_use_caches.remove(cache_dir)
                 active -= 1
             payload = {
                 "Results": [
@@ -457,6 +466,8 @@ class ParallelScanImagesTests(unittest.TestCase):
         gated, known = platform_images.scan_images(images, self.cache, fake_run, max_workers=4)
         self.assertEqual(events[:2], ["--download-db-only", "--download-java-db-only"])
         self.assertEqual(peak_active, 4)
+        self.assertEqual(cache_collisions, [])
+        self.assertEqual(len(seen_caches), 4)
         self.assertEqual(set(gated), set(images))
         self.assertEqual(gated, known)
         for idx, image in enumerate(images):

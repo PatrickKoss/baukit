@@ -246,7 +246,7 @@ for name in ("api", "worker", "migrate"):
 json.dump({"group": {"default": {"targets": ["api", "worker", "migrate"]}}, "target": targets}, sys.stdout, indent=2)
 sys.stdout.write("\n")
 PY
-  docker buildx bake --file "$bake_file" --load default || status=$?
+  docker buildx bake --file "$bake_file" --allow="fs.read=$fixture" --load default || status=$?
   rm -f -- "$bake_file"
   trap - EXIT INT TERM
   return "$status"
