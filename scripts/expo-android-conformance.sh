@@ -7,6 +7,7 @@ RESULT_SECONDS=240
 # The apps' saveResult writes this file, relative to the app's data directory.
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
 # shellcheck source=scripts/expo-conformance.sh
 source "$EXPO_ANDROID_SCRIPTS/expo-conformance.sh"
 
@@ -167,9 +168,12 @@ expo_android_boot() {
 }
 
 expo_android_install() {
+  local build_cache_init="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/build-cache.init.gradle"
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED" \
     "$EXPO_ANDROID_SCRIPTS/gradle-retry.sh" "$artifacts/assemble.log" \
-    "$example_dir/android/gradlew" -p "$example_dir/android" --no-daemon --stacktrace --warning-mode all -PreactNativeDevServerIp=127.0.0.1 assembleDebug
+    "$example_dir/android/gradlew" -p "$example_dir/android" --no-daemon --stacktrace --warning-mode all \
+    --build-cache --init-script "$build_cache_init" \
+    -PreactNativeDevServerIp=127.0.0.1 "-PreactNativeArchitectures=${BAUKIT_ANDROID_ARCH:-x86_64}" assembleDebug
   python3 "$EXPO_ANDROID_SCRIPTS/check-gradle-deprecations.py" --project "$example_dir" "$artifacts/assemble.log"
   expo_adb install -r "$example_dir/android/app/build/outputs/apk/debug/app-debug.apk"
   expo_adb reverse tcp:8081 "tcp:$METRO_PORT"

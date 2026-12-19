@@ -590,6 +590,16 @@ touch "$apk"
         self.assertIn("System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')", init_script)
         self.assertIn("setDirectory(new File(directory))", init_script)
 
+    def test_build_cache_init_excludes_local_checkout_paths_and_wires_ccache(self) -> None:
+        init_script = (self.scripts / "build-cache.init.gradle").read_text()
+        self.assertNotIn("remote?.enabled", init_script)
+        self.assertIn(
+            "doNotCacheIf('the output holds absolute paths of the checkout')", init_script
+        )
+        self.assertIn("BAUKIT_NO_CCACHE", init_script)
+        self.assertIn("-DCMAKE_C_COMPILER_LAUNCHER=ccache", init_script)
+        self.assertIn("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", init_script)
+
     def fake_build_tools(self) -> None:
         bin_dir = self.root / "bin"
         self.executable(bin_dir / "corepack", 'printf "corepack %s\\n" "$*" >> "$EVENTS"\n')

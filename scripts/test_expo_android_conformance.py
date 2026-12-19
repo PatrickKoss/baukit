@@ -115,9 +115,14 @@ expo_android_init "$2" dev.baukit.conformance
 adb() { printf 'adb %s\n' "$*" >> "$EVENTS"; }
 expo_android_install
 """
+        build_cache_init = (
+            SCRIPT.parent.parent / "templates/mobile/mobile/scripts/qa/build-cache.init.gradle"
+        )
+        environment = {k: v for k, v in os.environ.items() if k != "BAUKIT_ANDROID_ARCH"}
+        environment["EVENTS"] = str(self.events)
         result = run_process(
             ["bash", "-c", driver, "test", str(SCRIPT), str(self.example)],
-            env={**os.environ, "EVENTS": str(self.events)},
+            env=environment,
             text=True,
             capture_output=True,
             check=False,
@@ -126,7 +131,37 @@ expo_android_install
         self.assertEqual(
             self.read_events()[0],
             f"gradle -p {self.example}/android --no-daemon --stacktrace --warning-mode all "
-            "-PreactNativeDevServerIp=127.0.0.1 assembleDebug",
+            f"--build-cache --init-script {build_cache_init} "
+            "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug",
+        )
+
+    def test_debug_build_honors_android_arch_override(self) -> None:
+        wrapper = self.example / "android/gradlew"
+        wrapper.parent.mkdir()
+        wrapper.write_text('#!/bin/sh\nprintf "gradle %s\\n" "$*" >> "$EVENTS"\n')
+        wrapper.chmod(0o755)
+        driver = r"""
+set -euo pipefail
+source "$1"
+expo_android_init "$2" dev.baukit.conformance
+adb() { printf 'adb %s\n' "$*" >> "$EVENTS"; }
+expo_android_install
+"""
+        result = run_process(
+            ["bash", "-c", driver, "test", str(SCRIPT), str(self.example)],
+            env={
+                **os.environ,
+                "EVENTS": str(self.events),
+                "BAUKIT_ANDROID_ARCH": "armeabi-v7a,arm64-v8a",
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "-PreactNativeArchitectures=armeabi-v7a,arm64-v8a assembleDebug",
+            self.read_events()[0],
         )
 
     def test_preparation_failures_stop_both_all_and_prepare_phases(self) -> None:

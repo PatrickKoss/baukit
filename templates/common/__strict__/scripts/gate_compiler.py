@@ -1,9 +1,14 @@
 """Choose the compiler cache and the test threads of a gate run.
 
-`[gate] compiler-cache = true` in the settings runs every cargo step through kache when it is
-installed and turns incremental compilation off, because kache cannot store incremental output.
-A `RUSTC_WRAPPER` in the environment, also an empty one, wins over the setting, and
-`--no-compiler-cache` wins over both.
+When `sccache` is installed on `PATH`, the gate runs cargo steps through it with
+`CARGO_INCREMENTAL=0` and `SCCACHE_BASEDIRS` defaulting to the checkout root so
+sibling worktrees strip their own root prefix and share cache hits. Unlike kache, sccache writes
+writable build outputs and can share a target directory with unwrapped builds.
+
+`[gate] compiler-cache = true` in the settings falls back to kache when sccache is absent, also
+with `CARGO_INCREMENTAL=0`, because kache cannot store incremental output. A `RUSTC_WRAPPER` in the
+environment, also an empty one, wins over both auto-detection and the setting, and
+`--no-compiler-cache` wins over everything.
 
 `[gate] nextest-threads` sets how many tests nextest runs at once. Tests mostly wait for
 containers, so the count does not follow the cores a step gets, only the memory of the host.
@@ -18,7 +23,9 @@ from pathlib import Path
 from process_runner import run_process
 
 WRAPPER_VARIABLE = "RUSTC_WRAPPER"
-COMPILER_CACHE = "kache"
+PREFERRED_CACHE = "sccache"
+FALLBACK_CACHE = "kache"
+SCCACHE_BASEDIRS_VARIABLE = "SCCACHE_BASEDIRS"
 COMPILER_CACHE_KEY = "compiler-cache"
 NEXTEST_THREADS_KEY = "nextest-threads"
 DEFAULT_NEXTEST_THREADS = 8
@@ -43,26 +50,54 @@ def compiler_settings_error(settings: Mapping) -> str | None:
     return None
 
 
+def _configure_wrapper_env(
+    wrapper: str, environment: dict[str, str], disable_incremental: bool, basedir: Path | None
+) -> None:
+    name = Path(wrapper).name
+    if disable_incremental or name == PREFERRED_CACHE:
+        environment["CARGO_INCREMENTAL"] = "0"
+    if name == PREFERRED_CACHE:
+        root = basedir if basedir is not None else Path.cwd().resolve()
+        environment.setdefault(SCCACHE_BASEDIRS_VARIABLE, str(root))
+
+
 def choose_wrapper(
-    environment: dict[str, str], settings: Mapping, disabled: bool, which: Which = shutil.which
+    environment: dict[str, str],
+    settings: Mapping,
+    disabled: bool,
+    which: Which = shutil.which,
+    basedir: Path | None = None,
 ) -> str:
     """Set the wrapper variables of the run and return the line the gate prints."""
     if disabled:
         environment[WRAPPER_VARIABLE] = ""
         return "rustc wrapper none (--no-compiler-cache)"
     wanted = gate_table(settings).get(COMPILER_CACHE_KEY, False)
-    if wanted and WRAPPER_VARIABLE not in environment:
-        environment[WRAPPER_VARIABLE] = which(COMPILER_CACHE) or ""
-        if not environment[WRAPPER_VARIABLE]:
+    if WRAPPER_VARIABLE in environment:
+        wrapper = environment[WRAPPER_VARIABLE]
+        if not wrapper:
+            return (
+                f"rustc wrapper none (gate.{COMPILER_CACHE_KEY} or {WRAPPER_VARIABLE} turns one on)"
+            )
+        _configure_wrapper_env(wrapper, environment, wanted, basedir)
+        return describe_wrapper(wrapper, environment)
+
+    wrapper = which(PREFERRED_CACHE) or ""
+    if not wrapper and wanted:
+        wrapper = which(FALLBACK_CACHE) or ""
+        if not wrapper:
+            environment[WRAPPER_VARIABLE] = ""
             return (
                 f"rustc wrapper none (gate.{COMPILER_CACHE_KEY} is on, "
-                f"{COMPILER_CACHE} is not installed)"
+                f"neither {PREFERRED_CACHE} nor {FALLBACK_CACHE} is installed)"
             )
-    wrapper = environment.setdefault(WRAPPER_VARIABLE, "")
+    environment[WRAPPER_VARIABLE] = wrapper
     if not wrapper:
-        return f"rustc wrapper none (gate.{COMPILER_CACHE_KEY} or {WRAPPER_VARIABLE} turns one on)"
-    if wanted:
-        environment["CARGO_INCREMENTAL"] = "0"
+        return (
+            f"rustc wrapper none (install {PREFERRED_CACHE}, "
+            f"set gate.{COMPILER_CACHE_KEY}, or set {WRAPPER_VARIABLE})"
+        )
+    _configure_wrapper_env(wrapper, environment, wanted, basedir)
     return describe_wrapper(wrapper, environment)
 
 

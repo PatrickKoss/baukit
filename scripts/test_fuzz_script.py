@@ -61,6 +61,19 @@ SCRIPT_BUDGET = Budget(("7",))
 STEP_BUDGET = Budget()
 
 
+@dataclass(frozen=True)
+class ScriptOptions:
+    partners: str = ""
+    fail: str = ""
+    log_dir: Path | None = None
+    budget: Budget = SCRIPT_BUDGET
+    extra_args: tuple[str, ...] = ()
+    extra_env: dict[str, str] | None = None
+    targets: str = "alpha beta"
+    seed_targets: tuple[str, ...] = ()
+    cargo_body: str = FAKE_PARALLEL_CARGO
+
+
 def template_function(name):
     match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", TEMPLATE_GATE.read_text(), re.M | re.S)
     assert match, f"{name} is missing from the strict gate"
@@ -108,19 +121,44 @@ class ParallelFuzzCase(unittest.TestCase):
 
 class ParallelFuzzScriptTests(ParallelFuzzCase):
     def run_all(self, jobs, partners="", fail="", log_dir=None, budget=SCRIPT_BUDGET):
+        return self.run_script_with(
+            jobs,
+            ScriptOptions(partners=partners, fail=fail, log_dir=log_dir, budget=budget),
+        )
+
+    def run_script_with(self, jobs, options):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "scripts").mkdir()
         (root / "rust/fuzz").mkdir(parents=True)
-        if budget.table is not None:
-            (root / "rust/fuzz/budgets.txt").write_text(budget.table)
+        for seeded in options.seed_targets:
+            seed_dir = root / "rust/fuzz/corpus" / seeded
+            seed_dir.mkdir(parents=True, exist_ok=True)
+            (seed_dir / "seed1").write_text("seed-bytes")
+        if options.budget.table is not None:
+            (root / "rust/fuzz/budgets.txt").write_text(options.budget.table)
         (root / "scripts/fuzz.sh").write_text((ROOT / "scripts/fuzz.sh").read_text())
-        env, args_dir = self.fake_env(root, jobs, partners, fail)
-        if log_dir is not None:
-            env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
+        args_dir = root / "args"
+        args_dir.mkdir()
+        bin_dir = install_fakes(root, options.cargo_body)
+        env = {
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "FUZZ_ARGS": str(args_dir),
+            "FUZZ_TARGETS": options.targets,
+            "PARTNERS": options.partners,
+            "FUZZ_FAIL": options.fail,
+            "BAUKIT_FUZZ_JOBS": str(jobs),
+        }
+        if options.log_dir is not None:
+            env["BAUKIT_GATE_LOG_DIR"] = str(options.log_dir)
+        if options.extra_env:
+            env.update(options.extra_env)
+        command = ["sh", str(root / "scripts/fuzz.sh"), *options.extra_args]
+        if not options.extra_args:
+            command += ["all", *options.budget.seconds]
         result = run_process(
-            ["sh", str(root / "scripts/fuzz.sh"), "all", *budget.seconds],
+            command,
             capture_output=True,
             text=True,
             check=False,
@@ -192,6 +230,95 @@ class ParallelFuzzScriptTests(ParallelFuzzCase):
             result, _ = self.run_all(jobs)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("BAUKIT_FUZZ_JOBS must be a positive integer", result.stderr)
+
+    def test_work_stealing_lets_a_fast_worker_run_the_third_target_while_the_first_blocks(self):
+        # Under static modulo sharding (pos % 2), alpha (1) and gamma (3) share one worker,
+        # so gamma could never run while alpha waits for gamma to finish.
+        stealing_cargo = f"""#!/bin/sh
+case "$*" in
+  *"fuzz list"*) printf '%s\\n' $FUZZ_TARGETS; exit 0 ;;
+  *"fuzz run"*) ;;
+  *) exit 0 ;;
+esac
+name=$6
+printf '%s\\n' "$*" > "$FUZZ_ARGS/$name"
+if [ "$name" = alpha ]; then
+  waited=0
+  until [ -e "$FUZZ_ARGS/gamma.done" ]; do
+    [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 3
+    sleep 1
+    waited=$((waited + 1))
+  done
+fi
+: > "$FUZZ_ARGS/$name.done"
+echo "log of $name"
+"""
+        result, args_dir = self.run_script_with(
+            2,
+            ScriptOptions(targets="alpha beta gamma", cargo_body=stealing_cargo),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("alpha", "beta", "gamma"):
+            self.assertTrue((args_dir / f"{name}.done").exists(), name)
+
+    def test_corpus_only_replays_seeded_targets_with_runs_zero_and_empty_targets_with_runs_one(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as counts_dir:
+            counts_file = Path(counts_dir) / "counts.txt"
+            result, args_dir = self.run_script_with(
+                2,
+                ScriptOptions(
+                    partners="alpha beta",
+                    extra_args=("--corpus-only",),
+                    extra_env={"BAUKIT_GATE_COUNTS": str(counts_file)},
+                    seed_targets=("alpha",),
+                ),
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            alpha_args = self.assert_target_args(args_dir, "alpha")
+            beta_args = self.assert_target_args(args_dir, "beta")
+            self.assertIn("-runs=0", alpha_args)
+            self.assertIn("-runs=1", beta_args)
+            self.assertFalse(any(arg.startswith("-max_total_time=") for arg in alpha_args))
+            self.assertFalse(any(arg.startswith("-max_total_time=") for arg in beta_args))
+            self.assertIn("fuzz.sh: alpha corpus replay (-runs=0)", result.stdout)
+            self.assertIn("fuzz.sh: beta smoke run (-runs=1, empty corpus)", result.stdout)
+            self.assertEqual(counts_file.read_text().strip(), "checked 2 fuzz targets")
+
+    def test_fuzz_mode_env_enables_corpus_only_and_crashes_fail_loudly(self):
+        result, args_dir = self.run_script_with(
+            2,
+            ScriptOptions(
+                fail="alpha",
+                extra_args=("all",),
+                extra_env={"BAUKIT_FUZZ_MODE": "corpus"},
+                seed_targets=("alpha",),
+            ),
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("-runs=0", self.assert_target_args(args_dir, "alpha"))
+        self.assertIn("-runs=1", self.assert_target_args(args_dir, "beta"))
+        self.assertIn("fuzz.sh: crashes in: alpha (", result.stderr)
+
+    def test_invalid_mode_or_conflicting_corpus_seconds_exits_with_usage_error(self):
+        cases = (
+            (("--corpus-only", "all", "10"), None, "cannot be combined with a seconds budget"),
+            (("--bogus",), None, "unknown option '--bogus'"),
+            (
+                ("all",),
+                {"BAUKIT_FUZZ_MODE": "fast"},
+                "BAUKIT_FUZZ_MODE must be 'timed' or 'corpus'",
+            ),
+        )
+        for extra_args, extra_env, message in cases:
+            with self.subTest(extra_args=extra_args, extra_env=extra_env):
+                result, _ = self.run_script_with(
+                    1,
+                    ScriptOptions(extra_args=extra_args, extra_env=extra_env),
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
 
 
 class TemplateParallelFuzzTests(ParallelFuzzCase):

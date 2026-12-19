@@ -13,58 +13,159 @@
 # A model that also defines IndInvWeakened and IndInitWeakened (a known-bad
 # invariant with one conjunct dropped) must get a counterexample to induction,
 # like <Name>_current.cfg must for TLC.
+# Up to APALACHE_JOBS (default BAUKIT_GATE_WORKERS, else 4) independent checks
+# run in parallel, each with its own output and temp directory.
 # Usage: models/apalache.sh [Name ...]
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
 jar=${APALACHE_JAR:-$root/../.tools/bin/apalache}
+jobs=${APALACHE_JOBS:-${BAUKIT_GATE_WORKERS:-4}}
+
+case $jobs in
+    '' | *[!0-9]* | 0)
+        printf 'apalache.sh: jobs must be a positive integer, got %s\n' "$jobs" >&2
+        exit 2
+        ;;
+esac
+
+tab=$(printf '\t')
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT INT TERM
+worker_pids=''
+child_pid=''
+
+cleanup() {
+    if [ -n "$child_pid" ]; then
+        kill "$child_pid" 2>/dev/null || true
+        wait "$child_pid" 2>/dev/null || true
+        child_pid=''
+    fi
+    if [ -n "$worker_pids" ]; then
+        for pid in $worker_pids; do
+            kill "$pid" 2>/dev/null || true
+        done
+        for pid in $worker_pids; do
+            wait "$pid" 2>/dev/null || true
+        done
+        worker_pids=''
+    fi
+    rm -rf "$scratch"
+}
+trap 'cleanup' EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
 failures=0
 passed=0
 violation_exit=12
+total_jobs=0
+heavy_ids=''
+light_ids=''
 
 apalache() {
-    dir=$1
-    spec=$2
-    log=$3
-    shift 3
+    idx=$1
+    dir=$2
+    spec=$3
+    log=$4
+    shift 4
+    out_dir="$scratch/out-$idx"
+    tmp_dir="$scratch/tmp-$idx"
+    mkdir -p "$out_dir" "$tmp_dir"
     status=0
     (
         cd "$dir"
-        java -Xmx"${APALACHE_HEAP:-4g}" -jar "$jar" check --out-dir="$scratch/out" --cinit=CInit "$@" "$spec.tla"
-    ) >"$log" 2>&1 || status=$?
+        exec java -Xmx"${APALACHE_HEAP:-4g}" "-Djava.io.tmpdir=$tmp_dir" \
+            -jar "$jar" check --out-dir="$out_dir" --cinit=CInit "$@" "$spec.tla"
+    ) >"$log" 2>&1 &
+    child_pid=$!
+    wait "$child_pid" || status=$?
+    child_pid=''
     return "$status"
 }
 
-check() {
-    dir=$1
-    spec=$2
-    label=$3
-    expect=$4
-    shift 4
-    log="$scratch/$spec-$label.log"
+run_check_flags() {
+    idx=$1
+    dir=$2
+    spec=$3
+    label=$4
+    log=$5
+    case $label in
+        initiation)
+            apalache "$idx" "$dir" "$spec" "$log" --init=Init --inv=IndInv --length=0
+            ;;
+        consecution)
+            apalache "$idx" "$dir" "$spec" "$log" --init=IndInit --next=Next --inv=IndInv --length=1
+            ;;
+        safety)
+            apalache "$idx" "$dir" "$spec" "$log" --init=IndInit --inv=Safety --length=0
+            ;;
+        non-empty)
+            apalache "$idx" "$dir" "$spec" "$log" --init=IndInit --inv=IndInitIsEmpty --length=0
+            ;;
+        weakened)
+            apalache "$idx" "$dir" "$spec" "$log" \
+                --init=IndInitWeakened --next=Next --inv=IndInvWeakened --length=1
+            ;;
+        *)
+            printf 'unknown check label %s\n' "$label" >"$log"
+            return 1
+            ;;
+    esac
+}
+
+run_job() {
+    idx=$1
+    IFS="$tab" read -r spec label expect <"$scratch/job-$idx.meta"
+    dir="$root/$spec"
+    log="$scratch/job-$idx.log"
+    out="$scratch/job-$idx.out"
     status=0
-    apalache "$dir" "$spec" "$log" "$@" || status=$?
-    took=$(grep -o 'Total time: [0-9.]* sec' "$log" | tail -n 1)
+    run_check_flags "$idx" "$dir" "$spec" "$label" "$log" || status=$?
+    took=$(grep -o 'Total time: [0-9.]* sec' "$log" | tail -n 1 || true)
     if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
-        printf 'ok    %s %s: %s\n' "$spec" "$label" "$took"
-        passed=$((passed + 1))
+        printf 'ok    %s %s: %s\n' "$spec" "$label" "$took" >"$out"
+        printf 'pass\n' >"$scratch/job-$idx.status"
     elif [ "$expect" = violation ] && [ "$status" -eq "$violation_exit" ]; then
-        printf 'ok    %s %s (expected counterexample): %s\n' "$spec" "$label" "$took"
-        passed=$((passed + 1))
+        printf 'ok    %s %s (expected counterexample): %s\n' "$spec" "$label" "$took" >"$out"
+        printf 'pass\n' >"$scratch/job-$idx.status"
     else
-        printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
-        grep -vE 'holds|^WARNING' "$log" | tail -n 40
-        failures=$((failures + 1))
+        {
+            printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
+            grep -vE 'holds|^WARNING' "$log" | tail -n 40 || true
+        } >"$out"
+        printf 'fail\n' >"$scratch/job-$idx.status"
     fi
+}
+
+run_worker() {
+    trap - EXIT
+    child_pid=''
+    trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' INT TERM
+    for idx in $heavy_ids $light_ids; do
+        mkdir "$scratch/claimed.$idx" 2>/dev/null || continue
+        run_job "$idx"
+    done
 }
 
 defines() {
     grep -q "^$2 ==" "$1"
 }
 
-check_model() {
+enqueue_check() {
+    spec=$1
+    label=$2
+    expect=$3
+    bucket=$4
+    total_jobs=$((total_jobs + 1))
+    printf '%s\t%s\t%s\n' "$spec" "$label" "$expect" >"$scratch/job-$total_jobs.meta"
+    if [ "$bucket" = heavy ]; then
+        heavy_ids="$heavy_ids $total_jobs"
+    else
+        light_ids="$light_ids $total_jobs"
+    fi
+}
+
+enqueue_model() {
     spec=$1
     dir="$root/$spec"
     file="$dir/$spec.tla"
@@ -73,13 +174,12 @@ check_model() {
         failures=$((failures + 1))
         return
     fi
-    check "$dir" "$spec" initiation pass --init=Init --inv=IndInv --length=0
-    check "$dir" "$spec" consecution pass --init=IndInit --next=Next --inv=IndInv --length=1
-    check "$dir" "$spec" safety pass --init=IndInit --inv=Safety --length=0
-    check "$dir" "$spec" non-empty violation --init=IndInit --inv=IndInitIsEmpty --length=0
+    enqueue_check "$spec" initiation pass light
+    enqueue_check "$spec" consecution pass heavy
+    enqueue_check "$spec" safety pass light
+    enqueue_check "$spec" non-empty violation light
     if defines "$file" IndInvWeakened; then
-        check "$dir" "$spec" weakened violation \
-            --init=IndInitWeakened --next=Next --inv=IndInvWeakened --length=1
+        enqueue_check "$spec" weakened violation heavy
     fi
 }
 
@@ -87,14 +187,52 @@ if [ "$#" -eq 0 ]; then
     for dir in "$root"/*/; do
         name=$(basename "$dir")
         if [ -f "$dir/$name.tla" ] && defines "$dir/$name.tla" IndInv; then
-            check_model "$name"
+            enqueue_model "$name"
         fi
     done
 else
     for spec in "$@"; do
-        check_model "$spec"
+        enqueue_model "$spec"
     done
 fi
+
+if [ "$total_jobs" -gt 0 ]; then
+    worker_count=$jobs
+    if [ "$worker_count" -gt "$total_jobs" ]; then
+        worker_count=$total_jobs
+    fi
+    if [ "$worker_count" -eq 1 ]; then
+        for idx in $heavy_ids $light_ids; do
+            run_job "$idx"
+        done
+    else
+        worker=0
+        while [ "$worker" -lt "$worker_count" ]; do
+            run_worker &
+            worker_pids="$worker_pids $!"
+            worker=$((worker + 1))
+        done
+        for pid in $worker_pids; do
+            wait "$pid" || true
+        done
+        worker_pids=''
+    fi
+fi
+
+idx=1
+while [ "$idx" -le "$total_jobs" ]; do
+    if [ -f "$scratch/job-$idx.out" ]; then
+        cat "$scratch/job-$idx.out"
+    else
+        printf 'FAIL  internal error: Apalache job %s produced no output\n' "$idx"
+    fi
+    if [ -f "$scratch/job-$idx.status" ] && [ "$(cat "$scratch/job-$idx.status")" = pass ]; then
+        passed=$((passed + 1))
+    else
+        failures=$((failures + 1))
+    fi
+    idx=$((idx + 1))
+done
 
 [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked $passed Apalache proofs" >>"$BAUKIT_GATE_COUNTS"
 [ "$failures" -eq 0 ]

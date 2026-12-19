@@ -99,6 +99,13 @@ class RustcWrapperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.bin / "kache.used").exists())
 
+    def test_sccache_then_unwrapped_step_shares_target_without_read_only_files(self):
+        first = self.run_step("rust-check", wrapper="sccache")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue((self.bin / "sccache.used").exists())
+        second = self.run_step("rust-check", wrapper="")
+        self.assertEqual(second.returncode, 0, second.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

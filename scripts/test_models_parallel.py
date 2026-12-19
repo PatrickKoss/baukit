@@ -1,0 +1,431 @@
+import re
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from process_runner import run_process, start_process
+
+ROOT = Path(__file__).resolve().parents[1]
+RENDEZVOUS_SECONDS = 10
+
+FAKE_APALACHE_JAVA = f"""#!/bin/sh
+out_dir=""
+tmp_dir=""
+init=""
+inv=""
+spec=""
+for arg in "$@"; do
+  case $arg in
+    -Djava.io.tmpdir=*) tmp_dir=${{arg#-Djava.io.tmpdir=}} ;;
+    --out-dir=*) out_dir=${{arg#--out-dir=}} ;;
+    --init=*) init=${{arg#--init=}} ;;
+    --inv=*) inv=${{arg#--inv=}} ;;
+    *.tla) spec=${{arg%.tla}} ;;
+  esac
+done
+label="${{spec}}:${{init}}:${{inv}}"
+printf '%s\\t%s\\t%s\\n' "$label" "$out_dir" "$tmp_dir" >> "$FAKE_LOG"
+: > "$FAKE_DIR/$label.started"
+for partner in ${{PARTNERS:-}}; do
+  [ "$partner" = "$label" ] && continue
+  waited=0
+  until [ -e "$FAKE_DIR/$partner.started" ]; do
+    [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 99
+    sleep 1
+    waited=$((waited + 1))
+  done
+done
+if [ -n "${{SLEEP_LABELS:-}}" ]; then
+  case " $SLEEP_LABELS " in *" $label "*) sleep 30 ;; esac
+fi
+echo "Total time: 1.2 sec"
+case " ${{FAIL_LABELS:-}} " in *" $label "*) exit 1 ;; esac
+case " ${{VIOLATION_LABELS:-}} " in *" $label "*) exit 12 ;; esac
+case "$inv" in
+  IndInitIsEmpty | IndInvWeakened) exit 12 ;;
+esac
+exit 0
+"""
+
+FAKE_TLC_JAVA = f"""#!/bin/sh
+tmp_dir=""
+meta_dir=""
+workers=""
+cfg=""
+tiered="no"
+prev=""
+for arg in "$@"; do
+  case $prev in
+    -workers) workers=$arg; prev=""; continue ;;
+    -metadir) meta_dir=$arg; prev=""; continue ;;
+    -config) cfg=$arg; prev=""; continue ;;
+  esac
+  case $arg in
+    -workers | -metadir | -config) prev=$arg ;;
+    -Djava.io.tmpdir=*) tmp_dir=${{arg#-Djava.io.tmpdir=}} ;;
+    -XX:TieredStopAtLevel=1) tiered="yes" ;;
+  esac
+done
+printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$cfg" "$workers" "$meta_dir" "$tmp_dir" "$tiered" >> "$FAKE_LOG"
+: > "$FAKE_DIR/$cfg.started"
+for partner in ${{PARTNERS:-}}; do
+  [ "$partner" = "$cfg" ] && continue
+  waited=0
+  until [ -e "$FAKE_DIR/$partner.started" ]; do
+    [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 99
+    sleep 1
+    waited=$((waited + 1))
+  done
+done
+case " ${{FAIL_CFGS:-}} " in
+  *" $cfg "*)
+    echo "Error: unexpected failure"
+    exit 1
+    ;;
+esac
+case "$cfg" in
+  *_current.cfg)
+    echo "Error: Invariant Safety is violated."
+    echo "10 states generated, 5 distinct states found, 0 states left on queue."
+    echo "Finished in 00s at (2026-01-01 00:00:00)"
+    exit 12
+    ;;
+  *)
+    echo "Model checking completed. No error has been found."
+    echo "100 states generated, 42 distinct states found, 0 states left on queue."
+    echo "Finished in 00s at (2026-01-01 00:00:00)"
+    exit 0
+    ;;
+esac
+"""
+
+
+def write_executable(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+class ParallelApalacheTests(unittest.TestCase):
+    def make_workspace(self, models: dict[str, str]) -> tuple[Path, Path, Path]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        models_dir = root / "models"
+        models_dir.mkdir()
+        (models_dir / "apalache.sh").write_text(
+            (ROOT / "models/apalache.sh").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        for name, body in models.items():
+            model_dir = models_dir / name
+            model_dir.mkdir()
+            (model_dir / f"{name}.tla").write_text(body, encoding="utf-8")
+        bin_dir = root / "bin"
+        write_executable(bin_dir / "java", FAKE_APALACHE_JAVA)
+        jar = root / "apalache.jar"
+        jar.write_text("", encoding="utf-8")
+        fake_dir = root / "fake"
+        fake_dir.mkdir()
+        return root, jar, fake_dir
+
+    def run_apalache(
+        self,
+        root: Path,
+        jar: Path,
+        fake_dir: Path,
+        *args: str,
+        extra_env: dict[str, str] | None = None,
+    ):
+        log_file = fake_dir / "calls.tsv"
+        counts_file = fake_dir / "counts.txt"
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "APALACHE_JAR": str(jar),
+            "FAKE_LOG": str(log_file),
+            "FAKE_DIR": str(fake_dir),
+            "BAUKIT_GATE_COUNTS": str(counts_file),
+        }
+        if extra_env:
+            env.update(extra_env)
+        result = run_process(
+            ["sh", str(root / "models/apalache.sh"), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        calls = (
+            [line.split("\t") for line in log_file.read_text(encoding="utf-8").splitlines()]
+            if log_file.exists()
+            else []
+        )
+        counts = counts_file.read_text(encoding="utf-8").strip() if counts_file.exists() else ""
+        return result, calls, counts
+
+    def test_checks_run_concurrently_with_isolated_dirs_and_deterministic_order(self):
+        spec = "IndInv == TRUE\nIndInvWeakened == TRUE\n"
+        root, jar, fake_dir = self.make_workspace({"Alpha": spec, "Beta": spec})
+        partners = "Alpha:IndInit:IndInv Alpha:IndInitWeakened:IndInvWeakened Beta:IndInit:IndInv"
+        result, calls, counts = self.run_apalache(
+            root,
+            jar,
+            fake_dir,
+            extra_env={"BAUKIT_GATE_WORKERS": "4", "PARTNERS": partners},
+        )
+        expected_proofs = 10
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(calls), expected_proofs)
+        out_dirs = [row[1] for row in calls]
+        tmp_dirs = [row[2] for row in calls]
+        self.assertEqual(len(set(out_dirs)), expected_proofs, out_dirs)
+        self.assertEqual(len(set(tmp_dirs)), expected_proofs, tmp_dirs)
+        self.assertEqual(counts, f"checked {expected_proofs} Apalache proofs")
+        lines = result.stdout.splitlines()
+        self.assertEqual(
+            [line.split(":")[0] for line in lines],
+            [
+                "ok    Alpha initiation",
+                "ok    Alpha consecution",
+                "ok    Alpha safety",
+                "ok    Alpha non-empty (expected counterexample)",
+                "ok    Alpha weakened (expected counterexample)",
+                "ok    Beta initiation",
+                "ok    Beta consecution",
+                "ok    Beta safety",
+                "ok    Beta non-empty (expected counterexample)",
+                "ok    Beta weakened (expected counterexample)",
+            ],
+        )
+
+    def test_a_failing_check_fails_without_stopping_siblings_and_tracks_count(self):
+        spec = "IndInv == TRUE\nIndInvWeakened == TRUE\n"
+        root, jar, fake_dir = self.make_workspace({"Alpha": spec})
+        result, calls, counts = self.run_apalache(
+            root,
+            jar,
+            fake_dir,
+            extra_env={"BAUKIT_GATE_WORKERS": "3", "FAIL_LABELS": "Alpha:IndInit:IndInv"},
+        )
+        expected_calls = 5
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(calls), expected_calls)
+        self.assertIn("FAIL  Alpha consecution expected pass, apalache exited 1", result.stdout)
+        self.assertEqual(counts, "checked 4 Apalache proofs")
+
+    def test_missing_indinv_and_invalid_jobs_fail_cleanly(self):
+        root, jar, fake_dir = self.make_workspace({"Broken": "Init == TRUE\n"})
+        result, calls, counts = self.run_apalache(root, jar, fake_dir, "Broken")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(calls, [])
+        self.assertIn("defines no IndInv", result.stdout)
+        self.assertEqual(counts, "checked 0 Apalache proofs")
+
+        bad_jobs, _, _ = self.run_apalache(root, jar, fake_dir, extra_env={"APALACHE_JOBS": "0"})
+        usage_exit = 2
+        self.assertEqual(bad_jobs.returncode, usage_exit)
+        self.assertIn("jobs must be a positive integer", bad_jobs.stderr)
+
+    def test_sigterm_kills_children_and_cleans_scratch(self):
+        spec = "IndInv == TRUE\n"
+        root, jar, fake_dir = self.make_workspace({"Alpha": spec})
+        tmp_parent = root / "tmp"
+        tmp_parent.mkdir()
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "APALACHE_JAR": str(jar),
+            "FAKE_LOG": str(fake_dir / "calls.tsv"),
+            "FAKE_DIR": str(fake_dir),
+            "TMPDIR": str(tmp_parent),
+            "BAUKIT_GATE_WORKERS": "2",
+            "SLEEP_LABELS": "Alpha:IndInit:IndInv",
+        }
+        proc = start_process(
+            ["sh", str(root / "models/apalache.sh")],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+        deadline = time.monotonic() + RENDEZVOUS_SECONDS
+        marker = fake_dir / "Alpha:IndInit:IndInv.started"
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(marker.exists())
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=RENDEZVOUS_SECONDS)
+        self.assertEqual(list(tmp_parent.iterdir()), [])
+
+
+class ParallelTlcCheckTests(unittest.TestCase):
+    def make_workspace(self, models: dict[str, dict[str, str]]) -> tuple[Path, Path, Path]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        models_dir = root / "models"
+        models_dir.mkdir()
+        (models_dir / "check.sh").write_text(
+            (ROOT / "models/check.sh").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        for name, files in models.items():
+            model_dir = models_dir / name
+            model_dir.mkdir()
+            for filename, body in files.items():
+                (model_dir / filename).write_text(body, encoding="utf-8")
+        bin_dir = root / "bin"
+        write_executable(bin_dir / "java", FAKE_TLC_JAVA)
+        jar = root / "tla2tools.jar"
+        jar.write_text("", encoding="utf-8")
+        fake_dir = root / "fake"
+        fake_dir.mkdir()
+        return root, jar, fake_dir
+
+    def run_check(
+        self,
+        root: Path,
+        jar: Path,
+        fake_dir: Path,
+        *args: str,
+        extra_env: dict[str, str] | None = None,
+    ):
+        log_file = fake_dir / "calls.tsv"
+        counts_file = fake_dir / "counts.txt"
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "TLA2TOOLS_JAR": str(jar),
+            "FAKE_LOG": str(log_file),
+            "FAKE_DIR": str(fake_dir),
+            "BAUKIT_GATE_COUNTS": str(counts_file),
+        }
+        if extra_env:
+            env.update(extra_env)
+        result = run_process(
+            ["sh", str(root / "models/check.sh"), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        calls = (
+            [line.split("\t") for line in log_file.read_text(encoding="utf-8").splitlines()]
+            if log_file.exists()
+            else []
+        )
+        counts = counts_file.read_text(encoding="utf-8").strip() if counts_file.exists() else ""
+        return result, calls, counts
+
+    def test_models_run_concurrently_with_isolated_metadirs_and_bounded_workers(self):
+        models = {
+            "Alpha": {
+                "Alpha.tla": "MODULE Alpha\n",
+                "Alpha.cfg": "INVARIANTS Safety\n",
+                "Alpha_alt_fixed.cfg": "INVARIANTS Safety\n",
+                "Alpha_current.cfg": "INVARIANTS Safety\n",
+            },
+            "Zeta": {
+                "Zeta.tla": "MODULE Zeta\n",
+                "Zeta.cfg": "PROPERTY Live\n",
+                "Zeta_resync_current.cfg": "PROPERTY Live\n",
+            },
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        result, calls, counts = self.run_check(
+            root,
+            jar,
+            fake_dir,
+            extra_env={
+                "BAUKIT_GATE_WORKERS": "4",
+                "TLC_WORKERS": "4",
+                "PARTNERS": "Zeta.cfg Zeta_resync_current.cfg",
+            },
+        )
+        expected_runs = 5
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(calls), expected_runs)
+        self.assertEqual(counts, f"checked {expected_runs} TLC runs")
+        meta_dirs = [row[2] for row in calls]
+        tmp_dirs = [row[3] for row in calls]
+        self.assertEqual(len(set(meta_dirs)), expected_runs, meta_dirs)
+        self.assertEqual(len(set(tmp_dirs)), expected_runs, tmp_dirs)
+
+        by_cfg = {row[0]: row for row in calls}
+        self.assertEqual(by_cfg["Alpha_current.cfg"][4], "yes")
+        self.assertEqual(by_cfg["Zeta_resync_current.cfg"][4], "no")
+        for row in calls:
+            self.assertLessEqual(int(row[1]), 3, calls)
+
+        lines = result.stdout.splitlines()
+        self.assertEqual(
+            [re.sub(r":.*", "", line) for line in lines],
+            [
+                "ok    Alpha/Alpha.cfg",
+                "ok    Alpha/Alpha_alt_fixed.cfg",
+                "ok    Zeta/Zeta.cfg",
+                "ok    Alpha/Alpha_current.cfg (expected violation)",
+                "ok    Zeta/Zeta_resync_current.cfg (expected violation)",
+            ],
+        )
+
+    def test_tlc_workers_override_and_budget_bounds_are_respected(self):
+        models = {
+            "Alpha": {
+                "Alpha.tla": "MODULE Alpha\n",
+                "Alpha.cfg": "PROPERTY Live\n",
+                "Alpha_current.cfg": "INVARIANTS Safety\n",
+            },
+            "Beta": {
+                "Beta.tla": "MODULE Beta\n",
+                "Beta.cfg": "INVARIANTS Safety\n",
+            },
+        }
+        cases = (
+            ("4", "2", 2),
+            ("4", "1", 1),
+            ("1", "4", 1),
+            ("8", "4", 4),
+        )
+        for budget, tlc_workers, max_seen in cases:
+            with self.subTest(budget=budget, tlc_workers=tlc_workers):
+                root, jar, fake_dir = self.make_workspace(models)
+                result, calls, counts = self.run_check(
+                    root,
+                    jar,
+                    fake_dir,
+                    extra_env={"BAUKIT_GATE_WORKERS": budget, "TLC_WORKERS": tlc_workers},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(counts, "checked 3 TLC runs")
+                for row in calls:
+                    self.assertLessEqual(int(row[1]), max_seen, calls)
+
+    def test_failing_run_reports_failure_and_validates_inputs(self):
+        models = {
+            "Alpha": {
+                "Alpha.tla": "MODULE Alpha\n",
+                "Alpha.cfg": "INVARIANTS Safety\n",
+                "Alpha_current.cfg": "INVARIANTS Safety\n",
+            },
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        result, calls, counts = self.run_check(
+            root,
+            jar,
+            fake_dir,
+            extra_env={"BAUKIT_GATE_WORKERS": "2", "FAIL_CFGS": "Alpha.cfg"},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("FAIL  Alpha/Alpha.cfg expected pass:", result.stdout)
+        self.assertEqual(counts, "checked 1 TLC runs")
+
+        bad_workers, _, _ = self.run_check(root, jar, fake_dir, extra_env={"TLC_WORKERS": "0"})
+        usage_exit = 2
+        self.assertEqual(bad_workers.returncode, usage_exit)
+        self.assertIn("TLC_WORKERS must be a positive integer", bad_workers.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

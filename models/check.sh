@@ -6,9 +6,9 @@
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
 # lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
 # models; models/trace-check.sh runs the trace specs.
-# The passing runs take TLC_WORKERS workers one after another. Beside them, one small JVM runs the
-# configs that stop at a violation. They are short, so it has one worker and skips the optimizing
-# compiler.
+# Independent configs run concurrently within a bounded thread budget
+# (BAUKIT_GATE_WORKERS, else TLC_WORKERS, else 4), respecting TLC_WORKERS as
+# the per-JVM worker cap. Each run uses its own -metadir and java.io.tmpdir.
 # Usage: models/check.sh [Name ...]
 set -eu
 
@@ -18,79 +18,157 @@ if [ ! -f "$jar" ]; then
     printf 'missing %s; run scripts/install-deploy-tools.sh --only tla2tools\n' "$jar" >&2
     exit 1
 fi
-workers=${TLC_WORKERS:-4}
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT INT TERM
 
-tlc() {
-    dir=$1
-    spec=$2
-    cfg=$3
-    shift 3
-    # TLC copies its standard modules into java.io.tmpdir and deletes them at the end. Two runs that
-    # share the directory delete each other's modules.
-    mkdir -p "$scratch/tmp-$(basename "$cfg" .cfg)"
-    (
-        cd "$dir"
-        java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$scratch/tmp-$(basename "$cfg" .cfg)" -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
-            -cleanup -metadir "$scratch/states-$(basename "$cfg" .cfg)" \
-            -config "$cfg" "$spec.tla"
-    ) >"$(log_of "$cfg")" 2>&1 || true
+require_positive_integer() {
+    case $2 in
+        '' | *[!0-9]* | 0)
+            printf 'check.sh: %s must be a positive integer, got %s\n' "$1" "$2" >&2
+            exit 2
+            ;;
+    esac
 }
 
-log_of() {
-    printf '%s/%s.log' "$scratch" "$(basename "$1" .cfg)"
+if [ -n "${TLC_WORKERS:-}" ]; then
+    require_positive_integer TLC_WORKERS "$TLC_WORKERS"
+fi
+if [ -n "${BAUKIT_GATE_WORKERS:-}" ]; then
+    require_positive_integer BAUKIT_GATE_WORKERS "$BAUKIT_GATE_WORKERS"
+fi
+budget=${BAUKIT_GATE_WORKERS:-${TLC_WORKERS:-4}}
+tlc_cap=${TLC_WORKERS:-$budget}
+if [ "$tlc_cap" -gt "$budget" ]; then
+    tlc_cap=$budget
+fi
+
+tab=$(printf '\t')
+scratch=$(mktemp -d)
+worker_pids=''
+child_pid=''
+
+cleanup() {
+    if [ -n "$child_pid" ]; then
+        kill "$child_pid" 2>/dev/null || true
+        wait "$child_pid" 2>/dev/null || true
+        child_pid=''
+    fi
+    if [ -n "$worker_pids" ]; then
+        for pid in $worker_pids; do
+            kill "$pid" 2>/dev/null || true
+        done
+        for pid in $worker_pids; do
+            wait "$pid" 2>/dev/null || true
+        done
+        worker_pids=''
+    fi
+    rm -rf "$scratch"
+}
+trap 'cleanup' EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+tlc() {
+    idx=$1
+    dir=$2
+    spec=$3
+    cfg=$4
+    tlc_workers=$5
+    shift 5
+    tmp_dir="$scratch/tmp-$idx"
+    state_dir="$scratch/states-$idx"
+    log="$scratch/job-$idx.log"
+    # TLC copies its standard modules into java.io.tmpdir and deletes them at the end. Two runs that
+    # share the directory delete each other's modules.
+    mkdir -p "$tmp_dir"
+    (
+        cd "$dir"
+        exec java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$tmp_dir" -cp "$jar" tlc2.TLC \
+            -workers "$tlc_workers" -deadlock -cleanup -metadir "$state_dir" \
+            -config "$cfg" "$spec.tla"
+    ) >"$log" 2>&1 &
+    child_pid=$!
+    wait "$child_pid" || true
+    child_pid=''
 }
 
 summary() {
-    grep -E '^[0-9]+ states generated|is violated|was violated|were violated|No error has been found|^Finished in' "$1" | tr '\n' ' '
+    grep -E '^[0-9]+ states generated|is violated|was violated|were violated|No error has been found|^Finished in' "$1" | tr '\n' ' ' || true
 }
 
-fail() {
-    printf 'FAIL  %s/%s expected %s: %s\n' "$1" "$2" "$3" "$(summary "$(log_of "$2")")"
-    tail -n 40 "$(log_of "$2")"
-}
-
-check_pass() {
-    tlc "$root/$1" "$1" "$2"
-    log=$(log_of "$2")
-    if grep -q 'No error has been found' "$log"; then
-        printf 'ok    %s/%s: %s\n' "$1" "$2" "$(summary "$log")"
+run_job() {
+    idx=$1
+    slot_workers=$2
+    IFS="$tab" read -r spec cfg expect heavy <"$scratch/job-$idx.meta"
+    log="$scratch/job-$idx.log"
+    out="$scratch/job-$idx.out"
+    if [ "$expect" = violation ] && [ "$heavy" = no ]; then
+        tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers" -Xmx1g -XX:TieredStopAtLevel=1
     else
-        fail "$1" "$2" pass
+        tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers"
     fi
-}
-
-check_violation() {
-    tlc "$root/$1" "$1" "$2" -Xmx1g -XX:TieredStopAtLevel=1
-    log=$(log_of "$2")
-    if grep -qE 'is violated|was violated|were violated' "$log"; then
-        printf 'ok    %s/%s (expected violation): %s\n' "$1" "$2" "$(summary "$log")"
-    else
-        fail "$1" "$2" violation
-    fi
-}
-
-passing_runs() {
-    for spec in "$@"; do
-        if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$spec.cfg" ]; then
-            printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$spec" "$spec" "$spec"
-            continue
+    if [ "$expect" = pass ]; then
+        if grep -q 'No error has been found' "$log"; then
+            printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
+            printf 'pass\n' >"$scratch/job-$idx.status"
+        else
+            {
+                printf 'FAIL  %s/%s expected pass: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                tail -n 40 "$log"
+            } >"$out"
+            printf 'fail\n' >"$scratch/job-$idx.status"
         fi
-        check_pass "$spec" "$spec.cfg"
-        for cfg in "$root/$spec/$spec"_*_fixed.cfg; do
-            [ ! -f "$cfg" ] || check_pass "$spec" "$(basename "$cfg")"
-        done
+    else
+        if grep -qE 'is violated|was violated|were violated' "$log"; then
+            printf 'ok    %s/%s (expected violation): %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
+            printf 'pass\n' >"$scratch/job-$idx.status"
+        else
+            {
+                printf 'FAIL  %s/%s expected violation: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                tail -n 40 "$log"
+            } >"$out"
+            printf 'fail\n' >"$scratch/job-$idx.status"
+        fi
+    fi
+}
+
+run_worker() {
+    slot_workers=$1
+    trap - EXIT
+    child_pid=''
+    trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' INT TERM
+    for idx in $queue_ids; do
+        mkdir "$scratch/claimed.$idx" 2>/dev/null || continue
+        run_job "$idx" "$slot_workers"
     done
 }
 
-violating_runs() {
-    workers=1
-    for spec in "$@"; do
-        for cfg in "$root/$spec/$spec"*_current.cfg; do
-            [ ! -f "$cfg" ] || check_violation "$spec" "$(basename "$cfg")"
-        done
-    done
+is_heavy_cfg() {
+    grep -qE '^[[:space:]]*PROPERT(Y|IES)([[:space:]]|$)' "$1"
+}
+
+total_jobs=0
+failures=0
+passed=0
+pass_heavy_ids=''
+viol_heavy_ids=''
+standard_ids=''
+
+enqueue_run() {
+    spec=$1
+    cfg=$2
+    expect=$3
+    total_jobs=$((total_jobs + 1))
+    if is_heavy_cfg "$root/$spec/$cfg"; then
+        heavy=yes
+        if [ "$expect" = pass ]; then
+            pass_heavy_ids="$total_jobs $pass_heavy_ids"
+        else
+            viol_heavy_ids="$total_jobs $viol_heavy_ids"
+        fi
+    else
+        heavy=no
+        standard_ids="$standard_ids $total_jobs"
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$spec" "$cfg" "$expect" "$heavy" >"$scratch/job-$total_jobs.meta"
 }
 
 if [ "$#" -eq 0 ]; then
@@ -103,11 +181,80 @@ if [ "$#" -eq 0 ]; then
     done
 fi
 
-violating_runs "$@" >"$scratch/violating" &
-passing_runs "$@" >"$scratch/passing"
-wait "$!"
-cat "$scratch/passing" "$scratch/violating"
+for spec in "$@"; do
+    if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$spec.cfg" ]; then
+        printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$spec" "$spec" "$spec"
+        failures=$((failures + 1))
+        continue
+    fi
+    enqueue_run "$spec" "$spec.cfg" pass
+    for cfg in "$root/$spec/$spec"_*_fixed.cfg; do
+        [ ! -f "$cfg" ] || enqueue_run "$spec" "$(basename "$cfg")" pass
+    done
+done
 
-passed=$(cat "$scratch/passing" "$scratch/violating" | grep -c '^ok    ' || true)
+for spec in "$@"; do
+    for cfg in "$root/$spec/$spec"*_current.cfg; do
+        [ ! -f "$cfg" ] || enqueue_run "$spec" "$(basename "$cfg")" violation
+    done
+done
+
+queue_ids="$pass_heavy_ids $viol_heavy_ids $standard_ids"
+
+if [ "$total_jobs" -gt 0 ]; then
+    max_jvms=8
+    if [ "$total_jobs" -eq 1 ] || [ "$budget" -eq 1 ]; then
+        for idx in $queue_ids; do
+            run_job "$idx" "$tlc_cap"
+        done
+    else
+        if [ "$tlc_cap" -eq 1 ]; then
+            primary_workers=1
+        elif [ "$budget" -ge 6 ]; then
+            primary_workers=4
+            [ "$primary_workers" -le "$tlc_cap" ] || primary_workers=$tlc_cap
+        else
+            primary_workers=$((budget - 1))
+            [ "$primary_workers" -le "$tlc_cap" ] || primary_workers=$tlc_cap
+        fi
+        extra_slots=$((budget - primary_workers))
+        max_extra=$((total_jobs - 1))
+        if [ "$extra_slots" -gt "$max_extra" ]; then
+            extra_slots=$max_extra
+        fi
+        if [ $((1 + extra_slots)) -gt "$max_jvms" ]; then
+            extra_slots=$((max_jvms - 1))
+        fi
+
+        run_worker "$primary_workers" &
+        worker_pids="$!"
+        slot=0
+        while [ "$slot" -lt "$extra_slots" ]; do
+            run_worker 1 &
+            worker_pids="$worker_pids $!"
+            slot=$((slot + 1))
+        done
+        for pid in $worker_pids; do
+            wait "$pid" || true
+        done
+        worker_pids=''
+    fi
+fi
+
+idx=1
+while [ "$idx" -le "$total_jobs" ]; do
+    if [ -f "$scratch/job-$idx.out" ]; then
+        cat "$scratch/job-$idx.out"
+    else
+        printf 'FAIL  internal error: TLC job %s produced no output\n' "$idx"
+    fi
+    if [ -f "$scratch/job-$idx.status" ] && [ "$(cat "$scratch/job-$idx.status")" = pass ]; then
+        passed=$((passed + 1))
+    else
+        failures=$((failures + 1))
+    fi
+    idx=$((idx + 1))
+done
+
 [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked $passed TLC runs" >>"$BAUKIT_GATE_COUNTS"
-! grep -q '^FAIL  ' "$scratch/passing" "$scratch/violating"
+[ "$failures" -eq 0 ]
