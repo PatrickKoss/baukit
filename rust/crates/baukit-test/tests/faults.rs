@@ -5,7 +5,7 @@ use std::{
 };
 
 use baukit_test::{
-    PostgresTestOptions, Toxic, ToxicDirection, start_redis, start_redis_with_stable_port,
+    PostgresTestOptions, RedisTestOptions, Toxic, ToxicDirection, start_redis_with_stable_port,
     start_toxiproxy,
 };
 use sqlx::{Connection as _, PgConnection};
@@ -93,9 +93,9 @@ async fn redis_restart_keeps_url() -> TestResult {
         .trim_start_matches("redis://")
         .trim_end_matches('/')
         .to_owned();
-    redis.fault().stop().await?;
+    redis.fault()?.stop().await?;
     assert!(TcpStream::connect(&address).await.is_err());
-    redis.fault().start().await?;
+    redis.fault()?.start().await?;
     let mut stream = TcpStream::connect(&address).await?;
     assert_eq!(ping(&mut stream).await?, PONG);
     Ok(())
@@ -104,7 +104,10 @@ async fn redis_restart_keeps_url() -> TestResult {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn redis_ping_stalls_while_paused() -> TestResult {
-    let redis = start_redis().await?;
+    let redis = RedisTestOptions::new()
+        .with_own_container("pauses and resumes Redis")
+        .start()
+        .await?;
     let address = redis
         .connection_url()
         .trim_start_matches("redis://")
@@ -112,13 +115,13 @@ async fn redis_ping_stalls_while_paused() -> TestResult {
         .to_owned();
     let mut stream = TcpStream::connect(&address).await?;
     assert_eq!(ping(&mut stream).await?, PONG);
-    redis.fault().pause().await?;
+    redis.fault()?.pause().await?;
     assert!(
         tokio::time::timeout(STALLED_QUERY_BUDGET, ping(&mut stream))
             .await
             .is_err()
     );
-    redis.fault().resume().await?;
+    redis.fault()?.resume().await?;
     let mut fresh = TcpStream::connect(&address).await?;
     assert_eq!(ping(&mut fresh).await?, PONG);
     Ok(())
@@ -127,10 +130,13 @@ async fn redis_ping_stalls_while_paused() -> TestResult {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn toxiproxy_latency_delays_replies() -> TestResult {
-    let redis = start_redis().await?;
+    let redis = RedisTestOptions::new()
+        .with_own_container("proxied through Toxiproxy")
+        .start()
+        .await?;
     let toxiproxy = start_toxiproxy().await?;
     let proxy = toxiproxy
-        .proxy_container("redis", redis.container(), 6379)
+        .proxy_container("redis", redis.container().ok_or("no container")?, 6379)
         .await?;
     let mut stream = TcpStream::connect(proxy.address()).await?;
     assert_eq!(ping(&mut stream).await?, PONG);
@@ -158,10 +164,13 @@ async fn toxiproxy_latency_delays_replies() -> TestResult {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn toxiproxy_reset_peer_resets_the_connection() -> TestResult {
-    let redis = start_redis().await?;
+    let redis = RedisTestOptions::new()
+        .with_own_container("proxied through Toxiproxy")
+        .start()
+        .await?;
     let toxiproxy = start_toxiproxy().await?;
     let proxy = toxiproxy
-        .proxy_container("redis", redis.container(), 6379)
+        .proxy_container("redis", redis.container().ok_or("no container")?, 6379)
         .await?;
     proxy
         .add_toxic(
@@ -190,10 +199,13 @@ async fn toxiproxy_reset_peer_resets_the_connection() -> TestResult {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn toxiproxy_timeout_holds_then_closes_the_connection() -> TestResult {
-    let redis = start_redis().await?;
+    let redis = RedisTestOptions::new()
+        .with_own_container("proxied through Toxiproxy")
+        .start()
+        .await?;
     let toxiproxy = start_toxiproxy().await?;
     let proxy = toxiproxy
-        .proxy_container("redis", redis.container(), 6379)
+        .proxy_container("redis", redis.container().ok_or("no container")?, 6379)
         .await?;
     proxy
         .add_toxic(

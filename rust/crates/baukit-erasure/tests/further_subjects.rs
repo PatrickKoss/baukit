@@ -12,7 +12,7 @@ use baukit_jobs::MemoryJobStore;
 use tokio::sync::Barrier;
 
 const ROUNDS: usize = 20;
-const BLOCKED: Duration = Duration::from_millis(300);
+const BLOCKED: Duration = Duration::from_millis(100);
 const DEADLOCK: Duration = Duration::from_secs(10);
 
 /// One account with two logins. Every erasure waits until both know each other's subject.

@@ -1,7 +1,7 @@
 #![cfg(test)]
 use crate::support::resources;
 
-use baukit_test::StartContainer as _;
+use baukit_test::KeycloakTestContainer;
 use std::{
     error::Error,
     sync::Arc,
@@ -23,11 +23,6 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use testcontainers::{
-    GenericBuildableImage, ImageExt,
-    core::{IntoContainerPort, WaitFor, logs::LogFrame},
-    runners::AsyncBuilder,
-};
 use tokio::net::TcpListener;
 
 struct Subject;
@@ -98,63 +93,9 @@ async fn rejected(client: &Client, resource: &str, access: &str) -> Result<(), B
     Ok(())
 }
 
-type KeycloakContainer = testcontainers::ContainerAsync<testcontainers::GenericImage>;
 type ServerHandle = tokio::task::JoinHandle<std::io::Result<()>>;
 
 const POLICY_CACHE_TTL: Duration = Duration::from_secs(1);
-
-async fn start_keycloak() -> Result<(KeycloakContainer, String), Box<dyn Error>> {
-    let image = GenericBuildableImage::new("baukit-mcp-keycloak-test", "26.8.2")
-        .with_dockerfile_string(include_str!("keycloak.Dockerfile"))
-        .build_image()
-        .await?;
-    let container = image
-        .with_exposed_port(8080.tcp())
-        .with_wait_for(WaitFor::message_on_stdout("Listening on:"))
-        .with_env_var("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
-        .with_env_var("KC_BOOTSTRAP_ADMIN_PASSWORD", "test-admin-password")
-        .with_env_var("JAVA_OPTS_KC_HEAP", "-Xms128m -Xmx512m")
-        .with_env_var("JAVA_OPTS_APPEND", "-XX:ActiveProcessorCount=2")
-        .with_log_consumer(|frame: &LogFrame| {
-            eprint!("{}", String::from_utf8_lossy(frame.bytes()));
-        })
-        .with_cmd([
-            "start",
-            "--optimized",
-            "--http-enabled=true",
-            "--hostname-strict=false",
-        ])
-        .with_labels(baukit_test::container_labels())
-        .start_container()
-        .await?;
-    let base = format!(
-        "http://127.0.0.1:{}",
-        container.get_host_port_ipv4(8080).await?
-    );
-    Ok((container, base))
-}
-
-async fn admin_token(client: &Client, base: &str) -> Result<String, Box<dyn Error>> {
-    let admin: Value = client
-        .post(format!(
-            "{base}/realms/master/protocol/openid-connect/token"
-        ))
-        .form(&[
-            ("grant_type", "password"),
-            ("client_id", "admin-cli"),
-            ("username", "admin"),
-            ("password", "test-admin-password"),
-        ])
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    Ok(admin["access_token"]
-        .as_str()
-        .ok_or("admin token")?
-        .to_owned())
-}
 
 fn realm_clients(resource: &str) -> Vec<Value> {
     let mut clients: Vec<Value> = [("mcp", &resource.to_owned(), None), ("wrong", &"https://other.example/mcp".to_owned(), None), ("expired", &resource.to_owned(), Some("1"))].into_iter()
@@ -169,12 +110,43 @@ fn realm_clients(resource: &str) -> Vec<Value> {
     clients
 }
 
-async fn create_realm(client: &Client, base: &str, resource: &str) -> Result<(), Box<dyn Error>> {
-    let admin = admin_token(client, base).await?;
-    client.post(format!("{base}/admin/realms")).bearer_auth(admin)
-        .json(&json!({"realm":"mcp-test","enabled":true,"sslRequired":"none","clientScopes":[{"name":"basic","protocol":"openid-connect","attributes":{"include.in.token.scope":"false"},"protocolMappers":[{"name":"sub","protocol":"openid-connect","protocolMapper":"oidc-sub-mapper","config":{"introspection.token.claim":"true","access.token.claim":"true"}}]},{"name":"items:read","protocol":"openid-connect","attributes":{"include.in.token.scope":"true"}}],"clients":realm_clients(resource),"users":[{"username":"mcp-user","firstName":"MCP","lastName":"Test","email":"mcp-user@example.test","enabled":true,"emailVerified":true,"credentials":[{"type":"password","value":"test-user-password","temporary":false}]}]}))
-        .send().await?.error_for_status()?;
-    Ok(())
+fn realm_json(resource: &str) -> Value {
+    json!({
+        "realm": "mcp-test",
+        "enabled": true,
+        "sslRequired": "none",
+        "clientScopes": [
+            {
+                "name": "basic",
+                "protocol": "openid-connect",
+                "attributes": {"include.in.token.scope": "false"},
+                "protocolMappers": [{
+                    "name": "sub",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-sub-mapper",
+                    "config": {
+                        "introspection.token.claim": "true",
+                        "access.token.claim": "true"
+                    }
+                }]
+            },
+            {
+                "name": "items:read",
+                "protocol": "openid-connect",
+                "attributes": {"include.in.token.scope": "true"}
+            }
+        ],
+        "clients": realm_clients(resource),
+        "users": [{
+            "username": "mcp-user",
+            "firstName": "MCP",
+            "lastName": "Test",
+            "email": "mcp-user@example.test",
+            "enabled": true,
+            "emailVerified": true,
+            "credentials": [{"type": "password", "value": "test-user-password", "temporary": false}]
+        }]
+    })
 }
 
 async fn start_mcp_server(
@@ -410,10 +382,11 @@ async fn real_keycloak_audience_expiry_protocol_introspection_and_logout()
 -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let resource = format!("http://{}/mcp", listener.local_addr()?);
-    let (_container, base) = start_keycloak().await?;
+    let keycloak =
+        KeycloakTestContainer::start("mcp-test", serde_json::to_vec(&realm_json(&resource))?)
+            .await?;
     let client = baukit_test::test_http_client().no_proxy().build()?;
-    create_realm(&client, &base, &resource).await?;
-    let issuer = format!("{base}/realms/mcp-test");
+    let issuer = keycloak.issuer();
     let server = start_mcp_server(listener, &issuer, &resource).await?;
     let access = token(&client, &issuer, "mcp").await?;
     let access = access["access_token"].as_str().ok_or("active token")?;

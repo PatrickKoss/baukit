@@ -409,7 +409,10 @@ where
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn namespaced_store_stays_inside_its_tenant_acl() -> Result<(), Box<dyn Error>> {
-    let fixture = baukit_test::start_redis().await?;
+    let fixture = baukit_test::RedisTestOptions::new()
+        .with_own_container("creates server-wide Redis ACL users and lists KEYS *")
+        .start()
+        .await?;
     let admin = redis::Client::open(fixture.connection_url())?;
     let mut admin = admin.get_multiplexed_async_connection().await?;
     create_tenant_user(&mut admin).await?;

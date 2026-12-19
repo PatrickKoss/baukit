@@ -562,9 +562,14 @@ proxy ports.
 use std::time::Duration;
 use baukit_test::{Toxic, ToxicDirection};
 
-let redis = baukit_test::start_redis().await?;
+let redis = baukit_test::RedisTestOptions::new()
+    .with_own_container("proxied through Toxiproxy")
+    .start()
+    .await?;
 let toxiproxy = baukit_test::start_toxiproxy().await?;
-let proxy = toxiproxy.proxy_container("redis", redis.container(), 6379).await?;
+let proxy = toxiproxy
+    .proxy_container("redis", redis.container().ok_or("no container")?, 6379)
+    .await?;
 let toxic = proxy
     .add_toxic(
         Toxic::Latency { latency: Duration::from_millis(500), jitter: Duration::ZERO },

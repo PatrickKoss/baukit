@@ -202,7 +202,7 @@ async fn whole_call_timeout_cancels_token_acquisition_before_deletion() -> Resul
     let adapter = adapter(&server)?;
     let mut attempt = tokio::spawn(async move {
         tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(100),
             adapter.delete_account("subject"),
         )
         .await

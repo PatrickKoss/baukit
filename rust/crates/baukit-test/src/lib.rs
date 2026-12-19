@@ -190,7 +190,11 @@ pub use jwt::{
     MockWrongSecretAnswer, authorization_header, hs256_token, rs256_token, rs256_token_with_key_id,
     unsigned_token,
 };
-pub use keycloak::{KeycloakLogin, KeycloakTestContainer, KeycloakTestError};
+pub use keycloak::{
+    KeycloakLogin, KeycloakTestContainer, KeycloakTestError, KeycloakTestOptions,
+    SHARED_KEYCLOAK_ADMIN_PASSWORD_VAR, SHARED_KEYCLOAK_ADMIN_USERNAME_VAR,
+    SHARED_KEYCLOAK_URL_VAR,
+};
 pub use limits::{
     LimitsConformanceError, LiveRowLimitAdapter, NamedIngress, NamedOutput,
     assert_ingress_reason_code_parity, assert_limit_boundaries, assert_reason_code_conformance,
@@ -243,8 +247,9 @@ pub use purge_horizon::{
     assert_purge_horizon_conformance, check_purge_horizon_conformance,
 };
 pub use redis::{
-    REDIS_IMAGE_TAG, RedisSentinelTestContainer, RedisTestContainer, RedisTestError, start_redis,
-    start_redis_sentinel, start_redis_with_stable_port,
+    REDIS_IMAGE_TAG, RedisSentinelTestContainer, RedisTestContainer, RedisTestError,
+    RedisTestOptions, SHARED_REDIS_URL_VAR, start_redis, start_redis_sentinel,
+    start_redis_with_stable_port,
 };
 pub use replay_safe_mutation::{
     CommitCheckpoint, InjectedRollback, ReplayConformanceError, ReplayConformanceInputs,
