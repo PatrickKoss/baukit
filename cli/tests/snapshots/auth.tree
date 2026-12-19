@@ -456,8 +456,8 @@ f67444977ab6208e87b93c9e06de2b618396b1ad2442a35efe91298ab2d1b588  mobile/src/set
 ab40ea87a58330d2ae754cd9d830218d22bd02b862f14c3a773aa1c12878594b  mobile/src/settings/settings-screen.tsx
 92293d12fee156b4de060d7602ea84a920bb5994b9b835039954eb9eeb3291ed  mobile/src/sign-in/client-hook.ts
 39c4debc277e47e4fe076fe65ada8951232d964a94d73df2bf22911a0050d8db  mobile/src/sign-in/port.ts
-4e14854901b3798720a7cfa6113237ae3e20056d166a6b76ccb4553c50e91880  mobile/src/sign-in/qa-bootstrap.test.ts
-0f68796fb0f5ffe857ab362081bd890716a41af20dff0701816a6c0c66226e70  mobile/src/sign-in/qa-bootstrap.ts
+6c07dfc96ddf0a167dbe6135c3ea9ce3a1d4836eb3bc9bdc8921ebf4da9a5abf  mobile/src/sign-in/qa-bootstrap.test.ts
+dbc15bebdff05727644611df540ac6f7e1283f4ed528c8cd623a59c20204a778  mobile/src/sign-in/qa-bootstrap.ts
 03a07fbe41d0b8a1ce8cc411ae2c6c4990444b3153bf9520ad03e7f966f8cc49  mobile/src/sign-in/redirect-hook.ts
 28d1af2627142c8774e11ac0bc80ac65ea911d6fedb0b1680a911402c8917091  mobile/src/sign-in-layout.test.tsx
 9cc1a1537e3bcae3b2ee409089db8e48ac3827c1ba051f2f23ccb6635be94808  mobile/src/sign-in-return.ts

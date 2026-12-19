@@ -28,6 +28,14 @@ export function redirectQaSessionBootstrapPath(path: string, scheme: string): st
   return undefined;
 }
 
+function parseExpiresInSeconds(raw: string | null): number | undefined {
+  const parsed = raw === null || raw.trim() === '' ? DEFAULT_EXPIRES_IN_SECONDS : Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > MAX_EXPIRES_IN_SECONDS) {
+    return undefined;
+  }
+  return parsed;
+}
+
 export function parseQaSessionBootstrapUrl(
   url: string,
   scheme: string,
@@ -35,36 +43,21 @@ export function parseQaSessionBootstrapUrl(
 ): OidcSession | undefined {
   const hashIndex = url.indexOf('#');
   if (hashIndex < 0) return undefined;
-  const route = url.slice(0, hashIndex).split('?', 1)[0];
-  if (
-    route !== `${scheme}://${QA_SESSION_BOOTSTRAP_PATH}` &&
-    route !== `/${QA_SESSION_BOOTSTRAP_PATH}`
-  ) {
+  if (redirectQaSessionBootstrapPath(url.slice(0, hashIndex), scheme) === undefined) {
     return undefined;
   }
   const params = new URLSearchParams(url.slice(hashIndex + 1));
   const accessToken = params.get('access_token')?.trim() ?? '';
   if (accessToken === '') return undefined;
-  const decoded = unverifiedSignInSessionFromJwt(accessToken);
-  const subject = decoded?.user.id;
+  const subject = unverifiedSignInSessionFromJwt(accessToken)?.user.id;
   if (typeof subject !== 'string' || subject === '') return undefined;
-  const rawExpires = params.get('expires_in');
-  const parsedExpires =
-    rawExpires === null || rawExpires.trim() === ''
-      ? DEFAULT_EXPIRES_IN_SECONDS
-      : Number(rawExpires);
-  if (
-    !Number.isFinite(parsedExpires) ||
-    parsedExpires <= 0 ||
-    parsedExpires > MAX_EXPIRES_IN_SECONDS
-  ) {
-    return undefined;
-  }
+  const expiresIn = parseExpiresInSeconds(params.get('expires_in'));
+  if (expiresIn === undefined) return undefined;
   return {
     subject,
     accessToken,
     issuedAt: now,
-    expiresAt: now + Math.round(parsedExpires * 1000),
+    expiresAt: now + Math.round(expiresIn * 1000),
   };
 }
 

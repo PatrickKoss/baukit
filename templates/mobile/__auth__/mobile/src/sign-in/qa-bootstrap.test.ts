@@ -2,17 +2,19 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import type { OidcSession, SecureStoragePort } from '@baukit/auth-native';
 import { Platform } from 'react-native';
 
-let initialUrl: string | null = null;
-const urlListeners: Array<(event: { readonly url: string }) => void> = [];
+type UrlListener = (event: { readonly url: string }) => void;
+
+let mockInitialUrl: string | null = null;
+const mockUrlListeners: UrlListener[] = [];
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: { expoConfig: { extra: {} } },
 }));
 jest.mock('expo-linking', () => ({
-  getInitialURL: () => Promise.resolve(initialUrl),
-  addEventListener: (_event: string, listener: (event: { readonly url: string }) => void) => {
-    urlListeners.push(listener);
+  getInitialURL: () => Promise.resolve(mockInitialUrl),
+  addEventListener: (_event: string, listener: UrlListener) => {
+    mockUrlListeners.push(listener);
     return { remove: jest.fn() };
   },
 }));
@@ -33,7 +35,9 @@ function unsignedJwt(payload: unknown): string {
   return `header.${encoded.replace(/=+$/u, '')}.signature`;
 }
 
-function memoryStorage(): SecureStoragePort & { readonly values: Map<string, string> } {
+function memoryStorage(): SecureStoragePort & {
+  readonly values: Map<string, string>;
+} {
   const values = new Map<string, string>();
   return {
     values,
@@ -57,7 +61,10 @@ function stubClient(): SignInClient {
     subscribeSessionExpired: jest.fn(() => () => undefined),
     accessToken: jest.fn(() => Promise.resolve(undefined)),
     signIn: jest.fn(() =>
-      Promise.resolve({ status: 'cancelled' as const, reason: 'cancel' as const }),
+      Promise.resolve({
+        status: 'cancelled' as const,
+        reason: 'cancel' as const,
+      }),
     ),
     signOut: jest.fn(() => Promise.resolve({ providerLogout: 'completed' as const })),
     clearSession: jest.fn(() => Promise.resolve()),
@@ -65,13 +72,16 @@ function stubClient(): SignInClient {
 }
 
 afterEach(() => {
-  initialUrl = null;
-  urlListeners.length = 0;
+  mockInitialUrl = null;
+  mockUrlListeners.length = 0;
   registerSignInRedirector(undefined);
 });
 
 describe('QA session bootstrap', () => {
-  const validToken = unsignedJwt({ sub: 'qa-user-1', exp: Math.floor(Date.now() / 1000) + 300 });
+  const validToken = unsignedJwt({
+    sub: 'qa-user-1',
+    exp: Math.floor(Date.now() / 1000) + 300,
+  });
 
   it('keeps the default client hook fail-closed without Metro QA swap', () => {
     const base = stubClient();
@@ -114,7 +124,10 @@ describe('QA session bootstrap', () => {
       });
       expect(wrapped).toBe(base);
     } finally {
-      Object.defineProperty(Platform, 'OS', { value: originalOs, configurable: true });
+      Object.defineProperty(Platform, 'OS', {
+        value: originalOs,
+        configurable: true,
+      });
     }
   });
 
@@ -159,7 +172,7 @@ describe('QA session bootstrap', () => {
   it('seeds SecureStore and notifies subscribers on initial and incoming deep links when enabled', async () => {
     const storage = memoryStorage();
     const base = stubClient();
-    initialUrl = `app://${QA_SESSION_BOOTSTRAP_PATH}#access_token=${validToken}&expires_in=60`;
+    mockInitialUrl = `app://${QA_SESSION_BOOTSTRAP_PATH}#access_token=${validToken}&expires_in=60`;
     const wrapped = decorateSignInClient(base, {
       storage,
       storageKeyPrefix: 'app.local-oidc',
@@ -168,8 +181,8 @@ describe('QA session bootstrap', () => {
       now: () => 5_000,
     });
 
-    expect(applySignInRedirector(initialUrl)).toBe('/');
-    const observed: Array<OidcSession | undefined> = [];
+    expect(applySignInRedirector(mockInitialUrl)).toBe('/');
+    const observed: (OidcSession | undefined)[] = [];
     const unsubscribe = wrapped.subscribe((next) => observed.push(next));
     const session = await wrapped.initialize();
     expect(session?.subject).toBe('qa-user-1');
@@ -178,8 +191,13 @@ describe('QA session bootstrap', () => {
     expect(storage.values.has('app.local-oidc.session')).toBe(true);
     expect(observed).toHaveLength(1);
 
-    const nextToken = unsignedJwt({ sub: 'qa-user-2', exp: Math.floor(Date.now() / 1000) + 300 });
-    urlListeners[0]?.({ url: `app://${QA_SESSION_BOOTSTRAP_PATH}#access_token=${nextToken}` });
+    const nextToken = unsignedJwt({
+      sub: 'qa-user-2',
+      exp: Math.floor(Date.now() / 1000) + 300,
+    });
+    mockUrlListeners[0]?.({
+      url: `app://${QA_SESSION_BOOTSTRAP_PATH}#access_token=${nextToken}`,
+    });
     await Promise.resolve();
     await Promise.resolve();
     expect(wrapped.session()?.subject).toBe('qa-user-2');
