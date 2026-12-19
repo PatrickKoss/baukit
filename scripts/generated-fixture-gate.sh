@@ -21,8 +21,23 @@ export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescri
 
 # The fixture step is granted few cores and shares the host, so the flavor's branches split the grant.
 fixture_workers=${BAUKIT_GATE_WORKERS:-$CARGO_BUILD_JOBS}
-require_pinned_nextest generated-fixture-gate
-trap 'stop_fixture_branches; remove_shared_postgres' EXIT
+only_image=${BAUKIT_FIXTURE_ONLY_IMAGE:-0}
+skip_image=${BAUKIT_FIXTURE_SKIP_IMAGE:-0}
+if [[ "$only_image" == 1 && "$skip_image" == 1 ]]; then
+    echo "BAUKIT_FIXTURE_ONLY_IMAGE and BAUKIT_FIXTURE_SKIP_IMAGE cannot both be 1" >&2
+    exit 2
+fi
+if [[ "$only_image" != 1 ]]; then
+    require_pinned_nextest generated-fixture-gate
+fi
+shared_stack_info=""
+teardown_shared_stack() {
+    if [[ -n "${shared_stack_info:-}" && -f "$shared_stack_info" ]]; then
+        python3 scripts/web-session-stack.py --teardown-stack "$shared_stack_info"
+    fi
+    shared_stack_info=""
+}
+trap 'stop_fixture_branches; teardown_shared_stack || true; remove_shared_postgres' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -52,15 +67,238 @@ ensure_shared_postgres() {
     fi
 }
 
+# Computes per-client targeted test plans by diffing `$fixture` against `$covering/$name`.
+# Writes shell variable assignments to `$plan_file` so all parallel branches share the exact plan.
+plan_fixture_diff_tests() {
+    local cur_root=$1 ref_root=$2 app_name=$3 has_mcp=$4 plan_file=$5
+    python3 - "$cur_root" "$ref_root" "$app_name" "$has_mcp" >"$plan_file" <<'PY'
+import re
+import shlex
+import sys
+from pathlib import Path
+
+cur_root, ref_root = Path(sys.argv[1]), Path(sys.argv[2])
+app_name, has_mcp = sys.argv[3], sys.argv[4] == "true"
+TEST_RE = re.compile(r"\.test\.[cm]?[jt]sx?$")
+
+
+def diff_files(cur: Path, ref: Path, ignore_prefixes: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    def walk(base: Path) -> dict[str, bytes]:
+        if not base.is_dir():
+            return {}
+        found: dict[str, bytes] = {}
+        for path in base.rglob("*"):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(base).as_posix()
+            if any(rel == pre or rel.startswith(pre + "/") for pre in ignore_prefixes):
+                continue
+            found[rel] = path.read_bytes()
+        return found
+
+    cur_files, ref_files = walk(cur), walk(ref)
+    changed = sorted(rel for rel, data in cur_files.items() if ref_files.get(rel) != data)
+    removed = sorted(set(ref_files) - set(cur_files))
+    return changed, removed
+
+
+def is_backend_non_test_file(rel: str) -> bool:
+    name = Path(rel).name
+    return (
+        rel.endswith(".md")
+        or name in (".dockerignore", "Dockerfile", "image-smoke.env")
+        or name.startswith("Dockerfile.")
+    )
+
+
+def plan_backend() -> tuple[str, str]:
+    cur, ref = cur_root / "backend", ref_root / "backend"
+    if not cur.is_dir():
+        return "skip", ""
+    changed, removed = diff_files(cur, ref, ignore_prefixes=("target",))
+    if not changed and not removed:
+        return "skip", ""
+    # Any removed file that is not provably non-test-affecting fails closed to full.
+    for rel in removed:
+        if not is_backend_non_test_file(rel):
+            return "full", ""
+    terms: set[str] = set()
+    for rel in changed:
+        if is_backend_non_test_file(rel):
+            continue
+        if rel == "openapi.json":
+            terms.add("test(/^openapi_drift::/)")
+            continue
+        if rel == "tests/tool_drift.rs" and has_mcp:
+            # tool_drift runs explicitly in backend_checks below.
+            continue
+        if rel.startswith("tests/"):
+            parts = rel.split("/")
+            if len(parts) == 2 and parts[1].endswith(".rs"):
+                stem = parts[1][:-3]
+                if stem not in ("main", "tool_drift"):
+                    terms.add(f"test(/^{stem}::/)")
+                    continue
+            elif len(parts) >= 3 and parts[1] not in ("support", "snapshots", "fixtures"):
+                terms.add(f"test(/^{parts[1]}::/)")
+                continue
+            elif rel.startswith("tests/snapshots/"):
+                match = re.match(r"tests/snapshots/integration__([^_]+(?:_[^_]+)*?)__", rel)
+                if match:
+                    terms.add(f"test(/^{match.group(1)}::/)")
+                    continue
+        # Any unmapped file (crates/**, Cargo.toml, Cargo.lock, migrations/**,
+        # tests/main.rs, tests/support/*, tests/fixtures/*, etc.) fails closed to full.
+        return "full", ""
+    if not terms:
+        return "skip", ""
+    expr = " | ".join(sorted(terms))
+    if has_mcp:
+        expr = f"({expr}) & not binary_id({app_name}-mcp::tool_drift)"
+    return "targeted", expr
+
+
+def is_ts_non_unit_test_file(rel: str) -> bool:
+    name = Path(rel).name
+    return (
+        rel.endswith(".md")
+        or name in (".env.example", ".gitignore", "knip.json")
+        or rel.startswith(("docs/", "public/", "scripts/", "nginx/", "e2e/"))
+    )
+
+
+def is_ts_global_config(rel: str) -> bool:
+    name = Path(rel).name
+    return (
+        name
+        in (
+            "package.json",
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+            "metro.config.js",
+            "app.json",
+            "app.config.ts",
+            "app.config.js",
+        )
+        or name.startswith(("tsconfig", "vitest.config.", "jest.config."))
+    )
+
+
+def plan_ts_client(
+    subdir: str, *, ignore_prefixes: tuple[str, ...] = (), always_include: tuple[str, ...] = ()
+) -> tuple[str, list[str], bool, bool, bool]:
+    cur, ref = cur_root / subdir, ref_root / subdir
+    if not cur.is_dir():
+        return "skip", [], False, False, False
+    changed, removed = diff_files(cur, ref, ignore_prefixes=ignore_prefixes)
+    if not changed and not removed:
+        return "skip", [], False, False, False
+    touched = changed + removed
+    headers = any(rel.startswith(("nginx/", "csp/")) for rel in touched)
+    e2e = any(
+        rel.startswith("e2e/")
+        and not rel.startswith(("e2e/screenshots/", "e2e/stack/"))
+        and rel != "e2e/qa.config.ts"
+        for rel in touched
+    )
+    screenshots = any(
+        rel.startswith("e2e/screenshots/") or rel.startswith("e2e/playwright.config")
+        for rel in touched
+    )
+    all_tests = sorted(
+        path.relative_to(cur).as_posix()
+        for path in cur.rglob("*")
+        if path.is_file()
+        and TEST_RE.search(path.name)
+        and not path.relative_to(cur).as_posix().startswith("scripts/")
+    )
+    test_bodies = {
+        test_rel: (cur / test_rel).read_text(encoding="utf-8", errors="ignore")
+        for test_rel in all_tests
+    }
+    matched_tests: set[str] = set()
+    # Any removed file that is not provably outside unit-test scope fails closed to full.
+    for rel in removed:
+        if is_ts_non_unit_test_file(rel):
+            continue
+        return "full", [], headers, e2e, screenshots
+    for rel in changed:
+        if is_ts_non_unit_test_file(rel):
+            continue
+        if is_ts_global_config(rel):
+            return "full", [], headers, e2e, screenshots
+        if TEST_RE.search(Path(rel).name):
+            matched_tests.add(rel)
+            continue
+        if (
+            rel == "privacy-manifest.json"
+            and "src/privacy-manifest.test.ts" in always_include
+            and (cur / "src/privacy-manifest.test.ts").is_file()
+        ):
+            matched_tests.add("src/privacy-manifest.test.ts")
+            continue
+        if rel.startswith(("src/", "app/", "csp/")) and rel.endswith(
+            (".ts", ".tsx", ".js", ".jsx", ".json")
+        ):
+            stem = Path(rel).stem
+            if stem == "index":
+                return "full", [], headers, e2e, screenshots
+            pattern = re.compile(rf"['\"](?:[^'\"]*/)?{re.escape(stem)}(?:\.[a-z]+)?['\"]")
+            file_matches = {
+                test_rel for test_rel, body in test_bodies.items() if pattern.search(body)
+            }
+            if not file_matches:
+                return "full", [], headers, e2e, screenshots
+            matched_tests.update(file_matches)
+            continue
+        # Any other unknown changed file fails closed to full.
+        return "full", [], headers, e2e, screenshots
+    selected = set(matched_tests)
+    for test_rel in always_include:
+        if (cur / test_rel).is_file():
+            selected.add(test_rel)
+    return "targeted", sorted(selected), headers, e2e, screenshots
+
+
+def emit_array(name: str, items: list[str]) -> None:
+    joined = " ".join(shlex.quote(item) for item in items)
+    print(f"{name}=({joined})")
+
+
+b_mode, b_filter = plan_backend()
+w_mode, w_tests, w_headers, w_e2e, w_shots = plan_ts_client("web")
+m_mode, m_tests, _, _, _ = plan_ts_client(
+    "mobile",
+    ignore_prefixes=("scripts/qa",),
+    always_include=("src/privacy-manifest.test.ts",),
+)
+print(f"diff_backend_mode={shlex.quote(b_mode)}")
+print(f"diff_backend_filter={shlex.quote(b_filter)}")
+print(f"diff_web_mode={shlex.quote(w_mode)}")
+emit_array("diff_web_tests", w_tests)
+print(f"diff_web_headers={'true' if w_headers else 'false'}")
+print(f"diff_web_e2e={'true' if w_e2e else 'false'}")
+print(f"diff_web_screenshots={'true' if w_shots else 'false'}")
+print(f"diff_mobile_mode={shlex.quote(m_mode)}")
+emit_array("diff_mobile_tests", m_tests)
+PY
+}
+
 # Each backend flavor's tests, Docker-gated ones included, against the lane's shared PostgreSQL
 # server, then the doctests nextest skips. The MCP tool_drift test runs on its own below.
 fixture_backend_tests() {
     local filter=()
-    if "$mcp"; then filter=(-E "not binary_id($name-mcp::tool_drift)"); fi
+    if [[ -n "${1:-}" ]]; then
+        filter=(-E "$1")
+    elif "$mcp"; then
+        filter=(-E "not binary_id($name-mcp::tool_drift)")
+    fi
     fixture_cargo nextest run --manifest-path "$fixture/backend/Cargo.toml" --workspace \
         --all-targets --run-ignored all --no-fail-fast \
         --test-threads "$backend_workers" "${filter[@]}"
-    fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
+    if [[ -z "${1:-}" ]]; then
+        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
+    fi
 }
 
 # The branches below run at the same time. None writes a file another one reads: the
@@ -71,8 +309,11 @@ backend_checks() {
     export CARGO_BUILD_JOBS=$backend_workers
     fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
     fixture_cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
-    if [[ -z "$tests_in" ]]; then
+    if [[ "$backend_tests_mode" == full ]]; then
         fixture_backend_tests
+    elif [[ "$backend_tests_mode" == targeted ]]; then
+        echo "Diff against $tests_in selected backend filter: $diff_backend_filter"
+        fixture_backend_tests "$diff_backend_filter"
     fi
     helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
     helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
@@ -110,7 +351,7 @@ image_checks() {
 
 web_checks() {
     export VITEST_MAX_WORKERS=$client_workers E2E_WORKERS=$client_workers
-    corepack pnpm --dir "$fixture/web" install --frozen-lockfile
+    install_fixture_node_modules "$fixture/web"
     corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
     corepack pnpm --dir "$fixture/web" build
     corepack pnpm --dir "$fixture/web" lint
@@ -118,13 +359,29 @@ web_checks() {
     if [[ "$flavor" == web ]]; then
         sh "$fixture/web/scripts/image-smoke.sh"
     fi
-    if [[ -z "$tests_in" ]]; then
+    if [[ "$web_tests_mode" == full ]]; then
         corepack pnpm --dir "$fixture/web" run test:coverage
         corepack pnpm --dir "$fixture/web" run test:scripts
         scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
         corepack pnpm --dir "$fixture/web" exec playwright install chromium
         scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
         sh "$fixture/web/scripts/screenshots.sh"
+    elif [[ "$web_tests_mode" == targeted ]]; then
+        if ((${#diff_web_tests[@]})); then
+            echo "Diff against $tests_in selected ${#diff_web_tests[@]} web tests"
+            corepack pnpm --dir "$fixture/web" exec vitest run "${diff_web_tests[@]}"
+        fi
+        corepack pnpm --dir "$fixture/web" run test:scripts
+        if "$diff_web_headers"; then
+            scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
+        fi
+        if "$diff_web_e2e"; then
+            corepack pnpm --dir "$fixture/web" exec playwright install chromium
+            scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
+        fi
+        if "$diff_web_screenshots"; then
+            sh "$fixture/web/scripts/screenshots.sh"
+        fi
     fi
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
         corepack pnpm --dir "$fixture/web" run check:bundle
@@ -132,14 +389,20 @@ web_checks() {
 }
 
 mobile_checks() {
-    corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
+    install_fixture_node_modules "$fixture/mobile"
     corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
     # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
     EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
     corepack pnpm --dir "$fixture/mobile" run typecheck
     corepack pnpm --dir "$fixture/mobile" lint
-    if [[ -z "$tests_in" ]]; then
+    if [[ "$mobile_tests_mode" == full ]]; then
         corepack pnpm --dir "$fixture/mobile" run test:coverage --maxWorkers="$client_workers"
+        corepack pnpm --dir "$fixture/mobile" run test:scripts
+    elif [[ "$mobile_tests_mode" == targeted ]]; then
+        if ((${#diff_mobile_tests[@]})); then
+            echo "Diff against $tests_in selected ${#diff_mobile_tests[@]} mobile tests"
+            corepack pnpm --dir "$fixture/mobile" exec jest --maxWorkers="$client_workers" "${diff_mobile_tests[@]}"
+        fi
         corepack pnpm --dir "$fixture/mobile" run test:scripts
     else
         corepack pnpm --dir "$fixture/mobile" exec jest src/privacy-manifest.test.ts
@@ -161,7 +424,7 @@ if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
     cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
 fi
 prepare_fixture_build_dir
-if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
+if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 && "$only_image" != 1 ]]; then
     corepack pnpm --dir typescript install --frozen-lockfile
     scripts/build-fixture-ts-packages.sh
 fi
@@ -169,7 +432,7 @@ fi
 flavors=(backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos platform-standalone platform)
 if (($#)); then flavors=("$@"); fi
 tla2tools_jar="${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools"
-if printf '%s\n' "${flavors[@]}" | grep -q '^platform'; then
+if [[ "$only_image" != 1 ]] && printf '%s\n' "${flavors[@]}" | grep -q '^platform'; then
     scripts/install-deploy-tools.sh --only tla2tools
 fi
 # Flavors run in parallel lanes and their compose stacks publish host ports, so each flavor gets
@@ -189,6 +452,14 @@ flavor_port_offset() {
     exit 2
 }
 
+covering_flags_for() {
+    case "$1" in
+        combined) covering_flags=(--backend --mobile --web) ;;
+        auth) covering_flags=(--backend --mobile --web --worker --auth oidc --mcp) ;;
+        *) echo "unknown covering fixture flavor: $1" >&2; exit 2 ;;
+    esac
+}
+
 report_flavor() {
     if [[ -n "${previous:-}" ]]; then echo "Fixture flavor $previous took $((SECONDS - flavor_started)) s"; fi
 }
@@ -202,39 +473,86 @@ for flavor in "${flavors[@]}"; do
     flavor_started=$SECONDS
     backend=false mobile=false web=false mcp=false
     name=fixture
-    # A flavor whose client trees equal those of `tests_in` leaves the test suites to that flavor.
+    # Exact-subset flavors (tests_mode=exact) skip suites proven identical to combined.
+    # Diff-deduped flavors (tests_mode=diff) run 100% of fmt/lint/clippy/typecheck/build and scope
+    # tests by structural file diff against their covering superset (`tests_in`), plus mandatory
+    # flavor-specific checks. Set BAUKIT_FIXTURE_FULL_TESTS=1 to force full test suites.
     tests_in=""
+    tests_mode=full
     case "$flavor" in
-        backend) flags=(--backend); backend=true tests_in=combined ;;
-        web) flags=(--web); web=true tests_in=combined ;;
-        mobile) flags=(--mobile); name="mobile-fixture"; mobile=true tests_in=combined ;;
+        backend) flags=(--backend); backend=true tests_in=combined tests_mode=exact ;;
+        web) flags=(--web); web=true tests_in=combined tests_mode=exact ;;
+        mobile) flags=(--mobile); name="mobile-fixture"; mobile=true tests_in=combined tests_mode=exact ;;
         mobile-pwa) flags=(--mobile --pwa); mobile=true ;;
-        mobile-pwa-auth) flags=(--backend --mobile --pwa --auth oidc); name="mobile-pwa-auth-fixture"; backend=true mobile=true ;;
+        mobile-pwa-auth) flags=(--backend --mobile --pwa --auth oidc); name="mobile-pwa-auth-fixture"; backend=true mobile=true tests_in=auth tests_mode=diff ;;
         combined) flags=(--backend --mobile --web); backend=true mobile=true web=true ;;
-        mcp) flags=(--backend --mcp --auth oidc); backend=true mcp=true ;;
+        mcp) flags=(--backend --mcp --auth oidc); backend=true mcp=true tests_in=auth tests_mode=diff ;;
         auth) flags=(--backend --mobile --web --worker --auth oidc --mcp); name=long-product-name-fixture; backend=true mobile=true web=true mcp=true ;;
-        clerk|workos) flags=(--backend --mobile --web --auth "$flavor" --mcp); name="$flavor-provider-fixture"; backend=true mobile=true web=true mcp=true ;;
-        platform-standalone) flags=(--backend --platform --web); name=platform-standalone-fixture; backend=true web=true ;;
-        platform) flags=(--backend --platform --worker --web --auth oidc); name=platform-fixture; backend=true web=true ;;
+        clerk|workos) flags=(--backend --mobile --web --auth "$flavor" --mcp); name="$flavor-provider-fixture"; backend=true mobile=true web=true mcp=true tests_in=auth tests_mode=diff ;;
+        platform-standalone) flags=(--backend --platform --web); name=platform-standalone-fixture; backend=true web=true tests_in=combined tests_mode=diff ;;
+        platform) flags=(--backend --platform --worker --web --auth oidc); name=platform-fixture; backend=true web=true tests_in=auth tests_mode=web-exact ;;
         *) echo "unknown fixture flavor: $flavor" >&2; exit 2 ;;
     esac
+    if [[ "${BAUKIT_FIXTURE_FULL_TESTS:-0}" == 1 ]]; then
+        tests_in=""
+        tests_mode=full
+    fi
     flags+=(--port-offset "$(flavor_port_offset "$flavor")")
     echo "Checking generated fixture: $flavor"
     fresh_fixture_dir "$fixture_parent/$flavor"
     cli/target/debug/baukit new "$name" "${flags[@]}" --dir "$fixture_parent/$flavor" --baukit-path rust
     fixture="$fixture_parent/$flavor/$name"
+    if [[ "$only_image" == 1 ]]; then
+        if ! "$backend"; then
+            echo "BAUKIT_FIXTURE_ONLY_IMAGE=1 requires a backend flavor, got: $flavor" >&2
+            exit 2
+        fi
+        ensure_shared_postgres
+        image_checks
+        continue
+    fi
+    backend_tests_mode=full
+    web_tests_mode=full
+    mobile_tests_mode=full
+    diff_backend_mode=""
+    diff_backend_filter=""
+    diff_web_mode=""
+    diff_web_tests=()
+    diff_web_headers=false
+    diff_web_e2e=false
+    diff_web_screenshots=false
+    diff_mobile_mode=""
+    diff_mobile_tests=()
     if [[ -n "$tests_in" ]]; then
-        # Prove the skipped suites run in combined: its client trees must match, except the files
-        # mobile's own checks below cover.
         covering="$fixture_parent/$flavor-$tests_in"
         fresh_fixture_dir "$covering"
-        cli/target/debug/baukit new "$name" --backend --mobile --web \
+        covering_flags_for "$tests_in"
+        cli/target/debug/baukit new "$name" "${covering_flags[@]}" \
             --port-offset "$(flavor_port_offset "$flavor")" --dir "$covering" --baukit-path rust
-        for client in backend web mobile; do
-            if [[ -d "$fixture/$client" ]]; then
-                diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"
-            fi
-        done
+        if [[ "$tests_mode" == exact ]]; then
+            # Prove the skipped suites run in combined: its client trees must match, except the
+            # files mobile's own checks below cover.
+            for client in backend web mobile; do
+                if [[ -d "$fixture/$client" ]]; then
+                    diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"
+                fi
+            done
+            backend_tests_mode=skip
+            web_tests_mode=skip
+            mobile_tests_mode=skip
+        elif [[ "$tests_mode" == web-exact ]]; then
+            # Prove platform's web tree matches auth's web tree byte-for-byte; backend runs full.
+            diff -r "$fixture/web" "$covering/$name/web"
+            web_tests_mode=skip
+        elif [[ "$tests_mode" == diff ]]; then
+            plan_file="$fixture_parent/$flavor/diff-test-plan.sh"
+            plan_fixture_diff_tests "$fixture" "$covering/$name" "$name" "$mcp" "$plan_file"
+            # shellcheck source=/dev/null
+            . "$plan_file"
+            backend_tests_mode=$diff_backend_mode
+            web_tests_mode=$diff_web_mode
+            mobile_tests_mode=$diff_mobile_mode
+        fi
     fi
     # The fixture sits inside this checkout; stop mise at its parent so it reads only the fixture's mise.toml.
     mise_ceiling="$fixture_parent/$flavor"
@@ -243,13 +561,13 @@ for flavor in "${flavors[@]}"; do
         (cd "$fixture" && MISE_CEILING_PATHS="$mise_ceiling" mise exec -- sh scripts/repo-lint.sh "$step")
     done
     split_fixture_workers
-    if "$backend" && [[ -z "$tests_in" ]]; then
+    if "$backend" && [[ "$backend_tests_mode" != skip || ( "$flavor" == auth && "$skip_image" != 1 ) ]]; then
         ensure_shared_postgres
     fi
     if "$backend"; then start_fixture_branch backend backend_checks "$fixture_parent/$flavor"; fi
     if "$web"; then start_fixture_branch web web_checks "$fixture_parent/$flavor"; fi
     if "$mobile"; then start_fixture_branch mobile mobile_checks "$fixture_parent/$flavor"; fi
-    if [[ "$flavor" == auth ]]; then
+    if [[ "$flavor" == auth && "$skip_image" != 1 ]]; then
         start_fixture_branch image image_checks "$fixture_parent/$flavor"
     fi
     wait_fixture_branches
@@ -262,11 +580,13 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/$client" exec baukit-lint-audit
         rm -rf "$fixture/.git"
     fi
-    if [[ "$flavor" == auth || "$flavor" == clerk || "$flavor" == workos ]]; then
-        python3 scripts/web-session-stack.py "$fixture"
-    fi
     if [[ "$flavor" == auth ]]; then
-        python3 scripts/mcp-remote-smoke.py "$fixture"
+        shared_stack_info="$fixture_parent/$flavor/shared-stack.json"
+        python3 scripts/web-session-stack.py "$fixture" --keep-stack-info "$shared_stack_info"
+        python3 scripts/mcp-remote-smoke.py "$fixture" --reuse-stack "$shared_stack_info"
+        teardown_shared_stack
+    elif [[ "$flavor" == clerk || "$flavor" == workos ]]; then
+        python3 scripts/web-session-stack.py "$fixture"
     fi
 done
 report_flavor

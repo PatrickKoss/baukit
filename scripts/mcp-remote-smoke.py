@@ -300,11 +300,13 @@ def mcp_environment(
     }
 
 
-def run_backend(fixture: Path, repository: Path, ports: FixturePorts) -> None:
+def run_backend(
+    fixture: Path, repository: Path, ports: FixturePorts, service: str = "smoke"
+) -> None:
     name = fixture.name
     prefix = name.upper().replace("-", "_")
     keycloak = f"localhost:{ports.keycloak}"
-    internal_jwks = f"http://smoke:{ports.keycloak}/realms/{name}/protocol/openid-connect/certs"
+    internal_jwks = f"http://{service}:{ports.keycloak}/realms/{name}/protocol/openid-connect/certs"
     environment = backend_environment(name, prefix, internal_jwks, ports)
     api_url = f"http://localhost:{ports.api}"
     resource = f"{api_url}/mcp"
@@ -363,7 +365,7 @@ def run_backend(fixture: Path, repository: Path, ports: FixturePorts) -> None:
                 stop_backend(backend)
 
 
-def run(fixture: Path, repository: Path) -> None:
+def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> None:
     run_process(
         [
             "cargo",
@@ -377,6 +379,31 @@ def run(fixture: Path, repository: Path) -> None:
         ],
         check=True,
     )
+    if reuse_stack is not None:
+        info = json.loads(reuse_stack.read_text(encoding="utf-8"))
+        service = info.get("service", "stack")
+        raw_ports = info["ports"]
+        ports = FixturePorts(raw_ports["api"], raw_ports["ops"], raw_ports["keycloak"])
+        compose = ["docker", "compose", "--project-name", info["project"]]
+        for compose_file in info["compose_files"]:
+            compose.extend(["--file", compose_file])
+        run_process(
+            [
+                *compose,
+                "exec",
+                "--no-TTY",
+                service,
+                "python3",
+                str(Path(__file__).resolve()),
+                str(fixture),
+                "--service",
+                service,
+                "--inside",
+                f"{ports.api},{ports.ops},{ports.keycloak}",
+            ],
+            check=True,
+        )
+        return
     ports = fixture_ports(fixture)
     if ports.keycloak is None:
         raise SystemExit(f"{fixture} has no Keycloak service")
@@ -452,13 +479,18 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--inside", metavar="API,OPS,KEYCLOAK")
+    parser.add_argument("--reuse-stack", type=Path, metavar="JSON")
+    parser.add_argument("--service", default="smoke")
     args = parser.parse_args()
     fixture, repository = args.fixture.resolve(), Path(__file__).resolve().parents[1]
     if args.inside is None:
-        run(fixture, repository)
+        reuse = args.reuse_stack
+        if reuse is None and os.environ.get("BAUKIT_SHARED_STACK_JSON"):
+            reuse = Path(os.environ["BAUKIT_SHARED_STACK_JSON"])
+        run(fixture, repository, reuse_stack=reuse.resolve() if reuse is not None else None)
         return
     api, ops, keycloak = (int(port) for port in args.inside.split(","))
-    run_backend(fixture, repository, FixturePorts(api, ops, keycloak))
+    run_backend(fixture, repository, FixturePorts(api, ops, keycloak), service=args.service)
 
 
 if __name__ == "__main__":

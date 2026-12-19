@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,11 @@ SPEC = importlib.util.spec_from_file_location("web_session_stack", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 STACK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(STACK)
+MCP_SCRIPT = Path(__file__).with_name("mcp-remote-smoke.py")
+MCP_SPEC = importlib.util.spec_from_file_location("mcp_remote_smoke_shared", MCP_SCRIPT)
+assert MCP_SPEC is not None and MCP_SPEC.loader is not None
+MCP = importlib.util.module_from_spec(MCP_SPEC)
+MCP_SPEC.loader.exec_module(MCP)
 PORTS = STACK.FixturePorts(api=8180, ops=9190, keycloak=8181)
 
 
@@ -100,6 +106,69 @@ class WebSessionStackTest(unittest.TestCase):
                 commands = [call.args[0] for call in mocked.call_args_list]
                 self.assertEqual(commands[-1][-2:], ["down", "--volumes"])
                 self.assertTrue(all("baukit-web-session-" in command[3] for command in commands))
+
+    def test_keep_stack_info_hands_off_to_mcp_smoke_and_teardown_cleans_up(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            info_path = Path(temporary) / "shared-stack.json"
+            with (
+                patch.object(STACK, "fixture_ports", return_value=PORTS),
+                patch.object(STACK, "run_process") as stack_run,
+            ):
+                STACK.run(Path("/repo/fixture"), Path("/repo"), keep_stack_info=info_path)
+
+            stack_commands = [call.args[0] for call in stack_run.call_args_list]
+            self.assertEqual(len(stack_commands), 2)
+            self.assertIn("up", stack_commands[0])
+            self.assertIn("exec", stack_commands[1])
+            self.assertTrue(info_path.is_file())
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+            override_path = Path(info["override_file"])
+            self.assertTrue(override_path.is_file())
+            self.assertEqual(info["service"], "stack")
+            self.assertEqual(info["ports"], {"api": 8180, "ops": 9190, "keycloak": 8181})
+
+            with patch.object(MCP, "run_process") as mcp_run:
+                MCP.run(Path("/repo/fixture"), Path("/repo"), reuse_stack=info_path)
+
+            mcp_commands = [call.args[0] for call in mcp_run.call_args_list]
+            self.assertEqual(len(mcp_commands), 2)
+            self.assertEqual(mcp_commands[0][:2], ["cargo", "build"])
+            exec_cmd = mcp_commands[1]
+            self.assertEqual(exec_cmd[:4], ["docker", "compose", "--project-name", info["project"]])
+            self.assertIn("exec", exec_cmd)
+            self.assertIn("--service", exec_cmd)
+            self.assertEqual(exec_cmd[exec_cmd.index("--service") + 1], "stack")
+            self.assertEqual(exec_cmd[-1], "8180,9190,8181")
+
+            with patch.object(STACK, "run_process") as teardown_run:
+                STACK.teardown_stack(info_path)
+                STACK.teardown_stack(info_path)
+
+            teardown_commands = [call.args[0] for call in teardown_run.call_args_list]
+            self.assertEqual(len(teardown_commands), 1)
+            self.assertEqual(teardown_commands[0][-3:], ["down", "--volumes", "--remove-orphans"])
+            self.assertFalse(info_path.exists())
+            self.assertFalse(override_path.exists())
+
+    def test_keep_stack_info_tears_down_and_removes_files_when_exec_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            info_path = Path(temporary) / "shared-stack.json"
+
+            def fail_exec(command: list[str], **_kwargs: object) -> None:
+                if "exec" in command:
+                    raise subprocess.CalledProcessError(1, command)
+
+            with (
+                patch.object(STACK, "fixture_ports", return_value=PORTS),
+                patch.object(STACK, "run_process", side_effect=fail_exec) as mocked,
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                STACK.run(Path("/repo/fixture"), Path("/repo"), keep_stack_info=info_path)
+
+            commands = [call.args[0] for call in mocked.call_args_list]
+            self.assertEqual(commands[-1][-3:], ["down", "--volumes", "--remove-orphans"])
+            self.assertFalse(info_path.exists())
+            self.assertFalse(info_path.with_name(f"{info_path.name}.compose.yaml").exists())
 
 
 if __name__ == "__main__":
