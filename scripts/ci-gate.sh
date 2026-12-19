@@ -229,7 +229,11 @@ step_runbook_queries() { counted scripts/runbook-queries.sh; }
 step_release_diff() { counted scripts/release-diff.sh; }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
-  e2e_artifacts=${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e}
+  e2e_artifacts=${BAUKIT_E2E_ARTIFACTS:-$repository_root/.ci-gate/platform-e2e}
+  case $e2e_artifacts in
+    /*) ;;
+    *) e2e_artifacts=$repository_root/$e2e_artifacts ;;
+  esac
   BAUKIT_E2E_ARTIFACTS="$e2e_artifacts" ./deploy/platform/e2e/run.sh ${BAUKIT_E2E_SHARD:+--shard "$BAUKIT_E2E_SHARD"}
   count junit "$e2e_artifacts/chainsaw-report.xml"
 }

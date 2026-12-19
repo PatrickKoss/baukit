@@ -75,6 +75,10 @@ gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
 set_run_paths() {
   cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/$1.lock}
   artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/$1}
+  case $artifacts_dir in
+    /*) ;;
+    *) artifacts_dir=$PWD/$artifacts_dir ;;
+  esac
 }
 set_run_paths platform-e2e
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}

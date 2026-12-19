@@ -234,7 +234,10 @@ run_worker() {
   child_pid=''
   trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' INT TERM
   for name in $targets; do
-    mkdir "$state/claim.$name" 2>/dev/null || continue
+    # uutils mkdir before 0.11 (Ubuntu 26.04) can return 0 on a concurrent EEXIST;
+    # noclobber uses O_EXCL directly in the shell
+    # (https://github.com/uutils/coreutils/commit/bf423f388d543b9180db6b7283d82b301f138913).
+    (set -o noclobber && : >"$state/claim.$name") 2>/dev/null || continue
     run_one_target "$name"
   done
 }

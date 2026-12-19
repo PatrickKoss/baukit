@@ -29,17 +29,21 @@ done
 label="${{spec}}:${{init}}:${{inv}}"
 printf '%s\\t%s\\t%s\\n' "$label" "$out_dir" "$tmp_dir" >> "$FAKE_LOG"
 : > "$FAKE_DIR/$label.started"
-for partner in ${{PARTNERS:-}}; do
-  [ "$partner" = "$label" ] && continue
-  waited=0
-  until [ -e "$FAKE_DIR/$partner.started" ]; do
-    [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 99
-    sleep 1
-    waited=$((waited + 1))
-  done
-done
+case " ${{PARTNERS:-}} " in
+  *" $label "*)
+    for partner in ${{PARTNERS:-}}; do
+      [ "$partner" = "$label" ] && continue
+      waited=0
+      until [ -e "$FAKE_DIR/$partner.started" ]; do
+        [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 99
+        sleep 1
+        waited=$((waited + 1))
+      done
+    done
+    ;;
+esac
 if [ -n "${{SLEEP_LABELS:-}}" ]; then
-  case " $SLEEP_LABELS " in *" $label "*) sleep 30 ;; esac
+  case " $SLEEP_LABELS " in *" $label "*) exec sleep 30 ;; esac
 fi
 echo "Total time: 1.2 sec"
 case " ${{FAIL_LABELS:-}} " in *" $label "*) exit 1 ;; esac
@@ -71,15 +75,19 @@ for arg in "$@"; do
 done
 printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$cfg" "$workers" "$meta_dir" "$tmp_dir" "$tiered" >> "$FAKE_LOG"
 : > "$FAKE_DIR/$cfg.started"
-for partner in ${{PARTNERS:-}}; do
-  [ "$partner" = "$cfg" ] && continue
-  waited=0
-  until [ -e "$FAKE_DIR/$partner.started" ]; do
-    [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 99
-    sleep 1
-    waited=$((waited + 1))
-  done
-done
+case " ${{PARTNERS:-}} " in
+  *" $cfg "*)
+    for partner in ${{PARTNERS:-}}; do
+      [ "$partner" = "$cfg" ] && continue
+      waited=0
+      until [ -e "$FAKE_DIR/$partner.started" ]; do
+        [ "$waited" -ge {RENDEZVOUS_SECONDS} ] && exit 99
+        sleep 1
+        waited=$((waited + 1))
+      done
+    done
+    ;;
+esac
 case " ${{FAIL_CFGS:-}} " in
   *" $cfg "*)
     echo "Error: unexpected failure"
@@ -417,7 +425,7 @@ class ParallelTlcCheckTests(unittest.TestCase):
             extra_env={"BAUKIT_GATE_WORKERS": "2", "FAIL_CFGS": "Alpha.cfg"},
         )
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 2, calls)
         self.assertIn("FAIL  Alpha/Alpha.cfg expected pass:", result.stdout)
         self.assertEqual(counts, "checked 1 TLC runs")
 

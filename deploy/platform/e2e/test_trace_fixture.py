@@ -413,6 +413,31 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("models trace --collect", called.read_text())
 
+    def test_check_traces_resolves_relative_out_before_cd_to_repo_root(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        called = tmp / "cli.calls"
+        cli = tmp / "baukit"
+        cli.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{called}"\n'
+            'printf "ok out/JobLease/worker.ndjson\\nok out/SyncPull/api.ndjson\\n"\n'
+        )
+        cli.chmod(0o755)
+        caller = tmp / "subdir"
+        out = caller / "rel-out"
+        (out / "traces").mkdir(parents=True)
+        env = clean_env(BAUKIT_CLI=str(cli))
+        result = process_runner.run_process(
+            ["bash", str(SCRIPT), "check-traces", "trace-x", "rel-out"],
+            cwd=caller,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"--collect {out / 'traces'} ", called.read_text())
+
     def needs_fixture(self, *suites):
         dirs = " ".join(f"'{E2E}/tests/{suite}'" if suite else f"'{E2E}/tests'" for suite in suites)
         script = f"source '{E2E}/run.sh'; test_dirs=({dirs}); needs_trace_fixture"

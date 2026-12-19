@@ -2,7 +2,7 @@
 // a status has a series only once a response had it, so a canary gets samples only from real traffic.
 /* global ngx -- njs defines ngx in every script: https://nginx.org/en/docs/njs/reference.html#ngx */
 const LATENCY_BUCKETS = ['0.05', '+Inf'];
-const ANSWERS_BEFORE_FADING = 30;
+const ANSWERS_BEFORE_FADING = 45;
 
 function answer(r, status, body) {
   ngx.shared.requests.incr(String(status), 1, 0);

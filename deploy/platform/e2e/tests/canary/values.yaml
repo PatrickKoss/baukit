@@ -58,11 +58,11 @@ canary:
   prometheusAddress: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
   progressDeadlineSeconds: 180
   analysis:
-    interval: 10s
+    interval: 15s
     threshold: 2
     stepWeight: 50
     maxWeight: 50
   metrics:
-    interval: 20s
+    interval: 30s
   traffic:
     enabled: true

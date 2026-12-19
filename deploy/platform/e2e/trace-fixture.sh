@@ -541,6 +541,10 @@ check_collect() {
 # Usage: check_traces RELEASE OUT. Validates the files in OUT/traces.
 check_traces() {
   local release=$1 out=$2 status=0 baukit=${BAUKIT_E2E_BAUKIT_BIN:-}
+  case $out in
+    /*) ;;
+    *) out=$PWD/$out ;;
+  esac
   if [[ -z $baukit ]]; then
     if [[ -n ${BAUKIT_CLI:-} && -x $BAUKIT_CLI ]]; then
       baukit=$BAUKIT_CLI
@@ -552,7 +556,11 @@ check_traces() {
   (cd "$repo_root" && "$baukit" models trace --collect "$out/traces" --models models) >"$out/collect.log" 2>&1 ||
     status=$?
   check_collect "$out/collect.log" || status=1
-  [[ $status == 0 ]] || { printf 'trace validation failed; see %s/collect.log\n' "$out" >&2; return 1; }
+  if [[ $status != 0 ]]; then
+    tail -n 40 "$out/collect.log" >&2 || true
+    printf 'trace validation failed; see %s/collect.log\n' "$out" >&2
+    return 1
+  fi
 }
 
 collect() {
