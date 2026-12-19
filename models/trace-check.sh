@@ -464,10 +464,10 @@ PY
             --worker-tmp-root "$scratch/workers"
         worker_jvm_opts=${TRACE_CHECK_WORKER_JVM_OPTS--XX:TieredStopAtLevel=1}
         if [ -n "$worker_jvm_opts" ]; then
-            # shellcheck disable=SC2086 # JVM flags are space-separated options
-            for opt in $worker_jvm_opts; do
-                set -- "$@" --worker-jvm-opt "$opt"
-            done
+            printf '%s\n' "$worker_jvm_opts" | tr ' \t' '\n' >"$scratch/worker-jvm-opts"
+            while IFS= read -r opt; do
+                [ -n "$opt" ] && set -- "$@" --worker-jvm-opt "$opt"
+            done <"$scratch/worker-jvm-opts"
         fi
         java -Xmx128m -XX:TieredStopAtLevel=1 -cp "$classes_dir:$jar" TraceBatchRunner "$@" &
         coordinator_pid=$!

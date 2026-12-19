@@ -323,8 +323,14 @@ kani_setup() {
 step_kani() {
   python3 scripts/list-proofs.py --check
   if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
-    # shellcheck disable=SC2086 # BAUKIT_GATE_RUST_PACKAGES is space-separated package names
-    counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py --packages ${BAUKIT_GATE_RUST_PACKAGES}
+    pkg_file=$(mktemp)
+    printf '%s\n' "$BAUKIT_GATE_RUST_PACKAGES" | tr ' \t' '\n' >"$pkg_file"
+    set --
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] && set -- "$@" "$pkg"
+    done <"$pkg_file"
+    rm -f "$pkg_file"
+    counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py --packages "$@"
   else
     counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py
   fi
