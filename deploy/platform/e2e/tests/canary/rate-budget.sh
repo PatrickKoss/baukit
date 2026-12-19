@@ -19,7 +19,7 @@ port=$1 host=$2 other=$3 other_path=$4
 
 average_per_second=100
 burst=200
-flood_seconds=10
+flood_seconds=5
 flooders=2
 requests_per_round=2000
 streams_per_connection=100

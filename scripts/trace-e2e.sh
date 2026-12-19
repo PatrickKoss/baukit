@@ -121,18 +121,30 @@ apply_revert() {
   fi
 }
 
+cli_bin() {
+  if [ -n "${BAUKIT_CLI:-}" ] && [ -x "$BAUKIT_CLI" ]; then
+    printf '%s\n' "$BAUKIT_CLI"
+    return 0
+  fi
+  printf '%s\n' "$CLI_TARGET/debug/baukit"
+}
+
 # The global cargo wrapper can keep serving a CLI whose include_dir! holds old templates, so the CLI
 # builds without a wrapper. cli/build.rs watches templates/, so cargo rebuilds it when they change.
 build_cli() {
+  if [ -n "${BAUKIT_CLI:-}" ] && [ -x "$BAUKIT_CLI" ]; then
+    return 0
+  fi
   RUSTC_WRAPPER='' cargo build --manifest-path "$REPO/cli/Cargo.toml" --bin baukit --target-dir "$CLI_TARGET"
 }
 
 generate_fixture() {
-  local parent=$1 name=$2
+  local parent=$1 name=$2 baukit
   build_cli
+  baukit=$(cli_bin)
   mkdir -p "$parent"
   rm -rf "${parent:?}/${name:?}"
-  "$CLI_TARGET/debug/baukit" new "$name" --backend --worker --web --auth oidc --dir "$parent" --baukit-path "$REPO/rust"
+  "$baukit" new "$name" --backend --worker --web --auth oidc --dir "$parent" --baukit-path "$REPO/rust"
   if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
     corepack pnpm --dir "$REPO/typescript" install --frozen-lockfile
     "$REPO/scripts/build-fixture-ts-packages.sh"
@@ -144,20 +156,22 @@ generate_fixture() {
 # The platform flavor of the generated-fixture gate. The web client is generated but not installed:
 # its scenarios drive only the backend.
 generate_platform_fixture() {
-  local parent=$1 name=$2
+  local parent=$1 name=$2 baukit
   build_cli
+  baukit=$(cli_bin)
   mkdir -p "$parent"
   rm -rf "${parent:?}/${name:?}"
-  "$CLI_TARGET/debug/baukit" new "$name" --backend --platform --worker --web --auth oidc --dir "$parent" \
+  "$baukit" new "$name" --backend --platform --worker --web --auth oidc --dir "$parent" \
     --baukit-path "$REPO/rust"
 }
 
 generate_backend_fixture() {
-  local parent=$1 name=$2
+  local parent=$1 name=$2 baukit
   build_cli
+  baukit=$(cli_bin)
   mkdir -p "$parent"
   rm -rf "${parent:?}/${name:?}"
-  "$CLI_TARGET/debug/baukit" new "$name" --backend --worker --dir "$parent" --baukit-path "$REPO/rust"
+  "$baukit" new "$name" --backend --worker --dir "$parent" --baukit-path "$REPO/rust"
 }
 
 # Copies rust/ into the fixture, because the image build context must hold the path dependencies.
@@ -167,16 +181,75 @@ copy_baukit_rust() {
 }
 
 build_images() {
-  local fixture=$1 repository=$2 tag=$3 target image
+  local fixture=$1 repository=$2 tag=$3 bake_file status=0
   copy_baukit_rust "$fixture"
-  for target in api worker migrate; do
-    image=$repository
-    [ "$target" = api ] || image=$repository-$target
-    docker build --target "$target" --file "$fixture/backend/Dockerfile" --tag "$image:$tag" \
-      --build-arg BAUKIT_TRACE_VALIDATION=1 --build-arg BACKEND_CONTEXT=backend \
-      --build-arg LIMITS_FILE=limits.json --build-arg BAUKIT_CONTEXT=baukit-rust \
-      --build-arg BAUKIT_DESTINATION="$REPO/rust" "$fixture"
-  done
+  bake_file=$(mktemp "${TMPDIR:-/tmp}/trace-e2e-bake.XXXXXX.json")
+  trap 'rm -f -- "${bake_file:-}"' EXIT INT TERM
+  python3 - "$fixture" "$repository" "$tag" "$REPO/rust" \
+    "${BAUKIT_BUILDKIT_CACHE_FROM:-}" "${BAUKIT_BUILDKIT_CACHE_TO:-}" >"$bake_file" <<'PY'
+import json
+import sys
+
+fixture, repository, tag, baukit_destination, cache_from, cache_to = sys.argv[1:7]
+
+
+def scoped_cache(spec: str, target: str) -> str:
+    parts = [part.strip() for part in spec.split(",") if part.strip()]
+    kind = next((part.split("=", 1)[1] for part in parts if part.startswith("type=")), "")
+    if kind == "gha":
+        for idx, part in enumerate(parts):
+            if part.startswith("scope="):
+                parts[idx] = f"{part}-{target}"
+                return ",".join(parts)
+        parts.append(f"scope=trace-fixture-{target}")
+        return ",".join(parts)
+    if kind == "local":
+        updated = False
+        for idx, part in enumerate(parts):
+            if part.startswith(("src=", "dest=")):
+                key, value = part.split("=", 1)
+                parts[idx] = f"{key}={value.rstrip('/')}/{target}"
+                updated = True
+        if updated:
+            return ",".join(parts)
+    if kind == "registry":
+        for idx, part in enumerate(parts):
+            if part.startswith("ref="):
+                key, value = part.split("=", 1)
+                parts[idx] = f"{key}={value}-{target}"
+                return ",".join(parts)
+    return spec
+
+
+targets = {}
+for name in ("api", "worker", "migrate"):
+    image = repository if name == "api" else f"{repository}-{name}"
+    entry = {
+        "context": fixture,
+        "dockerfile": "backend/Dockerfile",
+        "target": name,
+        "tags": [f"{image}:{tag}"],
+        "args": {
+            "BAUKIT_TRACE_VALIDATION": "1",
+            "BACKEND_CONTEXT": "backend",
+            "LIMITS_FILE": "limits.json",
+            "BAUKIT_CONTEXT": "baukit-rust",
+            "BAUKIT_DESTINATION": baukit_destination,
+        },
+    }
+    if cache_from:
+        entry["cache-from"] = [scoped_cache(cache_from, name)]
+    if cache_to:
+        entry["cache-to"] = [scoped_cache(cache_to, name)]
+    targets[name] = entry
+
+json.dump({"group": {"default": {"targets": ["api", "worker", "migrate"]}}, "target": targets}, sys.stdout, indent=2)
+sys.stdout.write("\n")
+PY
+  docker buildx bake --file "$bake_file" --load default || status=$?
+  rm -f -- "$bake_file"
+  trap - EXIT INT TERM
+  return "$status"
 }
 
 if [ "${1:-}" = backend-fixture ]; then
@@ -226,7 +299,7 @@ contains "$SCENARIOS" "$SCENARIO" || { echo "unknown scenario $SCENARIO (one of:
 
 APP=$(basename "$FIXTURE")
 PROJECT=${TRACE_E2E_PROJECT:-trace-e2e-$APP}
-BAUKIT_BIN=${BAUKIT_BIN:-$CLI_TARGET/debug/baukit}
+BAUKIT_BIN=${BAUKIT_BIN:-$(cli_bin)}
 TRACES=$OUT/traces
 OVERRIDE=$OUT/compose.override.yaml
 export BAUKIT_TRACE_USER BAUKIT_TRACE_HOST_DIR=$TRACES COMPOSE_PROJECT_NAME=$PROJECT

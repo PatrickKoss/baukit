@@ -415,7 +415,7 @@ spec:
                     containers:
                       - name: app
                         image: localhost/baukit-e2e/echo:local
-                        imagePullPolicy: Never
+                        imagePullPolicy: IfNotPresent
                         ports:
                           - name: http
                             containerPort: 8080

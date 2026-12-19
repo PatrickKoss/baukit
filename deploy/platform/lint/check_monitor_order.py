@@ -23,6 +23,9 @@ from flux_sources import SourceError, add_source_root_argument, kustomization_di
 CRD_BASE = "observability-stack"
 MONITOR_KIND = re.compile(r"^kind: (ServiceMonitor|PodMonitor|PrometheusRule)\s*$", re.M)
 FLUX_KUSTOMIZATION = "kustomize.toolkit.fluxcd.io/"
+FLUX_OCI_REPOSITORY = "source.toolkit.fluxcd.io/"
+PROMETHEUS_CRD_CHART = "/kube-prometheus-stack"
+PROMETHEUS_CRD_PATH = "/charts/crds/crds"
 
 
 def monitor_bases(rendered: Path, bases: set[str]) -> set[str]:
@@ -80,6 +83,32 @@ def reaches(name: str, targets: set[str], specs: dict[str, dict]) -> bool:
     return False
 
 
+def installs_monitoring_crds(path: Path) -> bool:
+    """True when the directory extracts kube-prometheus-stack CRDs via an OCIRepository."""
+    if not path.is_dir():
+        return False
+    extracted_sources: set[str] = set()
+    ks_sources: list[tuple[str, str]] = []
+    for yaml_file in sorted(path.glob("*.yaml")):
+        for doc in helm_yaml.parse_documents(helm_yaml.split_documents(yaml_file.read_text())):
+            api_version = doc.get("apiVersion", "")
+            kind = doc.get("kind")
+            spec = doc.get("spec") or {}
+            if kind == "OCIRepository" and FLUX_OCI_REPOSITORY in api_version:
+                url = str(spec.get("url", ""))
+                layer = spec.get("layerSelector") or {}
+                if url.endswith(PROMETHEUS_CRD_CHART) and layer.get("operation") == "extract":
+                    extracted_sources.add(doc.get("metadata", {}).get("name", ""))
+            elif kind == "Kustomization" and FLUX_KUSTOMIZATION in api_version:
+                ref = spec.get("sourceRef") or {}
+                if ref.get("kind") == "OCIRepository":
+                    ks_sources.append((str(ref.get("name", "")), str(spec.get("path", ""))))
+    return any(
+        source_name in extracted_sources and ks_path.endswith(PROMETHEUS_CRD_PATH)
+        for source_name, ks_path in ks_sources
+    )
+
+
 def violations(
     reconciliation: Path,
     monitors: set[str],
@@ -92,7 +121,11 @@ def violations(
     except SourceError as error:
         return [f"{reconciliation}: {error}"]
     bases = {name: composed_bases(path, platform) for name, path in paths.items()}
-    providers = {name for name, composed in bases.items() if CRD_BASE in composed}
+    providers = {
+        name
+        for name, composed in bases.items()
+        if CRD_BASE in composed or installs_monitoring_crds(paths[name])
+    }
     return [
         f"{reconciliation}: {name} renders Prometheus Operator objects but does not depend on "
         f"{' or '.join(sorted(providers)) or f'a Kustomization composing {CRD_BASE}'}"

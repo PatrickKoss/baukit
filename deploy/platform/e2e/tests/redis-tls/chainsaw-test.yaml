@@ -124,17 +124,20 @@ spec:
               dir=$(mktemp -d)
               trap 'rm -rf "$dir"' EXIT
               served() {
-                kubectl -n "$ns" port-forward "pod/$1" ":$2" >"$dir/pf.log" 2>&1 &
+                pf_log="$dir/pf-$1-$2.log"
+                kubectl -n "$ns" port-forward "pod/$1" ":$2" >"$pf_log" 2>&1 &
                 pf=$!
                 tries=0
                 port=
-                while [ -z "$port" ] && [ "$tries" -lt 20 ]; do
-                  sleep 0.5
+                while [ -z "$port" ] && [ "$tries" -lt 50 ]; do
+                  sleep 0.2
                   tries=$((tries + 1))
-                  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log" | head -n 1)
+                  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$pf_log" | head -n 1)
                 done
-                timeout 5 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null |
-                  openssl x509 -noout -serial 2>/dev/null || true
+                if [ -n "$port" ]; then
+                  timeout 5 openssl s_client -connect "127.0.0.1:$port" </dev/null 2>/dev/null |
+                    openssl x509 -noout -serial 2>/dev/null || true
+                fi
                 kill "$pf" 2>/dev/null || true
                 wait "$pf" 2>/dev/null || true
               }
@@ -162,7 +165,13 @@ spec:
               first_client=$(client_serial)
               for pod in $pods; do
                 for port in 6379 26379; do
-                  serial=$(served "$pod" "$port")
+                  (served "$pod" "$port" >"$dir/probe-$pod-$port") &
+                done
+              done
+              wait
+              for pod in $pods; do
+                for port in 6379 26379; do
+                  serial=$(cat "$dir/probe-$pod-$port")
                   [ -n "$serial" ] || { echo "FAIL: $pod:$port serves no certificate" >&2; exit 1; }
                   echo "$serial" >"$dir/$pod.$port.serials"
                 done
@@ -175,13 +184,22 @@ spec:
                   grep . "$dir"/*.serials >&2
                   exit 1
                 }
-                sleep 5
+                sleep 2
+                for pod in $pods; do
+                  for port in 6379 26379; do
+                    file=$dir/$pod.$port.serials
+                    if [ "$(wc -l <"$file")" -lt 3 ]; then
+                      (served "$pod" "$port" >"$dir/probe-$pod-$port") &
+                    fi
+                  done
+                done
+                wait
                 pending=0
                 for pod in $pods; do
                   for port in 6379 26379; do
                     file=$dir/$pod.$port.serials
                     if [ "$(wc -l <"$file")" -lt 3 ]; then
-                      serial=$(served "$pod" "$port")
+                      serial=$(cat "$dir/probe-$pod-$port" 2>/dev/null || true)
                       if [ -n "$serial" ] && ! grep -qx "$serial" "$file"; then
                         echo "$serial" >>"$file"
                       fi
@@ -235,7 +253,7 @@ spec:
               until kubectl -n e2e-redis-cert logs traffic -c new --tail=1 | grep -q 'FAILED.*NOPERM.*default'; do
                 [ "$(date +%s)" -lt "$deadline" ] ||
                   { echo 'FAIL: the certificate still works after its ACL user is gone' >&2; exit 1; }
-                sleep 3
+                sleep 1
               done
               echo 'PASS: without its ACL user a valid certificate is only the default user'
     - name: broken-files-leave-the-sentinels-running
@@ -255,11 +273,11 @@ spec:
               for pod in $pods; do
                 until kubectl -n "$ns" logs "$pod" -c acl-reload --since-time="$since" | grep -q 'server certificate not loaded'; do
                   [ "$(date +%s)" -lt "$deadline" ] || { echo "FAIL: $pod did not refuse the broken files" >&2; exit 1; }
-                  sleep 3
+                  sleep 1
                 done
               done
-              # The last pod waits 30 seconds before it restarts its Sentinel.
-              sleep 45
+              # With SENTINEL_RESTART_STEP_SECONDS=5, the last pod waits 10 s before it restarts its Sentinel.
+              sleep 20
               for pod in $pods; do
                 quorum=$(kubectl -n "$ns" exec "$pod" -c sentinel -- redis-cli -s /tmp/sentinel.sock --raw SENTINEL CKQUORUM mymaster)
                 case "$quorum" in

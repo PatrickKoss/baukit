@@ -37,6 +37,25 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: e2e-monitoring-crds
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: e2e-baseline
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./deploy/platform/e2e/overlay/components/monitoring-crds
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: e2e-foundation
   namespace: flux-system
 spec:
@@ -62,7 +81,8 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-baseline
-    - name: e2e-observability
+    - name: e2e-kyverno-policies
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 10m
@@ -102,6 +122,7 @@ spec:
   dependsOn:
     - name: e2e-foundation
     - name: e2e-kyverno-policies
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 20m
@@ -121,7 +142,7 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-cert-manager
-    - name: e2e-observability
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 15m
@@ -142,7 +163,7 @@ spec:
   dependsOn:
     - name: e2e-cnpg
     - name: e2e-foundation
-    - name: e2e-observability
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 20m
@@ -168,7 +189,7 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-gateway-api
-    - name: e2e-observability
+    - name: e2e-monitoring-crds
     - name: e2e-issuer
   interval: 10m
   retryInterval: 30s
@@ -208,7 +229,8 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-baseline
-    - name: e2e-observability
+    - name: e2e-kyverno-policies
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 10m
@@ -228,7 +250,7 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-postgres
-    - name: e2e-observability
+    - name: e2e-monitoring-crds
     - name: e2e-kyverno-policies
   interval: 10m
   retryInterval: 30s
@@ -249,7 +271,8 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-baseline
-    - name: e2e-observability
+    - name: e2e-kyverno-policies
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 10m
@@ -269,7 +292,8 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-baseline
-    - name: e2e-observability
+    - name: e2e-kyverno-policies
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 10m
@@ -341,7 +365,7 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-kyverno-policies
-    - name: e2e-observability
+    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 10m
@@ -362,7 +386,7 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-gateway-api
-    - name: e2e-observability
+    - name: e2e-monitoring-crds
     - name: e2e-traefik
   interval: 10m
   retryInterval: 30s

@@ -15,14 +15,46 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 
-check_pack() {
-    local pack=$1
-    local -a rules tests
-    local rule untested=0
+work_dir=$(mktemp -d)
+pids=()
+trap 'for pid in "${pids[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done; rm -rf -- "$work_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
+max_jobs=${BAUKIT_GATE_WORKERS:-$(nproc 2>/dev/null || echo 4)}
+case "$max_jobs" in
+    ''|*[!0-9]*|0) max_jobs=4 ;;
+esac
+
+wait_for_slot() {
+    while [ "$(jobs -rp | wc -l)" -ge "$max_jobs" ]; do
+        wait -n 2>/dev/null || true
+    done
+}
+
+run_task() {
+    local idx=$1
+    shift
+    wait_for_slot
+    (
+        rc=0
+        "$@" >"$work_dir/task-$idx.out" 2>"$work_dir/task-$idx.err" || rc=$?
+        printf '%d\n' "$rc" >"$work_dir/task-$idx.rc"
+    ) &
+    pids+=("$!")
+}
+
+task_count=0
+counts_out="$work_dir/counts"
+: >"$counts_out"
+setup_status=0
+
+for raw_pack in "$@"; do
+    pack=${raw_pack%/}
     if [ ! -d "$pack" ]; then
         echo "ERROR: $pack is not a directory" >&2
-        return 1
+        setup_status=1
+        continue
     fi
     mapfile -t rules < <(find "$pack/alerts" "$pack/recording-rules" -maxdepth 1 -type f \
         \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | sort)
@@ -30,26 +62,46 @@ check_pack() {
 
     if [ "${#rules[@]}" -eq 0 ]; then
         echo "$pack: no rule files"
-        [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked 0 rule files in $pack" >>"$BAUKIT_GATE_COUNTS"
-        return 0
+        printf 'checked 0 rule files in %s\n' "$pack" >>"$counts_out"
+        continue
     fi
+    untested=0
     for rule in "${rules[@]}"; do
         if [ "${#tests[@]}" -eq 0 ] || ! grep -Fq -- "../${rule#"$pack"/}" "${tests[@]}"; then
             echo "ERROR: $rule is not loaded by any $pack/tests/*.test.yml" >&2
             untested=1
         fi
     done
-    [ "$untested" -eq 0 ] || return 1
-
-    promtool check rules "${rules[@]}"
-    promtool test rules "${tests[@]}"
-    pint --no-color --config "$lint_dir/pint.hcl" --offline --log-level warn \
-        lint --fail-on warning "${rules[@]}"
-    if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
-        printf 'checked %d rule files\nchecked %d rule tests\n' "${#rules[@]}" "${#tests[@]}" >>"$BAUKIT_GATE_COUNTS"
+    if [ "$untested" -ne 0 ]; then
+        setup_status=1
+        continue
     fi
-}
 
-for pack in "$@"; do
-    check_pack "${pack%/}"
+    run_task "$task_count" promtool check rules "${rules[@]}"
+    task_count=$((task_count + 1))
+    run_task "$task_count" pint --no-color --config "$lint_dir/pint.hcl" --offline --log-level warn \
+        lint --fail-on warning "${rules[@]}"
+    task_count=$((task_count + 1))
+    for test_file in "${tests[@]}"; do
+        run_task "$task_count" promtool test rules "$test_file"
+        task_count=$((task_count + 1))
+    done
+    printf 'checked %d rule files\nchecked %d rule tests\n' "${#rules[@]}" "${#tests[@]}" >>"$counts_out"
 done
+
+for pid in "${pids[@]:-}"; do
+    [ -n "$pid" ] && wait "$pid" || true
+done
+
+status=$setup_status
+for ((idx = 0; idx < task_count; idx++)); do
+    [ ! -s "$work_dir/task-$idx.out" ] || cat "$work_dir/task-$idx.out"
+    [ ! -s "$work_dir/task-$idx.err" ] || cat "$work_dir/task-$idx.err" >&2
+    rc=$(cat "$work_dir/task-$idx.rc" 2>/dev/null || echo 1)
+    [ "$rc" -eq 0 ] || status=1
+done
+
+if [ "$status" -eq 0 ] && [ -n "${BAUKIT_GATE_COUNTS:-}" ] && [ -s "$counts_out" ]; then
+    cat "$counts_out" >>"$BAUKIT_GATE_COUNTS"
+fi
+exit "$status"

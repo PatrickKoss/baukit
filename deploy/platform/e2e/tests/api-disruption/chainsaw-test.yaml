@@ -89,7 +89,7 @@ spec:
               kill_shed_budget=12
               selector=baukit.dev/workload=echo-api
               bash ./edge-load.sh start kill echo-disruption.localhost "$load_seconds"
-              sleep 5
+              sleep 2
               victim=$(kubectl -n "$NAMESPACE" get pods -l "$selector" -o jsonpath='{.items[0].metadata.name}')
               kubectl -n "$NAMESPACE" delete pod "$victim" --grace-period=0 --force --wait=false
               deadline=$(($(date +%s) + 120))
@@ -97,7 +97,7 @@ spec:
                 -o jsonpath='{range .items[*]}{.metadata.name}={.status.containerStatuses[0].ready}{"\n"}{end}' |
                 grep -v "^$victim=" | grep -c '=true$') && [ "$ready" -ge 2 ]; do
                 [ "$(date +%s)" -lt "$deadline" ] || { echo "no replacement for $victim became ready" >&2; exit 1; }
-                sleep 2
+                sleep 1
               done
               echo "replacement for $victim is ready"
               bash ./edge-load.sh finish kill "$kill_shed_budget" "$min_ok"
@@ -137,7 +137,7 @@ spec:
               for pod in $old_pods; do
                 until ! kubectl -n traefik get pod "$pod" >/dev/null 2>&1; do
                   [ "$(date +%s)" -lt "$deadline" ] || { echo "old Traefik pod $pod is still present" >&2; exit 1; }
-                  sleep 2
+                  sleep 1
                 done
               done
               ready=$(kubectl -n traefik get pods -l "$selector" \

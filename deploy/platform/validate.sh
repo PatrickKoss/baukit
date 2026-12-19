@@ -4,6 +4,8 @@ set -euo pipefail
 # The tests below run these scripts themselves and must not write into this step's counts.
 counts_file=${BAUKIT_GATE_COUNTS:-}
 unset BAUKIT_GATE_COUNTS
+test_report_dir=${BAUKIT_GATE_TEST_REPORT_DIR:-}
+unset BAUKIT_GATE_TEST_REPORT_DIR
 
 platform_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$platform_dir/../.." && pwd)
@@ -125,20 +127,73 @@ if [[ ${1:-} == --kubeconform ]]; then
 fi
 
 render_output=""
-if [[ ${1:-} == --render-to ]]; then
-  render_output=${2:?--render-to needs a directory}
+pre_rendered=""
+while (($# > 0)); do
+  case "$1" in
+    --render-to)
+      (($# >= 2)) || { printf 'ERROR: --render-to needs a directory\n' >&2; exit 2; }
+      render_output=$2
+      shift 2
+      ;;
+    --render-to=*)
+      render_output=${1#--render-to=}
+      shift
+      ;;
+    --rendered)
+      (($# >= 2)) || { printf 'ERROR: --rendered needs a directory\n' >&2; exit 2; }
+      pre_rendered=$2
+      shift 2
+      ;;
+    --rendered=*)
+      pre_rendered=${1#--rendered=}
+      shift
+      ;;
+    *)
+      printf 'usage: %s [--render-to DIR | --rendered DIR]\n' "$0" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -n $render_output && -n $pre_rendered ]]; then
+  printf 'ERROR: --render-to and --rendered cannot be combined\n' >&2
+  exit 2
+fi
+
+if [[ -z $render_output && -z $pre_rendered && -n ${BAUKIT_PLATFORM_RENDERED_DIR:-} ]]; then
+  pre_rendered=$BAUKIT_PLATFORM_RENDERED_DIR
+fi
+
+if [[ -n $pre_rendered ]]; then
+  if [[ ! -d $pre_rendered ]] || [[ -z $(find "$pre_rendered" -maxdepth 1 -type f -name '*.yaml' -print -quit) ]]; then
+    printf 'ERROR: rendered platform directory is missing or empty: %s\n' "$pre_rendered" >&2
+    exit 2
+  fi
 fi
 
 pinned_flux_version=v$(baukit_tool_version "$repo_root" flux)
+tools_root=${BAUKIT_TOOLS_DIR:-$repo_root/.tools}
+max_jobs=${BAUKIT_GATE_WORKERS:-$(nproc 2>/dev/null || echo 4)}
+case "$max_jobs" in
+  ''|*[!0-9]*|0) max_jobs=4 ;;
+esac
 
 mkdir -p "$cache_dir/repository-cache" "$cache_dir/kubeconform-schemas"
 export HELM_REPOSITORY_CONFIG="$cache_dir/repositories.yaml"
 export HELM_REPOSITORY_CACHE="$cache_dir/repository-cache"
 
 work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT
-rendered_dir="$work_dir/rendered"
-mkdir -p "$rendered_dir"
+bg_pids=()
+trap 'for pid in "${bg_pids[@]:-}"; do [[ -n $pid ]] && kill "$pid" 2>/dev/null || true; done; rm -rf -- "$work_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ -n $pre_rendered ]]; then
+  rendered_dir=$pre_rendered
+else
+  rendered_dir="$work_dir/rendered"
+  mkdir -p "$rendered_dir"
+fi
 
 strip_yaml_quotes() {
   local value=$1
@@ -328,32 +383,26 @@ split_documents() {
   ' "$rendered"
 }
 
-status=0
-rendered_bases=0
-rendered_charts=0
-rendered_overlays=0
-ensure_gateway_api || exit 1
+wait_job_slot() {
+  local limit=$1
+  while (($(jobs -rp | wc -l) >= limit)); do
+    wait -n 2>/dev/null || true
+  done
+}
 
-mapfile -d '' bases < <(
-  find "$platform_dir" -mindepth 1 -maxdepth 1 -type d ! -name overlays \
-    -exec test -f '{}/kustomization.yaml' \; -print0 | sort -z
-)
-
-if ((${#bases[@]} == 0)); then
-  printf 'ERROR: no platform bases found under %s\n' "$platform_dir" >&2
-  exit 1
-fi
-
-for base in "${bases[@]}"; do
+render_one_base() {
+  local base=$1 out_counts=$2 base_name rendered documents local_status=0 charts=0
+  local document repository_name repository_namespace repository_url repository_key
+  local release_name release_namespace chart_name chart_version source_kind source_name
+  local source_namespace values_file chart_source repository_id cache_key repository_alias chart_digest
   base_name=${base##*/}
   rendered="$rendered_dir/base-$base_name.yaml"
   documents="$work_dir/$base_name-documents"
   printf '==> %s: kustomize build\n' "$base_name"
   if ! kustomize build "$base" >"$rendered"; then
-    status=1
-    continue
+    printf '0 0\n' >"$out_counts"
+    return 1
   fi
-  ((rendered_bases += 1))
 
   split_documents "$rendered" "$documents"
   declare -A repositories=()
@@ -367,7 +416,7 @@ for base in "${bases[@]}"; do
       repository_url=$(strip_yaml_quotes "$(spec_url "$document")")
       if [[ -z $repository_name || -z $repository_url ]]; then
         printf 'ERROR: %s contains an incomplete HelmRepository\n' "$base_name" >&2
-        status=1
+        local_status=1
         continue
       fi
       repositories["$repository_namespace/$repository_name"]=$repository_url
@@ -408,7 +457,7 @@ for base in "${bases[@]}"; do
 
     if [[ -z $release_name || -z $chart_name || -z $source_kind ]]; then
       printf 'ERROR: %s contains an incomplete HelmRelease chart reference\n' "$base_name" >&2
-      status=1
+      local_status=1
       continue
     fi
 
@@ -417,7 +466,7 @@ for base in "${bases[@]}"; do
       HelmRepository)
         if [[ -z $chart_version ]]; then
           printf 'ERROR: %s/%s does not pin a chart version\n' "$base_name" "$release_name" >&2
-          status=1
+          local_status=1
           continue
         fi
         repository_key="$source_namespace/$source_name"
@@ -425,7 +474,7 @@ for base in "${bases[@]}"; do
         if [[ -z $repository_url ]]; then
           printf 'ERROR: %s/%s references missing HelmRepository %s\n' \
             "$base_name" "$release_name" "$repository_key" >&2
-          status=1
+          local_status=1
           continue
         fi
 
@@ -433,15 +482,22 @@ for base in "${bases[@]}"; do
         cache_key=$(printf '%s-%s-%s' "$chart_name" "$chart_version" "$repository_id" | tr -c 'A-Za-z0-9._-' '_')
         chart_source="$cache_dir/$cache_key.tgz"
         repository_alias="baukit-$repository_id"
-        if [[ ! -s $chart_source ]] &&
-          ! helm repo add "$repository_alias" "$repository_url" --force-update >/dev/null 2>&1; then
-          printf 'ERROR: %s/%s cannot reach HelmRepository %s\n' "$base_name" "$release_name" "$repository_url" >&2
-          status=1
-          continue
-        fi
-        if ! fetch_chart "$base_name/$release_name" "$repository_alias/$chart_name" "$chart_version" "$chart_source" ""; then
-          status=1
-          continue
+        if [[ ! -s $chart_source ]]; then
+          local fetch_rc=0
+          (
+            flock 9
+            if [[ ! -s $chart_source ]]; then
+              if ! helm repo add "$repository_alias" "$repository_url" --force-update >/dev/null 2>&1; then
+                printf 'ERROR: %s/%s cannot reach HelmRepository %s\n' "$base_name" "$release_name" "$repository_url" >&2
+                exit 1
+              fi
+              fetch_chart "$base_name/$release_name" "$repository_alias/$chart_name" "$chart_version" "$chart_source" ""
+            fi
+          ) 9>"$work_dir/helm-fetch.lock" || fetch_rc=$?
+          if ((fetch_rc != 0)); then
+            local_status=1
+            continue
+          fi
         fi
         ;;
       OCIRepository)
@@ -449,36 +505,43 @@ for base in "${bases[@]}"; do
         if [[ -z $repository_url || $repository_url != oci://* || -z $chart_version || $chart_digest != sha256:* ]]; then
           printf 'ERROR: %s/%s needs OCIRepository %s with an oci:// url, ref.tag and ref.digest\n' \
             "$base_name" "$release_name" "$repository_key" >&2
-          status=1
+          local_status=1
           continue
         fi
         repository_id=$(printf '%s@%s' "$repository_url" "$chart_digest" | cksum | awk '{print $1}')
         cache_key=$(printf '%s-%s-%s' "$chart_name" "$chart_version" "$repository_id" | tr -c 'A-Za-z0-9._-' '_')
         chart_source="$cache_dir/$cache_key.tgz"
-        if ! fetch_chart "$base_name/$release_name" "$repository_url" "$chart_version" "$chart_source" "$chart_digest"; then
-          status=1
-          continue
+        if [[ ! -s $chart_source ]]; then
+          local fetch_rc=0
+          (
+            flock 9
+            [[ -s $chart_source ]] || fetch_chart "$base_name/$release_name" "$repository_url" "$chart_version" "$chart_source" "$chart_digest"
+          ) 9>"$work_dir/helm-fetch.lock" || fetch_rc=$?
+          if ((fetch_rc != 0)); then
+            local_status=1
+            continue
+          fi
         fi
         ;;
       GitRepository)
         if [[ $chart_name != ./* ]]; then
           printf 'ERROR: %s/%s GitRepository chart must be a repository-relative ./ path\n' \
             "$base_name" "$release_name" >&2
-          status=1
+          local_status=1
           continue
         fi
         chart_source="$repo_root/${chart_name#./}"
         if [[ ! -f $chart_source/Chart.yaml ]]; then
           printf 'ERROR: local chart for %s/%s not found at %s\n' \
             "$base_name" "$release_name" "$chart_source" >&2
-          status=1
+          local_status=1
           continue
         fi
         ;;
       *)
         printf 'ERROR: %s/%s uses unsupported chart source kind %s\n' \
           "$base_name" "$release_name" "$source_kind" >&2
-        status=1
+        local_status=1
         continue
         ;;
     esac
@@ -493,102 +556,186 @@ for base in "${bases[@]}"; do
         --api-versions monitoring.coreos.com/v1/PodMonitor \
         --api-versions monitoring.coreos.com/v1/PrometheusRule \
         --values "$values_file" >"$rendered_dir/chart-$base_name-$release_name.yaml"; then
-      status=1
+      local_status=1
       continue
     fi
     if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/post_render.py" --release "$document" \
       --rendered "$rendered_dir/chart-$base_name-$release_name.yaml" --kustomize "$(command -v kustomize)"; then
-      status=1
+      local_status=1
       continue
     fi
-    ((rendered_charts += 1))
+    ((charts += 1))
   done
 
-  unset repositories oci_urls oci_tags oci_digests
-done
+  printf '1 %d\n' "$charts" >"$out_counts"
+  return "$local_status"
+}
 
+render_one_overlay() {
+  local overlay=$1 out_counts=$2 overlay_name applied_paths applied_file applied_path local_status=0 count=0
+  overlay_name="overlays/${overlay##*/}"
+  printf '==> %s: kustomize build\n' "$overlay_name"
+  if ! kustomize build "$overlay" >"$rendered_dir/overlay-${overlay##*/}.yaml"; then
+    printf '0\n' >"$out_counts"
+    return 1
+  fi
+  ((count += 1))
+  if ! applied_paths="$(PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/flux_applied.py" \
+    --source-root "gateway-api=$gateway_api_dir" "$rendered_dir/overlay-${overlay##*/}.yaml" | tr '\0' '\n')"; then
+    printf '%d\n' "$count" >"$out_counts"
+    return 1
+  fi
+  if [[ -n $applied_paths ]]; then
+    applied_file="$rendered_dir/overlay-${overlay##*/}-applied.yaml"
+    : >"$applied_file"
+    while IFS= read -r applied_path; do
+      printf '==> %s applies %s: kustomize build\n' "$overlay_name" "${applied_path#"$platform_dir"/}"
+      { printf -- '---\n'; kustomize build "$applied_path"; } >>"$applied_file" || local_status=1
+    done <<<"$applied_paths"
+    ((count += 1))
+  fi
+  printf '%d\n' "$count" >"$out_counts"
+  return "$local_status"
+}
+
+status=0
+rendered_bases=0
+rendered_charts=0
+rendered_overlays=0
+overlays=()
 if [[ -d "$platform_dir/overlays" ]]; then
   mapfile -d '' overlays < <(
     find "$platform_dir/overlays" -mindepth 1 -maxdepth 1 -type d \
       -exec test -f '{}/kustomization.yaml' \; -print0 | sort -z
   )
-  for overlay in "${overlays[@]}"; do
-    overlay_name="overlays/${overlay##*/}"
-    printf '==> %s: kustomize build\n' "$overlay_name"
-    if ! kustomize build "$overlay" >"$rendered_dir/overlay-${overlay##*/}.yaml"; then
-      status=1
-      continue
-    fi
-    ((rendered_overlays += 1))
-    # The spec.path of each Flux Kustomization the overlay renders, built together: what Flux applies.
-    if ! applied_paths="$(PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/flux_applied.py" \
-      --source-root "gateway-api=$gateway_api_dir" "$rendered_dir/overlay-${overlay##*/}.yaml" | tr '\0' '\n')"; then
-      status=1
-      continue
-    fi
-    [[ -n $applied_paths ]] || continue
-    applied_file="$rendered_dir/overlay-${overlay##*/}-applied.yaml"
-    : >"$applied_file"
-    while IFS= read -r applied_path; do
-      printf '==> %s applies %s: kustomize build\n' "$overlay_name" "${applied_path#"$platform_dir"/}"
-      { printf -- '---\n'; kustomize build "$applied_path"; } >>"$applied_file" || status=1
-    done <<<"$applied_paths"
-    ((rendered_overlays += 1))
+fi
+
+if [[ -n $pre_rendered ]]; then
+  rendered_bases=$(find "$rendered_dir" -maxdepth 1 -type f -name 'base-*.yaml' | wc -l)
+  rendered_charts=$(find "$rendered_dir" -maxdepth 1 -type f -name 'chart-*.yaml' | wc -l)
+  rendered_overlays=$(find "$rendered_dir" -maxdepth 1 -type f -name 'overlay-*.yaml' | wc -l)
+else
+  ensure_gateway_api || exit 1
+
+  mapfile -d '' bases < <(
+    find "$platform_dir" -mindepth 1 -maxdepth 1 -type d ! -name overlays \
+      -exec test -f '{}/kustomization.yaml' \; -print0 | sort -z
+  )
+
+  if ((${#bases[@]} == 0)); then
+    printf 'ERROR: no platform bases found under %s\n' "$platform_dir" >&2
+    exit 1
+  fi
+
+  render_job_idx=0
+  render_kinds=()
+  for base in "${bases[@]}"; do
+    idx=$render_job_idx
+    render_kinds+=("base")
+    wait_job_slot "$max_jobs"
+    (
+      rc=0
+      render_one_base "$base" "$work_dir/render-$idx.counts" \
+        >"$work_dir/render-$idx.out" 2>"$work_dir/render-$idx.err" || rc=$?
+      printf '%d\n' "$rc" >"$work_dir/render-$idx.rc"
+    ) &
+    bg_pids+=("$!")
+    ((render_job_idx += 1))
   done
-fi
 
-# A tenant namespace with components/tenant, so the convention rules and the offline cluster
-# policies see the platform pods it runs there.
-printf '==> tenant universe: kustomize build\n'
-if kustomize build "$platform_dir/lint/tenant-universe" >"$rendered_dir/overlay-tenant-universe.yaml"; then
-  ((rendered_overlays += 1))
-else
-  status=1
-fi
+  for overlay in "${overlays[@]}"; do
+    idx=$render_job_idx
+    render_kinds+=("overlay")
+    wait_job_slot "$max_jobs"
+    (
+      rc=0
+      render_one_overlay "$overlay" "$work_dir/render-$idx.counts" \
+        >"$work_dir/render-$idx.out" 2>"$work_dir/render-$idx.err" || rc=$?
+      printf '%d\n' "$rc" >"$work_dir/render-$idx.rc"
+    ) &
+    bg_pids+=("$!")
+    ((render_job_idx += 1))
+  done
 
-# The product Gateway a platform repository stamps per tenant namespace.
-printf '==> product gateway universe: kustomize build\n'
-if kustomize build "$platform_dir/lint/product-gateway-universe" >"$rendered_dir/overlay-product-gateway-universe.yaml"; then
-  ((rendered_overlays += 1))
-else
-  status=1
-fi
+  universes=(
+    "tenant universe|$platform_dir/lint/tenant-universe|overlay-tenant-universe.yaml"
+    "product gateway universe|$platform_dir/lint/product-gateway-universe|overlay-product-gateway-universe.yaml"
+    "tenant database universe|$platform_dir/lint/tenant-database-universe|overlay-tenant-database-universe.yaml"
+    "tenant database certificate universe|$platform_dir/lint/tenant-database-certificate-universe|overlay-tenant-database-certificate-universe.yaml"
+  )
+  for spec in "${universes[@]}"; do
+    IFS='|' read -r label src dest <<<"$spec"
+    idx=$render_job_idx
+    render_kinds+=("overlay")
+    wait_job_slot "$max_jobs"
+    (
+      rc=0
+      {
+        printf '==> %s: kustomize build\n' "$label"
+        if kustomize build "$src" >"$rendered_dir/$dest"; then
+          printf '1\n' >"$work_dir/render-$idx.counts"
+        else
+          printf '0\n' >"$work_dir/render-$idx.counts"
+          rc=1
+        fi
+      } >"$work_dir/render-$idx.out" 2>"$work_dir/render-$idx.err" || rc=$?
+      printf '%d\n' "$rc" >"$work_dir/render-$idx.rc"
+    ) &
+    bg_pids+=("$!")
+    ((render_job_idx += 1))
+  done
 
-# The database, owner role and credential copy a platform repository stamps per product.
-printf '==> tenant database universe: kustomize build\n'
-if kustomize build "$platform_dir/lint/tenant-database-universe" >"$rendered_dir/overlay-tenant-database-universe.yaml"; then
-  ((rendered_overlays += 1))
-else
-  status=1
-fi
+  # shellcheck source=deploy/platform/flux-lockdown.sh
+  . "$platform_dir/flux-lockdown.sh"
+  idx=$render_job_idx
+  render_kinds+=("flux")
+  wait_job_slot "$max_jobs"
+  (
+    rc=0
+    if ! flux_lockdown_render "$platform_dir" "$pinned_flux_version" \
+      >"$rendered_dir/install-flux-lockdown.yaml" 2>"$work_dir/render-$idx.err"; then
+      printf 'ERROR: the Flux lockdown install did not render\n' >&2
+      rc=1
+    fi
+    printf '%d\n' "$rc" >"$work_dir/render-$idx.rc"
+  ) >"$work_dir/render-$idx.out" &
+  bg_pids+=("$!")
+  ((render_job_idx += 1))
 
-printf '==> tenant database certificate universe: kustomize build\n'
-if kustomize build "$platform_dir/lint/tenant-database-certificate-universe" >"$rendered_dir/overlay-tenant-database-certificate-universe.yaml"; then
-  ((rendered_overlays += 1))
-else
-  status=1
-fi
+  for pid in "${bg_pids[@]}"; do
+    wait "$pid" || true
+  done
+  bg_pids=()
 
-# The image scan and the image-digest convention rule read the Flux install platform-up applies.
-# shellcheck source=deploy/platform/flux-lockdown.sh
-. "$platform_dir/flux-lockdown.sh"
-if ! flux_lockdown_render "$platform_dir" "$pinned_flux_version" \
-  >"$rendered_dir/install-flux-lockdown.yaml"; then
-  printf 'ERROR: the Flux lockdown install did not render\n' >&2
-  exit 1
-fi
+  for ((idx = 0; idx < render_job_idx; idx++)); do
+    [[ ! -s $work_dir/render-$idx.out ]] || cat "$work_dir/render-$idx.out"
+    [[ ! -s $work_dir/render-$idx.err ]] || cat "$work_dir/render-$idx.err" >&2
+    rc=$(cat "$work_dir/render-$idx.rc" 2>/dev/null || echo 1)
+    if [[ ${render_kinds[$idx]} == flux && $rc -ne 0 ]]; then
+      exit 1
+    fi
+    ((rc == 0)) || status=1
+    if [[ ${render_kinds[$idx]} == base && -s $work_dir/render-$idx.counts ]]; then
+      read -r b_cnt c_cnt <"$work_dir/render-$idx.counts"
+      ((rendered_bases += ${b_cnt:-0}))
+      ((rendered_charts += ${c_cnt:-0}))
+    elif [[ ${render_kinds[$idx]} == overlay && -s $work_dir/render-$idx.counts ]]; then
+      read -r o_cnt <"$work_dir/render-$idx.counts"
+      ((rendered_overlays += ${o_cnt:-0}))
+    fi
+  done
 
-if [[ -n $render_output ]]; then
-  ensure_kubernetes_definitions || exit 1
-  mkdir -p "$render_output"
-  cp -- "$rendered_dir"/*.yaml "$render_output"/
-  exit "$status"
+  if [[ -n $render_output ]]; then
+    ensure_kubernetes_definitions || exit 1
+    mkdir -p "$render_output"
+    cp -- "$rendered_dir"/*.yaml "$render_output"/
+    exit "$status"
+  fi
 fi
 
 flux_manifest="$work_dir/flux-install-$pinned_flux_version.yaml"
 flux install --export >"$flux_manifest"
 ensure_kubernetes_definitions || exit 1
-
 
 # The Flux install carries its own CRDs, which the flux_manifest schemas already cover.
 mapfile -d '' rendered_files < <(find "$rendered_dir" -type f -name '*.yaml' ! -name 'install-*' -print0 | sort -z)
@@ -600,136 +747,176 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/schemas/generate.py" --out
   exit 1
 fi
 
+check_job_idx=0
+run_check_job() {
+  local name=$1
+  shift
+  local idx=$check_job_idx
+  wait_job_slot "$max_jobs"
+  (
+    rc=0
+    {
+      printf '==> %s\n' "$name"
+      "$@"
+    } >"$work_dir/check-$idx.out" 2>"$work_dir/check-$idx.err" || rc=$?
+    printf '%d\n' "$rc" >"$work_dir/check-$idx.rc"
+  ) &
+  bg_pids+=("$!")
+  ((check_job_idx += 1))
+}
+
+run_builtin_check() {
+  local name=$1 kind=$2
+  shift 2
+  local idx=$check_job_idx
+  wait_job_slot "$max_jobs"
+  (
+    rc=0
+    (
+      printf '==> %s\n' "$name"
+      case "$kind" in
+        kubeconform)
+          run_kubeconform "${rendered_files[@]}" | tee "$work_dir/kubeconform-summary"
+          ;;
+        flux-deps)
+          dep_rc=0
+          for overlay in "${overlays[@]}"; do
+            overlay_render="$rendered_dir/overlay-${overlay##*/}"
+            cluster_files=("$overlay_render.yaml")
+            [[ ! -f $overlay_render-applied.yaml ]] || cluster_files+=("$overlay_render-applied.yaml")
+            PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" "${cluster_files[@]}" || dep_rc=1
+          done
+          PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" \
+            "$platform_dir/e2e/overlay/reconciliation.yaml" || dep_rc=1
+          exit "$dep_rc"
+          ;;
+        netpol-matrix)
+          netpol_suite="$platform_dir/e2e/tests/netpol"
+          mat_rc=0
+          PYTHONDONTWRITEBYTECODE=1 python3 "$netpol_suite/check_matrix.py" --rendered "$rendered_dir" \
+            --kustomize "$(command -v kustomize)" || mat_rc=1
+          PYTHONDONTWRITEBYTECODE=1 python3 "$netpol_suite/check_matrix.py" --rendered "$rendered_dir" \
+            --kustomize "$(command -v kustomize)" --matrix "$netpol_suite/posthog-matrix.yaml" \
+            --extra-path "$platform_dir/posthog" || mat_rc=1
+          exit "$mat_rc"
+          ;;
+        storage-limits)
+          stor_rc=0
+          PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_retention_size.py" \
+            --kustomize "$(command -v kustomize)" || stor_rc=1
+          PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_upstream_rules.py" \
+            --rendered "$rendered_dir" || stor_rc=1
+          exit "$stor_rc"
+          ;;
+        kyverno-policies)
+          policies_started=$SECONDS
+          pol_rc=0
+          sh "$repo_root/scripts/kyverno-policies.sh" all --rendered "$rendered_dir" --scope all \
+            --crds "$flux_manifest" --report "$repo_root/.ci-gate/platform-kyverno-policies.txt" \
+            --policy-report "$repo_root/.ci-gate/platform-kyverno-policy-report.json" || pol_rc=1
+          printf 'In-cluster kyverno policies took %ds.\n' "$((SECONDS - policies_started))"
+          exit "$pol_rc"
+          ;;
+        falco-rules)
+          if ! falco_output=$("$platform_dir/falco/validate-rules.sh" 2>&1); then
+            printf '%s\n' "$falco_output" >&2
+            exit 1
+          fi
+          sed -n '/: Ok$/p' <<<"$falco_output"
+          ;;
+        unittests)
+          if [[ -n $test_report_dir ]]; then
+            mkdir -p "$work_dir/unittest-$idx"
+            BAUKIT_GATE_TEST_REPORT_DIR="$work_dir/unittest-$idx" PYTHONDONTWRITEBYTECODE=1 \
+              python3 "$repo_root/scripts/unittest_runner.py" \
+              --start "$1" --jobs "$2" --tools-dir "$tools_root"
+          else
+            PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/unittest_runner.py" \
+              --start "$1" --jobs "$2" --tools-dir "$tools_root"
+          fi
+          ;;
+      esac
+    ) >"$work_dir/check-$idx.out" 2>"$work_dir/check-$idx.err" || rc=$?
+    printf '%d\n' "$rc" >"$work_dir/check-$idx.rc"
+  ) &
+  bg_pids+=("$!")
+  ((check_job_idx += 1))
+}
+
+kustomize_bin=$(command -v kustomize)
+
+run_builtin_check "in-cluster kyverno policies" kyverno-policies
+run_builtin_check "unit tests: lint/ci-policies" unittests "$platform_dir/lint/ci-policies" "$max_jobs"
+run_builtin_check "unit tests: e2e" unittests "$platform_dir/e2e" "$max_jobs"
+run_builtin_check "unit tests: lint" unittests "$platform_dir/lint" "$max_jobs"
+run_builtin_check "unit tests: redis-ha" unittests "$platform_dir/redis-ha" 1
+run_builtin_check "kubeconform (${#rendered_files[@]} files)" kubeconform
+run_builtin_check "falco rules" falco-rules
+run_check_job "flux convention policies" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/ci-policies/run_ci_policies.py" --rendered "$rendered_dir" \
+  --chart-cache "$cache_dir" --report "$repo_root/.ci-gate/platform-ci-policies.txt"
+run_check_job "conventions" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_conventions.py" --rendered "$rendered_dir" --chart-cache "$cache_dir"
+run_builtin_check "netpol probe matrix" netpol-matrix
+run_builtin_check "unit tests: falco" unittests "$platform_dir/falco" 2
+run_check_job "exclusive bases" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_exclusive_bases.py" "$platform_dir"/overlays/*/ "$platform_dir/e2e/overlay"
+run_builtin_check "flux dependencies" flux-deps
+run_check_job "monitor CRD ordering" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_monitor_order.py" --rendered "$rendered_dir" \
+  "$platform_dir/overlays/local/reconciliation.yaml" \
+  "$platform_dir/overlays/baremetal/reconciliation.yaml" \
+  "$platform_dir/overlays/hetzner/reconciliation.yaml" \
+  "$platform_dir/e2e/overlay/reconciliation.yaml"
+run_check_job "admission ordering" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_admission_order.py" --kustomize "$kustomize_bin" \
+  "$platform_dir/overlays/local/reconciliation.yaml" \
+  "$platform_dir/overlays/baremetal/reconciliation.yaml" \
+  "$platform_dir/overlays/hetzner/reconciliation.yaml" \
+  "$platform_dir/e2e/overlay/reconciliation.yaml"
+run_check_job "prometheus scrape ports" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_scrape_ports.py" --rendered "$rendered_dir"
+run_check_job "dropped series" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_dropped_series.py" --rendered "$rendered_dir"
+run_check_job "tenant write access" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_tenant_rbac.py" --rendered "$rendered_dir"
+run_check_job "helm test network policies" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_helm_test_netpol.py" --rendered "$rendered_dir"
+run_check_job "chart sources" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_chart_sources.py" --rendered "$rendered_dir"
+run_builtin_check "storage limits" storage-limits
+run_check_job "alertmanager routing" env PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$platform_dir/lint/check_alertmanager_config.py" --rendered "$rendered_dir" --kustomize "$kustomize_bin"
+run_builtin_check "unit tests: schemas" unittests "$platform_dir/schemas" 2
+run_builtin_check "unit tests: emulator-slots" unittests "$platform_dir/emulator-slots" 1
+run_builtin_check "unit tests: netpol-ipset-check" unittests "$platform_dir/netpol-ipset-check" 1
+run_builtin_check "unit tests: e2e/tests/netpol" unittests "$platform_dir/e2e/tests/netpol" 2
+
+for pid in "${bg_pids[@]}"; do
+  wait "$pid" || true
+done
+bg_pids=()
+
+for ((idx = 0; idx < check_job_idx; idx++)); do
+  [[ ! -s $work_dir/check-$idx.out ]] || cat "$work_dir/check-$idx.out"
+  [[ ! -s $work_dir/check-$idx.err ]] || cat "$work_dir/check-$idx.err" >&2
+  rc=$(cat "$work_dir/check-$idx.rc" 2>/dev/null || echo 1)
+  ((rc == 0)) || status=1
+done
+
+if [[ -n $test_report_dir ]]; then
+  mkdir -p "$test_report_dir"
+  : >"$test_report_dir/unittest-durations.txt"
+  for ((idx = 0; idx < check_job_idx; idx++)); do
+    [[ ! -s $work_dir/unittest-$idx/unittest-durations.txt ]] || \
+      cat "$work_dir/unittest-$idx/unittest-durations.txt" >>"$test_report_dir/unittest-durations.txt"
+  done
+fi
+
 checked_objects=0
-for rendered in "${rendered_files[@]}"; do
-  printf '==> %s: kubeconform\n' "${rendered##*/}"
-  summary_file="$work_dir/kubeconform-summary"
-  if ! run_kubeconform "$rendered" | tee "$summary_file"; then
-    status=1
-  fi
-  valid=$(sed -n 's/^Summary: .* Valid: \([0-9]*\),.*/\1/p' "$summary_file")
-  ((checked_objects += ${valid:-0}))
-done
-
-printf '==> conventions\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_conventions.py" --rendered "$rendered_dir" --chart-cache "$cache_dir"; then
-  status=1
-fi
-
-printf '==> exclusive bases\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_exclusive_bases.py" \
-  "$platform_dir"/overlays/*/ "$platform_dir/e2e/overlay"; then
-  status=1
-fi
-
-printf '==> flux dependencies\n'
-for overlay in "${overlays[@]}"; do
-  overlay_render="$rendered_dir/overlay-${overlay##*/}"
-  cluster_files=("$overlay_render.yaml")
-  [[ ! -f $overlay_render-applied.yaml ]] || cluster_files+=("$overlay_render-applied.yaml")
-  PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" "${cluster_files[@]}" || status=1
-done
-PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_flux_depends.py" \
-  "$platform_dir/e2e/overlay/reconciliation.yaml" || status=1
-
-printf '==> monitor CRD ordering\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_monitor_order.py" --rendered "$rendered_dir" \
-  "$platform_dir/overlays/local/reconciliation.yaml" "$platform_dir/overlays/baremetal/reconciliation.yaml" \
-  "$platform_dir/overlays/hetzner/reconciliation.yaml" \
-  "$platform_dir/e2e/overlay/reconciliation.yaml"; then
-  status=1
-fi
-
-printf '==> admission ordering\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_admission_order.py" --kustomize "$(command -v kustomize)" \
-  "$platform_dir/overlays/local/reconciliation.yaml" "$platform_dir/overlays/baremetal/reconciliation.yaml" \
-  "$platform_dir/overlays/hetzner/reconciliation.yaml" \
-  "$platform_dir/e2e/overlay/reconciliation.yaml"; then
-  status=1
-fi
-
-printf '==> prometheus scrape ports\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_scrape_ports.py" --rendered "$rendered_dir"; then
-  status=1
-fi
-
-printf '==> dropped series\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_dropped_series.py" --rendered "$rendered_dir"; then
-  status=1
-fi
-
-printf '==> tenant write access\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_tenant_rbac.py" --rendered "$rendered_dir"; then
-  status=1
-fi
-
-printf '==> helm test network policies\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_helm_test_netpol.py" --rendered "$rendered_dir"; then
-  status=1
-fi
-
-printf '==> netpol probe matrix\n'
-netpol_suite="$platform_dir/e2e/tests/netpol"
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$netpol_suite/check_matrix.py" --rendered "$rendered_dir" \
-  --kustomize "$(command -v kustomize)" ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 "$netpol_suite/check_matrix.py" --rendered "$rendered_dir" \
-    --kustomize "$(command -v kustomize)" --matrix "$netpol_suite/posthog-matrix.yaml" \
-    --extra-path "$platform_dir/posthog"; then
-  status=1
-fi
-
-printf '==> chart sources\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_chart_sources.py" --rendered "$rendered_dir"; then
-  status=1
-fi
-
-printf '==> flux convention policies\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/ci-policies/run_ci_policies.py" \
-  --rendered "$rendered_dir" --chart-cache "$cache_dir" \
-  --report "$repo_root/.ci-gate/platform-ci-policies.txt"; then
-  status=1
-fi
-
-printf '==> storage limits\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_retention_size.py" --kustomize "$(command -v kustomize)" ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_upstream_rules.py" --rendered "$rendered_dir"; then
-  status=1
-fi
-
-printf '==> alertmanager routing\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_alertmanager_config.py" \
-  --rendered "$rendered_dir" --kustomize "$(command -v kustomize)"; then
-  status=1
-fi
-
-printf '==> in-cluster kyverno policies\n'
-policies_started=$SECONDS
-if ! sh "$repo_root/scripts/kyverno-policies.sh" all --rendered "$rendered_dir" --scope all \
-  --crds "$flux_manifest" --report "$repo_root/.ci-gate/platform-kyverno-policies.txt" \
-  --policy-report "$repo_root/.ci-gate/platform-kyverno-policy-report.json"; then
-  status=1
-fi
-printf 'In-cluster kyverno policies took %ds.\n' "$((SECONDS - policies_started))"
-
-printf '==> falco rules\n'
-if ! falco_output=$("$platform_dir/falco/validate-rules.sh" 2>&1); then
-  printf '%s\n' "$falco_output" >&2
-  status=1
-else
-  sed -n '/: Ok$/p' <<<"$falco_output"
-fi
-
-printf '==> schema and fixture tests\n'
-if ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/schemas" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/lint" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/lint/ci-policies" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/falco" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/redis-ha" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/emulator-slots" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/netpol-ipset-check" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/e2e" -p 'test_*.py' ||
-  ! PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$platform_dir/e2e/tests/netpol" -p 'test_*.py'; then
-  status=1
+if [[ -f $work_dir/kubeconform-summary ]]; then
+  valid=$(sed -n 's/^Summary: .* Valid: \([0-9]*\),.*/\1/p' "$work_dir/kubeconform-summary")
+  checked_objects=${valid:-0}
 fi
 
 printf 'Platform validation: %d bases, %d charts, %d overlays rendered; %d objects schema-checked.\n' \

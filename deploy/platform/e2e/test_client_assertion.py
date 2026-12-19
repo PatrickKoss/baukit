@@ -234,6 +234,18 @@ class KeycloakChecksTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("the token after its expiry: status 200", err)
 
+    def test_expired_polls_without_sleeping_full_expiry_margin(self):
+        started = time.monotonic()
+        with (
+            mock.patch.object(client_assertion, "EXPIRY_MARGIN_SECONDS", 60),
+            mock.patch.object(client_assertion, "EXPIRY_POLL_SECONDS", 0.1),
+        ):
+            code, out, err = self.check("expired", token=service_account_token(lifetime=1))
+        elapsed = time.monotonic() - started
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("refuses the token after its expiry", out)
+        self.assertLess(elapsed, 10.0)
+
     def test_a_token_refused_before_its_expiry_proves_nothing(self):
         token = service_account_token(aud="https://other.example.test")
         code, _, err = self.check("expired", token=token)

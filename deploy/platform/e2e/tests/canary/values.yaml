@@ -9,7 +9,7 @@ api:
   image:
     repository: localhost/baukit-e2e/echo
     tag: local
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
   command:
     - nginx
     - -g
@@ -58,11 +58,11 @@ canary:
   prometheusAddress: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
   progressDeadlineSeconds: 180
   analysis:
-    interval: 15s
+    interval: 10s
     threshold: 2
     stepWeight: 50
     maxWeight: 50
   metrics:
-    interval: 30s
+    interval: 20s
   traffic:
     enabled: true

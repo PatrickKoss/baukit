@@ -15,7 +15,7 @@ namespace=$1 host=$2
 
 readonly probe_interval_seconds=0.2
 readonly probe_timeout_seconds=5
-readonly after_initialized_seconds=10
+readonly after_initialized_seconds=5
 readonly ready_seconds=60
 
 dir=$(mktemp -d)

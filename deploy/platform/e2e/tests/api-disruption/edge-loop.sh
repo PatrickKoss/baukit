@@ -41,6 +41,12 @@ while [ "$(date +%s)" -lt "$end" ]; do
     failed=$((failed + 1))
     echo "$started failed after $(($(date +%s) - started_s))s: $body"
   fi
+  if [ -f /tmp/stop ]; then
+    stop_min_ok=$(cat /tmp/stop 2>/dev/null || echo 0)
+    if [ "$ok" -ge "${stop_min_ok:-0}" ]; then
+      break
+    fi
+  fi
   sleep "$interval_seconds"
 done
 echo "cpu $(tr '\n' ' ' </sys/fs/cgroup/cpu.stat 2>/dev/null)"

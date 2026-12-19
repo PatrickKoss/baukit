@@ -1174,5 +1174,120 @@ class RegistryMirrorTests(unittest.TestCase):
         self.assertRegex(image, r"^docker\.io/library/registry:[0-9.]+@sha256:[0-9a-f]{64}$")
 
 
+class SpeedupBehaviorTests(unittest.TestCase):
+    def source_run(self, body, extra_env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            calls = Path(tmp) / "calls"
+            script = f'source "{E2E / "run.sh"}"\n{body}\n'
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "CALLS": str(calls),
+                "TMP": tmp,
+            }
+            if extra_env:
+                env.update(extra_env)
+            result = process_runner.run_process(
+                ["bash", "-c", script], env=env, capture_output=True, text=True
+            )
+            recorded = calls.read_text().splitlines() if calls.exists() else []
+            return result, recorded
+
+    def test_collect_artifacts_is_skipped_on_green_unless_always_collect_is_set(self):
+        harness = (
+            'collect_artifacts() { echo collected >>"$CALLS"; }\n'
+            "registry_mirrors_detach() { :; }\n"
+            'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
+            "cluster_created=true\n"
+            "cluster_name=baukit-test\n"
+            "keep_cluster=true\n"
+            'state_dir="$TMP/state"\n'
+            'mkdir -p "$state_dir"\n'
+            'artifacts_dir="$TMP/artifacts"\n'
+            'mkdir -p "$artifacts_dir"\n'
+        )
+        res, calls = self.source_run(
+            f"{harness}(exit 0) || true; cleanup",
+            extra_env={"BAUKIT_E2E_ALWAYS_COLLECT": "0"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("collected", calls)
+
+        res, calls = self.source_run(
+            f"{harness}(exit 0) || true; cleanup",
+            extra_env={"BAUKIT_E2E_ALWAYS_COLLECT": "1"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("collected", calls)
+
+        res, calls = self.source_run(
+            f"{harness}false || cleanup",
+            extra_env={"BAUKIT_E2E_ALWAYS_COLLECT": "0"},
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("collected", calls)
+
+    def test_build_observe_cli_reuses_prebuilt_baukit_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "baukit"
+            cli.write_text("#!/bin/sh\nexit 0\n")
+            cli.chmod(0o755)
+            body = (
+                'cargo() { printf "cargo %s\\n" "$*" >>"$CALLS"; }\n'
+                'test_dirs=("$e2e_dir/tests/observe-access")\n'
+                "build_observe_cli\n"
+                'printf "CLI=%s\\n" "$BAUKIT_CLI"\n'
+            )
+            res, calls = self.source_run(body, extra_env={"BAUKIT_CLI": str(cli)})
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls, [])
+            self.assertIn(f"CLI={cli}", res.stdout)
+
+    def test_local_registry_is_cluster_scoped_and_deleted_on_cleanup(self):
+        body = (
+            "free_port() { echo 39123; }\n"
+            'k3d() { printf "k3d %s\\n" "$*" >>"$CALLS"; }\n'
+            "curl() { return 0; }\n"
+            "registry_mirrors_detach() { :; }\n"
+            "cluster_name=baukit-platform-e2e-s1of2\n"
+            'state_dir="$TMP/state"\n'
+            'mkdir -p "$state_dir"\n'
+            'artifacts_dir="$TMP/artifacts"\n'
+            'mkdir -p "$artifacts_dir"\n'
+            "create_local_registry\n"
+            "keep_cluster=false\n"
+            "cluster_created=true\n"
+            "cleanup\n"
+        )
+        res, calls = self.source_run(body)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(
+            any(
+                line.startswith("k3d registry create baukit-platform-e2e-s1of2-reg ")
+                and "--port 127.0.0.1:39123" in line
+                for line in calls
+            ),
+            calls,
+        )
+        self.assertIn("k3d registry delete baukit-platform-e2e-s1of2-reg", calls)
+
+    def test_monitoring_crds_oci_pin_matches_observability_stack(self):
+        obs_docs = [
+            doc
+            for doc in yaml.safe_load_all(
+                (E2E.parent / "observability-stack/oci-repositories.yaml").read_text()
+            )
+            if doc and doc.get("metadata", {}).get("name") == "kube-prometheus-stack"
+        ]
+        crd_doc = yaml.safe_load(
+            (E2E / "overlay/components/monitoring-crds/oci-repository.yaml").read_text()
+        )
+        self.assertEqual(len(obs_docs), 1)
+        self.assertEqual(crd_doc["spec"]["url"], obs_docs[0]["spec"]["url"])
+        self.assertEqual(crd_doc["spec"]["ref"], obs_docs[0]["spec"]["ref"])
+
+
 if __name__ == "__main__":
     unittest.main()

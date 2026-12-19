@@ -43,7 +43,7 @@ spec:
                 containers:
                   - name: target
                     image: localhost/baukit-e2e/echo:local
-                    imagePullPolicy: Never
+                    imagePullPolicy: IfNotPresent
                     command: [sleep, "600"]
                     securityContext:
                       allowPrivilegeEscalation: false

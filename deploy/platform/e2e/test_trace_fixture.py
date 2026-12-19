@@ -350,6 +350,69 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, args)
             self.assertIn("trace-fixture.sh build STATE_DIR", result.stderr)
 
+    def test_values_with_shared_db_name_uses_isolated_secret_and_if_not_present(self):
+        values = run_script("values", "trace-x", "e2e-shared-postgres", "node_drain")
+        self.assertEqual(values.returncode, 0, values.stderr)
+        doc = yaml.safe_load(values.stdout)
+        self.assertNotIn("backing", doc)
+        self.assertEqual(doc["config"]["existingSecretRefs"], [{"name": "trace-x-db-url"}])
+        self.assertEqual(doc["api"]["image"]["pullPolicy"], "IfNotPresent")
+        self.assertEqual(doc["worker"]["image"]["pullPolicy"], "IfNotPresent")
+        self.assertEqual(doc["migration"]["image"]["pullPolicy"], "IfNotPresent")
+        egress = doc["networkPolicy"]["additionalEgress"]
+        self.assertTrue(
+            any(
+                rule["to"][0]["podSelector"]["matchLabels"].get("cnpg.io/cluster")
+                == "e2e-shared-postgres"
+                for rule in egress
+                if "podSelector" in rule["to"][0]
+            )
+        )
+
+    def test_shared_database_rejects_invalid_db_name(self):
+        result = run_script("shared-database", "ns", "pg", "bad;DROP TABLE x")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("invalid database name", result.stderr)
+
+    def test_push_pushes_all_three_fixture_images(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        calls = tmp / "docker.calls"
+        docker = tmp / "docker"
+        docker.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\n')
+        docker.chmod(0o755)
+        env = clean_env(PATH=f"{tmp}:{os.environ['PATH']}")
+        result = run_script("push", "127.0.0.1:39123", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = sorted(calls.read_text().splitlines())
+        for suffix in ("", "-migrate", "-worker"):
+            self.assertIn(
+                f"tag localhost/baukit-e2e/trace-fixture{suffix}:local "
+                f"127.0.0.1:39123/baukit-e2e/trace-fixture{suffix}:local",
+                lines,
+            )
+            self.assertIn(
+                f"push -q 127.0.0.1:39123/baukit-e2e/trace-fixture{suffix}:local",
+                lines,
+            )
+
+    def test_check_traces_reuses_baukit_cli_when_set(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        called = tmp / "cli.calls"
+        cli = tmp / "baukit"
+        cli.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{called}"\n'
+            'printf "ok out/JobLease/worker.ndjson\\nok out/SyncPull/api.ndjson\\n"\n'
+        )
+        cli.chmod(0o755)
+        out = tmp / "out"
+        (out / "traces").mkdir(parents=True)
+        env = clean_env(BAUKIT_CLI=str(cli))
+        result = run_script("check-traces", "trace-x", str(out), env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("models trace --collect", called.read_text())
+
     def needs_fixture(self, *suites):
         dirs = " ".join(f"'{E2E}/tests/{suite}'" if suite else f"'{E2E}/tests'" for suite in suites)
         script = f"source '{E2E}/run.sh'; test_dirs=({dirs}); needs_trace_fixture"

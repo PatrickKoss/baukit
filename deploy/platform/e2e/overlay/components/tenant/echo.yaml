@@ -1,4 +1,4 @@
-# The image is built by e2e/run.sh from e2e/echo and imported into k3d.
+# The image is built by e2e/run.sh from e2e/echo and pushed to the cluster's local registry.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -31,7 +31,7 @@ spec:
       image:
         repository: localhost/baukit-e2e/echo
         tag: local
-        pullPolicy: Never
+        pullPolicy: IfNotPresent
       command:
         - nginx
         - -g

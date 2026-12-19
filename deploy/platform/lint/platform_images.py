@@ -15,6 +15,7 @@ import sys
 import textwrap
 import tomllib
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +40,7 @@ JINJA_PLACEHOLDER = "placeholder"
 SEVERITIES = "HIGH,CRITICAL"
 GATED_SEVERITIES = frozenset(SEVERITIES.split(","))
 SCAN_TIMEOUT = "20m"
+IMAGE_SCAN_WORKERS = 4
 RAW_ROOTS = ("deploy/platform",)
 DOCKERFILE_ROOTS = ("deploy", "templates", "examples")
 RAW_EXCLUDED = ("tests", "fixtures")
@@ -242,7 +244,7 @@ Runner = Callable[[list[str]], tuple[int, str]]
 
 
 def run_command(command: list[str]) -> tuple[int, str]:
-    print("+ " + " ".join(command), flush=True)
+    print(f"+ {' '.join(command)}\n", end="", flush=True)
     result = process_runner.run_process(command, stdout=subprocess.PIPE, text=True)
     return result.returncode, result.stdout
 
@@ -301,7 +303,11 @@ def run_cache(layers: Path, work: Path) -> Path:
 
 
 def scan_images(
-    images: Sequence[str], cache: Path, run: Runner, config: Path | None = None
+    images: Sequence[str],
+    cache: Path,
+    run: Runner,
+    config: Path | None = None,
+    max_workers: int = IMAGE_SCAN_WORKERS,
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """Per image, the gated finding IDs and the IDs at any severity."""
     common = ["--cache-dir", str(cache), "--quiet"]
@@ -310,15 +316,24 @@ def scan_images(
     for database in ("--download-db-only", "--download-java-db-only"):
         if run(["trivy", "image", *common, database])[0] != 0:
             raise ScanError(f"trivy {database} failed")
-    gated, known = {}, {}
-    for image in images:
+
+    def scan_one(image: str) -> tuple[str, set[str], set[str]]:
         command = [
             "trivy", "image", *common,
             "--skip-db-update", "--skip-java-db-update",
             "--scanners", "vuln", "--timeout", SCAN_TIMEOUT,
             "--ignore-unfixed", "--format", "json", image,
         ]  # fmt: skip
-        gated[image], known[image] = vulnerability_ids(trivy_json(command, run))
+        image_gated, image_known = vulnerability_ids(trivy_json(command, run))
+        return image, image_gated, image_known
+
+    gated: dict[str, set[str]] = {}
+    known: dict[str, set[str]] = {}
+    workers = max(1, min(max_workers, len(images))) if images else 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for image, image_gated, image_known in pool.map(scan_one, images):
+            gated[image] = image_gated
+            known[image] = image_known
     return gated, known
 
 

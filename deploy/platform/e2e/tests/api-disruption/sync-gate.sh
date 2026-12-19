@@ -16,13 +16,13 @@ selector="app.kubernetes.io/name=traefik,$not_a_probe_pod"
 state=traefik-sync-gate
 target=traefik-sync-target
 target_port=8090
-blocked_seconds=45
+blocked_seconds=20
 enforce_deadline_seconds=60
 new_pod_deadline_seconds=60
 old_pod_deadline_seconds=90
 min_ok=100
 rollout_timeout=3m
-poll_seconds=2
+poll_seconds=1
 # Warm-up excluded: the blocked window, then the start, readiness and the old pod's shutdown.
 load_seconds=$((blocked_seconds + 90))
 

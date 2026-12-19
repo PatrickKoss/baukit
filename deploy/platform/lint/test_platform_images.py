@@ -1,8 +1,10 @@
 import base64
 import datetime
+import json
 import os
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -403,6 +405,76 @@ class MainTests(unittest.TestCase):
 
     def test_trivy_error_fails_the_step(self):
         self.assertEqual(self.run_main("ghcr.io/example/broken:1.0"), 1)
+
+
+class ParallelScanImagesTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cache = Path(temporary.name) / "cache"
+        self.cache.mkdir()
+
+    def test_db_updates_run_before_parallel_image_scans(self):
+        images = [f"ghcr.io/example/img-{i}:1.0" for i in range(6)]
+        lock = threading.Lock()
+        events: list[str] = []
+        active = 0
+        peak_active = 0
+        barrier = threading.Barrier(4, timeout=5)
+
+        def fake_run(command: list[str]) -> tuple[int, str]:
+            nonlocal active, peak_active
+            if "--download-db-only" in command or "--download-java-db-only" in command:
+                with lock:
+                    events.append(command[-1])
+                return 0, ""
+            image = command[-1]
+            self.assertIn("--skip-db-update", command)
+            self.assertIn("--skip-java-db-update", command)
+            with lock:
+                events.append(f"scan:{image}")
+                active += 1
+                peak_active = max(peak_active, active)
+            if image in images[:4]:
+                barrier.wait()
+            with lock:
+                active -= 1
+            payload = {
+                "Results": [
+                    {
+                        "Target": image,
+                        "Vulnerabilities": [
+                            {
+                                "VulnerabilityID": f"CVE-{image[-5]}",
+                                "Severity": "HIGH",
+                            }
+                        ],
+                    }
+                ]
+            }
+            return 0, json.dumps(payload)
+
+        gated, known = platform_images.scan_images(images, self.cache, fake_run, max_workers=4)
+        self.assertEqual(events[:2], ["--download-db-only", "--download-java-db-only"])
+        self.assertEqual(peak_active, 4)
+        self.assertEqual(set(gated), set(images))
+        self.assertEqual(gated, known)
+        for idx, image in enumerate(images):
+            self.assertEqual(gated[image], {f"CVE-{idx}"})
+
+    def test_parallel_scan_propagates_trivy_failure(self):
+        images = ["ghcr.io/example/ok:1.0", "ghcr.io/example/broken:1.0", "ghcr.io/example/ok2:1.0"]
+
+        def fake_run(command: list[str]) -> tuple[int, str]:
+            if "--download-db-only" in command or "--download-java-db-only" in command:
+                return 0, ""
+            if command[-1] == "ghcr.io/example/broken:1.0":
+                return 1, ""
+            return 0, json.dumps({"Results": []})
+
+        with self.assertRaises(platform_images.ScanError) as ctx:
+            platform_images.scan_images(images, self.cache, fake_run, max_workers=4)
+        self.assertIn("ghcr.io/example/broken:1.0", str(ctx.exception))
 
 
 if __name__ == "__main__":

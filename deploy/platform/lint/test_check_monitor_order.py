@@ -79,6 +79,39 @@ class MonitorOrderTest(unittest.TestCase):
         )
         self.assertEqual(cmo.crd_base_monitors(rendered), [])
 
+    def test_extracted_monitoring_crds_provider_satisfies_monitor_order(self):
+        crds = self.platform / "monitoring-crds"
+        crds.mkdir()
+        (crds / "kustomization.yaml").write_text("resources:\n  - oci.yaml\n  - crds.yaml\n")
+        (crds / "oci.yaml").write_text(
+            "apiVersion: source.toolkit.fluxcd.io/v1\n"
+            "kind: OCIRepository\n"
+            "metadata:\n"
+            "  name: monitoring-crds\n"
+            "spec:\n"
+            "  url: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack\n"
+            "  layerSelector:\n"
+            "    operation: extract\n"
+        )
+        (crds / "crds.yaml").write_text(
+            "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+            "kind: Kustomization\n"
+            "metadata:\n"
+            "  name: monitoring-crds\n"
+            "spec:\n"
+            "  path: ./kube-prometheus-stack/charts/crds/crds\n"
+            "  sourceRef:\n"
+            "    kind: OCIRepository\n"
+            "    name: monitoring-crds\n"
+        )
+        found = self.check(
+            flux("baseline", "cluster-baseline"),
+            flux("monitoring-crds", "monitoring-crds", "baseline"),
+            flux("observability", "observability-stack", "monitoring-crds"),
+            flux("kured", "kured", "monitoring-crds"),
+        )
+        self.assertEqual(found, [])
+
     def test_rendered_file_names_map_to_their_base(self):
         bases = {"kyverno", "kyverno-policies", "observability-stack"}
         self.assertEqual(cmo.rendered_base("chart-kyverno-policy-reporter", bases), "kyverno")
