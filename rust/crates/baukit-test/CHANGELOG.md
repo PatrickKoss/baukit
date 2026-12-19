@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- Share Redis (`BAUKIT_TEST_REDIS_URL`) and Keycloak (`BAUKIT_TEST_KEYCLOAK_URL`) containers and clone per-test PostgreSQL databases from a migrated template database on `BAUKIT_TEST_POSTGRES_SERVER_URL`.
+
 ## [0.51.0] - 2026-12-18
 
 ## [0.50.0] - 2026-12-17

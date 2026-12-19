@@ -3,6 +3,30 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.51.0 to 0.51.1
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.50.0 applies the 0.51.0 steps below first. "Strict" means a product with
+`profile = "strict"` in `baukit.toml`.
+
+1. Bump the pins and install the 0.51.1 CLI and skills. Copy the template-owned files listed by
+   `baukit check template-files` from the fresh render, then run `baukit check template-files --update`.
+2. Strict products: the copied `scripts/gate_remote.py`, `scripts/gate_remote_host.py`, `scripts/quality-gate.sh`
+   and `docs/gate-remote-hosts.md` add `BAUKIT_GATE_REMOTE=prefer` (send remote-capable steps to a free host
+   immediately) and keep warm Cargo and pnpm caches on remote hosts.
+3. Web products: copy `web/scripts/serve-dist.mjs`, `web/scripts/serve-dist.test.mjs`, `web/scripts/playwright-image.sh`
+   and update `web/e2e/playwright.config.ts` to serve `web/dist` through `node scripts/serve-dist.mjs` instead of
+   `vite preview`. Products with auth also copy `web/e2e/tests/session-state.ts` and `scripts/web-session-stack.py`
+   so authenticated Playwright specs reuse a cookie-only `storageState`.
+4. Mobile products: copy the updated `mobile/scripts/qa/` scripts and `mobile/Makefile` for `Debug`/embedded-JS
+   default QA builds (`x86_64` on Android, `FORCE_BUNDLING=1` on iOS), shared Gradle/ccache/CocoaPods caches,
+   hash-gated `expo prebuild` and the warm Android emulator pool (`qa-android-pool-up` / `qa-android-pool-down`).
+   Products with auth also copy `mobile/src/sign-in/qa-bootstrap.ts`, `mobile/src/sign-in/qa-bootstrap.test.ts`,
+   `mobile/scripts/check-production-bundle.mjs`, `mobile/metro.config.js`, and `.maestro/shared/sign-in*.yaml`
+   (keeping real Keycloak UI login in `.maestro/smoke.yaml` while faster flows use QA session bootstrap).
+5. Backends: copy `scripts/backend-image-smoke.sh` and `scripts/backend-image-smoke.test.py` for BuildKit cache
+   reuse (`BAUKIT_BUILDX_BUILDER`, `BAUKIT_BUILDKIT_CACHE_FROM`, `BAUKIT_BUILDKIT_CACHE_TO`).
+
 ## Upgrading 0.50.0 to 0.51.0
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
