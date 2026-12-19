@@ -968,9 +968,23 @@ step_playwright() {
     else
       set -- "$@" --grep "$grep"
     fi
-  elif [ "$(manifest_value quality.webkit_repeats)" -gt 0 ]; then
-    E2E_WEBKIT_SKIP=$(critical_paths | paste -sd ',' -)
-    export E2E_WEBKIT_SKIP
+  else
+    webkit_repeats=$(manifest_value quality.webkit_repeats)
+    webkit_config=$(manifest_value quality.webkit_config "")
+    critical=$(critical_paths)
+    if [ "$webkit_repeats" -gt 0 ] && [ -n "$critical" ]; then
+      if [ -z "$webkit_config" ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+        E2E_WEBKIT_REPEAT_EACH=$webkit_repeats
+        E2E_WEBKIT_CRITICAL_PATHS=$(printf '%s\n' "$critical" | paste -sd ',' -)
+        export E2E_WEBKIT_REPEAT_EACH E2E_WEBKIT_CRITICAL_PATHS
+        if [ "$webkit_repeats" -gt 1 ]; then
+          set -- "$@" --project=webkit-desktop-critical --project=mobile-safari-critical
+        fi
+      else
+        E2E_WEBKIT_SKIP=$(printf '%s\n' "$critical" | paste -sd ',' -)
+        export E2E_WEBKIT_SKIP
+      fi
+    fi
   fi
   use_playwright_report playwright
   if [ -n "${BAUKIT_GATE_SHARD:-}" ]; then
@@ -997,14 +1011,26 @@ step_webkit_repeats() {
     count empty "quality.critical_paths is empty"
     return
   fi
+  webkit_config=$(manifest_value quality.webkit_config "")
+  webkit_repeats=$(manifest_value quality.webkit_repeats)
+  if [ -z "$webkit_config" ] && [ "$webkit_repeats" -gt 0 ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+    case " ${BAUKIT_GATE_STEPS:-} " in
+      *" playwright "*)
+        if [ "$gate_mode" != affected ] || has_token web; then
+          echo "quality gate: webkit-repeats already ran in playwright with repeatEach"
+          count empty "already ran in playwright with repeatEach"
+          return
+        fi
+        ;;
+    esac
+  fi
   set --
   for critical_path in $critical; do
     set -- "$@" "$critical_path"
   done
   set -- "$@" --project=webkit-desktop --project=mobile-safari \
-    --repeat-each "$(manifest_value quality.webkit_repeats)" --reporter=line,html,json
+    --repeat-each "$webkit_repeats" --reporter=line,html,json
   use_playwright_report webkit-repeats
-  webkit_config=$(manifest_value quality.webkit_config "")
   if [ -n "$webkit_config" ]; then
     E2E_ALL_PURPOSES=1 corepack "$pnpm_package" --dir web exec playwright test "$@" \
       --config "$webkit_config"

@@ -16541,7 +16541,7 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   }
 ]
 
-=== 2436 web/e2e/playwright.config.ts
+=== 3403 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -16550,12 +16550,40 @@ const baseURL = `http://localhost:${String(port)}`;
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
 const allPurposes = process.env['E2E_ALL_PURPOSES'] === '1';
 const logicOnElsewhere = allPurposes ? [] : [/@logic\b/];
-const webkitSkip = (process.env['E2E_WEBKIT_SKIP'] ?? '')
-  .split(',')
-  .filter((path) => path !== '')
-  .map((path) => fileURLToPath(new URL(`../${path}`, import.meta.url)))
-  .map((file) => new RegExp(`^${file.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$`));
-const webkitProject = { grepInvert: logicOnElsewhere, testIgnore: webkitSkip };
+const pathPatterns = (value: string | undefined): RegExp[] =>
+  (value ?? '')
+    .split(',')
+    .filter((path) => path !== '')
+    .map((path) => fileURLToPath(new URL(`../${path}`, import.meta.url)))
+    .map((file) => new RegExp(`^${file.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$`));
+const webkitSkip = pathPatterns(process.env['E2E_WEBKIT_SKIP']);
+const webkitCritical = pathPatterns(process.env['E2E_WEBKIT_CRITICAL_PATHS']);
+const rawWebkitRepeatEach = process.env['E2E_WEBKIT_REPEAT_EACH'];
+const webkitRepeatEach =
+  rawWebkitRepeatEach !== undefined && /^[1-9][0-9]*$/u.test(rawWebkitRepeatEach)
+    ? Number(rawWebkitRepeatEach)
+    : 1;
+const splitWebkitCritical = webkitCritical.length > 0 && webkitRepeatEach > 1;
+const webkitProject = {
+  grepInvert: logicOnElsewhere,
+  testIgnore: splitWebkitCritical ? [...webkitSkip, ...webkitCritical] : webkitSkip,
+};
+const webkitCriticalProjects = splitWebkitCritical
+  ? [
+      {
+        name: 'webkit-desktop-critical',
+        testMatch: webkitCritical,
+        repeatEach: webkitRepeatEach,
+        use: { ...devices['Desktop Safari'] },
+      },
+      {
+        name: 'mobile-safari-critical',
+        testMatch: webkitCritical,
+        repeatEach: webkitRepeatEach,
+        use: { ...devices['iPhone 14'] },
+      },
+    ]
+  : [];
 
 /**
  * The gate is hermetic: Playwright builds and serves the app itself and the
@@ -16592,9 +16620,10 @@ export default defineConfig({
     { name: 'mobile-chrome', grepInvert: logicOnElsewhere, use: { ...devices['Pixel 7'] } },
     { name: 'webkit-desktop', ...webkitProject, use: { ...devices['Desktop Safari'] } },
     { name: 'mobile-safari', ...webkitProject, use: { ...devices['iPhone 14'] } },
+    ...webkitCriticalProjects,
   ],
   webServer: {
-    command: `node node_modules/vite/bin/vite.js preview --host localhost --port ${String(port)} --strictPort`,
+    command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
     reuseExistingServer: process.env['CI'] === undefined,
@@ -16652,15 +16681,19 @@ export default defineConfig({
   },
 });
 
-=== 1142 web/e2e/playwright.stack.config.ts
+=== 1703 web/e2e/playwright.stack.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
+const storageStatePath = fileURLToPath(
+  new URL('../test-results/stack-auth-state.json', import.meta.url),
+);
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '5173');
 const baseURL = `http://localhost:${String(port)}`;
+const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
 
 /**
  * Runs `e2e/stack` against the composed Keycloak and the running API. Start
@@ -16676,9 +16709,27 @@ export default defineConfig({
   reporter: [['line']],
   expect: { timeout: 20_000 },
   use: { baseURL, trace: 'retain-on-failure' },
-  projects: [{ name: 'desktop-chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    {
+      name: 'desktop-chromium-auth',
+      testMatch: unauthenticatedSpecs,
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: { cookies: [], origins: [] },
+      },
+    },
+    {
+      name: 'desktop-chromium',
+      testMatch: '*.spec.ts',
+      testIgnore: unauthenticatedSpecs,
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: storageStatePath,
+      },
+    },
+  ],
   webServer: {
-    command: `pnpm exec vite --port ${String(port)} --strictPort`,
+    command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
     reuseExistingServer: true,
@@ -16789,11 +16840,12 @@ for (const theme of THEMES) {
   });
 }
 
-=== 459 web/e2e/stack/global-setup.ts
-import type { FullConfig } from '@playwright/test';
+=== 1060 web/e2e/stack/global-setup.ts
+import { chromium, type FullConfig } from '@playwright/test';
 import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
+import { recordIssuedTokens, signInNewUser, writeCookieOnlyStorageState } from './session';
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const baseURL = config.projects[0]?.use.baseURL;
@@ -16801,13 +16853,34 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     throw new Error('The stack config must set a baseURL.');
   }
   await allowKeycloakWebOrigin(stack, new URL(baseURL).origin);
+
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ baseURL });
+    try {
+      const issuedTokens = recordIssuedTokens(context);
+      const page = await context.newPage();
+      await signInNewUser(page);
+      const tokens = await issuedTokens();
+      const state = await context.storageState();
+      await writeCookieOnlyStorageState(state, tokens);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
 }
 
-=== 365 web/e2e/stack/global-teardown.ts
+=== 512 web/e2e/stack/global-teardown.ts
+import { rmSync } from 'node:fs';
+
+import { storageStatePath } from './session';
 import { checkTraces, spawnRun, traceCheckFromEnv } from './trace-check';
 
-/** Fails the run when a trace the backend wrote during it breaks its TLA+ model. */
+/** Cleans up the cookie-only auth state and fails the run when a backend trace breaks its TLA+ model. */
 export default function globalTeardown(): void {
+  rmSync(storageStatePath, { force: true });
   const check = traceCheckFromEnv(process.env);
   if (check === undefined) {
     return;
@@ -17925,7 +17998,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2569 web/package.json
+=== 2597 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -17941,7 +18014,7 @@ add_header Referrer-Policy "no-referrer" always;
     "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs scripts/serve-dist.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
