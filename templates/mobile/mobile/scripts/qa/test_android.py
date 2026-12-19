@@ -495,7 +495,16 @@ touch "$apk"
         self.executable(
             bin_dir / "xcodebuild",
             'printf "%s\\n" "$*" >> "$EVENTS"\n'
-            + 'mkdir -p "$PWD/ios-build/Build/Products/Release-iphonesimulator/App.app"\n',
+            "config=Debug\n"
+            'derived="$PWD/ios-build"\n'
+            "while [[ $# -gt 0 ]]; do\n"
+            '  case "$1" in\n'
+            '    -configuration) config="$2"; shift 2 ;;\n'
+            '    -derivedDataPath) derived="$2"; shift 2 ;;\n'
+            "    *) shift ;;\n"
+            "  esac\n"
+            "done\n"
+            'mkdir -p "$derived/Build/Products/${config}-iphonesimulator/App.app"\n',
         )
         self.executable(bin_dir / "corepack", "exit 0\n")
         self.environment["PATH"] = str(bin_dir) + os.pathsep + self.environment["PATH"]

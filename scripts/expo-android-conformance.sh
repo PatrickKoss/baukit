@@ -203,3 +203,36 @@ expo_android_read_result() {
 expo_android_await_markers() {
   expo_await_markers expo_android_read_result "$artifacts/result.txt" "$@"
 }
+
+expo_android_run_device() {
+  local dir="$1"
+  local device_app_id="dev.baukit.deviceconformance"
+  local permission="android.permission.POST_NOTIFICATIONS"
+  local fail_marker="BAUKIT_DEVICE_CONFORMANCE_FAIL"
+
+  expo_conformance_packages device
+  expo_android_init "$dir" "$device_app_id"
+  expo_android_prepare "${EXPO_CONFORMANCE_PACKAGES[@]}"
+  expo_android_boot
+  expo_android_install
+  expo_android_start_metro
+
+  expo_adb shell pm grant "$device_app_id" "$permission"
+  expo_android_launch
+  expo_android_await_markers "$fail_marker" \
+    BAUKIT_HERMES_VECTORS_PASS \
+    BAUKIT_SQLITE_CONFORMANCE_PASS \
+    BAUKIT_NOTIFICATIONS_GRANTED_PASS
+  cp "$artifacts/logcat.txt" "$artifacts/logcat-granted.txt"
+  cp "$artifacts/result.txt" "$artifacts/result-granted.txt"
+
+  # user-fixed makes the runtime request answer "denied" without showing a prompt.
+  expo_adb shell am force-stop "$device_app_id"
+  expo_adb shell pm revoke "$device_app_id" "$permission"
+  expo_adb shell pm set-permission-flags "$device_app_id" "$permission" user-fixed
+  expo_android_launch
+  expo_android_await_markers "$fail_marker" \
+    BAUKIT_HERMES_VECTORS_PASS \
+    BAUKIT_NOTIFICATIONS_DENIED_PASS
+  expo_record_device_counts "$artifacts/result-granted.txt" "$artifacts/result.txt"
+}

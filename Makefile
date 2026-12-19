@@ -1,4 +1,4 @@
-.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-sqlite-conformance expo-sqlite-conformance-prepare expo-notifications-conformance expo-notifications-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
+.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-device-conformance expo-device-conformance-prepare expo-sqlite-conformance expo-sqlite-conformance-prepare expo-notifications-conformance expo-notifications-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
 
 RUST_MANIFEST := rust/Cargo.toml
 TS_DIR := typescript
@@ -144,6 +144,12 @@ native-android-gate: android-sdk-setup
 	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
 		BAUKIT_QA_ANDROID_AVD=baukit-native-qa BAUKIT_QA_ANDROID_PORT=$(NATIVE_EMULATOR_PORT) BAUKIT_QA_ANDROID_EMULATORS=$(NATIVE_EMULATORS) BAUKIT_QA_HEADLESS=1 \
 		make --no-print-directory -C "$$fixture_parent/fixture/mobile" qa-android-setup e2e-android
+
+expo-device-conformance:
+	./examples/expo-device-conformance/scripts/run-android.sh
+
+expo-device-conformance-prepare:
+	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-device-conformance/scripts/run-android.sh
 
 expo-sqlite-conformance:
 	./examples/expo-sqlite-conformance/scripts/run-android.sh
