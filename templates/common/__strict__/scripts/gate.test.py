@@ -2321,6 +2321,52 @@ class SpecPurposeTests(unittest.TestCase):
             self.assertIn("qa-axe.spec.ts", violations[0])
 
 
+class RemotePreferTests(unittest.TestCase):
+    def runner(self, prefer, admission=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(directory, ignore_errors=True))
+        gate_remote = sys.modules["gate_remote"]
+        step = gate.Step("rust-tests", "backend", (), "selected", frozenset({"rust-tests"}))
+        facts = gate_remote.GateFacts(
+            ("sh", "steps.sh"), "baukit.toml", {"rust-tests": ()}, {}, 1024, {}
+        )
+        remote = gate_remote.Remote(
+            steps={"rust-tests": gate_remote.RemoteStep("rust-tests", 1)},
+            hosts=(gate_remote.Host("builder", "builder"),),
+            run=gate_remote.Run("1-abc", "repo", {"head": "0" * 40}),
+            gate=facts,
+            prefer=prefer,
+        )
+        context = gate.RunContext(["sh", "steps.sh"], directory, {}, remote=remote)
+        sharing = gate.HostSharing(admission=admission)
+        return gate.Runner([gate.PlannedStep(step, "full gate")], context, sharing=sharing), step
+
+    def test_prefer_runs_remote_without_admission_and_falls_back_on_no_host(self):
+        runner, step = self.runner(prefer=True, admission=None)
+        log = runner.log_directory / "backend.log"
+        with unittest.mock.patch.object(runner, "run_step_process", return_value=0) as spawn:
+            self.assertTrue(runner.run_elsewhere("backend", step, log))
+            self.assertEqual(spawn.call_count, 1)
+        with unittest.mock.patch.object(
+            runner, "run_step_process", return_value=gate.NO_HOST_EXIT
+        ) as spawn:
+            self.assertIsNone(runner.run_elsewhere("backend", step, log))
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_auto_stays_local_without_admission_or_pressure(self):
+        runner, step = self.runner(prefer=False, admission=None)
+        log = runner.log_directory / "backend.log"
+        with unittest.mock.patch.object(runner, "run_step_process") as spawn:
+            self.assertIsNone(runner.run_elsewhere("backend", step, log))
+            spawn.assert_not_called()
+        quiet = unittest.mock.Mock()
+        quiet.pressure.return_value = ([], None)
+        runner, step = self.runner(prefer=False, admission=quiet)
+        with unittest.mock.patch.object(runner, "run_step_process") as spawn:
+            self.assertIsNone(runner.run_elsewhere("backend", step, log))
+            spawn.assert_not_called()
+
+
 class SettingsTests(unittest.TestCase):
     def test_settings_parse(self):
         with tempfile.TemporaryDirectory() as directory:

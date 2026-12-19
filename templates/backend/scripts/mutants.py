@@ -119,6 +119,8 @@ UNVIABLE = "Unviable"
 REGEX_SPECIAL = re.compile(r"[\\.+*?()|\[\]{}^$]")
 KERNELS = "kernels"
 PROOF_MARKER = "kani::proof"
+TARGET_DIR_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
+STAMP_FILE = ".stamp"
 
 
 @dataclass(frozen=True)
@@ -439,6 +441,16 @@ def cargo_wrapper(state: Path) -> Path:
     return wrapper
 
 
+def target_dir(state: Path) -> Path:
+    """Cargo target directory for mutant builds, overridden by BAUKIT_MUTANTS_TARGET_DIR."""
+    override = os.environ.get(TARGET_DIR_VARIABLE, "").strip()
+    return Path(override).expanduser().resolve() if override else state / "target"
+
+
+def has_target_artifacts(directory: Path) -> bool:
+    return directory.is_dir() and any(entry.name != STAMP_FILE for entry in directory.iterdir())
+
+
 def cargo_mutants(
     servers: SharedServers,
     state: Path,
@@ -459,7 +471,7 @@ def cargo_mutants(
         CARGO_VARIABLE: cargo,
         TREE_VARIABLE: str(tree),
         STARTED_VARIABLE: str(servers.started),
-        "CARGO_TARGET_DIR": str(state / "target"),
+        "CARGO_TARGET_DIR": str(target_dir(state)),
     }
     shared = servers.environment(deadline)
     if shared is None:
@@ -617,7 +629,7 @@ class BudgetedRun:
 
 def cold(state: Path) -> bool:
     """Whether the run starts with a build that the budget of later runs does not allow for."""
-    built = load_timing(state) and (state / "target").is_dir()
+    built = load_timing(state) and has_target_artifacts(target_dir(state))
     return not built or load_progress(state).empty_runs > 0
 
 

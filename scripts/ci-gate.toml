@@ -1,6 +1,53 @@
 [gate]
 compiler-cache = true
 
+[gate.remote.rust-tests]
+memory-gib = 14
+prepare = []
+
+[gate.remote.platform-e2e]
+memory-gib = 16
+prepare = []
+
+[gate.remote.fixture-1]
+memory-gib = 14
+workers = 6
+prepare = ["ts-install", "fixture-ts-packages", "fixture-cli"]
+
+[gate.remote.fixture-2]
+memory-gib = 14
+workers = 6
+prepare = ["ts-install", "fixture-ts-packages", "fixture-cli"]
+
+[gate.remote.fixture-3]
+memory-gib = 14
+workers = 6
+prepare = ["ts-install", "fixture-ts-packages", "fixture-cli"]
+
+[gate.remote.ts-browser]
+memory-gib = 8
+prepare = ["ts-install", "ts-check"]
+
+[gate.remote.keycloak-browser]
+memory-gib = 8
+prepare = ["ts-install", "ts-check", "fixture-cli"]
+
+[gate.remote.fuzz]
+memory-gib = 12
+prepare = []
+
+[gate.remote.kani]
+memory-gib = 10
+prepare = []
+
+[gate.remote.verus]
+memory-gib = 10
+prepare = []
+
+[gate.remote.mutants]
+memory-gib = 12
+prepare = []
+
 [quality]
 # Emulator block 5780 to 5787 for native-android, outside every product block.
 android_emulator_port = 5780

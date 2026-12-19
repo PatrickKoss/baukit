@@ -387,6 +387,59 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests", self.ran())
         self.assertEqual(self.ran(self.root / "hosts/builder"), [])
 
+    def test_prefer_runs_on_a_quiet_host_and_without_admission(self):
+        builder = self.root / "hosts/builder"
+        self.load(QUIET)
+        self.passing_run("--no-cache", BAUKIT_GATE_REMOTE="auto")
+        self.assertIn("rust-tests", self.ran())
+        self.assertEqual(self.ran(builder), [])
+        (self.home / "ran").unlink()
+        output = self.passing_run("--no-cache", BAUKIT_GATE_REMOTE="prefer")
+        self.assertIn("remote: rust-tests try builder first (BAUKIT_GATE_REMOTE=prefer)", output)
+        self.assertIn("rust-tests leaves this host: BAUKIT_GATE_REMOTE=prefer", output)
+        self.assertIn("rust-tests passed on builder", output)
+        self.assertNotIn("rust-tests", self.ran())
+        self.assertEqual(self.ran(builder), ["install", "rust-tests"])
+        (builder / "ran").unlink()
+        no_admission = self.passing_run(
+            "--no-cache", BAUKIT_GATE_REMOTE="PREFER", BAUKIT_GATE_ADMISSION="off"
+        )
+        self.assertIn("rust-tests passed on builder", no_admission)
+        self.assertEqual(self.ran(builder), ["install", "rust-tests"])
+        self.assertNotIn("rust-tests", self.ran())
+
+    def test_prefer_falls_back_locally_when_no_host_is_free(self):
+        self.load(QUIET)
+        self.hosts_file("builder", lock=str(self.root / "shared.lock"))
+        holder = subprocess.Popen(
+            ["flock", str(self.root / "shared.lock"), "sh", "-c", "echo held; read -r _"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        output = self.passing_run(BAUKIT_GATE_REMOTE="prefer", BAUKIT_GATE_ADMISSION="off")
+        holder.communicate("\n")
+        self.assertIn("rust-tests leaves this host: BAUKIT_GATE_REMOTE=prefer", output)
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        self.assertIn("rust-tests", self.ran())
+
+    def test_prefer_plan_names_the_mode_and_contacts_no_host(self):
+        output = self.passing_run(
+            "--plan", BAUKIT_GATE_REMOTE="prefer", BAUKIT_GATE_ADMISSION="off"
+        )
+        self.assertIn(
+            "remote: rust-tests try builder first (BAUKIT_GATE_REMOTE=prefer); "
+            "--plan contacts no host",
+            output,
+        )
+        self.assertEqual(self.connections(), [])
+
+    def test_an_unknown_remote_switch_fails(self):
+        code, output = self.run_gate("--plan", BAUKIT_GATE_REMOTE="always")
+        self.assertEqual(code, 2, output)
+        self.assertIn("BAUKIT_GATE_REMOTE must be auto, prefer or off; got 'always'", output)
+
     def test_it_is_off_without_the_table_or_the_host_file_or_with_the_switch(self):
         (self.root / "gate-hosts.toml").unlink()
         self.assertIn("remote: off (no host file at", self.passing_run("--no-cache"))
@@ -805,6 +858,121 @@ class SecondRunTests(RemoteGateCase):
         self.assertFalse(old_program.exists())
 
 
+class RemoteCacheTests(RemoteGateCase):
+    """Per-product warm target caches and shared host tool caches."""
+
+    def read_env(self, home):
+        lines = (home / "environment").read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def test_second_run_reuses_per_product_mutants_target_outside_checkout(self):
+        builder = self.root / "hosts/builder"
+        script = (
+            TESTS
+            + 'if [ -f "$BAUKIT_MUTANTS_TARGET_DIR/artifact" ]; then\n'
+            + '  echo "cache=warm" >> "$HOME/cache-status"\n'
+            + "else\n"
+            + '  echo "cache=cold" >> "$HOME/cache-status"\n'
+            + '  echo built > "$BAUKIT_MUTANTS_TARGET_DIR/artifact"\n'
+            + "fi\n"
+        )
+        self.write("rust-tests.sh", script)
+        self.commit()
+        self.passing_run()
+        env = self.read_env(builder)
+        target = Path(env["BAUKIT_MUTANTS_TARGET_DIR"])
+        (checkout,) = builder.glob(".cache/baukit/gate-remote/*/checkout")
+        self.assertFalse(target.is_relative_to(checkout))
+        self.assertEqual(target, checkout.parent / "caches/mutants-target")
+        self.assertTrue((target / ".stamp").is_file())
+        leftover = checkout / "leftover.txt"
+        leftover.write_text("from run 1")
+        self.passing_run("--no-cache")
+        self.assertFalse(leftover.exists())
+        self.assertTrue((target / "artifact").is_file())
+        self.assertEqual(
+            (builder / "cache-status").read_text().splitlines(), ["cache=cold", "cache=warm"]
+        )
+
+    def test_two_products_get_distinct_product_caches_and_share_tool_caches(self):
+        builder = self.root / "hosts/builder"
+        self.passing_run()
+        first = self.read_env(builder)
+        second_repo = self.root / "second-product"
+        shutil.copytree(self.repository, second_repo, ignore=shutil.ignore_patterns(".git", "logs"))
+        for args in (
+            ("init", "-q", "-b", "main"),
+            ("config", "user.email", "gate@example.invalid"),
+            ("config", "user.name", "gate"),
+            ("add", "-A"),
+            ("commit", "-qm", "init"),
+        ):
+            subprocess.run(["git", *args], cwd=second_repo, check=True, capture_output=True)
+        original = self.repository
+        self.repository = second_repo
+        try:
+            self.passing_run("--no-cache")
+        finally:
+            self.repository = original
+        second = self.read_env(builder)
+        self.assertNotEqual(first["BAUKIT_MUTANTS_TARGET_DIR"], second["BAUKIT_MUTANTS_TARGET_DIR"])
+        shared = builder / ".cache/baukit/gate-remote/shared-caches"
+        for variable, subdir in (
+            ("SCCACHE_DIR", "sccache"),
+            ("CCACHE_DIR", "ccache"),
+            ("BAUKIT_QA_GRADLE_BUILD_CACHE", "gradle-build-cache"),
+        ):
+            self.assertEqual(first[variable], str(shared / subdir))
+            self.assertEqual(second[variable], str(shared / subdir))
+            self.assertTrue((shared / subdir).is_dir())
+        self.assertEqual(first["SCCACHE_CACHE_SIZE"], "10G")
+        self.assertEqual(first["CCACHE_MAXSIZE"], "5G")
+
+        (self.root / "gate-hosts.toml").write_text(
+            '[[host]]\nssh = "builder"\n'
+            'environment = { SCCACHE_DIR = "/custom/sccache", SCCACHE_CACHE_SIZE = "25G" }\n'
+        )
+        output = self.passing_run("--no-cache")
+        self.assertIn("rust-tests passed on builder", output)
+        overridden = self.read_env(builder)
+        self.assertEqual(overridden["SCCACHE_DIR"], "/custom/sccache")
+        self.assertEqual(overridden["SCCACHE_CACHE_SIZE"], "25G")
+
+    def test_changing_cargo_lock_or_rustc_invalidates_the_stamped_mutants_target(self):
+        builder = self.root / "hosts/builder"
+        version_file = builder / "rustc-version"
+        version_file.write_text("rustc 1.95.0 (first)\n")
+        write_program(
+            builder / "bin/rustc",
+            f"from pathlib import Path\nprint(Path({str(version_file)!r}).read_text().strip())\n",
+        )
+        script = (
+            TESTS
+            + 'if [ -f "$BAUKIT_MUTANTS_TARGET_DIR/artifact" ]; then\n'
+            + '  echo "warm" >> "$HOME/cache-events"\n'
+            + "else\n"
+            + '  echo "cold" >> "$HOME/cache-events"\n'
+            + '  echo built > "$BAUKIT_MUTANTS_TARGET_DIR/artifact"\n'
+            + "fi\n"
+        )
+        self.write("rust-tests.sh", script)
+        self.write("Cargo.lock", 'version = 3\n[[package]]\nname = "a"\n')
+        self.commit()
+        self.passing_run()
+        self.passing_run("--no-cache")
+        self.write("Cargo.lock", 'version = 3\n[[package]]\nname = "b"\n')
+        self.commit()
+        self.passing_run("--no-cache")
+        version_file.write_text("rustc 1.96.0 (second)\n")
+        self.passing_run("--no-cache")
+        self.assertEqual(
+            (builder / "cache-events").read_text().splitlines(),
+            ["cold", "warm", "cold", "cold"],
+        )
+        target = Path(self.read_env(builder)["BAUKIT_MUTANTS_TARGET_DIR"])
+        self.assertIn("rustc 1.96.0 (second)", (target / ".stamp").read_text())
+
+
 class CacheTests(RemoteGateCase):
     def test_a_pass_counts_while_the_host_keeps_its_tools(self):
         self.passing_run()
@@ -1188,6 +1356,56 @@ class DiskTests(unittest.TestCase):
         with unittest.mock.patch.object(host_side, "DOCKER_TIMEOUT_SECONDS", 0.5):
             reason = host_side.disk_shortage(self.root, 1, env, unittest.mock.Mock())
         self.assertEqual(reason, "docker does not answer")
+
+    def test_disk_pressure_prunes_stale_product_and_shared_caches_while_keeping_active(self):
+        self.directory("active", 10)
+        self.directory("recent-other", 0)
+        self.directory("old-other", 7)
+        for name in ("active", "recent-other", "old-other"):
+            artifact = self.root / name / "caches/mutants-target/artifact"
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b"x" * 100)
+        shared = self.root / "shared-caches"
+        for name, size in (("sccache", 1000), ("ccache", 200)):
+            blob = shared / name / "blob"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(b"y" * size)
+
+        def free(_):
+            freed = 0
+            if not (self.root / "old-other").exists():
+                freed += 1
+            if not (self.root / "recent-other/caches").exists():
+                freed += 1
+            if not (shared / "sccache").exists():
+                freed += 1
+            return freed * host_side.BYTES_PER_GB
+
+        with (
+            unittest.mock.patch.object(host_side, "free_bytes", free),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            link = unittest.mock.Mock(lost=lambda: False)
+            host_side.remove_unused_checkouts(self.root, 3, link, active_repository="active")
+        self.assertFalse((self.root / "old-other").exists())
+        self.assertTrue((self.root / "recent-other/checkout").is_dir())
+        self.assertFalse((self.root / "recent-other/caches").exists())
+        self.assertFalse((shared / "sccache").exists())
+        self.assertTrue((shared / "ccache").is_dir())
+        self.assertTrue((self.root / "active/caches/mutants-target/artifact").is_file())
+
+    def test_oversized_shared_cache_is_pruned(self):
+        shared = self.root / "shared-caches"
+        for name, size in (("sccache", 16), ("ccache", 16)):
+            blob = shared / name / "blob"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(b"z" * size)
+        with contextlib.redirect_stdout(io.StringIO()):
+            host_side.prune_oversized_shared_caches(
+                self.root, limits_gb={"sccache": 0, "ccache": 1}
+            )
+        self.assertFalse((shared / "sccache").exists())
+        self.assertTrue((shared / "ccache").is_dir())
 
 
 class HangTests(unittest.TestCase):

@@ -68,6 +68,8 @@ from gate_main_branch import MainState, check_main
 from gate_remote import (
     NO_HOST_EXIT,
     REMOTE_DIRECTORY,
+    SWITCH_PREFER,
+    SWITCH_VARIABLE,
     GateFacts,
     OpenRequest,
     Remote,
@@ -75,6 +77,7 @@ from gate_remote import (
     give_back_slots,
     open_remote,
     remote_error,
+    remote_switch_error,
     request_file,
     write_request,
 )
@@ -1412,14 +1415,20 @@ class Runner:
             return self.run_locked_step(lane, step, log, leases)
 
     def run_elsewhere(self, lane: str, step: Step, log: Path) -> bool | None:
-        """Run the step on other hosts while this one is busy. None when it has to run here."""
+        """Run the step on other hosts when preferred or while this one is busy."""
         remote = self.context.remote
-        if remote.gate is None or self.admission is None or step.name not in remote.steps:
+        if remote.gate is None or step.name not in remote.steps:
             return None
-        busy, _ = self.admission.pressure(self.reserved_memory(step))
-        if not busy:
-            return None
-        print(f"gate: [{lane}] {step.name} leaves this host: {', '.join(busy)}", flush=True)
+        if remote.prefer:
+            reason = f"{SWITCH_VARIABLE}={SWITCH_PREFER}"
+        else:
+            if self.admission is None:
+                return None
+            busy, _ = self.admission.pressure(self.reserved_memory(step))
+            if not busy:
+                return None
+            reason = ", ".join(busy)
+        print(f"gate: [{lane}] {step.name} leaves this host: {reason}", flush=True)
         request = request_file(self.log_directory, step.name)
         write_request(remote, remote.gate, step.name, self.environment, request)
         with self.lock:
@@ -2361,6 +2370,7 @@ def run_command(arguments: argparse.Namespace) -> int:
             {step.name: step.after for step in steps},
             [step.name for step in steps if is_light(step, light)],
         )
+        or remote_switch_error(dict(os.environ))
         or compiler_settings_error(settings)
         or min_cores_error(settings, steps)
         or max_cores_error(settings, steps)
