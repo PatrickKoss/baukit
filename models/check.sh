@@ -4,8 +4,8 @@
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
 #   models/<Name>/<Name>_*_fixed.cfg  must pass (more fixed-design settings)
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
-# lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
-# models; models/trace-check.sh runs the trace specs.
+# lib/ (shared trace modules), smoke/ (the trace-check smoke spec) and tools/
+# (the trace batch runner) hold no models; models/trace-check.sh runs the trace specs.
 # Independent configs run concurrently within a bounded thread budget
 # (BAUKIT_GATE_WORKERS, else TLC_WORKERS, else 4), respecting TLC_WORKERS as
 # the per-JVM worker cap. Each run uses its own -metadir and java.io.tmpdir.
@@ -175,7 +175,7 @@ if [ "$#" -eq 0 ]; then
     for dir in "$root"/*/; do
         name=$(basename "$dir")
         case $name in
-            lib | smoke) ;;
+            lib | smoke | tools) ;;
             *) set -- "$@" "$name" ;;
         esac
     done
