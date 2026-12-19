@@ -3,7 +3,9 @@
   "compilerOptions": {
     "lib": ["ES2022", "ES2024.Promise", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
-    "noEmit": true
+    "noEmit": true,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["dist"]

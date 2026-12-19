@@ -39,7 +39,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-dist.mjs tsconfig.json tsconfig.cjs.json && node scripts/build-worker.mjs && node --input-type=module -e \"import { writeFileSync } from 'node:fs'; writeFileSync('dist/cjs/package.json', '{\\\"type\\\":\\\"commonjs\\\"}\\\\n')\"",
+    "build": "rm -f tsconfig.tsbuildinfo tsconfig.cjs.tsbuildinfo && node ../../scripts/build-dist.mjs tsconfig.json tsconfig.cjs.json && node scripts/build-worker.mjs && node --input-type=module -e \"import { writeFileSync } from 'node:fs'; writeFileSync('dist/cjs/package.json', '{\\\"type\\\":\\\"commonjs\\\"}\\\\n')\"",
     "prepare": "pnpm run build",
     "test": "pnpm run build && tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && pnpm run test:artifact && pnpm run test:package",
     "test:artifact": "node scripts/test-artifact.mjs",

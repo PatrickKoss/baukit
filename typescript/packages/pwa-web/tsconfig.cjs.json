@@ -8,6 +8,8 @@
     "moduleResolution": "Node",
     "outDir": "dist/cjs",
     "sourceMap": false,
-    "verbatimModuleSyntax": false
+    "verbatimModuleSyntax": false,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.cjs.tsbuildinfo"
   }
 }

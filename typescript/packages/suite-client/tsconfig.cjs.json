@@ -5,7 +5,9 @@
     "module": "CommonJS",
     "moduleResolution": "Node",
     "outDir": "dist/cjs",
-    "verbatimModuleSyntax": false
+    "verbatimModuleSyntax": false,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.cjs.tsbuildinfo"
   },
   "include": ["src/peers.ts", "src/entitlements.ts"]
 }

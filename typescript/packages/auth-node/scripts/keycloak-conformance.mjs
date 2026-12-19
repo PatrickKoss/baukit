@@ -18,41 +18,55 @@ const CLIENT_ID = 'baukit-auth-node-conformance';
 const USERNAME = 'conformance-user';
 const PASSWORD = 'conformance-password';
 const run = promisify(execFile);
+const externalBaseUrl = process.env['BAUKIT_KEYCLOAK_URL']?.trim().replace(/\/$/u, '');
+const adminUsername = process.env['BAUKIT_KEYCLOAK_ADMIN'] ?? 'admin';
+const adminPassword = process.env['BAUKIT_KEYCLOAK_ADMIN_PASSWORD'] ?? 'admin';
+const ownsContainer = externalBaseUrl === undefined || externalBaseUrl === '';
 const containerName = `baukit-auth-node-keycloak-${String(process.pid)}`;
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'baukit-auth-node-keycloak-'));
 let browser;
+let activeBaseUrl;
+let adminAccessToken;
 
 for (const [signal, status] of [
   ['SIGINT', 130],
   ['SIGTERM', 143],
 ]) {
   process.once(signal, () => {
-    spawnSync('docker', ['rm', '--force', containerName]);
+    if (ownsContainer) {
+      spawnSync('docker', ['rm', '--force', containerName]);
+    }
     rmSync(temporaryDirectory, { recursive: true, force: true });
     process.exit(status);
   });
 }
 
 try {
-  await run('docker', [
-    'run',
-    '--detach',
-    '--rm',
-    '--name',
-    containerName,
-    '--publish',
-    '127.0.0.1::8080',
-    '--env',
-    'KC_BOOTSTRAP_ADMIN_USERNAME=admin',
-    '--env',
-    'KC_BOOTSTRAP_ADMIN_PASSWORD=admin',
-    KEYCLOAK_IMAGE,
-    'start-dev',
-  ]);
-  const { stdout } = await run('docker', ['port', containerName, '8080/tcp']);
-  const baseUrl = `http://${stdout.trim()}`;
+  let baseUrl;
+  if (ownsContainer) {
+    await run('docker', [
+      'run',
+      '--detach',
+      '--rm',
+      '--name',
+      containerName,
+      '--publish',
+      '127.0.0.1::8080',
+      '--env',
+      `KC_BOOTSTRAP_ADMIN_USERNAME=${adminUsername}`,
+      '--env',
+      `KC_BOOTSTRAP_ADMIN_PASSWORD=${adminPassword}`,
+      KEYCLOAK_IMAGE,
+      'start-dev',
+    ]);
+    const { stdout } = await run('docker', ['port', containerName, '8080/tcp']);
+    baseUrl = `http://${stdout.trim()}`;
+  } else {
+    baseUrl = externalBaseUrl;
+  }
+  activeBaseUrl = baseUrl;
   await waitUntilReady(baseUrl);
-  await configureRealm(baseUrl);
+  adminAccessToken = await configureRealm(baseUrl);
 
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -92,17 +106,25 @@ try {
   const refreshed = await auth.accessToken({ forceRefresh: true });
   assert(refreshed.length > 0, 'Refresh did not return an access token.');
   assert(await auth.logout(), 'Logout did not remove the cached profile.');
-  process.stdout.write(`Keycloak ${KEYCLOAK_IMAGE} device-flow conformance passed.\n`);
+  const targetLabel = ownsContainer ? KEYCLOAK_IMAGE : baseUrl;
+  process.stdout.write(`Keycloak ${targetLabel} device-flow conformance passed.\n`);
 } finally {
   await browser?.close();
-  await run('docker', ['rm', '--force', containerName]).catch((error) => {
-    if (
-      !(error instanceof Error) ||
-      !error.message.includes(`No such container: ${containerName}`)
-    ) {
-      throw error;
-    }
-  });
+  if (ownsContainer) {
+    await run('docker', ['rm', '--force', containerName]).catch((error) => {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes(`No such container: ${containerName}`)
+      ) {
+        throw error;
+      }
+    });
+  } else if (activeBaseUrl !== undefined && adminAccessToken !== undefined) {
+    await fetch(`${activeBaseUrl}/admin/realms/${encodeURIComponent(REALM)}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${adminAccessToken}` },
+    }).catch(() => undefined);
+  }
   await rm(temporaryDirectory, { recursive: true, force: true });
 }
 
@@ -126,8 +148,8 @@ async function configureRealm(baseUrl) {
     body: new URLSearchParams({
       client_id: 'admin-cli',
       grant_type: 'password',
-      username: 'admin',
-      password: 'admin',
+      username: adminUsername,
+      password: adminPassword,
     }),
   });
   assert(tokenResponse.ok, 'Could not authenticate to the Keycloak admin API.');
@@ -183,6 +205,7 @@ async function configureRealm(baseUrl) {
     }),
   });
   assert(createResponse.status === 201, 'Could not create the Keycloak conformance realm.');
+  return tokenBody.access_token;
 }
 
 async function approveInBrowser(page, verificationUriComplete) {

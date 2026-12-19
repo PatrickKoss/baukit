@@ -3,8 +3,14 @@
   "compilerOptions": {
     "types": ["node"],
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "composite": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["dist", "src/**/*.test.ts"]
+  "exclude": ["dist", "src/**/*.test.ts"],
+  "references": [
+    {
+      "path": "../data-contracts"
+    }
+  ]
 }

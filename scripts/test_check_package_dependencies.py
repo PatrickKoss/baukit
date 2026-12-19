@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -233,3 +234,121 @@ assert.deepEqual(cjs.verifyTicket(vector.ticket, fixture.jwks, {
                 check=False,
             )
             self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+    def test_worker_count_honors_gate_workers_and_bounds(self) -> None:
+        with mock.patch.dict(os.environ, {"BAUKIT_GATE_WORKERS": "3"}):
+            self.assertEqual(check.worker_count(10), 3)
+            self.assertEqual(check.worker_count(2), 2)
+        with mock.patch.dict(os.environ, {"BAUKIT_GATE_WORKERS": "invalid"}):
+            self.assertGreaterEqual(check.worker_count(10), 1)
+        self.assertEqual(check.worker_count(10, requested=4), 4)
+        self.assertEqual(check.worker_count(1, requested=4), 1)
+
+    def test_packed_exports_args_extracts_flags_from_test_script(self) -> None:
+        self.assertIsNone(check.packed_exports_args({}))
+        self.assertIsNone(check.packed_exports_args({"scripts": {"test": "vitest run"}}))
+        self.assertEqual(
+            check.packed_exports_args(
+                {"scripts": {"test": "vitest run && node ../../scripts/test-packed-exports.mjs"}}
+            ),
+            (),
+        )
+        self.assertEqual(
+            check.packed_exports_args(
+                {
+                    "scripts": {
+                        "test": (
+                            "vitest run && node ../../scripts/test-packed-exports.mjs "
+                            "--load ./peers --load ./entitlements && echo done"
+                        )
+                    }
+                }
+            ),
+            ("--load", "./peers", "--load", "./entitlements"),
+        )
+
+    def test_parallel_pack_verifies_shared_packed_exports_and_reports_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pkg_a = root / "packages/a"
+            pkg_b = root / "packages/b"
+            pkg_a.mkdir(parents=True)
+            pkg_b.mkdir(parents=True)
+            (pkg_a / "index.js").write_text("export const answer = 42;\n", encoding="utf-8")
+            (pkg_a / "package.json").write_text(
+                json.dumps(
+                    {
+                        "name": "@baukit/pack-a",
+                        "version": "1.0.0",
+                        "type": "module",
+                        "exports": {".": "./index.js"},
+                        "files": ["index.js"],
+                        "scripts": {"test": "node ../../scripts/test-packed-exports.mjs"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (pkg_b / "index.js").write_text(
+                "import { answer } from '@baukit/pack-a';\nexport const doubled = answer * 2;\n",
+                encoding="utf-8",
+            )
+            (pkg_b / "package.json").write_text(
+                json.dumps(
+                    {
+                        "name": "@baukit/pack-b",
+                        "version": "1.0.0",
+                        "type": "module",
+                        "dependencies": {"@baukit/pack-a": "^1.0.0"},
+                        "exports": {".": "./index.js"},
+                        "files": ["index.js"],
+                        "scripts": {"test": "node ../../scripts/test-packed-exports.mjs --load ."},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            checked_packages, checked_exports = check.check_packages(
+                [pkg_a, pkg_b], verify_exports=True, max_workers=2
+            )
+            self.assertEqual((checked_packages, checked_exports), (2, 2))
+
+            (pkg_b / "package.json").write_text(
+                json.dumps(
+                    {
+                        "name": "@baukit/pack-b",
+                        "version": "1.0.0",
+                        "type": "module",
+                        "exports": {".": "./missing.js"},
+                        "files": ["index.js"],
+                        "scripts": {"test": "node ../../scripts/test-packed-exports.mjs"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "@baukit/pack-b: packed exports check failed"):
+                check.check_packages([pkg_a, pkg_b], verify_exports=True, max_workers=2)
+
+    def test_parallel_pack_reports_all_invalid_packages_in_order(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dirs = []
+            for label in ("first", "second"):
+                package = root / label
+                package.mkdir()
+                (package / "package.json").write_text(
+                    json.dumps(
+                        {
+                            "name": f"@baukit/{label}",
+                            "version": "1.0.0",
+                            "dependencies": {"@baukit/dep": "workspace:*"},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                dirs.append(package)
+            with self.assertRaises(ValueError) as raised:
+                check.check_packages(dirs, verify_exports=False, max_workers=2)
+            message = str(raised.exception)
+            self.assertIn("@baukit/first", message)
+            self.assertIn("@baukit/second", message)
+            self.assertLess(message.index("@baukit/first"), message.index("@baukit/second"))

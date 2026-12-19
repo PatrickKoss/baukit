@@ -9,11 +9,16 @@
   },
   "scripts": {
     "build": "turbo run build",
+    "build:workspace": "tsc -b tsconfig.build.json && node packages/pwa-web/scripts/build-worker.mjs && node --input-type=module -e \"import { writeFileSync } from 'node:fs'; writeFileSync('packages/pwa-web/dist/cjs/package.json', '{\\\"type\\\":\\\"commonjs\\\"}\\n')\" && node packages/suite-client/scripts/build-cjs.mjs && cp packages/navigation/src/web.css packages/navigation/src/web.css.d.ts packages/navigation/dist/",
     "test": "turbo run test",
+    "test:workspace": "tsc -b tsconfig.test.json && vitest run && pnpm --filter @baukit/eslint-config exec node --test && pnpm --filter @baukit/navigation exec jest --ci --config jest.config.cjs --maxWorkers=4 && pnpm --filter @baukit/navigation exec jest --ci --config jest.expo.config.cjs --maxWorkers=4 && pnpm --filter @baukit/suite-client exec node --test scripts/peers.test.cjs && pnpm --filter @baukit/pwa-web run test:artifact && pnpm --filter @baukit/pwa-web run test:package",
     "lint": "turbo run lint && pnpm run lint:root",
+    "lint:workspace": "eslint . --max-warnings=0 --cache --cache-location .eslintcache",
     "lint:root": "eslint . --ignore-pattern 'packages/**' --max-warnings=0",
     "format:check": "turbo run format:check",
+    "format:check:workspace": "prettier --check .",
     "check": "turbo run build lint test format:check && pnpm run lint:root",
+    "check:workspace": "pnpm run build:workspace && pnpm run lint:workspace && pnpm run test:workspace && pnpm run format:check:workspace",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "test:source-maps": "node --test scripts/packed-source-maps.test.mjs && node --test scripts/build-dist.test.mjs && node --test scripts/test-packed-exports.test.mjs"

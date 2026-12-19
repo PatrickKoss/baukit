@@ -1,18 +1,46 @@
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { library } from '@baukit/eslint-config';
 import { reactWeb } from '@baukit/eslint-config/react-web';
 import { defineConfig } from 'eslint/config';
 
 const domFiles = ['packages/navigation/src/web.tsx'];
 const toolsTsconfig = './tsconfig.tools.json';
-const packages = readdirSync(new URL('packages', import.meta.url));
+const packagesDir = new URL('packages/', import.meta.url);
+const packages = readdirSync(packagesDir);
 
-const ownTsconfigs = packages.map((name) => ({
-  files: [`packages/${name}/**`],
-  languageOptions: {
-    parserOptions: { project: [toolsTsconfig, `./packages/${name}/tsconfig*.json`] },
+const ownTsconfigs = packages.map((name) => {
+  const testConfig = `./packages/${name}/tsconfig.test.json`;
+  const project = existsSync(new URL(`${name}/tsconfig.test.json`, packagesDir))
+    ? [testConfig]
+    : [`./packages/${name}/tsconfig.json`];
+  return {
+    files: [`packages/${name}/**`],
+    languageOptions: {
+      parserOptions: { project },
+    },
+  };
+});
+
+const extraTsconfigs = [
+  {
+    files: ['packages/*/vitest*.config.ts'],
+    languageOptions: {
+      parserOptions: { project: [toolsTsconfig] },
+    },
   },
-}));
+  {
+    files: ['packages/data-contracts-dexie/src/**/*.browser.test.ts'],
+    languageOptions: {
+      parserOptions: { project: ['./packages/data-contracts-dexie/tsconfig.browser.json'] },
+    },
+  },
+  {
+    files: ['packages/sync-client/type-tests/**'],
+    languageOptions: {
+      parserOptions: { project: ['./packages/sync-client/tsconfig.exports.json'] },
+    },
+  },
+];
 
 export default defineConfig(
   ...reactWeb({
@@ -24,4 +52,5 @@ export default defineConfig(
     tsconfigs: [toolsTsconfig],
   }),
   ...ownTsconfigs,
+  ...extraTsconfigs,
 );
