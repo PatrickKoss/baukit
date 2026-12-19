@@ -6,9 +6,13 @@ from pathlib import Path
 from process_runner import run_process
 
 CI_WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-IOS_JOBS = (
+SUMMARY_JOB = "ci-summary"
+NATIVE_GATES = (
+    ("generated-mobile-android", "mobile"),
     ("generated-mobile-ios", "mobile"),
+    ("expo-sqlite-android", "sqlite"),
     ("expo-sqlite-ios", "sqlite"),
+    ("expo-notifications-android", "notifications"),
     ("expo-notifications-ios", "notifications"),
 )
 IOS_FLOWS = "generated-mobile-ios-e2e"
@@ -27,50 +31,79 @@ def gate_script(name):
     return textwrap.dedent(job_body(name).split("        run: |\n", 1)[1])
 
 
-class IosGateTests(unittest.TestCase):
-    def run_gate(self, job, output, relevant, result):
+def result_var(job):
+    return f"{job.upper().replace('-', '_')}_RESULT"
+
+
+class NativeGateSummaryTests(unittest.TestCase):
+    def run_summary(self, overrides):
         environment = {
-            f"{output.upper()}_RELEVANT": relevant,
-            "BUILD_RESULT": result,
+            "MOBILE_RELEVANT": "false",
+            "SQLITE_RELEVANT": "false",
+            "NOTIFICATIONS_RELEVANT": "false",
+            **{result_var(job): "skipped" for job, _ in NATIVE_GATES},
             "PATH": "/usr/bin:/bin",
+            **overrides,
         }
         return run_process(
-            ["bash", "-e", "-c", gate_script(f"{job}-gate")],
+            ["bash", "-e", "-c", gate_script(SUMMARY_JOB)],
             env=environment,
             capture_output=True,
             text=True,
         )
 
     def test_a_build_that_did_not_succeed_fails_the_gate(self):
-        for job, output in IOS_JOBS:
+        for job, output in NATIVE_GATES:
             for result in NOT_GREEN:
                 with self.subTest(job=job, result=result):
-                    gate = self.run_gate(job, output, "true", result)
+                    peers = {
+                        result_var(other): "success"
+                        for other, other_output in NATIVE_GATES
+                        if other_output == output and other != job
+                    }
+                    gate = self.run_summary(
+                        {
+                            f"{output.upper()}_RELEVANT": "true",
+                            **peers,
+                            result_var(job): result,
+                        }
+                    )
                     self.assertEqual(gate.returncode, 1, gate.stdout)
                     self.assertIn(f"result was {result}", gate.stderr)
 
     def test_a_successful_build_or_unrelated_paths_pass_the_gate(self):
-        for job, output in IOS_JOBS:
+        for output in ("mobile", "sqlite", "notifications"):
             for relevant, result in (("true", "success"), ("false", "skipped")):
-                with self.subTest(job=job, relevant=relevant, result=result):
-                    gate = self.run_gate(job, output, relevant, result)
+                with self.subTest(output=output, relevant=relevant, result=result):
+                    overrides = {
+                        f"{output.upper()}_RELEVANT": relevant,
+                        **{
+                            result_var(job): result
+                            for job, job_output in NATIVE_GATES
+                            if job_output == output
+                        },
+                    }
+                    gate = self.run_summary(overrides)
                     self.assertEqual(gate.returncode, 0, gate.stderr)
 
     def test_the_gate_runs_whatever_the_build_did_and_reads_its_result(self):
-        for job, output in IOS_JOBS:
+        body = job_body(SUMMARY_JOB)
+        self.assertRegex(body, r"(?m)^    if: always\(\)$")
+        for job, output in NATIVE_GATES:
             with self.subTest(job=job):
-                body = job_body(f"{job}-gate")
-                self.assertRegex(body, r"(?m)^    if: always\(\)$")
                 self.assertIn(
                     f"{output.upper()}_RELEVANT: ${{{{ needs.native-changes.outputs.{output} }}}}",
                     body,
                 )
-                self.assertIn(f"BUILD_RESULT: ${{{{ needs.{job}-build.result }}}}", body)
+                self.assertIn(
+                    f"{result_var(job)}: ${{{{ needs.{job}-build.result }}}}",
+                    body,
+                )
 
     def test_the_flows_run_nightly_and_the_gate_does_not_wait_for_them(self):
         self.assertRegex(job_body(IOS_FLOWS), r"(?m)^    if: github\.event_name == 'schedule'$")
         self.assertNotIn("continue-on-error", job_body(IOS_FLOWS))
-        self.assertNotIn(IOS_FLOWS, job_body("generated-mobile-ios-gate"))
+        self.assertNotIn(IOS_FLOWS, job_body(SUMMARY_JOB))
 
 
 if __name__ == "__main__":

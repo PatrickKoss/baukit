@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1859,12 +1860,21 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("threads 3", ran)
         self.assertIn("gate: workers: nextest runs 3 tests at once", result.stdout)
 
+    def _isolated_path(self, directory: Path) -> str:
+        for tool in ("sh", "dirname", "git", "env", "mkdir", "rm", "cat"):
+            found = shutil.which(tool, path="/usr/bin:/bin")
+            if found and not (directory / tool).exists():
+                (directory / tool).symlink_to(found)
+        return str(directory)
+
     def test_the_compiler_cache_reaches_every_step_and_the_flag_turns_it_off(self):
         body = 'echo "wrapper <$RUSTC_WRAPPER> $CARGO_INCREMENTAL" >> "$(dirname "$0")/ran"\n'
         with tempfile.TemporaryDirectory() as directory:
-            kache = Path(directory) / "kache"
+            bin_dir = Path(directory)
+            kache = bin_dir / "kache"
             kache.write_text("#!/bin/sh\necho 1.2.3\n")
             kache.chmod(0o755)
+            isolated = self._isolated_path(bin_dir)
             for extra, seen, line in (
                 ([], f"wrapper <{kache}> 0", f"gate: cache: rustc wrapper {kache}, cache dir"),
                 (
@@ -1880,11 +1890,50 @@ class RunnerTests(unittest.TestCase):
                         *extra,
                         settings_text="[gate]\ncompiler-cache = true\n",
                         script_body=body,
-                        env={"PATH": f"{directory}:/usr/bin:/bin"},
+                        env={"PATH": isolated},
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(seen, ran)
                     self.assertIn(line, result.stdout)
+
+    def test_sccache_on_path_is_selected_automatically_and_can_be_disabled(self):
+        body = (
+            'echo "wrapper <$RUSTC_WRAPPER> $CARGO_INCREMENTAL '
+            'basedirs=<$SCCACHE_BASEDIRS>" >> "$(dirname "$0")/ran"\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory)
+            sccache = bin_dir / "sccache"
+            sccache.write_text("#!/bin/sh\necho sccache 0.10.0\n")
+            sccache.chmod(0o755)
+            kache = bin_dir / "kache"
+            kache.write_text("#!/bin/sh\necho 1.2.3\n")
+            kache.chmod(0o755)
+            isolated = self._isolated_path(bin_dir)
+            result, ran, _, _ = self.run_gate(
+                ["a fast - always -"],
+                [],
+                settings_text="",
+                script_body=body,
+                env={"PATH": isolated},
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            wrapper_lines = [entry for entry in ran if entry.startswith("wrapper ")]
+            self.assertEqual(len(wrapper_lines), 1, ran)
+            self.assertTrue(wrapper_lines[0].startswith(f"wrapper <{sccache}> 0 basedirs=</"))
+            self.assertIn(f"gate: cache: rustc wrapper {sccache}, cache dir", result.stdout)
+
+            disabled, ran_disabled, _, _ = self.run_gate(
+                ["a fast - always -"],
+                [],
+                "--no-compiler-cache",
+                settings_text="",
+                script_body=body,
+                env={"PATH": isolated},
+            )
+            self.assertEqual(disabled.returncode, 0, disabled.stdout + disabled.stderr)
+            self.assertIn("wrapper <>  basedirs=<>", ran_disabled)
+            self.assertIn("gate: cache: rustc wrapper none (--no-compiler-cache)", disabled.stdout)
 
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(

@@ -82,6 +82,7 @@ models-inductive models models selected -
 model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
+verus-equivalence verus-equivalence - selected verus
 proof-mutants proof-mutants - selected -
 mutants mutants - selected -
 ts-mutants ts-mutants ts-check selected -
@@ -255,7 +256,8 @@ step_scripts_tests() {
   counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
-  counted python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py'
+  counted python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py' \
+    --tools-dir "${BAUKIT_TOOLS_DIR:-$repository_root/.tools}"
 }
 
 step_rust_clippy() {
@@ -301,78 +303,35 @@ step_rust_msrv() {
 step_fuzz() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   cargo clippy --manifest-path rust/fuzz/Cargo.toml --all-targets -- -D warnings
-  counted sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
+  if [ "${BAUKIT_FUZZ_MODE:-}" = corpus ]; then
+    counted env BAUKIT_GATE_WORKERS="$workers" sh scripts/fuzz.sh --corpus-only all
+  else
+    counted env BAUKIT_GATE_WORKERS="$workers" sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
+  fi
 }
 
 # kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly, contract-fuzz, cli-image-matrix, skill-evals, skill-tasks, ui-explore and sim-long are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
-kani_crates() {
-  grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
-}
-# Off-by-default features that compile a crate's harness modules.
-kani_features() {
-  case "$1" in
-    baukit-core) echo media-grants ;;
-    baukit-integrations) echo oauth-state ;;
-    baukit-suite) echo platform ;;
-  esac
-}
-# Runs `cargo kani ARGS` in DIRECTORY, then checks that it verified and reached every harness of CRATE.
-run_kani_harnesses() {
-  crate=$1
-  directory=$2
-  shift 2
-  kani_log=$(mktemp)
-  # Kani 0.68 has no timeout flag; bound each crate's harness run instead.
-  status=0
-  (cd "$directory" && timeout "${BAUKIT_KANI_TIMEOUT_SECONDS:-1800}" cargo kani "$@") >"$kani_log" 2>&1 || status=$?
-  cat "$kani_log"
-  [ "$status" -ne 0 ] || counted python3 scripts/list-proofs.py --kani-log "$crate" "$kani_log" || status=$?
-  rm -f "$kani_log"
-  return "$status"
-}
-# The kani and verus lanes share ~/.kani. `cargo kani setup` reinstalls even when Kani is present,
-# so two lanes overwrite each other's bundle. Any other cargo kani call installs only when it is
-# missing or half-installed; the lock keeps two of those apart.
+# The kani and proof-mutants lanes share ~/.kani. `cargo kani setup` reinstalls even when Kani is
+# present, so two lanes overwrite each other's bundle. Any other cargo kani call installs only when
+# it is missing or half-installed; the lock keeps two of those apart.
 kani_setup() {
   lock="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/kani-setup.lock"
   mkdir -p "$(dirname "$lock")"
   flock "$lock" cargo kani --version
 }
-run_kani() {
-  if [ "$#" -eq 0 ]; then
-    echo "kani: no crate has cfg(kani) harnesses"
-    count checked 0 Kani harnesses
-    return 0
-  fi
-  # Idempotent; also installs the nightly toolchain Kani pins, which runner caches miss.
-  kani_setup
-  for crate in "$@"; do
-    features=$(kani_features "$crate")
-    run_kani_harnesses "$crate" rust -p "$crate" ${features:+--features "$features"}
-  done
-}
 step_kani() {
   python3 scripts/list-proofs.py --check
-  set --
-  for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
-      case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
-        *" $crate "*) ;;
-        *) continue ;;
-      esac
-    fi
-    set -- "$@" "$crate"
-  done
-  run_kani "$@"
+  if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
+    # shellcheck disable=SC2086 # BAUKIT_GATE_RUST_PACKAGES is space-separated package names
+    counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py --packages ${BAUKIT_GATE_RUST_PACKAGES}
+  else
+    counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py
+  fi
 }
 step_kani_full() {
   python3 scripts/list-proofs.py --check
-  set --
-  for crate in $(kani_crates); do
-    set -- "$@" "$crate"
-  done
-  run_kani "$@"
+  counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py
 }
 step_verus() {
   if [ ! -d rust/verus ]; then
@@ -386,8 +345,15 @@ step_verus() {
   cargo clippy --locked --manifest-path rust/verus/equivalence/Cargo.toml --all-targets -- -D warnings
   cargo test --locked --manifest-path rust/verus/equivalence/Cargo.toml
   count cargo-tests rust/verus/equivalence/Cargo.toml --locked
-  kani_setup
-  run_kani_harnesses verus rust/verus/equivalence
+}
+step_verus_equivalence() {
+  if [ ! -d rust/verus/equivalence ]; then
+    echo "verus-equivalence: rust/verus/equivalence does not exist yet"
+    count checked 0 Kani harnesses
+    return 0
+  fi
+  python3 scripts/list-proofs.py --check
+  counted env BAUKIT_GATE_WORKERS="$workers" python3 scripts/proof_kani.py --verus-equivalence
 }
 # Kills the declared mutants of every proof the branch touches since BAUKIT_GATE_BASE, or else since
 # the merge base with origin/main, the base a pull request compares with. proof-mutants-full, which
@@ -701,6 +667,7 @@ step_target_dirs() {
     proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;
     mutants | mutants-full) echo rust/target/mutants cli/target/mutants ;;
     verus) echo rust/verus/target rust/verus/equivalence/target ;;
+    verus-equivalence) echo rust/verus/equivalence/target/kani ;;
   esac
 }
 
@@ -735,6 +702,15 @@ case "${1:-}" in
     run_counted_step "$2"
     ;;
   "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
+    prev_arg=
+    for arg in "$@"; do
+      if [ "$prev_arg" = --tier ] && [ "$arg" = release ]; then
+        unset BAUKIT_FUZZ_MODE
+      elif [ "$arg" = --tier=release ]; then
+        unset BAUKIT_FUZZ_MODE
+      fi
+      prev_arg=$arg
+    done
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"

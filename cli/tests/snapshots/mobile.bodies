@@ -3945,16 +3945,39 @@ apk="$root/mobile/android/app/build/outputs/apk/$qa_apk_variant/app-$qa_apk_vari
 [[ -f "$apk" ]] || { echo "qa: Android build did not produce $apk" >&2; exit 1; }
 echo "qa: built $apk"
 
-=== 1266 mobile/scripts/qa/build-cache.init.gradle
-// Gradle's local build cache lives in GRADLE_USER_HOME, which worktrees share. A cached
-// processManifest output holds absolute paths of the checkout that stored it, and Expo's
-// maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
+=== 2450 mobile/scripts/qa/build-cache.init.gradle
+// Keep the local build cache in a caller-provided directory when requested.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
 
-// Checkouts and hosts share a remote cache, which an init script of the host configures. These
-// Android Gradle plugin tasks write absolute paths of the checkout into their outputs, and Gradle
-// can't keep one task out of the remote cache only. https://docs.gradle.org/current/userguide/build_cache.html
+// Android Gradle plugin tasks whose outputs embed absolute checkout paths; excluding them from
+// both local and remote build caches lets checkouts and CI runs share a build cache safely.
+// https://docs.gradle.org/current/userguide/build_cache.html
 def holdsCheckoutPaths = ~/process\w*Manifest|(merge|package|verify)\w*Resources|compile\w*LibraryResources|extract\w*NativeSymbolTables/
+
+def noCcache = (System.getenv('BAUKIT_NO_CCACHE') ?: '').trim().toLowerCase() in ['1', 'true', 'yes']
+
+def hasExecutableOnPath = { String executable ->
+  def pathEnv = System.getenv('PATH') ?: ''
+  for (String entry : pathEnv.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+    if (!entry) continue
+    def candidate = new File(entry, executable)
+    if (candidate.isFile() && candidate.canExecute()) {
+      return true
+    }
+  }
+  return false
+}
+
+def findCmake = { Object android ->
+  if (android == null || !android.hasProperty('defaultConfig')) return null
+  def defaultConfig = android.defaultConfig
+  if (defaultConfig == null || !defaultConfig.hasProperty('externalNativeBuild')) return null
+  def externalNativeBuild = defaultConfig.externalNativeBuild
+  if (externalNativeBuild == null || !externalNativeBuild.hasProperty('cmake')) return null
+  return externalNativeBuild.cmake
+}
+
+def useCcache = !noCcache && hasExecutableOnPath('ccache')
 
 if (directory) {
   settingsEvaluated { settings ->
@@ -3967,12 +3990,26 @@ if (directory) {
 }
 
 projectsLoaded { build ->
-  if (build.settings.buildCache.remote?.enabled) {
-    build.allprojects { project ->
-      project.tasks.configureEach { task ->
-        if (task.name ==~ holdsCheckoutPaths) {
-          task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
-        }
+  build.allprojects { project ->
+    project.tasks.configureEach { task ->
+      if (task.name ==~ holdsCheckoutPaths) {
+        task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
+      }
+    }
+  }
+}
+
+if (useCcache) {
+  allprojects {
+    afterEvaluate { project ->
+      def cmake = findCmake(project.extensions.findByName('android'))
+      if (cmake == null) return
+      def existing = cmake.arguments ?: []
+      if (!existing.any { it.toString().startsWith('-DCMAKE_C_COMPILER_LAUNCHER=') }) {
+        cmake.arguments('-DCMAKE_C_COMPILER_LAUNCHER=ccache')
+      }
+      if (!existing.any { it.toString().startsWith('-DCMAKE_CXX_COMPILER_LAUNCHER=') }) {
+        cmake.arguments('-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
       }
     }
   }

@@ -14,15 +14,15 @@ GATE_SCRIPT = ROOT / "scripts/ci-gate.sh"
 FIXTURE_SCRIPT = ROOT / "scripts/generated-fixture-gate.sh"
 GATE_PY = ROOT / "templates/common/__strict__/scripts/gate.py"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
-# Deploy tool steps that run in a CI job of their own, named after the step.
-OWN_DEPLOY_JOBS = (
-    "platform-e2e",
-    "platform-e2e-nodes",
-    "kyverno-policies",
-    "models-inductive",
-    "cli-policy-tests",
-    "openapi-breaking",
-)
+# Deploy tool steps that run outside the `platform` job, mapped to their CI job.
+OWN_DEPLOY_JOBS = {
+    "platform-e2e": "platform-e2e",
+    "platform-e2e-nodes": "platform-e2e-nodes",
+    "kyverno-policies": "kyverno-policies",
+    "models-inductive": "models-inductive",
+    "cli-policy-tests": "cli-policy-tests",
+    "openapi-breaking": "fast-checks",
+}
 
 
 def load_gate():
@@ -345,32 +345,41 @@ class CiGateTests(unittest.TestCase):
         steps = deploy_tool_steps()
         self.assertTrue({"platform-validate", "observability-rules", "platform-e2e"} <= steps)
         jobs = workflow_jobs()
-        own_jobs = set(OWN_DEPLOY_JOBS)
-        self.assertCountEqual(job_steps(jobs["platform"]), steps - own_jobs)
-        for step in own_jobs:
-            self.assertEqual(job_steps(jobs[step]), [step])
+        own_steps = set(OWN_DEPLOY_JOBS)
+        self.assertCountEqual(job_steps(jobs["platform"]), steps - own_steps)
+        for step, job in OWN_DEPLOY_JOBS.items():
+            if job == step:
+                self.assertEqual(job_steps(jobs[job]), [step])
+            else:
+                self.assertIn(step, job_steps(jobs[job]))
 
     def test_deploy_tool_steps_run_in_no_other_job(self):
         steps = deploy_tool_steps()
+        allowed_jobs = {"platform", *OWN_DEPLOY_JOBS.values()}
         for name, body in workflow_jobs().items():
-            if name in ("platform", *OWN_DEPLOY_JOBS):
+            if name in allowed_jobs:
                 continue
             with self.subTest(job=name):
                 self.assertFalse(steps & set(job_steps(body)))
 
     def test_platform_jobs_cache_tools_on_the_manifest_hash(self):
-        key = (
-            "key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-"
-            "${{ hashFiles('deploy/tools.toml') }}"
-        )
-        for name in ("platform", *OWN_DEPLOY_JOBS):
+        key_suffix = "-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}"
+        for name in ("platform", *dict.fromkeys(OWN_DEPLOY_JOBS.values())):
             with self.subTest(job=name):
                 body = workflow_jobs()[name]
                 self.assertIn("path: .tools\n", body)
-                self.assertIn(key, body)
-                install = body.index("run: scripts/install-deploy-tools.sh\n")
-                self.assertLess(body.index(key), install)
-                self.assertLess(install, body.index("--step "))
+                key_match = re.search(
+                    r"key: deploy-tools(?:-[a-z0-9-]+)?" + re.escape(key_suffix),
+                    body,
+                )
+                self.assertIsNotNone(key_match, body)
+                install = re.search(
+                    r"run: scripts/install-deploy-tools\.sh(?: --only [a-z0-9,-]+)?\n",
+                    body,
+                )
+                self.assertIsNotNone(install, body)
+                self.assertLess(key_match.start(), install.start())
+                self.assertLess(install.start(), body.index("--step "))
 
     def test_platform_e2e_job_runs_only_when_the_platform_filter_matches(self):
         body = workflow_jobs()["platform-e2e"]
@@ -423,7 +432,16 @@ class CiGateTests(unittest.TestCase):
             self.assertFalse(selection.full, selection.reasons)
             return {item.step.name for item in gate.plan(steps, selection)}
 
-        heavy = {"fixture-1", "fixture-2", "fixture-3", "fuzz", "kani", "verus", "vectors"}
+        heavy = {
+            "fixture-1",
+            "fixture-2",
+            "fixture-3",
+            "fuzz",
+            "kani",
+            "verus",
+            "verus-equivalence",
+            "vectors",
+        }
         test_only = planned("rust/crates/baukit-egress/tests/host_allowlist.rs")
         self.assertIn("rust-tests", test_only)
         self.assertFalse(test_only & (heavy | {"models", "model-traces"}))
@@ -480,15 +498,11 @@ class ProofMutantsBaseTests(unittest.TestCase):
 
 
 class KaniSelectionTests(unittest.TestCase):
-    def kani_crates(self, **env):
+    def kani_command(self, **env):
         function = re.search(
             r"^step_kani\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
         ).group(0)
-        stubs = (
-            "python3() { :; }\n"
-            "kani_crates() { printf 'baukit-core\\nbaukit-sync\\n'; }\n"
-            'run_kani() { echo "$*"; }\n'
-        )
+        stubs = 'workers=4\npython3() { :; }\ncounted() { echo "$*"; }\n'
         script = f"gate_mode=${{BAUKIT_GATE_MODE:-full}}\n{stubs}{function}step_kani"
         result = run_process(
             ["sh", "-c", script],
@@ -501,11 +515,46 @@ class KaniSelectionTests(unittest.TestCase):
 
     def test_affected_run_without_a_package_list_verifies_every_crate(self):
         # gate.py fills BAUKIT_GATE_RUST_PACKAGES only for a `backend` lane, which baukit lacks.
-        self.assertEqual(self.kani_crates(BAUKIT_GATE_MODE="affected"), "baukit-core baukit-sync")
+        self.assertEqual(
+            self.kani_command(BAUKIT_GATE_MODE="affected"),
+            "env BAUKIT_GATE_WORKERS=4 python3 scripts/proof_kani.py",
+        )
 
     def test_affected_run_with_a_package_list_verifies_those_crates(self):
         packages = {"BAUKIT_GATE_MODE": "affected", "BAUKIT_GATE_RUST_PACKAGES": "baukit-sync"}
-        self.assertEqual(self.kani_crates(**packages), "baukit-sync")
+        self.assertEqual(
+            self.kani_command(**packages),
+            "env BAUKIT_GATE_WORKERS=4 python3 scripts/proof_kani.py --packages baukit-sync",
+        )
+
+
+class FuzzModeTests(unittest.TestCase):
+    def fuzz_command(self, **env):
+        function = re.search(
+            r"^step_fuzz\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
+        ).group(0)
+        stubs = 'workers=4\ncounted() { echo "$*"; }\n'
+        script = f"{stubs}{function}step_fuzz"
+        result = run_process(
+            ["sh", "-c", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PATH": os.environ["PATH"], **env},
+        )
+        return result.stdout.strip()
+
+    def test_corpus_mode_passes_corpus_only_without_seconds(self):
+        self.assertEqual(
+            self.fuzz_command(BAUKIT_FUZZ_MODE="corpus", BAUKIT_FUZZ_SECONDS="30"),
+            "env BAUKIT_GATE_WORKERS=4 sh scripts/fuzz.sh --corpus-only all",
+        )
+
+    def test_timed_mode_passes_seconds_when_set(self):
+        self.assertEqual(
+            self.fuzz_command(BAUKIT_FUZZ_SECONDS="30"),
+            "env BAUKIT_GATE_WORKERS=4 sh scripts/fuzz.sh all 30",
+        )
 
 
 class SelectionTests(unittest.TestCase):
@@ -528,7 +577,7 @@ class SelectionTests(unittest.TestCase):
             "cli/Cargo.lock": {"cli-tests", "fixture-1", "native-android"},
             "rust/fuzz/Cargo.lock": {"fuzz"},
             "rust/verus/Cargo.lock": {"verus"},
-            "rust/verus/equivalence/Cargo.lock": {"verus", "proof-mutants"},
+            "rust/verus/equivalence/Cargo.lock": {"verus", "verus-equivalence", "proof-mutants"},
             "examples/minimal-api/Cargo.lock": {"examples-test"},
         }
         for path, steps in expected.items():

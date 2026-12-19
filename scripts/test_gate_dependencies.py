@@ -35,8 +35,9 @@ INDIRECT_BUILDERS = {
         "native-android",
         "keycloak-browser",
     },
-    # `cd rust/verus/equivalence && cargo kani` in step_verus, and scripts/proof-mutants.py.
-    "rust/verus/equivalence/Cargo.toml": {"proof-mutants", "verus"},
+    # `python3 scripts/proof_kani.py --verus-equivalence` in step_verus_equivalence,
+    # and scripts/proof-mutants.py.
+    "rust/verus/equivalence/Cargo.toml": {"proof-mutants", "verus-equivalence"},
 }
 
 LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")
@@ -45,6 +46,7 @@ LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")
 # crate's tests/ directory cannot change their result.
 LIBRARY_ONLY_STEPS = {
     "kani",  # `cargo kani -p <crate>` compiles the library with cfg(kani).
+    "verus-equivalence",  # `cargo kani` on the equivalence crate compiles library harnesses.
     "vectors",  # Generators run examples and the one baukit-events test they name.
     "twin-diff",  # `cargo run -p baukit-twin-diff` builds its binary and the libraries.
     "examples-test",  # Builds examples/minimal-api against the libraries only.
@@ -370,7 +372,7 @@ class BuildInputTests(unittest.TestCase):
 
     def test_known_edges_are_found(self):
         builders = self.package_builders()
-        self.assertIn("verus", builders["rust/crates/baukit-sync"])
+        self.assertIn("verus-equivalence", builders["rust/crates/baukit-sync"])
         self.assertIn("vectors", builders["rust/crates/baukit-core"])
         self.assertIn("examples-test", builders["rust/crates/baukit-http"])
         self.assertIn("lint/agent-rules.md", self.package_inputs("cli"))

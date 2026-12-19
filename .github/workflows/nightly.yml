@@ -29,12 +29,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target/kani
+          key: kani
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.kani
+          key: kani-bundle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
           cache: true
           install_args: rust cargo:kani-verifier
-      - run: scripts/ci-gate.sh --step kani-full
+      - env:
+          BAUKIT_GATE_WORKERS: 4
+        run: scripts/ci-gate.sh --step kani-full
 
   proof-mutants:
     name: Every declared proof mutant
@@ -295,6 +305,7 @@ jobs:
       BAUKIT_FUZZ_CORPUS_DIR: ${{ github.workspace }}/.fuzz-corpus
       BAUKIT_FUZZ_TARGET: ${{ matrix.target }}
       BAUKIT_FUZZ_SECONDS: 1800
+      BAUKIT_GATE_WORKERS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
