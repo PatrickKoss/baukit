@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isBoolean, isNonNegativeSafeInteger, isRecord, isString } from '@baukit/type-guards';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
-import { apiUrl, recordIssuedTokens, signInNewUser } from './session';
+import { apiUrl, recordIssuedTokens, refreshSessionAccessToken, signInNewUser } from './session';
 
 /** One page a row, so every catch-up crosses page boundaries. */
 const PAGE_SIZE = '1';
@@ -202,13 +202,12 @@ async function catchUp(request: APIRequestContext, token: string, device: Device
 // Requests run one at a time: a write's SyncPull line follows its commit, so a pull running
 // beside a write could log before it.
 test('two devices of one account pull the same items with their own cursors', async ({
+  baseURL,
   context,
   page,
 }) => {
-  const issuedTokens = recordIssuedTokens(context);
-  await signInNewUser(page);
-  const token = (await issuedTokens()).at(-1);
-  if (token === undefined) throw new Error('the sign-in issued no access token');
+  if (baseURL === undefined) throw new Error('The stack config must set a baseURL.');
+  const token = await refreshSessionAccessToken(context, new URL(baseURL).origin);
   const phone: Device = { id: randomUUID(), items: new Map() };
   const laptop: Device = { id: randomUUID(), items: new Map() };
 
@@ -245,48 +244,63 @@ async function erasureState(
 // The devices pull and the phone keeps creating items while the account is erased. Each request
 // lands before the erase commits or is refused after it. A create runs under the subject lock, so
 // it either commits before the erase deletes the rows or waits and is refused.
-test('erasing the account while two devices pull stops both devices', async ({ context, page }) => {
+test('erasing the account while two devices pull stops both devices', async ({
+  baseURL,
+  browser,
+}) => {
   test.setTimeout(REFUSAL_DEADLINE_MS + TEST_MARGIN_MS);
-  const issuedTokens = recordIssuedTokens(context);
-  await signInNewUser(page);
-  const token = (await issuedTokens()).at(-1);
-  if (token === undefined) throw new Error('the sign-in issued no access token');
-  const phone: Device = { id: randomUUID(), items: new Map() };
-  const laptop: Device = { id: randomUUID(), items: new Map() };
-  for (const name of ['one', 'two', 'three']) await writeItem(page.request, token, '/items', name);
-  await pullPage(page.request, token, phone);
-
-  const erase = page.request.delete(`${apiUrl}/me`, {
-    headers: { ...bearer(token), 'idempotency-key': `erase-${randomUUID()}` },
+  if (baseURL === undefined) throw new Error('The stack config must set a baseURL.');
+  const context = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
   });
-  const [erased] = await Promise.all([
-    erase,
-    untilRefused(
-      page,
-      'phone pulls',
-      async () => (await tryPullPage(page.request, token, phone)) !== undefined,
-    ),
-    untilRefused(
-      page,
-      'laptop pulls',
-      async () => (await tryPullPage(page.request, token, laptop)) !== undefined,
-    ),
-    untilRefused(page, 'phone creates', async () =>
-      tryCreate(page.request, token, `during erase ${randomUUID()}`),
-    ),
-  ]);
-  expect([200, 202]).toContain(erased.status());
-  const body: unknown = await erased.json();
-  if (!isRecord(body) || !isString(body['operationId']))
-    throw new Error('the erasure carried no operation id');
-  const location = `/me/erasures/${body['operationId']}`;
-  let state = await erasureState(page.request, token, location);
-  const polls = expectedErasureState === 'pending' ? PENDING_POLLS : ERASURE_POLLS;
-  for (let poll = 0; state === 'pending' && poll < polls; poll += 1) {
-    await page.waitForTimeout(500);
-    state = await erasureState(page.request, token, location);
+  try {
+    const page = await context.newPage();
+    const issuedTokens = recordIssuedTokens(context);
+    await signInNewUser(page);
+    const token = (await issuedTokens()).at(-1);
+    if (token === undefined) throw new Error('the sign-in issued no access token');
+    const phone: Device = { id: randomUUID(), items: new Map() };
+    const laptop: Device = { id: randomUUID(), items: new Map() };
+    for (const name of ['one', 'two', 'three']) {
+      await writeItem(page.request, token, '/items', name);
+    }
+    await pullPage(page.request, token, phone);
+
+    const erase = page.request.delete(`${apiUrl}/me`, {
+      headers: { ...bearer(token), 'idempotency-key': `erase-${randomUUID()}` },
+    });
+    const [erased] = await Promise.all([
+      erase,
+      untilRefused(
+        page,
+        'phone pulls',
+        async () => (await tryPullPage(page.request, token, phone)) !== undefined,
+      ),
+      untilRefused(
+        page,
+        'laptop pulls',
+        async () => (await tryPullPage(page.request, token, laptop)) !== undefined,
+      ),
+      untilRefused(page, 'phone creates', async () =>
+        tryCreate(page.request, token, `during erase ${randomUUID()}`),
+      ),
+    ]);
+    expect([200, 202]).toContain(erased.status());
+    const body: unknown = await erased.json();
+    if (!isRecord(body) || !isString(body['operationId']))
+      throw new Error('the erasure carried no operation id');
+    const location = `/me/erasures/${body['operationId']}`;
+    let state = await erasureState(page.request, token, location);
+    const polls = expectedErasureState === 'pending' ? PENDING_POLLS : ERASURE_POLLS;
+    for (let poll = 0; state === 'pending' && poll < polls; poll += 1) {
+      await page.waitForTimeout(500);
+      state = await erasureState(page.request, token, location);
+    }
+    expect(state).toBe(expectedErasureState);
+    expect(await tryPullPage(page.request, token, phone)).toBeUndefined();
+    expect(await tryPullPage(page.request, token, laptop)).toBeUndefined();
+  } finally {
+    await context.close();
   }
-  expect(state).toBe(expectedErasureState);
-  expect(await tryPullPage(page.request, token, phone)).toBeUndefined();
-  expect(await tryPullPage(page.request, token, laptop)).toBeUndefined();
 });

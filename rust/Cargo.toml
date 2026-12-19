@@ -155,3 +155,12 @@ ref_option = "warn"
 unnecessary_box_returns = "warn"
 rc_buffer = "warn"
 rc_mutex = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

@@ -86,46 +86,76 @@ class FixtureTraceTests(unittest.TestCase):
 
 
 class FixtureSubsetFlavorTests(unittest.TestCase):
-    """Subset flavors skip only suites that combined runs on a tree the gate proves equal."""
+    """Exact-subset and diff-deduped flavors prove coverage against their covering superset."""
 
     def setUp(self):
         self.code = GATE.read_text()
 
     def flavor_case(self, flavor):
-        return re.search(rf"^\s+{re.escape(flavor)}\) (.*);;$", self.code, re.MULTILINE).group(1)
+        loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]
+        return re.search(rf"^\s+{re.escape(flavor)}\) (.*);;$", loop, re.MULTILINE).group(1)
 
-    def test_only_backend_web_and_mobile_leave_their_tests_to_combined(self):
-        subsets = re.findall(r"^\s+([a-z|-]+)\) .*tests_in=(\S+) ;;$", self.code, re.MULTILINE)
-        self.assertCountEqual(
-            subsets, [("backend", "combined"), ("web", "combined"), ("mobile", "combined")]
+    def test_exact_subset_diff_dedup_and_full_superset_flavor_matrix(self):
+        exact = re.findall(
+            r"^\s+([a-z|-]+)\) .*tests_in=(\S+) tests_mode=exact ;;$", self.code, re.MULTILINE
         )
+        self.assertCountEqual(
+            exact, [("backend", "combined"), ("web", "combined"), ("mobile", "combined")]
+        )
+        web_exact = re.findall(
+            r"^\s+([a-z|-]+)\) .*tests_in=(\S+) tests_mode=web-exact ;;$",
+            self.code,
+            re.MULTILINE,
+        )
+        self.assertCountEqual(web_exact, [("platform", "auth")])
+        diff_dedup = re.findall(
+            r"^\s+([a-z|-]+)\) .*tests_in=(\S+) tests_mode=diff ;;$", self.code, re.MULTILINE
+        )
+        self.assertCountEqual(
+            diff_dedup,
+            [
+                ("mobile-pwa-auth", "auth"),
+                ("mcp", "auth"),
+                ("clerk|workos", "auth"),
+                ("platform-standalone", "combined"),
+            ],
+        )
+        for full_superset in ("combined", "auth", "mobile-pwa"):
+            self.assertNotIn("tests_in=", self.flavor_case(full_superset))
         self.assertEqual(
             self.flavor_case("combined").split("; ")[0], "flags=(--backend --mobile --web)"
         )
+        self.assertIn('if [[ "${BAUKIT_FIXTURE_FULL_TESTS:-0}" == 1 ]]; then', self.code)
 
-    def test_the_covering_tree_is_generated_with_combined_flags_and_diffed(self):
+    def test_the_covering_tree_is_generated_with_superset_flags_and_diffed(self):
         start = self.code.index('if [[ -n "$tests_in" ]]; then')
         block = self.code[start : self.code.index("\n    fi\n", start)]
-        self.assertIn('baukit new "$name" --backend --mobile --web \\\n', block)
+        self.assertIn('covering_flags_for "$tests_in"', block)
+        self.assertIn('baukit new "$name" "${covering_flags[@]}" \\\n', block)
         self.assertIn('--port-offset "$(flavor_port_offset "$flavor")" --dir "$covering"', block)
         self.assertIn(
             'diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"',
             block,
         )
+        self.assertIn('diff -r "$fixture/web" "$covering/$name/web"', block)
+        self.assertIn(
+            'plan_fixture_diff_tests "$fixture" "$covering/$name" "$name" "$mcp" "$plan_file"',
+            block,
+        )
         self.assertNotIn("||", block)
 
-    def test_every_suite_is_guarded_by_tests_in(self):
-        for suite in (
-            "fixture_backend_tests\n",
-            "run test:coverage",
-            "test:e2e",
-            "check-web-headers.sh",
-        ):
+    def test_every_suite_is_guarded_by_per_client_tests_mode(self):
+        guards = {
+            "fixture_backend_tests\n": 'if [[ "$backend_tests_mode" == full ]]; then',
+            'web" run test:coverage': 'if [[ "$web_tests_mode" == full ]]; then',
+            'web" run test:e2e': 'if [[ "$web_tests_mode" == full ]]; then',
+            'check-web-headers.sh "$fixture/web"': 'if [[ "$web_tests_mode" == full ]]; then',
+            'mobile" run test:coverage': 'if [[ "$mobile_tests_mode" == full ]]; then',
+        }
+        for suite, guard in guards.items():
             with self.subTest(suite=suite):
                 before = self.code[: self.code.index(suite)]
-                self.assertGreater(
-                    before.rindex('if [[ -z "$tests_in" ]]; then'), before.rindex("\n    if ")
-                )
+                self.assertGreater(before.rindex(guard), before.rindex("\n    if "))
 
     def test_mobile_subset_still_tests_its_own_privacy_manifest(self):
         self.assertIn("exec jest src/privacy-manifest.test.ts", self.code)
@@ -181,7 +211,11 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         name = '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"'
         start = self.code.index("ensure_shared_postgres() {")
         self.assertIn(name, self.code[start : self.code.index("\n}\n", start)])
-        self.assertIn("trap 'stop_fixture_branches; remove_shared_postgres' EXIT", self.code)
+        self.assertIn(
+            "trap 'stop_fixture_branches; teardown_shared_stack || true;"
+            " remove_shared_postgres' EXIT",
+            self.code,
+        )
         self.assertIn("trap 'exit 130' INT", self.code)
 
     def test_the_server_starts_in_the_gate_shell_before_the_branches(self):
@@ -200,11 +234,19 @@ class FixtureBackendTestRunTests(unittest.TestCase):
 class FixtureMcpRemoteTests(unittest.TestCase):
     """The auth flavor carries the remote MCP smoke that used to run in its own lane."""
 
-    def test_auth_generates_a_worker_and_runs_the_mcp_smoke(self):
+    def test_auth_generates_a_worker_and_shares_one_stack_with_mcp_smoke(self):
         code = GATE.read_text()
         self.assertIn("auth) flags=(--backend --mobile --web --worker --auth oidc --mcp);", code)
-        smoke = code.index('python3 scripts/mcp-remote-smoke.py "$fixture"')
-        self.assertLess(code.index('-p "$name-bin" --bins'), smoke)
+        web_stack = code.index(
+            'python3 scripts/web-session-stack.py "$fixture" --keep-stack-info "$shared_stack_info"'
+        )
+        smoke = code.index(
+            'python3 scripts/mcp-remote-smoke.py "$fixture" --reuse-stack "$shared_stack_info"'
+        )
+        teardown = code.index("        teardown_shared_stack\n", smoke)
+        self.assertLess(code.index('-p "$name-bin" --bins'), web_stack)
+        self.assertLess(web_stack, smoke)
+        self.assertLess(smoke, teardown)
 
 
 class FixtureBranchOrderTests(unittest.TestCase):
@@ -250,9 +292,26 @@ class FixtureBranchOrderTests(unittest.TestCase):
         self.assertEqual(self.code.count(smoke), 1)
         self.assertIn(smoke, self.function_body("image_checks"))
         start = self.loop.index("start_fixture_branch image image_checks")
-        self.assertIn('if [[ "$flavor" == auth ]]; then', self.loop[:start].splitlines()[-2])
-        self.assertLess(self.loop.index("        ensure_shared_postgres\n"), start)
+        self.assertIn(
+            'if [[ "$flavor" == auth && "$skip_image" != 1 ]]; then',
+            self.loop[:start].splitlines()[-2],
+        )
+        self.assertLess(self.loop.rindex("        ensure_shared_postgres\n", 0, start), start)
         self.assertLess(start, self.loop.index("    wait_fixture_branches\n"))
+
+    def test_only_image_and_skip_image_modes_are_mutually_exclusive(self):
+        result = run_process(
+            ["bash", str(GATE)],
+            env={
+                **os.environ,
+                "BAUKIT_FIXTURE_ONLY_IMAGE": "1",
+                "BAUKIT_FIXTURE_SKIP_IMAGE": "1",
+            },
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot both be 1", result.stderr)
 
     def test_branches_split_the_grant(self):
         self.assertIn('--test-threads "$backend_workers"', self.code)
@@ -408,6 +467,308 @@ class FixtureBranchRunTests(unittest.TestCase):
     def kill_leftovers(self, command):
         for pid in self.pids_running(command):
             os.kill(pid, signal.SIGKILL)
+
+
+class FixtureDiffPlannerTests(unittest.TestCase):
+    """Verifies structural file diffing selects every affected test without silent skips."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        code = GATE.read_text()
+        start = code.index("plan_fixture_diff_tests() {")
+        self.planner_fn = code[start : code.index("\n}\n", start) + 3]
+
+    def write(self, root: Path, files: dict[str, str]) -> None:
+        for rel, body in files.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+    def plan(
+        self, cur: Path, ref: Path, *, app: str = "fixture", mcp: bool = False
+    ) -> dict[str, str]:
+        plan_file = self.directory / "plan.sh"
+        script = (
+            f"set -euo pipefail\n{self.planner_fn}\n"
+            f'plan_fixture_diff_tests "{cur}" "{ref}" "{app}" "{str(mcp).lower()}" "{plan_file}"\n'
+            f'. "{plan_file}"\n'
+            'printf "backend_mode=%s\\n" "$diff_backend_mode"\n'
+            'printf "backend_filter=%s\\n" "$diff_backend_filter"\n'
+            'printf "web_mode=%s\\n" "$diff_web_mode"\n'
+            'printf "web_tests=%s\\n" "${diff_web_tests[*]}"\n'
+            'printf "web_headers=%s\\n" "$diff_web_headers"\n'
+            'printf "web_e2e=%s\\n" "$diff_web_e2e"\n'
+            'printf "web_screenshots=%s\\n" "$diff_web_screenshots"\n'
+            'printf "mobile_mode=%s\\n" "$diff_mobile_mode"\n'
+            'printf "mobile_tests=%s\\n" "${diff_mobile_tests[*]}"\n'
+        )
+        result = run_process(["bash", "-c", script], check=True, capture_output=True, text=True)
+        return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+    def test_identical_trees_skip_all_client_suites(self):
+        base = {
+            "backend/crates/app-bin/src/lib.rs": "pub fn ok() {}\n",
+            "web/src/auth.ts": "export const x = 1;\n",
+            "web/src/auth.test.ts": "import './auth';\n",
+            "mobile/src/privacy-manifest.test.ts": "test('ok', () => {});\n",
+        }
+        cur, ref = self.directory / "cur", self.directory / "ref"
+        self.write(cur, base)
+        self.write(ref, base)
+        planned = self.plan(cur, ref)
+        self.assertEqual(planned["backend_mode"], "skip")
+        self.assertEqual(planned["web_mode"], "skip")
+        self.assertEqual(planned["mobile_mode"], "skip")
+
+    def test_changed_files_select_targeted_filters_and_importers(self):
+        ref_files = {
+            "backend/openapi.json": '{"version":"1"}\n',
+            "backend/Dockerfile": "FROM scratch\n",
+            "backend/tests/provider_config.rs": "fn t() {}\n",
+            "web/src/auth.ts": "export const provider = 'oidc';\n",
+            "web/src/auth.test.ts": "import './auth';\n",
+            "web/src/unrelated.test.ts": "export {};\n",
+            "web/nginx/runtime-values.conf": "oidc\n",
+            "web/e2e/tests/qa.spec.ts": "test();\n",
+            "web/e2e/screenshots/home.spec.ts": "shot();\n",
+            "mobile/src/auth.ts": "export const provider = 'oidc';\n",
+            "mobile/src/auth.test.ts": "import './auth';\n",
+            "mobile/src/privacy-manifest.test.ts": "test();\n",
+        }
+        cur_files = {
+            **ref_files,
+            "backend/openapi.json": '{"version":"2"}\n',
+            "backend/Dockerfile": "FROM alpine\n",
+            "backend/tests/purge_process.rs": "fn p() {}\n",
+            "web/src/auth.ts": "export const provider = 'clerk';\n",
+            "web/nginx/runtime-values.conf": "clerk\n",
+            "mobile/src/auth.ts": "export const provider = 'clerk';\n",
+        }
+        cur, ref = self.directory / "cur", self.directory / "ref"
+        self.write(cur, cur_files)
+        self.write(ref, ref_files)
+        planned = self.plan(cur, ref, app="app", mcp=True)
+        self.assertEqual(planned["backend_mode"], "targeted")
+        self.assertIn("test(/^openapi_drift::/)", planned["backend_filter"])
+        self.assertIn("test(/^purge_process::/)", planned["backend_filter"])
+        self.assertIn("not binary_id(app-mcp::tool_drift)", planned["backend_filter"])
+        self.assertEqual(planned["web_mode"], "targeted")
+        self.assertEqual(planned["web_tests"], "src/auth.test.ts")
+        self.assertEqual(planned["web_headers"], "true")
+        self.assertEqual(planned["web_e2e"], "false")
+        self.assertEqual(planned["web_screenshots"], "false")
+        self.assertEqual(planned["mobile_mode"], "targeted")
+        self.assertEqual(planned["mobile_tests"], "src/auth.test.ts src/privacy-manifest.test.ts")
+
+    def test_unmatched_mobile_src_change_falls_back_to_full_despite_privacy_manifest(self):
+        ref_files = {
+            "mobile/src/widget.ts": "export const x = 1;\n",
+            "mobile/src/other.test.ts": "export {};\n",
+            "mobile/src/privacy-manifest.test.ts": "test('privacy', () => {});\n",
+        }
+        cur_files = {**ref_files, "mobile/src/widget.ts": "export const x = 2;\n"}
+        cur, ref = self.directory / "cur", self.directory / "ref"
+        self.write(cur, cur_files)
+        self.write(ref, ref_files)
+        planned = self.plan(cur, ref)
+        self.assertEqual(planned["mobile_mode"], "full")
+
+    def test_mixed_mapped_and_unmapped_changes_fall_back_to_full(self):
+        ref_files = {
+            "backend/openapi.json": '{"version":"1"}\n',
+            "backend/crates/app-bin/src/routes.rs": "pub fn r() {}\n",
+            "web/src/auth.ts": "export const provider = 'oidc';\n",
+            "web/src/auth.test.ts": "import './auth';\n",
+            "web/src/unmatched.ts": "export const y = 1;\n",
+            "mobile/src/auth.ts": "export const provider = 'oidc';\n",
+            "mobile/src/auth.test.ts": "import './auth';\n",
+            "mobile/src/unmatched.ts": "export const y = 1;\n",
+            "mobile/src/privacy-manifest.test.ts": "test('privacy', () => {});\n",
+        }
+        cur_files = {
+            **ref_files,
+            "backend/openapi.json": '{"version":"2"}\n',
+            "backend/crates/app-bin/src/routes.rs": "pub fn r() { let _ = 1; }\n",
+            "web/src/auth.ts": "export const provider = 'clerk';\n",
+            "web/src/unmatched.ts": "export const y = 2;\n",
+            "mobile/src/auth.ts": "export const provider = 'clerk';\n",
+            "mobile/src/unmatched.ts": "export const y = 2;\n",
+        }
+        cur, ref = self.directory / "cur", self.directory / "ref"
+        self.write(cur, cur_files)
+        self.write(ref, ref_files)
+        planned = self.plan(cur, ref)
+        self.assertEqual(planned["backend_mode"], "full")
+        self.assertEqual(planned["web_mode"], "full")
+        self.assertEqual(planned["mobile_mode"], "full")
+
+    def test_backend_cargo_toml_or_test_support_with_openapi_falls_back_to_full(self):
+        base = {
+            "backend/openapi.json": '{"version":"1"}\n',
+            "backend/Cargo.toml": '[workspace]\nmembers = ["crates/app-bin"]\n',
+            "backend/tests/support/mod.rs": "pub fn helper() {}\n",
+            "backend/tests/main.rs": "mod support;\n",
+        }
+        for unmapped_rel in (
+            "backend/Cargo.toml",
+            "backend/tests/support/mod.rs",
+            "backend/tests/main.rs",
+        ):
+            with self.subTest(unmapped=unmapped_rel):
+                cur = self.directory / f"cur-{Path(unmapped_rel).name}"
+                ref = self.directory / f"ref-{Path(unmapped_rel).name}"
+                self.write(ref, base)
+                self.write(
+                    cur,
+                    {
+                        **base,
+                        "backend/openapi.json": '{"version":"2"}\n',
+                        unmapped_rel: base[unmapped_rel] + "# changed\n",
+                    },
+                )
+                planned = self.plan(cur, ref)
+                self.assertEqual(planned["backend_mode"], "full")
+
+    def test_removed_backend_source_file_falls_back_to_full(self):
+        ref_files = {
+            "backend/openapi.json": '{"version":"1"}\n',
+            "backend/crates/app-bin/src/old_route.rs": "pub fn old() {}\n",
+        }
+        cur_files = {
+            "backend/openapi.json": '{"version":"1"}\n',
+        }
+        cur, ref = self.directory / "cur", self.directory / "ref"
+        self.write(cur, cur_files)
+        self.write(ref, ref_files)
+        planned = self.plan(cur, ref)
+        self.assertEqual(planned["backend_mode"], "full")
+
+    def test_ts_global_config_change_falls_back_to_full(self):
+        ref_files = {
+            "web/package.json": '{"name":"web","version":"1.0.0"}\n',
+            "web/src/auth.ts": "export const provider = 'oidc';\n",
+            "web/src/auth.test.ts": "import './auth';\n",
+            "mobile/package.json": '{"name":"mobile","version":"1.0.0"}\n',
+            "mobile/src/auth.ts": "export const provider = 'oidc';\n",
+            "mobile/src/auth.test.ts": "import './auth';\n",
+            "mobile/src/privacy-manifest.test.ts": "test('privacy', () => {});\n",
+        }
+        cur_files = {
+            **ref_files,
+            "web/package.json": '{"name":"web","version":"1.0.1"}\n',
+            "web/src/auth.ts": "export const provider = 'clerk';\n",
+            "mobile/package.json": '{"name":"mobile","version":"1.0.1"}\n',
+            "mobile/src/auth.ts": "export const provider = 'clerk';\n",
+        }
+        cur, ref = self.directory / "cur", self.directory / "ref"
+        self.write(cur, cur_files)
+        self.write(ref, ref_files)
+        planned = self.plan(cur, ref)
+        self.assertEqual(planned["web_mode"], "full")
+        self.assertEqual(planned["mobile_mode"], "full")
+
+
+class FixtureNodeModulesSeedTests(unittest.TestCase):
+    """Tests reflink node_modules seeding, offline reuse, fallback, and lockfile keying."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.bin_dir = self.directory / "bin"
+        self.bin_dir.mkdir()
+        self.seed_dir = self.directory / "seeds"
+        self.log = self.directory / "pnpm.log"
+        corepack = self.bin_dir / "corepack"
+        corepack.write_text(
+            """#!/bin/sh
+echo "$*" >>"$FAKE_PNPM_LOG"
+dir=""
+offline=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dir) dir="$2"; shift ;;
+    --offline) offline=1 ;;
+  esac
+  shift
+done
+if [ "$offline" = 1 ] && [ -f "$FAKE_OFFLINE_FAIL" ]; then
+  exit 1
+fi
+mkdir -p "$dir/node_modules/demo"
+echo "installed" >"$dir/node_modules/demo/marker.txt"
+""",
+            encoding="utf-8",
+        )
+        corepack.chmod(0o755)
+        node = self.bin_dir / "node"
+        node.write_text("#!/bin/sh\necho v26.10.0\n", encoding="utf-8")
+        node.chmod(0o755)
+
+    def make_client(self, name: str, lock: str = "lock-v1\n") -> Path:
+        client = self.directory / name
+        client.mkdir(parents=True)
+        (client / "pnpm-lock.yaml").write_text(lock, encoding="utf-8")
+        (client / "package.json").write_text('{"name":"demo"}\n', encoding="utf-8")
+        return client
+
+    def run_install(self, client: Path, **extra_env: str) -> list[str]:
+        if self.log.exists():
+            self.log.unlink()
+        env = {
+            **os.environ,
+            "PATH": f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "BAUKIT_FIXTURE_SEED_DIR": str(self.seed_dir),
+            "FAKE_PNPM_LOG": str(self.log),
+            "FAKE_OFFLINE_FAIL": str(self.directory / "offline-fail"),
+            **extra_env,
+        }
+        run_process(
+            [
+                "bash",
+                "-c",
+                f'set -euo pipefail; . "{BRANCHES}"; install_fixture_node_modules "{client}"',
+            ],
+            env=env,
+            check=True,
+        )
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+    def test_seeds_on_miss_reuses_offline_on_hit_and_falls_back_on_offline_failure(self):
+        first = self.make_client("web-1")
+        calls = self.run_install(first)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("--offline", calls[0])
+        self.assertTrue((first / "node_modules/demo/marker.txt").is_file())
+        ready_markers = list(self.seed_dir.glob("*/.ready"))
+        self.assertEqual(len(ready_markers), 1)
+
+        second = self.make_client("web-2")
+        calls = self.run_install(second)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--offline", calls[0])
+        self.assertTrue((second / "node_modules/demo/marker.txt").is_file())
+
+        third = self.make_client("web-3")
+        (self.directory / "offline-fail").touch()
+        calls = self.run_install(third)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--offline", calls[0])
+        self.assertNotIn("--offline", calls[1])
+
+    def test_different_lockfile_uses_a_separate_seed_and_opt_out_bypasses_seed(self):
+        first = self.make_client("web-a", lock="lock-a\n")
+        second = self.make_client("web-b", lock="lock-b\n")
+        self.run_install(first)
+        calls = self.run_install(second)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("--offline", calls[0])
+        self.assertEqual(len(list(self.seed_dir.glob("*/.ready"))), 2)
+
+        bypass = self.make_client("web-c", lock="lock-a\n")
+        calls = self.run_install(bypass, BAUKIT_FIXTURE_NODE_MODULES_SEED="0")
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("--offline", calls[0])
 
 
 if __name__ == "__main__":

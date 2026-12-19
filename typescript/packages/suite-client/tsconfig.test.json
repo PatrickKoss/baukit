@@ -3,8 +3,30 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "types": ["node"],
-    "noEmit": true
+    "noEmit": true,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["dist"]
+  "exclude": ["dist"],
+  "references": [
+    {
+      "path": "../async"
+    },
+    {
+      "path": "../auth-native"
+    },
+    {
+      "path": "../data-contracts"
+    },
+    {
+      "path": "../integrations-client"
+    },
+    {
+      "path": "../localization-core"
+    },
+    {
+      "path": "../type-guards"
+    }
+  ]
 }

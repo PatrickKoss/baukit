@@ -1,8 +1,7 @@
 #![cfg(test)]
 //! Every ErasureSaga step exports one `baukit.protocol` span event with the
 //! provider's answer and the saga state, never the subject.
-#[path = "support/postgres_fixture.rs"]
-mod postgres_fixture;
+use crate::postgres_fixture;
 
 use std::{error::Error, sync::Arc, time::Duration};
 

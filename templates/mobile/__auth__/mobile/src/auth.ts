@@ -32,6 +32,7 @@ import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
 {% if context.auth_oidc and context.pwa and not context.web %}import { apiBaseUrl } from './api-base-url';
 {% endif %}{% if context.auth_oidc %}import { appScheme } from './app-scheme';
 import { authStorage } from './auth-storage';
+import { decorateSignInClient } from './sign-in/client-hook';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { browserSignInClient } from './sign-in/browser-client';
 {% endif %}import type { {% if context.auth_oidc %}SignInAdapter, SignInClient, {% endif %}SignInOutcome, SignInSession } from './sign-in/port';
 {% if context.auth_oidc %}
@@ -64,21 +65,28 @@ const tokenBinding = {
 };
 
 function nativeClient(): SignInClient {
-  return createExpoOidcClient(
+  const storageKeyPrefix = `${PRODUCT_NAME}.oidc`;
+  const scheme = appScheme();
+  const client = createExpoOidcClient(
     {
       issuer,
       clientId: typeof configuredClientId === 'string' ? configuredClientId : MOBILE_OIDC_CLIENT_ID,
-      redirectUri: AuthSession.makeRedirectUri({ scheme: appScheme(), path: OIDC_REDIRECT_PATH }),
+      redirectUri: AuthSession.makeRedirectUri({ scheme, path: OIDC_REDIRECT_PATH }),
       scopes,
       ...tokenBinding,
       offlineAccess,
-      storageKeyPrefix: `${PRODUCT_NAME}.oidc`,
+      storageKeyPrefix,
     },
     {
       randomBytes: (size) => Crypto.getRandomBytesAsync(size),
       storage: authStorage,
     },
   );
+  return decorateSignInClient(client, {
+    storage: authStorage,
+    storageKeyPrefix,
+    scheme,
+  });
 }
 {% if context.pwa and not context.web %}
 const configuredWebClientId: unknown = Constants.expoConfig?.extra?.['oidcWebClientId'];

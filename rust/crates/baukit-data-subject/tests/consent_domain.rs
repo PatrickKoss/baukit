@@ -1,6 +1,5 @@
 //! Consent policy rules and the service over an in-memory store.
-#[path = "consent/memory.rs"]
-mod memory;
+use crate::memory;
 
 use std::collections::BTreeSet;
 

@@ -49,8 +49,7 @@ use tower::ServiceExt as _;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
-#[path = "support/migrations.rs"]
-mod merged;
+use crate::merged;
 use merged::migrations;
 
 type TestError = Box<dyn Error + Send + Sync>;

@@ -9,7 +9,9 @@ export BAUKIT_FIXTURE_BUILD_NAME=affected
 fixture_parent="$repo_root/.generated-fixture/affected"
 fresh_fixture_dir "$fixture_parent"
 
-cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
+    cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+fi
 cli/target/debug/baukit new fixture --backend --quality strict --dir "$fixture_parent" --baukit-path rust
 fixture="$fixture_parent/fixture"
 commit() {

@@ -4,15 +4,22 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import http.client
 import json
 import os
+import re
+import secrets
 import signal
+import socket
 import subprocess
 import tempfile
 import time
+import urllib.parse
+from collections.abc import Mapping
 from http import HTTPStatus
 from pathlib import Path
+from typing import IO, NamedTuple
 
 from fixture_ports import FixturePorts, fixture_ports
 from playwright_stack import container_user, stack_image_yaml
@@ -22,6 +29,52 @@ READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173
 STACK_CPUS = 2
+REDIS_SHARED_DBS = 15
+SAFE_DB_NAME = re.compile(r"^[a-z][a-z0-9_]+$")
+
+
+class SharedServices(NamedTuple):
+    keycloak_url: str
+    keycloak_admin_username: str
+    keycloak_admin_password: str
+    postgres_url: str
+    redis_url: str
+
+
+class SharedAllocation(NamedTuple):
+    db_url: str
+    redis_url: str
+    realm_name: str
+
+
+class StackEnvironment(NamedTuple):
+    backend: dict[str, str]
+    web: dict[str, str]
+    playwright: dict[str, str]
+
+
+class RedisDbLease(NamedTuple):
+    db_index: int
+    lock_file: IO[str]
+
+    def release(self) -> None:
+        self.lock_file.close()
+
+
+def shared_services_from_env(env: Mapping[str, str] | None = None) -> SharedServices | None:
+    source = os.environ if env is None else env
+    keycloak_url = source.get("BAUKIT_SHARED_KEYCLOAK_URL", "").strip()
+    postgres_url = source.get("BAUKIT_SHARED_POSTGRES_URL", "").strip()
+    redis_url = source.get("BAUKIT_SHARED_REDIS_URL", "").strip()
+    if not (keycloak_url and postgres_url and redis_url):
+        return None
+    return SharedServices(
+        keycloak_url=keycloak_url.rstrip("/"),
+        keycloak_admin_username=source.get("BAUKIT_SHARED_KEYCLOAK_ADMIN_USERNAME") or "admin",
+        keycloak_admin_password=source.get("BAUKIT_SHARED_KEYCLOAK_ADMIN_PASSWORD") or "admin",
+        postgres_url=postgres_url,
+        redis_url=redis_url,
+    )
 
 
 def get_status(port: int, path: str) -> int:
@@ -96,14 +149,265 @@ def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
     return environment
 
 
+def shared_backend_environment(
+    fixture: Path,
+    ports: FixturePorts,
+    services: SharedServices,
+    allocation: SharedAllocation,
+) -> dict[str, str]:
+    prefix = env_prefix(fixture)
+    issuer = f"{services.keycloak_url}/realms/{allocation.realm_name}"
+    jwks_uri = f"{issuer}/protocol/openid-connect/certs"
+    environment = backend_environment(fixture, ports)
+    environment.update(
+        {
+            f"{prefix}__DATABASE__URL": allocation.db_url,
+            f"{prefix}__RATE_LIMIT__REDIS_URL": allocation.redis_url,
+            f"{prefix}__AUTH__ISSUER": issuer,
+            f"{prefix}__AUTH__JWKS_URI": jwks_uri,
+            f"{prefix}__AUTH__BROWSER_SESSION__INTERNAL_ISSUER": issuer,
+            f"{prefix}__MCP__ISSUER": issuer,
+            f"{prefix}__MCP__JWKS_URI": jwks_uri,
+        }
+    )
+    if deletes_identities(fixture):
+        environment[f"{prefix}__AUTH__IDENTITY_ADMIN_BASE_URL"] = services.keycloak_url
+        environment[f"{prefix}__AUTH__IDENTITY_ADMIN_REALM"] = allocation.realm_name
+    return environment
+
+
+def shared_web_environment(
+    fixture: Path, ports: FixturePorts, services: SharedServices, realm_name: str
+) -> dict[str, str]:
+    issuer = f"{services.keycloak_url}/realms/{realm_name}"
+    environment = os.environ.copy()
+    environment["BAUKIT_WEB_API_URL"] = f"http://localhost:{ports.api}"
+    if deletes_identities(fixture):
+        environment["BAUKIT_WEB_OIDC_ISSUER"] = issuer
+    else:
+        environment["BAUKIT_WEB_ENVIRONMENT"] = "local"
+        environment["BAUKIT_WEB_LOCAL_OIDC_ISSUER"] = issuer
+    return environment
+
+
 def binary_directory(fixture: Path) -> Path:
     target = os.environ.get("CARGO_TARGET_DIR") or fixture / "backend/target"
     return Path(target).resolve() / "debug"
 
 
-def run_inside(fixture: Path, binaries: Path, ports: FixturePorts) -> None:
-    environment = backend_environment(fixture, ports)
+def web_server_command(web: Path, port: int) -> list[str]:
+    if (web / "dist" / "index.html").is_file() and (web / "scripts" / "serve-dist.mjs").is_file():
+        return [
+            "node",
+            "scripts/serve-dist.mjs",
+            "--host",
+            "localhost",
+            "--port",
+            str(port),
+            "--dir",
+            "dist",
+        ]
+    return ["node", "node_modules/vite/bin/vite.js", "--port", str(port), "--strictPort"]
+
+
+def unique_database_name() -> str:
+    return f"baukit_stack_{os.getpid()}_{secrets.token_hex(4)}"
+
+
+def validate_database_name(name: str) -> str:
+    if not SAFE_DB_NAME.fullmatch(name):
+        raise ValueError(f"unsafe ephemeral database name: {name}")
+    return name
+
+
+def replace_url_path(url: str, path: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+
+
+def create_ephemeral_database(postgres_url: str, db_name: str) -> str:
+    safe_name = validate_database_name(db_name)
+    run_process(
+        ["psql", postgres_url, "-v", "ON_ERROR_STOP=1", "-c", f'CREATE DATABASE "{safe_name}"'],
+        check=True,
+    )
+    return replace_url_path(postgres_url, f"/{safe_name}")
+
+
+def drop_ephemeral_database(postgres_url: str, db_name: str) -> None:
+    safe_name = validate_database_name(db_name)
+    run_process(
+        [
+            "psql",
+            postgres_url,
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            f'DROP DATABASE IF EXISTS "{safe_name}" WITH (FORCE)',
+        ],
+        check=False,
+    )
+
+
+def redis_lock_directory(redis_url: str) -> Path:
+    parsed = urllib.parse.urlsplit(redis_url)
+    host = (parsed.hostname or "127.0.0.1").replace(":", "_")
+    port = parsed.port or 6379
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return cache_root / "baukit" / "shared-redis-locks" / f"{host}_{port}"
+
+
+def acquire_redis_db_lease(redis_url: str) -> RedisDbLease:
+    lock_dir = redis_lock_directory(redis_url)
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    for db_index in range(1, REDIS_SHARED_DBS + 1):
+        handle = (lock_dir / f"db-{db_index}.lock").open("a+", encoding="utf-8")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            continue
+        except BaseException:
+            handle.close()
+            raise
+        return RedisDbLease(db_index=db_index, lock_file=handle)
+    raise RuntimeError(f"all {REDIS_SHARED_DBS} shared Redis DB slots are busy for {redis_url}")
+
+
+def encode_resp_command(*parts: str) -> bytes:
+    chunks = [f"*{len(parts)}\r\n".encode()]
+    for part in parts:
+        encoded = part.encode("utf-8")
+        chunks.append(f"${len(encoded)}\r\n".encode())
+        chunks.append(encoded + b"\r\n")
+    return b"".join(chunks)
+
+
+def flush_redis_db(redis_url: str, db_index: int) -> None:
+    parsed = urllib.parse.urlsplit(redis_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 6379
+    commands: list[tuple[str, ...]] = []
+    if parsed.password is not None:
+        if parsed.username:
+            commands.append(("AUTH", parsed.username, parsed.password))
+        else:
+            commands.append(("AUTH", parsed.password))
+    commands.append(("SELECT", str(db_index)))
+    commands.append(("FLUSHDB",))
+    with socket.create_connection((host, port), timeout=5) as conn:
+        reader = conn.makefile("rb")
+        for command in commands:
+            conn.sendall(encode_resp_command(*command))
+            reply = reader.readline()
+            if not reply.startswith(b"+"):
+                raise RuntimeError(f"Redis {command[0]} failed: {reply.decode('utf-8', 'replace')}")
+
+
+def unique_realm_name(fixture: Path) -> str:
+    return f"{fixture.name}-stack-{os.getpid()}-{secrets.token_hex(4)}"
+
+
+def keycloak_request(
+    services: SharedServices,
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> tuple[int, bytes]:
+    parsed = urllib.parse.urlsplit(services.keycloak_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(
+            f"BAUKIT_SHARED_KEYCLOAK_URL must be an http(s) URL: {services.keycloak_url}"
+        )
+    target_path = f"{parsed.path.rstrip('/')}{path}"
+    connection: http.client.HTTPConnection
+    if parsed.scheme == "https":
+        connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=30)
+    else:
+        connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=30)
+    try:
+        connection.request(method, target_path, body=body, headers=dict(headers or {}))
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def keycloak_admin_token(services: SharedServices) -> str:
+    body = urllib.parse.urlencode(
+        {
+            "grant_type": "password",
+            "client_id": "admin-cli",
+            "username": services.keycloak_admin_username,
+            "password": services.keycloak_admin_password,
+        }
+    ).encode("utf-8")
+    status, response_body = keycloak_request(
+        services,
+        "POST",
+        "/realms/master/protocol/openid-connect/token",
+        body=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    if status != HTTPStatus.OK:
+        raise RuntimeError(f"Keycloak admin token request returned {status}")
+    payload = json.loads(response_body.decode("utf-8"))
+    token = payload.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise RuntimeError("Keycloak admin token response carried no access_token")
+    return token
+
+
+def create_ephemeral_realm(services: SharedServices, fixture: Path, realm_name: str) -> None:
+    realm_path = fixture / "keycloak" / "realm.json"
+    realm_data = json.loads(realm_path.read_text(encoding="utf-8"))
+    realm_data["realm"] = realm_name
+    token = keycloak_admin_token(services)
+    status, _ = keycloak_request(
+        services,
+        "POST",
+        "/admin/realms",
+        body=json.dumps(realm_data).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+    )
+    if status not in (HTTPStatus.CREATED, HTTPStatus.NO_CONTENT, HTTPStatus.OK):
+        raise RuntimeError(f"creating Keycloak realm {realm_name} returned {status}")
+
+
+def delete_ephemeral_realm(services: SharedServices, realm_name: str) -> None:
+    token = keycloak_admin_token(services)
+    encoded_realm = urllib.parse.quote(realm_name, safe="")
+    status, _ = keycloak_request(
+        services,
+        "DELETE",
+        f"/admin/realms/{encoded_realm}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    if status not in (HTTPStatus.NO_CONTENT, HTTPStatus.OK, HTTPStatus.NOT_FOUND):
+        raise RuntimeError(f"deleting Keycloak realm {realm_name} returned {status}")
+
+
+def run_inside(
+    fixture: Path,
+    binaries: Path,
+    ports: FixturePorts,
+    stack_env: StackEnvironment | None = None,
+) -> None:
+    environment = backend_environment(fixture, ports) if stack_env is None else stack_env.backend
     web = fixture / "web"
+    web_server_env = os.environ.copy() if stack_env is None else stack_env.web
+    pw_env = {
+        **os.environ,
+        "E2E_WEB_PORT": str(WEB_PORT),
+        "E2E_API_URL": f"http://localhost:{ports.api}",
+        "E2E_ERASURE_STATE": erasure_state(fixture),
+        **({} if stack_env is None else stack_env.playwright),
+    }
     with tempfile.TemporaryFile(mode="w+") as output:
         started: list[subprocess.Popen] = []
         try:
@@ -122,14 +426,15 @@ def run_inside(fixture: Path, binaries: Path, ports: FixturePorts) -> None:
             )
             started.append(api)
             wait_ready(ports.ops, "/readyz", api)
-            vite = start_process(
-                ["node", "node_modules/vite/bin/vite.js", "--port", str(WEB_PORT), "--strictPort"],
+            web_server = start_process(
+                web_server_command(web, WEB_PORT),
                 cwd=web,
+                env=web_server_env,
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
-            started.append(vite)
-            wait_ready(WEB_PORT, "/", vite)
+            started.append(web_server)
+            wait_ready(WEB_PORT, "/", web_server)
             run_process(
                 [
                     "node",
@@ -141,11 +446,7 @@ def run_inside(fixture: Path, binaries: Path, ports: FixturePorts) -> None:
                     str(STACK_CPUS),
                 ],
                 cwd=web,
-                env={
-                    **os.environ,
-                    "E2E_WEB_PORT": str(WEB_PORT),
-                    "E2E_ERASURE_STATE": erasure_state(fixture),
-                },
+                env=pw_env,
                 check=True,
             )
         except BaseException:
@@ -155,6 +456,67 @@ def run_inside(fixture: Path, binaries: Path, ports: FixturePorts) -> None:
         finally:
             for process in reversed(started):
                 stop(process)
+
+
+def cleanup_shared_resources(
+    services: SharedServices,
+    realm_name: str | None,
+    redis_lease: RedisDbLease | None,
+    db_name: str | None,
+) -> None:
+    cleanup_errors: list[Exception] = []
+    if realm_name is not None:
+        try:
+            delete_ephemeral_realm(services, realm_name)
+        except Exception as error:
+            cleanup_errors.append(error)
+    if redis_lease is not None:
+        try:
+            flush_redis_db(services.redis_url, redis_lease.db_index)
+        except Exception as error:
+            cleanup_errors.append(error)
+        finally:
+            redis_lease.release()
+    if db_name is not None:
+        try:
+            drop_ephemeral_database(services.postgres_url, db_name)
+        except Exception as error:
+            cleanup_errors.append(error)
+    if cleanup_errors:
+        print(f"shared stack cleanup warning: {cleanup_errors}", flush=True)
+
+
+def run_shared(
+    fixture: Path, binaries: Path, ports: FixturePorts, services: SharedServices
+) -> None:
+    db_name = unique_database_name()
+    realm_name = unique_realm_name(fixture)
+    created_db: str | None = None
+    created_realm: str | None = None
+    redis_lease: RedisDbLease | None = None
+    try:
+        redis_lease = acquire_redis_db_lease(services.redis_url)
+        db_url = create_ephemeral_database(services.postgres_url, db_name)
+        created_db = db_name
+        redis_db_url = replace_url_path(services.redis_url, f"/{redis_lease.db_index}")
+        flush_redis_db(services.redis_url, redis_lease.db_index)
+        create_ephemeral_realm(services, fixture, realm_name)
+        created_realm = realm_name
+
+        allocation = SharedAllocation(db_url=db_url, redis_url=redis_db_url, realm_name=realm_name)
+        stack_env = StackEnvironment(
+            backend=shared_backend_environment(fixture, ports, services, allocation),
+            web=shared_web_environment(fixture, ports, services, realm_name),
+            playwright={
+                "E2E_KEYCLOAK_URL": services.keycloak_url,
+                "E2E_KEYCLOAK_REALM": realm_name,
+                "E2E_KEYCLOAK_ADMIN_USERNAME": services.keycloak_admin_username,
+                "E2E_KEYCLOAK_ADMIN_PASSWORD": services.keycloak_admin_password,
+            },
+        )
+        run_inside(fixture, binaries, ports, stack_env)
+    finally:
+        cleanup_shared_resources(services, created_realm, redis_lease, created_db)
 
 
 def compose_override(repository: Path, fixture: Path, binaries: Path, keycloak_port: int) -> str:
@@ -195,47 +557,92 @@ def compose_override(repository: Path, fixture: Path, binaries: Path, keycloak_p
 """
 
 
-def run(fixture: Path, repository: Path) -> None:
+def compose_command(project: str, compose_files: list[Path]) -> list[str]:
+    command = ["docker", "compose", "--project-name", project]
+    for compose_file in compose_files:
+        command.extend(["--file", str(compose_file)])
+    return command
+
+
+def teardown_stack(info_path: Path) -> None:
+    if not info_path.exists():
+        return
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    compose = compose_command(info["project"], [Path(path) for path in info["compose_files"]])
+    override = info.get("override_file")
+    try:
+        run_process([*compose, "down", "--volumes", "--remove-orphans"], check=True)
+    finally:
+        info_path.unlink(missing_ok=True)
+        if override:
+            Path(override).unlink(missing_ok=True)
+
+
+def run_stack_exec(compose: list[str], fixture: Path, binaries: Path, ports: FixturePorts) -> None:
+    run_process([*compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"], check=True)
+    run_process(
+        [
+            *compose,
+            "exec",
+            "--no-TTY",
+            "stack",
+            "python3",
+            str(Path(__file__).resolve()),
+            str(fixture),
+            "--inside",
+            str(binaries),
+            "--ports",
+            f"{ports.api},{ports.ops},{ports.keycloak}",
+        ],
+        check=True,
+    )
+
+
+def run(fixture: Path, repository: Path, keep_stack_info: Path | None = None) -> None:
     binaries = binary_directory(fixture)
     ports = fixture_ports(fixture)
     if ports.keycloak is None:
         raise SystemExit(f"{fixture} has no Keycloak service")
+    services = shared_services_from_env()
+    if services is not None and keep_stack_info is None:
+        run_shared(fixture, binaries, ports, services)
+        return
     project = f"baukit-web-session-{os.getpid()}"
-    with tempfile.TemporaryDirectory(prefix="baukit-web-session-") as temporary:
-        override = Path(temporary) / "compose.yaml"
-        override.write_text(compose_override(repository, fixture, binaries, ports.keycloak))
-        compose = [
-            "docker",
-            "compose",
-            "--project-name",
-            project,
-            "--file",
-            str(fixture / "compose.yaml"),
-            "--file",
-            str(override),
-        ]
-        try:
-            run_process(
-                [*compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"], check=True
-            )
-            run_process(
-                [
-                    *compose,
-                    "exec",
-                    "--no-TTY",
-                    "stack",
-                    "python3",
-                    str(Path(__file__).resolve()),
-                    str(fixture),
-                    "--inside",
-                    str(binaries),
-                    "--ports",
-                    f"{ports.api},{ports.ops},{ports.keycloak}",
-                ],
-                check=True,
-            )
-        finally:
-            run_process([*compose, "down", "--volumes"], check=True)
+    if keep_stack_info is None:
+        with tempfile.TemporaryDirectory(prefix="baukit-web-session-") as temporary:
+            override = Path(temporary) / "compose.yaml"
+            override.write_text(compose_override(repository, fixture, binaries, ports.keycloak))
+            compose = compose_command(project, [fixture / "compose.yaml", override])
+            try:
+                run_stack_exec(compose, fixture, binaries, ports)
+            finally:
+                run_process([*compose, "down", "--volumes"], check=True)
+        return
+
+    info_path = keep_stack_info.resolve()
+    info_path.parent.mkdir(parents=True, exist_ok=True)
+    override = info_path.with_name(f"{info_path.name}.compose.yaml")
+    override.write_text(compose_override(repository, fixture, binaries, ports.keycloak))
+    compose_files = [fixture / "compose.yaml", override]
+    compose = compose_command(project, compose_files)
+    info = {
+        "project": project,
+        "compose_files": [str(path) for path in compose_files],
+        "override_file": str(override),
+        "service": "stack",
+        "fixture": str(fixture),
+        "ports": {
+            "api": ports.api,
+            "ops": ports.ops,
+            "keycloak": ports.keycloak,
+        },
+    }
+    info_path.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    try:
+        run_stack_exec(compose, fixture, binaries, ports)
+    except BaseException:
+        teardown_stack(info_path)
+        raise
 
 
 def stop_on_signal(signum: int, _frame) -> None:
@@ -245,16 +652,23 @@ def stop_on_signal(signum: int, _frame) -> None:
 def main() -> None:
     signal.signal(signal.SIGTERM, stop_on_signal)
     parser = argparse.ArgumentParser()
-    parser.add_argument("fixture", type=Path)
+    parser.add_argument("fixture", type=Path, nargs="?")
     parser.add_argument("--inside", type=Path, metavar="BINARIES")
     parser.add_argument("--ports", metavar="API,OPS,KEYCLOAK")
+    parser.add_argument("--keep-stack-info", type=Path, metavar="JSON")
+    parser.add_argument("--teardown-stack", type=Path, metavar="JSON")
     args = parser.parse_args()
+    if args.teardown_stack is not None:
+        teardown_stack(args.teardown_stack.resolve())
+        return
+    if args.fixture is None:
+        parser.error("fixture is required unless --teardown-stack is given")
     fixture = args.fixture.resolve()
     if args.inside is not None:
         api, ops, keycloak = (int(port) for port in args.ports.split(","))
         run_inside(fixture, args.inside, FixturePorts(api, ops, keycloak))
     else:
-        run(fixture, Path(__file__).resolve().parents[1])
+        run(fixture, Path(__file__).resolve().parents[1], keep_stack_info=args.keep_stack_info)
 
 
 if __name__ == "__main__":

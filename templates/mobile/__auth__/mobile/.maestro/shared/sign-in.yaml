@@ -1,0 +1,10 @@
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP !== 'undefined' && QA_SESSION_BOOTSTRAP === '1'}
+    file: sign-in-bootstrap.yaml
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP === 'undefined' || QA_SESSION_BOOTSTRAP !== '1'}
+    file: sign-in-ui.yaml

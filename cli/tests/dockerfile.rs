@@ -1,5 +1,6 @@
 #![cfg(test)]
 use std::{
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -375,12 +376,134 @@ fn check_dockerfile(root: &Path, builder: &str) -> Result<()> {
     Ok(())
 }
 
+const DEFAULT_BUILDER: &str = "baukit-docker-test";
+const BUILDX_BUILDER_ENV: &str = "BAUKIT_BUILDX_BUILDER";
+const BUILDKIT_CACHE_FROM_ENV: &str = "BAUKIT_BUILDKIT_CACHE_FROM";
+const BUILDKIT_CACHE_TO_ENV: &str = "BAUKIT_BUILDKIT_CACHE_TO";
+const FULL_IMAGE_MATRIX: &str = "BAUKIT_FULL_IMAGE_MATRIX";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildKitCache {
+    from: Option<String>,
+    to: Option<String>,
+}
+
+impl BuildKitCache {
+    fn from_env() -> Self {
+        Self::from_values(
+            std::env::var(BUILDKIT_CACHE_FROM_ENV).ok().as_deref(),
+            std::env::var(BUILDKIT_CACHE_TO_ENV).ok().as_deref(),
+        )
+    }
+
+    fn from_values(from: Option<&str>, to: Option<&str>) -> Self {
+        Self {
+            from: non_empty_trimmed(from),
+            to: non_empty_trimmed(to),
+        }
+    }
+}
+
+fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn resolve_builder_name(override_value: Option<&str>) -> String {
+    non_empty_trimmed(override_value).unwrap_or_else(|| DEFAULT_BUILDER.to_owned())
+}
+
+fn scoped_cache_spec(spec: &str, stage: &str) -> String {
+    let mut parts: Vec<String> = spec
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect();
+    match parts.iter().find_map(|part| part.strip_prefix("type=")) {
+        Some("gha") => {
+            if let Some(scope) = parts.iter_mut().find(|part| part.starts_with("scope=")) {
+                *scope = format!("{scope}-{stage}");
+            } else {
+                parts.push(format!("scope=dockerfile-{stage}"));
+            }
+            parts.join(",")
+        }
+        Some("local") => {
+            let mut updated = false;
+            for part in &mut parts {
+                if let Some((prefix, val)) = part
+                    .strip_prefix("src=")
+                    .map(|v| ("src=", v))
+                    .or_else(|| part.strip_prefix("dest=").map(|v| ("dest=", v)))
+                {
+                    *part = format!("{prefix}{}/{stage}", val.trim_end_matches('/'));
+                    updated = true;
+                }
+            }
+            if updated {
+                parts.join(",")
+            } else {
+                spec.to_owned()
+            }
+        }
+        Some("registry") => {
+            if let Some(reference) = parts.iter_mut().find(|part| part.starts_with("ref=")) {
+                *reference = format!("{reference}-{stage}");
+                return parts.join(",");
+            }
+            spec.to_owned()
+        }
+        _ => spec.to_owned(),
+    }
+}
+
+fn buildx_build_args(
+    root: &Path,
+    builder: &str,
+    stage: &str,
+    tag: &str,
+    cache: &BuildKitCache,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "buildx",
+        "build",
+        "--builder",
+        builder,
+        "--load",
+        "--target",
+        stage,
+        "--tag",
+        tag,
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    for (flag, value) in [("--cache-from", &cache.from), ("--cache-to", &cache.to)] {
+        if let Some(spec) = value {
+            args.extend([
+                OsString::from(flag),
+                OsString::from(scoped_cache_spec(spec, stage)),
+            ]);
+        }
+    }
+    args.extend([
+        OsString::from("--file"),
+        root.join("backend/Dockerfile").into_os_string(),
+        root.as_os_str().to_owned(),
+    ]);
+    args
+}
+
 fn build_image(
     root: &Path,
     builder: &str,
     stage: &str,
     tag: &str,
     cache_prefix: Option<&str>,
+    cache: &BuildKitCache,
 ) -> Result<()> {
     let mut command = if let Some(prefix) = cache_prefix {
         let mut command = Command::new("sh");
@@ -391,21 +514,8 @@ fn build_image(
     } else {
         Command::new("docker")
     };
-    command.args([
-        "buildx",
-        "build",
-        "--builder",
-        builder,
-        "--load",
-        "--target",
-        stage,
-        "--tag",
-        tag,
-    ]);
     let output = command
-        .arg("--file")
-        .arg(root.join("backend/Dockerfile"))
-        .arg(root)
+        .args(buildx_build_args(root, builder, stage, tag, cache))
         .output()?;
     ensure!(
         output.status.success(),
@@ -415,9 +525,6 @@ fn build_image(
     );
     Ok(())
 }
-
-const SHARED_BUILDER: &str = "baukit-image-test";
-const FULL_IMAGE_MATRIX: &str = "BAUKIT_FULL_IMAGE_MATRIX";
 
 struct ImageBuild {
     binary: &'static str,
@@ -478,23 +585,115 @@ fn image_matrix(full: bool) -> Vec<ImageBuild> {
     images
 }
 
-/// Every run shares one builder so its BuildKit cache mounts survive between runs.
-fn shared_builder() -> Result<()> {
-    if docker(&["buildx", "inspect", SHARED_BUILDER]).is_ok() {
+/// Every run shares one named builder so its BuildKit cache mounts survive between runs.
+fn ensure_shared_builder_with(
+    builder: &str,
+    mut run: impl FnMut(&[&str]) -> Result<()>,
+) -> Result<()> {
+    if run(&["buildx", "inspect", builder]).is_ok() {
         return Ok(());
     }
-    let created = docker(&[
+    if run(&[
         "buildx",
         "create",
         "--name",
-        SHARED_BUILDER,
+        builder,
         "--driver",
         "docker-container",
-    ]);
-    if created.is_err() {
-        docker(&["buildx", "inspect", SHARED_BUILDER])?;
+    ])
+    .is_err()
+    {
+        run(&["buildx", "inspect", builder])?;
     }
     Ok(())
+}
+
+fn shared_builder(builder: &str) -> Result<()> {
+    ensure_shared_builder_with(builder, |args| docker(args).map(|_| ()))
+}
+
+#[test]
+fn buildx_builder_resolution_and_reuse_create_only_when_missing() -> Result<()> {
+    assert_eq!(resolve_builder_name(None), DEFAULT_BUILDER);
+    assert_eq!(resolve_builder_name(Some("   ")), DEFAULT_BUILDER);
+    assert_eq!(resolve_builder_name(Some(" custom ")), "custom");
+
+    let mut existing = Vec::new();
+    ensure_shared_builder_with(DEFAULT_BUILDER, |args| {
+        existing.push(args.join(" "));
+        Ok(())
+    })?;
+    assert_eq!(existing, vec!["buildx inspect baukit-docker-test"]);
+
+    let mut missing = Vec::new();
+    ensure_shared_builder_with(DEFAULT_BUILDER, |args| {
+        missing.push(args.join(" "));
+        ensure!(args.get(1) != Some(&"inspect"), "missing");
+        Ok(())
+    })?;
+    assert_eq!(
+        missing,
+        vec![
+            "buildx inspect baukit-docker-test",
+            "buildx create --name baukit-docker-test --driver docker-container",
+        ]
+    );
+
+    let (mut race_calls, mut inspects) = (0u8, 0u8);
+    ensure_shared_builder_with(DEFAULT_BUILDER, |args| {
+        race_calls += 1;
+        if args.get(1) == Some(&"inspect") {
+            inspects += 1;
+            ensure!(inspects > 1, "not yet created");
+            return Ok(());
+        }
+        anyhow::bail!("already exists");
+    })?;
+    assert_eq!(race_calls, 3);
+    Ok(())
+}
+
+#[test]
+fn buildx_build_args_wire_optional_buildkit_cache_flags() {
+    let root = Path::new("/tmp/product");
+    let to_strings = |args: Vec<OsString>| -> Vec<String> {
+        args.into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    };
+
+    let uncached = to_strings(buildx_build_args(
+        root,
+        DEFAULT_BUILDER,
+        "worker",
+        "repo:worker",
+        &BuildKitCache::from_values(None, Some("  ")),
+    ));
+    assert_eq!(
+        uncached.join(" "),
+        "buildx build --builder baukit-docker-test --load --target worker --tag repo:worker --file /tmp/product/backend/Dockerfile /tmp/product"
+    );
+
+    let gha = to_strings(buildx_build_args(
+        root,
+        "custom-builder",
+        "api-smoke",
+        "repo:api-smoke",
+        &BuildKitCache::from_values(
+            Some("type=gha,scope=cli-docker"),
+            Some("type=gha,mode=max,scope=cli-docker"),
+        ),
+    ));
+    assert!(gha.contains(&"type=gha,scope=cli-docker-api-smoke".to_owned()));
+    assert!(gha.contains(&"type=gha,mode=max,scope=cli-docker-api-smoke".to_owned()));
+    assert_eq!(
+        scoped_cache_spec("type=local,src=/tmp/bk/", "worker"),
+        "type=local,src=/tmp/bk/worker"
+    );
+    assert_eq!(
+        scoped_cache_spec("type=registry,ref=ghcr.io/org/cache:main", "worker"),
+        "type=registry,ref=ghcr.io/org/cache:main-worker"
+    );
 }
 
 #[test]
@@ -592,17 +791,20 @@ fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result
         images: Vec::new(),
         containers: Vec::new(),
     };
-    shared_builder()?;
+    let builder = resolve_builder_name(std::env::var(BUILDX_BUILDER_ENV).ok().as_deref());
+    let cache = BuildKitCache::from_env();
+    shared_builder(&builder)?;
     let result = (|| -> Result<()> {
-        check_dockerfile(&root, SHARED_BUILDER)?;
+        check_dockerfile(&root, &builder)?;
         for image in image_matrix(std::env::var_os(FULL_IMAGE_MATRIX).is_some()) {
             let tag = format!("{repository}:{}", image.tag());
             build_image(
                 &root,
-                SHARED_BUILDER,
+                &builder,
                 &image.stage(),
                 &tag,
                 image.cache_prefix,
+                &cache,
             )?;
             resources.images.push(tag.clone());
             verify_runtime_commands(&tag, image.binary, image.variant.is_some())?;

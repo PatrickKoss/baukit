@@ -1,0 +1,18 @@
+#![cfg(test)]
+
+mod adapter_vs_fake;
+mod clock_skew;
+mod error_text;
+mod postgres;
+mod postgres_cancellation;
+mod postgres_claim_by_type;
+mod postgres_deduplication;
+mod postgres_lease_renewal;
+mod postgres_pgbouncer;
+mod postgres_protocol_events;
+mod postgres_reliability;
+mod postgres_runner;
+mod postgres_tenant_payload;
+mod postgres_trace_context;
+#[cfg(not(feature = "trace-validation"))]
+mod postgres_trace_release;

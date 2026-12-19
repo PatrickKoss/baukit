@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -49,3 +50,7 @@ tokio-stream = "0.1.19"
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber.workspace = true
 utoipa.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

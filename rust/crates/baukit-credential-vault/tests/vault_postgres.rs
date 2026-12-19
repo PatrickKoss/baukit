@@ -24,7 +24,7 @@ use baukit_test::PostgresTestContainer;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-mod support;
+use crate::support;
 use support::{DAY, at, ring, root};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;

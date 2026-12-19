@@ -1,5 +1,5 @@
 #![cfg(test)]
-mod support;
+use crate::support;
 
 use std::sync::Arc;
 

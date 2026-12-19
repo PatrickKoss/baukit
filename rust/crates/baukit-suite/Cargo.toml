@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -94,3 +95,68 @@ required-features = ["hub-stand-in", "postgres", "trace-validation"]
 [[example]]
 name = "membership_hub_stand_in"
 required-features = ["hub-stand-in", "postgres", "trace-validation"]
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "compose"
+path = "tests/compose.rs"
+
+[[test]]
+name = "credit_spend_trace"
+path = "tests/credit_spend_trace.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "entitlement_reconcile_trace"
+path = "tests/entitlement_reconcile_trace.rs"
+
+[[test]]
+name = "inbox_model"
+path = "tests/inbox_model.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "inbox_trace"
+path = "tests/inbox_trace.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "link_trace"
+path = "tests/link_trace.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "membership_hub_trace"
+path = "tests/membership_hub_trace.rs"
+
+[[test]]
+name = "membership_trace"
+path = "tests/membership_trace.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "platform"
+path = "tests/platform.rs"
+
+[[test]]
+name = "platform_custom_inbox"
+path = "tests/platform_custom_inbox.rs"
+
+[[test]]
+name = "platform_hub"
+path = "tests/platform_hub.rs"
+
+[[test]]
+name = "platform_plan"
+path = "tests/platform_plan.rs"
+
+[[test]]
+name = "platform_signatures"
+path = "tests/platform_signatures.rs"
+
+[[test]]
+name = "protocol"
+path = "tests/protocol.rs"

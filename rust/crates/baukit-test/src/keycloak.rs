@@ -15,24 +15,175 @@ use testcontainers::{
 };
 use thiserror::Error;
 
+mod shared;
+
+use shared::{SharedKeycloakRealm, request_admin_token};
+
 const KEYCLOAK_IMAGE: &str = "quay.io/keycloak/keycloak";
 const KEYCLOAK_TAG: &str =
     "26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0";
 const KEYCLOAK_PORT: u16 = 8080;
 const IMPORT_PATH: &str = "/opt/keycloak/data/import/realm.json";
 const ADMIN_USERNAME: &str = "admin";
+const DEFAULT_SHARED_ADMIN_PASSWORD: &str = "baukit-test-admin";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// A disposable Keycloak that imported one realm export at startup.
+/// Names a shared Keycloak server URL on which [`KeycloakTestContainer::start`] creates
+/// a uniquely named realm per fixture instead of booting a new Keycloak container.
+///
+/// Fixtures that ask for [`KeycloakTestOptions::with_own_container`] still start their
+/// own container.
+pub const SHARED_KEYCLOAK_URL_VAR: &str = "BAUKIT_TEST_KEYCLOAK_URL";
+/// Names the master-realm admin username for [`SHARED_KEYCLOAK_URL_VAR`]. Defaults to `admin`.
+pub const SHARED_KEYCLOAK_ADMIN_USERNAME_VAR: &str = "BAUKIT_TEST_KEYCLOAK_ADMIN_USERNAME";
+/// Names the master-realm admin password for [`SHARED_KEYCLOAK_URL_VAR`].
+pub const SHARED_KEYCLOAK_ADMIN_PASSWORD_VAR: &str = "BAUKIT_TEST_KEYCLOAK_ADMIN_PASSWORD";
+
+/// A disposable Keycloak (or an isolated realm on a shared Keycloak server) that imported
+/// one realm export.
 ///
 /// Keep this value alive while tokens are issued or verified. Dropping it
-/// removes the container.
+/// removes the container or deletes the temporary realm from the shared server.
 pub struct KeycloakTestContainer {
     base_url: String,
     realm: String,
+    admin_username: String,
     admin_password: String,
-    _container: ContainerAsync<GenericImage>,
+    _shared_realm: Option<SharedKeycloakRealm>,
+    container: Option<ContainerAsync<GenericImage>>,
+}
+
+impl fmt::Debug for KeycloakTestContainer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("KeycloakTestContainer")
+            .field("base_url", &self.base_url)
+            .field("realm", &self.realm)
+            .field("admin_username", &self.admin_username)
+            .field("admin_password", &"<redacted>")
+            .field("container", &self.container)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Options for starting a disposable Keycloak fixture.
+///
+/// The default reuses the server named by [`SHARED_KEYCLOAK_URL_VAR`] with a uniquely
+/// named realm when set, and starts a dedicated Keycloak container otherwise.
+#[derive(Clone, Debug, Default)]
+pub struct KeycloakTestOptions {
+    own_container: bool,
+    own_container_reason: Option<String>,
+}
+
+impl KeycloakTestOptions {
+    /// Creates the default options.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts a dedicated container for this fixture even when [`SHARED_KEYCLOAK_URL_VAR`]
+    /// names a shared server.
+    ///
+    /// Use it when the test stops, pauses or networks the container, or requires custom
+    /// startup flags or themes.
+    #[must_use]
+    pub fn with_own_container(mut self, reason: impl Into<String>) -> Self {
+        self.own_container = true;
+        self.own_container_reason = Some(reason.into());
+        self
+    }
+
+    const fn may_share(&self) -> bool {
+        !self.own_container
+    }
+
+    /// Starts Keycloak with `realm_json` imported as a realm.
+    ///
+    /// When [`SHARED_KEYCLOAK_URL_VAR`] is set and [`Self::with_own_container`] was not
+    /// requested, imports the JSON under a unique `baukit-test-<uuid>` realm name on the
+    /// shared server and deletes that realm on drop. Use [`KeycloakTestContainer::issuer`]
+    /// and [`KeycloakTestContainer::realm`] rather than hardcoding the input realm name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KeycloakTestError::Container`] when Docker cannot start the image,
+    /// [`KeycloakTestError::InvalidUrl`] when [`SHARED_KEYCLOAK_URL_VAR`] is invalid,
+    /// [`KeycloakTestError::InvalidRealm`] when `realm_json` is not a JSON object,
+    /// and [`KeycloakTestError::Http`] when creating the realm on the shared server fails.
+    pub async fn start(
+        self,
+        realm: impl Into<String>,
+        realm_json: impl Into<Vec<u8>>,
+    ) -> Result<KeycloakTestContainer, KeycloakTestError> {
+        let realm_json = realm_json.into();
+        if self.may_share()
+            && let Some(base_url) = non_empty_var(SHARED_KEYCLOAK_URL_VAR)
+        {
+            let admin_username = non_empty_var(SHARED_KEYCLOAK_ADMIN_USERNAME_VAR)
+                .unwrap_or_else(|| ADMIN_USERNAME.to_owned());
+            let admin_password = non_empty_var(SHARED_KEYCLOAK_ADMIN_PASSWORD_VAR)
+                .unwrap_or_else(|| DEFAULT_SHARED_ADMIN_PASSWORD.to_owned());
+            return Self::start_shared(&base_url, &admin_username, &admin_password, &realm_json)
+                .await;
+        }
+        start_own_container(realm.into(), realm_json).await
+    }
+
+    async fn start_shared(
+        base_url: &str,
+        admin_username: &str,
+        admin_password: &str,
+        realm_json: &[u8],
+    ) -> Result<KeycloakTestContainer, KeycloakTestError> {
+        let shared =
+            SharedKeycloakRealm::create(base_url, admin_username, admin_password, realm_json)
+                .await?;
+        Ok(KeycloakTestContainer {
+            base_url: shared.base_url().to_owned(),
+            realm: shared.realm().to_owned(),
+            admin_username: shared.admin_username().to_owned(),
+            admin_password: shared.admin_password().to_owned(),
+            _shared_realm: Some(shared),
+            container: None,
+        })
+    }
+}
+
+fn non_empty_var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+async fn start_own_container(
+    realm: String,
+    realm_json: Vec<u8>,
+) -> Result<KeycloakTestContainer, KeycloakTestError> {
+    let admin_password = uuid::Uuid::new_v4().simple().to_string();
+    let container = GenericImage::new(KEYCLOAK_IMAGE, KEYCLOAK_TAG)
+        .with_exposed_port(KEYCLOAK_PORT.tcp())
+        .with_wait_for(WaitFor::message_on_stdout("Listening on:"))
+        .with_cmd(["start-dev", "--import-realm"])
+        .with_env_var("KC_HOSTNAME_STRICT", "false")
+        .with_env_var("KC_BOOTSTRAP_ADMIN_USERNAME", ADMIN_USERNAME)
+        .with_env_var("KC_BOOTSTRAP_ADMIN_PASSWORD", &admin_password)
+        .with_copy_to(IMPORT_PATH, realm_json)
+        .with_labels(crate::container_labels())
+        .with_startup_timeout(STARTUP_TIMEOUT)
+        .start_container()
+        .await?;
+    let port = container
+        .inspect_host_port_ipv4(KEYCLOAK_PORT.tcp())
+        .await?;
+    Ok(KeycloakTestContainer {
+        base_url: format!("http://127.0.0.1:{port}"),
+        realm,
+        admin_username: ADMIN_USERNAME.to_owned(),
+        admin_password,
+        _shared_realm: None,
+        container: Some(container),
+    })
 }
 
 /// One user's PKCE authorization-code login against a public client.
@@ -73,42 +224,39 @@ struct RealmUser {
 impl KeycloakTestContainer {
     /// Starts Keycloak with `realm_json` imported as realm `realm`.
     ///
+    /// Reuses [`SHARED_KEYCLOAK_URL_VAR`] with a uniquely named realm when set.
+    /// Always read [`Self::issuer`] and [`Self::realm`] rather than hardcoding `realm`.
+    ///
     /// # Errors
     ///
-    /// Returns [`KeycloakTestError::Container`] when Docker cannot start the image,
-    /// it does not log readiness within the startup timeout, or its port cannot be read.
+    /// Fails like [`KeycloakTestOptions::start`].
     pub async fn start(
         realm: impl Into<String>,
         realm_json: impl Into<Vec<u8>>,
     ) -> Result<Self, KeycloakTestError> {
-        let admin_password = uuid::Uuid::new_v4().simple().to_string();
-        let container = GenericImage::new(KEYCLOAK_IMAGE, KEYCLOAK_TAG)
-            .with_exposed_port(KEYCLOAK_PORT.tcp())
-            .with_wait_for(WaitFor::message_on_stdout("Listening on:"))
-            .with_cmd(["start-dev", "--import-realm"])
-            .with_env_var("KC_HOSTNAME_STRICT", "false")
-            .with_env_var("KC_BOOTSTRAP_ADMIN_USERNAME", ADMIN_USERNAME)
-            .with_env_var("KC_BOOTSTRAP_ADMIN_PASSWORD", &admin_password)
-            .with_copy_to(IMPORT_PATH, realm_json.into())
-            .with_labels(crate::container_labels())
-            .with_startup_timeout(STARTUP_TIMEOUT)
-            .start_container()
-            .await?;
-        let port = container
-            .inspect_host_port_ipv4(KEYCLOAK_PORT.tcp())
-            .await?;
-        Ok(Self {
-            base_url: format!("http://127.0.0.1:{port}"),
-            realm: realm.into(),
-            admin_password,
-            _container: container,
-        })
+        KeycloakTestOptions::new().start(realm, realm_json).await
     }
 
     /// Returns Keycloak's root URL, which the admin API hangs off.
     #[must_use]
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// Returns the actual realm name imported into Keycloak.
+    ///
+    /// On a shared server named by [`SHARED_KEYCLOAK_URL_VAR`], this is a unique
+    /// `baukit-test-<uuid>` name; on a dedicated container it is the caller's realm name.
+    #[must_use]
+    pub fn realm(&self) -> &str {
+        &self.realm
+    }
+
+    /// Returns the underlying Testcontainers guard, or `None` when using
+    /// [`SHARED_KEYCLOAK_URL_VAR`].
+    #[must_use]
+    pub const fn container(&self) -> Option<&ContainerAsync<GenericImage>> {
+        self.container.as_ref()
     }
 
     /// Returns the issuer Keycloak writes into tokens for the imported realm.
@@ -192,26 +340,13 @@ impl KeycloakTestContainer {
     }
 
     async fn admin_token(&self, http: &reqwest::Client) -> Result<String, KeycloakTestError> {
-        let login: serde_json::Value = http
-            .post(format!(
-                "{}/realms/master/protocol/openid-connect/token",
-                self.base_url
-            ))
-            .form(&[
-                ("grant_type", "password"),
-                ("client_id", "admin-cli"),
-                ("username", ADMIN_USERNAME),
-                ("password", &self.admin_password),
-            ])
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        login["access_token"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or(KeycloakTestError::Login("admin login has no access token"))
+        request_admin_token(
+            http,
+            &self.base_url,
+            &self.admin_username,
+            &self.admin_password,
+        )
+        .await
     }
 
     /// Signs a user in through the login form and returns the access token.
@@ -355,11 +490,27 @@ pub enum KeycloakTestError {
     /// The realm has no client with this ID.
     #[error("Keycloak realm has no client `{0}`")]
     UnknownClient(String),
+    /// The shared Keycloak base URL is missing a valid HTTP/HTTPS origin.
+    #[error("invalid Keycloak test base URL")]
+    InvalidUrl,
+    /// The realm export bytes could not be parsed as a JSON object.
+    #[error("invalid Keycloak realm export: {0}")]
+    InvalidRealm(String),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fixtures_that_need_no_container_may_share_a_server() {
+        assert!(KeycloakTestOptions::new().may_share());
+        assert!(
+            !KeycloakTestOptions::new()
+                .with_own_container("requires custom theme")
+                .may_share()
+        );
+    }
 
     #[test]
     fn login_form_action_is_unescaped() -> Result<(), KeycloakTestError> {

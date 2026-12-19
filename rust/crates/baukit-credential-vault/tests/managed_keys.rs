@@ -17,9 +17,7 @@ use baukit_credential_vault::{
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use uuid::Uuid;
 
-#[path = "support/rows.rs"]
-mod rows;
-mod support;
+use crate::{rows, support};
 use rows::{opened, read, replaced_root, seal};
 use support::{DAY, HOUR, RING, at, ring, root};
 

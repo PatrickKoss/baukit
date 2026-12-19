@@ -9,7 +9,7 @@ use rustls::{
 };
 use tonic::Code;
 
-use crate::support::{Channel, ECHO, HOST, LOOPBACK, Server, channel, loopback, unary};
+use super::support::{Channel, ECHO, HOST, LOOPBACK, Server, channel, loopback, unary};
 
 const OTHER_HOST: &str = "other.test";
 

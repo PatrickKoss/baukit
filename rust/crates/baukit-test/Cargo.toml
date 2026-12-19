@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -83,3 +84,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 url.workspace = true
 utoipa.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

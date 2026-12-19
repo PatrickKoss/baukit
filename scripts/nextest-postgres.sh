@@ -11,7 +11,8 @@ shared_postgres_container=
 # Fails unless `cargo nextest` is the version mise.toml pins. $1 names the caller in the error.
 require_pinned_nextest() {
   nextest_pin=$(sed -n 's/^"cargo:cargo-nextest" = "\([^"]*\)"$/\1/p' mise.toml)
-  nextest_version=$(cargo nextest --version 2>/dev/null | sed -n 's/^cargo-nextest \([^ ]*\).*/\1/p')
+  nextest_output=$(cargo nextest --version 2>/dev/null || true)
+  nextest_version=$(printf '%s\n' "$nextest_output" | sed -n 's/^cargo-nextest \([^ ]*\).*/\1/p')
   if [ "$nextest_version" != "$nextest_pin" ]; then
     echo "$1: needs cargo-nextest $nextest_pin from mise.toml, found '${nextest_version:-none}'" >&2
     return 1

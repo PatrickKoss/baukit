@@ -4,7 +4,8 @@
     "lib": ["ES2022", "DOM"],
     "jsx": "react-jsx",
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "composite": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": [
@@ -13,5 +14,13 @@
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/**/*.browser.test.tsx"
+  ],
+  "references": [
+    {
+      "path": "../a11y-core"
+    },
+    {
+      "path": "../ui-tokens"
+    }
   ]
 }

@@ -36,6 +36,7 @@ LOGIN_FORM = "kc-form-login"
 REFUSED = (HTTPStatus.BAD_REQUEST, HTTPStatus.UNAUTHORIZED)
 REQUEST_TIMEOUT_SECONDS = 30
 EXPIRY_MARGIN_SECONDS = 60
+EXPIRY_POLL_SECONDS = 2
 JWT_PARTS = 3
 COMPARED_CLAIMS = ("iss", "sub", "aud")
 SECRET_NAME = re.compile(r"client[-_.]?secret", re.IGNORECASE)
@@ -233,10 +234,19 @@ def check_denied(client: Client, accepted: str, denied: str, claim: str) -> None
 
 def check_expired(client: Client, token: str) -> None:
     access_token(client.client_credentials(token), "the token before its expiry")
-    wait = claims(token)["exp"] + EXPIRY_MARGIN_SECONDS - time.time()
+    exp = claims(token)["exp"]
+    first_check = exp + (1 if EXPIRY_MARGIN_SECONDS > 0 else 0)
+    wait = first_check - time.time()
     print(f"waiting {max(wait, 0):.0f}s for the token to expire", flush=True)
-    time.sleep(max(wait, 0))
-    require_refused(client.client_credentials(token), "the token after its expiry")
+    if wait > 0:
+        time.sleep(wait)
+    deadline = exp + EXPIRY_MARGIN_SECONDS
+    response = client.client_credentials(token)
+    while response.status not in REFUSED and time.time() < deadline:
+        remaining = deadline - time.time()
+        time.sleep(min(EXPIRY_POLL_SECONDS, max(remaining, 0)))
+        response = client.client_credentials(token)
+    require_refused(response, "the token after its expiry")
 
 
 def texts(item: dict) -> Iterator[tuple[str, str]]:

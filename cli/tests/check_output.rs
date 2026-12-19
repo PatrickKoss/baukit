@@ -11,11 +11,12 @@ use std::{
 use anyhow::{Context, Result, ensure};
 
 const TEMP_ROOT: &str = "[root]";
-const HOST_PLAN_LINES: [&str; 4] = [
+const HOST_PLAN_LINES: [&str; 5] = [
     "gate: cache: ",
     "gate: costs: ",
     "gate: workers: ",
     "gate: admission: ",
+    "gate: remote: ",
 ];
 const GATE_FILES: [&str; 4] = [
     "scripts",

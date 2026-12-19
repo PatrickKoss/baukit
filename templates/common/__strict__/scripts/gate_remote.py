@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Runs a gate step on another host over SSH while this one is busy.
+"""Runs a gate step on another host over SSH while this one is busy, or first when preferred.
 
-Off by default. A step leaves only when `[gate.remote.STEP]` in `baukit.toml` names it, a host file
-outside the repository lists a host, and the admission sample says this host is busy:
+Off by default. A step leaves when `[gate.remote.STEP]` in `baukit.toml` names it, a host file
+outside the repository lists a host, and either `BAUKIT_GATE_REMOTE=prefer` is set or the
+admission sample says this host is busy:
 
     [gate.remote.playwright]
     memory-gib = 10                        # the step's memory limit on the other host
@@ -64,6 +65,9 @@ HOSTS_VARIABLE = "BAUKIT_GATE_HOSTS"
 SWITCH_VARIABLE = "BAUKIT_GATE_REMOTE"
 SILENCE_VARIABLE = "BAUKIT_GATE_REMOTE_SILENCE_SECONDS"
 SWITCHED_OFF = "off"
+SWITCH_AUTO = "auto"
+SWITCH_PREFER = "prefer"
+SWITCH_MODES = frozenset({SWITCH_AUTO, SWITCH_PREFER, SWITCHED_OFF})
 NO_HOST_EXIT = 75
 REMOTE_DIRECTORY = "remote"
 DEFAULT_DIRECTORY = ".cache/baukit/gate-remote"
@@ -246,6 +250,7 @@ class Remote:
     hosts: tuple[Host, ...] = ()
     run: Run = Run("", "", {})
     gate: GateFacts | None = None
+    prefer: bool = False
 
 
 def remote_table(settings: Mapping) -> object:
@@ -910,11 +915,32 @@ def left_here(step: RemoteStep, environment: Mapping[str, str]) -> str | None:
     )
 
 
+def remote_mode(environment: Mapping[str, str]) -> str:
+    """The offload switch from `BAUKIT_GATE_REMOTE`: auto (default), prefer, or off."""
+    raw = environment.get(SWITCH_VARIABLE, "").strip()
+    if not raw:
+        return SWITCH_AUTO
+    mode = raw.lower()
+    if mode not in SWITCH_MODES:
+        raise RemoteError(f"{SWITCH_VARIABLE} must be auto, prefer or off; got {raw!r}")
+    return mode
+
+
+def remote_switch_error(environment: Mapping[str, str]) -> str | None:
+    """Why `BAUKIT_GATE_REMOTE` is invalid, or None when it is valid or unset."""
+    try:
+        remote_mode(environment)
+    except RemoteError as error:
+        return f"gate: {error}"
+    return None
+
+
 def usable_hosts(request: OpenRequest, git: Git) -> tuple[Host, ...]:
     """The hosts this run may use, or a RemoteError with the reason for none."""
-    if request.environment.get(SWITCH_VARIABLE, "").lower() == SWITCHED_OFF:
+    mode = remote_mode(request.environment)
+    if mode == SWITCHED_OFF:
         raise RemoteError(f"{SWITCH_VARIABLE}={SWITCHED_OFF}")
-    if not request.admission:
+    if not request.admission and mode != SWITCH_PREFER:
         raise RemoteError("admission is off, so nothing says that this host is busy")
     if reason := path_dependency_reason(request.settings) or dirty_reason(git):
         raise RemoteError(reason)
@@ -934,6 +960,7 @@ def open_remote(
         hosts = usable_hosts(request, git)
     except RemoteError as error:
         return Remote(), [f"remote: off ({error})"]
+    prefer = remote_mode(request.environment) == SWITCH_PREFER
     stays = {name: left_here(step, request.environment) for name, step in wanted.items()}
     lines = [line for line in stays.values() if line]
     leaving = {name: step for name, step in wanted.items() if stays[name] is None}
@@ -942,7 +969,12 @@ def open_remote(
     listed = ", ".join(leaving)
     if request.plan_only:
         names = ", ".join(host.name for host in hosts)
-        return Remote(), [*lines, f"remote: {listed} may run on {names}; --plan contacts no host"]
+        detail = (
+            f"try {names} first ({SWITCH_VARIABLE}={SWITCH_PREFER})"
+            if prefer
+            else f"may run on {names}"
+        )
+        return Remote(), [*lines, f"remote: {listed} {detail}; --plan contacts no host"]
     found = commits(git, request.environment.get("BAUKIT_GATE_BASE", ""))
     name = run_name(request.environment["BAUKIT_GATE_RUN_ID"], time.time())
     sources, missing = git_dependencies(git, request.environment)
@@ -957,8 +989,11 @@ def open_remote(
     if not reached:
         return Remote(), [*lines, "remote: no host answered; every step runs here"]
     names = ", ".join(host.name for host in reached)
-    lines.append(f"remote: {listed} may run on {names} while this host is busy")
-    return Remote(leaving, tuple(reached), run, request.gate), lines
+    if prefer:
+        lines.append(f"remote: {listed} try {names} first ({SWITCH_VARIABLE}={SWITCH_PREFER})")
+    else:
+        lines.append(f"remote: {listed} may run on {names} while this host is busy")
+    return Remote(leaving, tuple(reached), run, request.gate, prefer=prefer), lines
 
 
 def run_name(run_id: str, now: float) -> str:

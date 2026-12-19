@@ -5,16 +5,29 @@
 # dependencies compile once. Cargo locks a build dir for the whole build, so lanes that run in
 # parallel need different names. A new toolchain or rust/Cargo.lock clears it.
 
-# Like scripts/ci-gate.sh: an unset RUSTC_WRAPPER means no wrapper, so a wrapper that
-# ~/.cargo/config.toml names (kache) never shares a target dir with a run through the gate.
-RUSTC_WRAPPER=${RUSTC_WRAPPER-}
-export RUSTC_WRAPPER
-
 fixture_repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_build_dir="$fixture_repo_root/.generated-fixture/target/${BAUKIT_FIXTURE_BUILD_NAME:-flavors}"
 
+# Match gate_compiler.py: prefer sccache when installed and RUSTC_WRAPPER is unset,
+# and pin to empty otherwise so a kache entry in ~/.cargo/config.toml never leaks in.
+if [[ -z "${RUSTC_WRAPPER+x}" ]]; then
+    RUSTC_WRAPPER=$(command -v sccache || true)
+fi
+export RUSTC_WRAPPER
+if [[ "$(basename -- "${RUSTC_WRAPPER:-none}")" == "sccache" ]]; then
+    export CARGO_INCREMENTAL=0
+    if [[ -z "${SCCACHE_BASEDIRS+x}" ]]; then
+        SCCACHE_BASEDIRS=$fixture_repo_root
+        export SCCACHE_BASEDIRS
+    fi
+fi
+
 fixture_build_stamp() {
-    { rustc -vV; sha256sum "$fixture_repo_root/rust/Cargo.lock"; } | sha256sum | cut -d' ' -f1
+    {
+        rustc -vV
+        sha256sum "$fixture_repo_root/rust/Cargo.lock"
+        printf 'wrapper=%s\n' "$(basename -- "${RUSTC_WRAPPER:-none}")"
+    } | sha256sum | cut -d' ' -f1
 }
 
 prepare_fixture_build_dir() {
@@ -24,7 +37,8 @@ prepare_fixture_build_dir() {
     (
         flock 9
         if [[ "$(cat "$fixture_build_dir/.stamp" 2>/dev/null)" != "$stamp" ]]; then
-            echo "Clearing $fixture_build_dir: toolchain or rust/Cargo.lock changed"
+            echo "Clearing $fixture_build_dir: toolchain, wrapper, or rust/Cargo.lock changed"
+            find "$fixture_build_dir" -mindepth 1 -type d ! -perm -u+wx -exec chmod u+wx {} \;
             find "$fixture_build_dir" -mindepth 1 -maxdepth 1 ! -name .lock -exec rm -rf {} +
             echo "$stamp" >"$fixture_build_dir/.stamp"
         fi

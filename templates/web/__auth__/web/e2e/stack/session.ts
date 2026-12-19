@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import {
   createKeycloakTestUser,
@@ -9,7 +14,12 @@ import { stack } from './keycloak';
 
 export const apiUrl = process.env['E2E_API_URL'] ?? 'http://localhost:{{ context.api_host_port }}';
 export const refreshUrl = `${apiUrl}/auth/session/refresh`;
+export const storageStatePath = fileURLToPath(
+  new URL('../../test-results/stack-auth-state.json', import.meta.url),
+);
 const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/u;
+
+type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
 export function signedIn(page: Page, user: KeycloakTestUser): Locator {
   return page.getByText(`Signed in as ${user.subject}`);
@@ -120,4 +130,59 @@ export function waitsForRefreshLock(page: Page): Promise<boolean> {
     const state = await navigator.locks.query();
     return (state.pending ?? []).some((lock) => lock.name?.endsWith(':refresh') === true);
   });
+}
+
+/** Verifies `storageState.origins` holds no token and returns only HttpOnly session cookies. */
+function assertCookieOnlyStorageState(
+  state: StorageState,
+  accessTokens: readonly string[],
+): StorageState {
+  for (const origin of state.origins) {
+    for (const entry of origin.localStorage) {
+      if (JWT.test(entry.value) || accessTokens.some((token) => entry.value.includes(token))) {
+        throw new Error(
+          `storageState origin ${origin.origin} leaked a token into localStorage key ${entry.name}`,
+        );
+      }
+    }
+  }
+  const sessionCookies = state.cookies.filter(
+    (cookie) => cookie.httpOnly && cookie.name.endsWith('-session'),
+  );
+  if (sessionCookies.length === 0) {
+    throw new Error('storageState captured no HttpOnly session cookie');
+  }
+  return { cookies: sessionCookies, origins: [] };
+}
+
+/** Persists a validated cookie-only storage state atomically for authenticated stack projects. */
+export async function writeCookieOnlyStorageState(
+  state: StorageState,
+  accessTokens: readonly string[],
+): Promise<void> {
+  const cookieOnly = assertCookieOnlyStorageState(state, accessTokens);
+  const directory = dirname(storageStatePath);
+  await mkdir(directory, { recursive: true });
+  const tempPath = `${storageStatePath}.${randomUUID()}.tmp`;
+  await writeFile(tempPath, `${JSON.stringify(cookieOnly)}\n`, { mode: 0o600 });
+  await rename(tempPath, storageStatePath);
+}
+
+/** Obtains a fresh access token from the context's HttpOnly session cookie and persists rotation. */
+export async function refreshSessionAccessToken(
+  context: BrowserContext,
+  origin: string,
+): Promise<string> {
+  const response = await context.request.post(refreshUrl, {
+    headers: { Origin: origin, 'X-Baukit-Session': '1' },
+  });
+  expect(response.status()).toBe(200);
+  const body: unknown = await response.json();
+  const token = accessTokenOf(body);
+  if (token === undefined) {
+    throw new Error('the session refresh carried no access token');
+  }
+  const cookies = await context.cookies(apiUrl);
+  await writeCookieOnlyStorageState({ cookies, origins: [] }, [token]);
+  return token;
 }

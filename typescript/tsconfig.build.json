@@ -1,0 +1,104 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/a11y-core"
+    },
+    {
+      "path": "./packages/analytics-core"
+    },
+    {
+      "path": "./packages/analytics-posthog-native"
+    },
+    {
+      "path": "./packages/analytics-posthog-web"
+    },
+    {
+      "path": "./packages/api-runtime"
+    },
+    {
+      "path": "./packages/async"
+    },
+    {
+      "path": "./packages/auth-native"
+    },
+    {
+      "path": "./packages/auth-node"
+    },
+    {
+      "path": "./packages/auth-web"
+    },
+    {
+      "path": "./packages/csp"
+    },
+    {
+      "path": "./packages/data-contracts"
+    },
+    {
+      "path": "./packages/data-contracts-dexie"
+    },
+    {
+      "path": "./packages/data-contracts-expo-sqlite"
+    },
+    {
+      "path": "./packages/events"
+    },
+    {
+      "path": "./packages/flags-core"
+    },
+    {
+      "path": "./packages/integrations-client"
+    },
+    {
+      "path": "./packages/localization-core"
+    },
+    {
+      "path": "./packages/navigation"
+    },
+    {
+      "path": "./packages/notifications-core"
+    },
+    {
+      "path": "./packages/notifications-expo"
+    },
+    {
+      "path": "./packages/preferences-core"
+    },
+    {
+      "path": "./packages/purchases-core"
+    },
+    {
+      "path": "./packages/purchases-revenuecat"
+    },
+    {
+      "path": "./packages/pwa-web"
+    },
+    {
+      "path": "./packages/pwa-web/tsconfig.cjs.json"
+    },
+    {
+      "path": "./packages/suite-client"
+    },
+    {
+      "path": "./packages/suite-client/tsconfig.cjs.json"
+    },
+    {
+      "path": "./packages/sync-client"
+    },
+    {
+      "path": "./packages/telemetry-native"
+    },
+    {
+      "path": "./packages/telemetry-web"
+    },
+    {
+      "path": "./packages/trace-validation"
+    },
+    {
+      "path": "./packages/type-guards"
+    },
+    {
+      "path": "./packages/ui-tokens"
+    }
+  ]
+}

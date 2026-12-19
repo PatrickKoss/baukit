@@ -2,8 +2,15 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2022", "DOM"],
-    "noEmit": true
+    "noEmit": true,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["dist", "src/**/*.browser.test.ts"]
+  "exclude": ["dist", "src/**/*.browser.test.ts"],
+  "references": [
+    {
+      "path": "../data-contracts"
+    }
+  ]
 }

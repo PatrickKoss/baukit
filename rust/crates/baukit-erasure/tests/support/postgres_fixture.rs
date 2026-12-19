@@ -1,19 +1,16 @@
-#[path = "postgres_database.rs"]
-mod postgres_database;
-#[path = "profiles_product.rs"]
-mod profiles_product;
+use crate::{postgres_database, profiles_product};
 
-pub use postgres_database::database;
+pub use postgres_database::{TestDatabase, database};
 pub use profiles_product::Product;
 
 use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
-use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
+use baukit_test::FakeIdentityAccountDeleter;
 use sqlx::PgPool;
 use std::{error::Error, sync::Arc, time::Duration};
 
 pub async fn fixture() -> Result<
     (
-        PostgresTestContainer,
+        TestDatabase,
         PgPool,
         PostgresErasureStore,
         Arc<FakeIdentityAccountDeleter>,

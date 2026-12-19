@@ -1,8 +1,27 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["dist"]
+  "exclude": ["dist"],
+  "references": [
+    {
+      "path": "../api-runtime"
+    },
+    {
+      "path": "../async"
+    },
+    {
+      "path": "../purchases-core"
+    },
+    {
+      "path": "../trace-validation"
+    },
+    {
+      "path": "../type-guards"
+    }
+  ]
 }

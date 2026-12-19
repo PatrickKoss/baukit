@@ -10,7 +10,8 @@ import { apiBaseUrl } from '../api-base-url';
 import { authStorage } from '../auth-storage';
 import { MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../product';
 {% if context.pwa and not context.web %}import { browserSignInClient } from './browser-client';
-{% endif %}import type { SignInAdapter, SignInClient } from './port';
+{% endif %}import { decorateSignInClient } from './client-hook';
+import type { SignInAdapter, SignInClient } from './port';
 
 completeExpoAuthSession();
 
@@ -21,20 +22,26 @@ const issuer =
     : `http://localhost:{{ context.keycloak_host_port }}/realms/${PRODUCT_NAME}`;
 
 function nativeClient(): SignInClient {
-  return createExpoOidcClient(
+  const storageKeyPrefix = `${PRODUCT_NAME}.local-oidc`;
+  const client = createExpoOidcClient(
     {
       issuer,
       clientId: MOBILE_OIDC_CLIENT_ID,
       redirectUri: AuthSession.makeRedirectUri({ scheme: PRODUCT_NAME, path: OIDC_REDIRECT_PATH }),
       scopes: [],
       offlineAccess: false,
-      storageKeyPrefix: `${PRODUCT_NAME}.local-oidc`,
+      storageKeyPrefix,
     },
     {
       randomBytes: (size) => Crypto.getRandomBytesAsync(size),
       storage: authStorage,
     },
   );
+  return decorateSignInClient(client, {
+    storage: authStorage,
+    storageKeyPrefix,
+    scheme: PRODUCT_NAME,
+  });
 }
 {% if context.pwa and not context.web %}
 /** The web build redeems the code through the backend's `/auth/session`, which keeps the refresh token. */

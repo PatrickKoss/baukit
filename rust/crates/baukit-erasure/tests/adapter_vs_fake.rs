@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+use crate::postgres_database::{self, TestDatabase};
 use baukit_audit::NoAuditEvents;
 use baukit_credential_vault::managed::{
     KeyChangeLog, KeyRingStore, KeyRotation, ManagedKeyError, ManagedKeys, PassTime, SealedRows,
@@ -16,11 +17,11 @@ use baukit_jobs::{
     PostgresJobStore,
 };
 use baukit_test::{
-    DifferentialConfig, DifferentialRng, DifferentialSubject, PostgresTestContainer,
-    PostgresTestDatabase, check_differential,
+    DifferentialConfig, DifferentialRng, DifferentialSubject, PostgresTestDatabase,
+    PostgresTestDatabases, SHARED_SERVER_URL_VAR, check_differential,
 };
 use jiff::{SignedDuration, Timestamp};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{Connection as _, PgConnection, PgPool, postgres::PgPoolOptions};
 use std::{
     collections::BTreeSet,
     error::Error,
@@ -551,7 +552,7 @@ impl DifferentialSubject<Command> for Memory {
 }
 
 struct Postgres {
-    _database: PostgresTestDatabase,
+    _database: TestDatabase,
     pool: PgPool,
     store: PostgresErasureStore,
     runner: Runner<PostgresErasureStore, PostgresProfiles, PostgresJobStore>,
@@ -591,21 +592,11 @@ const MIGRATIONS: [&str; 17] = [
 ];
 
 impl Postgres {
-    async fn new(container: &PostgresTestContainer) -> Result<Self, Box<dyn Error>> {
-        let database = container.create_database().await?;
+    async fn from_database(database: TestDatabase) -> Result<Self, Box<dyn Error>> {
         let pool = PgPoolOptions::new()
             .max_connections(PG_CONNECTIONS)
             .connect(database.connection_url())
             .await?;
-        for migration in MIGRATIONS {
-            sqlx::raw_sql(migration).execute(&pool).await?;
-        }
-        sqlx::raw_sql(
-            "CREATE TABLE profiles (subject TEXT PRIMARY KEY); \
-             INSERT INTO profiles VALUES ('alice'), ('bob');",
-        )
-        .execute(&pool)
-        .await?;
         let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
         let jobs = PostgresJobStore::new(pool.clone());
         let runner = Runner::new(store.clone(), jobs, PostgresProfiles, RaceStart::FirstKey)?;
@@ -615,6 +606,24 @@ impl Postgres {
             store,
             runner,
         })
+    }
+
+    async fn create_local_template(
+        databases: &PostgresTestDatabases,
+    ) -> Result<PostgresTestDatabase, Box<dyn Error>> {
+        let template = databases.create().await?;
+        let mut connection = PgConnection::connect(template.connection_url()).await?;
+        for migration in MIGRATIONS {
+            sqlx::raw_sql(migration).execute(&mut connection).await?;
+        }
+        sqlx::raw_sql(
+            "CREATE TABLE profiles (subject TEXT PRIMARY KEY); \
+             INSERT INTO profiles VALUES ('alice'), ('bob');",
+        )
+        .execute(&mut connection)
+        .await?;
+        connection.close().await?;
+        Ok(template)
     }
 
     async fn stored(&self) -> Result<Stored, Box<dyn Error>> {
@@ -703,17 +712,41 @@ async fn the_winner_of_a_race_never_changes_the_comparison() -> Result<(), Box<d
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Docker PostgreSQL"]
 async fn memory_store_matches_postgres_on_generated_streams() -> Result<(), Box<dyn Error>> {
-    let container = baukit_test::start_postgres().await?;
     let config = DifferentialConfig {
         first_seed: 1,
         seeds: 8,
         steps: STEPS,
     };
+    let use_shared_template = std::env::var(SHARED_SERVER_URL_VAR)
+        .ok()
+        .is_some_and(|value| !value.is_empty())
+        && std::env::var("BAUKIT_TEST_DATABASE_URL")
+            .ok()
+            .is_none_or(|value| value.is_empty());
+    let local_template = if use_shared_template {
+        None
+    } else {
+        let container = baukit_test::start_postgres().await?;
+        let databases = PostgresTestDatabases::new(container.connection_url());
+        let template = Postgres::create_local_template(&databases).await?;
+        Some((container, databases, template))
+    };
     check_differential(
         config,
         generate,
         async || {
-            Postgres::new(&container)
+            let database = match &local_template {
+                Some((_, databases, template)) => TestDatabase::Cloned(
+                    databases
+                        .create_from_template(&template.as_template())
+                        .await
+                        .map_err(|error| error.to_string())?,
+                ),
+                None => postgres_database::migrated_database()
+                    .await
+                    .map_err(|error| error.to_string())?,
+            };
+            Postgres::from_database(database)
                 .await
                 .map_err(|error| error.to_string())
         },
@@ -784,8 +817,7 @@ async fn memory_store_never_completes_a_failed_operation() -> Result<(), Box<dyn
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn postgres_store_never_completes_a_failed_operation() -> Result<(), Box<dyn Error>> {
-    let container = baukit_test::start_postgres().await?;
-    let postgres = Postgres::new(&container).await?;
+    let postgres = Postgres::from_database(postgres_database::migrated_database().await?).await?;
     let jobs = PostgresJobStore::new(postgres.pool.clone());
     assert_failed_operation_never_completes(&postgres.store, &jobs).await
 }
@@ -798,8 +830,7 @@ const SKIP_COMPLETION: &str = "CREATE FUNCTION skip_completion() RETURNS trigger
 #[ignore = "requires Docker PostgreSQL"]
 async fn postgres_completion_lost_to_a_requeue_is_not_a_failed_operation()
 -> Result<(), Box<dyn Error>> {
-    let container = baukit_test::start_postgres().await?;
-    let postgres = Postgres::new(&container).await?;
+    let postgres = Postgres::from_database(postgres_database::migrated_database().await?).await?;
     let operation_id = record_pending_operation(&postgres.store).await?;
     sqlx::raw_sql(SKIP_COMPLETION)
         .execute(&postgres.pool)

@@ -1,5 +1,5 @@
 #![cfg(test)]
-mod support;
+use crate::support;
 
 use std::{
     error::Error,
@@ -930,21 +930,14 @@ async fn mounting_registers_the_request_families_before_any_request() -> Result<
     Ok(())
 }
 
-#[path = "http/cancellation.rs"]
 mod cancellation;
-#[path = "http/capabilities.rs"]
 mod capabilities;
-#[path = "http/ids.rs"]
 mod ids;
-#[path = "http/metadata.rs"]
 mod metadata;
-#[path = "http/policy.rs"]
 mod policy;
-#[path = "http/user_quota.rs"]
 mod user_quota;
 
 #[cfg(feature = "suite")]
-#[path = "support/suite.rs"]
 mod suite;
 
 #[tokio::test]

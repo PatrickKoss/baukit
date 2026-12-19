@@ -89,7 +89,7 @@ spec:
                 containers:
                   - name: reader
                     image: localhost/baukit-e2e/echo:local
-                    imagePullPolicy: Never
+                    imagePullPolicy: IfNotPresent
                     # runc also opens the mount target while it starts the container, so the assertion keys on cat.
                     command: [cat, /etc/shadow]
                     securityContext:

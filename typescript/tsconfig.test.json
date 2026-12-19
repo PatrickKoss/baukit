@@ -1,0 +1,104 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/a11y-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/analytics-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/analytics-posthog-native/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/analytics-posthog-web/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/api-runtime/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/async/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/auth-native/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/auth-node/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/auth-web/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/csp/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/data-contracts/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/data-contracts-dexie/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/data-contracts-expo-sqlite/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/eslint-config"
+    },
+    {
+      "path": "./packages/events/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/flags-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/integrations-client/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/localization-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/navigation/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/notifications-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/notifications-expo/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/preferences-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/purchases-core/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/purchases-revenuecat/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/pwa-web/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/suite-client/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/sync-client/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/sync-client/tsconfig.exports.json"
+    },
+    {
+      "path": "./packages/telemetry-native/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/telemetry-web/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/trace-validation/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/type-guards/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/ui-tokens/tsconfig.test.json"
+    }
+  ]
+}

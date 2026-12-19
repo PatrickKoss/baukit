@@ -38,7 +38,7 @@ ready_pod() {
     -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].ready} {.metadata.deletionTimestamp}{"\n"}{end}' |
     awk '$2 == "true" && NF == 2 { print $1; exit }') && [[ -n $pod ]]; do
     ((SECONDS < deadline)) || { echo "no Ready pod for $1" >&2; kubectl -n "$namespace" get pods -o wide >&2; return 1; }
-    sleep 2
+    sleep 1
   done
   printf '%s\n' "$pod"
 }

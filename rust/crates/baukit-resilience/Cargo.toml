@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -33,3 +34,11 @@ proptest = "1.12.0"
 serde = { workspace = true }
 serde_json.workspace = true
 tokio = { version = "1.53.2", features = ["macros", "rt", "rt-multi-thread", "time", "test-util"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "vectors"
+path = "tests/vectors.rs"

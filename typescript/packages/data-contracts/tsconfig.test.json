@@ -1,8 +1,22 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "lib": ["ES2022", "DOM"],
+    "noEmit": true,
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["dist"]
+  "exclude": ["dist"],
+  "references": [
+    {
+      "path": "../async"
+    },
+    {
+      "path": "../trace-validation"
+    },
+    {
+      "path": "../type-guards"
+    }
+  ]
 }

@@ -30,6 +30,7 @@ describe('OIDC native callback routing', () => {
     `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}-settings`,
     `/settings?next=${PRODUCT_NAME}://oauth`,
     'another-product://oauth?code=authorization-code',
+    `${PRODUCT_NAME}://qa-session-bootstrap#access_token=forged`,
     `/${OIDC_REDIRECT_PATH}/another-route`,
     'not a URL',
     '',

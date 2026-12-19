@@ -1,7 +1,6 @@
 #![cfg(test)]
 //! The operation fails with its job, and an operator requeue reopens both, on both stores.
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
+use crate::postgres_database;
 
 use std::{
     error::Error,

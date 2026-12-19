@@ -268,8 +268,8 @@ them equal.
 In the app, run `describeOwnedNotificationSchedulerContract` from
 `@baukit/notifications-core/vitest` against your platform. `InMemoryNotificationPlatform`
 is the reference platform. baukit runs the same checks inside Hermes on an Android emulator
-with `make expo-notifications-conformance`. See
-`examples/expo-notifications-conformance/README.md`.
+with `make expo-device-conformance`. See
+`examples/expo-device-conformance/README.md`.
 
 ## Reference
 
@@ -280,5 +280,5 @@ with `make expo-notifications-conformance`. See
 - [Order SQL migrations](../migrations/authoring-sql-migrations.md)
 - [ADR 0032: push delivery](../adr/0032-push-delivery.md)
 - [ADR 0016: outbound HTTP through egress](../adr/0016-outbound-http-through-egress.md)
-- [Expo notifications conformance example](../../examples/expo-notifications-conformance/README.md)
+- [Expo device conformance example](../../examples/expo-device-conformance/README.md)
 - [Localization contract](../platform/localization-contract.md)

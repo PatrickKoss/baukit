@@ -60,7 +60,20 @@ case ${1:-} in
     check denied --denied-token-file "$work/denied" --claim "$2"
     ;;
   expired)
-    check expired
+    token_file=$work/token
+    if [[ -n ${BAUKIT_E2E_ASSERTION_EXPIRING_TOKEN:-} && -r $BAUKIT_E2E_ASSERTION_EXPIRING_TOKEN ]]; then
+      if python3 - "$BAUKIT_E2E_ASSERTION_EXPIRING_TOKEN" <<'PY'; then
+import base64, json, sys, time
+token = open(sys.argv[1], encoding="utf-8").read().strip()
+parts = token.split(".")
+payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+sys.exit(0 if payload.get("exp", 0) - time.time() >= 15 else 1)
+PY
+        token_file=$BAUKIT_E2E_ASSERTION_EXPIRING_TOKEN
+      fi
+    fi
+    python3 "$suite_dir/../../client_assertion.py" --client-id e2e-assertion expired \
+      --keycloak-url "$keycloak_url" --issuer "$issuer" --token-file "$token_file"
     ;;
   *)
     printf 'usage: %s grants | denied CLAIM SERVICE_ACCOUNT AUDIENCE | expired\n' "${0##*/}" >&2

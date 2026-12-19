@@ -4,8 +4,14 @@
     "lib": ["ES2022", "DOM"],
     "jsx": "react-jsx",
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "composite": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["dist", "src/**/*.test.ts", "src/**/*.test.tsx"]
+  "exclude": ["dist", "src/**/*.test.ts", "src/**/*.test.tsx"],
+  "references": [
+    {
+      "path": "../telemetry-web"
+    }
+  ]
 }

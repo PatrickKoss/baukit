@@ -162,7 +162,7 @@ spec:
                     containers:
                       - name: listener
                         image: localhost/baukit-e2e/echo:local
-                        imagePullPolicy: Never
+                        imagePullPolicy: IfNotPresent
                         command: [nginx, -g, daemon off;]
                         ports:
                           - {name: http, containerPort: 8080}

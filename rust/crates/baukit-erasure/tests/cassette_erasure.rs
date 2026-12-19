@@ -1,8 +1,5 @@
 #![cfg(test)]
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
-#[path = "support/profiles_product.rs"]
-mod profiles_product;
+use crate::{postgres_database, profiles_product};
 
 use std::{error::Error, ffi::OsString, path::Path};
 

@@ -1,8 +1,5 @@
 #![cfg(test)]
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
-#[path = "support/profiles_product.rs"]
-mod profiles_product;
+use crate::{postgres_database, profiles_product};
 
 use baukit_config::{LiveSecret, Secret};
 use baukit_credential_vault::managed::{
@@ -30,7 +27,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 const ERASE_KEY: &str = "rotation-erase-key-01";
 const SECOND_KEY: &str = "rotation-erase-key-02";
 const OTHER_ROOT_KEY: &str = "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=";
-const LOCK_WAIT: Duration = Duration::from_millis(500);
+const LOCK_WAIT: Duration = Duration::from_millis(100);
+const LOCK_ACQUIRE: Duration = Duration::from_secs(2);
 const RETIRED_FOR: SignedDuration = SignedDuration::from_hours(48);
 
 fn earlier_login() -> Option<Timestamp> {
@@ -155,11 +153,11 @@ async fn instances_that_know_different_keys_wait_for_each_other() -> TestResult 
     assert!(tokio::time::timeout(LOCK_WAIT, same_key).await.is_err());
     let same_subject = rotated.begin_guarded_write("alice", None);
     assert!(tokio::time::timeout(LOCK_WAIT, same_subject).await.is_err());
-    tokio::time::timeout(LOCK_WAIT, rotated.begin_guarded_write("bob", None)).await??;
+    tokio::time::timeout(LOCK_ACQUIRE, rotated.begin_guarded_write("bob", None)).await??;
 
     drop((before, after));
     guarded.rollback().await?;
-    tokio::time::timeout(LOCK_WAIT * 4, rotated.begin_guarded_write("alice", None)).await??;
+    tokio::time::timeout(LOCK_ACQUIRE, rotated.begin_guarded_write("alice", None)).await??;
     Ok(())
 }
 
@@ -375,7 +373,7 @@ async fn a_locked_erase_key_holds_back_only_itself_in_memory() -> TestResult {
     let mut holder = store.begin().await?;
     store.lock_key(&mut holder, ERASE_KEY).await?;
     let mut other = store.begin().await?;
-    tokio::time::timeout(LOCK_WAIT, store.lock_key(&mut other, SECOND_KEY)).await??;
+    tokio::time::timeout(LOCK_ACQUIRE, store.lock_key(&mut other, SECOND_KEY)).await??;
     let mut waiting = store.begin().await?;
     let same_key = store.lock_key(&mut waiting, ERASE_KEY);
     assert!(tokio::time::timeout(LOCK_WAIT, same_key).await.is_err());

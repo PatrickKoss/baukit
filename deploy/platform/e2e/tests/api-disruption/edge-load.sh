@@ -4,16 +4,16 @@
 #   edge-load.sh start <name> <host> <load-seconds>   start the loader pod, return once it is warm
 #   edge-load.sh finish <name> <max-failed> <min-ok>  wait for its summary and check the counts
 #
-# The loader runs the e2e echo image (built from a digest-pinned base and imported into the
-# cluster, so it pulls nothing). EDGE_IP is the Traefik ClusterIP, so the request carries the same SNI
-# and Host header a browser would and needs no egress.
+# The loader runs the e2e echo image (built from a digest-pinned base and pushed to the cluster's
+# local registry). EDGE_IP is the Traefik ClusterIP, so the request carries the same SNI and Host
+# header a browser would and needs no egress.
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 image=localhost/baukit-e2e/echo:local
 warm_seconds=60
 summary_slack_seconds=60
-poll_seconds=2
+poll_seconds=1
 
 usage() {
   printf 'usage: %s start NAME HOST LOAD_SECONDS | finish NAME MAX_FAILED MIN_OK\n' "${0##*/}" >&2
@@ -57,10 +57,12 @@ spec:
   volumes:
     - name: loop
       configMap: {name: edge-loop}
+    - name: tmp
+      emptyDir: {sizeLimit: 1Mi}
   containers:
     - name: load
       image: $image
-      imagePullPolicy: Never
+      imagePullPolicy: IfNotPresent
       command: [sh, /load/edge-loop.sh]
       env:
         - {name: EDGE_HOST, value: $host}
@@ -69,6 +71,7 @@ spec:
         - {name: LOAD_SECONDS, value: "$load_seconds"}
       volumeMounts:
         - {name: loop, mountPath: /load, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
       resources:
         requests: {cpu: 20m, memory: 16Mi}
         limits: {cpu: 200m, memory: 32Mi}
@@ -98,6 +101,8 @@ finish() {
     kubectl -n "$NAMESPACE" logs "$pod" >&2 || true
     exit 1
   fi
+  printf '%s\n' "$min_ok" | kubectl -n "$NAMESPACE" exec -i "$pod" -- sh -c \
+    'cat >/tmp/stop.tmp && mv /tmp/stop.tmp /tmp/stop' 2>/dev/null || true
   deadline=$(($(date +%s) + $(kubectl -n "$NAMESPACE" get pod "$pod" -o jsonpath='{.spec.activeDeadlineSeconds}')))
   until [[ $(phase "$pod") == Succeeded || $(phase "$pod") == Failed ]]; do
     if (($(date +%s) >= deadline)); then

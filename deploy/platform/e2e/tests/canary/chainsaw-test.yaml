@@ -223,7 +223,7 @@ spec:
                   kubectl get --raw "$api/query?query=$query" >&2 || true
                   exit 1
                 }
-                sleep 5
+                sleep 2
               done
               echo 'primary series carry rollout="primary"'
     - name: healthy-canary-promotes

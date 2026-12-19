@@ -1,8 +1,8 @@
 # Shared steps for the Expo iOS Simulator conformance apps under examples/.
 # Source it from a run script, then call expo_ios_init first.
+# Written to run under macOS stock /bin/bash (Bash 3.2) without Homebrew bash.
 # shellcheck shell=bash
 
-MINIMUM_BASH_MAJOR=5
 RESULT_SECONDS="${BAUKIT_IOS_RESULT_SECONDS:-480}"
 # The apps' saveResult writes this file, relative to the app's data container.
 RESULT_FILE=Documents/conformance-result.txt
@@ -29,13 +29,14 @@ expo_ios_init() {
   app_id="$2"
   local tool
   [[ "$(uname -s)" == Darwin ]] || expo_ios_require "The iOS Simulator requires macOS and Xcode"
-  ((BASH_VERSINFO[0] >= MINIMUM_BASH_MAJOR)) ||
-    expo_ios_require "bash $MINIMUM_BASH_MAJOR is required (PATH finds bash $BASH_VERSION); fix: brew install bash"
   for tool in xcrun xcodebuild pod python3 corepack; do
     command -v "$tool" >/dev/null || expo_ios_require "$tool is required"
   done
   repo_dir="$(cd "$example_dir/../.." && pwd)"
   artifacts="$example_dir/artifacts"
+  ios_derived_data="${BAUKIT_IOS_DERIVED_DATA:-$example_dir/ios-build}"
+  export RCT_USE_PREBUILT_RNCORE="${RCT_USE_PREBUILT_RNCORE:-1}"
+  export RCT_USE_RN_DEP="${RCT_USE_RN_DEP:-1}"
   mkdir -p "$artifacts"
   rm -f "$artifacts/launched"
   : > "$artifacts/metro.log"
@@ -66,7 +67,10 @@ expo_ios_check_crashes() {
 expo_ios_cleanup() {
   local status=$?
   trap - EXIT
-  if [[ -n "$metro_pid" ]]; then kill -- "-$metro_pid" 2>/dev/null || true; fi
+  if [[ -n "$metro_pid" ]]; then
+    kill -- "-$metro_pid" 2>/dev/null || true
+    wait "$metro_pid" 2>/dev/null || true
+  fi
   if [[ -n "$simulator_udid" ]]; then
     if ((status != 0)); then
       xcrun simctl io "$simulator_udid" screenshot "$artifacts/failure.png" >/dev/null 2>&1 || true
@@ -91,24 +95,51 @@ expo_ios_boot() {
   xcrun simctl bootstatus "$simulator_udid" -b
 }
 
+expo_ios_configure_ccache() {
+  xcode_ccache_args=()
+  if [[ -n "${BAUKIT_NO_CCACHE:-}" ]] || ! command -v ccache >/dev/null 2>&1; then
+    return 0
+  fi
+  local wrapper_dir="$artifacts/ccache-wrappers"
+  mkdir -p "$wrapper_dir"
+  cat >"$wrapper_dir/cc" <<'EOF'
+#!/bin/sh
+exec ccache clang "$@"
+EOF
+  cat >"$wrapper_dir/cxx" <<'EOF'
+#!/bin/sh
+exec ccache clang++ "$@"
+EOF
+  chmod +x "$wrapper_dir/cc" "$wrapper_dir/cxx"
+  export CCACHE_DIR="${CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/ccache}"
+  mkdir -p "$CCACHE_DIR"
+  xcode_ccache_args=(
+    "CC=$wrapper_dir/cc"
+    "CXX=$wrapper_dir/cxx"
+    "COMPILER_INDEX_STORE_ENABLE=NO"
+  )
+}
+
 expo_ios_build() {
   local workspace
   workspace="$(find "$example_dir/ios" -maxdepth 1 -name '*.xcworkspace' -print -quit)"
   [[ -n "$workspace" ]] || expo_ios_require "Expo did not produce an Xcode workspace"
+  expo_ios_configure_ccache
   xcodebuild \
     -workspace "$workspace" \
     -scheme "$(basename "$workspace" .xcworkspace)" \
     -configuration Debug \
     -sdk iphonesimulator \
-    -derivedDataPath "$example_dir/ios-build" \
+    -derivedDataPath "$ios_derived_data" \
     ARCHS="$(uname -m)" \
     CODE_SIGNING_ALLOWED=NO \
+    ${xcode_ccache_args[@]+"${xcode_ccache_args[@]}"} \
     build 2>&1 | tee "$artifacts/xcodebuild.log"
 }
 
 expo_ios_install() {
   local app
-  app="$(find "$example_dir/ios-build/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
+  app="$(find "$ios_derived_data/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
   [[ -n "$app" ]] || expo_ios_require "xcodebuild did not produce a Simulator app"
   xcrun simctl install "$simulator_udid" "$app"
 }
@@ -184,11 +215,12 @@ expo_ios_count_in_maestro_log() {
 # finish ends Maestro's driver, which no retry inside the flow survives. Only then, and only before a
 # tap, the flow runs once more.
 expo_ios_launch_and_answer() {
-  local flow="$1" answer="$2" output taps flow_status=0
+  local flow="$1" answer="$2" output taps flow_status=0 dead_driver=0
   output="$(mktemp -d "$artifacts/maestro-XXXXXX")"
   expo_ios_run_flow "$flow" "$answer" "$output" || flow_status=$?
   taps="$(expo_ios_count_in_maestro_log "$output" "$TAP_LOG_TEXT")"
-  if ((flow_status != 0 && taps == 0 && $(expo_ios_count_in_maestro_log "$output" "$DEAD_DRIVER_LOG_TEXT") > 0)); then
+  dead_driver="$(expo_ios_count_in_maestro_log "$output" "$DEAD_DRIVER_LOG_TEXT")"
+  if ((flow_status != 0 && taps == 0 && dead_driver > 0)); then
     echo "Maestro's driver died before a tap on '$answer'. The flow runs once more on an erased Simulator" >&2
     expo_ios_reset
     output="$(mktemp -d "$artifacts/maestro-XXXXXX")"
@@ -220,4 +252,34 @@ expo_ios_read_result() {
 # Arguments: the failure marker, then every marker this launch must report.
 expo_ios_await_markers() {
   expo_await_markers expo_ios_read_result "$artifacts/result.txt" "$@"
+}
+
+expo_ios_run_device() {
+  local dir="$1"
+  local fail_marker="BAUKIT_DEVICE_CONFORMANCE_FAIL"
+  local flow="$dir/maestro/answer-prompt.yaml"
+
+  expo_conformance_packages device
+  expo_ios_init "$dir" dev.baukit.deviceconformance
+  expo_ios_require_maestro
+  expo_ios_prepare "${EXPO_CONFORMANCE_PACKAGES[@]}"
+  expo_ios_build
+  expo_ios_start_metro
+  expo_ios_boot
+  expo_ios_install
+
+  expo_ios_launch_and_answer "$flow" Allow
+  expo_ios_await_markers "$fail_marker" \
+    BAUKIT_HERMES_VECTORS_PASS \
+    BAUKIT_SQLITE_CONFORMANCE_PASS \
+    BAUKIT_NOTIFICATIONS_GRANTED_PASS
+  cp "$artifacts/result.txt" "$artifacts/result-granted.txt"
+
+  expo_ios_reset
+  # Maestro reads the text as a pattern, and the button has a typographic apostrophe.
+  expo_ios_launch_and_answer "$flow" "Don.t Allow"
+  expo_ios_await_markers "$fail_marker" \
+    BAUKIT_HERMES_VECTORS_PASS \
+    BAUKIT_NOTIFICATIONS_DENIED_PASS
+  expo_record_device_counts "$artifacts/result-granted.txt" "$artifacts/result.txt"
 }

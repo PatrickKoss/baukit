@@ -14,11 +14,7 @@ use baukit_credential_vault::{
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use sqlx::PgPool;
 
-#[path = "support/postgres.rs"]
-mod postgres;
-#[path = "support/rows.rs"]
-mod rows;
-mod support;
+use crate::{postgres, rows, support};
 use postgres::{PostgresRows, TestError, postgres};
 use rows::{read, replaced_root, seal};
 use support::{DAY, at, ring, root};

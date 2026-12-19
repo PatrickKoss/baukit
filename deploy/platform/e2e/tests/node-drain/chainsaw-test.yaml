@@ -30,13 +30,13 @@ spec:
             timeout: 15m
             content: |
               set -eu
-              ../../trace-fixture.sh database e2e-tenant e2e-drain-postgres
-              ../../trace-fixture.sh install e2e-tenant trace-drain e2e-drain-postgres
+              ../../trace-fixture.sh shared-database e2e-tenant e2e-shared-postgres node_drain trace-drain-db-url
+              ../../trace-fixture.sh install e2e-tenant trace-drain e2e-shared-postgres node_drain
               ../../trace-fixture.sh traffic e2e-tenant trace-drain 3
       cleanup:
         - script:
             timeout: 8m
-            content: ../../trace-fixture.sh uninstall e2e-tenant trace-drain e2e-drain-postgres
+            content: ../../trace-fixture.sh uninstall e2e-tenant trace-drain e2e-shared-postgres node_drain
     - name: drain-dry-run
       try:
         - script:
@@ -79,7 +79,7 @@ spec:
               traces=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces/node-drain
               ../../trace-fixture.sh evict e2e-tenant trace-drain
               ../../trace-fixture.sh traffic e2e-tenant trace-drain 3
-              ../../trace-fixture.sh collect e2e-tenant trace-drain e2e-drain-postgres "$traces"
+              ../../trace-fixture.sh collect e2e-tenant trace-drain e2e-shared-postgres "$traces" node_drain
       catch:
         - script:
             content: |

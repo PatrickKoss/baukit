@@ -697,6 +697,26 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("quality.mutants_budget_seconds.first_run must be a positive integer", output)
 
+    def test_external_target_dir_reuses_warm_artifacts_and_treats_stamp_only_as_cold(self) -> None:
+        external = self.base / "remote-caches/mutants-target"
+        external.mkdir(parents=True)
+        (external / ".stamp").write_text("stamp\n")
+        self.environment["BAUKIT_MUTANTS_TARGET_DIR"] = str(external)
+        self.budget(2, 1)
+        self.plan(planned("a"), build_steps=15)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("testing for up to 2 s", output)
+        self.assertTrue((external / "steps").is_file())
+        self.assertFalse((self.root / ".mutants/target").exists())
+        shutil.rmtree(self.root / ".mutants/tree")
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (0, ["a"]), output)
+        self.assertFalse((self.root / ".mutants/target").exists())
+        self.assertIn("testing for up to 1 s", self.step()[1])
+        (external / "steps").unlink()
+        self.assertIn("testing for up to 2 s", self.step()[1])
+
 
 if __name__ == "__main__":
     unittest.main()

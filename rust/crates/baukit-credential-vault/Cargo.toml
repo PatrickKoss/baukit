@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -61,17 +62,5 @@ testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
-name = "adapter_vs_fake"
-required-features = ["test-support"]
-
-[[test]]
-name = "managed_keys"
-required-features = ["test-support"]
-
-[[test]]
-name = "managed_keys_postgres"
-required-features = ["managed-keys"]
-
-[[test]]
-name = "vault_postgres"
-required-features = ["managed-keys"]
+name = "integration"
+path = "tests/integration.rs"

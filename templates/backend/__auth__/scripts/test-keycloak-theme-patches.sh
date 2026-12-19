@@ -6,8 +6,8 @@ set -eu
 : "${KEYCLOAK_TEST_USERNAME:?Set KEYCLOAK_TEST_USERNAME for the disposable test user}"
 : "${KEYCLOAK_TEST_PASSWORD:?Set KEYCLOAK_TEST_PASSWORD for the disposable test user}"
 
-theme_project=
 theme_compose=$(mktemp)
+work_dir=$(mktemp -d)
 cat > "$theme_compose" <<'YAML'
 services:
   keycloak:
@@ -18,36 +18,72 @@ services:
       - "127.0.0.1::8080"
 YAML
 
-compose() {
-  KEYCLOAK_IMAGE="$keycloak_image" docker compose \
-    -f compose.yaml -f "$theme_compose" -p "$theme_project" "$@"
+project_26_7_5="{{ context.app_name }}-keycloak-theme-$$-26-7-5"
+project_26_8_2="{{ context.app_name }}-keycloak-theme-$$-26-8-2"
+image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
+image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
+active_versions=""
+child_pids=""
+
+compose_for() {
+  compose_project=$1
+  compose_image=$2
+  shift 2
+  KEYCLOAK_IMAGE="$compose_image" docker compose \
+    -f compose.yaml -f "$theme_compose" -p "$compose_project" "$@"
+}
+
+down_version() {
+  case "$1" in
+    26.7.5)
+      if ! compose_for "$project_26_7_5" "$image_26_7_5" down --volumes --remove-orphans >/dev/null; then
+        echo "Keycloak theme test: the compose project $project_26_7_5 was not removed" >&2
+        return 1
+      fi
+      ;;
+    26.8.2)
+      if ! compose_for "$project_26_8_2" "$image_26_8_2" down --volumes --remove-orphans >/dev/null; then
+        echo "Keycloak theme test: the compose project $project_26_8_2 was not removed" >&2
+        return 1
+      fi
+      ;;
+  esac
 }
 
 cleanup() {
-  if [ -n "$theme_project" ]; then
-    compose down --volumes --remove-orphans >/dev/null || return
-    theme_project=
-  fi
+  cleanup_status=0
+  for pid in $child_pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in $child_pids; do
+    wait "$pid" 2>/dev/null || true
+  done
+  child_pids=""
+  for version in $active_versions; do
+    if ! down_version "$version"; then
+      cleanup_status=1
+    fi
+  done
+  active_versions=""
+  return "$cleanup_status"
 }
+
 finish() {
   status=$?
+  trap - EXIT INT TERM
   if ! cleanup; then
-    echo "Keycloak theme test: the compose project $theme_project was not removed" >&2
     [ "$status" -ne 0 ] || status=1
   fi
   rm -f "$theme_compose"
+  rm -rf "$work_dir"
   exit "$status"
 }
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for keycloak_version in 26.7.5 26.8.2; do
-  theme_project="{{ context.app_name }}-keycloak-theme-$$-$(printf '%s' "$keycloak_version" | tr . -)"
-  keycloak_image="quay.io/keycloak/keycloak:$keycloak_version"
-  compose up -d --wait keycloak
-
-  keycloak_container=$(compose ps -q keycloak)
+verify_mount_readonly() {
+  keycloak_container=$(compose_for "$1" "$2" ps -q keycloak)
   docker inspect "$keycloak_container" | python3 -c '
 import json
 import sys
@@ -57,13 +93,88 @@ theme = next((mount for mount in mounts if mount["Destination"] == "/opt/keycloa
 if theme is None or theme["RW"]:
     raise SystemExit("Keycloak theme mount is missing or writable")
 '
+}
 
-  keycloak_binding=$(compose port keycloak 8080)
+run_suite_for() {
+  suite_version=$1
+  suite_project=$2
+  suite_image=$3
+  suite_binding_file=$4
+  verify_mount_readonly "$suite_project" "$suite_image"
+  keycloak_binding=$(compose_for "$suite_project" "$suite_image" port keycloak 8080)
+  printf '%s\n' "$keycloak_binding" > "$suite_binding_file"
   KEYCLOAK_BASE_URL="http://$keycloak_binding" \
   KEYCLOAK_REALM="{{ context.app_name }}" \
   KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web" \
   KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}" \
   node scripts/keycloak-theme.browser.mjs
-  printf 'PASS Keycloak %s browser suite\n' "$keycloak_version"
-  cleanup
-done
+  printf 'PASS Keycloak %s browser suite\n' "$suite_version"
+}
+
+active_versions="26.7.5 26.8.2"
+
+compose_for "$project_26_7_5" "$image_26_7_5" up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
+pid_up_7=$!
+compose_for "$project_26_8_2" "$image_26_8_2" up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
+pid_up_8=$!
+child_pids="$pid_up_7 $pid_up_8"
+
+up_status=0
+status_7=0
+wait "$pid_up_7" || status_7=$?
+status_8=0
+wait "$pid_up_8" || status_8=$?
+child_pids=""
+if [ "$status_7" -ne 0 ]; then
+  cat "$work_dir/up-26-7-5.log" >&2
+  up_status=$status_7
+fi
+if [ "$status_8" -ne 0 ]; then
+  cat "$work_dir/up-26-8-2.log" >&2
+  [ "$up_status" -ne 0 ] || up_status=$status_8
+fi
+if [ "$up_status" -ne 0 ]; then
+  exit "$up_status"
+fi
+
+run_suite_for "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
+pid_suite_7=$!
+run_suite_for "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
+pid_suite_8=$!
+child_pids="$pid_suite_7 $pid_suite_8"
+
+suite_status=0
+status_7=0
+wait "$pid_suite_7" || status_7=$?
+status_8=0
+wait "$pid_suite_8" || status_8=$?
+child_pids=""
+
+cat "$work_dir/suite-26-7-5.log"
+cat "$work_dir/suite-26-8-2.log"
+if [ "$status_7" -ne 0 ]; then
+  suite_status=$status_7
+fi
+if [ "$status_8" -ne 0 ]; then
+  [ "$suite_status" -ne 0 ] || suite_status=$status_8
+fi
+if [ "$suite_status" -ne 0 ]; then
+  exit "$suite_status"
+fi
+
+if [ -n "${KEYCLOAK_KEEP_26_8_2_INFO:-}" ]; then
+  active_versions="26.8.2"
+  if ! down_version 26.7.5; then
+    exit 1
+  fi
+  kept_compose="${KEYCLOAK_KEEP_26_8_2_INFO}.compose.yaml"
+  cp "$theme_compose" "$kept_compose"
+  binding_8=$(cat "$work_dir/binding-26-8-2")
+  cat > "$KEYCLOAK_KEEP_26_8_2_INFO" <<EOF
+KEYCLOAK_26_8_2_URL=http://$binding_8
+KEYCLOAK_26_8_2_PROJECT=$project_26_8_2
+KEYCLOAK_26_8_2_IMAGE=$image_26_8_2
+KEYCLOAK_26_8_2_COMPOSE=$kept_compose
+EOF
+  active_versions=""
+fi

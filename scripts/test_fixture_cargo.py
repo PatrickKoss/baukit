@@ -1,5 +1,6 @@
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,10 +22,11 @@ class FixtureBuildDirTests(unittest.TestCase):
         self.build = self.root / ".generated-fixture/target/flavors"
         self.compiled = self.build / "debug/deps/libdependency.rlib"
 
-    def prepare(self):
+    def prepare(self, environment=None):
         run_process(
             ["bash", "-c", ". scripts/fixture-cargo.sh && prepare_fixture_build_dir"],
             cwd=self.root,
+            env=environment,
             check=True,
             capture_output=True,
         )
@@ -32,6 +34,28 @@ class FixtureBuildDirTests(unittest.TestCase):
     def compile_dependency(self):
         self.compiled.parent.mkdir(parents=True, exist_ok=True)
         self.compiled.write_text("compiled")
+
+    def clean_env(self, *drop, **extra):
+        dropped = {"RUSTC_WRAPPER", "CARGO_INCREMENTAL", "SCCACHE_BASEDIRS", *drop}
+        environment = {k: v for k, v in os.environ.items() if k not in dropped}
+        environment.update(extra)
+        return environment
+
+    def path_without_sccache(self):
+        dirs = []
+        for entry in os.environ.get("PATH", "").split(os.pathsep):
+            if entry and not (Path(entry) / "sccache").exists():
+                dirs.append(entry)
+        return os.pathsep.join(dirs)
+
+    def fake_bin(self, *names):
+        directory = self.root / "fake-bin"
+        directory.mkdir(exist_ok=True)
+        for name in names:
+            executable = directory / name
+            executable.write_text('#!/bin/sh\nexec "$@"\n')
+            executable.chmod(0o755)
+        return directory
 
     def test_keeps_compiled_dependencies_while_inputs_match(self):
         self.prepare()
@@ -46,6 +70,21 @@ class FixtureBuildDirTests(unittest.TestCase):
         self.prepare()
         self.assertFalse(self.compiled.exists())
         self.assertTrue((self.build / ".stamp").exists())
+
+    def test_clears_read_only_dependencies_when_the_wrapper_changes(self):
+        kache_env = self.clean_env(RUSTC_WRAPPER="kache")
+        none_env = self.clean_env(RUSTC_WRAPPER="")
+        self.prepare(kache_env)
+        cache_entry = self.root / "kache-entry"
+        cache_entry.write_text("cached")
+        cache_entry.chmod(stat.S_IRUSR)
+        self.compiled.parent.mkdir(parents=True, exist_ok=True)
+        os.link(cache_entry, self.compiled)
+        self.compiled.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        self.prepare(none_env)
+        self.assertFalse(self.compiled.exists())
+        self.assertTrue((self.build / ".stamp").exists())
+        self.assertEqual(stat.S_IMODE(cache_entry.stat().st_mode), stat.S_IRUSR)
 
     def test_fixture_cargo_points_cargo_at_the_shared_build_dir(self):
         output = run_process(
@@ -78,13 +117,15 @@ class FixtureBuildDirTests(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(output, str((self.root / ".generated-fixture/target/fixture-2").resolve()))
 
-    def cargo_wrapper(self, environment):
+    def cargo_env_snapshot(self, environment):
         return run_process(
             [
                 "bash",
                 "-c",
-                '. scripts/fixture-cargo.sh && cargo() { echo "<${RUSTC_WRAPPER-unset}>"; } '
-                "&& fixture_cargo build",
+                ". scripts/fixture-cargo.sh && cargo() { "
+                'printf "<%s>|<%s>|<%s>" "${RUSTC_WRAPPER-unset}" '
+                '"${CARGO_INCREMENTAL-unset}" "${SCCACHE_BASEDIRS-unset}"; '
+                "} && fixture_cargo build",
             ],
             cwd=self.root,
             env=environment,
@@ -93,13 +134,44 @@ class FixtureBuildDirTests(unittest.TestCase):
             text=True,
         ).stdout.strip()
 
-    def test_an_unset_rustc_wrapper_means_no_wrapper_like_the_gate(self):
-        environment = {k: v for k, v in os.environ.items() if k != "RUSTC_WRAPPER"}
-        self.assertEqual(self.cargo_wrapper(environment), "<>")
+    def test_an_unset_wrapper_uses_sccache_when_installed_with_basedirs(self):
+        bin_dir = self.fake_bin("sccache", "kache")
+        environment = self.clean_env(PATH=f"{bin_dir}{os.pathsep}{self.path_without_sccache()}")
+        self.assertEqual(
+            self.cargo_env_snapshot(environment),
+            f"<{bin_dir / 'sccache'}>|<0>|<{self.root.resolve()}>",
+        )
+
+    def test_an_unset_wrapper_preserves_caller_sccache_basedirs(self):
+        bin_dir = self.fake_bin("sccache")
+        environment = self.clean_env(
+            PATH=f"{bin_dir}{os.pathsep}{self.path_without_sccache()}",
+            SCCACHE_BASEDIRS="/custom/base",
+        )
+        self.assertEqual(
+            self.cargo_env_snapshot(environment),
+            f"<{bin_dir / 'sccache'}>|<0>|</custom/base>",
+        )
+
+    def test_an_unset_wrapper_without_sccache_pins_empty_and_skips_kache(self):
+        bin_dir = self.fake_bin("kache")
+        environment = self.clean_env(PATH=f"{bin_dir}{os.pathsep}{self.path_without_sccache()}")
+        self.assertEqual(self.cargo_env_snapshot(environment), "<>|<unset>|<unset>")
+
+    def test_an_explicit_empty_wrapper_beats_sccache_on_path(self):
+        bin_dir = self.fake_bin("sccache")
+        environment = self.clean_env(
+            PATH=f"{bin_dir}{os.pathsep}{self.path_without_sccache()}",
+            RUSTC_WRAPPER="",
+        )
+        self.assertEqual(self.cargo_env_snapshot(environment), "<>|<unset>|<unset>")
 
     def test_a_named_rustc_wrapper_stays(self):
-        environment = {**os.environ, "RUSTC_WRAPPER": "sccache"}
-        self.assertEqual(self.cargo_wrapper(environment), "<sccache>")
+        environment = self.clean_env(RUSTC_WRAPPER="sccache")
+        self.assertEqual(
+            self.cargo_env_snapshot(environment),
+            f"<sccache>|<0>|<{self.root.resolve()}>",
+        )
 
 
 FLAVORS = ["clerk", "workos", "auth", "platform", "combined", "mcp", "web", "mobile", "backend"]

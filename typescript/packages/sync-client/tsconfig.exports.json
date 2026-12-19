@@ -2,8 +2,21 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": "."
+    "rootDir": ".",
+    "composite": false,
+    "tsBuildInfoFile": "./tsconfig.exports.tsbuildinfo"
   },
   "include": ["type-tests/**/*.ts"],
-  "exclude": []
+  "exclude": [],
+  "references": [
+    {
+      "path": "."
+    },
+    {
+      "path": "../async"
+    },
+    {
+      "path": "../type-guards"
+    }
+  ]
 }

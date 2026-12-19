@@ -40,7 +40,7 @@ class MobileReactVersionsTest(unittest.TestCase):
             ROOT / "templates/common/.github/workflows/ci.yml",
             ROOT / "templates/common/.github/workflows/native.yml",
         ]
-        for path, expected_count in zip(workflows, (9, 2, 1, 1), strict=True):
+        for path, expected_count in zip(workflows, (8, 2, 1, 1), strict=True):
             with self.subTest(workflow=path):
                 pins = re.findall(r'java-version: "([^"\n]+)"', path.read_text())
                 self.assertEqual(pins, ["25.0.4+101.0.LTS"] * expected_count)
@@ -51,8 +51,7 @@ class MobileReactVersionsTest(unittest.TestCase):
         for relative in (
             "README.md",
             "docs/platform/native-quality-gates.md",
-            "examples/expo-sqlite-conformance/README.md",
-            "examples/expo-notifications-conformance/README.md",
+            "examples/expo-device-conformance/README.md",
         ):
             with self.subTest(document=relative):
                 source = (ROOT / relative).read_text()
@@ -118,7 +117,7 @@ class MobileReactVersionsTest(unittest.TestCase):
 
 
 class ConformanceExamplesMatchTemplateTest(unittest.TestCase):
-    EXAMPLES = ("expo-sqlite-conformance", "expo-notifications-conformance")
+    EXAMPLES = ("expo-device-conformance",)
 
     def test_shared_pins_match_the_mobile_template(self):
         base = ROOT / "templates/mobile/mobile"
@@ -136,9 +135,9 @@ class ConformanceExamplesMatchTemplateTest(unittest.TestCase):
                         expected = catalog_version(base, name)
                     self.assertEqual(declared[name], expected)
 
-    def test_expo_sqlite_example_builds_from_source_like_the_template(self):
+    def test_expo_device_example_builds_from_source_like_the_template(self):
         template = load_template_package(ROOT / "templates/mobile/mobile")
-        package = json.loads((ROOT / "examples/expo-sqlite-conformance/package.json").read_text())
+        package = json.loads((ROOT / "examples/expo-device-conformance/package.json").read_text())
         self.assertEqual(package["expo"]["autolinking"], template["expo"]["autolinking"])
 
 

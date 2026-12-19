@@ -94,3 +94,59 @@ stop_fixture_branches() {
     fixture_branch_name_of=()
     fixture_branch_started_at=()
 }
+
+# Installs node_modules for a generated web/mobile client, seeding from a per-lockfile
+# copy-on-write snapshot (.generated-fixture/node-modules-seed/<hash>/) when available.
+# Set BAUKIT_FIXTURE_NODE_MODULES_SEED=0 to bypass seeding.
+install_fixture_node_modules() {
+    local client_dir=$1 seed_root key seed_dir lock_file status_file rc=0 seeded=0
+    if [[ "${BAUKIT_FIXTURE_NODE_MODULES_SEED:-1}" == 0 || ! -f "$client_dir/pnpm-lock.yaml" ]]; then
+        corepack pnpm --dir "$client_dir" install --frozen-lockfile
+        return
+    fi
+    seed_root=${BAUKIT_FIXTURE_SEED_DIR:-${fixture_repo_root:-$(pwd)}/.generated-fixture/node-modules-seed}
+    key=$(
+        {
+            sha256sum <"$client_dir/pnpm-lock.yaml"
+            sha256sum <"$client_dir/package.json"
+            node -v
+        } | sha256sum | cut -d' ' -f1
+    )
+    seed_dir="$seed_root/$key"
+    lock_file="$seed_root/$key.lock"
+    mkdir -p "$seed_root"
+    status_file=$(mktemp)
+    (
+        flock 9
+        if [[ -f "$seed_dir/.ready" && -d "$seed_dir/node_modules" ]]; then
+            rm -rf "$client_dir/node_modules"
+            if cp -a --reflink=auto "$seed_dir/node_modules" "$client_dir/node_modules"; then
+                echo seeded >"$status_file"
+                exit 0
+            fi
+            rm -rf "$client_dir/node_modules"
+        fi
+        corepack pnpm --dir "$client_dir" install --frozen-lockfile
+        rm -rf "$seed_dir.tmp" "$seed_dir"
+        mkdir -p "$seed_dir.tmp"
+        if cp -a --reflink=auto "$client_dir/node_modules" "$seed_dir.tmp/node_modules"; then
+            : >"$seed_dir.tmp/.ready"
+            mv "$seed_dir.tmp" "$seed_dir"
+        else
+            rm -rf "$seed_dir.tmp"
+        fi
+    ) 9>"$lock_file" || rc=$?
+    if [[ -f "$status_file" && "$(cat "$status_file")" == seeded ]]; then
+        seeded=1
+    fi
+    rm -f "$status_file"
+    if ((rc != 0)); then
+        return "$rc"
+    fi
+    if ((seeded)); then
+        if ! corepack pnpm --dir "$client_dir" install --offline --frozen-lockfile; then
+            echo "Offline pnpm install from seed failed for $client_dir; falling back to online install" >&2
+            corepack pnpm --dir "$client_dir" install --frozen-lockfile
+        fi
+    fi
+}

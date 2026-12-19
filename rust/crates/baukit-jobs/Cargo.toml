@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -58,3 +59,25 @@ proptest-state-machine.workspace = true
 tempfile.workspace = true
 testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "postgres_lease"
+path = "tests/postgres_lease.rs"
+
+[[test]]
+name = "postgres_state_machine"
+path = "tests/postgres_state_machine.rs"
+
+[[test]]
+name = "postgres_trace_atomic"
+path = "tests/postgres_trace_atomic.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "postgres_trace_two_workers"
+path = "tests/postgres_trace_two_workers.rs"
+required-features = ["trace-validation"]

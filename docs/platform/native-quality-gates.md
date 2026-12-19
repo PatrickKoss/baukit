@@ -39,7 +39,7 @@ change. [What covers iOS](#what-covers-ios) lists the iOS side.
 
 ## What covers iOS
 
-Baukit's own CI runs these jobs on a hosted Mac. Three run when a relevant path
+Baukit's own CI runs these jobs on a hosted Mac. Two run when a relevant path
 changes, and the Maestro flows run only in the nightly run on `main`:
 
 - `generated-mobile-ios-build` compiles a generated mobile product for each auth
@@ -48,24 +48,20 @@ changes, and the Maestro flows run only in the nightly run on `main`:
   without sign-in in the Simulator. It reports and blocks no pull request: one of
   ten runs of the same commit failed. XCTest did not notice that the app had
   already ended, waited 60 seconds for it and stopped Maestro's driver.
-- `expo-sqlite-ios-build` runs the SQLite conformance app in the Simulator,
-  with the pass marker of the Android run.
-- `expo-notifications-ios-build` runs the shared vectors in Hermes and the
-  `expo-notifications` checks in the Simulator, once with the permission
+- `expo-device-ios-build` runs the unified SQLite, Hermes vectors, and
+  `expo-notifications` conformance app in the Simulator, once with the permission
   granted and once with it denied, with the pass markers of the Android run. It
   uses iOS 26.5 on the `macos-26` image. No test covers notifications on iOS 27,
   because its Simulator answers no notification call for minutes after its first
-  boot. The
-  [app's README](../../examples/expo-notifications-conformance/README.md#no-run-on-ios-27)
-  has the measurement and how to try iOS 27 again.
+  boot. See the [app's README](../../examples/expo-device-conformance/README.md).
 
-The compile and the two conformance jobs each have a gate job that fails unless
+The compile and conformance jobs each have a gate job that fails unless
 the run succeeded. All of them exist only in `.github/workflows/ci.yml`. The
 local gate has no iOS step, so a green `scripts/ci-gate.sh` says nothing about
 iOS.
 
 A Mac is needed for everything else. `make qa-ios` and `make e2e-ios` in a
-product, and `examples/expo-*-conformance/scripts/run-ios.sh` in Baukit, stop
+product, and `examples/expo-device-conformance/scripts/run-ios.sh` in Baukit, stop
 with an error on Linux. A Linux run never counts as an iOS pass.
 
 No Baukit job tests sign-in or API flows on iOS. Hosted Macs cannot run the
@@ -92,7 +88,7 @@ it does not require an emulator. The real SQLite proof additionally requires
 hardware virtualization and an API 36 x86_64 emulator image. Locally,
 `scripts/android-sdk-setup.sh` installs only those components under
 `$HOME/Android/Sdk`; `make native-android-gate` compiles a clean generated
-fixture and `make expo-sqlite-conformance` boots the emulator.
+fixture and `make expo-device-conformance` boots the emulator.
 
 Gradle downloads the NDK that React Native pins in
 `node_modules/react-native/gradle/libs.versions.toml`, 27.1.12297006 for React

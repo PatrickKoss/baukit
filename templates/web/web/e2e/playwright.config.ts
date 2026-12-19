@@ -6,12 +6,40 @@ const baseURL = `http://localhost:${String(port)}`;
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
 const allPurposes = process.env['E2E_ALL_PURPOSES'] === '1';
 const logicOnElsewhere = allPurposes ? [] : [/@logic\b/];
-const webkitSkip = (process.env['E2E_WEBKIT_SKIP'] ?? '')
-  .split(',')
-  .filter((path) => path !== '')
-  .map((path) => fileURLToPath(new URL(`../${path}`, import.meta.url)))
-  .map((file) => new RegExp(`^${file.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$`));
-const webkitProject = { grepInvert: logicOnElsewhere, testIgnore: webkitSkip };
+const pathPatterns = (value: string | undefined): RegExp[] =>
+  (value ?? '')
+    .split(',')
+    .filter((path) => path !== '')
+    .map((path) => fileURLToPath(new URL(`../${path}`, import.meta.url)))
+    .map((file) => new RegExp(`^${file.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$`));
+const webkitSkip = pathPatterns(process.env['E2E_WEBKIT_SKIP']);
+const webkitCritical = pathPatterns(process.env['E2E_WEBKIT_CRITICAL_PATHS']);
+const rawWebkitRepeatEach = process.env['E2E_WEBKIT_REPEAT_EACH'];
+const webkitRepeatEach =
+  rawWebkitRepeatEach !== undefined && /^[1-9][0-9]*$/u.test(rawWebkitRepeatEach)
+    ? Number(rawWebkitRepeatEach)
+    : 1;
+const splitWebkitCritical = webkitCritical.length > 0 && webkitRepeatEach > 1;
+const webkitProject = {
+  grepInvert: logicOnElsewhere,
+  testIgnore: splitWebkitCritical ? [...webkitSkip, ...webkitCritical] : webkitSkip,
+};
+const webkitCriticalProjects = splitWebkitCritical
+  ? [
+      {
+        name: 'webkit-desktop-critical',
+        testMatch: webkitCritical,
+        repeatEach: webkitRepeatEach,
+        use: { ...devices['Desktop Safari'] },
+      },
+      {
+        name: 'mobile-safari-critical',
+        testMatch: webkitCritical,
+        repeatEach: webkitRepeatEach,
+        use: { ...devices['iPhone 14'] },
+      },
+    ]
+  : [];
 
 /**
  * The gate is hermetic: Playwright builds and serves the app itself and the
@@ -48,9 +76,10 @@ export default defineConfig({
     { name: 'mobile-chrome', grepInvert: logicOnElsewhere, use: { ...devices['Pixel 7'] } },
     { name: 'webkit-desktop', ...webkitProject, use: { ...devices['Desktop Safari'] } },
     { name: 'mobile-safari', ...webkitProject, use: { ...devices['iPhone 14'] } },
+    ...webkitCriticalProjects,
   ],
   webServer: {
-    command: `node node_modules/vite/bin/vite.js preview --host localhost --port ${String(port)} --strictPort`,
+    command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
     reuseExistingServer: process.env['CI'] === undefined,

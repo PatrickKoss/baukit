@@ -99,3 +99,94 @@ Copy `scripts/gate*.py` with their tests, and then:
    before it starts PostgreSQL, and on a host each cargo job gets 1.5 GiB of `memory-gib`, so 8 GiB build
    with 5 jobs. If you changed the evidence of the `rust-tests` entry in your `scripts/test-inventory.toml`,
    name `cargo nextest run` there in place of `cargo llvm-cov nextest`.
+
+## Preferring remote workstations and warm caches
+
+Copy `scripts/gate*.py` with their tests, `scripts/mutants.py` with `scripts/mutants.test.py`, and
+`docs/gate-remote-hosts.md`.
+
+### Offload first with `BAUKIT_GATE_REMOTE=prefer`
+
+By default (`BAUKIT_GATE_REMOTE=auto` or unset), steps in `[gate.remote.*]` leave only when local admission
+reports that your machine is busy. Set `BAUKIT_GATE_REMOTE=prefer` in your shell environment (never in
+`baukit.toml`) to send every step listed in `[gate.remote.*]` to a free workstation first, even when your
+machine is idle or `BAUKIT_GATE_ADMISSION=off`. If no workstation takes the step, the gate falls back to
+running it locally. `BAUKIT_GATE_REMOTE=off` still turns remote execution off, and any unknown value fails
+the gate with exit 2.
+
+```bash
+BAUKIT_GATE_REMOTE=prefer sh scripts/quality-gate.sh --plan
+```
+
+### Warm per-product and shared caches on workstations
+
+Each workstation now keeps caches outside `<directory>/<repository>/checkout` so `git clean -ffd` between
+runs does not erase compiled artifacts:
+
+- `<directory>/<repository>/caches/mutants-target` is exported as `BAUKIT_MUTANTS_TARGET_DIR` so `mutants`
+  reuses its compiled Cargo artifacts across remote runs without two products sharing a target directory. A
+  `.stamp` file tracks `rustc -vV` and the SHA-256 of every tracked `Cargo.lock`; when either changes, the
+  host clears and recreates `mutants-target`.
+- `<directory>/shared-caches/` supplies default `SCCACHE_DIR` (`SCCACHE_CACHE_SIZE=10G`), `CCACHE_DIR`
+  (`CCACHE_MAXSIZE=5G`) and `BAUKIT_QA_GRADLE_BUILD_CACHE` directories when the host environment and
+  `gate-hosts.toml` do not already set them.
+- Disk pruning stays bounded: shared caches above their size cap (`sccache` 10 GB, `ccache` 5 GB,
+  `gradle-build-cache` 5 GB) are removed before disk-floor checks, and when disk drops below `[quality.disk]`
+  `floor_gb`, the host removes unused checkouts older than a day, then other products' `caches/` folders,
+  then `shared-caches/` largest first, while keeping the active repository's checkout and caches.
+
+### Workstation parity setup
+
+Run this setup once on each workstation so builds stay fast and remote passes match your desktop's result
+cache keys:
+
+1. Install matching tool versions via `mise` and `rustup` (stable, MSRV and nightly Rust, `cargo-nextest`,
+   `cargo-mutants`, Node, corepack and Docker) and list `~/.local/share/mise/shims` and `~/.cargo/bin` in
+   `path` inside `~/.config/baukit/gate-hosts.toml`.
+2. Install `sccache`, `ccache` and `mold` (or `lld`). Install `sccache` on both desktop and workstation so
+   the `rustc-wrapper` probe matches in `gate_results.py`.
+3. Install Playwright browsers and OS packages once on Ubuntu or Debian (`corepack pnpm exec playwright
+   install-deps chromium webkit`), or set `playwright-image = true` in `gate-hosts.toml` when Docker runs
+   the browser container.
+
+### Recommended `[gate.remote.*]` entries for downstream products
+
+Keep Android emulators, `images`, installs, `web-build` and steps that need secrets local. A typical
+product configuration in `baukit.toml` offloads the heavy CPU, Docker and browser steps:
+
+```toml
+[gate.remote.rust-clippy]
+memory-gib = 10
+prepare = []
+
+[gate.remote.rust-msrv]
+memory-gib = 10
+prepare = []
+
+[gate.remote.rust-tests]
+memory-gib = 14
+prepare = []
+
+[gate.remote.playwright]
+memory-gib = 10
+shards = 2
+workers = 4
+prepare = ["web-install", "web-build"]
+
+[gate.remote.full-stack-e2e]
+memory-gib = 12
+workers = 4
+prepare = ["web-install", "web-build"]
+
+[gate.remote.fuzz]
+memory-gib = 12
+prepare = []
+
+[gate.remote.mutants]
+memory-gib = 12
+prepare = []
+```
+
+Trim any table whose step does not exist in your product (for example, omit `playwright` and
+`full-stack-e2e` in backend-only products), then run `sh scripts/quality-gate.sh --plan` to verify the
+settings.

@@ -40,6 +40,22 @@ class Tools(unittest.TestCase):
 """
 
 
+SEEDED_TOOLS = """import os
+import unittest
+from pathlib import Path
+
+
+class SeededTools(unittest.TestCase):
+    def test_seeded_tool_is_visible_and_writes_stay_isolated(self):
+        tools = Path(os.environ["BAUKIT_TOOLS_DIR"])
+        self.assertEqual(tools.name, "test_seeded")
+        self.assertEqual((tools / "bin/demo").read_text(), "demo-bin")
+        self.assertEqual((tools / "markers/demo").read_text(), "1.0.0 deadbeef")
+        (tools / "bin/local-only").write_text("temp")
+        (tools / "markers/demo").unlink()
+"""
+
+
 class UnittestRunnerTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -92,6 +108,18 @@ class UnittestRunnerTests(unittest.TestCase):
         self.write("test_tools.py", TOOLS)
         status, output = self.run_runner()
         self.assertEqual(status, 0, output)
+
+    def test_tools_dir_seeds_each_module_without_mutating_shared_cache(self):
+        shared = self.root / "shared-tools"
+        (shared / "bin").mkdir(parents=True)
+        (shared / "markers").mkdir(parents=True)
+        (shared / "bin/demo").write_text("demo-bin")
+        (shared / "markers/demo").write_text("1.0.0 deadbeef")
+        self.write("test_seeded.py", SEEDED_TOOLS)
+        status, output = self.run_runner("--tools-dir", str(shared))
+        self.assertEqual(status, 0, output)
+        self.assertTrue((shared / "markers/demo").is_file())
+        self.assertFalse((shared / "bin/local-only").exists())
 
     def test_no_matching_module_fails(self):
         status, output = self.run_runner()

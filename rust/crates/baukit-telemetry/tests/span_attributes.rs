@@ -53,6 +53,7 @@ fn request_span_attributes_match_the_snapshot() -> Result<(), Box<dyn std::error
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     {
         let request = tracing::info_span!(
+            target: "span_attributes",
             "request",
             request_id = "req-1",
             http.request.method = "POST",
@@ -61,13 +62,18 @@ fn request_span_attributes_match_the_snapshot() -> Result<(), Box<dyn std::error
         );
         let _request = request.enter();
         {
-            let job = tracing::info_span!("job", job.kind = "email", job.attempt = 2_i64);
+            let job = tracing::info_span!(
+                target: "span_attributes",
+                "job",
+                job.kind = "email",
+                job.attempt = 2_i64
+            );
             let _job = job.enter();
             runtime.block_on(async {
                 trace_event!(baukit_trace::NoopTraceSink, model: "JobLease", node: "w1",
                     event: "Claim", otel: { attempt: 2_i64 }, args: {}, state: {});
             });
-            tracing::info!(outcome = "claimed", "job claimed");
+            tracing::info!(target: "span_attributes", outcome = "claimed", "job claimed");
         }
         request.record("http.response.status_code", 201_i64);
     }
@@ -78,14 +84,16 @@ fn request_span_attributes_match_the_snapshot() -> Result<(), Box<dyn std::error
         .log_line("job claimed")
         .ok_or("the job log line was not written")?;
 
-    insta::assert_yaml_snapshot!("spans", spans, {
-        "[].attributes.busy_ns" => "[duration]",
-        "[].attributes.idle_ns" => "[duration]",
-    });
-    insta::assert_json_snapshot!("log_line", log_line, {
-        ".timestamp" => "[timestamp]",
-        ".trace_id" => "[trace-id]",
-        ".span_id" => "[span-id]",
+    insta::with_settings!({ prepend_module_to_snapshot => false }, {
+        insta::assert_yaml_snapshot!("span_attributes__spans", spans, {
+            "[].attributes.busy_ns" => "[duration]",
+            "[].attributes.idle_ns" => "[duration]",
+        });
+        insta::assert_json_snapshot!("span_attributes__log_line", log_line, {
+            ".timestamp" => "[timestamp]",
+            ".trace_id" => "[trace-id]",
+            ".span_id" => "[span-id]",
+        });
     });
     Ok(())
 }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `amazon/aws-cli` moves from `2.43.7` to `2.44.5` (`sha256:ac9e777b...7af12d0835`), clearing all 14 expat findings from `lint/image-findings.toml`.
+- `lint/image-findings.toml` allows `CVE-2026-136270` (Wolfi glibc `AT_SECURE` `OUTPUT_CHARSET`) on `falcosecurity/falco:0.45.2` until upstream publishes a release with the fixed glibc.
+- `validate.sh`, `lint/platform_images.py` (with isolated per-worker Trivy `fanal` caches) and observability rule checks run in parallel. `e2e/run.sh` adds `--shard K/N`, a local k3d image registry and a shared tenant PostgreSQL cluster.
+
 ## [0.51.0] - 2026-12-18
 
 - The local alert sink, the netpol ipset check and the trace fixtures run on `python:3.15.3-alpine3.25` (`sha256:13776e2c...1d211b`), built 2026-12-16. Its busybox 1.38.0-r9 clears CVE-2026-140044 and CVE-2026-38754 of the alpine3.24 build.

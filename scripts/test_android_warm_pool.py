@@ -1,0 +1,399 @@
+import http.server
+import json
+import os
+import threading
+import time
+import unittest
+import urllib.parse
+
+import test_android_qa as qa
+
+WARM_POOL_ADB = r"""
+printf 'adb %s\n' "$*" >> "$EVENTS"
+slot_file() {
+  echo "$POOL_STATE/$1"
+}
+case "$*" in
+  devices)
+    printf 'List of devices attached\n'
+    for f in "$POOL_STATE"/running-emulator-*; do
+      [[ -e "$f" ]] || continue
+      serial="${f##*/running-}"
+      printf '%s\tdevice\n' "$serial"
+    done ;;
+  *'get-state')
+    serial="$2"
+    if [[ -f "$(slot_file "unhealthy-$serial")" ]]; then
+      echo offline
+      exit 1
+    fi
+    if [[ -f "$(slot_file "running-$serial")" ]]; then
+      echo device
+    else
+      exit 1
+    fi ;;
+  *'getprop sys.boot_completed')
+    serial="$2"
+    if [[ -f "$(slot_file "running-$serial")" && ! -f "$(slot_file "not-booted-$serial")" ]]; then
+      echo 1
+    fi ;;
+  *'emu kill')
+    serial="$2"
+    rm -f "$(slot_file "running-$serial")" \
+      "$(slot_file "unhealthy-$serial")" \
+      "$(slot_file "not-booted-$serial")" ;;
+  *' install -r '*)
+    [[ "${FAILURE:-}" != install ]] || { echo 'Failure [INSTALL_FAILED_OLDER_SDK]'; exit 18; } ;;
+  *'pidof com.android.systemui') echo 321 ;;
+  *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 com.android.launcher3/.Launcher}' ;;
+  *'cat /proc/stat') printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n' ;;
+  *'ip -4 route get 10.0.2.2') echo '10.0.2.2 dev wlan0 src 10.0.2.16 uid 0' ;;
+  *logcat*)
+    serial="$2"
+    if [[ -f "$(slot_file "anr-$serial")" ]]; then
+      echo 'am_anr: [0,123,com.android.systemui,1,reason]'
+    fi ;;
+  *'dumpsys activity lastanr')
+    serial="$2"
+    if [[ -f "$(slot_file "anr-$serial")" ]]; then
+      printf 'ANR in com.android.systemui\nPID: 123\nReason: timeout\n'
+    fi ;;
+  *'emu avd snapshot save '*)
+    serial="$2"
+    port="${serial#emulator-}"
+    slot=$(( (port - BAUKIT_QA_ANDROID_POOL_BASE_PORT) / 2 ))
+    mkdir -p "$ANDROID_AVD_HOME/baukit-pool-$slot.avd/snapshots/${@: -1}" ;;
+esac
+exit 0
+"""
+
+WARM_POOL_EMULATOR = r"""
+port=""
+avd=""
+snapshot=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -port) port="${args[i + 1]}" ;;
+    -avd) avd="${args[i + 1]}" ;;
+    -snapshot) snapshot="${args[i + 1]}" ;;
+  esac
+done
+printf 'emulator avd=%s port=%s snapshot=%s\n' "$avd" "$port" "$snapshot" >> "$EVENTS"
+rm -f \
+  "$POOL_STATE/unhealthy-emulator-$port" \
+  "$POOL_STATE/anr-emulator-$port" \
+  "$POOL_STATE/not-booted-emulator-$port"
+touch "$POOL_STATE/running-emulator-$port"
+"""
+
+
+class AndroidWarmPoolTests(unittest.TestCase):
+    def setUp(self):
+        qa.AndroidQaTests.setUp(self)
+        self.pool_dir = self.root / "pool"
+        self.pool_state = self.root / "pool-state"
+        self.pool_state.mkdir()
+        self.environment.pop("CI", None)
+        self.environment.pop("BAUKIT_QA_ANDROID_WARM_POOL", None)
+        self.environment.update(
+            {
+                "POOL_STATE": str(self.pool_state),
+                "BAUKIT_QA_ANDROID_POOL_DIR": str(self.pool_dir),
+                "BAUKIT_QA_ANDROID_POOL_SIZE": "2",
+                "BAUKIT_QA_ANDROID_POOL_BASE_PORT": "5580",
+                "BAUKIT_QA_ANDROID_POOL_POLL_SECONDS": "0.05",
+                "BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS": "1",
+                "BAUKIT_QA_ANDROID_EMULATORS": "1",
+                "BAUKIT_QA_ANDROID_WIFI": "0",
+                "BAUKIT_QA_HEADLESS": "1",
+            }
+        )
+        self.executable(self.sdk / "platform-tools/adb", WARM_POOL_ADB)
+        self.executable(self.sdk / "emulator/emulator", WARM_POOL_EMULATOR)
+        self.prepare_start()
+
+    executable = qa.AndroidQaTests.executable
+    run_script = qa.AndroidQaTests.run_script
+    prepare_start = qa.AndroidQaTests.prepare_start
+
+    def events_list(self):
+        return self.events.read_text().splitlines() if self.events.exists() else []
+
+    def test_warm_pool_is_default_locally_and_disabled_in_ci(self):
+        local = self.run_script("android-env.sh", "start")
+        self.assertEqual(local.returncode, 0, local.stderr)
+        self.assertEqual((self.state / "android-serial").read_text().strip(), "emulator-5580")
+        self.assertTrue((self.pool_dir / "slot-0.lease").is_file())
+        stop = self.run_script("android-env.sh", "stop")
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+        self.events.unlink()
+        ci_run = self.run_script("android-env.sh", "boot", CI="true")
+        self.assertEqual(ci_run.returncode, 0, ci_run.stderr)
+        self.assertFalse((self.state / "android-pool-leases").exists())
+        self.assertNotIn("baukit-pool-0", self.events.read_text())
+
+    def test_cold_boot_saves_snapshot_and_next_project_reuses_warm_emulator(self):
+        state_a = self.root / "project-a/.qa"
+        state_b = self.root / "project-b/.qa"
+
+        start_a = self.run_script(
+            "android-env.sh",
+            "start",
+            BAUKIT_QA_STATE_DIR=str(state_a),
+            BAUKIT_QA_APP_ID="dev.baukit.alpha",
+        )
+        self.assertEqual(start_a.returncode, 0, start_a.stderr)
+        self.assertIn("cold-booting warm pool emulator emulator-5580", start_a.stdout)
+        self.assertIn("saved warm pool golden snapshot", start_a.stdout)
+        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5580")
+        events_a = self.events_list()
+        self.assertEqual(sum(1 for e in events_a if e.startswith("emulator ")), 1)
+
+        stop_a = self.run_script(
+            "android-env.sh",
+            "stop",
+            BAUKIT_QA_STATE_DIR=str(state_a),
+            BAUKIT_QA_APP_ID="dev.baukit.alpha",
+        )
+        self.assertEqual(stop_a.returncode, 0, stop_a.stderr)
+        stop_events = self.events_list()[len(events_a) :]
+        self.assertIn("adb -s emulator-5580 shell pm clear dev.baukit.alpha", stop_events)
+        self.assertIn("adb -s emulator-5580 uninstall dev.baukit.alpha", stop_events)
+        self.assertIn("adb -s emulator-5580 reverse --remove-all", stop_events)
+        self.assertFalse(any("emu kill" in e for e in stop_events))
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+        self.events.unlink()
+        start_b = self.run_script(
+            "android-env.sh",
+            "start",
+            BAUKIT_QA_STATE_DIR=str(state_b),
+            BAUKIT_QA_APP_ID="dev.baukit.beta",
+        )
+        self.assertEqual(start_b.returncode, 0, start_b.stderr)
+        self.assertIn("reusing warm pool emulator emulator-5580", start_b.stdout)
+        self.assertFalse(any(e.startswith("emulator ") for e in self.events_list()))
+
+    def test_unhealthy_warm_emulator_is_rebooted_from_golden_snapshot(self):
+        first = self.run_script("android-env.sh", "start")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+        (self.pool_state / "unhealthy-emulator-5580").touch()
+        self.events.unlink()
+        second = self.run_script("android-env.sh", "start")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("is not ready; booting fresh", second.stderr)
+        self.assertIn("from snapshot baukit-clean-", second.stdout)
+        launches = [e for e in self.events_list() if e.startswith("emulator ")]
+        self.assertEqual(len(launches), 1)
+        self.assertIn("snapshot=baukit-clean-", launches[0])
+
+    def test_stale_lease_from_dead_pid_or_expired_ttl_is_recovered(self):
+        self.pool_dir.mkdir(parents=True, exist_ok=True)
+        (self.pool_state / "running-emulator-5580").touch()
+        lease_path = self.pool_dir / "slot-0.lease"
+
+        lease_path.write_text(
+            "owner_pid=999999999\n"
+            f"claimed_at={int(time.time())}\n"
+            "ttl=3600\n"
+            "serial=emulator-5580\n"
+            "avd=baukit-pool-0\n"
+            "app_id=dev.baukit.crashed\n"
+            "state_dir=/tmp/dead-project/.qa\n"
+        )
+        recovered = self.run_script("android-env.sh", "start")
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertIn("recovering stale warm-pool lease on slot 0", recovered.stderr)
+        self.assertIn("adb -s emulator-5580 shell pm clear dev.baukit.crashed", self.events_list())
+        self.assertIn("adb -s emulator-5580 uninstall dev.baukit.crashed", self.events_list())
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+        self.events.unlink()
+        lease_path.write_text(
+            f"owner_pid={os.getpid()}\n"
+            f"claimed_at={int(time.time()) - 7200}\n"
+            "ttl=60\n"
+            "serial=emulator-5580\n"
+            "avd=baukit-pool-0\n"
+            "app_id=dev.baukit.expired\n"
+            "state_dir=/tmp/expired-project/.qa\n"
+        )
+        recovered_ttl = self.run_script("android-env.sh", "start")
+        self.assertEqual(recovered_ttl.returncode, 0, recovered_ttl.stderr)
+        self.assertIn("recovering stale warm-pool lease on slot 0", recovered_ttl.stderr)
+        self.assertIn("adb -s emulator-5580 uninstall dev.baukit.expired", self.events_list())
+
+    def test_failed_start_releases_warm_pool_lease_via_trap(self):
+        failed = self.run_script("android-env.sh", "start", FAILURE="install")
+        self.assertEqual(failed.returncode, 18, failed.stderr)
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+        self.assertFalse((self.state / "android-pool-leases").exists())
+
+        next_run = self.run_script("android-env.sh", "start")
+        self.assertEqual(next_run.returncode, 0, next_run.stderr)
+
+    def test_two_projects_lease_two_slots_and_third_exits_3_when_pool_full(self):
+        state_a = self.root / "project-a/.qa"
+        state_b = self.root / "project-b/.qa"
+        state_c = self.root / "project-c/.qa"
+
+        run_a = self.run_script("android-env.sh", "start", BAUKIT_QA_STATE_DIR=str(state_a))
+        self.assertEqual(run_a.returncode, 0, run_a.stderr)
+        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5580")
+
+        run_b = self.run_script("android-env.sh", "start", BAUKIT_QA_STATE_DIR=str(state_b))
+        self.assertEqual(run_b.returncode, 0, run_b.stderr)
+        self.assertEqual((state_b / "android-serial").read_text().strip(), "emulator-5582")
+
+        run_c = self.run_script(
+            "android-env.sh",
+            "start",
+            BAUKIT_QA_STATE_DIR=str(state_c),
+            BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS="0",
+        )
+        self.assertEqual(run_c.returncode, 3, run_c.stderr)
+        self.assertIn("had no 1 free slot(s) of 2", run_c.stderr)
+
+    def test_invalid_warm_pool_settings_exit_2(self):
+        for variable, value in (
+            ("BAUKIT_QA_ANDROID_WARM_POOL", "maybe"),
+            ("BAUKIT_QA_ANDROID_POOL_SIZE", "0"),
+            ("BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS", "0"),
+            ("BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS", "-1"),
+        ):
+            with self.subTest(variable=variable, value=value):
+                result = self.run_script("android-env.sh", "start", **{variable: value})
+                self.assertEqual(result.returncode, 2, result.stderr)
+
+
+class _FakeOidcHandler(http.server.BaseHTTPRequestHandler):
+    token = "qa.header.payload.signature"
+
+    def log_message(self, format, *args):
+        return
+
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        host = f"http://127.0.0.1:{self.server.server_port}"
+        if parsed.path == "/realms/test/.well-known/openid-configuration":
+            body = json.dumps(
+                {
+                    "authorization_endpoint": f"{host}/realms/test/auth",
+                    "token_endpoint": f"{host}/realms/test/token",
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/realms/test/auth":
+            params = urllib.parse.parse_qs(parsed.query)
+            state = params.get("state", [""])[0]
+            redirect = params.get("redirect_uri", [""])[0]
+            html_body = (
+                f'<form id="kc-form-login" action="/realms/test/login" method="post">'
+                f'<input type="hidden" name="state" value="{state}"/>'
+                f'<input type="hidden" name="redirect_uri" value="{redirect}"/>'
+                f"</form>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(html_body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        fields = urllib.parse.parse_qs(self.rfile.read(length).decode())
+        if self.path == "/realms/test/login":
+            state = fields.get("state", [""])[0]
+            redirect = fields.get("redirect_uri", [""])[0]
+            self.send_response(302)
+            self.send_header("Location", f"{redirect}?code=qa-auth-code&state={state}")
+            self.end_headers()
+            return
+        if self.path == "/realms/test/token":
+            body = json.dumps({"access_token": self.token, "expires_in": 240}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+
+class MaestroSessionBootstrapTests(unittest.TestCase):
+    def setUp(self):
+        qa.AndroidQaTests.setUp(self)
+        (self.scripts / "run-maestro.sh").write_text(
+            qa.render(
+                (qa.TEMPLATES / "scripts/qa/run-maestro.sh").read_text(),
+                True,
+                auth_enabled=True,
+                auth_oidc=True,
+            )
+        )
+        self.owned()
+        flows = self.mobile / ".maestro"
+        flows.mkdir()
+        (flows / "consent.yaml").write_text("appId: ${APP_ID}\n---\n- launchApp\n")
+        self.executable(self.tools / "maestro", 'printf "%s\\n" "$*" > "$MAESTRO_ARGS"\n')
+        self.maestro_args = self.root / "maestro-args"
+        self.environment["MAESTRO_ARGS"] = str(self.maestro_args)
+        self.environment.pop("QA_SESSION_ACCESS_TOKEN", None)
+        self.environment.pop("BAUKIT_QA_SESSION_BOOTSTRAP", None)
+
+    executable = qa.AndroidQaTests.executable
+    owned = qa.AndroidQaTests.owned
+    run_script = qa.AndroidQaTests.run_script
+
+    def test_mints_pkce_token_for_maestro_without_logging_it(self):
+        server = http.server.HTTPServer(("127.0.0.1", 0), _FakeOidcHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        result = self.run_script(
+            "run-maestro.sh",
+            "android",
+            BAUKIT_QA_KEYCLOAK_PORT=str(server.server_port),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.maestro_args.read_text()
+        self.assertIn("--env QA_SESSION_BOOTSTRAP=1", args)
+        self.assertIn(f"--env QA_SESSION_ACCESS_TOKEN={_FakeOidcHandler.token}", args)
+        self.assertIn("--env QA_SESSION_EXPIRES_IN=240", args)
+        self.assertNotIn(_FakeOidcHandler.token, result.stdout)
+        self.assertNotIn(_FakeOidcHandler.token, result.stderr)
+
+    def test_falls_back_to_ui_sign_in_when_keycloak_is_unreachable_or_disabled(self):
+        fallback = self.run_script("run-maestro.sh", "android", BAUKIT_QA_KEYCLOAK_PORT="1")
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertIn("--env QA_SESSION_BOOTSTRAP=0", self.maestro_args.read_text())
+        self.assertNotIn("QA_SESSION_ACCESS_TOKEN", self.maestro_args.read_text())
+
+        ignored_env = {
+            "BAUKIT_QA_SESSION_BOOTSTRAP": "0",
+            "QA_SESSION_ACCESS_TOKEN": "should-not-be-passed",
+        }
+        disabled = self.run_script("run-maestro.sh", "android", **ignored_env)
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        self.assertIn("--env QA_SESSION_BOOTSTRAP=0", self.maestro_args.read_text())
+        self.assertNotIn("should-not-be-passed", self.maestro_args.read_text())
+
+        invalid = self.run_script("run-maestro.sh", "android", BAUKIT_QA_SESSION_BOOTSTRAP="yes")
+        self.assertEqual(invalid.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

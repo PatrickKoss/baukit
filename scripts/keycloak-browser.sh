@@ -9,6 +9,7 @@ auth_node=typescript/packages/auth-node
 workspace=$repo_root/.generated-fixture/keycloak-browser
 product=$workspace/keycloak-theme-fixture
 log=$workspace/theme.log
+keep_info=$workspace/keycloak-26-8-2.env
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
 
 if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
@@ -18,7 +19,58 @@ if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
     corepack pnpm --dir typescript install --frozen-lockfile
     corepack pnpm --dir typescript exec turbo run build --filter @baukit/auth-node
 fi
-corepack pnpm --dir "$auth_node" exec playwright install chromium
+
+chromium_present() {
+    node -e '
+const { existsSync } = require("node:fs");
+const { createRequire } = require("node:module");
+const { basename, dirname, join } = require("node:path");
+const pkg = join(process.argv[1], "typescript/packages/auth-node/package.json");
+const pw = createRequire(pkg)("@playwright/test");
+const chromium = pw.chromium.executablePath();
+let dir = dirname(chromium);
+while (dir !== dirname(dir) && !basename(dir).startsWith("chromium-")) {
+  dir = dirname(dir);
+}
+const headlessDir = basename(dir).startsWith("chromium-")
+  ? join(dirname(dir), basename(dir).replace(/^chromium-/, "chromium_headless_shell-"))
+  : null;
+process.exit(existsSync(chromium) && (headlessDir === null || existsSync(headlessDir)) ? 0 : 1);
+' "$repo_root"
+}
+
+if ! chromium_present; then
+    corepack pnpm --dir "$auth_node" exec playwright install chromium
+fi
+
+cleanup() {
+    local status=$?
+    trap - EXIT INT TERM
+    if [[ -f "$keep_info" ]]; then
+        local KEYCLOAK_26_8_2_URL=""
+        local KEYCLOAK_26_8_2_PROJECT=""
+        local KEYCLOAK_26_8_2_IMAGE=""
+        local KEYCLOAK_26_8_2_COMPOSE=""
+        # shellcheck source=/dev/null
+        source "$keep_info"
+        if [[ -n "$KEYCLOAK_26_8_2_PROJECT" && -n "$KEYCLOAK_26_8_2_COMPOSE" && -d "$product" ]]; then
+            if ! (
+                cd "$product"
+                KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
+                    -f compose.yaml -f "$KEYCLOAK_26_8_2_COMPOSE" \
+                    -p "$KEYCLOAK_26_8_2_PROJECT" down --volumes --remove-orphans >/dev/null
+            ); then
+                echo "keycloak-browser.sh: the compose project $KEYCLOAK_26_8_2_PROJECT was not removed" >&2
+                [[ $status -ne 0 ]] || status=1
+            fi
+        fi
+        rm -f "$keep_info" "${KEYCLOAK_26_8_2_COMPOSE:-}"
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The product has no web/, like a product whose web app is the Expo build, and keeps Playwright
 # in e2e/.
@@ -33,9 +85,20 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
     cd "$product"
     KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin \
         KEYCLOAK_TEST_USERNAME=test KEYCLOAK_TEST_PASSWORD=development-password \
+        KEYCLOAK_KEEP_26_8_2_INFO="$keep_info" \
         sh scripts/test-keycloak-theme-patches.sh
 ) | tee "$log"
-node "$auth_node/scripts/keycloak-conformance.mjs"
+
+KEYCLOAK_26_8_2_URL=""
+if [[ -f "$keep_info" ]]; then
+    # shellcheck source=/dev/null
+    source "$keep_info"
+fi
+
+BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_2_URL" \
+BAUKIT_KEYCLOAK_ADMIN=admin \
+BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \
+    node "$auth_node/scripts/keycloak-conformance.mjs"
 
 scenarios=$(grep -c '^PASS .*' "$log")
 if [[ -n "${BAUKIT_GATE_COUNTS:-}" ]]; then

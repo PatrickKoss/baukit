@@ -78,6 +78,43 @@ image_stages() {
     backend/Dockerfile
 }
 
+scoped_cache() {
+  python3 - "$1" "$2" "$app" <<'PY'
+import sys
+
+spec, stage, app = sys.argv[1:4]
+parts = [part.strip() for part in spec.split(",") if part.strip()]
+kind = next((part.split("=", 1)[1] for part in parts if part.startswith("type=")), "")
+if kind == "gha":
+    for idx, part in enumerate(parts):
+        if part.startswith("scope="):
+            parts[idx] = f"{part}-{stage}"
+            print(",".join(parts))
+            raise SystemExit(0)
+    parts.append(f"scope={app}-{stage}")
+    print(",".join(parts))
+    raise SystemExit(0)
+if kind == "local":
+    updated = False
+    for idx, part in enumerate(parts):
+        if part.startswith(("src=", "dest=")):
+            key, value = part.split("=", 1)
+            parts[idx] = f"{key}={value.rstrip('/')}/{stage}"
+            updated = True
+    if updated:
+        print(",".join(parts))
+        raise SystemExit(0)
+if kind == "registry":
+    for idx, part in enumerate(parts):
+        if part.startswith("ref="):
+            key, value = part.split("=", 1)
+            parts[idx] = f"{key}={value}-{stage}"
+            print(",".join(parts))
+            raise SystemExit(0)
+print(spec)
+PY
+}
+
 build_image() {
   stage=$1
   set -- --file backend/Dockerfile --target "$stage" --build-arg BACKEND_CONTEXT=backend \
@@ -85,7 +122,20 @@ build_image() {
   if [ "$context" != . ]; then
     set -- "$@" --build-arg BAUKIT_CONTEXT=baukit --build-arg "BAUKIT_DESTINATION=$baukit_path"
   fi
-  sh scripts/docker.sh build "$@" "$context"
+  if [ -n "${BAUKIT_BUILDKIT_CACHE_FROM:-}" ] || [ -n "${BAUKIT_BUILDKIT_CACHE_TO:-}" ]; then
+    if [ -n "${BAUKIT_BUILDX_BUILDER:-}" ]; then
+      set -- --builder "$BAUKIT_BUILDX_BUILDER" "$@"
+    fi
+    if [ -n "${BAUKIT_BUILDKIT_CACHE_FROM:-}" ]; then
+      set -- "$@" --cache-from "$(scoped_cache "$BAUKIT_BUILDKIT_CACHE_FROM" "$stage")"
+    fi
+    if [ -n "${BAUKIT_BUILDKIT_CACHE_TO:-}" ]; then
+      set -- "$@" --cache-to "$(scoped_cache "$BAUKIT_BUILDKIT_CACHE_TO" "$stage")"
+    fi
+    sh scripts/docker.sh buildx build --load "$@" "$context"
+  else
+    sh scripts/docker.sh build "$@" "$context"
+  fi
 }
 
 # The labels let a test-container reaper remove the container once this shell is gone.

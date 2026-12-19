@@ -1,8 +1,5 @@
 #![cfg(test)]
-#[path = "support/logs.rs"]
-mod logs;
-#[path = "support/postgres_fixture.rs"]
-mod postgres_fixture;
+use crate::{logs, postgres_fixture};
 
 use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,

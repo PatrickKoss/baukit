@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -49,3 +50,7 @@ tempfile.workspace = true
 baukit-telemetry = { path = "../baukit-telemetry" }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

@@ -26,7 +26,7 @@ step = "observability-rules"
 files = ["deploy/{observability,observability-platform}/tests/*.test.yml"]
 evidence = [
   "check-rules.sh deploy/observability deploy/observability-platform",
-  { file = "deploy/observability/lint/check-rules.sh", text = 'promtool test rules "${tests[@]}"' },
+  { file = "deploy/observability/lint/check-rules.sh", text = 'promtool test rules "$test_file"' },
 ]
 
 [[run]]
@@ -39,7 +39,7 @@ step = "platform-validate"
 files = ["deploy/platform/{schemas,lint,falco,redis-ha,emulator-slots,netpol-ipset-check,e2e}/test_*.py"]
 evidence = [
   "./deploy/platform/validate.sh",
-  { file = "deploy/platform/validate.sh", text = "discover -s \"$platform_dir/{dir:deploy/platform/}\" -p 'test_*.py'" },
+  { file = "deploy/platform/validate.sh", text = 'unittests "$platform_dir/{dir:deploy/platform/}"' },
 ]
 
 [[run]]
@@ -47,7 +47,7 @@ step = "platform-validate"
 files = ["deploy/platform/lint/ci-policies/test_*.py", "deploy/platform/e2e/tests/netpol/test_*.py"]
 evidence = [
   "./deploy/platform/validate.sh",
-  { file = "deploy/platform/validate.sh", text = "discover -s \"$platform_dir/{dir:deploy/platform/}\" -p 'test_*.py'" },
+  { file = "deploy/platform/validate.sh", text = 'unittests "$platform_dir/{dir:deploy/platform/}"' },
 ]
 
 [[run]]
@@ -92,8 +92,8 @@ step = "ts-check"
 files = ["typescript/packages/*/src/**/*.test.{ts,tsx}"]
 exclude = ["**/*.browser.test.{ts,tsx}", "typescript/packages/navigation/**"]
 evidence = [
-  "turbo run build lint test",
-  { nearest = "package.json", text = "vitest run --config ../../vitest.config.ts" },
+  "run test:workspace",
+  { file = "typescript/package.json", text = "vitest run" },
   { file = "typescript/vitest.config.ts", text = "src/**/*.test.{ts,tsx}" },
 ]
 
@@ -101,17 +101,18 @@ evidence = [
 step = "ts-check"
 files = ["typescript/packages/navigation/src/**/*.test.ts", "typescript/packages/navigation/src/web.test.tsx"]
 evidence = [
-  "turbo run build lint test",
-  { nearest = "package.json", text = "vitest run --config vitest.config.ts" },
-  { nearest = "vitest.config.ts", text = "include: ['src/**/*.test.ts', 'src/web.test.tsx']" },
+  "run test:workspace",
+  { file = "typescript/package.json", text = "vitest run" },
+  { file = "typescript/vitest.config.ts", text = "include: ['src/**/*.test.ts']" },
+  { file = "typescript/vitest.config.ts", text = "include: ['src/web.test.tsx']" },
 ]
 
 [[run]]
 step = "ts-check"
 files = ["typescript/packages/navigation/src/native.test.tsx"]
 evidence = [
-  "turbo run build lint test",
-  { nearest = "package.json", text = "jest --ci --config jest.config.cjs" },
+  "run test:workspace",
+  { file = "typescript/package.json", text = "jest --ci --config jest.config.cjs" },
   { nearest = "jest.config.cjs", text = "testMatch: ['<rootDir>/src/{name}']" },
 ]
 
@@ -119,30 +120,44 @@ evidence = [
 step = "ts-check"
 files = ["typescript/packages/navigation/src/expo-router.native.test.tsx"]
 evidence = [
-  "turbo run build lint test",
-  { nearest = "package.json", text = "jest --ci --config jest.expo.config.cjs" },
+  "run test:workspace",
+  { file = "typescript/package.json", text = "jest --ci --config jest.expo.config.cjs" },
   { file = "typescript/packages/navigation/jest.expo.config.cjs", text = "testMatch: ['<rootDir>/src/{name}']" },
 ]
 
 [[run]]
 step = "ts-check"
 files = ["typescript/packages/eslint-config/**/*.test.js"]
-evidence = ["turbo run build lint test", { nearest = "package.json", text = "node --test\"" }]
+evidence = [
+  "run test:workspace",
+  { file = "typescript/package.json", text = "pnpm --filter @baukit/eslint-config exec node --test" },
+]
 
 [[run]]
 step = "ts-check"
 files = ["typescript/packages/*/scripts/*.test.cjs"]
-evidence = ["turbo run build lint test", { nearest = "package.json", text = "node --test scripts/{name}" }]
+evidence = [
+  "run test:workspace",
+  { file = "typescript/package.json", text = "node --test scripts/{name}" },
+]
 
 [[run]]
 step = "ts-check"
 files = ["typescript/packages/pwa-web/scripts/test-*.mjs"]
-evidence = ["turbo run build lint test", { nearest = "package.json", text = "node scripts/{name}" }]
+evidence = [
+  "run test:workspace",
+  { file = "typescript/package.json", text = "pnpm --filter @baukit/pwa-web run test:artifact" },
+  { file = "typescript/package.json", text = "pnpm --filter @baukit/pwa-web run test:package" },
+  { nearest = "package.json", text = "node scripts/{name}" },
+]
 
 [[run]]
-step = "ts-check"
+step = "package-dependencies"
 files = ["typescript/scripts/test-packed-exports.mjs"]
-evidence = ["turbo run build lint test", { file = "typescript/packages/csp/package.json", text = "node ../../scripts/{name}" }]
+evidence = [
+  "scripts/check-package-dependencies.py",
+  { file = "scripts/check-package-dependencies.py", text = "scripts/{name}" },
+]
 
 [[run]]
 step = "ts-check"
@@ -153,7 +168,8 @@ evidence = ["run test:source-maps", { file = "typescript/package.json", text = "
 step = "ts-browser"
 files = ["typescript/packages/**/*.browser.test.{ts,tsx}"]
 evidence = [
-  "run_browser_suite {package}",
+  "scripts/ts-browser.sh",
+  "{package}",
   { nearest = "package.json", text = "vitest run --config vitest.browser.config.ts" },
   { nearest = "vitest.browser.config.ts", text = "include: ['src/**/*.browser.test.ts" },
 ]

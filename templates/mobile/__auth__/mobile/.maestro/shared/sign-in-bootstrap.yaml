@@ -1,0 +1,10 @@
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: Sign in with local Keycloak
+    timeout: 30000
+- openLink: {{ context.app_name }}://qa-session-bootstrap#access_token=${QA_SESSION_ACCESS_TOKEN}&expires_in=${QA_SESSION_EXPIRES_IN}
+- extendedWaitUntil:
+    visible:
+      id: screen</>
+    timeout: 30000

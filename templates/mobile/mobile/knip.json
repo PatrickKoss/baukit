@@ -16,8 +16,9 @@
     "app.config.ts!",
     "metro.config.js!",
     "plugins/*.cjs!",
-    "scripts/*.mjs!"{% if context.auth_enabled and not context.auth_oidc %},
-    "src/sign-in/{lab,production}.ts!"{% endif %}
+    "scripts/*.mjs!"{% if context.auth_enabled %},
+    "src/sign-in/qa-bootstrap.ts!"{% if not context.auth_oidc %},
+    "src/sign-in/{lab,production}.ts!"{% endif %}{% endif %}
   ],
   "project": [
     "{app,src}/**/*.{ts,tsx}!",

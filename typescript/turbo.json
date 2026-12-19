@@ -1,12 +1,18 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalPassThroughEnv": ["BAUKIT_GATE_TEST_REPORT_DIR"],
-  "globalDependencies": ["eslint.config.js", "tsconfig.base.json", "tsconfig.tools.json"],
+  "globalDependencies": [
+    "eslint.config.js",
+    "tsconfig.base.json",
+    "tsconfig.build.json",
+    "tsconfig.test.json",
+    "tsconfig.tools.json"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/build-dist.mjs"],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/**", "tsconfig*.tsbuildinfo"]
     },
     "test": {
       "dependsOn": ["build"],

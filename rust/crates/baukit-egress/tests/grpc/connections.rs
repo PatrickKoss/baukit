@@ -7,7 +7,7 @@ use baukit_egress::{
 use tokio::net::TcpListener;
 use tonic::Code;
 
-use crate::support::{
+use super::support::{
     Channel, ECHO, HOST, LOOPBACK, METADATA, RebindingResolver, Server, channel, egress_error,
     loopback, unary, url,
 };
@@ -160,7 +160,7 @@ async fn a_client_origin_cannot_redirect_the_channel() {
     let request = tonic::Request::new(b"x".to_vec());
 
     let error = client
-        .unary(request, path, crate::support::Bytes)
+        .unary(request, path, super::support::Bytes)
         .await
         .expect_err("the server has no such path");
 

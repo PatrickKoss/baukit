@@ -1,4 +1,4 @@
-.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-sqlite-conformance expo-sqlite-conformance-prepare expo-notifications-conformance expo-notifications-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
+.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-device-conformance expo-device-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
 
 RUST_MANIFEST := rust/Cargo.toml
 TS_DIR := typescript
@@ -135,7 +135,7 @@ native-android-gate: android-sdk-setup
 	EXPO_OFFLINE=1 corepack pnpm@12.9.1 --dir "$$fixture_parent/fixture/mobile" exec expo install --check; \
 	(cd "$$fixture_parent/fixture/mobile" && BAUKIT_QA_BUILD=1 CI=1 ./node_modules/.bin/expo prebuild --clean --platform android --no-install && BAUKIT_QA_BUILD=1 node scripts/check-data-protection.mjs android); \
 	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
-		bash "$$fixture_parent/fixture/mobile/scripts/android-java.sh" "$$fixture_parent/fixture/mobile/android/gradlew" -p "$$fixture_parent/fixture/mobile/android" --no-daemon --stacktrace --warning-mode all $${BAUKIT_QA_GRADLE_WORKERS:+--max-workers $$BAUKIT_QA_GRADLE_WORKERS} $${BAUKIT_QA_NATIVE_JOBS:+--init-script "$$fixture_parent/fixture/mobile/scripts/qa/native-jobs.init.gradle"} -PreactNativeDevServerIp=127.0.0.1 assembleDebug \
+		bash "$$fixture_parent/fixture/mobile/scripts/android-java.sh" "$$fixture_parent/fixture/mobile/android/gradlew" -p "$$fixture_parent/fixture/mobile/android" --no-daemon --stacktrace --warning-mode all --build-cache --init-script "$(CURDIR)/templates/mobile/mobile/scripts/qa/build-cache.init.gradle" $${BAUKIT_QA_GRADLE_WORKERS:+--max-workers $$BAUKIT_QA_GRADLE_WORKERS} $${BAUKIT_QA_NATIVE_JOBS:+--init-script "$$fixture_parent/fixture/mobile/scripts/qa/native-jobs.init.gradle"} -PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures="$${BAUKIT_ANDROID_ARCH:-x86_64}" assembleDebug \
 		> "$$fixture_parent/assemble.log" 2>&1 || build_status=$$?; \
 	cat "$$fixture_parent/assemble.log"; \
 	test "$${build_status:-0}" -eq 0; \
@@ -145,17 +145,11 @@ native-android-gate: android-sdk-setup
 		BAUKIT_QA_ANDROID_AVD=baukit-native-qa BAUKIT_QA_ANDROID_PORT=$(NATIVE_EMULATOR_PORT) BAUKIT_QA_ANDROID_EMULATORS=$(NATIVE_EMULATORS) BAUKIT_QA_HEADLESS=1 \
 		make --no-print-directory -C "$$fixture_parent/fixture/mobile" qa-android-setup e2e-android
 
-expo-sqlite-conformance:
-	./examples/expo-sqlite-conformance/scripts/run-android.sh
+expo-device-conformance:
+	./examples/expo-device-conformance/scripts/run-android.sh
 
-expo-sqlite-conformance-prepare:
-	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-sqlite-conformance/scripts/run-android.sh
-
-expo-notifications-conformance:
-	./examples/expo-notifications-conformance/scripts/run-android.sh
-
-expo-notifications-conformance-prepare:
-	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-notifications-conformance/scripts/run-android.sh
+expo-device-conformance-prepare:
+	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-device-conformance/scripts/run-android.sh
 
 ts-install:
 	corepack pnpm --dir $(TS_DIR) install --frozen-lockfile
@@ -178,9 +172,7 @@ ts-browser-deps: ts-install
 
 ts-browser-test: ts-install
 	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
-	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie run test:browser
-	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/navigation run test:browser
-	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/csp run test:browser
+	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/ts-browser.sh data-contracts-dexie navigation csp
 
 ts-check: ts-install
 	corepack pnpm --dir $(TS_DIR) run check

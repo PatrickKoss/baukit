@@ -115,9 +115,14 @@ expo_android_init "$2" dev.baukit.conformance
 adb() { printf 'adb %s\n' "$*" >> "$EVENTS"; }
 expo_android_install
 """
+        build_cache_init = (
+            SCRIPT.parent.parent / "templates/mobile/mobile/scripts/qa/build-cache.init.gradle"
+        )
+        environment = {k: v for k, v in os.environ.items() if k != "BAUKIT_ANDROID_ARCH"}
+        environment["EVENTS"] = str(self.events)
         result = run_process(
             ["bash", "-c", driver, "test", str(SCRIPT), str(self.example)],
-            env={**os.environ, "EVENTS": str(self.events)},
+            env=environment,
             text=True,
             capture_output=True,
             check=False,
@@ -126,7 +131,37 @@ expo_android_install
         self.assertEqual(
             self.read_events()[0],
             f"gradle -p {self.example}/android --no-daemon --stacktrace --warning-mode all "
-            "-PreactNativeDevServerIp=127.0.0.1 assembleDebug",
+            f"--build-cache --init-script {build_cache_init} "
+            "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug",
+        )
+
+    def test_debug_build_honors_android_arch_override(self) -> None:
+        wrapper = self.example / "android/gradlew"
+        wrapper.parent.mkdir()
+        wrapper.write_text('#!/bin/sh\nprintf "gradle %s\\n" "$*" >> "$EVENTS"\n')
+        wrapper.chmod(0o755)
+        driver = r"""
+set -euo pipefail
+source "$1"
+expo_android_init "$2" dev.baukit.conformance
+adb() { printf 'adb %s\n' "$*" >> "$EVENTS"; }
+expo_android_install
+"""
+        result = run_process(
+            ["bash", "-c", driver, "test", str(SCRIPT), str(self.example)],
+            env={
+                **os.environ,
+                "EVENTS": str(self.events),
+                "BAUKIT_ANDROID_ARCH": "armeabi-v7a,arm64-v8a",
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "-PreactNativeArchitectures=armeabi-v7a,arm64-v8a assembleDebug",
+            self.read_events()[0],
         )
 
     def test_preparation_failures_stop_both_all_and_prepare_phases(self) -> None:
@@ -303,6 +338,205 @@ expo_android_await_markers FAIL PASS GRANTED
 
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("GRANTED", result.stdout)
+
+
+class ExpoAndroidDeviceSuiteTest(unittest.TestCase):
+    DEVICE_DRIVER = r"""
+set -euo pipefail
+source "$1"
+expo_android_boot() { echo boot >> "$EVENTS"; android_serial=emulator-5554; }
+expo_android_install() { echo install >> "$EVENTS"; }
+expo_android_start_metro() { echo metro >> "$EVENTS"; }
+corepack() {
+  printf 'corepack %s\n' "$*" >> "$EVENTS"
+  if [[ "$*" == *"exec expo prebuild"* ]]; then
+    mkdir -p "$example_dir/android"
+    touch "$example_dir/android/gradlew"
+    chmod +x "$example_dir/android/gradlew"
+  fi
+}
+device="$2/device"
+mkdir -p "$device/files"
+adb() {
+  shift 2
+  printf 'adb %s\n' "$*" >> "$EVENTS"
+  case "$*" in
+    *"run-as dev.baukit.deviceconformance "*) (cd "$device" && "${@:4}") ;;
+    "shell pm grant"*) echo granted > "$device/perm" ;;
+    "shell pm revoke"*) echo denied > "$device/perm" ;;
+    "shell monkey"*)
+      if [[ "$(cat "$device/perm" 2>/dev/null || true)" == granted ]]; then
+        printf '%s\n' "$GRANTED_RESULT" > "$device/$RESULT_FILE"
+      else
+        printf '%s\n' "$DENIED_RESULT" > "$device/$RESULT_FILE"
+      fi
+      ;;
+  esac
+}
+RESULT_SECONDS=2
+expo_android_run_device "$2"
+"""
+
+    GRANTED = (
+        'BAUKIT_HERMES_VECTORS_PASS {"zonedTime":152,"notificationPlan":88,"deviceZone":"UTC"}\n'
+        'BAUKIT_SQLITE_CONFORMANCE_PASS {"passed":46}\n'
+        'BAUKIT_NOTIFICATIONS_GRANTED_PASS {"permission":"granted","trigger":{"type":"date"}}'
+    )
+    DENIED = (
+        'BAUKIT_HERMES_VECTORS_PASS {"zonedTime":152,"notificationPlan":88,"deviceZone":"UTC"}\n'
+        'BAUKIT_NOTIFICATIONS_DENIED_PASS {"status":"denied","canAskAgain":false,"mapped":"denied"}'
+    )
+
+    def run_device(
+        self,
+        granted: str = GRANTED,
+        denied: str = DENIED,
+        counts_file: Path | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        example = root / "examples/expo-device-conformance"
+        example.mkdir(parents=True)
+        events = root / "events"
+        setup = root / "scripts/android-sdk-setup.sh"
+        setup.parent.mkdir()
+        setup.write_text('#!/bin/sh\necho sdk-setup >> "$EVENTS"\n', encoding="utf-8")
+        setup.chmod(0o755)
+        environment = {
+            **os.environ,
+            "EVENTS": str(events),
+            "GRANTED_RESULT": granted,
+            "DENIED_RESULT": denied,
+            "BAUKIT_TYPESCRIPT_BUILT": "1",
+        }
+        environment.pop("BAUKIT_ANDROID_PHASE", None)
+        if counts_file is not None:
+            environment["BAUKIT_GATE_COUNTS"] = str(counts_file)
+        else:
+            environment.pop("BAUKIT_GATE_COUNTS", None)
+        result = run_process(
+            ["bash", "-c", self.DEVICE_DRIVER, "test", str(SCRIPT), str(example)],
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        lines = events.read_text(encoding="utf-8").splitlines() if events.exists() else []
+        return result, lines
+
+    def test_device_suite_runs_both_launches_in_one_session_and_records_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            counts_file = Path(tmp) / "counts"
+            result, events = self.run_device(counts_file=counts_file)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events.count("boot"), 1)
+            self.assertEqual(events.count("install"), 1)
+            self.assertEqual(events.count("metro"), 1)
+            self.assertIn(
+                "adb shell pm grant dev.baukit.deviceconformance "
+                "android.permission.POST_NOTIFICATIONS",
+                events,
+            )
+            self.assertIn(
+                "adb shell pm revoke dev.baukit.deviceconformance "
+                "android.permission.POST_NOTIFICATIONS",
+                events,
+            )
+            self.assertIn(
+                "adb shell pm set-permission-flags dev.baukit.deviceconformance "
+                "android.permission.POST_NOTIFICATIONS user-fixed",
+                events,
+            )
+            self.assertEqual(
+                counts_file.read_text(encoding="utf-8").splitlines(),
+                [
+                    "checked 46 SQLite conformance cases",
+                    "checked 152 Hermes zoned-time vectors",
+                    "checked 88 Hermes notification-plan vectors",
+                    "checked 2 notification permission modes",
+                ],
+            )
+            self.assertIn("288 total", result.stdout)
+
+    def test_device_suite_fails_when_sqlite_marker_is_missing(self) -> None:
+        granted_without_sqlite = (
+            'BAUKIT_HERMES_VECTORS_PASS {"zonedTime":152,"notificationPlan":88}\n'
+            'BAUKIT_NOTIFICATIONS_GRANTED_PASS {"permission":"granted"}'
+        )
+        result, _ = self.run_device(granted=granted_without_sqlite)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BAUKIT_SQLITE_CONFORMANCE_PASS", result.stderr)
+
+    def test_device_suite_fails_on_device_fail_marker(self) -> None:
+        result, _ = self.run_device(granted="BAUKIT_DEVICE_CONFORMANCE_FAIL sqlite queue lock")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("sqlite queue lock", result.stderr)
+
+    def test_device_suite_rejects_zero_or_disagreeing_counts(self) -> None:
+        zero_vectors = (
+            'BAUKIT_HERMES_VECTORS_PASS {"zonedTime":0,"notificationPlan":88}\n'
+            'BAUKIT_SQLITE_CONFORMANCE_PASS {"passed":46}\n'
+            'BAUKIT_NOTIFICATIONS_GRANTED_PASS {"permission":"granted"}'
+        )
+        result, _ = self.run_device(granted=zero_vectors)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("positive integer", result.stderr)
+
+        mismatched_denied = (
+            'BAUKIT_HERMES_VECTORS_PASS {"zonedTime":151,"notificationPlan":88}\n'
+            'BAUKIT_NOTIFICATIONS_DENIED_PASS {"status":"denied"}'
+        )
+        result, _ = self.run_device(denied=mismatched_denied)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("disagreed", result.stderr)
+
+    def test_conformance_packages_lists_all_suites_and_rejects_unknown(self) -> None:
+        driver = r"""
+set -euo pipefail
+source "$1"
+for suite in sqlite notifications device; do
+  expo_conformance_packages "$suite"
+  printf '%s=%s\n' "$suite" "${EXPO_CONFORMANCE_PACKAGES[*]}"
+done
+"""
+        result = run_process(
+            ["bash", "-c", driver, "test", str(SCRIPT.with_name("expo-conformance.sh"))],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        self.assertIn("@baukit/data-contracts-expo-sqlite", output["sqlite"])
+        self.assertIn("@baukit/notifications-expo", output["notifications"])
+        for pkg in (
+            "@baukit/async",
+            "@baukit/data-contracts",
+            "@baukit/data-contracts-expo-sqlite",
+            "@baukit/localization-core",
+            "@baukit/notifications-core",
+            "@baukit/notifications-expo",
+            "@baukit/type-guards",
+        ):
+            self.assertIn(pkg, output["device"])
+
+        bad = run_process(
+            [
+                "bash",
+                "-c",
+                'set -euo pipefail; source "$1"; expo_conformance_packages bogus',
+                "test",
+                str(SCRIPT.with_name("expo-conformance.sh")),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(bad.returncode, 2)
 
 
 if __name__ == "__main__":

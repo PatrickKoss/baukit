@@ -8,8 +8,10 @@
 #                                                  first at line N
 # models/smoke/<Name>/traces follow the same rule. Each trace is converted by
 # scripts/trace_to_tla.py into a TraceData module in a scratch directory, then
-# models/<Name>/<Name>Trace.tla runs with <Name>Trace.cfg in its own TLC
-# (-workers 1); the files run in parallel.
+# models/<Name>/<Name>Trace.tla runs with <Name>Trace.cfg in TLC (-workers 1).
+# By default traces and projected parts run through TraceBatchRunner in a pool
+# of persistent worker JVMs; when TraceBatchRunner.java or javac is absent, it
+# falls back to one JVM per trace.
 #
 # The verdict is inverted: the cfg's INVARIANT TraceIncomplete is violated
 # only when a behavior matched every line, so a violation means accepted and
@@ -28,6 +30,19 @@ jar=${TLA2TOOLS_JAR:-$repo/.tools/bin/tla2tools}
 jar=$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")
 budget=${TRACE_CHECK_TIMEOUT:-120}
 jobs=${TRACE_CHECK_JOBS:-4}
+runner_src=$root/tools/TraceBatchRunner.java
+
+require_positive_integer() {
+    case $2 in
+        '' | *[!0-9]* | 0)
+            printf 'trace-check.sh: %s must be a positive integer, got %s\n' "$1" "$2" >&2
+            exit 2
+            ;;
+    esac
+}
+
+require_positive_integer TRACE_CHECK_TIMEOUT "$budget"
+require_positive_integer TRACE_CHECK_JOBS "$jobs"
 
 expected_verdict() {
     case $1 in
@@ -70,13 +85,11 @@ verdict_of() {
     fi
 }
 
-# Converts one NDJSON file and runs TLC on it in $2; writes the verdict to
-# $2/verdict and a schema or conversion problem to $2/problem.
 run_tlc() {
     work=$2
     mkdir -p "$work/tmp"
     : >"$work/problem"
-    if ! python3 -I "$repo/scripts/trace_to_tla.py" "$1" "$work/generated" 2>"$work/convert.log"; then
+    if ! python3 -B -I "$repo/scripts/trace_to_tla.py" "$1" "$work/generated" 2>"$work/convert.log"; then
         printf 'error\n' >"$work/verdict"
         printf ': %s' "$(cat "$work/convert.log")" >"$work/problem"
         return 0
@@ -95,12 +108,9 @@ run_tlc() {
     printf '%s' "$problem" | sed 's/\\"/"/g' >"$work/problem"
 }
 
-# <Model>Trace.project names an args key. The trace is split by its value and
-# every part is checked on its own; the verdict is that of the part that fails
-# first in the original line order, with its line number mapped back.
 check_projected() {
     parts=$scratch/parts
-    if ! python3 -I "$repo/scripts/trace_to_tla.py" --project "$1" "$trace" "$parts" 2>"$scratch/convert.log"; then
+    if ! python3 -B -I "$repo/scripts/trace_to_tla.py" --project "$1" "$trace" "$parts" 2>"$scratch/convert.log"; then
         printf 'error\n' >"$scratch/verdict"
         printf ': %s' "$(cat "$scratch/convert.log")" >"$scratch/problem"
         return 0
@@ -136,8 +146,6 @@ check_projected() {
 
 check_one() {
     trace=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-    # A golden trace sits in models/<Model>/traces/; a fresh one from a test
-    # sits in $BAUKIT_TRACE_DIR/<Model>/ and is checked against models/<Model>.
     parent=$(dirname "$trace")
     if [ "$(basename "$parent")" = traces ]; then
         dir=$(dirname "$parent")
@@ -193,6 +201,423 @@ list_traces() {
     done | sort
 }
 
+compile_batch_runner() {
+    javac_ver=$(javac -version 2>&1)
+    cache_key=$(python3 -B -I - "$runner_src" "$jar" "$javac_ver" <<'PY'
+import hashlib, sys
+from pathlib import Path
+h = hashlib.sha256()
+for path in (Path(sys.argv[1]), Path(sys.argv[2])):
+    h.update(path.read_bytes())
+    h.update(b"\0")
+h.update(sys.argv[3].encode("utf-8"))
+print(h.hexdigest()[:24])
+PY
+    )
+    cache_base=${TRACE_CHECK_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/baukit/trace-batch-runner}
+    target_dir=$cache_base/$cache_key
+    if [ -f "$target_dir/.ready" ] && [ -f "$target_dir/TraceBatchRunner.class" ]; then
+        classes_dir=$target_dir
+        return 0
+    fi
+    if mkdir -p "$cache_base" 2>/dev/null && [ -w "$cache_base" ]; then
+        tmp_classes=$cache_base/.build.$$
+        rm -rf "$tmp_classes"
+        mkdir -p "$tmp_classes"
+        if ! javac -cp "$jar" -d "$tmp_classes" "$runner_src"; then
+            rm -rf "$tmp_classes"
+            return 1
+        fi
+        : >"$tmp_classes/.ready"
+        if mv "$tmp_classes" "$target_dir" 2>/dev/null; then
+            classes_dir=$target_dir
+        else
+            rm -rf "$tmp_classes"
+            if [ -f "$target_dir/.ready" ]; then
+                classes_dir=$target_dir
+            else
+                classes_dir=$scratch/classes
+                mkdir -p "$classes_dir"
+                javac -cp "$jar" -d "$classes_dir" "$runner_src"
+            fi
+        fi
+    else
+        classes_dir=$scratch/classes
+        mkdir -p "$classes_dir"
+        javac -cp "$jar" -d "$classes_dir" "$runner_src"
+    fi
+}
+
+run_batch() {
+    scratch=$(mktemp -d)
+    coordinator_pid=''
+    cleanup() {
+        if [ -n "$coordinator_pid" ]; then
+            kill "$coordinator_pid" 2>/dev/null || true
+            wait "$coordinator_pid" 2>/dev/null || true
+            coordinator_pid=''
+        fi
+        rm -rf "$scratch"
+    }
+    trap 'cleanup' EXIT
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
+
+    printf '%s\n' "$traces" >"$scratch/traces.txt"
+
+    python3 -B -I - "$root" "$repo" "$scratch" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+repo = Path(sys.argv[2])
+scratch = Path(sys.argv[3])
+sys.path.insert(0, str(repo / "scripts"))
+import trace_to_tla  # noqa: E402 -- local repo script imported after sys.path setup
+
+
+def expected_verdict(name: str) -> str:
+    if name.endswith(".ndjson") and "_rejected_at_" in name:
+        line = name.rsplit("_rejected_at_", 1)[1][:-7]
+        return f"rejected at line {line}" if line.isdigit() else "error"
+    if name.endswith(".ndjson") and "_invalid_at_" in name:
+        line = name.rsplit("_invalid_at_", 1)[1][:-7]
+        return f"invalid at line {line}" if line.isdigit() else "error"
+    if "_rejected" in name or "_invalid" in name:
+        return "error"
+    return "accepted"
+
+
+def resolve_trace_path(raw: str) -> Path:
+    p = Path(raw)
+    return Path(os.path.realpath(p.parent)) / p.name
+
+
+root_prefix = str(root) + os.sep
+plan = []
+manifest_rows = []
+job_seq = 0
+jobs_root = scratch / "jobs"
+jobs_root.mkdir(parents=True, exist_ok=True)
+
+for raw in (scratch / "traces.txt").read_text(encoding="utf-8").splitlines():
+    if not raw:
+        continue
+    trace_path = resolve_trace_path(raw)
+    parent = trace_path.parent
+    if parent.name == "traces":
+        spec_dir = parent.parent
+    else:
+        spec_dir = root / parent.name
+    spec = f"{spec_dir.name}Trace"
+    expect = expected_verdict(trace_path.name)
+    trace_str = str(trace_path)
+    label = trace_str[len(root_prefix):] if trace_str.startswith(root_prefix) else trace_str
+
+    spec_tla = spec_dir / f"{spec}.tla"
+    spec_cfg = spec_dir / f"{spec}.cfg"
+    if not spec_tla.is_file() or not spec_cfg.is_file():
+        plan.append({
+            "kind": "missing",
+            "label": label,
+            "spec": spec,
+            "trace": trace_str,
+            "expect": expect,
+        })
+        continue
+
+    project_file = spec_dir / f"{spec}.project"
+    if project_file.is_file():
+        project_spec = project_file.read_text(encoding="utf-8").strip()
+        try:
+            key, *view = project_spec.split()
+            lines = trace_path.read_text(encoding="utf-8").splitlines()
+            parts = trace_to_tla.project(lines, key, view[0] if view else None)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            plan.append({
+                "kind": "convert_error",
+                "label": label,
+                "trace": trace_str,
+                "expect": expect,
+                "problem": f": {trace_str}: {error}",
+            })
+            continue
+
+        part_entries = []
+        for part_idx, part in enumerate(parts, start=1):
+            part_lines = [num for num, _ in part]
+            part_texts = [text for _, text in part]
+            try:
+                module_text = trace_to_tla.convert(part_texts)
+            except (OSError, UnicodeDecodeError, ValueError) as error:
+                part_entries.append({
+                    "kind": "convert_error",
+                    "lines": part_lines,
+                    "problem": f": part-{part_idx}.ndjson: {error}",
+                })
+                continue
+            job_seq += 1
+            job_id = f"j{job_seq}"
+            job_dir = jobs_root / job_id
+            gen_dir = job_dir / "generated"
+            gen_dir.mkdir(parents=True, exist_ok=True)
+            tla_file = gen_dir / "TraceData.tla"
+            tla_file.write_text(module_text, encoding="ascii")
+            meta_dir = job_dir / "states"
+            log_file = job_dir / "tlc.log"
+            result_file = job_dir / "result.tsv"
+            part_entries.append({
+                "kind": "tlc",
+                "job_id": job_id,
+                "lines": part_lines,
+                "log_file": str(log_file),
+                "result_file": str(result_file),
+            })
+            manifest_rows.append((
+                len(module_text),
+                "\t".join([
+                    job_id,
+                    str(spec_dir),
+                    f"{spec}.tla",
+                    f"{spec}.cfg",
+                    str(gen_dir),
+                    str(meta_dir),
+                    str(log_file),
+                    str(result_file),
+                    "",
+                ]),
+            ))
+        plan.append({
+            "kind": "projected",
+            "label": label,
+            "trace": trace_str,
+            "expect": expect,
+            "parts": part_entries,
+        })
+    else:
+        try:
+            lines = trace_path.read_text(encoding="utf-8").splitlines()
+            module_text = trace_to_tla.convert(lines)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            plan.append({
+                "kind": "convert_error",
+                "label": label,
+                "trace": trace_str,
+                "expect": expect,
+                "problem": f": {trace_str}: {error}",
+            })
+            continue
+        job_seq += 1
+        job_id = f"j{job_seq}"
+        job_dir = jobs_root / job_id
+        gen_dir = job_dir / "generated"
+        gen_dir.mkdir(parents=True, exist_ok=True)
+        tla_file = gen_dir / "TraceData.tla"
+        tla_file.write_text(module_text, encoding="ascii")
+        meta_dir = job_dir / "states"
+        log_file = job_dir / "tlc.log"
+        result_file = job_dir / "result.tsv"
+        plan.append({
+            "kind": "single",
+            "label": label,
+            "trace": trace_str,
+            "expect": expect,
+            "job_id": job_id,
+            "log_file": str(log_file),
+            "result_file": str(result_file),
+        })
+        manifest_rows.append((
+            len(module_text),
+            "\t".join([
+                job_id,
+                str(spec_dir),
+                f"{spec}.tla",
+                f"{spec}.cfg",
+                str(gen_dir),
+                str(meta_dir),
+                str(log_file),
+                str(result_file),
+                "",
+            ]),
+        ))
+
+manifest_rows.sort(key=lambda item: item[0], reverse=True)
+(scratch / "manifest.tsv").write_text(
+    "".join(f"{row}\n" for _, row in manifest_rows),
+    encoding="utf-8",
+)
+(scratch / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+PY
+
+    if [ -s "$scratch/manifest.tsv" ]; then
+        classes_dir=''
+        compile_batch_runner
+        set -- \
+            --manifest "$scratch/manifest.tsv" \
+            --workers "$jobs" \
+            --timeout "$budget" \
+            --lib "$root/lib" \
+            --jar "$jar" \
+            --classes "$classes_dir" \
+            --worker-tmp-root "$scratch/workers"
+        worker_jvm_opts=${TRACE_CHECK_WORKER_JVM_OPTS--XX:TieredStopAtLevel=1}
+        if [ -n "$worker_jvm_opts" ]; then
+            printf '%s\n' "$worker_jvm_opts" | tr ' \t' '\n' >"$scratch/worker-jvm-opts"
+            while IFS= read -r opt; do
+                [ -n "$opt" ] && set -- "$@" --worker-jvm-opt "$opt"
+            done <"$scratch/worker-jvm-opts"
+        fi
+        java -Xmx128m -XX:TieredStopAtLevel=1 -cp "$classes_dir:$jar" TraceBatchRunner "$@" &
+        coordinator_pid=$!
+        coord_status=0
+        wait "$coordinator_pid" || coord_status=$?
+        coordinator_pid=''
+        if [ "$coord_status" -ne 0 ]; then
+            printf 'FAIL  TraceBatchRunner exited with status %s\n' "$coord_status" >&2
+            return 1
+        fi
+    fi
+
+    python3 -B -I - "$scratch" "$budget" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+scratch = Path(sys.argv[1])
+budget = int(sys.argv[2])
+plan = json.loads((scratch / "plan.json").read_text(encoding="utf-8"))
+
+SCHEMA_RE = re.compile(r'^<<"trace schema error", ([0-9]+), ')
+PROBLEM_RE = re.compile(r'^<<"trace schema error", [0-9]*, "(.*)">>$')
+CURSOR_RE = re.compile(r'^<<"trace cursor", ([0-9]+)>>$')
+LINE_VERDICT_RE = re.compile(r'^(rejected|invalid) at line ([0-9]+)$')
+TAIL_LINE_RE = re.compile(r'^(rejected|invalid).*[0-9]$')
+
+
+def read_status(result_path: Path) -> int:
+    if not result_path.is_file():
+        return 1
+    first = result_path.read_text(encoding="utf-8").strip().split("\t", 1)[0]
+    try:
+        return int(first)
+    except ValueError:
+        return 1
+
+
+def verdict_of(status: int, log_path: Path) -> tuple[str, str]:
+    text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+    schema = ""
+    problem = ""
+    cursor = ""
+    has_incomplete = False
+    has_no_error = False
+    for row in text.splitlines():
+        if not schema:
+            m = SCHEMA_RE.match(row)
+            if m:
+                schema = m.group(1)
+        if not problem:
+            m = PROBLEM_RE.match(row)
+            if m:
+                problem = ": " + m.group(1).replace('\\"', '"')
+        if "Invariant TraceIncomplete is violated" in row:
+            has_incomplete = True
+        if "No error has been found" in row:
+            has_no_error = True
+        m = CURSOR_RE.match(row)
+        if m:
+            cursor = m.group(1)
+    if status == 124:
+        verdict = f"timeout after {budget}s"
+    elif schema and status != 0:
+        verdict = f"invalid at line {schema}"
+    elif status != 0 and has_incomplete:
+        verdict = "accepted"
+    elif status == 0 and has_no_error:
+        verdict = f"rejected at line {cursor or '?'}"
+    else:
+        verdict = "error"
+    return verdict, problem
+
+
+failures = 0
+for entry in plan:
+    kind = entry["kind"]
+    label = entry["label"]
+    if kind == "missing":
+        spec = entry["spec"]
+        print(f"FAIL  {label}: missing {spec}.tla or {spec}.cfg")
+        failures += 1
+        continue
+
+    expect = entry["expect"]
+    trace_path = Path(entry["trace"])
+    log_path: Path | None = None
+
+    if kind == "convert_error":
+        verdict = "error"
+        problem = entry["problem"]
+    elif kind == "single":
+        log_path = Path(entry["log_file"])
+        status = read_status(Path(entry["result_file"]))
+        verdict, problem = verdict_of(status, log_path)
+    else:
+        verdict = "accepted"
+        problem = ""
+        first: int | None = None
+        for part in entry["parts"]:
+            if part["kind"] == "convert_error":
+                part_verdict = "error"
+                part_problem = part["problem"]
+                part_log = None
+            else:
+                part_log = Path(part["log_file"])
+                part_status = read_status(Path(part["result_file"]))
+                part_verdict, part_problem = verdict_of(part_status, part_log)
+            if part_verdict == "accepted":
+                continue
+            m = LINE_VERDICT_RE.match(part_verdict)
+            if m:
+                part_line = int(m.group(2))
+                lines_map = part["lines"]
+                if 1 <= part_line <= len(lines_map):
+                    orig_line = lines_map[part_line - 1]
+                    part_verdict = f"{m.group(1)} at line {orig_line}"
+                    line_key = orig_line
+                else:
+                    part_verdict = "error"
+                    line_key = 0
+            else:
+                line_key = 0
+            if first is None or line_key < first:
+                first = line_key
+                verdict = part_verdict
+                problem = part_problem
+                log_path = part_log
+            if first == 0:
+                break
+
+    if verdict == expect:
+        print(f"ok    {label} ({verdict}{problem})")
+    else:
+        failures += 1
+        print(f"FAIL  {label}: expected {expect}, got {verdict}{problem}")
+        if TAIL_LINE_RE.match(verdict):
+            line_no = int(verdict.rsplit(" ", 1)[1])
+            trace_lines = trace_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            line_text = trace_lines[line_no - 1] if 1 <= line_no <= len(trace_lines) else ""
+            print(f"line {line_no}: {line_text}")
+        elif log_path is not None and log_path.is_file():
+            for row in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]:
+                print(row)
+
+sys.exit(1 if failures else 0)
+PY
+}
+
 traces=$(list_traces "$@")
 if [ -z "$traces" ]; then
     printf 'FAIL  no trace files found\n'
@@ -201,4 +626,9 @@ fi
 if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
     echo "checked $(printf '%s\n' "$traces" | wc -l) traces" >>"$BAUKIT_GATE_COUNTS"
 fi
-printf '%s\n' "$traces" | xargs -P "$jobs" -I {} sh "$0" --one {}
+
+if [ "${TRACE_CHECK_BATCH:-1}" != 0 ] && [ -f "$runner_src" ] && command -v javac >/dev/null 2>&1; then
+    run_batch
+else
+    printf '%s\n' "$traces" | xargs -P "$jobs" -I {} sh "$0" --one {}
+fi

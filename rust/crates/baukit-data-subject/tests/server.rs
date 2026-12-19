@@ -1,12 +1,9 @@
 #![cfg(test)]
 #![cfg(feature = "server")]
 
-#[path = "support/server_fixture.rs"]
-mod fixture;
+use crate::fixture;
 
-#[path = "server/exports.rs"]
 mod exports;
-#[path = "server/identity.rs"]
 mod identity;
 
 use jiff::Timestamp;

@@ -13,8 +13,13 @@ def settings(**gate):
     return {"gate": {key.replace("_", "-"): value for key, value in gate.items()}}
 
 
-def installed(name):
-    return f"/opt/bin/{name}"
+def installed(*names):
+    available = set(names)
+
+    def lookup(name):
+        return f"/opt/bin/{name}" if name in available else None
+
+    return lookup
 
 
 def missing(_name):
@@ -22,33 +27,73 @@ def missing(_name):
 
 
 class WrapperTests(unittest.TestCase):
-    def choose(self, environment, table=None, disabled=False, which=installed):
-        line = gate_compiler.choose_wrapper(environment, table or {}, disabled, which)
+    def choose(
+        self,
+        environment,
+        table=None,
+        disabled=False,
+        which=None,
+        basedir=Path("/worktrees/repo"),
+    ):
+        lookup = which if which is not None else installed("sccache", "kache")
+        line = gate_compiler.choose_wrapper(environment, table or {}, disabled, lookup, basedir)
         return line, environment
 
-    def test_without_the_setting_an_installed_cache_stays_off(self):
-        line, environment = self.choose({})
+    def test_sccache_is_selected_automatically_when_installed(self):
+        environment = {"XDG_CACHE_HOME": "/xdg", "CARGO_INCREMENTAL": "1"}
+        line, environment = self.choose(environment)
+        self.assertEqual(environment["RUSTC_WRAPPER"], "/opt/bin/sccache")
+        self.assertEqual(environment["CARGO_INCREMENTAL"], "0")
+        self.assertEqual(environment["SCCACHE_BASEDIRS"], "/worktrees/repo")
+        self.assertEqual(line, "rustc wrapper /opt/bin/sccache, cache dir /xdg/sccache")
+
+    def test_sccache_defaults_basedirs_to_checkout_root(self):
+        environment = {}
+        gate_compiler.choose_wrapper(environment, {}, False, installed("sccache"))
+        self.assertEqual(environment["SCCACHE_BASEDIRS"], str(Path.cwd().resolve()))
+
+    def test_sccache_preserves_caller_basedirs(self):
+        environment = {"SCCACHE_BASEDIRS": "/custom/root"}
+        _, environment = self.choose(environment)
+        self.assertEqual(environment["RUSTC_WRAPPER"], "/opt/bin/sccache")
+        self.assertEqual(environment["SCCACHE_BASEDIRS"], "/custom/root")
+
+    def test_without_the_setting_kache_stays_off_when_sccache_is_absent(self):
+        line, environment = self.choose({}, which=installed("kache"))
         self.assertEqual(environment, {"RUSTC_WRAPPER": ""})
         self.assertEqual(
-            line, "rustc wrapper none (gate.compiler-cache or RUSTC_WRAPPER turns one on)"
+            line,
+            "rustc wrapper none (install sccache, set gate.compiler-cache, or set RUSTC_WRAPPER)",
         )
 
-    def test_the_setting_uses_an_installed_kache_without_incremental_compilation(self):
+    def test_the_setting_prefers_sccache_over_kache_when_both_are_installed(self):
         environment = {"XDG_CACHE_HOME": "/xdg", "CARGO_INCREMENTAL": "1"}
         line, environment = self.choose(environment, settings(compiler_cache=True))
+        self.assertEqual(environment["RUSTC_WRAPPER"], "/opt/bin/sccache")
+        self.assertEqual(environment["CARGO_INCREMENTAL"], "0")
+        self.assertEqual(environment["SCCACHE_BASEDIRS"], "/worktrees/repo")
+        self.assertEqual(line, "rustc wrapper /opt/bin/sccache, cache dir /xdg/sccache")
+
+    def test_the_setting_falls_back_to_kache_without_incremental_compilation(self):
+        environment = {"XDG_CACHE_HOME": "/xdg", "CARGO_INCREMENTAL": "1"}
+        line, environment = self.choose(
+            environment, settings(compiler_cache=True), which=installed("kache")
+        )
         self.assertEqual(environment["RUSTC_WRAPPER"], "/opt/bin/kache")
         self.assertEqual(environment["CARGO_INCREMENTAL"], "0")
+        self.assertNotIn("SCCACHE_BASEDIRS", environment)
         self.assertEqual(line, "rustc wrapper /opt/bin/kache, cache dir /xdg/kache")
 
-    def test_the_setting_without_kache_builds_without_a_cache_and_says_so(self):
+    def test_the_setting_without_either_cache_builds_without_a_wrapper_and_says_so(self):
         line, environment = self.choose({}, settings(compiler_cache=True), which=missing)
         self.assertEqual(environment, {"RUSTC_WRAPPER": ""})
         self.assertEqual(
-            line, "rustc wrapper none (gate.compiler-cache is on, kache is not installed)"
+            line,
+            "rustc wrapper none (gate.compiler-cache is on, neither sccache nor kache is installed)",
         )
 
-    def test_a_wrapper_in_the_environment_wins_over_the_setting(self):
-        for wrapper in ("sccache", ""):
+    def test_a_wrapper_in_the_environment_wins_over_auto_detection_and_the_setting(self):
+        for wrapper in ("sccache", "kache", ""):
             with self.subTest(wrapper=wrapper):
                 line, environment = self.choose(
                     {"RUSTC_WRAPPER": wrapper, "SCCACHE_DIR": "/cache/sc"},
@@ -56,6 +101,18 @@ class WrapperTests(unittest.TestCase):
                 )
                 self.assertEqual(environment["RUSTC_WRAPPER"], wrapper)
                 self.assertIn(f"rustc wrapper {wrapper or 'none'}", line)
+                if wrapper == "":
+                    self.assertNotIn("CARGO_INCREMENTAL", environment)
+                    self.assertNotIn("SCCACHE_BASEDIRS", environment)
+
+    def test_explicit_sccache_in_env_disables_incremental_and_sets_basedirs(self):
+        line, environment = self.choose(
+            {"RUSTC_WRAPPER": "/custom/sccache", "SCCACHE_DIR": "/cache/sc"}
+        )
+        self.assertEqual(environment["RUSTC_WRAPPER"], "/custom/sccache")
+        self.assertEqual(environment["CARGO_INCREMENTAL"], "0")
+        self.assertEqual(environment["SCCACHE_BASEDIRS"], "/worktrees/repo")
+        self.assertEqual(line, "rustc wrapper /custom/sccache, cache dir /cache/sc")
 
     def test_the_flag_wins_over_the_setting_and_the_environment(self):
         line, environment = self.choose(

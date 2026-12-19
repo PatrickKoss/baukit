@@ -68,6 +68,7 @@ DEFAULT_SCOPED = frozenset(
         "kani",
         "web-unit",
         "playwright",
+        "webkit-repeats",
         "mobile-unit",
         "openapi",
         "migrations",

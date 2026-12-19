@@ -64,6 +64,12 @@ deadline_seconds="${BAUKIT_QA_MAESTRO_DEADLINE_SECONDS:-}"
   echo "qa: BAUKIT_QA_MAESTRO_DEADLINE_SECONDS must be a positive integer" >&2
   exit 2
 }
+{% if context.auth_enabled %}qa_session_bootstrap="${BAUKIT_QA_SESSION_BOOTSTRAP:-1}"
+[[ "$qa_session_bootstrap" =~ ^[01]$ ]] || {
+  echo "qa: BAUKIT_QA_SESSION_BOOTSTRAP must be 0 or 1" >&2
+  exit 2
+}
+{% endif %}qa_bootstrap_args=()
 
 [[ -f "$state_file" ]] || { echo "qa: no live $platform QA environment; start it first" >&2; exit 1; }
 mapfile -t devices < <(grep -v '^$' "$state_file")
@@ -363,6 +369,208 @@ count() { echo "$#"; }
 # Tells the gate how many flows ran. Outside a gate step it does nothing.
 note_flows() { [[ -z "${BAUKIT_GATE_COUNTS:-}" ]] || echo "checked $1 Maestro flows" >>"$BAUKIT_GATE_COUNTS"; }
 
+{% if context.auth_enabled %}prepare_qa_session_bootstrap() {
+  local minted="" token="" expires_in=""
+  qa_bootstrap_args=(--env "QA_SESSION_BOOTSTRAP=0")
+  [[ "$qa_session_bootstrap" == 1 ]] || return 0
+  if [[ -n "${QA_SESSION_ACCESS_TOKEN:-}" ]]; then
+    expires_in="${QA_SESSION_EXPIRES_IN:-300}"
+    if [[ "$expires_in" =~ ^[1-9][0-9]*$ ]]; then
+      qa_bootstrap_args=(
+        --env "QA_SESSION_BOOTSTRAP=1"
+        --env "QA_SESSION_ACCESS_TOKEN=$QA_SESSION_ACCESS_TOKEN"
+        --env "QA_SESSION_EXPIRES_IN=$expires_in"
+      )
+    fi
+    return 0
+  fi
+  minted="$(python3 - "$keycloak_port" "{{ context.app_name }}" "{{ context.mobile_client_id }}" \
+    "{{ context.app_name }}://{{ context.mobile_redirect_path }}" \
+    "{% if context.auth_oidc %}openid profile email offline_access{% else %}openid{% endif %}" <<'PY' 2>/dev/null || true
+import base64
+import hashlib
+import html
+import http.cookiejar
+import json
+import os
+import secrets
+import sys
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+
+
+class LoginFormParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.action: str | None = None
+        self.hidden: dict[str, str] = {}
+        self.in_login_form = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "form" and (values.get("id") == "kc-form-login" or self.action is None):
+            self.action = values.get("action")
+            self.in_login_form = True
+        elif tag == "input" and self.in_login_form and values.get("type") == "hidden":
+            name = values.get("name")
+            if name:
+                self.hidden[name] = values.get("value") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self.in_login_form:
+            self.in_login_form = False
+
+
+class CallbackCaptured(Exception):
+    def __init__(self, location: str) -> None:
+        super().__init__(location)
+        self.location = location
+
+
+class CallbackRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, redirect_uri: str) -> None:
+        super().__init__()
+        self.redirect = urllib.parse.urlsplit(redirect_uri)
+
+    def capture_callback(self, location: str) -> None:
+        target = urllib.parse.urlsplit(location)
+        if (target.scheme, target.netloc, target.path) == (
+            self.redirect.scheme,
+            self.redirect.netloc,
+            self.redirect.path,
+        ):
+            raise CallbackCaptured(location)
+
+    def http_error_302(self, request, file_pointer, code, message, headers):
+        self.capture_callback(headers.get("location") or headers.get("uri") or "")
+        return super().http_error_302(request, file_pointer, code, message, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, request, *response):
+        *_, new_url = response
+        self.capture_callback(new_url)
+        return super().redirect_request(request, *response)
+
+
+class LocalCookiePolicy(http.cookiejar.DefaultCookiePolicy):
+    def return_ok_secure(self, cookie, request):
+        return True
+
+
+def main() -> int:
+    port, realm, client_id, redirect_uri, scope = sys.argv[1:6]
+    username = os.environ.get("BAUKIT_QA_USERNAME", "test")
+    password = os.environ.get("BAUKIT_QA_PASSWORD", "development-password")
+    issuer = f"http://127.0.0.1:{port}/realms/{realm}"
+    client = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy=LocalCookiePolicy())),
+        CallbackRedirectHandler(redirect_uri),
+    )
+    with client.open(
+        urllib.request.Request(
+            f"{issuer}/.well-known/openid-configuration",
+            headers={"Accept": "application/json"},
+        ),
+        timeout=5,
+    ) as response:
+        metadata = json.load(response)
+    auth_endpoint = metadata.get("authorization_endpoint")
+    token_endpoint = metadata.get("token_endpoint")
+    if not isinstance(auth_endpoint, str) or not isinstance(token_endpoint, str):
+        return 1
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(64)).decode().rstrip("=")
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    )
+    state = secrets.token_urlsafe(24)
+    auth_url = auth_endpoint + "?" + urllib.parse.urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": scope,
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    with client.open(auth_url, timeout=5) as response:
+        login_page = response.read().decode()
+        login_page_url = response.geturl()
+    form = LoginFormParser()
+    form.feed(login_page)
+    if not form.action:
+        return 1
+    fields = dict(form.hidden)
+    fields.update({"username": username, "password": password, "credentialId": ""})
+    try:
+        client.open(
+            urllib.request.Request(
+                urllib.parse.urljoin(login_page_url, html.unescape(form.action)),
+                data=urllib.parse.urlencode(fields).encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            ),
+            timeout=5,
+        )
+    except CallbackCaptured as callback:
+        callback_url = callback.location
+    else:
+        return 1
+    params = urllib.parse.parse_qs(urllib.parse.urlsplit(callback_url).query)
+    if params.get("state") != [state]:
+        return 1
+    code = params.get("code", [None])[0]
+    if not code:
+        return 1
+    with client.open(
+        urllib.request.Request(
+            token_endpoint,
+            data=urllib.parse.urlencode(
+                {
+                    "grant_type": "authorization_code",
+                    "client_id": client_id,
+                    "redirect_uri": redirect_uri,
+                    "code": code,
+                    "code_verifier": verifier,
+                }
+            ).encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        ),
+        timeout=5,
+    ) as response:
+        tokens = json.load(response)
+    token = tokens.get("access_token")
+    if not isinstance(token, str) or not token or "\t" in token or "\n" in token:
+        return 1
+    raw_expires = tokens.get("expires_in", 300)
+    expires_in = int(raw_expires) if isinstance(raw_expires, (int, float)) and raw_expires > 0 else 300
+    print(f"{token}\t{expires_in}")
+    return 0
+
+
+try:
+    raise SystemExit(main())
+except Exception:
+    raise SystemExit(1)
+PY
+)"
+  if [[ "$minted" == *$'\t'* ]]; then
+    token="${minted%%$'\t'*}"
+    expires_in="${minted#*$'\t'}"
+    if [[ -n "$token" && "$expires_in" =~ ^[1-9][0-9]*$ ]]; then
+      qa_bootstrap_args=(
+        --env "QA_SESSION_BOOTSTRAP=1"
+        --env "QA_SESSION_ACCESS_TOKEN=$token"
+        --env "QA_SESSION_EXPIRES_IN=$expires_in"
+      )
+    fi
+  fi
+}
+{% endif %}
 run_declared_shard() {
   local index="$1" debug_dir="$2/shard-$1" maestro_log window
   qa_maestro_env "$index"
@@ -375,6 +583,7 @@ run_declared_shard() {
   run_maestro "${qa_maestro_shards[index]}" "" "$window" "${devices[index]}" "${target[@]}" test \
     --platform "$platform" \
     --env "APP_ID=$app_id" \
+    "${qa_bootstrap_args[@]}" \
     --debug-output "$debug_dir" \
     "${qa_maestro_args[@]}" \
     "${qa_maestro_shards[index]}" || fail_device "${devices[index]}" "$?"
@@ -431,6 +640,7 @@ run_device_flows() {
     run_maestro "$flow" "" "$window" "${devices[index]}" "${target[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
+      "${qa_bootstrap_args[@]}" \
       --debug-output "$debug_dir" \
       "${qa_maestro_args[@]}" \
       "$flow" || fail_device "${devices[index]}" "$?"
@@ -460,7 +670,8 @@ hooked_flows_declared() {
   return 1
 }
 
-if hooked_flows_declared; then
+{% if context.auth_enabled %}prepare_qa_session_bootstrap
+{% endif %}if hooked_flows_declared; then
   [[ -z "${qa_maestro_shards[*]:-}" ]] || {
     echo "qa: set qa_maestro_flows or qa_maestro_shards, not both" >&2
     exit 1
@@ -497,6 +708,7 @@ if ((shards < 2)); then
     run_maestro "${flow#.maestro/}" "" "$window" "${devices[0]}" "${target[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
+      "${qa_bootstrap_args[@]}" \
       --debug-output "$debug_dir" \
       "${qa_maestro_args[@]}" \
       "$flow" || flow_status=$?
@@ -515,6 +727,7 @@ note_flows "$flow_count"
 run_maestro "the sharded run" "during the sharded run" "$window" "$device_list" --device "$device_list" test \
   --platform "$platform" \
   --env "APP_ID=$app_id" \
+  "${qa_bootstrap_args[@]}" \
   --debug-output "$debug_dir" \
   --shard-split "$shards" \
   "${qa_maestro_args[@]}" \

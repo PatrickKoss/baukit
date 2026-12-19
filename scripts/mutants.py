@@ -87,6 +87,7 @@ PACKAGES = Path(TYPESCRIPT, "packages")
 STRYKER_TOOLS = Path(TYPESCRIPT, "tools", "mutation")
 STRYKER_SANDBOXES = Path(TYPESCRIPT, ".stryker-tmp")
 STATE = Path(".ci-gate", "mutants")
+TARGET_DIR_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
 TIMING = "timing.json"
 FULL_SHARDS = 2
 NIGHT_JOBS = 12
@@ -559,6 +560,13 @@ def policy_tools() -> dict[str, str]:
     return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
 
 
+def cargo_target_dir(run: CargoRun) -> Path:
+    override = os.environ.get(TARGET_DIR_VARIABLE, "").strip()
+    if override and run.label == "diff":
+        return Path(override).expanduser().resolve() / run.workspace
+    return run.copy.with_name("build")
+
+
 def run_cargo_mutants(
     database: SharedPostgres, run: CargoRun, deadline: float | None = None
 ) -> int | None:
@@ -566,7 +574,7 @@ def run_cargo_mutants(
     sync_copy(copy)
     shutil.rmtree(run.output, ignore_errors=True)
     run.output.parent.mkdir(parents=True, exist_ok=True)
-    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(copy.with_name("build"))}
+    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(cargo_target_dir(run))}
     if workspace == DATABASE_WORKSPACE:
         address = database.url(deadline)
         if address is None:

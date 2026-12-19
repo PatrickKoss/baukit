@@ -7,6 +7,7 @@ RESULT_SECONDS=240
 # The apps' saveResult writes this file, relative to the app's data directory.
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
 # shellcheck source=scripts/expo-conformance.sh
 source "$EXPO_ANDROID_SCRIPTS/expo-conformance.sh"
 
@@ -167,9 +168,12 @@ expo_android_boot() {
 }
 
 expo_android_install() {
+  local build_cache_init="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/build-cache.init.gradle"
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--enable-native-access=ALL-UNNAMED" \
     "$EXPO_ANDROID_SCRIPTS/gradle-retry.sh" "$artifacts/assemble.log" \
-    "$example_dir/android/gradlew" -p "$example_dir/android" --no-daemon --stacktrace --warning-mode all -PreactNativeDevServerIp=127.0.0.1 assembleDebug
+    "$example_dir/android/gradlew" -p "$example_dir/android" --no-daemon --stacktrace --warning-mode all \
+    --build-cache --init-script "$build_cache_init" \
+    -PreactNativeDevServerIp=127.0.0.1 "-PreactNativeArchitectures=${BAUKIT_ANDROID_ARCH:-x86_64}" assembleDebug
   python3 "$EXPO_ANDROID_SCRIPTS/check-gradle-deprecations.py" --project "$example_dir" "$artifacts/assemble.log"
   expo_adb install -r "$example_dir/android/app/build/outputs/apk/debug/app-debug.apk"
   expo_adb reverse tcp:8081 "tcp:$METRO_PORT"
@@ -198,4 +202,37 @@ expo_android_read_result() {
 # Arguments: the failure marker, then every marker this launch must report.
 expo_android_await_markers() {
   expo_await_markers expo_android_read_result "$artifacts/result.txt" "$@"
+}
+
+expo_android_run_device() {
+  local dir="$1"
+  local device_app_id="dev.baukit.deviceconformance"
+  local permission="android.permission.POST_NOTIFICATIONS"
+  local fail_marker="BAUKIT_DEVICE_CONFORMANCE_FAIL"
+
+  expo_conformance_packages device
+  expo_android_init "$dir" "$device_app_id"
+  expo_android_prepare "${EXPO_CONFORMANCE_PACKAGES[@]}"
+  expo_android_boot
+  expo_android_install
+  expo_android_start_metro
+
+  expo_adb shell pm grant "$device_app_id" "$permission"
+  expo_android_launch
+  expo_android_await_markers "$fail_marker" \
+    BAUKIT_HERMES_VECTORS_PASS \
+    BAUKIT_SQLITE_CONFORMANCE_PASS \
+    BAUKIT_NOTIFICATIONS_GRANTED_PASS
+  cp "$artifacts/logcat.txt" "$artifacts/logcat-granted.txt"
+  cp "$artifacts/result.txt" "$artifacts/result-granted.txt"
+
+  # user-fixed makes the runtime request answer "denied" without showing a prompt.
+  expo_adb shell am force-stop "$device_app_id"
+  expo_adb shell pm revoke "$device_app_id" "$permission"
+  expo_adb shell pm set-permission-flags "$device_app_id" "$permission" user-fixed
+  expo_android_launch
+  expo_android_await_markers "$fail_marker" \
+    BAUKIT_HERMES_VECTORS_PASS \
+    BAUKIT_NOTIFICATIONS_DENIED_PASS
+  expo_record_device_counts "$artifacts/result-granted.txt" "$artifacts/result.txt"
 }

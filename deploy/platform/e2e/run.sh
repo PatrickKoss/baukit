@@ -40,10 +40,13 @@ keep_cluster=false
 overlay_dir=$e2e_dir/overlay
 test_dirs=("$e2e_dir/tests")
 suites_given=false
+shard_spec=
+shard_index=
+shard_total=
 without=()
 heavy_slot_dir=${BAUKIT_HEAVY_SLOT_DIR:-}
-ready_poll_seconds=30
-dependency_requeue=5s
+ready_poll_seconds=5
+dependency_requeue=1s
 node_registration_attempts=60
 # A hosted CI runner's 16 GB, so a platform that outgrows it also fails on larger hosts. k3d reports
 # the limit to kubelet about 2% high.
@@ -66,12 +69,16 @@ three_node_suites=(
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
 node_registration_poll_seconds=${BAUKIT_E2E_NODE_POLL_SECONDS:-2}
-failed_poll_limit=3
+failed_poll_limit=18
 gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
 # Usage: set_run_paths RUN_NAME
 set_run_paths() {
   cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/$1.lock}
   artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/$1}
+  case $artifacts_dir in
+    /*) ;;
+    *) artifacts_dir=$PWD/$artifacts_dir ;;
+  esac
 }
 set_run_paths platform-e2e
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}
@@ -82,7 +89,7 @@ tla2tools_jar=${TLA2TOOLS_JAR:-${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2to
 
 usage() {
   cat >&2 <<EOF
-usage: ${0##*/} [--three-nodes] [--keep] [--suite DIR] [--cluster-name NAME] [--without NAME]...
+usage: ${0##*/} [--three-nodes] [--keep] [--suite DIR] [--shard K/N] [--cluster-name NAME] [--without NAME]...
 
 Creates a disposable k3d cluster with the composed platform, runs the chainsaw
 suites under deploy/platform/e2e/tests and deletes the cluster again.
@@ -91,6 +98,7 @@ suites under deploy/platform/e2e/tests and deletes the cluster again.
                        suites in which a connection between nodes matters
   --keep               keep the cluster and snapshot server after the run
   --suite DIR          run this test directory, for example tests/smoke; repeatable
+  --shard K/N          run deterministic longest-first shard K of N (1 <= K <= N)
   --cluster-name NAME  k3d cluster name (default: baukit-platform-e2e, or
                        baukit-platform-e2e-nodes with --three-nodes)
   --without NAME       leave out the Flux Kustomization e2e-NAME and drop it from
@@ -111,6 +119,14 @@ parse_args() {
         test_dirs+=("$(suite_path "$2")")
         shift
         ;;
+      --shard)
+        (($# >= 2)) || usage
+        shard_spec=$2
+        shift
+        ;;
+      --shard=*)
+        shard_spec=${1#--shard=}
+        ;;
       --cluster-name)
         (($# >= 2)) || usage
         cluster_name=$2
@@ -125,6 +141,17 @@ parse_args() {
     esac
     shift
   done
+  if [[ -n $shard_spec ]]; then
+    if [[ $suites_given == true || $three_nodes == true ]]; then
+      printf 'ERROR: --shard cannot be combined with --suite or --three-nodes\n' >&2
+      exit 2
+    fi
+    local shard_out
+    shard_out=$(python3 "$e2e_dir/shard.py" --tests-dir "$e2e_dir/tests" --shard "$shard_spec") || exit 2
+    shard_index=${shard_spec%/*}
+    shard_total=${shard_spec#*/}
+    mapfile -t test_dirs <<<"$shard_out"
+  fi
   apply_topology
   if [[ ! $cluster_name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
     printf 'ERROR: --cluster-name must contain only lowercase letters, digits or hyphens\n' >&2
@@ -145,6 +172,8 @@ apply_topology() {
     for name in "${three_node_without[@]}"; do
       without+=("e2e-$name")
     done
+  elif [[ -n $shard_spec ]]; then
+    run="platform-e2e-s${shard_index}of${shard_total}"
   fi
   cluster_name=${cluster_name:-baukit-$run}
   set_run_paths "$run"
@@ -221,10 +250,15 @@ needs_trace_fixture() {
 # tests/observe-access runs `baukit observe` from this checkout against the cluster.
 build_observe_cli() {
   selects_suite observe-access || return 0
+  export BAUKIT_E2E_REPO_ROOT=$repo_root
+  if [[ -n ${BAUKIT_CLI:-} && -x $BAUKIT_CLI ]]; then
+    printf 'Reusing prebuilt baukit CLI at %s\n' "$BAUKIT_CLI"
+    export BAUKIT_CLI
+    return 0
+  fi
   printf 'Building the baukit CLI for tests/observe-access\n'
   cargo build --quiet --manifest-path "$repo_root/cli/Cargo.toml" --bin baukit
   export BAUKIT_CLI=${CARGO_TARGET_DIR:-$repo_root/cli/target}/debug/baukit
-  export BAUKIT_E2E_REPO_ROOT=$repo_root
 }
 
 take_cluster_lock() {
@@ -246,6 +280,10 @@ hold_heavy_slot() {
 state_dir=
 kubeconfig=
 snapshot_container=
+local_registry_name=
+local_registry_port=
+local_registry_created=false
+shared_pg_pid=
 stats_pid=
 cluster_created=false
 started=
@@ -253,11 +291,15 @@ started=
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  if [[ -n $shared_pg_pid ]]; then
+    kill "$shared_pg_pid" 2>/dev/null || true
+    wait "$shared_pg_pid" 2>/dev/null || true
+  fi
   if [[ -n $stats_pid ]]; then
     kill "$stats_pid" 2>/dev/null || true
     wait "$stats_pid" 2>/dev/null || true
   fi
-  if [[ $cluster_created == true ]]; then
+  if [[ $cluster_created == true ]] && { ((status != 0)) || [[ ${BAUKIT_E2E_ALWAYS_COLLECT:-0} == 1 ]]; }; then
     collect_artifacts || printf 'WARNING: artifact collection failed\n' >&2
   fi
   if [[ $keep_cluster == true ]]; then
@@ -266,6 +308,9 @@ cleanup() {
     if [[ $cluster_created == true ]]; then
       registry_mirrors_detach "k3d-$cluster_name"
       k3d cluster delete "$cluster_name" >/dev/null
+    fi
+    if [[ $local_registry_created == true && -n $local_registry_name ]]; then
+      k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
     fi
     [[ -n $snapshot_container ]] && docker rm -f -v "$snapshot_container" >/dev/null 2>&1
     [[ -n $state_dir ]] && rm -rf -- "$state_dir"
@@ -338,6 +383,24 @@ free_port() {
   python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
 
+create_local_registry() {
+  local_registry_name="${cluster_name}-reg"
+  local_registry_port=$(free_port)
+  k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+  k3d registry create "$local_registry_name" \
+    --image "$registry_mirror_image" \
+    --port "127.0.0.1:${local_registry_port}" >/dev/null
+  local_registry_created=true
+  local attempt
+  for ((attempt = 0; attempt < 150; attempt++)); do
+    curl -fsS "http://127.0.0.1:${local_registry_port}/v2/" >/dev/null 2>&1 && return 0
+    sleep 0.2
+  done
+  printf 'ERROR: local k3d registry %s did not become ready on 127.0.0.1:%s\n' \
+    "$local_registry_name" "$local_registry_port" >&2
+  return 1
+}
+
 create_cluster() {
   if cluster_exists; then
     printf 'ERROR: cluster %s already exists; delete it or pass --cluster-name\n' "$cluster_name" >&2
@@ -347,8 +410,9 @@ create_cluster() {
   image=$(platform_k3s_image)
   printf 'Creating k3d cluster %s with %s\n' "$cluster_name" "$image"
   cluster_created=true
+  create_local_registry
   registry_mirrors_start
-  registry_mirrors_k3s_config >"$state_dir/registries.yaml"
+  registry_mirrors_k3s_config "localhost=http://k3d-${local_registry_name}:5000" >"$state_dir/registries.yaml"
   local mirror_args=()
   mapfile -t mirror_args < <(registry_mirrors_cluster_args)
   local etcd_args=() kubelet_args=() node_args=()
@@ -357,6 +421,7 @@ create_cluster() {
   [[ $three_nodes == false ]] || mapfile -t node_args < <(three_node_args)
   create_k3d_cluster "$image" "$(free_port)" "$(free_port)" "$(free_port)" \
     --registry-config "$state_dir/registries.yaml" \
+    --registry-use "k3d-${local_registry_name}:5000" \
     --k3s-arg "$kubelet_image_gc_arg" \
     --servers-memory "$server_memory" \
     "${node_args[@]}" \
@@ -414,14 +479,68 @@ serve_snapshot() {
   exit 1
 }
 
-import_echo_image() {
-  docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null
-  docker build -q -t "$echo_faulty_image" --build-arg ECHO_CONF=faulty.conf "$e2e_dir/echo" >/dev/null
-  docker build -q -t "$echo_fading_image" --build-arg ECHO_CONF=fading.conf "$e2e_dir/echo" >/dev/null
+push_echo_images() {
+  local registry="127.0.0.1:${local_registry_port}" pids=() pushed=() img rc=0 pid
+  docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null &
+  pids+=("$!")
+  docker build -q -t "$echo_faulty_image" --build-arg ECHO_CONF=faulty.conf "$e2e_dir/echo" >/dev/null &
+  pids+=("$!")
+  docker build -q -t "$echo_fading_image" --build-arg ECHO_CONF=fading.conf "$e2e_dir/echo" >/dev/null &
+  pids+=("$!")
+  docker build -q -t "$web_image" "$e2e_dir/web" >/dev/null &
+  pids+=("$!")
+  for pid in "${pids[@]}"; do
+    wait "$pid" || rc=1
+  done
+  ((rc == 0)) || return 1
   docker tag "$echo_image" "$echo_next_image"
-  docker build -q -t "$web_image" "$e2e_dir/web" >/dev/null
-  k3d image import -c "$cluster_name" "$echo_image" "$echo_next_image" "$echo_faulty_image" \
-    "$echo_fading_image" "$web_image" >/dev/null
+  pids=()
+  for img in "$echo_image" "$echo_next_image" "$echo_faulty_image" "$echo_fading_image" "$web_image"; do
+    local remote="$registry/${img#localhost/}"
+    docker tag "$img" "$remote"
+    pushed+=("$remote")
+    docker push -q "$remote" >/dev/null &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || rc=1
+  done
+  docker image rm "${pushed[@]}" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+# Mints a genuine 10m SA token for keycloak-client-assertion before platform reconciliation so the
+# expired-token check runs near expiry without waiting 10 minutes inside Chainsaw, then deletes the
+# temporary namespace so no-secret and Helm install see a clean cluster.
+premint_assertion_expiring_token() {
+  selects_suite keycloak-client-assertion || return 0
+  ! leaves_out keycloak || return 0
+  local token_file=$state_dir/assertion-expiring-token
+  kubectl create namespace keycloak-client-assertion >/dev/null
+  kubectl -n keycloak-client-assertion create serviceaccount assertion >/dev/null
+  (
+    umask 077
+    kubectl -n keycloak-client-assertion create token assertion \
+      --audience http://keycloak.keycloak.svc.cluster.local:8080/realms/e2e \
+      --duration 10m >"$token_file"
+  )
+  kubectl delete namespace keycloak-client-assertion --wait=true >/dev/null
+  export BAUKIT_E2E_ASSERTION_EXPIRING_TOKEN=$token_file
+}
+
+maybe_start_shared_tenant_postgres() {
+  [[ -z $shared_pg_pid ]] || return 0
+  selects_suite node-drain || return 0
+  ! leaves_out cnpg && ! leaves_out postgres && ! leaves_out tenant || return 0
+  local pg_image tenant_ready
+  pg_image=$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}' 2>/dev/null || true)
+  tenant_ready=$(kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io e2e-tenant \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  [[ -n $pg_image && $tenant_ready == True ]] || return 0
+  printf 'Pre-warming shared tenant CNPG cluster e2e-shared-postgres\n'
+  "$e2e_dir/trace-fixture.sh" database e2e-tenant e2e-shared-postgres \
+    >"$state_dir/shared-tenant-postgres.log" 2>&1 &
+  shared_pg_pid=$!
 }
 
 apply_runtime_identity() {
@@ -575,6 +694,7 @@ wait_for_platform() {
   local deadline=$((SECONDS + ${ready_timeout%m} * 60)) stalled failed counts=$state_dir/failed-polls
   until kubectl wait kustomizations.kustomize.toolkit.fluxcd.io -A --all \
     --for=condition=Ready --timeout="${ready_poll_seconds}s" >/dev/null 2>&1; do
+    maybe_start_shared_tenant_postgres
     stalled=$(stalled_releases)
     failed=$(persistent_failures "$counts" "$(failed_kustomizations)")
     if [[ -n $stalled || -n $failed ]] || ((SECONDS >= deadline)); then
@@ -584,6 +704,7 @@ wait_for_platform() {
       return 1
     fi
   done
+  maybe_start_shared_tenant_postgres
   if ! kubectl wait helmreleases.helm.toolkit.fluxcd.io -A --all \
     --for=condition=Ready --timeout=5m >/dev/null; then
     report_not_ready
@@ -696,21 +817,32 @@ main() {
   if needs_trace_fixture; then
     printf 'Building the trace fixture images\n'
     "$e2e_dir/trace-fixture.sh" build "$state_dir"
+    if [[ -z ${BAUKIT_CLI:-} || ! -x ${BAUKIT_CLI:-} ]]; then
+      export BAUKIT_CLI=${TRACE_E2E_CLI_TARGET:-$repo_root/cli/target/trace-e2e}/debug/baukit
+    fi
     export TLA2TOOLS_JAR=$tla2tools_jar
   fi
   build_observe_cli
   started=$SECONDS
   create_cluster
+  premint_assertion_expiring_token
   sample_stats &
   stats_pid=$!
   serve_snapshot
-  import_echo_image
-  if needs_trace_fixture; then "$e2e_dir/trace-fixture.sh" import "$cluster_name"; fi
+  push_echo_images
+  if needs_trace_fixture; then "$e2e_dir/trace-fixture.sh" push "127.0.0.1:${local_registry_port}"; fi
   check_pod_security_default
-  install_flux
   apply_runtime_identity
   apply_keycloak_identity
+  install_flux
   wait_for_platform
+  if [[ -n $shared_pg_pid ]]; then
+    if ! wait "$shared_pg_pid"; then
+      cat "$state_dir/shared-tenant-postgres.log" >&2 || true
+      return 1
+    fi
+    shared_pg_pid=
+  fi
   printf 'Platform Ready after %ss\n' "$((SECONDS - started))"
   run_tests
   sign_continuity_records

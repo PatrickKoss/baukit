@@ -1,6 +1,5 @@
 //! The consent routes and the Global Privacy Control middleware over an in-memory store.
-#[path = "consent/memory.rs"]
-mod memory;
+use crate::memory;
 
 use axum::{
     Router,

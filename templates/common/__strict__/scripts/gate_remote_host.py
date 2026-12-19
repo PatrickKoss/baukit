@@ -26,7 +26,7 @@ import tarfile
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,6 +36,25 @@ from process_runner import run_process, start_process
 EVENT_PREFIX = "baukit-gate-remote: "
 REF_ROOT = "refs/baukit-gate"
 DEPENDENCY_DIRECTORY = "git-dependencies"
+CACHES_DIRECTORY = "caches"
+SHARED_CACHES_DIRECTORY = "shared-caches"
+MUTANTS_TARGET_DIRECTORY = "mutants-target"
+MUTANTS_TARGET_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
+STAMP_FILE = ".stamp"
+SCCACHE_CACHE_SIZE_DEFAULT = "10G"
+CCACHE_MAXSIZE_DEFAULT = "5G"
+SHARED_CACHE_LIMITS_GB = {
+    "sccache": 10,
+    "ccache": 5,
+    "gradle-build-cache": 5,
+}
+SHARED_CACHE_VARIABLES = (
+    "SCCACHE_DIR",
+    "SCCACHE_CACHE_SIZE",
+    "CCACHE_DIR",
+    "CCACHE_MAXSIZE",
+    "BAUKIT_QA_GRADLE_BUILD_CACHE",
+)
 SHARD_VARIABLE = "BAUKIT_GATE_SHARD"
 PLAYWRIGHT_IMAGE_VARIABLE = "BAUKIT_PLAYWRIGHT_IMAGE"
 MEMORY_VARIABLE = "BAUKIT_GATE_MEMORY_BYTES"
@@ -118,7 +137,9 @@ def environment(host: dict, trusted: Path) -> dict[str, str]:
     kept = {
         name: value
         for name, value in os.environ.items()
-        if name in KEPT_VARIABLES or name.startswith(("XDG_", "LC_"))
+        if name in KEPT_VARIABLES
+        or name.startswith(("XDG_", "LC_"))
+        or (name in SHARED_CACHE_VARIABLES and value)
     }
     kept.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={kept['XDG_RUNTIME_DIR']}/bus")
     kept["PATH"] = os.pathsep.join([*map(expanded, host["path"]), kept.get("PATH", os.defpath)])
@@ -458,23 +479,214 @@ def remove_abandoned_containers(root: Path, env: dict[str, str]) -> None:
             raise RuntimeError("docker does not answer")
 
 
-def remove_unused_checkouts(root: Path, floor_gb: int, link: Link) -> None:
-    """Removes kept checkouts until `root` has enough space, the one unused for the longest time
-    first. One that a gate used within a day stays."""
-    for left in root.glob(f"{REMOVED_PREFIX}*"):
+def shared_cache_defaults(root: Path) -> dict[str, str]:
+    """Default host-wide tool cache locations and size caps below `root`."""
+    shared = root / SHARED_CACHES_DIRECTORY
+    return {
+        "SCCACHE_DIR": str(shared / "sccache"),
+        "SCCACHE_CACHE_SIZE": SCCACHE_CACHE_SIZE_DEFAULT,
+        "CCACHE_DIR": str(shared / "ccache"),
+        "CCACHE_MAXSIZE": CCACHE_MAXSIZE_DEFAULT,
+        "BAUKIT_QA_GRADLE_BUILD_CACHE": str(shared / "gradle-build-cache"),
+    }
+
+
+def remove_tree(path: Path, parent: Path | None = None) -> None:
+    """Moves `path` aside atomically under `parent` and deletes it."""
+    removed = Path(tempfile.mkdtemp(prefix=REMOVED_PREFIX, dir=parent or path.parent))
+    path.rename(removed / path.name)
+    shutil.rmtree(removed, ignore_errors=True)
+
+
+def clean_removed(directory: Path) -> None:
+    if not directory.is_dir():
+        return
+    for left in directory.glob(f"{REMOVED_PREFIX}*"):
         shutil.rmtree(left, ignore_errors=True)
-    used = sorted((file.stat().st_mtime, file.parent) for file in root.glob(f"*/{USED_FILE}"))
+
+
+def directory_bytes(path: Path) -> int:
+    total = 0
+    for root_dir, _, files in os.walk(path):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(root_dir, name)).st_size
+    return total
+
+
+def rustc_version(checkout: Path, env: Mapping[str, str]) -> str:
+    if shutil.which("rustc", path=env.get("PATH")) is None:
+        return "absent"
+    try:
+        result = run_process(
+            ["rustc", "-vV"],
+            cwd=checkout,
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "absent"
+    return result.stdout.strip() if result.returncode == 0 else "absent"
+
+
+def cargo_lock_hashes(checkout: Path) -> dict[str, str]:
+    """SHA-256 of every tracked Cargo.lock in `checkout`, or top-level lockfiles without git."""
+    files: list[str] = []
+    if (checkout / ".git").exists():
+        result = run_process(
+            ["git", "-C", str(checkout), "ls-files", "--", "Cargo.lock", "**/Cargo.lock"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            files = sorted(line for line in result.stdout.splitlines() if line)
+    if not files:
+        files = sorted(
+            path.relative_to(checkout).as_posix()
+            for pattern in ("Cargo.lock", "*/Cargo.lock")
+            for path in checkout.glob(pattern)
+            if path.is_file()
+        )
+    return {
+        relative: hashlib.sha256((checkout / relative).read_bytes()).hexdigest()
+        for relative in files
+        if (checkout / relative).is_file()
+    }
+
+
+def target_stamp(checkout: Path, env: Mapping[str, str]) -> str:
+    payload = {"locks": cargo_lock_hashes(checkout), "rustc": rustc_version(checkout, env)}
+    return json.dumps(payload, sort_keys=True) + "\n"
+
+
+def prepare_stamped_target(target: Path, stamp: str) -> bool:
+    """Ensures `target` matches `stamp`, clearing an outdated directory safely.
+
+    Returns True when an existing directory was invalidated.
+    """
+    clean_removed(target.parent)
+    stamp_file = target / STAMP_FILE
+    current = None
+    with contextlib.suppress(OSError):
+        current = stamp_file.read_text(encoding="utf-8")
+    if current == stamp:
+        return False
+    invalidated = target.exists()
+    if invalidated:
+        remove_tree(target, target.parent)
+    target.mkdir(parents=True, exist_ok=True)
+    stamp_file.write_text(stamp, encoding="utf-8")
+    return invalidated
+
+
+def prepare_caches(root: Path, directory: Path, checkout: Path, env: Mapping[str, str]) -> None:
+    """Prepares warm per-product and shared host caches outside `checkout`."""
+    (directory / USED_FILE).touch()
+    managed = directory / CACHES_DIRECTORY / MUTANTS_TARGET_DIRECTORY
+    if env.get(MUTANTS_TARGET_VARIABLE) == str(managed):
+        prepare_stamped_target(managed, target_stamp(checkout, env))
+    defaults = shared_cache_defaults(root)
+    for variable in ("SCCACHE_DIR", "CCACHE_DIR", "BAUKIT_QA_GRADLE_BUILD_CACHE"):
+        if env.get(variable) == defaults[variable]:
+            Path(defaults[variable]).mkdir(parents=True, exist_ok=True)
+
+
+def prune_oversized_shared_caches(
+    root: Path, limits_gb: Mapping[str, int] = SHARED_CACHE_LIMITS_GB
+) -> None:
+    shared = root / SHARED_CACHES_DIRECTORY
+    clean_removed(shared)
+    for name, limit_gb in limits_gb.items():
+        cache = shared / name
+        if cache.is_dir() and directory_bytes(cache) > limit_gb * BYTES_PER_GB:
+            print(f"gate: pruning oversized shared cache {cache} on this host", flush=True)
+            remove_tree(cache, shared)
+
+
+def prune_stale_checkouts(
+    root: Path,
+    floor_gb: int,
+    link: Link,
+    used: list[tuple[float, Path]],
+    active_repository: str | None,
+) -> None:
     for last, directory in used:
+        if directory.name == active_repository:
+            continue
         recent = time.time() - last < SECONDS_PER_DAY
         if recent or link.lost() or not short_mounts([root], floor_gb, free_bytes):
             return
-        removed = Path(tempfile.mkdtemp(prefix=REMOVED_PREFIX, dir=root))
-        directory.rename(removed / directory.name)
         print(f"gate: removing the unused checkout {directory} on this host", flush=True)
-        shutil.rmtree(removed, ignore_errors=True)
+        remove_tree(directory, root)
 
 
-def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) -> str | None:
+def prune_product_caches(
+    root: Path,
+    floor_gb: int,
+    link: Link,
+    used: list[tuple[float, Path]],
+    active_repository: str | None,
+) -> None:
+    for _, directory in used:
+        if directory.name == active_repository or not directory.exists():
+            continue
+        caches = directory / CACHES_DIRECTORY
+        if not caches.is_dir():
+            continue
+        if link.lost() or not short_mounts([root], floor_gb, free_bytes):
+            return
+        print(f"gate: removing cached artifacts {caches} on this host", flush=True)
+        remove_tree(caches, directory)
+
+
+def prune_shared_caches(root: Path, floor_gb: int, link: Link) -> None:
+    shared = root / SHARED_CACHES_DIRECTORY
+    if not shared.is_dir():
+        return
+    entries = [
+        path
+        for path in shared.iterdir()
+        if path.is_dir() and not path.name.startswith(REMOVED_PREFIX)
+    ]
+    for cache in sorted(entries, key=directory_bytes, reverse=True):
+        if link.lost() or not short_mounts([root], floor_gb, free_bytes):
+            return
+        print(f"gate: removing shared cache {cache} on this host", flush=True)
+        remove_tree(cache, shared)
+
+
+def remove_unused_checkouts(
+    root: Path, floor_gb: int, link: Link, active_repository: str | None = None
+) -> None:
+    """Frees disk below `root` until above `floor_gb`, never removing `active_repository`."""
+    clean_removed(root)
+    for caches in root.glob(f"*/{CACHES_DIRECTORY}"):
+        clean_removed(caches)
+    prune_oversized_shared_caches(root)
+    if floor_gb <= 0 or link.lost() or not short_mounts([root], floor_gb, free_bytes):
+        return
+    used = sorted((file.stat().st_mtime, file.parent) for file in root.glob(f"*/{USED_FILE}"))
+    prune_stale_checkouts(root, floor_gb, link, used, active_repository)
+    if link.lost() or not short_mounts([root], floor_gb, free_bytes):
+        return
+    prune_product_caches(root, floor_gb, link, used, active_repository)
+    if link.lost() or not short_mounts([root], floor_gb, free_bytes):
+        return
+    prune_shared_caches(root, floor_gb, link)
+
+
+def disk_shortage(
+    root: Path,
+    floor_gb: int,
+    env: dict[str, str],
+    link: Link,
+    active_repository: str | None = None,
+) -> str | None:
     """Why the step would run out of disk here. The floor is the one the gate has for its host."""
     if floor_gb <= 0:
         return None
@@ -482,7 +694,7 @@ def disk_shortage(root: Path, floor_gb: int, env: dict[str, str], link: Link) ->
     paths = checked_paths(root, docker_root(lambda command: docker(*command[1:])))
     if docker.hangs:
         return "docker does not answer"
-    remove_unused_checkouts(root, floor_gb, link)
+    remove_unused_checkouts(root, floor_gb, link, active_repository)
     short = [
         f"{mount.path} has {mount.free_bytes / BYTES_PER_GB:.1f} GB free"
         for mount in short_mounts(paths, floor_gb, free_bytes)
@@ -525,12 +737,16 @@ def dependency_variables(directory: Path, dependencies: dict[str, str]) -> dict[
 class StepRun:
     def __init__(self, request: dict, root: Path, link: Link, unit: str):
         self.request = request
+        self.root = root
         self.link = link
         self.unit = unit
         self.directory = root / request["repository"]
         self.repository = Repository(self.directory)
         self.log_directory = self.directory / "gate"
+        mutants_target = self.directory / CACHES_DIRECTORY / MUTANTS_TARGET_DIRECTORY
         self.env = {
+            **shared_cache_defaults(root),
+            MUTANTS_TARGET_VARIABLE: str(mutants_target),
             **environment(request["host"], self.repository.checkout),
             **dependency_variables(self.directory, request.get("git_dependencies", {})),
             **worker_variables(request),
@@ -589,6 +805,7 @@ class StepRun:
         if shard is not None:
             self.env[SHARD_VARIABLE] = shard
         self.repository.check_out(self.request["run"])
+        prepare_caches(self.root, self.directory, self.repository.checkout, self.env)
         shutil.rmtree(self.log_directory, ignore_errors=True)
         self.log_directory.mkdir()
         steps = self.request["steps"]
@@ -622,7 +839,7 @@ def refusal(request: dict, root: Path, env: dict[str, str], link: Link) -> str |
         kept = f" and {reserve} GiB must stay free" if reserve else ""
         return f"{free:.1f} GiB free, the step may take {limit} GiB{kept}"
     remove_abandoned_containers(root, env)
-    return disk_shortage(root, request["disk_floor_gb"], env, link)
+    return disk_shortage(root, request["disk_floor_gb"], env, link, request["repository"])
 
 
 def run(request: dict, root: Path, link: Link) -> int:

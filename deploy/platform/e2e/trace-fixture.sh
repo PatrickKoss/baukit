@@ -4,16 +4,18 @@
 #
 #   trace-fixture.sh build STATE_DIR
 #   trace-fixture.sh import CLUSTER
+#   trace-fixture.sh push REGISTRY
 #   trace-fixture.sh database NAMESPACE NAME [INSTANCES]
-#   trace-fixture.sh values RELEASE DATABASE
-#   trace-fixture.sh install NAMESPACE RELEASE DATABASE
+#   trace-fixture.sh shared-database NAMESPACE CLUSTER DB_NAME [SECRET_NAME]
+#   trace-fixture.sh values RELEASE DATABASE [DB_NAME]
+#   trace-fixture.sh install NAMESPACE RELEASE DATABASE [DB_NAME]
 #   trace-fixture.sh traffic NAMESPACE RELEASE ROUNDS
 #   trace-fixture.sh evict NAMESPACE RELEASE
 #   trace-fixture.sh mark NAMESPACE RELEASE
 #   trace-fixture.sh outage-seen NAMESPACE RELEASE
-#   trace-fixture.sh collect NAMESPACE RELEASE DATABASE OUT
+#   trace-fixture.sh collect NAMESPACE RELEASE DATABASE OUT [DB_NAME]
 #   trace-fixture.sh otlp NAMESPACE RELEASE
-#   trace-fixture.sh uninstall NAMESPACE RELEASE DATABASE
+#   trace-fixture.sh uninstall NAMESPACE RELEASE DATABASE [DB_NAME]
 #
 # build generates the product with --backend --worker under STATE_DIR and builds its api, worker and
 # migrate images with BAUKIT_TRACE_VALIDATION=1. import loads them into the k3d cluster and removes
@@ -65,6 +67,60 @@ import_images() {
   local images=("$image_repository:$image_tag" "$image_repository-worker:$image_tag" "$image_repository-migrate:$image_tag")
   k3d image import -c "$1" "${images[@]}" >/dev/null
   docker image rm "${images[@]}" >/dev/null
+}
+
+push_images() {
+  local registry=$1 images=("$image_repository:$image_tag" "$image_repository-worker:$image_tag" "$image_repository-migrate:$image_tag")
+  local img pushed=() pids=() rc=0 pid
+  for img in "${images[@]}"; do
+    local remote="$registry/${img#localhost/}"
+    docker tag "$img" "$remote"
+    pushed+=("$remote")
+    docker push -q "$remote" >/dev/null &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || rc=1
+  done
+  docker image rm "${pushed[@]}" "${images[@]}" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+validate_db_name() {
+  [[ $1 =~ ^[a-z][a-z0-9_]*$ ]] || {
+    printf 'invalid database name: %s\n' "$1" >&2
+    return 2
+  }
+}
+
+shared_database() {
+  local namespace=$1 cluster=$2 db_name=$3 secret_name=${4:-$3-db-url}
+  validate_db_name "$db_name"
+  if kubectl -n "$namespace" get cluster "$cluster" >/dev/null 2>&1; then
+    kubectl -n "$namespace" wait cluster/"$cluster" --for=condition=Ready --timeout="$database_timeout"
+  else
+    database "$namespace" "$cluster" 1
+  fi
+  local pod
+  pod=$(primary "$namespace" "$cluster")
+  kubectl -n "$namespace" exec "$pod" -c postgres -- \
+    psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$db_name' AND pid <> pg_backend_pid();" \
+    >/dev/null
+  kubectl -n "$namespace" exec "$pod" -c postgres -- \
+    psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$db_name\";" >/dev/null
+  kubectl -n "$namespace" exec "$pod" -c postgres -- \
+    psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$db_name\" OWNER app;" >/dev/null
+  local base_uri db_uri
+  base_uri=$(kubectl -n "$namespace" get secret "$cluster-app" -o jsonpath='{.data.uri}' | base64 -d)
+  db_uri=$(python3 -c '
+import sys, urllib.parse
+u = urllib.parse.urlsplit(sys.argv[1])
+print(urllib.parse.urlunsplit((u.scheme, u.netloc, "/" + sys.argv[2], u.query, u.fragment)))
+' "$base_uri" "$db_name")
+  kubectl -n "$namespace" create secret generic "$secret_name" \
+    --from-literal="TRACE_FIXTURE__DATABASE__URL=$db_uri" \
+    --dry-run=client -o yaml | kubectl -n "$namespace" apply -f - >/dev/null
 }
 
 database() {
@@ -157,20 +213,34 @@ YAML
 # Chart values for RELEASE against the CNPG cluster DATABASE. The trace build refuses staging and
 # production, so the release runs as local.
 values() {
-  local release=$1 database=$2
+  local release=$1 database=$2 db_name=${3:-}
   cat <<YAML
 fullnameOverride: $release
 product: $product
 deploymentEnvironment: local
 podLabels:
   baukit.dev/e2e-database: $database
+YAML
+  if [[ -z $db_name ]]; then
+    cat <<YAML
 backing:
   postgres:
     mode: dedicated
     dedicated:
       clusterName: $database
+YAML
+  fi
+  cat <<YAML
 config:
   otlpEndpoint: $collector_endpoint
+YAML
+  if [[ -n $db_name ]]; then
+    cat <<YAML
+  existingSecretRefs:
+    - name: $release-db-url
+YAML
+  fi
+  cat <<YAML
   overrides:
     # The workload calls the API directly, without an ingress hop.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: 0
@@ -190,11 +260,23 @@ networkPolicy:
               app.kubernetes.io/name: otel-collector
       ports:
         - {protocol: TCP, port: 4317}
+YAML
+  if [[ -n $db_name ]]; then
+    cat <<YAML
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: $database
+      ports:
+        - {protocol: TCP, port: 5432}
+YAML
+  fi
+  cat <<YAML
 api:
   image:
     repository: $image_repository
     tag: $image_tag
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
   env:
     - {name: BAUKIT_TRACE_DIR, value: /traces}
   volumes:
@@ -216,7 +298,7 @@ worker:
   image:
     repository: $image_repository-worker
     tag: $image_tag
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
   command: [/app/worker]
   env:
     - {name: BAUKIT_TRACE_DIR, value: /traces}
@@ -231,7 +313,7 @@ migration:
   image:
     repository: $image_repository-migrate
     tag: $image_tag
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
   command: [/app/migrate]
 YAML
 }
@@ -336,12 +418,12 @@ YAML
 }
 
 install() {
-  local namespace=$1 release=$2 database=$3
+  local namespace=$1 release=$2 database=$3 db_name=${4:-}
   rm -f "$mark_dir/$release.evicted"
   kubectl -n "$namespace" create configmap "$release-workload" --from-file="$e2e_dir/trace_workload.py" \
     --dry-run=client -o yaml | kubectl -n "$namespace" apply -f - >/dev/null
   workload_volume "$release" | kubectl -n "$namespace" apply -f - >/dev/null
-  values "$release" "$database" | helm upgrade --install "$release" "$chart" --namespace "$namespace" \
+  values "$release" "$database" "$db_name" | helm upgrade --install "$release" "$chart" --namespace "$namespace" \
     --values - --wait --timeout "$install_timeout"
   workload "$release" | kubectl -n "$namespace" apply -f - >/dev/null
 }
@@ -432,12 +514,12 @@ stop_traffic() {
 }
 
 copy_traces() {
-  local namespace=$1 release=$2 database=$3 traces=$4 pod
+  local namespace=$1 release=$2 database=$3 traces=$4 db_name=${5:-app} pod
   mkdir -p "$traces"
   pod=$(workload_pod "$namespace" "$release")
   kubectl -n "$namespace" exec "$pod" -- tar -C /traces -cf - . | tar -C "$traces" -xf -
   kubectl -n "$namespace" exec "$(primary "$namespace" "$database")" -c postgres -- \
-    psql -U postgres -d app -XtAq -v ON_ERROR_STOP=1 -c 'SELECT line FROM baukit_trace_events ORDER BY seq' \
+    psql -U postgres -d "$db_name" -XtAq -v ON_ERROR_STOP=1 -c 'SELECT line FROM baukit_trace_events ORDER BY seq' \
     >"$traces/database.ndjson"
 }
 
@@ -458,20 +540,34 @@ check_collect() {
 
 # Usage: check_traces RELEASE OUT. Validates the files in OUT/traces.
 check_traces() {
-  local release=$1 out=$2 status=0
-  local baukit=${BAUKIT_E2E_BAUKIT_BIN:-$repo_root/cli/target/trace-e2e/debug/baukit}
+  local release=$1 out=$2 status=0 baukit=${BAUKIT_E2E_BAUKIT_BIN:-}
+  case $out in
+    /*) ;;
+    *) out=$PWD/$out ;;
+  esac
+  if [[ -z $baukit ]]; then
+    if [[ -n ${BAUKIT_CLI:-} && -x $BAUKIT_CLI ]]; then
+      baukit=$BAUKIT_CLI
+    else
+      baukit=$repo_root/cli/target/trace-e2e/debug/baukit
+    fi
+  fi
   python3 "$e2e_dir/trace_mid_history.py" "$out/traces" "$mark_dir/$release.evicted" "$out/left-out" || return 1
   (cd "$repo_root" && "$baukit" models trace --collect "$out/traces" --models models) >"$out/collect.log" 2>&1 ||
     status=$?
   check_collect "$out/collect.log" || status=1
-  [[ $status == 0 ]] || { printf 'trace validation failed; see %s/collect.log\n' "$out" >&2; return 1; }
+  if [[ $status != 0 ]]; then
+    tail -n 40 "$out/collect.log" >&2 || true
+    printf 'trace validation failed; see %s/collect.log\n' "$out" >&2
+    return 1
+  fi
 }
 
 collect() {
-  local namespace=$1 release=$2 database=$3 out=$4
+  local namespace=$1 release=$2 database=$3 out=$4 db_name=${5:-app}
   mkdir -p "$out"
   stop_traffic "$namespace" "$release"
-  copy_traces "$namespace" "$release" "$database" "$out/traces"
+  copy_traces "$namespace" "$release" "$database" "$out/traces" "$db_name"
   check_traces "$release" "$out"
 }
 
@@ -507,13 +603,28 @@ otlp() {
 }
 
 uninstall() {
-  local namespace=$1 release=$2 database=$3
+  local namespace=$1 release=$2 database=$3 db_name=${4:-}
   kubectl -n "$namespace" delete job "$release-workload" --ignore-not-found --wait=false --cascade=foreground
   helm uninstall "$release" --namespace "$namespace" --ignore-not-found --wait --timeout 3m || true
   kubectl -n "$namespace" delete networkpolicy,configmap "$release-workload" --ignore-not-found
   kubectl -n "$namespace" delete pvc "$release-traces" --ignore-not-found --wait=false
-  kubectl -n "$namespace" delete cluster "$database" --ignore-not-found --wait=true --timeout=4m
-  kubectl -n "$namespace" delete networkpolicy "$database" --ignore-not-found
+  if [[ -n $db_name ]]; then
+    validate_db_name "$db_name"
+    local pod
+    pod=$(primary "$namespace" "$database" 2>/dev/null || true)
+    if [[ -n $pod ]]; then
+      kubectl -n "$namespace" exec "$pod" -c postgres -- \
+        psql -U postgres -d postgres -c \
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$db_name' AND pid <> pg_backend_pid();" \
+        >/dev/null 2>&1 || true
+      kubectl -n "$namespace" exec "$pod" -c postgres -- \
+        psql -U postgres -d postgres -c "DROP DATABASE IF EXISTS \"$db_name\";" >/dev/null 2>&1 || true
+    fi
+    kubectl -n "$namespace" delete secret "$release-db-url" --ignore-not-found
+  else
+    kubectl -n "$namespace" delete cluster "$database" --ignore-not-found --wait=true --timeout=4m
+    kubectl -n "$namespace" delete networkpolicy "$database" --ignore-not-found
+  fi
 }
 
 main() {
@@ -522,18 +633,20 @@ main() {
   case "$command:$#" in
     build:1) build "$@" ;;
     import:1) import_images "$@" ;;
+    push:1) push_images "$@" ;;
     database:2 | database:3) database "$@" ;;
-    values:2) values "$@" ;;
-    install:3) install "$@" ;;
+    shared-database:3 | shared-database:4) shared_database "$@" ;;
+    values:2 | values:3) values "$@" ;;
+    install:3 | install:4) install "$@" ;;
     traffic:3) traffic "$@" ;;
     evict:2) evict "$@" ;;
     mark:2) mark "$@" ;;
     outage-seen:2) outage_seen "$@" ;;
     last-round:0) last_round ;;
     failed-after:1) failed_after "$@" ;;
-    collect:4) collect "$@" ;;
+    collect:4 | collect:5) collect "$@" ;;
     otlp:2) otlp "$@" ;;
-    uninstall:3) uninstall "$@" ;;
+    uninstall:3 | uninstall:4) uninstall "$@" ;;
     check-traces:2) check_traces "$@" ;;
     check-collect:1) check_collect "$@" ;;
     workload:1) workload "$@" ;;

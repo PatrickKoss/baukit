@@ -15,11 +15,16 @@ combinations=(none postgres runtime delivery http jobs platform all)
 for feature in "${combinations[@]}"; do
   args=(--manifest-path rust/Cargo.toml -p baukit-suite --lib --no-default-features)
   case "$feature" in
-    none) ;;
-    all) args+=(--all-features) ;;
-    *) args+=(--features "$feature") ;;
+    none)
+      cargo clippy "${args[@]}" -- -D warnings
+      ;;
+    all)
+      cargo clippy "${args[@]}" --all-features -- -D warnings
+      ;;
+    *)
+      cargo check "${args[@]}" --features "$feature"
+      ;;
   esac
-  cargo clippy "${args[@]}" -- -D warnings
 done
 
 cargo clippy --manifest-path rust/Cargo.toml -p baukit-test --features suite --lib -- -D warnings

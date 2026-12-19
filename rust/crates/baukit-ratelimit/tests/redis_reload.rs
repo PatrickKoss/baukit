@@ -24,7 +24,7 @@ use support::{
 use tokio::net::TcpSocket;
 use tokio_rustls::TlsAcceptor;
 
-mod support;
+use crate::support;
 
 const USER: &str = "app";
 const CLOSE_NOTICE: Duration = Duration::from_millis(300);
@@ -427,7 +427,10 @@ async fn rotate_password(
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_rotated_acl_password_fails_no_decision() -> TestResult {
-    let fixture = baukit_test::start_redis().await?;
+    let fixture = baukit_test::RedisTestOptions::new()
+        .with_own_container("mutates server-wide Redis ACL users and kills client sessions")
+        .start()
+        .await?;
     let mut admin = redis::Client::open(fixture.connection_url())?
         .get_multiplexed_async_connection()
         .await?;
@@ -475,7 +478,10 @@ async fn a_rotated_acl_password_fails_no_decision_after_a_failover() -> TestResu
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_expired_login_costs_one_reconnect_and_no_decision() -> TestResult {
-    let fixture = baukit_test::start_redis().await?;
+    let fixture = baukit_test::RedisTestOptions::new()
+        .with_own_container("mutates server-wide Redis ACL users and kills client sessions")
+        .start()
+        .await?;
     let mut admin = redis::Client::open(fixture.connection_url())?
         .get_multiplexed_async_connection()
         .await?;

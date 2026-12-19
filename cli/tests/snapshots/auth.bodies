@@ -7783,7 +7783,19 @@ appId: ${APP_ID}
     timeout: 30000
 - assertNotVisible: Something went wrong
 
-=== 443 mobile/.maestro/shared/sign-in.yaml
+=== 299 mobile/.maestro/shared/sign-in-bootstrap.yaml
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: Sign in with local Keycloak
+    timeout: 30000
+- openLink: snapshot-app://qa-session-bootstrap#access_token=${QA_SESSION_ACCESS_TOKEN}&expires_in=${QA_SESSION_EXPIRES_IN}
+- extendedWaitUntil:
+    visible:
+      id: screen</>
+    timeout: 30000
+
+=== 443 mobile/.maestro/shared/sign-in-ui.yaml
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
@@ -7808,12 +7820,24 @@ appId: ${APP_ID}
       id: screen</>
     timeout: 30000
 
-=== 86 mobile/.maestro/smoke.yaml
+=== 304 mobile/.maestro/shared/sign-in.yaml
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP !== 'undefined' && QA_SESSION_BOOTSTRAP === '1'}
+    file: sign-in-bootstrap.yaml
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP === 'undefined' || QA_SESSION_BOOTSTRAP !== '1'}
+    file: sign-in-ui.yaml
+
+=== 89 mobile/.maestro/smoke.yaml
 appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
-- runFlow: shared/sign-in.yaml
+- runFlow: shared/sign-in-ui.yaml
 
 === 1568 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
@@ -8093,9 +8117,10 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 382 mobile/app/+native-intent.ts
+=== 562 mobile/app/+native-intent.ts
 import { appScheme } from '../src/app-scheme';
 import { OIDC_REDIRECT_PATH } from '../src/product';
+import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
 export function redirectSystemPath({
   path,
@@ -8103,6 +8128,8 @@ export function redirectSystemPath({
   readonly path: string;
   readonly initial: boolean;
 }): string {
+  const adapterTarget = applySignInRedirector(path);
+  if (adapterTarget !== undefined) return adapterTarget;
   const route = path.split(/[?#]/, 1)[0];
   return route === `${appScheme()}://${OIDC_REDIRECT_PATH}` || route === `/${OIDC_REDIRECT_PATH}`
     ? '/'
@@ -8264,7 +8291,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 3962 mobile/app.config.ts
+=== 4048 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -8339,6 +8366,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     revenueCat,
     legal,
     clerkPublishableKey: typeof configuredKey === 'string' ? configuredKey : '',
+    ...(isQaBuild && buildVariant === undefined ? { qaSessionBootstrap: true } : {}),
     oidcIssuer:
       typeof configuredIssuer === 'string'
         ? configuredIssuer
@@ -8472,7 +8500,7 @@ module.exports = {
   transformIgnorePatterns: [],
 };
 
-=== 587 mobile/knip.json
+=== 623 mobile/knip.json
 {
   "include": [
     "files",
@@ -8491,7 +8519,8 @@ module.exports = {
     "app.config.ts!",
     "metro.config.js!",
     "plugins/*.cjs!",
-    "scripts/*.mjs!"
+    "scripts/*.mjs!",
+    "src/sign-in/qa-bootstrap.ts!"
   ],
   "project": [
     "{app,src}/**/*.{ts,tsx}!",
@@ -8506,7 +8535,7 @@ module.exports = {
   "jest": false
 }
 
-=== 1073 mobile/metro.config.js
+=== 2016 mobile/metro.config.js
 import path from 'node:path';
 import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
@@ -8531,6 +8560,27 @@ config.resolver.blockList = [
   ...(Array.isArray(existingBlockList) ? existingBlockList : [existingBlockList]),
   ignoredSiblings,
 ].filter(Boolean);
+
+// QA builds swap the fail-closed sign-in client hook for the QA session bootstrap module;
+// production, development, and APP_VARIANT builds never bundle QA bootstrap code.
+const qaSessionBootstrap =
+  process.env.BAUKIT_QA_BUILD === '1' && (process.env.APP_VARIANT ?? '') === '';
+const signInClientHook = path.join(import.meta.dirname, 'src', 'sign-in', 'client-hook.ts');
+const qaSessionBootstrapHook = path.join(import.meta.dirname, 'src', 'sign-in', 'qa-bootstrap.ts');
+const upstreamResolveRequest = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const resolved = (upstreamResolveRequest ?? context.resolveRequest)(
+    context,
+    moduleName,
+    platform,
+  );
+  if (resolved.type === 'sourceFile') {
+    if (qaSessionBootstrap && resolved.filePath === signInClientHook) {
+      return { type: 'sourceFile', filePath: qaSessionBootstrapHook };
+    }
+  }
+  return resolved;
+};
 
 export default config;
 
@@ -9513,116 +9563,79 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1266 mobile/scripts/qa/build-cache.init.gradle
-// Gradle's local build cache lives in GRADLE_USER_HOME, which worktrees share. A cached
-// processManifest output holds absolute paths of the checkout that stored it, and Expo's
-// maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
+=== 2840 mobile/scripts/qa/build-cache.init.gradle
+// Keep the local build cache in a caller-provided directory, or fall back to a shared
+// host-wide cache namespaced by Gradle version so incompatible versions never collide.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+def xdgCache = System.getenv('XDG_CACHE_HOME')
+def defaultCacheBase = xdgCache ? new File(xdgCache, 'baukit/gradle-build-cache')
+  : new File(System.getProperty('user.home'), '.cache/baukit/gradle-build-cache')
 
-// Checkouts and hosts share a remote cache, which an init script of the host configures. These
-// Android Gradle plugin tasks write absolute paths of the checkout into their outputs, and Gradle
-// can't keep one task out of the remote cache only. https://docs.gradle.org/current/userguide/build_cache.html
+// Android Gradle plugin tasks whose outputs embed absolute checkout paths; excluding them from
+// both local and remote build caches lets checkouts and CI runs share a build cache safely.
+// https://docs.gradle.org/current/userguide/build_cache.html
 def holdsCheckoutPaths = ~/process\w*Manifest|(merge|package|verify)\w*Resources|compile\w*LibraryResources|extract\w*NativeSymbolTables/
 
-if (directory) {
-  settingsEvaluated { settings ->
-    settings.buildCache {
-      local {
-        setDirectory(new File(directory))
-      }
+def noCcache = (System.getenv('BAUKIT_NO_CCACHE') ?: '').trim().toLowerCase() in ['1', 'true', 'yes']
+
+def hasExecutableOnPath = { String executable ->
+  def pathEnv = System.getenv('PATH') ?: ''
+  for (String entry : pathEnv.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+    if (!entry) continue
+    def candidate = new File(entry, executable)
+    if (candidate.isFile() && candidate.canExecute()) {
+      return true
+    }
+  }
+  return false
+}
+
+def findCmake = { Object android ->
+  if (android == null || !android.hasProperty('defaultConfig')) return null
+  def defaultConfig = android.defaultConfig
+  if (defaultConfig == null || !defaultConfig.hasProperty('externalNativeBuild')) return null
+  def externalNativeBuild = defaultConfig.externalNativeBuild
+  if (externalNativeBuild == null || !externalNativeBuild.hasProperty('cmake')) return null
+  return externalNativeBuild.cmake
+}
+
+def useCcache = !noCcache && hasExecutableOnPath('ccache')
+
+settingsEvaluated { settings ->
+  def cacheDir = directory ? new File(directory)
+    : new File(defaultCacheBase, "gradle-${settings.gradle.gradleVersion}")
+  settings.buildCache {
+    local {
+      setDirectory(cacheDir)
     }
   }
 }
 
 projectsLoaded { build ->
-  if (build.settings.buildCache.remote?.enabled) {
-    build.allprojects { project ->
-      project.tasks.configureEach { task ->
-        if (task.name ==~ holdsCheckoutPaths) {
-          task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
-        }
+  build.allprojects { project ->
+    project.tasks.configureEach { task ->
+      if (task.name ==~ holdsCheckoutPaths) {
+        task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
       }
     }
   }
 }
 
-=== 3011 mobile/scripts/qa/build-ios.sh
-#!/usr/bin/env bash
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
-cd "$root/mobile"
-qa_build_env() { :; }
-qa_install_dependencies() {
-  corepack pnpm --dir "$root/mobile" install --frozen-lockfile
+if (useCcache) {
+  allprojects {
+    afterEvaluate { project ->
+      def cmake = findCmake(project.extensions.findByName('android'))
+      if (cmake == null) return
+      def existing = cmake.arguments ?: []
+      if (!existing.any { it.toString().startsWith('-DCMAKE_C_COMPILER_LAUNCHER=') }) {
+        cmake.arguments('-DCMAKE_C_COMPILER_LAUNCHER=ccache')
+      }
+      if (!existing.any { it.toString().startsWith('-DCMAKE_CXX_COMPILER_LAUNCHER=') }) {
+        cmake.arguments('-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+      }
+    }
+  }
 }
-api_port="${BAUKIT_QA_API_PORT:-18080}"
-keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-18081}"
-local_hooks="$root/mobile/scripts/qa/local.sh"
-# shellcheck source=/dev/null
-[[ ! -f "$local_hooks" ]] || source "$local_hooks"
-isolate_metro_cache() {
-  local key
-  key="$({ env | grep '^EXPO_PUBLIC_' || true; } | LC_ALL=C sort | cksum | cut -d' ' -f1)"
-  export TMPDIR="$state_dir/metro-cache/$key"
-  mkdir -p "$TMPDIR"
-}
-
-[[ "$(uname -s)" == Darwin ]] || { echo "qa: iOS builds require macOS and Xcode" >&2; exit 1; }
-
-export BAUKIT_QA_BUILD=1
-export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
-export EXPO_PUBLIC_OIDC_ISSUER="http://localhost:$keycloak_port/realms/snapshot-app"
-export EXPO_PUBLIC_OIDC_CLIENT_ID="snapshot-app-mobile"
-
-
-if [[ -f "$root/mobile/.env" ]]; then
-  set -a
-  # The developer-owned .env is optional and absent when shellcheck runs.
-  # shellcheck source=/dev/null
-  source "$root/mobile/.env"
-  set +a
-fi
-export BAUKIT_QA_BUILD=1
-export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
-export EXPO_PUBLIC_OIDC_ISSUER="http://localhost:$keycloak_port/realms/snapshot-app"
-export EXPO_PUBLIC_OIDC_CLIENT_ID="snapshot-app-mobile"
-
-
-qa_build_env
-isolate_metro_cache
-qa_install_dependencies
-corepack pnpm --dir "$root/mobile" run tokens
-CI=1 ./node_modules/.bin/expo prebuild --clean --platform ios --no-install
-node scripts/check-data-protection.mjs ios
-(cd "$root/mobile/ios" && pod install)
-
-workspace="$(find "$root/mobile/ios" -maxdepth 1 -name '*.xcworkspace' -print -quit)"
-[[ -n "$workspace" ]] || { echo "qa: Expo did not produce an Xcode workspace" >&2; exit 1; }
-scheme="${BAUKIT_QA_IOS_SCHEME:-}"
-if [[ -z "$scheme" && -f "$root/mobile/app.json" ]]; then
-  scheme="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("expo", {}).get("name", ""))' "$root/mobile/app.json")"
-fi
-[[ -n "$scheme" ]] || scheme="$(basename "$workspace" .xcworkspace)"
-[[ -n "$scheme" ]] || scheme="$(xcodebuild -workspace "$workspace" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')"
-[[ -n "$scheme" ]] || { echo "qa: Xcode workspace has no build scheme" >&2; exit 1; }
-
-mkdir -p "$state_dir"
-NODE_ENV=production xcodebuild \
-  -workspace "$workspace" \
-  -scheme "$scheme" \
-  -configuration Release \
-  -sdk iphonesimulator \
-  -derivedDataPath "$root/mobile/ios-build" \
-  ARCHS="$(uname -m)" \
-  CODE_SIGNING_ALLOWED=NO \
-  build 2>&1 | tee "$state_dir/ios-build.log"
-
-app="$(find "$root/mobile/ios-build/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
-[[ -n "$app" ]] || { echo "qa: iOS build did not produce a Simulator app" >&2; exit 1; }
-printf '%s\n' "$app" > "$state_dir/ios-app"
-echo "qa: built $app"
 
 === 583 mobile/scripts/qa/docker-compose.qa.yml
 services:
@@ -11945,7 +11958,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 1458 mobile/src/native-intent.test.ts
+=== 1524 mobile/src/native-intent.test.ts
 import { redirectSystemPath } from '../app/+native-intent';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { parseAppRoute } from './routes';
@@ -11978,6 +11991,7 @@ describe('OIDC native callback routing', () => {
     `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}-settings`,
     `/settings?next=${PRODUCT_NAME}://oauth`,
     'another-product://oauth?code=authorization-code',
+    `${PRODUCT_NAME}://qa-session-bootstrap#access_token=forged`,
     `/${OIDC_REDIRECT_PATH}/another-route`,
     'not a URL',
     '',
@@ -13268,6 +13282,26 @@ export function parseLegalLinks(configured: unknown): readonly LegalLink[] {
   });
 }
 
+=== 450 mobile/src/sign-in/client-hook.ts
+import type { SecureStoragePort } from '@baukit/auth-native';
+
+import type { SignInClient } from './port';
+
+export interface SignInClientHookOptions {
+  readonly storage: SecureStoragePort;
+  readonly storageKeyPrefix: string;
+  readonly scheme: string;
+  readonly enabled?: boolean;
+  readonly now?: () => number;
+}
+
+export function decorateSignInClient(
+  base: SignInClient,
+  _options: SignInClientHookOptions,
+): SignInClient {
+  return base;
+}
+
 === 1450 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
@@ -13303,6 +13337,19 @@ export interface SignInAdapter {
   readonly providerLabel: string;
   readonly client: SignInClient;
   readonly Provider?: (props: PropsWithChildren) => ReactNode;
+}
+
+=== 351 mobile/src/sign-in/redirect-hook.ts
+type PathRedirector = (path: string) => string | undefined;
+
+let adapterRedirector: PathRedirector | undefined;
+
+export function registerSignInRedirector(redirector: PathRedirector | undefined): void {
+  adapterRedirector = redirector;
+}
+
+export function applySignInRedirector(path: string): string | undefined {
+  return adapterRedirector?.(path);
 }
 
 === 881 mobile/src/sign-in-layout.test.tsx
@@ -15601,77 +15648,6 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2105 scripts/test-keycloak-theme-patches.sh
-#!/bin/sh
-set -eu
-
-: "${KEYCLOAK_ADMIN_USERNAME:?Set KEYCLOAK_ADMIN_USERNAME for the disposable test realm}"
-: "${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD for the disposable test realm}"
-: "${KEYCLOAK_TEST_USERNAME:?Set KEYCLOAK_TEST_USERNAME for the disposable test user}"
-: "${KEYCLOAK_TEST_PASSWORD:?Set KEYCLOAK_TEST_PASSWORD for the disposable test user}"
-
-theme_project=
-theme_compose=$(mktemp)
-cat > "$theme_compose" <<'YAML'
-services:
-  keycloak:
-    environment:
-      KC_HOSTNAME: !reset null
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
-    ports: !override
-      - "127.0.0.1::8080"
-YAML
-
-compose() {
-  KEYCLOAK_IMAGE="$keycloak_image" docker compose \
-    -f compose.yaml -f "$theme_compose" -p "$theme_project" "$@"
-}
-
-cleanup() {
-  if [ -n "$theme_project" ]; then
-    compose down --volumes --remove-orphans >/dev/null || return
-    theme_project=
-  fi
-}
-finish() {
-  status=$?
-  if ! cleanup; then
-    echo "Keycloak theme test: the compose project $theme_project was not removed" >&2
-    [ "$status" -ne 0 ] || status=1
-  fi
-  rm -f "$theme_compose"
-  exit "$status"
-}
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-for keycloak_version in 26.7.5 26.8.2; do
-  theme_project="snapshot-app-keycloak-theme-$$-$(printf '%s' "$keycloak_version" | tr . -)"
-  keycloak_image="quay.io/keycloak/keycloak:$keycloak_version"
-  compose up -d --wait keycloak
-
-  keycloak_container=$(compose ps -q keycloak)
-  docker inspect "$keycloak_container" | python3 -c '
-import json
-import sys
-
-mounts = json.load(sys.stdin)[0]["Mounts"]
-theme = next((mount for mount in mounts if mount["Destination"] == "/opt/keycloak/themes"), None)
-if theme is None or theme["RW"]:
-    raise SystemExit("Keycloak theme mount is missing or writable")
-'
-
-  keycloak_binding=$(compose port keycloak 8080)
-  KEYCLOAK_BASE_URL="http://$keycloak_binding" \
-  KEYCLOAK_REALM="snapshot-app" \
-  KEYCLOAK_CLIENT_ID="snapshot-app-web" \
-  KEYCLOAK_LOGIN_THEME="baukit-accessible" \
-  node scripts/keycloak-theme.browser.mjs
-  printf 'PASS Keycloak %s browser suite\n' "$keycloak_version"
-  cleanup
-done
-
 === 363 scripts/tests/fixtures/development-policy.json
 {
   "environmentClass": "development",
@@ -16565,7 +16541,7 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   }
 ]
 
-=== 2436 web/e2e/playwright.config.ts
+=== 3403 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -16574,12 +16550,40 @@ const baseURL = `http://localhost:${String(port)}`;
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
 const allPurposes = process.env['E2E_ALL_PURPOSES'] === '1';
 const logicOnElsewhere = allPurposes ? [] : [/@logic\b/];
-const webkitSkip = (process.env['E2E_WEBKIT_SKIP'] ?? '')
-  .split(',')
-  .filter((path) => path !== '')
-  .map((path) => fileURLToPath(new URL(`../${path}`, import.meta.url)))
-  .map((file) => new RegExp(`^${file.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$`));
-const webkitProject = { grepInvert: logicOnElsewhere, testIgnore: webkitSkip };
+const pathPatterns = (value: string | undefined): RegExp[] =>
+  (value ?? '')
+    .split(',')
+    .filter((path) => path !== '')
+    .map((path) => fileURLToPath(new URL(`../${path}`, import.meta.url)))
+    .map((file) => new RegExp(`^${file.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}$`));
+const webkitSkip = pathPatterns(process.env['E2E_WEBKIT_SKIP']);
+const webkitCritical = pathPatterns(process.env['E2E_WEBKIT_CRITICAL_PATHS']);
+const rawWebkitRepeatEach = process.env['E2E_WEBKIT_REPEAT_EACH'];
+const webkitRepeatEach =
+  rawWebkitRepeatEach !== undefined && /^[1-9][0-9]*$/u.test(rawWebkitRepeatEach)
+    ? Number(rawWebkitRepeatEach)
+    : 1;
+const splitWebkitCritical = webkitCritical.length > 0 && webkitRepeatEach > 1;
+const webkitProject = {
+  grepInvert: logicOnElsewhere,
+  testIgnore: splitWebkitCritical ? [...webkitSkip, ...webkitCritical] : webkitSkip,
+};
+const webkitCriticalProjects = splitWebkitCritical
+  ? [
+      {
+        name: 'webkit-desktop-critical',
+        testMatch: webkitCritical,
+        repeatEach: webkitRepeatEach,
+        use: { ...devices['Desktop Safari'] },
+      },
+      {
+        name: 'mobile-safari-critical',
+        testMatch: webkitCritical,
+        repeatEach: webkitRepeatEach,
+        use: { ...devices['iPhone 14'] },
+      },
+    ]
+  : [];
 
 /**
  * The gate is hermetic: Playwright builds and serves the app itself and the
@@ -16616,9 +16620,10 @@ export default defineConfig({
     { name: 'mobile-chrome', grepInvert: logicOnElsewhere, use: { ...devices['Pixel 7'] } },
     { name: 'webkit-desktop', ...webkitProject, use: { ...devices['Desktop Safari'] } },
     { name: 'mobile-safari', ...webkitProject, use: { ...devices['iPhone 14'] } },
+    ...webkitCriticalProjects,
   ],
   webServer: {
-    command: `node node_modules/vite/bin/vite.js preview --host localhost --port ${String(port)} --strictPort`,
+    command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
     reuseExistingServer: process.env['CI'] === undefined,
@@ -16676,15 +16681,19 @@ export default defineConfig({
   },
 });
 
-=== 1142 web/e2e/playwright.stack.config.ts
+=== 1703 web/e2e/playwright.stack.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
+const storageStatePath = fileURLToPath(
+  new URL('../test-results/stack-auth-state.json', import.meta.url),
+);
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '5173');
 const baseURL = `http://localhost:${String(port)}`;
+const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
 
 /**
  * Runs `e2e/stack` against the composed Keycloak and the running API. Start
@@ -16700,9 +16709,27 @@ export default defineConfig({
   reporter: [['line']],
   expect: { timeout: 20_000 },
   use: { baseURL, trace: 'retain-on-failure' },
-  projects: [{ name: 'desktop-chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    {
+      name: 'desktop-chromium-auth',
+      testMatch: unauthenticatedSpecs,
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: { cookies: [], origins: [] },
+      },
+    },
+    {
+      name: 'desktop-chromium',
+      testMatch: '*.spec.ts',
+      testIgnore: unauthenticatedSpecs,
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: storageStatePath,
+      },
+    },
+  ],
   webServer: {
-    command: `pnpm exec vite --port ${String(port)} --strictPort`,
+    command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
     reuseExistingServer: true,
@@ -16813,11 +16840,12 @@ for (const theme of THEMES) {
   });
 }
 
-=== 459 web/e2e/stack/global-setup.ts
-import type { FullConfig } from '@playwright/test';
+=== 1060 web/e2e/stack/global-setup.ts
+import { chromium, type FullConfig } from '@playwright/test';
 import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
+import { recordIssuedTokens, signInNewUser, writeCookieOnlyStorageState } from './session';
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const baseURL = config.projects[0]?.use.baseURL;
@@ -16825,13 +16853,34 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     throw new Error('The stack config must set a baseURL.');
   }
   await allowKeycloakWebOrigin(stack, new URL(baseURL).origin);
+
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ baseURL });
+    try {
+      const issuedTokens = recordIssuedTokens(context);
+      const page = await context.newPage();
+      await signInNewUser(page);
+      const tokens = await issuedTokens();
+      const state = await context.storageState();
+      await writeCookieOnlyStorageState(state, tokens);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
 }
 
-=== 365 web/e2e/stack/global-teardown.ts
+=== 512 web/e2e/stack/global-teardown.ts
+import { rmSync } from 'node:fs';
+
+import { storageStatePath } from './session';
 import { checkTraces, spawnRun, traceCheckFromEnv } from './trace-check';
 
-/** Fails the run when a trace the backend wrote during it breaks its TLA+ model. */
+/** Cleans up the cookie-only auth state and fails the run when a backend trace breaks its TLA+ model. */
 export default function globalTeardown(): void {
+  rmSync(storageStatePath, { force: true });
   const check = traceCheckFromEnv(process.env);
   if (check === undefined) {
     return;
@@ -17949,7 +17998,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2569 web/package.json
+=== 2597 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -17965,7 +18014,7 @@ add_header Referrer-Policy "no-referrer" always;
     "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs scripts/serve-dist.test.mjs",
     "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",

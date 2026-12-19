@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import tempfile
@@ -205,6 +206,38 @@ class TraceE2eFixtureTest(unittest.TestCase):
             self.tools.calls()[0].rpartition(" ")[2], str(ROOT / "cli/target/trace-e2e")
         )
 
+    def test_fixture_reuses_prebuilt_baukit_cli_when_executable(self) -> None:
+        prebuilt = self.tools.root / "prebuilt-baukit"
+        prebuilt.write_text('#!/bin/sh\necho "prebuilt-baukit $*" >>"$FAKE_LOG"\n')
+        prebuilt.chmod(0o755)
+        code, output = run(
+            "backend-fixture",
+            str(self.parent),
+            "tvx",
+            env=self.tools.env(BAUKIT_CLI=str(prebuilt)),
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            self.tools.calls(),
+            [
+                f"prebuilt-baukit new tvx --backend --worker --dir {self.parent} "
+                f"--baukit-path {ROOT / 'rust'}",
+            ],
+        )
+
+    def test_fixture_builds_cli_when_baukit_cli_is_not_executable(self) -> None:
+        missing = self.tools.root / "missing-baukit"
+        code, output = run(
+            "backend-fixture",
+            str(self.parent),
+            "tvx",
+            env=self.tools.env(BAUKIT_CLI=str(missing)),
+        )
+        self.assertEqual(code, 0, output)
+        calls = self.tools.calls()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(calls[0].startswith("cargo wrapper= build"), calls)
+
     def test_fixture_stops_when_the_build_fails(self) -> None:
         env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_BUILD_FAILS="1")
         code, output = run("fixture", str(self.parent), "tvx", env=env)
@@ -324,24 +357,81 @@ class TraceE2eImagesTest(unittest.TestCase):
             f"baukit new tvb --backend --worker --dir {parent} --baukit-path {ROOT / 'rust'}",
         )
 
-    def test_images_builds_each_process_with_the_trace_feature(self) -> None:
+    def run_bake(self, **extra_env: str) -> tuple[list[str], dict]:
         fixture = self.tools.root / "tvb"
-        fixture.mkdir()
-        self.tools.replace("docker", '#!/bin/sh\necho "docker $*" >>"$FAKE_LOG"\n' + ANSWER_CONFIG)
+        fixture.mkdir(exist_ok=True)
+        captured = self.tools.root / "captured-bake.json"
+        fake_docker = (
+            "#!/bin/sh\n"
+            'echo "docker $*" >>"$FAKE_LOG"\n'
+            + ANSWER_CONFIG
+            + 'if [ "$1" = buildx ] && [ "$2" = bake ]; then\n'
+            '  cp -- "$4" "$CAPTURED_BAKE"\n'
+            "fi\n"
+        )
+        self.tools.replace("docker", fake_docker)
         self.tools.replace("rsync", "#!/bin/sh\n")
-        code, output = run("images", str(fixture), "repo/x", "local", env=self.tools.env())
+        code, output = run(
+            "images",
+            str(fixture),
+            "repo/x",
+            "local",
+            env=self.tools.env(CAPTURED_BAKE=str(captured), **extra_env),
+        )
         self.assertEqual(code, 0, output)
-        calls = self.tools.calls()
-        for call, target, image in zip(
-            calls,
-            ("api", "worker", "migrate"),
-            ("repo/x:local", "repo/x-worker:local", "repo/x-migrate:local"),
-            strict=True,
+        return self.tools.calls(), json.loads(captured.read_text())
+
+    def test_images_builds_each_process_in_one_bake_invocation(self) -> None:
+        calls, bake = self.run_bake()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("docker buildx bake --file ", calls[0])
+        self.assertIn(f" --allow=fs.read={(self.tools.root / 'tvb').resolve()} ", calls[0])
+        self.assertTrue(calls[0].endswith(" --load default"), calls[0])
+        self.assertEqual(bake["group"]["default"]["targets"], ["api", "worker", "migrate"])
+        for target, image in (
+            ("api", "repo/x:local"),
+            ("worker", "repo/x-worker:local"),
+            ("migrate", "repo/x-migrate:local"),
         ):
-            self.assertIn(f"--target {target} ", call)
-            self.assertIn(f"--tag {image} ", call)
-            self.assertIn("--build-arg BAUKIT_TRACE_VALIDATION=1 ", call)
-            self.assertIn(f"--build-arg BAUKIT_DESTINATION={ROOT / 'rust'} ", call)
+            spec = bake["target"][target]
+            self.assertEqual(spec["target"], target)
+            self.assertEqual(spec["tags"], [image])
+            self.assertEqual(spec["args"]["BAUKIT_TRACE_VALIDATION"], "1")
+            self.assertEqual(spec["args"]["BAUKIT_DESTINATION"], str(ROOT / "rust"))
+            self.assertNotIn("cache-from", spec)
+            self.assertNotIn("cache-to", spec)
+
+    def test_images_scopes_buildkit_cache_per_target(self) -> None:
+        _, gha_bake = self.run_bake(
+            BAUKIT_BUILDKIT_CACHE_FROM="type=gha,scope=trace",
+            BAUKIT_BUILDKIT_CACHE_TO="type=gha,mode=max,scope=trace",
+        )
+        for target in ("api", "worker", "migrate"):
+            spec = gha_bake["target"][target]
+            self.assertEqual(spec["cache-from"], [f"type=gha,scope=trace-{target}"])
+            self.assertEqual(spec["cache-to"], [f"type=gha,mode=max,scope=trace-{target}"])
+
+        _, local_bake = self.run_bake(
+            BAUKIT_BUILDKIT_CACHE_FROM="type=local,src=/tmp/bk-cache",
+            BAUKIT_BUILDKIT_CACHE_TO="type=local,dest=/tmp/bk-cache,mode=max",
+        )
+        for target in ("api", "worker", "migrate"):
+            spec = local_bake["target"][target]
+            self.assertEqual(spec["cache-from"], [f"type=local,src=/tmp/bk-cache/{target}"])
+            self.assertEqual(spec["cache-to"], [f"type=local,dest=/tmp/bk-cache/{target},mode=max"])
+
+        _, reg_bake = self.run_bake(
+            BAUKIT_BUILDKIT_CACHE_FROM="type=registry,ref=ghcr.io/org/cache:main",
+            BAUKIT_BUILDKIT_CACHE_TO="type=registry,ref=ghcr.io/org/cache:main,mode=max",
+        )
+        for target in ("api", "worker", "migrate"):
+            spec = reg_bake["target"][target]
+            self.assertEqual(
+                spec["cache-from"], [f"type=registry,ref=ghcr.io/org/cache:main-{target}"]
+            )
+            self.assertEqual(
+                spec["cache-to"], [f"type=registry,ref=ghcr.io/org/cache:main-{target},mode=max"]
+            )
 
 
 GATE_CURL = """#!/bin/sh

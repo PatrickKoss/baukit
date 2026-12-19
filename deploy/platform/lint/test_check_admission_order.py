@@ -14,7 +14,7 @@ E2E_RECONCILIATION = cao.PLATFORM / "e2e" / "overlay" / "reconciliation.yaml"
 
 
 def workloads_except_cluster_config(path: Path) -> str:
-    without_workloads = path.name in ("cluster-baseline", "gateway-api")
+    without_workloads = path.name in ("cluster-baseline", "gateway-api", "monitoring-crds")
     return "kind: Namespace\n" if without_workloads else "kind: Deployment\n"
 
 
@@ -86,6 +86,24 @@ class AdmissionOrderTest(unittest.TestCase):
         reconciliation.write_text(broken)
         found = cao.violations(reconciliation, workloads_except_cluster_config, cao.PLATFORM)
         self.assertIn("e2e-observability", "\n".join(found))
+
+    def test_e2e_overlay_with_kured_before_the_policies_fails(self):
+        text = E2E_RECONCILIATION.read_text()
+        target = (
+            "  name: e2e-kured\n  namespace: flux-system\nspec:\n"
+            "  serviceAccountName: kustomize-controller\n  dependsOn:\n"
+            "    - name: e2e-baseline\n    - name: e2e-kyverno-policies\n"
+        )
+        self.assertIn(target, text)
+        broken = text.replace(
+            target,
+            "  name: e2e-kured\n  namespace: flux-system\nspec:\n"
+            "  serviceAccountName: kustomize-controller\n  dependsOn:\n"
+            "    - name: e2e-baseline\n",
+        )
+        reconciliation = self.platform / "reconciliation.yaml"
+        reconciliation.write_text(broken)
+        found = cao.violations(reconciliation, workloads_except_cluster_config, cao.PLATFORM)
         self.assertIn("e2e-kured", "\n".join(found))
 
 

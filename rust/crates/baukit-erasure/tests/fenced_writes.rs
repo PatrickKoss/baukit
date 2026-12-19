@@ -21,7 +21,7 @@ use std::{collections::HashMap, error::Error, time::Duration};
 use uuid::Uuid;
 
 const NOTES_TABLE: &str = "CREATE TABLE notes (subject TEXT NOT NULL)";
-const LOCK_WAIT: Duration = Duration::from_millis(300);
+const LOCK_WAIT: Duration = Duration::from_millis(100);
 
 struct NotesProduct;
 impl ProductErasure for NotesProduct {

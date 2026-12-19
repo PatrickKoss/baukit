@@ -10,7 +10,7 @@ api:
   image:
     repository: localhost/baukit-e2e/trace-fixture
     tag: local
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
 migration:
   enabled: false
 networkPolicy:

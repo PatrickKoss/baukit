@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -56,3 +57,11 @@ time.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = "0.1.19"
 tracing-subscriber.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "address_policy_vectors"
+path = "tests/address_policy_vectors.rs"

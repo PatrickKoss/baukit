@@ -13,11 +13,7 @@ use baukit_test::{PostgresTestContainer, PostgresTestOptions};
 use sqlx::{PgPool, postgres::PgConnectOptions};
 use testcontainers::core::{CmdWaitFor, ExecCommand};
 
-#[path = "support/postgres.rs"]
-mod postgres;
-#[path = "support/rows.rs"]
-mod rows;
-mod support;
+use crate::{postgres, rows, support};
 use postgres::{PostgresRows, TestError, postgres, postgres_with};
 use rows::{read, replaced_root, seal};
 use support::{DAY, at, ring, root};

@@ -41,13 +41,29 @@ def modules(start: Path, pattern: str, exclude: str | None) -> list[str]:
     return [path.stem for path in paths]
 
 
-def run_module(module: str, start: Path, tools_root: Path) -> ModuleResult:
+def seed_tools(tools: Path, shared: Path | None) -> None:
+    if shared is None or not shared.is_dir():
+        return
+    for subdir in ("bin", "markers", "lib"):
+        source_dir = shared / subdir
+        if not source_dir.is_dir():
+            continue
+        target_dir = tools / subdir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for entry in source_dir.iterdir():
+            (target_dir / entry.name).symlink_to(entry.resolve())
+
+
+def run_module(
+    module: str, start: Path, tools_root: Path, shared_tools: Path | None = None
+) -> ModuleResult:
     environment = environment_without_counts()
     environment["PYTHONPATH"] = os.pathsep.join(
         filter(None, [str(start), environment.get("PYTHONPATH")])
     )
     tools = tools_root / module
     tools.mkdir()
+    seed_tools(tools, shared_tools)
     environment["BAUKIT_TOOLS_DIR"] = str(tools)
     began = time.monotonic()
     result = run_process(
@@ -67,9 +83,15 @@ def run_module(module: str, start: Path, tools_root: Path) -> ModuleResult:
     )
 
 
-def run_all(names: list[str], start: Path, jobs: int, tools_root: Path) -> list[ModuleResult]:
+def run_all(
+    names: list[str],
+    start: Path,
+    jobs: int,
+    tools_root: Path,
+    shared_tools: Path | None = None,
+) -> list[ModuleResult]:
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(pool.map(lambda name: run_module(name, start, tools_root), names))
+        return list(pool.map(lambda name: run_module(name, start, tools_root, shared_tools), names))
 
 
 def write_durations(results: list[ModuleResult]) -> None:
@@ -107,15 +129,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pattern", default="test_*.py")
     parser.add_argument("--exclude")
     parser.add_argument("--jobs", type=int, default=min(DEFAULT_JOBS, os.cpu_count() or 1))
+    parser.add_argument("--tools-dir", type=Path, default=None)
     arguments = parser.parse_args(argv)
     names = modules(arguments.start, arguments.pattern, arguments.exclude)
     if not names:
         print(f"no modules match {arguments.pattern} in {arguments.start}", file=sys.stderr)
         return 1
+    shared_tools = arguments.tools_dir.resolve() if arguments.tools_dir is not None else None
     began = time.monotonic()
     with tempfile.TemporaryDirectory() as tools_root:
         results = run_all(
-            names, arguments.start.resolve(), max(1, arguments.jobs), Path(tools_root)
+            names,
+            arguments.start.resolve(),
+            max(1, arguments.jobs),
+            Path(tools_root),
+            shared_tools,
         )
     write_durations(results)
     return report(results, time.monotonic() - began)

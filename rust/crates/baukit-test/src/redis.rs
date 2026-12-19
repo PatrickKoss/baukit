@@ -9,7 +9,19 @@ use testcontainers::{
     ContainerAsync, GenericImage, ImageExt as _,
     core::{ExecCommand, IntoContainerPort as _, WaitFor},
 };
+
+mod shared;
+
+use shared::{SharedRedisDatabase, redacted_url};
+
 const REDIS_PORT: u16 = 6379;
+
+/// Names a shared Redis server URL on which [`RedisTestOptions::start`] allocates an
+/// isolated database index per fixture instead of starting a container.
+///
+/// Fixtures that ask for [`RedisTestOptions::with_own_container`] or
+/// [`RedisTestOptions::with_stable_host_port`] still start their own container.
+pub const SHARED_REDIS_URL_VAR: &str = "BAUKIT_TEST_REDIS_URL";
 
 /// Image tag matching the Redis version pinned across the deploy surface.
 pub const REDIS_IMAGE_TAG: &str =
@@ -36,14 +48,17 @@ fn redis_image() -> GenericImage {
         .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
 }
 
-/// A running disposable Redis container and its connection URL.
+/// A running disposable Redis container (or isolated database on a shared server) and its
+/// connection URL.
 ///
 /// Keep this value alive for as long as Redis is in use. Dropping it invokes
-/// Testcontainers' container cleanup behavior.
+/// Testcontainers' container cleanup behavior, or flushes and releases the
+/// allocated database back to the shared server pool.
 pub struct RedisTestContainer {
     connection_url: String,
-    container: ContainerAsync<GenericImage>,
-    host_port: u16,
+    shared_database: Option<SharedRedisDatabase>,
+    container: Option<ContainerAsync<GenericImage>>,
+    host_port: Option<u16>,
 }
 
 impl RedisTestContainer {
@@ -54,23 +69,37 @@ impl RedisTestContainer {
     }
 
     /// Returns the underlying Testcontainers guard for advanced test setup.
+    ///
+    /// `None` when the fixture uses the server named by [`SHARED_REDIS_URL_VAR`].
     #[must_use]
-    pub const fn container(&self) -> &ContainerAsync<GenericImage> {
-        &self.container
+    pub const fn container(&self) -> Option<&ContainerAsync<GenericImage>> {
+        self.container.as_ref()
     }
 
     /// Returns a handle that stops, restarts, pauses and resumes this container.
     ///
-    /// Start the fixture with [`start_redis_with_stable_port`] when the test restarts it, so
+    /// Start the fixture with [`start_redis_with_stable_port`] or
+    /// [`RedisTestOptions::with_stable_host_port`] when the test restarts it, so
     /// the connection URL stays valid.
-    #[must_use]
-    pub fn fault(&self) -> RedisFault<'_> {
-        RedisFault::new(&self.container, REDIS_PORT, Some(self.host_port))
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FaultError::NoContainer`] when the fixture uses the server named by
+    /// [`SHARED_REDIS_URL_VAR`].
+    pub fn fault(&self) -> Result<RedisFault<'_>, FaultError> {
+        let container = self.container.as_ref().ok_or(FaultError::NoContainer)?;
+        Ok(RedisFault::new(container, REDIS_PORT, self.host_port))
     }
 
     /// Splits the fixture into an owned URL and its lifetime guard.
+    ///
+    /// A database on the server named by [`SHARED_REDIS_URL_VAR`] has no guard: it stays
+    /// allocated until that server stops.
     #[must_use]
-    pub fn into_parts(self) -> (String, ContainerAsync<GenericImage>) {
+    pub fn into_parts(self) -> (String, Option<ContainerAsync<GenericImage>>) {
+        if let Some(database) = self.shared_database {
+            database.keep();
+        }
         (self.connection_url, self.container)
     }
 }
@@ -79,10 +108,94 @@ impl fmt::Debug for RedisTestContainer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RedisTestContainer")
-            .field("connection_url", &self.connection_url)
+            .field("connection_url", &redacted_url(&self.connection_url))
+            .field("shared_database", &self.shared_database)
             .field("container", &self.container)
-            .finish()
+            .finish_non_exhaustive()
     }
+}
+
+/// Options for starting a disposable Redis fixture.
+///
+/// The default reuses the server named by [`SHARED_REDIS_URL_VAR`] with an
+/// isolated database index when set, and starts a container running
+/// `redis:`[`REDIS_IMAGE_TAG`] otherwise.
+#[derive(Clone, Debug, Default)]
+pub struct RedisTestOptions {
+    stable_host_port: bool,
+    own_container: bool,
+    own_container_reason: Option<String>,
+}
+
+impl RedisTestOptions {
+    /// Creates the default options.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Publishes the server on a host port that survives [`RedisFault::stop`] and
+    /// [`RedisFault::start`].
+    ///
+    /// Implies [`Self::with_own_container`].
+    #[must_use]
+    pub const fn with_stable_host_port(mut self) -> Self {
+        self.stable_host_port = true;
+        self
+    }
+
+    /// Starts a dedicated container for this fixture even when [`SHARED_REDIS_URL_VAR`]
+    /// names a shared server.
+    ///
+    /// Use it when the test stops, pauses or proxies the container, modifies server-wide
+    /// ACLs, kills client sessions, or runs `FLUSHALL`.
+    #[must_use]
+    pub fn with_own_container(mut self, reason: impl Into<String>) -> Self {
+        self.own_container = true;
+        self.own_container_reason = Some(reason.into());
+        self
+    }
+
+    /// Starts the Redis fixture, reusing [`SHARED_REDIS_URL_VAR`] when permitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RedisTestError::Container`] when Docker cannot start the image or
+    /// report its host and port, [`RedisTestError::Io`] when a stable host port cannot
+    /// be reserved, [`RedisTestError::InvalidConnectionUrl`] when [`SHARED_REDIS_URL_VAR`]
+    /// cannot be parsed as a `redis://` URL, and [`RedisTestError::SharedServer`] when
+    /// the shared server is unreachable or out of free database slots.
+    pub async fn start(self) -> Result<RedisTestContainer, RedisTestError> {
+        if self.may_share()
+            && let Some(server_url) = non_empty_var(SHARED_REDIS_URL_VAR)
+        {
+            return Self::start_shared(&server_url).await;
+        }
+        let host_port = if self.stable_host_port {
+            Some(reserve_host_port()?)
+        } else {
+            None
+        };
+        start_redis_on(host_port).await
+    }
+
+    const fn may_share(&self) -> bool {
+        !self.own_container && !self.stable_host_port
+    }
+
+    async fn start_shared(server_url: &str) -> Result<RedisTestContainer, RedisTestError> {
+        let database = SharedRedisDatabase::acquire(server_url).await?;
+        Ok(RedisTestContainer {
+            connection_url: database.connection_url().to_owned(),
+            shared_database: Some(database),
+            container: None,
+            host_port: None,
+        })
+    }
+}
+
+fn non_empty_var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 /// A disposable Redis master, replica, and Sentinel topology.
@@ -374,12 +487,18 @@ pub enum RedisTestError {
     /// Injecting a fault into a node failed.
     #[error(transparent)]
     Fault(#[from] FaultError),
-    /// Reading Sentinel's published state failed.
-    #[error("could not read Sentinel state: {0}")]
+    /// Reading Sentinel's published state or communicating over TCP failed.
+    #[error("could not communicate with Redis test server: {0}")]
     Io(#[from] std::io::Error),
     /// The Sentinel topology did not reach the expected state in time.
     #[error("{0}")]
     Topology(String),
+    /// The shared Redis server URL could not be parsed or uses an unsupported scheme.
+    #[error("invalid Redis test connection URL")]
+    InvalidConnectionUrl,
+    /// Allocating, flushing, or releasing a database on the shared Redis server failed.
+    #[error("could not prepare shared Redis database: {0}")]
+    SharedServer(String),
 }
 
 /// Reads one value from Sentinel's flat `field, value` reply.
@@ -402,29 +521,33 @@ fn sentinel_has_new_master(reply: &[String], previous_address: &str) -> bool {
     format!("{ip}:{port}") != previous_address
 }
 
-/// Starts a disposable Redis container asynchronously.
+/// Starts a disposable Redis fixture asynchronously.
 ///
-/// Docker is contacted only when this function is called.
+/// Reuses [`SHARED_REDIS_URL_VAR`] with an isolated database index when set.
+/// Docker is contacted only when starting a container.
 ///
 /// # Errors
 ///
-/// Returns [`RedisTestError::Container`] when Docker cannot start the image or
-/// report its host and port.
+/// Fails like [`RedisTestOptions::start`].
 pub async fn start_redis() -> Result<RedisTestContainer, RedisTestError> {
-    start_redis_on(None).await
+    RedisTestOptions::new().start().await
 }
 
 /// Starts a disposable Redis container on a host port that survives restarts.
 ///
 /// Use it with [`RedisTestContainer::fault`] when a test stops and starts Redis while a
-/// client keeps the same URL.
+/// client keeps the same URL. Always starts its own container even when
+/// [`SHARED_REDIS_URL_VAR`] is set.
 ///
 /// # Errors
 ///
 /// Returns [`RedisTestError::Io`] when no host port can be reserved, otherwise fails like
 /// [`start_redis`].
 pub async fn start_redis_with_stable_port() -> Result<RedisTestContainer, RedisTestError> {
-    start_redis_on(Some(reserve_host_port()?)).await
+    RedisTestOptions::new()
+        .with_stable_host_port()
+        .start()
+        .await
 }
 
 async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, RedisTestError> {
@@ -441,8 +564,9 @@ async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, Re
     let connection_url = format!("redis://{host}:{port}/");
     Ok(RedisTestContainer {
         connection_url,
-        container,
-        host_port: port,
+        shared_database: None,
+        container: Some(container),
+        host_port: Some(port),
     })
 }
 
@@ -544,6 +668,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_fixtures_that_need_no_container_may_share_a_server() {
+        assert!(RedisTestOptions::new().may_share());
+        assert!(
+            !RedisTestOptions::new()
+                .with_own_container("modifies ACLs")
+                .may_share()
+        );
+        assert!(!RedisTestOptions::new().with_stable_host_port().may_share());
+    }
+
+    #[test]
     fn failover_requires_a_different_healthy_master_address() {
         let previous = "172.18.0.2:6379";
         let state = |ip: &str, port: &str, flags: &str| {
@@ -573,6 +708,23 @@ mod tests {
     async fn starts_redis_container() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = start_redis().await?;
         assert!(fixture.connection_url().starts_with("redis://"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a reachable Docker daemon and may pull the Redis image"]
+    async fn shared_redis_fixtures_get_isolated_databases() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let server = RedisTestOptions::new()
+            .with_own_container("acts as the shared Redis server under test")
+            .start()
+            .await?;
+        let first = RedisTestOptions::start_shared(server.connection_url()).await?;
+        let second = RedisTestOptions::start_shared(server.connection_url()).await?;
+        assert!(first.container().is_none());
+        assert!(matches!(first.fault(), Err(FaultError::NoContainer)));
+        assert_ne!(first.connection_url(), second.connection_url());
+        assert_ne!(first.connection_url(), server.connection_url());
         Ok(())
     }
 

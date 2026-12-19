@@ -294,12 +294,20 @@ class AndroidQaLifecycleTests(unittest.TestCase):
 
     def test_apk_variant_selects_the_default_apk_path(self):
         self.prepare_start()
-        debug = self.mobile / "android/app/build/outputs/apk/debug"
-        debug.mkdir(parents=True)
-        (debug / "app-debug.apk").touch()
-        result = self.run_script("android-env.sh", "start", BAUKIT_QA_APK_VARIANT="debug")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("install -r " + str(debug / "app-debug.apk"), self.events.read_text())
+        debug_apk = self.mobile / "android/app/build/outputs/apk/debug/app-debug.apk"
+        release_apk = self.mobile / "android/app/build/outputs/apk/release/app-release.apk"
+        release_apk.parent.mkdir(parents=True)
+        release_apk.touch()
+
+        default_run = self.run_script("android-env.sh", "start")
+        self.assertEqual(default_run.returncode, 0, default_run.stderr)
+        self.assertIn(f"install -r {debug_apk}", self.events.read_text())
+
+        self.events.unlink()
+        release_run = self.run_script("android-env.sh", "start", BAUKIT_QA_APK_VARIANT="release")
+        self.assertEqual(release_run.returncode, 0, release_run.stderr)
+        self.assertIn(f"install -r {release_apk}", self.events.read_text())
+
         invalid = self.run_script("android-env.sh", "start", BAUKIT_QA_APK_VARIANT="staging")
         self.assertEqual(invalid.returncode, 2)
 

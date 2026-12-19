@@ -1,7 +1,11 @@
+import { rmSync } from 'node:fs';
+
+import { storageStatePath } from './session';
 import { checkTraces, spawnRun, traceCheckFromEnv } from './trace-check';
 
-/** Fails the run when a trace the backend wrote during it breaks its TLA+ model. */
+/** Cleans up the cookie-only auth state and fails the run when a backend trace breaks its TLA+ model. */
 export default function globalTeardown(): void {
+  rmSync(storageStatePath, { force: true });
   const check = traceCheckFromEnv(process.env);
   if (check === undefined) {
     return;

@@ -31,10 +31,40 @@ patches:
         value: 1h
       - op: replace
         path: /spec/renewBefore
-        value: 58m
+        value: 58m30s
       - op: replace
         path: /spec/dnsNames
         value:
           - localhost
           - redis-sentinel.e2e-redis-tls.svc
           - "*.redis-headless.e2e-redis-tls.svc.cluster.local"
+  - target:
+      kind: StatefulSet
+      name: redis
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: redis
+      spec:
+        template:
+          spec:
+            containers:
+              - name: redis
+                env:
+                  - name: BOOTSTRAP_WAIT_SECONDS
+                    value: "10"
+                  - name: RETRY_SECONDS
+                    value: "2"
+              - name: sentinel
+                env:
+                  - name: RETRY_SECONDS
+                    value: "2"
+                  - name: TLS_POLL_SECONDS
+                    value: "2"
+                  - name: SENTINEL_RESTART_STEP_SECONDS
+                    value: "5"
+              - name: acl-reload
+                env:
+                  - name: ACL_POLL_SECONDS
+                    value: "2"

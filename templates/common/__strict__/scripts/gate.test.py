@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1859,12 +1860,21 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("threads 3", ran)
         self.assertIn("gate: workers: nextest runs 3 tests at once", result.stdout)
 
+    def _isolated_path(self, directory: Path) -> str:
+        for tool in ("sh", "dirname", "git", "env", "mkdir", "rm", "cat"):
+            found = shutil.which(tool, path="/usr/bin:/bin")
+            if found and not (directory / tool).exists():
+                (directory / tool).symlink_to(found)
+        return str(directory)
+
     def test_the_compiler_cache_reaches_every_step_and_the_flag_turns_it_off(self):
         body = 'echo "wrapper <$RUSTC_WRAPPER> $CARGO_INCREMENTAL" >> "$(dirname "$0")/ran"\n'
         with tempfile.TemporaryDirectory() as directory:
-            kache = Path(directory) / "kache"
+            bin_dir = Path(directory)
+            kache = bin_dir / "kache"
             kache.write_text("#!/bin/sh\necho 1.2.3\n")
             kache.chmod(0o755)
+            isolated = self._isolated_path(bin_dir)
             for extra, seen, line in (
                 ([], f"wrapper <{kache}> 0", f"gate: cache: rustc wrapper {kache}, cache dir"),
                 (
@@ -1880,11 +1890,50 @@ class RunnerTests(unittest.TestCase):
                         *extra,
                         settings_text="[gate]\ncompiler-cache = true\n",
                         script_body=body,
-                        env={"PATH": f"{directory}:/usr/bin:/bin"},
+                        env={"PATH": isolated},
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(seen, ran)
                     self.assertIn(line, result.stdout)
+
+    def test_sccache_on_path_is_selected_automatically_and_can_be_disabled(self):
+        body = (
+            'echo "wrapper <$RUSTC_WRAPPER> $CARGO_INCREMENTAL '
+            'basedirs=<$SCCACHE_BASEDIRS>" >> "$(dirname "$0")/ran"\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory)
+            sccache = bin_dir / "sccache"
+            sccache.write_text("#!/bin/sh\necho sccache 0.10.0\n")
+            sccache.chmod(0o755)
+            kache = bin_dir / "kache"
+            kache.write_text("#!/bin/sh\necho 1.2.3\n")
+            kache.chmod(0o755)
+            isolated = self._isolated_path(bin_dir)
+            result, ran, _, _ = self.run_gate(
+                ["a fast - always -"],
+                [],
+                settings_text="",
+                script_body=body,
+                env={"PATH": isolated},
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            wrapper_lines = [entry for entry in ran if entry.startswith("wrapper ")]
+            self.assertEqual(len(wrapper_lines), 1, ran)
+            self.assertTrue(wrapper_lines[0].startswith(f"wrapper <{sccache}> 0 basedirs=</"))
+            self.assertIn(f"gate: cache: rustc wrapper {sccache}, cache dir", result.stdout)
+
+            disabled, ran_disabled, _, _ = self.run_gate(
+                ["a fast - always -"],
+                [],
+                "--no-compiler-cache",
+                settings_text="",
+                script_body=body,
+                env={"PATH": isolated},
+            )
+            self.assertEqual(disabled.returncode, 0, disabled.stdout + disabled.stderr)
+            self.assertIn("wrapper <>  basedirs=<>", ran_disabled)
+            self.assertIn("gate: cache: rustc wrapper none (--no-compiler-cache)", disabled.stdout)
 
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(
@@ -2270,6 +2319,219 @@ class SpecPurposeTests(unittest.TestCase):
             violations = gate.protected_spec_violations(root)
             self.assertEqual(len(violations), 1)
             self.assertIn("qa-axe.spec.ts", violations[0])
+
+
+class RemotePreferTests(unittest.TestCase):
+    def runner(self, prefer, admission=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(directory, ignore_errors=True))
+        gate_remote = sys.modules["gate_remote"]
+        step = gate.Step("rust-tests", "backend", (), "selected", frozenset({"rust-tests"}))
+        facts = gate_remote.GateFacts(
+            ("sh", "steps.sh"), "baukit.toml", {"rust-tests": ()}, {}, 1024, {}
+        )
+        remote = gate_remote.Remote(
+            steps={"rust-tests": gate_remote.RemoteStep("rust-tests", 1)},
+            hosts=(gate_remote.Host("builder", "builder"),),
+            run=gate_remote.Run("1-abc", "repo", {"head": "0" * 40}),
+            gate=facts,
+            prefer=prefer,
+        )
+        context = gate.RunContext(["sh", "steps.sh"], directory, {}, remote=remote)
+        sharing = gate.HostSharing(admission=admission)
+        return gate.Runner([gate.PlannedStep(step, "full gate")], context, sharing=sharing), step
+
+    def test_prefer_runs_remote_without_admission_and_falls_back_on_no_host(self):
+        runner, step = self.runner(prefer=True, admission=None)
+        log = runner.log_directory / "backend.log"
+        with unittest.mock.patch.object(runner, "run_step_process", return_value=0) as spawn:
+            self.assertTrue(runner.run_elsewhere("backend", step, log))
+            self.assertEqual(spawn.call_count, 1)
+        with unittest.mock.patch.object(
+            runner, "run_step_process", return_value=gate.NO_HOST_EXIT
+        ) as spawn:
+            self.assertIsNone(runner.run_elsewhere("backend", step, log))
+            self.assertEqual(spawn.call_count, 1)
+
+    def test_auto_stays_local_without_admission_or_pressure(self):
+        runner, step = self.runner(prefer=False, admission=None)
+        log = runner.log_directory / "backend.log"
+        with unittest.mock.patch.object(runner, "run_step_process") as spawn:
+            self.assertIsNone(runner.run_elsewhere("backend", step, log))
+            spawn.assert_not_called()
+        quiet = unittest.mock.Mock()
+        quiet.pressure.return_value = ([], None)
+        runner, step = self.runner(prefer=False, admission=quiet)
+        with unittest.mock.patch.object(runner, "run_step_process") as spawn:
+            self.assertIsNone(runner.run_elsewhere("backend", step, log))
+            spawn.assert_not_called()
+
+
+class PlanJsonTests(unittest.TestCase):
+    STEPS = (
+        "lint fast - always -",
+        "drift fast - affected -",
+        "rust-tests backend - selected -",
+        "ts-check ts - selected -",
+        "e2e cluster - selected -",
+        "e2e-nodes cluster-nodes - selected -",
+    )
+    SETTINGS = textwrap.dedent("""\
+        [quality]
+        shared = []
+        docs_only = ["docs/**"]
+        [quality.tiers]
+        release_only = ["e2e", "e2e-nodes"]
+        release_run_only = ["e2e-nodes"]
+        [quality.cache.probes]
+        broken = "false"
+        [quality.affected]
+        "docs/**" = []
+        "src/**" = ["backend"]
+        "web/**" = ["ts"]
+        "deploy/**" = ["cluster"]
+    """)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        lines = " ".join(repr(line) for line in self.STEPS)
+        (self.root / "steps.sh").write_text(
+            f"if [ \"$1\" = --list-steps ]; then printf '%s\\n' {lines}; exit 0; fi\nexit 1\n"
+        )
+        (self.root / "settings.toml").write_text(self.SETTINGS)
+        (self.root / ".gitignore").write_text("logs/\nsteps.sh\nsettings.toml\nhome/\n")
+        self.git("init", "-q")
+        self.commit(".gitignore")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def git(self, *arguments):
+        subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def commit(self, path):
+        file = self.root / path
+        if not file.exists():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"{path}\n")
+        self.git("add", path)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", path)
+
+    def run_gate(self, *extra, status=0):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {self.root / 'steps.sh'}",
+                "--settings",
+                str(self.root / "settings.toml"),
+                "--log-dir",
+                str(self.root / "logs"),
+                *extra,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(self.root / "home"),
+                "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
+            },
+        )
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result
+
+    def test_full_plan_json_is_pure_valid_json_with_tier_skips(self):
+        result = self.run_gate("--plan", "--json")
+        self.assertNotIn("gate:", result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "full")
+        self.assertEqual(payload["tier"], "full")
+        self.assertTrue(payload["full_gate"])
+        self.assertIsNone(payload["base"])
+        self.assertEqual(payload["steps"], ["lint", "rust-tests", "ts-check"])
+        self.assertEqual(payload["lanes"], ["backend", "fast", "ts"])
+        self.assertEqual(
+            payload["skipped"],
+            [
+                {
+                    "step": "e2e-nodes",
+                    "lane": "cluster-nodes",
+                    "reason": "runs only with --tier release",
+                },
+                {
+                    "step": "e2e",
+                    "lane": "cluster",
+                    "reason": "release-only, no changed path maps to it",
+                },
+            ],
+        )
+        self.assertEqual(
+            payload["step_reasons"],
+            {"lint": "full gate", "rust-tests": "full gate", "ts-check": "full gate"},
+        )
+
+    def test_release_tier_plan_json_includes_release_only_and_release_run_only_steps(self):
+        result = self.run_gate("--tier", "release", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "full")
+        self.assertEqual(payload["tier"], "release")
+        self.assertTrue(payload["full_gate"])
+        self.assertIsNone(payload["base"])
+        self.assertEqual(payload["steps"], ["e2e", "e2e-nodes", "lint", "rust-tests", "ts-check"])
+        self.assertEqual(payload["lanes"], ["backend", "cluster", "cluster-nodes", "fast", "ts"])
+        self.assertEqual(payload["skipped"], [])
+
+    def test_affected_docs_only_plan_json_selects_fast_checks_only(self):
+        self.commit("docs/guide.md")
+        result = self.run_gate("--affected", "HEAD~1", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "affected")
+        self.assertEqual(payload["tier"], "full")
+        self.assertFalse(payload["full_gate"])
+        self.assertEqual(payload["base"], "HEAD~1")
+        self.assertEqual(payload["steps"], ["drift", "lint"])
+        self.assertEqual(payload["lanes"], ["fast"])
+        self.assertEqual(payload["skipped"], [])
+        self.assertEqual(payload["step_reasons"], {"drift": "fast check", "lint": "fast check"})
+
+    def test_affected_single_lane_plan_json(self):
+        self.commit("src/lib.rs")
+        result = self.run_gate("--affected", "HEAD~1", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "affected")
+        self.assertFalse(payload["full_gate"])
+        self.assertEqual(payload["base"], "HEAD~1")
+        self.assertEqual(payload["steps"], ["drift", "lint", "rust-tests"])
+        self.assertEqual(payload["lanes"], ["backend", "fast"])
+        self.assertEqual(payload["step_reasons"]["rust-tests"], "selected by backend")
+
+    def test_affected_shared_path_triggers_full_gate_except_release_run_only(self):
+        self.commit("Makefile")
+        result = self.run_gate("--affected", "HEAD~1", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "full")
+        self.assertTrue(payload["full_gate"])
+        self.assertEqual(payload["base"], "HEAD~1")
+        self.assertEqual(payload["steps"], ["e2e", "lint", "rust-tests", "ts-check"])
+        self.assertEqual(
+            payload["skipped"],
+            [
+                {
+                    "step": "e2e-nodes",
+                    "lane": "cluster-nodes",
+                    "reason": "runs only with --tier release",
+                }
+            ],
+        )
+
+    def test_json_without_plan_exits_2_with_clear_error(self):
+        result = self.run_gate("--json", status=2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("--json requires --plan", result.stderr)
 
 
 class SettingsTests(unittest.TestCase):

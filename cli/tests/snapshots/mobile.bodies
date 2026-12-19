@@ -3838,147 +3838,81 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 3936 mobile/scripts/qa/build-android.sh
-#!/usr/bin/env bash
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
-cd "$root/mobile"
-qa_gradle_args=()
-qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-release}"
-qa_bundle_entry="${BAUKIT_QA_BUNDLE_ENTRY:-node_modules/expo-router/entry.js}"
-qa_build_env() { :; }
-qa_install_dependencies() {
-  corepack pnpm --dir "$root/mobile" install --frozen-lockfile
-}
-api_port="${BAUKIT_QA_API_PORT:-18080}"
-local_hooks="$root/mobile/scripts/qa/local.sh"
-# shellcheck source=/dev/null
-[[ ! -f "$local_hooks" ]] || source "$local_hooks"
-[[ "$qa_apk_variant" =~ ^(release|debug)$ ]] || { echo "qa: qa_apk_variant must be release or debug" >&2; exit 2; }
-isolate_metro_cache() {
-  local key
-  key="$({ env | grep '^EXPO_PUBLIC_' || true; } | LC_ALL=C sort | cksum | cut -d' ' -f1)"
-  export TMPDIR="$state_dir/metro-cache/$key"
-  mkdir -p "$TMPDIR"
-}
-
-sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
-  sdk_root="$(<"$state_dir/android-home")"
-fi
-[[ -n "$sdk_root" ]] || { echo "qa: run 'make qa-android-setup' first" >&2; exit 1; }
-architecture="${BAUKIT_QA_ANDROID_ARCHITECTURE:-}"
-if [[ -z "$architecture" && -f "$state_dir/android-architecture" ]]; then
-  architecture="$(<"$state_dir/android-architecture")"
-fi
-[[ -n "$architecture" ]] || { echo "qa: Android architecture is unknown; run 'make qa-android-setup'" >&2; exit 1; }
-
-export ANDROID_HOME="$sdk_root"
-export ANDROID_SDK_ROOT="$sdk_root"
-export BAUKIT_QA_BUILD=1
-export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
-
-
-if [[ -f "$root/mobile/.env" ]]; then
-  set -a
-  # The developer-owned .env is optional and absent when shellcheck runs.
-  # shellcheck source=/dev/null
-  source "$root/mobile/.env"
-  set +a
-  export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
-
-fi
-export BAUKIT_QA_BUILD=1
-qa_build_env
-isolate_metro_cache
-
-qa_install_dependencies
-corepack pnpm --dir "$root/mobile" run tokens
-CI=1 ./node_modules/.bin/expo prebuild --clean --platform android --no-install
-node scripts/check-data-protection.mjs android
-export BAUKIT_QA_GRADLE_BUILD_CACHE="$state_dir/gradle-build-cache"
-gradle=(bash "$root/mobile/scripts/android-java.sh" "$root/mobile/android/gradlew" -p "$root/mobile/android"
-  --no-daemon --build-cache --init-script "$root/mobile/scripts/qa/build-cache.init.gradle"
-  -PreactNativeDevServerIp=127.0.0.1 "${qa_gradle_args[@]}")
-if [[ -n "${BAUKIT_QA_GRADLE_WORKERS:-}" ]]; then
-  gradle+=(--max-workers "$BAUKIT_QA_GRADLE_WORKERS")
-fi
-if [[ -n "${BAUKIT_QA_NATIVE_JOBS:-}" ]]; then
-  export BAUKIT_QA_NATIVE_JOBS
-  gradle+=(--init-script "$root/mobile/scripts/qa/native-jobs.init.gradle")
-fi
-
-run_gradle() {
-  if [[ -z "${BAUKIT_QA_GRADLE_LOG:-}" ]]; then
-    "$@"
-    return
-  fi
-  "$@" 2>&1 | tee -a "$BAUKIT_QA_GRADLE_LOG"
-}
-
-embed_js_bundle() {
-  local assets="$root/mobile/android/app/src/main/assets"
-  mkdir -p "$assets"
-  ./node_modules/.bin/expo export:embed --platform android --dev false \
-    --entry-file "$qa_bundle_entry" \
-    --bundle-output "$assets/index.android.bundle" \
-    --assets-dest "$root/mobile/android/app/src/main/res"
-}
-
-if [[ -n "${BAUKIT_QA_GRADLE_LOG:-}" ]]; then
-  mkdir -p "$(dirname "$BAUKIT_QA_GRADLE_LOG")"
-  : > "$BAUKIT_QA_GRADLE_LOG"
-fi
-if [[ "$qa_apk_variant" == debug ]]; then
-  embed_js_bundle
-  NODE_ENV=production run_gradle "${gradle[@]}" -PreactNativeArchitectures="$architecture" assembleDebug
-else
-  if [[ "${BAUKIT_QA_ASSEMBLE_DEBUG:-0}" == 1 ]]; then
-    run_gradle "${gradle[@]}" --stacktrace -PreactNativeArchitectures="$architecture" assembleDebug
-  fi
-  NODE_ENV=production run_gradle "${gradle[@]}" -PreactNativeArchitectures="$architecture" assembleRelease
-fi
-
-apk="$root/mobile/android/app/build/outputs/apk/$qa_apk_variant/app-$qa_apk_variant.apk"
-[[ -f "$apk" ]] || { echo "qa: Android build did not produce $apk" >&2; exit 1; }
-echo "qa: built $apk"
-
-=== 1266 mobile/scripts/qa/build-cache.init.gradle
-// Gradle's local build cache lives in GRADLE_USER_HOME, which worktrees share. A cached
-// processManifest output holds absolute paths of the checkout that stored it, and Expo's
-// maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
+=== 2840 mobile/scripts/qa/build-cache.init.gradle
+// Keep the local build cache in a caller-provided directory, or fall back to a shared
+// host-wide cache namespaced by Gradle version so incompatible versions never collide.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+def xdgCache = System.getenv('XDG_CACHE_HOME')
+def defaultCacheBase = xdgCache ? new File(xdgCache, 'baukit/gradle-build-cache')
+  : new File(System.getProperty('user.home'), '.cache/baukit/gradle-build-cache')
 
-// Checkouts and hosts share a remote cache, which an init script of the host configures. These
-// Android Gradle plugin tasks write absolute paths of the checkout into their outputs, and Gradle
-// can't keep one task out of the remote cache only. https://docs.gradle.org/current/userguide/build_cache.html
+// Android Gradle plugin tasks whose outputs embed absolute checkout paths; excluding them from
+// both local and remote build caches lets checkouts and CI runs share a build cache safely.
+// https://docs.gradle.org/current/userguide/build_cache.html
 def holdsCheckoutPaths = ~/process\w*Manifest|(merge|package|verify)\w*Resources|compile\w*LibraryResources|extract\w*NativeSymbolTables/
 
-if (directory) {
-  settingsEvaluated { settings ->
-    settings.buildCache {
-      local {
-        setDirectory(new File(directory))
-      }
+def noCcache = (System.getenv('BAUKIT_NO_CCACHE') ?: '').trim().toLowerCase() in ['1', 'true', 'yes']
+
+def hasExecutableOnPath = { String executable ->
+  def pathEnv = System.getenv('PATH') ?: ''
+  for (String entry : pathEnv.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+    if (!entry) continue
+    def candidate = new File(entry, executable)
+    if (candidate.isFile() && candidate.canExecute()) {
+      return true
+    }
+  }
+  return false
+}
+
+def findCmake = { Object android ->
+  if (android == null || !android.hasProperty('defaultConfig')) return null
+  def defaultConfig = android.defaultConfig
+  if (defaultConfig == null || !defaultConfig.hasProperty('externalNativeBuild')) return null
+  def externalNativeBuild = defaultConfig.externalNativeBuild
+  if (externalNativeBuild == null || !externalNativeBuild.hasProperty('cmake')) return null
+  return externalNativeBuild.cmake
+}
+
+def useCcache = !noCcache && hasExecutableOnPath('ccache')
+
+settingsEvaluated { settings ->
+  def cacheDir = directory ? new File(directory)
+    : new File(defaultCacheBase, "gradle-${settings.gradle.gradleVersion}")
+  settings.buildCache {
+    local {
+      setDirectory(cacheDir)
     }
   }
 }
 
 projectsLoaded { build ->
-  if (build.settings.buildCache.remote?.enabled) {
-    build.allprojects { project ->
-      project.tasks.configureEach { task ->
-        if (task.name ==~ holdsCheckoutPaths) {
-          task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
-        }
+  build.allprojects { project ->
+    project.tasks.configureEach { task ->
+      if (task.name ==~ holdsCheckoutPaths) {
+        task.outputs.doNotCacheIf('the output holds absolute paths of the checkout') { true }
       }
     }
   }
 }
 
-=== 2679 mobile/scripts/qa/build-ios.sh
+if (useCcache) {
+  allprojects {
+    afterEvaluate { project ->
+      def cmake = findCmake(project.extensions.findByName('android'))
+      if (cmake == null) return
+      def existing = cmake.arguments ?: []
+      if (!existing.any { it.toString().startsWith('-DCMAKE_C_COMPILER_LAUNCHER=') }) {
+        cmake.arguments('-DCMAKE_C_COMPILER_LAUNCHER=ccache')
+      }
+      if (!existing.any { it.toString().startsWith('-DCMAKE_CXX_COMPILER_LAUNCHER=') }) {
+        cmake.arguments('-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+      }
+    }
+  }
+}
+
+=== 3856 mobile/scripts/qa/build-ios.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -4001,6 +3935,19 @@ isolate_metro_cache() {
 }
 
 [[ "$(uname -s)" == Darwin ]] || { echo "qa: iOS builds require macOS and Xcode" >&2; exit 1; }
+
+configuration="${BAUKIT_QA_IOS_CONFIGURATION:-Debug}"
+case "$configuration" in
+  Debug|Release) ;;
+  *)
+    echo "qa: BAUKIT_QA_IOS_CONFIGURATION must be Debug or Release (got $configuration)" >&2
+    exit 2
+    ;;
+esac
+
+derived_data="${BAUKIT_IOS_DERIVED_DATA:-$root/mobile/ios-build}"
+export RCT_USE_PREBUILT_RNCORE="${RCT_USE_PREBUILT_RNCORE:-1}"
+export RCT_USE_RN_DEP="${RCT_USE_RN_DEP:-1}"
 
 export BAUKIT_QA_BUILD=1
 export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
@@ -4036,17 +3983,44 @@ fi
 [[ -n "$scheme" ]] || { echo "qa: Xcode workspace has no build scheme" >&2; exit 1; }
 
 mkdir -p "$state_dir"
+xcode_extra_args=()
+if [[ "$configuration" == Debug ]]; then
+  export FORCE_BUNDLING=1
+  xcode_extra_args+=("FORCE_BUNDLING=1")
+fi
+if [[ -z "${BAUKIT_NO_CCACHE:-}" ]] && command -v ccache >/dev/null 2>&1; then
+  ccache_wrappers="$state_dir/ccache-wrappers"
+  mkdir -p "$ccache_wrappers"
+  cat >"$ccache_wrappers/cc" <<'EOF'
+#!/bin/sh
+exec ccache clang "$@"
+EOF
+  cat >"$ccache_wrappers/cxx" <<'EOF'
+#!/bin/sh
+exec ccache clang++ "$@"
+EOF
+  chmod +x "$ccache_wrappers/cc" "$ccache_wrappers/cxx"
+  export CCACHE_DIR="${CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/ccache}"
+  mkdir -p "$CCACHE_DIR"
+  xcode_extra_args+=(
+    "CC=$ccache_wrappers/cc"
+    "CXX=$ccache_wrappers/cxx"
+    "COMPILER_INDEX_STORE_ENABLE=NO"
+  )
+fi
+
 NODE_ENV=production xcodebuild \
   -workspace "$workspace" \
   -scheme "$scheme" \
-  -configuration Release \
+  -configuration "$configuration" \
   -sdk iphonesimulator \
-  -derivedDataPath "$root/mobile/ios-build" \
+  -derivedDataPath "$derived_data" \
   ARCHS="$(uname -m)" \
   CODE_SIGNING_ALLOWED=NO \
+  ${xcode_extra_args[@]+"${xcode_extra_args[@]}"} \
   build 2>&1 | tee "$state_dir/ios-build.log"
 
-app="$(find "$root/mobile/ios-build/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
+app="$(find "$derived_data/Build/Products/${configuration}-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
 [[ -n "$app" ]] || { echo "qa: iOS build did not produce a Simulator app" >&2; exit 1; }
 printf '%s\n' "$app" > "$state_dir/ios-app"
 echo "qa: built $app"

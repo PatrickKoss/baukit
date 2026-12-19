@@ -92,6 +92,8 @@ class AndroidScriptsTest(unittest.TestCase):
             "BAUKIT_QA_ANDROID_AVD": "test-qa",
             "BAUKIT_QA_ANDROID_ARCHITECTURE": "x86_64",
             "BAUKIT_QA_SKIP_BUILD": "1",
+            "BAUKIT_QA_ANDROID_WARM_POOL": "0",
+            "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "EVENTS": str(self.events),
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
         }
@@ -100,6 +102,13 @@ class AndroidScriptsTest(unittest.TestCase):
             "BAUKIT_QA_GRADLE_WORKERS",
             "BAUKIT_QA_NATIVE_JOBS",
             "BAUKIT_GATE_EMULATOR_CORES_GRANTED",
+            "BAUKIT_QA_APK_VARIANT",
+            "BAUKIT_ANDROID_ARCH",
+            "BAUKIT_FORCE_PREBUILD",
+            "BAUKIT_QA_GRADLE_BUILD_CACHE",
+            "BAUKIT_NO_CCACHE",
+            "CCACHE_DIR",
+            "CCACHE_BASEDIR",
         ):
             self.environment.pop(name, None)
         self.environment["BAUKIT_QA_PROC_ROOT"] = str(write_proc(self.root / "proc", "0.00 1/100"))
@@ -436,6 +445,7 @@ chmod +x "$tools/sdkmanager" "$tools/avdmanager"
         self.executable(bin_dir / "corepack", 'printf "corepack %s\\n" "$*" >> "$EVENTS"\n')
         self.environment["PATH"] = str(bin_dir) + os.pathsep + self.environment["PATH"]
         self.environment["JAVA_TOOL_OPTIONS"] = "-Dqa.test=1"
+        self.environment["BAUKIT_QA_APK_VARIANT"] = "release"
         self.executable(
             self.root / "mobile/node_modules/.bin/expo", 'printf "expo %s\\n" "$*" >> "$EVENTS"\n'
         )
@@ -470,7 +480,7 @@ touch "$apk"
             self.root / "mobile/android/gradlew",
             r"""
 printf 'tmpdir %s\n' "$TMPDIR" >> "$EVENTS"
-apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
+apk="$(dirname "$0")/app/build/outputs/apk/debug/app-debug.apk"
 mkdir -p "$(dirname "$apk")"
 touch "$apk"
 """,
@@ -495,7 +505,16 @@ touch "$apk"
         self.executable(
             bin_dir / "xcodebuild",
             'printf "%s\\n" "$*" >> "$EVENTS"\n'
-            + 'mkdir -p "$PWD/ios-build/Build/Products/Release-iphonesimulator/App.app"\n',
+            "config=Debug\n"
+            'derived="$PWD/ios-build"\n'
+            "while [[ $# -gt 0 ]]; do\n"
+            '  case "$1" in\n'
+            '    -configuration) config="$2"; shift 2 ;;\n'
+            '    -derivedDataPath) derived="$2"; shift 2 ;;\n'
+            "    *) shift ;;\n"
+            "  esac\n"
+            "done\n"
+            'mkdir -p "$derived/Build/Products/${config}-iphonesimulator/App.app"\n',
         )
         self.executable(bin_dir / "corepack", "exit 0\n")
         self.environment["PATH"] = str(bin_dir) + os.pathsep + self.environment["PATH"]
@@ -522,6 +541,7 @@ touch "$apk"
         bin_dir = self.root / "bin"
         self.executable(bin_dir / "corepack", 'printf "corepack %s\\n" "$*" >> "$EVENTS"\n')
         self.environment["PATH"] = str(bin_dir) + os.pathsep + self.environment["PATH"]
+        self.environment["BAUKIT_QA_APK_VARIANT"] = "release"
         self.environment["BAUKIT_QA_ASSEMBLE_DEBUG"] = "1"
         self.environment["BAUKIT_QA_GRADLE_WORKERS"] = "3"
         self.executable(
@@ -562,7 +582,7 @@ touch "$apk"
             self.root / "mobile/android/gradlew",
             r"""
 printf 'gradle %s jobs=%s\n' "$*" "$BAUKIT_QA_NATIVE_JOBS" >> "$EVENTS"
-apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
+apk="$(dirname "$0")/app/build/outputs/apk/debug/app-debug.apk"
 mkdir -p "$(dirname "$apk")"
 touch "$apk"
 """,
@@ -573,22 +593,169 @@ touch "$apk"
         self.assertIn("jobs=2", self.events.read_text())
         self.assertIn("-DCMAKE_JOB_POOLS=native=${nativeJobs}", init_script.read_text())
 
-    def test_the_gradle_build_cache_stays_inside_the_checkout(self) -> None:
+    def test_gradle_build_cache_is_shared_by_version_and_supports_override(self) -> None:
         self.fake_build_tools()
+        package_json = self.root / "mobile/package.json"
+        package_json.write_text('{"dependencies":{"react-native":"0.86.0","expo":"57.0.0"}}\n')
         self.executable(
             self.root / "mobile/android/gradlew",
             r"""
 printf 'cache=%s\n' "$BAUKIT_QA_GRADLE_BUILD_CACHE" >> "$EVENTS"
-apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
+apk="$(dirname "$0")/app/build/outputs/apk/debug/app-debug.apk"
 mkdir -p "$(dirname "$apk")"
 touch "$apk"
 """,
         )
         self.run_script("build-android.sh")
-        self.assertIn(f"cache={self.root}/mobile/.qa/gradle-build-cache", self.events.read_text())
+        package_json.write_text('{"dependencies":{"react-native":"0.87.0","expo":"57.0.0"}}\n')
+        self.run_script("build-android.sh")
+        custom = self.root / "custom-gradle-cache"
+        self.environment["BAUKIT_QA_GRADLE_BUILD_CACHE"] = str(custom)
+        self.run_script("build-android.sh")
+        caches = [
+            line.removeprefix("cache=")
+            for line in self.events.read_text().splitlines()
+            if line.startswith("cache=")
+        ]
+        shared_prefix = f"{self.root}/xdg-cache/baukit/gradle-build-cache/"
+        self.assertTrue(caches[0].startswith(shared_prefix), caches[0])
+        self.assertTrue(caches[1].startswith(shared_prefix), caches[1])
+        self.assertNotEqual(caches[0], caches[1])
+        self.assertEqual(caches[2], str(custom))
         init_script = (self.scripts / "build-cache.init.gradle").read_text()
         self.assertIn("System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')", init_script)
-        self.assertIn("setDirectory(new File(directory))", init_script)
+        self.assertIn("setDirectory(cacheDir)", init_script)
+
+    def test_ccache_defaults_to_shared_xdg_cache_and_respects_opt_out(self) -> None:
+        self.fake_build_tools()
+        self.executable(self.root / "bin/ccache", "exit 0\n")
+        self.executable(
+            self.root / "mobile/android/gradlew",
+            r"""
+printf 'ccache=%s basedir=%s\n' "${CCACHE_DIR:-}" "${CCACHE_BASEDIR:-}" >> "$EVENTS"
+apk="$(dirname "$0")/app/build/outputs/apk/debug/app-debug.apk"
+mkdir -p "$(dirname "$apk")"
+touch "$apk"
+""",
+        )
+        self.run_script("build-android.sh")
+        self.environment["BAUKIT_NO_CCACHE"] = "1"
+        self.run_script("build-android.sh")
+        lines = [
+            line for line in self.events.read_text().splitlines() if line.startswith("ccache=")
+        ]
+        self.assertEqual(
+            lines,
+            [
+                f"ccache={self.root}/xdg-cache/baukit/ccache basedir={self.root}",
+                "ccache= basedir=",
+            ],
+        )
+
+    def test_prebuild_is_skipped_when_native_inputs_hash_matches_and_invalidated_on_change(
+        self,
+    ) -> None:
+        self.fake_build_tools()
+        mobile = self.root / "mobile"
+        (mobile / "package.json").write_text('{"name":"test","version":"1.0.0"}\n')
+        (mobile / "app.config.ts").write_text("export default { name: 'test' };\n")
+        (mobile / "plugins").mkdir(parents=True)
+        (mobile / "plugins/custom.cjs").write_text("module.exports = (c) => c;\n")
+
+        self.run_script("build-android.sh")
+        stamp = mobile / "android/.baukit-prebuild.sha256"
+        self.assertTrue(stamp.is_file())
+        first_hash = stamp.read_text().strip()
+        self.assertEqual(len(first_hash), 64)
+        self.assertEqual(
+            self.events.read_text()
+            .splitlines()
+            .count("expo prebuild --clean --platform android --no-install"),
+            1,
+        )
+
+        self.events.unlink()
+        self.run_script("build-android.sh")
+        self.assertNotIn("expo prebuild", self.events.read_text())
+
+        (mobile / "plugins/custom.cjs").write_text("module.exports = (c) => ({ ...c });\n")
+        self.events.unlink()
+        self.run_script("build-android.sh")
+        self.assertIn(
+            "expo prebuild --clean --platform android --no-install", self.events.read_text()
+        )
+        self.assertNotEqual(stamp.read_text().strip(), first_hash)
+
+        self.events.unlink()
+        self.environment["BAUKIT_FORCE_PREBUILD"] = "1"
+        self.run_script("build-android.sh")
+        self.assertIn(
+            "expo prebuild --clean --platform android --no-install", self.events.read_text()
+        )
+        self.environment.pop("BAUKIT_FORCE_PREBUILD")
+
+        self.events.unlink()
+        gradlew = mobile / "android/gradlew"
+        gradlew_body = gradlew.read_text()
+        gradlew.unlink()
+        self.executable(
+            mobile / "node_modules/.bin/expo",
+            'printf "expo %s\\n" "$*" >> "$EVENTS"\n'
+            f'if [[ "$1" == prebuild ]]; then\n'
+            f'  mkdir -p "{mobile}/android"\n'
+            f"  cat <<'GW' > \"{gradlew}\"\n{gradlew_body}\nGW\n"
+            f'  chmod +x "{gradlew}"\n'
+            f"fi\n",
+        )
+        self.run_script("build-android.sh")
+        self.assertIn(
+            "expo prebuild --clean --platform android --no-install", self.events.read_text()
+        )
+
+    def test_invalid_apk_variant_exits_2_before_prebuild(self) -> None:
+        self.fake_build_tools()
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env={**self.environment, "BAUKIT_QA_APK_VARIANT": "staging"},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("qa_apk_variant must be release or debug", result.stderr)
+        self.assertFalse(self.events.exists())
+
+    def test_default_arch_is_x86_64_for_debug_and_arm64_for_release_with_override(self) -> None:
+        self.fake_build_tools()
+        self.environment.pop("BAUKIT_QA_ANDROID_ARCHITECTURE", None)
+        self.run_script("build-android.sh")
+        self.assertIn("-PreactNativeArchitectures=x86_64 assembleDebug", self.events.read_text())
+
+        self.events.unlink()
+        self.environment["BAUKIT_QA_APK_VARIANT"] = "release"
+        self.run_script("build-android.sh")
+        self.assertIn(
+            "-PreactNativeArchitectures=arm64-v8a assembleRelease", self.events.read_text()
+        )
+
+        self.events.unlink()
+        self.environment["BAUKIT_ANDROID_ARCH"] = "x86_64,arm64-v8a"
+        self.run_script("build-android.sh")
+        self.assertIn(
+            "-PreactNativeArchitectures=x86_64,arm64-v8a assembleRelease",
+            self.events.read_text(),
+        )
+
+    def test_build_cache_init_excludes_local_checkout_paths_and_wires_ccache(self) -> None:
+        init_script = (self.scripts / "build-cache.init.gradle").read_text()
+        self.assertNotIn("remote?.enabled", init_script)
+        self.assertIn(
+            "doNotCacheIf('the output holds absolute paths of the checkout')", init_script
+        )
+        self.assertIn("BAUKIT_NO_CCACHE", init_script)
+        self.assertIn("-DCMAKE_C_COMPILER_LAUNCHER=ccache", init_script)
+        self.assertIn("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", init_script)
 
     def fake_build_tools(self) -> None:
         bin_dir = self.root / "bin"
@@ -601,9 +768,11 @@ touch "$apk"
             self.root / "mobile/android/gradlew",
             r"""
 printf 'gradle %s api=%s\n' "$*" "$EXPO_PUBLIC_API_URL" >> "$EVENTS"
-apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
-mkdir -p "$(dirname "$apk")"
-touch "$apk"
+for variant in debug release; do
+  apk="$(dirname "$0")/app/build/outputs/apk/$variant/app-$variant.apk"
+  mkdir -p "$(dirname "$apk")"
+  touch "$apk"
+done
 """,
         )
 
@@ -649,7 +818,7 @@ touch "$apk"
             r"""
 printf 'cwd %s\n' "$PWD" >> "$EVENTS"
 printf 'issuer %s\n' "${EXPO_PUBLIC_OIDC_ISSUER:-}${EXPO_PUBLIC_LOCAL_OIDC_ISSUER:-}" >> "$EVENTS"
-apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
+apk="$(dirname "$0")/app/build/outputs/apk/debug/app-debug.apk"
 mkdir -p "$(dirname "$apk")"
 touch "$apk"
 """,
@@ -684,7 +853,7 @@ touch "$apk"
             self.root / "mobile/android/gradlew",
             r"""
 echo "gradle output"
-apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
+apk="$(dirname "$0")/app/build/outputs/apk/debug/app-debug.apk"
 mkdir -p "$(dirname "$apk")"
 touch "$apk"
 """,
@@ -694,7 +863,6 @@ touch "$apk"
 
     def test_debug_variant_embeds_the_js_bundle_and_builds_only_debug(self) -> None:
         self.fake_build_tools()
-        self.environment["BAUKIT_QA_APK_VARIANT"] = "debug"
         self.executable(
             self.root / "mobile/android/gradlew",
             r"""
@@ -963,7 +1131,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         (self.scripts / "local.sh").write_text(
             "qa_emulator_args=(-accel off)\nqa_reverse_ports=(18015)\n" + local_hooks
         )
-        apk = self.root / "mobile/android/app/build/outputs/apk/release/app-release.apk"
+        apk = self.root / "mobile/android/app/build/outputs/apk/debug/app-debug.apk"
         apk.parent.mkdir(parents=True)
         apk.touch()
         return emulator_args
@@ -1398,7 +1566,7 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         )
         self.base_avd()
         self.executable(self.scripts / "services.sh", "exit 0\n")
-        apk = self.root / "mobile/android/app/build/outputs/apk/release/app-release.apk"
+        apk = self.root / "mobile/android/app/build/outputs/apk/debug/app-debug.apk"
         apk.parent.mkdir(parents=True)
         apk.touch()
         started = time.monotonic()
@@ -1454,7 +1622,7 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         owned.touch()
         serial = state / "android-serial"
         serial.write_text("emulator-5556\n")
-        apk = self.root / "mobile/android/app/build/outputs/apk/release/app-release.apk"
+        apk = self.root / "mobile/android/app/build/outputs/apk/debug/app-debug.apk"
         apk.parent.mkdir(parents=True)
         apk.touch()
         for probe, expected_status in (("exit 7", 7), ("exec sleep 60", 124)):

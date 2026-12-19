@@ -8,8 +8,7 @@ use baukit_cli::{
 };
 use regex::Regex;
 
-#[path = "support/snapshot_flavors.rs"]
-mod snapshot_flavors;
+use crate::snapshot_flavors;
 
 use snapshot_flavors::snapshot_flavors;
 
@@ -371,8 +370,7 @@ fn crate_destinations_match_the_guarded_clients_in_baukit_crates() -> anyhow::Re
     Ok(())
 }
 
-#[path = "support/snapshot_compliance.rs"]
-mod snapshot_compliance;
+use crate::snapshot_compliance;
 
 use snapshot_compliance::{COMPLIANCE_FLAVORS, compliance_snapshot_dir, render_compliance};
 
