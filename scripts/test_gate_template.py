@@ -113,8 +113,7 @@ class BaukitCountedResourceTests(unittest.TestCase):
         rules = locks.counted_map(settings, {})
         expected = {
             "native-android": "emulator-browser",
-            "expo-sqlite": "emulator-browser",
-            "expo-notifications": "emulator-browser",
+            "expo-device": "emulator-browser",
             "ts-browser": "emulator-browser",
             "keycloak-browser": "emulator-browser",
             "platform-e2e": "docker-heavy",

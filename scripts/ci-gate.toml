@@ -54,7 +54,7 @@ android_emulator_port = 5780
 android_emulators = 2
 # native-android compiles Gradle and boots both emulators: on 2 or 3 cores it took
 # 1477 to 2029 s and hit a SystemUI ANR, on 10 cores 947 s.
-emulator_steps = ["native-android", "expo-sqlite", "expo-notifications"]
+emulator_steps = ["native-android", "expo-device"]
 emulator_cores = 8
 # deploy/ is mapped per directory in [quality.affected]; only its shared tool pins and
 # helpers force the full gate.
@@ -116,7 +116,7 @@ android-sdk = 'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "
 # Counted machine-wide resources from gate_locks.py, leased per step under
 # BAUKIT_HEAVY_SLOT_DIR. The template defaults already put rust-tests on docker-heavy.
 [quality.resources]
-emulator-browser = ["native-android", "expo-sqlite", "expo-notifications", "ts-browser", "keycloak-browser"]
+emulator-browser = ["native-android", "expo-device", "ts-browser", "keycloak-browser"]
 docker-heavy = ["platform-e2e", "platform-e2e-nodes"]
 
 # The 0.32.0 gate started fuzz after the other lanes had drained the pool, so it got 1 core
@@ -166,10 +166,7 @@ memory_gb = 12
 [quality.step_costs.native-android]
 memory_gb = 10
 
-[quality.step_costs.expo-sqlite]
-memory_gb = 10
-
-[quality.step_costs.expo-notifications]
+[quality.step_costs.expo-device]
 memory_gb = 10
 
 # keycloak-browser: one Keycloak container at a time beside Chromium.
@@ -222,7 +219,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "native-android", "expo-sqlite", "expo-notifications", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
+release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "native-android", "expo-device", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
 # No change brings these into a full or an affected run. Their [quality.affected] paths only key the result cache.
 release_run_only = ["platform-e2e-nodes"]
 
@@ -288,12 +285,9 @@ migrations = 30
 "typescript/pnpm-lock.yaml" = ["ts", "cli", "fixtures", "android", "platform-e2e"]
 "typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "android", "platform-e2e"]
 "typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "android", "platform-e2e", "scripts-tests"]
-"examples/expo-sqlite-conformance/package.json" = ["ts", "expo-sqlite"]
-"examples/expo-sqlite-conformance/pnpm-lock.yaml" = ["ts", "expo-sqlite"]
-"examples/expo-sqlite-conformance/pnpm-workspace.yaml" = ["ts", "expo-sqlite"]
-"examples/expo-notifications-conformance/package.json" = ["ts", "expo-notifications"]
-"examples/expo-notifications-conformance/pnpm-lock.yaml" = ["ts", "expo-notifications"]
-"examples/expo-notifications-conformance/pnpm-workspace.yaml" = ["ts", "expo-notifications"]
+"examples/expo-device-conformance/package.json" = ["ts", "expo-device"]
+"examples/expo-device-conformance/pnpm-lock.yaml" = ["ts", "expo-device"]
+"examples/expo-device-conformance/pnpm-workspace.yaml" = ["ts", "expo-device"]
 "deploy/media-grants/njs/package.json" = ["ts"]
 # Template manifests land in generated products, like the rest of templates/**.
 "templates/**/package.json" = ["cli", "fixtures", "native-android"]
@@ -382,6 +376,7 @@ migrations = 30
 "cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
 "scripts/keycloak-browser.sh" = ["keycloak-browser"]
+"scripts/ts-browser.sh" = ["ts-browser"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants", "openapi-breaking"]
 "scripts/openapi-breaking.sh" = ["openapi-breaking"]
@@ -425,10 +420,11 @@ migrations = 30
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]
-"scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
-"scripts/expo-conformance.sh" = ["expo-sqlite", "expo-notifications"]
-# Only the iOS jobs of ci.yml run it, on a hosted Mac.
-"scripts/expo-ios-conformance.sh" = []
+"scripts/expo-android-conformance.sh" = ["expo-device"]
+"scripts/expo-conformance.sh" = ["expo-device"]
+"scripts/expo-ios-conformance.sh" = ["expo-device"]
+"templates/mobile/mobile/scripts/qa/ios-app-crashes.py" = ["expo-device"]
+"templates/mobile/mobile/scripts/qa/install-maestro.sh" = ["expo-device"]
 "scripts/check_docs_links.py" = ["docs-links"]
 "scripts/test-inventory.toml" = ["test-inventory"]
 # Runbook triage blocks and the alerts they answer; matching globs add up with docs/** and deploy/**.
@@ -447,8 +443,7 @@ migrations = 30
 "baukit-check.toml" = ["cli", "fixtures", "native-android"]
 "typescript/**" = ["ts", "fixtures", "android", "ts-mutants"]
 "examples/minimal-api/**" = ["examples-test"]
-"examples/expo-sqlite-conformance/**" = ["ts", "expo-sqlite"]
-"examples/expo-notifications-conformance/**" = ["ts", "expo-notifications"]
+"examples/expo-device-conformance/**" = ["ts", "expo-device"]
 "templates/**/Dockerfile*" = ["platform-images"]
 "examples/**/Dockerfile*" = ["platform-images"]
 "scripts/platform-images.sh" = ["platform-images"]

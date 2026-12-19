@@ -18,7 +18,6 @@ CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 OWN_DEPLOY_JOBS = {
     "platform-e2e": "platform-e2e",
     "platform-e2e-nodes": "platform-e2e-nodes",
-    "kyverno-policies": "kyverno-policies",
     "models-inductive": "models-inductive",
     "cli-policy-tests": "cli-policy-tests",
     "openapi-breaking": "fast-checks",
@@ -69,8 +68,11 @@ def step_body(name):
 
 def required_tools(script):
     text = (ROOT / script).read_text()
-    match = re.search(r'^\s*baukit_use_tools "\$repo_root" (.+)$', text, re.MULTILINE)
-    tools = set(match.group(1).split()) if match else set()
+    tools = {
+        tool
+        for line in re.findall(r'^\s*baukit_use_tools "\$repo_root" (.+)$', text, re.MULTILINE)
+        for tool in line.split()
+    }
     return tools | set(re.findall(r"install-deploy-tools\.sh --only ([a-z0-9-]+)\)", text))
 
 
@@ -82,11 +84,6 @@ def workflow_jobs():
 
 def job_steps(body):
     return re.findall(r"^\s+(?:- )?run: scripts/ci-gate\.sh --step (\S+)$", body, re.MULTILINE)
-
-
-def path_filter(body, name):
-    block = re.search(rf"^ {{12}}{name}:\n((?: {{14}}- .+\n)+)", body, re.MULTILINE)
-    return re.findall(r"- '([^']+)'", block.group(1)) if block else []
 
 
 def deploy_tool_steps():
@@ -102,7 +99,7 @@ class CiGateTests(unittest.TestCase):
         cases = {
             "platform_validate": ("deploy/platform/validate.sh", "deploy/platform/e2e/run.sh"),
             "observability_rules": ("deploy/observability/lint/check-rules.sh",),
-            "platform_images": ("scripts/platform-images.sh",),
+            "platform_images": ("scripts/platform-images.sh", "deploy/platform/validate.sh"),
             "kyverno_policies": ("scripts/kyverno-policies.sh", "deploy/platform/validate.sh"),
         }
         for step, scripts in cases.items():
@@ -117,7 +114,7 @@ class CiGateTests(unittest.TestCase):
 
     def test_platform_validate_runs_the_e2e_runner_tests(self):
         text = (ROOT / "deploy/platform/validate.sh").read_text()
-        self.assertIn('unittest discover -s "$platform_dir/e2e"', text)
+        self.assertIn('unittests "$platform_dir/e2e"', text)
 
     def test_steps_that_run_cargo_tests_count_the_tests_cargo_selects(self):
         bodies = {
@@ -260,12 +257,11 @@ class CiGateTests(unittest.TestCase):
     def test_platform_e2e_is_its_own_selected_lane(self):
         step = {step.name: step for step in listed_steps()}["platform-e2e"]
         self.assertEqual((step.lane, step.after, step.mode), ("platform-e2e", (), "selected"))
-        text = GATE_SCRIPT.read_text()
-        self.assertIn("step_platform_e2e() {\n", text)
+        body = step_body("platform_e2e")
+        self.assertIn("--only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools\n", body)
         self.assertIn(
-            "--only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools\n"
-            "  ./deploy/platform/e2e/run.sh\n",
-            text,
+            './deploy/platform/e2e/run.sh ${BAUKIT_E2E_SHARD:+--shard "$BAUKIT_E2E_SHARD"}\n',
+            body,
         )
 
     def test_every_step_that_reads_the_run_scope_keeps_it_in_its_cache_key(self):
@@ -381,15 +377,15 @@ class CiGateTests(unittest.TestCase):
                 self.assertLess(key_match.start(), install.start())
                 self.assertLess(install.start(), body.index("--step "))
 
-    def test_platform_e2e_job_runs_only_when_the_platform_filter_matches(self):
+    def test_platform_e2e_job_runs_only_when_the_plan_selects_it(self):
         body = workflow_jobs()["platform-e2e"]
-        self.assertIn("needs: native-changes\n", body)
-        self.assertIn("if: needs.native-changes.outputs.platform == 'true'\n", body)
-        self.assertIn(
-            "platform: ${{ github.event_name == 'schedule' && 'true' || "
-            "steps.filter.outputs.platform }}",
-            workflow_jobs()["native-changes"],
-        )
+        self.assertIn("needs: [plan, prep-cli]\n", body)
+        self.assertIn("if: needs.plan.outputs.platform_e2e == 'true'\n", body)
+        self.assertIn('shard: ["1/2", "2/2"]\n', body)
+        plan_body = workflow_jobs()["plan"]
+        self.assertIn("--plan --json", plan_body)
+        self.assertIn('platform_e2e = "platform-e2e" in steps', plan_body)
+        self.assertNotIn("dorny/paths-filter", CI_WORKFLOW.read_text())
 
     def test_the_three_node_platform_test_runs_only_for_a_release(self):
         step = {step.name: step for step in listed_steps()}["platform-e2e-nodes"]
@@ -406,16 +402,13 @@ class CiGateTests(unittest.TestCase):
                 with self.subTest(glob=glob):
                     self.assertEqual("platform-e2e" in tokens, "platform-e2e-nodes" in tokens)
 
-    def test_platform_filter_matches_the_paths_that_select_platform_e2e(self):
-        gate = load_gate()
-        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
-        globs = path_filter(workflow_jobs()["native-changes"], "platform")
-        mapped = [
-            glob
-            for glob, tokens in settings["quality"]["affected"].items()
-            if "platform-e2e" in tokens
-        ]
-        self.assertEqual(globs, gate.shared_paths(settings) + mapped)
+    def test_plan_job_derives_platform_and_native_flags_from_gate_plan(self):
+        plan_body = workflow_jobs()["plan"]
+        self.assertIn("sh scripts/ci-gate.sh --tier release --plan --json", plan_body)
+        self.assertIn('sh scripts/ci-gate.sh --affected "$base" --plan --json', plan_body)
+        self.assertIn('native_android = "native-android" in steps', plan_body)
+        self.assertIn('expo_device = "expo-device" in steps', plan_body)
+        self.assertIn('platform_e2e = "platform-e2e" in steps', plan_body)
 
     def test_crate_integration_tests_select_the_rust_lane_not_fixtures_fuzz_or_proofs(self):
         gate = load_gate()
@@ -451,14 +444,6 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("vectors", planned("rust/crates/baukit-events/tests/generated.rs"))
         self.assertTrue(heavy <= planned("rust/crates/baukit-egress/src/lib.rs"))
         self.assertTrue(heavy <= planned("rust/crates/baukit-egress/Cargo.toml"))
-
-    def test_path_filter_parser_reads_only_the_named_block(self):
-        body = (
-            "            mobile:\n              - 'cli/**'\n"
-            "            platform:\n              - 'deploy/**'\n              - 'scripts/**'\n"
-        )
-        self.assertEqual(path_filter(body, "platform"), ["deploy/**", "scripts/**"])
-        self.assertEqual(path_filter(body, "missing"), [])
 
 
 class ProofMutantsBaseTests(unittest.TestCase):
@@ -606,7 +591,7 @@ class SelectionTests(unittest.TestCase):
             "typescript/pnpm-workspace.yaml": typescript,
             "typescript/packages/async/package.json": typescript,
             "templates/web/web/package.json": {"cli-tests", "fixture-1"},
-            "examples/expo-sqlite-conformance/pnpm-lock.yaml": {"ts-check", "expo-sqlite"},
+            "examples/expo-device-conformance/pnpm-lock.yaml": {"ts-check", "expo-device"},
             "renovate.json": set(),
         }
         for path, steps in expected.items():

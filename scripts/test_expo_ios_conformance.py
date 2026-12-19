@@ -16,10 +16,6 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 QA_SCRIPTS = "templates/mobile/mobile/scripts/qa"
 RUN_TIMEOUT_SECONDS = 60
 XCODEBUILD_STATUS = 65
-SQLITE_PASS = "BAUKIT_SQLITE_CONFORMANCE_PASS 33"
-VECTORS_PASS = "BAUKIT_HERMES_VECTORS_PASS {}"
-GRANTED_PASS = "BAUKIT_NOTIFICATIONS_GRANTED_PASS {}"
-DENIED_PASS = "BAUKIT_NOTIFICATIONS_DENIED_PASS {}"
 
 XCRUN = r"""
 shift
@@ -191,224 +187,6 @@ class ExpoIosTestCase(unittest.TestCase):
         self.assertFalse(is_running(metro), "Metro still runs")
 
 
-class SqliteRunTest(ExpoIosTestCase):
-    example = "expo-sqlite-conformance"
-
-    def test_the_pass_marker_passes_and_leaves_nothing_running(self) -> None:
-        result = self.run_app(APP_RESULT=SQLITE_PASS)
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(SQLITE_PASS, result.stdout)
-        self.assert_stopped()
-
-    def test_a_failure_result_fails_with_its_text(self) -> None:
-        result = self.run_app(APP_RESULT="BAUKIT_SQLITE_CONFORMANCE_FAIL record CRUD")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("record CRUD", result.stderr)
-        self.assert_stopped()
-
-    def test_a_result_without_the_marker_times_out(self) -> None:
-        result = self.run_app(APP_RESULT="something else")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Timed out waiting for: BAUKIT_SQLITE_CONFORMANCE_PASS", result.stderr)
-        self.assert_stopped()
-
-    def test_no_result_times_out_and_an_earlier_one_does_not_count(self) -> None:
-        earlier = self.state / "container/Documents/conformance-result.txt"
-        earlier.parent.mkdir(parents=True)
-        earlier.write_text(SQLITE_PASS, encoding="utf-8")
-
-        result = self.run_app(APP_RESULT="")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Timed out waiting for: BAUKIT_SQLITE_CONFORMANCE_PASS", result.stderr)
-        self.assert_stopped()
-
-    def test_a_crash_fails_even_after_a_pass_and_keeps_the_report(self) -> None:
-        for app_result in ("", SQLITE_PASS):
-            with self.subTest(app_result=app_result):
-                result = self.run_app(
-                    APP_RESULT=app_result, CRASH_BUNDLE="dev.baukit.sqliteconformance"
-                )
-
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("dev.baukit.sqliteconformance crashed", result.stderr)
-                self.assertNotIn("Timed out", result.stderr)
-                self.assertTrue((self.artifacts / "app.ips").is_file())
-                self.assert_stopped()
-
-    def test_a_failed_build_keeps_its_status_and_creates_no_simulator(self) -> None:
-        result = self.run_app(APP_RESULT=SQLITE_PASS, BUILD_STATUS=str(XCODEBUILD_STATUS))
-
-        self.assertEqual(result.returncode, XCODEBUILD_STATUS)
-        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
-
-    def test_the_bundle_is_ready_before_the_simulator_boots(self) -> None:
-        result = self.run_app(APP_RESULT=SQLITE_PASS)
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(
-            self.events.read_text(encoding="utf-8"),
-            r"(?s)bundle for dev\.baukit\.sqliteconformance\n.*simctl bootstatus",
-        )
-
-    def test_a_bundle_that_does_not_build_fails_without_a_simulator(self) -> None:
-        result = self.run_app(APP_RESULT=SQLITE_PASS, BUNDLE_BROKEN="1")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Metro did not build the app's JavaScript", result.stderr)
-        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
-
-    def test_a_foreign_server_on_the_metro_port_fails(self) -> None:
-        result = self.run_app(APP_RESULT=SQLITE_PASS, PORT_IN_USE="1")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Port 8081 is in use", result.stderr)
-        self.assertFalse((self.state / "metro").exists())
-
-    def test_a_terminated_run_stops_metro_and_the_simulator(self) -> None:
-        environment = {
-            **self.environment,
-            "APP_RESULT": "",
-            "BAUKIT_IOS_RESULT_SECONDS": str(RUN_TIMEOUT_SECONDS),
-        }
-        process = start_process(
-            [str(self.run_script)],
-            env=environment,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        self.addCleanup(process.kill)
-        deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
-        while "simctl launch" not in self.events.read_text(encoding="utf-8"):
-            self.assertLess(time.monotonic(), deadline, "the app never started")
-            time.sleep(0.05)
-
-        process.terminate()
-
-        self.assertNotEqual(process.wait(RUN_TIMEOUT_SECONDS), 0)
-        self.assert_stopped()
-
-    def test_linux_is_a_failure_and_never_a_pass(self) -> None:
-        self.tool("uname", "echo Linux")
-
-        result = self.run_app(APP_RESULT=SQLITE_PASS)
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("requires macOS", result.stderr)
-
-
-class NotificationsRunTest(ExpoIosTestCase):
-    example = "expo-notifications-conformance"
-
-    def setUp(self) -> None:
-        super().setUp()
-        pin = run_process(
-            ["bash", str(REPOSITORY / QA_SCRIPTS / "install-maestro.sh"), "version"],
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        self.environment.update(
-            MAESTRO_VERSION=pin.stdout.strip(),
-            ALLOW_RESULT=f"{VECTORS_PASS}\n{GRANTED_PASS}",
-            DENY_RESULT=f"{VECTORS_PASS}\n{DENIED_PASS}",
-        )
-
-    def test_both_answers_pass_on_an_erased_simulator(self) -> None:
-        result = self.run_app()
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(GRANTED_PASS, result.stdout)
-        self.assertIn(DENIED_PASS, result.stdout)
-        events = self.events.read_text(encoding="utf-8")
-        self.assertRegex(events, r"(?s)ANSWER=Allow .*simctl erase TEST-UDID.*ANSWER=Don.t Allow ")
-        self.assert_stopped()
-
-    def test_a_vector_mismatch_fails(self) -> None:
-        mismatch = "BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL 1 vector(s) disagree"
-
-        result = self.run_app(ALLOW_RESULT=mismatch)
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(mismatch, result.stderr)
-        self.assert_stopped()
-
-    def test_a_granted_result_after_the_denial_fails(self) -> None:
-        result = self.run_app(DENY_RESULT=f"{VECTORS_PASS}\n{GRANTED_PASS}")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("BAUKIT_NOTIFICATIONS_DENIED_PASS", result.stderr)
-        self.assert_stopped()
-
-    def test_a_prompt_that_never_appears_fails_with_the_text_of_the_app(self) -> None:
-        mismatch = "BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL 1 vector(s) disagree"
-
-        result = self.run_app(PROMPT_MISSING="1", ALLOW_RESULT=mismatch)
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(mismatch, result.stderr)
-        self.assert_stopped()
-
-    def test_the_output_names_the_taps_on_each_button(self) -> None:
-        result = self.run_app(PROMPT_TAPS="3")
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Tapped 'Allow' 3 time(s), 2 repeat(s)", result.stdout)
-        self.assertIn("Tapped 'Don.t Allow' 3 time(s), 2 repeat(s)", result.stdout)
-
-    def test_a_flow_without_a_counted_tap_fails(self) -> None:
-        result = self.run_app(PROMPT_TAPS="0")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("no tap on 'Allow'", result.stderr)
-        self.assert_stopped()
-
-    def maestro_runs(self, answer: str) -> int:
-        return self.events.read_text(encoding="utf-8").count(f"ANSWER={answer} ")
-
-    def test_a_driver_that_died_before_any_tap_gets_one_more_run(self) -> None:
-        result = self.run_app(DRIVER_DEATHS="1")
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("driver died before a tap on 'Allow'", result.stderr)
-        self.assertEqual(self.maestro_runs("Allow"), 2)
-        self.assertEqual(self.maestro_runs("Don.t Allow"), 1)
-        self.assertRegex(
-            self.events.read_text(encoding="utf-8"),
-            r"(?s)ANSWER=Allow .*simctl erase TEST-UDID.*ANSWER=Allow ",
-        )
-
-    def test_a_driver_that_dies_again_fails_after_the_second_run(self) -> None:
-        result = self.run_app(DRIVER_DEATHS="9")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.maestro_runs("Allow"), 2)
-        self.assert_stopped()
-
-    def test_a_driver_that_died_after_a_tap_is_not_run_again(self) -> None:
-        result = self.run_app(DRIVER_DEATHS="1", TAPS_BEFORE_DEATH="1")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.maestro_runs("Allow"), 1)
-        self.assert_stopped()
-
-    def test_a_maestro_driver_that_starts_after_five_minutes_is_awaited(self) -> None:
-        result = self.run_app(DRIVER_START_MILLISECONDS="300000")
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(DENIED_PASS, result.stdout)
-
-    def test_another_maestro_version_fails_before_the_build(self) -> None:
-        result = self.run_app(MAESTRO_VERSION="1.0.0")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("is required (found 1.0.0)", result.stderr)
-        self.assertNotIn("corepack", self.events.read_text(encoding="utf-8"))
-
-
 class DeviceRunTest(ExpoIosTestCase):
     example = "expo-device-conformance"
 
@@ -437,6 +215,9 @@ class DeviceRunTest(ExpoIosTestCase):
             ALLOW_RESULT=f"{self.VECTORS}\n{self.SQLITE}\n{self.GRANTED}",
             DENY_RESULT=f"{self.VECTORS}\n{self.DENIED}",
         )
+
+    def maestro_runs(self, answer: str) -> int:
+        return self.events.read_text(encoding="utf-8").count(f"ANSWER={answer} ")
 
     def test_device_suite_runs_once_and_records_combined_counts(self) -> None:
         counts_file = self.root / "gate-counts"
@@ -475,6 +256,175 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("sqlite transaction", result.stderr)
         self.assert_stopped()
+
+    def test_a_result_without_the_marker_times_out(self) -> None:
+        result = self.run_app(ALLOW_RESULT="something else")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Timed out waiting for:", result.stderr)
+        self.assert_stopped()
+
+    def test_no_result_times_out_and_an_earlier_one_does_not_count(self) -> None:
+        earlier = self.state / "container/Documents/conformance-result.txt"
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text(f"{self.VECTORS}\n{self.SQLITE}\n{self.GRANTED}", encoding="utf-8")
+
+        result = self.run_app(ALLOW_RESULT="")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Timed out waiting for:", result.stderr)
+        self.assert_stopped()
+
+    def test_a_crash_fails_even_after_a_pass_and_keeps_the_report(self) -> None:
+        for allow_result in ("", f"{self.VECTORS}\n{self.SQLITE}\n{self.GRANTED}"):
+            with self.subTest(allow_result=allow_result):
+                result = self.run_app(
+                    ALLOW_RESULT=allow_result, CRASH_BUNDLE="dev.baukit.deviceconformance"
+                )
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("dev.baukit.deviceconformance crashed", result.stderr)
+                self.assertNotIn("Timed out", result.stderr)
+                self.assertTrue((self.artifacts / "app.ips").is_file())
+                self.assert_stopped()
+
+    def test_a_failed_build_keeps_its_status_and_creates_no_simulator(self) -> None:
+        result = self.run_app(BUILD_STATUS=str(XCODEBUILD_STATUS))
+
+        self.assertEqual(result.returncode, XCODEBUILD_STATUS)
+        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
+
+    def test_the_bundle_is_ready_before_the_simulator_boots(self) -> None:
+        result = self.run_app()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(
+            self.events.read_text(encoding="utf-8"),
+            r"(?s)bundle for dev\.baukit\.deviceconformance\n.*simctl bootstatus",
+        )
+
+    def test_a_bundle_that_does_not_build_fails_without_a_simulator(self) -> None:
+        result = self.run_app(BUNDLE_BROKEN="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Metro did not build the app's JavaScript", result.stderr)
+        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
+
+    def test_a_foreign_server_on_the_metro_port_fails(self) -> None:
+        result = self.run_app(PORT_IN_USE="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Port 8081 is in use", result.stderr)
+        self.assertFalse((self.state / "metro").exists())
+
+    def test_a_terminated_run_stops_metro_and_the_simulator(self) -> None:
+        environment = {
+            **self.environment,
+            "ALLOW_RESULT": "",
+            "BAUKIT_IOS_RESULT_SECONDS": str(RUN_TIMEOUT_SECONDS),
+        }
+        process = start_process(
+            [str(self.run_script)],
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
+        while "maestro " not in self.events.read_text(encoding="utf-8"):
+            self.assertLess(time.monotonic(), deadline, "the app never started")
+            time.sleep(0.05)
+
+        process.terminate()
+
+        self.assertNotEqual(process.wait(RUN_TIMEOUT_SECONDS), 0)
+        self.assert_stopped()
+
+    def test_linux_is_a_failure_and_never_a_pass(self) -> None:
+        self.tool("uname", "echo Linux")
+
+        result = self.run_app()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("requires macOS", result.stderr)
+
+    def test_a_vector_mismatch_fails(self) -> None:
+        mismatch = "BAUKIT_DEVICE_CONFORMANCE_FAIL 1 vector(s) disagree"
+
+        result = self.run_app(ALLOW_RESULT=mismatch)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(mismatch, result.stderr)
+        self.assert_stopped()
+
+    def test_a_granted_result_after_the_denial_fails(self) -> None:
+        result = self.run_app(DENY_RESULT=f"{self.VECTORS}\n{self.GRANTED}")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BAUKIT_NOTIFICATIONS_DENIED_PASS", result.stderr)
+        self.assert_stopped()
+
+    def test_a_prompt_that_never_appears_fails_with_the_text_of_the_app(self) -> None:
+        mismatch = "BAUKIT_DEVICE_CONFORMANCE_FAIL 1 vector(s) disagree"
+
+        result = self.run_app(PROMPT_MISSING="1", ALLOW_RESULT=mismatch)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(mismatch, result.stderr)
+        self.assert_stopped()
+
+    def test_the_output_names_the_taps_on_each_button(self) -> None:
+        result = self.run_app(PROMPT_TAPS="3")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Tapped 'Allow' 3 time(s), 2 repeat(s)", result.stdout)
+        self.assertIn("Tapped 'Don.t Allow' 3 time(s), 2 repeat(s)", result.stdout)
+
+    def test_a_flow_without_a_counted_tap_fails(self) -> None:
+        result = self.run_app(PROMPT_TAPS="0")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no tap on 'Allow'", result.stderr)
+        self.assert_stopped()
+
+    def test_a_driver_that_died_before_any_tap_gets_one_more_run(self) -> None:
+        result = self.run_app(DRIVER_DEATHS="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver died before a tap on 'Allow'", result.stderr)
+        self.assertEqual(self.maestro_runs("Allow"), 2)
+        self.assertEqual(self.maestro_runs("Don.t Allow"), 1)
+        self.assertRegex(
+            self.events.read_text(encoding="utf-8"),
+            r"(?s)ANSWER=Allow .*simctl erase TEST-UDID.*ANSWER=Allow ",
+        )
+
+    def test_a_driver_that_dies_again_fails_after_the_second_run(self) -> None:
+        result = self.run_app(DRIVER_DEATHS="9")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.maestro_runs("Allow"), 2)
+        self.assert_stopped()
+
+    def test_a_driver_that_died_after_a_tap_is_not_run_again(self) -> None:
+        result = self.run_app(DRIVER_DEATHS="1", TAPS_BEFORE_DEATH="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.maestro_runs("Allow"), 1)
+        self.assert_stopped()
+
+    def test_a_maestro_driver_that_starts_after_five_minutes_is_awaited(self) -> None:
+        result = self.run_app(DRIVER_START_MILLISECONDS="300000")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.DENIED, result.stdout)
+
+    def test_another_maestro_version_fails_before_the_build(self) -> None:
+        result = self.run_app(MAESTRO_VERSION="1.0.0")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is required (found 1.0.0)", result.stderr)
+        self.assertNotIn("corepack", self.events.read_text(encoding="utf-8"))
 
     def test_prebuilt_flags_derived_data_and_ccache_wiring(self) -> None:
         custom_derived = self.root / "custom-derived"

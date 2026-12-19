@@ -62,7 +62,7 @@ vectors in `fixtures/notifications/plan-vectors-v1.json` cover DST gaps and fold
 changes, travel between zones, duplicates, invalid input, changed content, and horizon boundaries.
 `@baukit/notifications-core/vectors` exports `notificationPlanVectorChecks(fixture)`, the checks the
 Vitest suite runs: each success case yields the expected plan, convergence once the plan is applied,
-and independence from input order. `examples/expo-notifications-conformance` runs them inside
+and independence from input order. `examples/expo-device-conformance` runs them inside
 Hermes.
 
 ## Owned replacement

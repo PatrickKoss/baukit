@@ -2367,6 +2367,173 @@ class RemotePreferTests(unittest.TestCase):
             spawn.assert_not_called()
 
 
+class PlanJsonTests(unittest.TestCase):
+    STEPS = (
+        "lint fast - always -",
+        "drift fast - affected -",
+        "rust-tests backend - selected -",
+        "ts-check ts - selected -",
+        "e2e cluster - selected -",
+        "e2e-nodes cluster-nodes - selected -",
+    )
+    SETTINGS = textwrap.dedent("""\
+        [quality]
+        shared = []
+        docs_only = ["docs/**"]
+        [quality.tiers]
+        release_only = ["e2e", "e2e-nodes"]
+        release_run_only = ["e2e-nodes"]
+        [quality.cache.probes]
+        broken = "false"
+        [quality.affected]
+        "docs/**" = []
+        "src/**" = ["backend"]
+        "web/**" = ["ts"]
+        "deploy/**" = ["cluster"]
+    """)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        lines = " ".join(repr(line) for line in self.STEPS)
+        (self.root / "steps.sh").write_text(
+            f"if [ \"$1\" = --list-steps ]; then printf '%s\\n' {lines}; exit 0; fi\nexit 1\n"
+        )
+        (self.root / "settings.toml").write_text(self.SETTINGS)
+        (self.root / ".gitignore").write_text("logs/\nsteps.sh\nsettings.toml\nhome/\n")
+        self.git("init", "-q")
+        self.commit(".gitignore")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def git(self, *arguments):
+        subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def commit(self, path):
+        file = self.root / path
+        if not file.exists():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"{path}\n")
+        self.git("add", path)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", path)
+
+    def run_gate(self, *extra, status=0):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {self.root / 'steps.sh'}",
+                "--settings",
+                str(self.root / "settings.toml"),
+                "--log-dir",
+                str(self.root / "logs"),
+                *extra,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(self.root / "home"),
+                "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
+            },
+        )
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result
+
+    def test_full_plan_json_is_pure_valid_json_with_tier_skips(self):
+        result = self.run_gate("--plan", "--json")
+        self.assertNotIn("gate:", result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "full")
+        self.assertEqual(payload["tier"], "full")
+        self.assertTrue(payload["full_gate"])
+        self.assertIsNone(payload["base"])
+        self.assertEqual(payload["steps"], ["lint", "rust-tests", "ts-check"])
+        self.assertEqual(payload["lanes"], ["backend", "fast", "ts"])
+        self.assertEqual(
+            payload["skipped"],
+            [
+                {
+                    "step": "e2e-nodes",
+                    "lane": "cluster-nodes",
+                    "reason": "runs only with --tier release",
+                },
+                {
+                    "step": "e2e",
+                    "lane": "cluster",
+                    "reason": "release-only, no changed path maps to it",
+                },
+            ],
+        )
+        self.assertEqual(
+            payload["step_reasons"],
+            {"lint": "full gate", "rust-tests": "full gate", "ts-check": "full gate"},
+        )
+
+    def test_release_tier_plan_json_includes_release_only_and_release_run_only_steps(self):
+        result = self.run_gate("--tier", "release", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "full")
+        self.assertEqual(payload["tier"], "release")
+        self.assertTrue(payload["full_gate"])
+        self.assertIsNone(payload["base"])
+        self.assertEqual(payload["steps"], ["e2e", "e2e-nodes", "lint", "rust-tests", "ts-check"])
+        self.assertEqual(payload["lanes"], ["backend", "cluster", "cluster-nodes", "fast", "ts"])
+        self.assertEqual(payload["skipped"], [])
+
+    def test_affected_docs_only_plan_json_selects_fast_checks_only(self):
+        self.commit("docs/guide.md")
+        result = self.run_gate("--affected", "HEAD~1", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "affected")
+        self.assertEqual(payload["tier"], "full")
+        self.assertFalse(payload["full_gate"])
+        self.assertEqual(payload["base"], "HEAD~1")
+        self.assertEqual(payload["steps"], ["drift", "lint"])
+        self.assertEqual(payload["lanes"], ["fast"])
+        self.assertEqual(payload["skipped"], [])
+        self.assertEqual(payload["step_reasons"], {"drift": "fast check", "lint": "fast check"})
+
+    def test_affected_single_lane_plan_json(self):
+        self.commit("src/lib.rs")
+        result = self.run_gate("--affected", "HEAD~1", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "affected")
+        self.assertFalse(payload["full_gate"])
+        self.assertEqual(payload["base"], "HEAD~1")
+        self.assertEqual(payload["steps"], ["drift", "lint", "rust-tests"])
+        self.assertEqual(payload["lanes"], ["backend", "fast"])
+        self.assertEqual(payload["step_reasons"]["rust-tests"], "selected by backend")
+
+    def test_affected_shared_path_triggers_full_gate_except_release_run_only(self):
+        self.commit("Makefile")
+        result = self.run_gate("--affected", "HEAD~1", "--plan", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["mode"], "full")
+        self.assertTrue(payload["full_gate"])
+        self.assertEqual(payload["base"], "HEAD~1")
+        self.assertEqual(payload["steps"], ["e2e", "lint", "rust-tests", "ts-check"])
+        self.assertEqual(
+            payload["skipped"],
+            [
+                {
+                    "step": "e2e-nodes",
+                    "lane": "cluster-nodes",
+                    "reason": "runs only with --tier release",
+                }
+            ],
+        )
+
+    def test_json_without_plan_exits_2_with_clear_error(self):
+        result = self.run_gate("--json", status=2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("--json requires --plan", result.stderr)
+
+
 class SettingsTests(unittest.TestCase):
     def test_settings_parse(self):
         with tempfile.TemporaryDirectory() as directory:

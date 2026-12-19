@@ -86,7 +86,7 @@ through `ExpoSqliteConnection` instead.
 
 The package's fast Vitest suite runs the shared contracts against a deterministic
 database fake and against `NodeSqliteDatabase` (see below). The
-[Expo SQLite device-conformance app](../../../examples/expo-sqlite-conformance/README.md)
+[Expo device-conformance app](../../../examples/expo-device-conformance/README.md)
 mirrors the shared contract cases against real `expo-sqlite` on Android,
 including creation/reopening, namespace isolation, malformed data, rollback,
 schema-metadata upgrades, root-versus-transaction overlap in both arrival

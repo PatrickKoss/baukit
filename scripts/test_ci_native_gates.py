@@ -8,12 +8,10 @@ from process_runner import run_process
 CI_WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 SUMMARY_JOB = "ci-summary"
 NATIVE_GATES = (
-    ("generated-mobile-android", "mobile"),
-    ("generated-mobile-ios", "mobile"),
-    ("expo-sqlite-android", "sqlite"),
-    ("expo-sqlite-ios", "sqlite"),
-    ("expo-notifications-android", "notifications"),
-    ("expo-notifications-ios", "notifications"),
+    ("generated-mobile-android", "mobile", "native_android"),
+    ("generated-mobile-ios", "mobile", "native_android"),
+    ("expo-device-android", "device", "expo_device"),
+    ("expo-device-ios", "device", "expo_device"),
 )
 IOS_FLOWS = "generated-mobile-ios-e2e"
 NOT_GREEN = ("failure", "cancelled", "skipped")
@@ -38,10 +36,10 @@ def result_var(job):
 class NativeGateSummaryTests(unittest.TestCase):
     def run_summary(self, overrides):
         environment = {
+            "PLAN_RESULT": "success",
             "MOBILE_RELEVANT": "false",
-            "SQLITE_RELEVANT": "false",
-            "NOTIFICATIONS_RELEVANT": "false",
-            **{result_var(job): "skipped" for job, _ in NATIVE_GATES},
+            "DEVICE_RELEVANT": "false",
+            **{result_var(job): "skipped" for job, _, _ in NATIVE_GATES},
             "PATH": "/usr/bin:/bin",
             **overrides,
         }
@@ -52,13 +50,20 @@ class NativeGateSummaryTests(unittest.TestCase):
             text=True,
         )
 
+    def test_a_failed_plan_job_fails_the_gate(self):
+        for result in NOT_GREEN:
+            with self.subTest(result=result):
+                gate = self.run_summary({"PLAN_RESULT": result})
+                self.assertEqual(gate.returncode, 1, gate.stdout)
+                self.assertIn(f"Plan job result was {result}", gate.stderr)
+
     def test_a_build_that_did_not_succeed_fails_the_gate(self):
-        for job, output in NATIVE_GATES:
+        for job, output, _ in NATIVE_GATES:
             for result in NOT_GREEN:
                 with self.subTest(job=job, result=result):
                     peers = {
                         result_var(other): "success"
-                        for other, other_output in NATIVE_GATES
+                        for other, other_output, _ in NATIVE_GATES
                         if other_output == output and other != job
                     }
                     gate = self.run_summary(
@@ -72,14 +77,14 @@ class NativeGateSummaryTests(unittest.TestCase):
                     self.assertIn(f"result was {result}", gate.stderr)
 
     def test_a_successful_build_or_unrelated_paths_pass_the_gate(self):
-        for output in ("mobile", "sqlite", "notifications"):
+        for output in ("mobile", "device"):
             for relevant, result in (("true", "success"), ("false", "skipped")):
                 with self.subTest(output=output, relevant=relevant, result=result):
                     overrides = {
                         f"{output.upper()}_RELEVANT": relevant,
                         **{
                             result_var(job): result
-                            for job, job_output in NATIVE_GATES
+                            for job, job_output, _ in NATIVE_GATES
                             if job_output == output
                         },
                     }
@@ -89,10 +94,11 @@ class NativeGateSummaryTests(unittest.TestCase):
     def test_the_gate_runs_whatever_the_build_did_and_reads_its_result(self):
         body = job_body(SUMMARY_JOB)
         self.assertRegex(body, r"(?m)^    if: always\(\)$")
-        for job, output in NATIVE_GATES:
+        self.assertIn("PLAN_RESULT: ${{ needs.plan.result }}", body)
+        for job, output, plan_output in NATIVE_GATES:
             with self.subTest(job=job):
                 self.assertIn(
-                    f"{output.upper()}_RELEVANT: ${{{{ needs.native-changes.outputs.{output} }}}}",
+                    f"{output.upper()}_RELEVANT: ${{{{ needs.plan.outputs.{plan_output} }}}}",
                     body,
                 )
                 self.assertIn(

@@ -2351,15 +2351,30 @@ def plan_run(arguments: argparse.Namespace, settings: dict, steps: list[Step]) -
     return RunPlan(mode, selection, changed, planned, skipped)
 
 
-def run_command(arguments: argparse.Namespace) -> int:
-    script = shlex.split(arguments.script)
-    listing = run_process(
-        [*script, "--list-steps"], capture_output=True, text=True, check=True
-    ).stdout
-    steps = parse_steps(listing)
-    settings = load_settings(Path(arguments.settings))
-    light = light_settings(settings)
-    name_error = (
+def skipped_entry(line: str) -> dict[str, str]:
+    target, _, rest = line.partition(" (")
+    lane, _, step = target.partition("/")
+    return {"step": step, "lane": lane, "reason": rest.removesuffix(")")}
+
+
+def plan_payload(arguments: argparse.Namespace, run_plan: RunPlan) -> dict[str, object]:
+    ordered = sorted(run_plan.planned, key=lambda item: item.step.name)
+    return {
+        "mode": run_plan.mode,
+        "tier": arguments.tier or DEFAULT_TIER,
+        "full_gate": run_plan.mode == "full" or run_plan.selection.full,
+        "base": arguments.affected,
+        "steps": [item.step.name for item in ordered],
+        "lanes": sorted({item.step.lane for item in ordered}),
+        "skipped": [skipped_entry(line) for line in run_plan.skipped],
+        "step_reasons": {item.step.name: item.reason for item in ordered},
+    }
+
+
+def validate_gate_settings(
+    arguments: argparse.Namespace, settings: dict, light: list[str], steps: list[Step]
+) -> str | None:
+    return (
         only_error(arguments, steps)
         or unknown_names_error(settings, light, steps)
         or fast_lane_wait_error(steps, resource_map(settings))
@@ -2383,13 +2398,39 @@ def run_command(arguments: argparse.Namespace) -> int:
         or allow_empty_error(settings, [step.name for step in steps])
         or capacity_error(dict(os.environ))
     )
-    if name_error:
+
+
+def load_and_plan(
+    arguments: argparse.Namespace,
+) -> tuple[list[str], list[Step], dict, list[str], RunPlan] | int:
+    if arguments.json and not arguments.plan:
+        print("gate: --json requires --plan", file=sys.stderr)
+        return 2
+    script = shlex.split(arguments.script)
+    listing = run_process(
+        [*script, "--list-steps"], capture_output=True, text=True, check=True
+    ).stdout
+    steps = parse_steps(listing)
+    settings = load_settings(Path(arguments.settings))
+    light = light_settings(settings)
+    if name_error := validate_gate_settings(arguments, settings, light, steps):
         print(name_error, file=sys.stderr)
         return 2
     run_plan = plan_run(arguments, settings, steps)
     if isinstance(run_plan, str):
         print(run_plan, file=sys.stderr)
         return 2
+    if arguments.plan and arguments.json:
+        print(json.dumps(plan_payload(arguments, run_plan), indent=2))
+        return 0
+    return script, steps, settings, light, run_plan
+
+
+def run_command(arguments: argparse.Namespace) -> int:
+    loaded = load_and_plan(arguments)
+    if isinstance(loaded, int):
+        return loaded
+    script, steps, settings, light, run_plan = loaded
     mode, selection, changed = run_plan.mode, run_plan.selection, run_plan.changed
     planned, skipped = run_plan.planned, run_plan.skipped
     environment = run_environment(mode, arguments.affected, selection)
@@ -2482,6 +2523,7 @@ def main(argv: list[str]) -> int:
     run.add_argument("--only", metavar="STEP[,STEP...]", type=parse_only)
     run.add_argument("--cargo-workspace")
     run.add_argument("--plan", action="store_true")
+    run.add_argument("--json", action="store_true")
     run.add_argument("--no-cache", action="store_true")
     run.add_argument("--no-compiler-cache", action="store_true")
     specs = commands.add_parser("check-specs")

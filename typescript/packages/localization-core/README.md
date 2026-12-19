@@ -112,7 +112,7 @@ same file.
 
 `@baukit/localization-core/vectors` exports `zonedTimeVectorChecks(fixture)`, which turns that file
 into labelled checks with an `expected` value and an `actual()` call. The package's Vitest suite
-runs them on Node, and `examples/expo-notifications-conformance` runs the same checks inside Hermes
+runs them on Node, and `examples/expo-device-conformance` runs the same checks inside Hermes
 on an Android emulator. A product can run them in its own runtime the same way.
 
 ## Boundaries

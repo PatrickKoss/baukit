@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan [--json]] [--no-cache] [--no-compiler-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -73,8 +73,7 @@ fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
 fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
 native-android android fixture-ts-packages selected -
-expo-sqlite android native-android,ts-check selected -
-expo-notifications android expo-sqlite,ts-check selected -
+expo-device android native-android,ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
@@ -230,8 +229,9 @@ step_runbook_queries() { counted scripts/runbook-queries.sh; }
 step_release_diff() { counted scripts/release-diff.sh; }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
-  ./deploy/platform/e2e/run.sh
-  count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e}/chainsaw-report.xml"
+  e2e_artifacts=${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e}
+  BAUKIT_E2E_ARTIFACTS="$e2e_artifacts" ./deploy/platform/e2e/run.sh ${BAUKIT_E2E_SHARD:+--shard "$BAUKIT_E2E_SHARD"}
+  count junit "$e2e_artifacts/chainsaw-report.xml"
 }
 step_platform_e2e_nodes() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize
@@ -558,10 +558,15 @@ step_fixture_ts_packages() {
   count uncounted "builds the TypeScript packages for the fixture lanes"
 }
 step_ts_check() {
+  report_dir=${BAUKIT_GATE_TEST_REPORT_DIR:-$gate_log_dir/tests/ts-check}
+  mkdir -p "$report_dir"
+  rm -f "$report_dir/vitest-baukit-typescript-unit.xml"
   corepack pnpm --dir typescript run test:source-maps
-  corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers" --summarize
-  count turbo typescript
-  corepack pnpm --dir typescript run lint:root
+  corepack pnpm --dir typescript run build:workspace
+  corepack pnpm --dir typescript run lint:workspace
+  BAUKIT_GATE_TEST_REPORT_DIR="$report_dir" corepack pnpm --dir typescript run test:workspace
+  count junit "$report_dir/vitest-baukit-typescript-unit.xml"
+  corepack pnpm --dir typescript run format:check:workspace
   scripts/check-expo-examples.sh
   node typescript/packages/eslint-config/baukit-format.js typescript deploy examples
   node typescript/packages/eslint-config/lint-audit.js typescript deploy examples
@@ -581,20 +586,8 @@ step_template_duplicates() {
     cli/target/debug/baukit typescript/node_modules/.bin/jscpd
 }
 step_package_dependencies() { counted python3 scripts/check-package-dependencies.py; }
-run_browser_suite() {
-  browser_report=$gate_log_dir/counts/ts-browser-$1.xml
-  rm -f "$browser_report"
-  scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter "@baukit/$1" run test:browser \
-    --reporter=default --reporter=junit --outputFile.junit="$browser_report"
-  count junit "$browser_report"
-}
 step_ts_browser() {
-  PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$repository_root/typescript/.playwright-browsers}
-  export PLAYWRIGHT_BROWSERS_PATH
-  corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
-  run_browser_suite data-contracts-dexie
-  run_browser_suite navigation
-  run_browser_suite csp
+  counted scripts/ts-browser.sh --log-dir "$gate_log_dir" data-contracts-dexie navigation csp
 }
 
 step_keycloak_browser() {
@@ -627,21 +620,18 @@ run_fixture_queue() {
 step_fixture_1() { run_fixture_queue fixture-1; }
 step_fixture_2() { run_fixture_queue fixture-2; }
 step_fixture_3() { run_fixture_queue fixture-3; }
-step_affected_fixture() { counted ./scripts/affected-fixture-gate.sh; }
+step_affected_fixture() {
+  cli_built fixture-cli
+  counted ./scripts/affected-fixture-gate.sh
+}
 step_native_android() {
   typescript_built fixture-ts-packages
   make native-android-gate
   count uncounted "compiles and boots the generated app"
 }
-step_expo_sqlite() {
+step_expo_device() {
   typescript_built ts-check
-  make expo-sqlite-conformance
-  count checked 1 conformance markers
-}
-step_expo_notifications() {
-  typescript_built ts-check
-  make expo-notifications-conformance
-  count checked 3 conformance markers
+  counted make expo-device-conformance
 }
 
 # ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
@@ -701,7 +691,7 @@ case "${1:-}" in
     require_writable_targets "$2"
     run_counted_step "$2"
     ;;
-  "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
+  "" | --affected | --tier | --only | --plan | --json | --no-cache | --no-compiler-cache)
     prev_arg=
     for arg in "$@"; do
       if [ "$prev_arg" = --tier ] && [ "$arg" = release ]; then

@@ -1,4 +1,4 @@
-.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-device-conformance expo-device-conformance-prepare expo-sqlite-conformance expo-sqlite-conformance-prepare expo-notifications-conformance expo-notifications-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
+.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-device-conformance expo-device-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
 
 RUST_MANIFEST := rust/Cargo.toml
 TS_DIR := typescript
@@ -151,18 +151,6 @@ expo-device-conformance:
 expo-device-conformance-prepare:
 	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-device-conformance/scripts/run-android.sh
 
-expo-sqlite-conformance:
-	./examples/expo-sqlite-conformance/scripts/run-android.sh
-
-expo-sqlite-conformance-prepare:
-	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-sqlite-conformance/scripts/run-android.sh
-
-expo-notifications-conformance:
-	./examples/expo-notifications-conformance/scripts/run-android.sh
-
-expo-notifications-conformance-prepare:
-	BAUKIT_ANDROID_PHASE=prepare ./examples/expo-notifications-conformance/scripts/run-android.sh
-
 ts-install:
 	corepack pnpm --dir $(TS_DIR) install --frozen-lockfile
 
@@ -184,9 +172,7 @@ ts-browser-deps: ts-install
 
 ts-browser-test: ts-install
 	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
-	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie run test:browser
-	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/navigation run test:browser
-	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/with-loopback-network.sh corepack pnpm --dir $(TS_DIR) --filter @baukit/csp run test:browser
+	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/$(TS_DIR)/.playwright-browsers" scripts/ts-browser.sh data-contracts-dexie navigation csp
 
 ts-check: ts-install
 	corepack pnpm --dir $(TS_DIR) run check

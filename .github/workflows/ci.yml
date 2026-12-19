@@ -7,6 +7,7 @@ on:
   # The nightly run is the release tier on main: it runs every path-filtered job.
   schedule:
     - cron: '47 1 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,145 +22,149 @@ env:
   MISE_FETCH_REMOTE_VERSIONS_TIMEOUT: 60s
 
 jobs:
-  native-changes:
-    name: Detect native gate changes
+  plan:
+    name: Plan affected CI jobs
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read # paths-filter lists the PR's changed files
     outputs:
-      mobile: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.mobile }}
-      sqlite: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.sqlite }}
-      notifications: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.notifications }}
-      platform: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.platform }}
-      runbooks: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.runbooks }}
-      models: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.models }}
+      rust: ${{ steps.plan.outputs.rust }}
+      cli: ${{ steps.plan.outputs.cli }}
+      ts: ${{ steps.plan.outputs.ts }}
+      ts_browser: ${{ steps.plan.outputs.ts_browser }}
+      keycloak_browser: ${{ steps.plan.outputs.keycloak_browser }}
+      fixtures: ${{ steps.plan.outputs.fixtures }}
+      affected_fixture: ${{ steps.plan.outputs.affected_fixture }}
+      native_android: ${{ steps.plan.outputs.native_android }}
+      expo_device: ${{ steps.plan.outputs.expo_device }}
+      platform_validate: ${{ steps.plan.outputs.platform_validate }}
+      platform_e2e: ${{ steps.plan.outputs.platform_e2e }}
+      platform_images: ${{ steps.plan.outputs.platform_images }}
+      runbook_queries: ${{ steps.plan.outputs.runbook_queries }}
+      models: ${{ steps.plan.outputs.models }}
+      models_inductive: ${{ steps.plan.outputs.models_inductive }}
+      model_traces: ${{ steps.plan.outputs.model_traces }}
+      fuzz: ${{ steps.plan.outputs.fuzz }}
+      kani: ${{ steps.plan.outputs.kani }}
+      verus: ${{ steps.plan.outputs.verus }}
+      proof_mutants: ${{ steps.plan.outputs.proof_mutants }}
+      mutants: ${{ steps.plan.outputs.mutants }}
+      migrations: ${{ steps.plan.outputs.migrations }}
+      vectors: ${{ steps.plan.outputs.vectors }}
+      prep_cli: ${{ steps.plan.outputs.prep_cli }}
+      prep_ts: ${{ steps.plan.outputs.prep_ts }}
+      is_release_tier: ${{ steps.plan.outputs.is_release_tier }}
       mobile-matrix: ${{ steps.mobile-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        if: github.event_name != 'schedule'
-        id: filter
-        with:
-          filters: |
-            mobile:
-              - '.github/workflows/ci.yml'
-              - 'Makefile'
-              - 'scripts/android-sdk-setup.sh'
-              - 'scripts/ci-free-disk.sh'
-              - 'scripts/ci-android-ndk.sh'
-              - 'scripts/build-fixture-ts-packages.sh'
-              - 'scripts/fixture-ts-packages.txt'
-              - 'scripts/check-gradle-deprecations.py'
-              - 'scripts/check-mobile-native-matrix.py'
-              - 'cli/**'
-              - 'templates/common/.github/**'
-              - 'templates/mobile/**'
-              - 'typescript/pnpm-lock.yaml'
-              - 'typescript/packages/analytics-core/**'
-              - 'typescript/packages/analytics-posthog-native/**'
-              - 'typescript/packages/api-runtime/**'
-              - 'typescript/packages/auth-native/**'
-              - 'typescript/packages/data-contracts/**'
-              - 'typescript/packages/data-contracts-expo-sqlite/**'
-              - 'typescript/packages/navigation/**'
-              - 'typescript/packages/purchases-core/**'
-              - 'typescript/packages/purchases-revenuecat/**'
-              - 'typescript/packages/telemetry-native/**'
-              - 'typescript/packages/telemetry-web/**'
-              - 'typescript/packages/ui-tokens/**'
-            sqlite:
-              - '.github/workflows/ci.yml'
-              - 'Makefile'
-              - 'scripts/android-sdk-setup.sh'
-              - 'scripts/ci-free-disk.sh'
-              - 'scripts/ci-android-ndk.sh'
-              - 'scripts/check-gradle-deprecations.py'
-              - 'scripts/expo-android-conformance.sh'
-              - 'scripts/expo-conformance.sh'
-              - 'scripts/expo-ios-conformance.sh'
-              - 'templates/mobile/mobile/scripts/qa/ios-app-crashes.py'
-              - 'examples/expo-sqlite-conformance/**'
-              - 'typescript/pnpm-lock.yaml'
-              - 'typescript/packages/data-contracts/**'
-              - 'typescript/packages/data-contracts-expo-sqlite/**'
-            notifications:
-              - '.github/workflows/ci.yml'
-              - 'Makefile'
-              - 'scripts/android-sdk-setup.sh'
-              - 'scripts/ci-free-disk.sh'
-              - 'scripts/ci-android-ndk.sh'
-              - 'scripts/check-gradle-deprecations.py'
-              - 'scripts/expo-android-conformance.sh'
-              - 'scripts/expo-conformance.sh'
-              - 'scripts/expo-ios-conformance.sh'
-              - 'templates/mobile/mobile/scripts/qa/ios-app-crashes.py'
-              - 'templates/mobile/mobile/scripts/qa/install-maestro.sh'
-              - 'examples/expo-notifications-conformance/**'
-              - 'fixtures/zoned-time/**'
-              - 'fixtures/notifications/**'
-              - 'typescript/pnpm-lock.yaml'
-              - 'typescript/packages/localization-core/**'
-              - 'typescript/packages/notifications-core/**'
-              - 'typescript/packages/notifications-expo/**'
-            runbooks:
-              - '.github/workflows/ci.yml'
-              - 'deploy/tools.toml'
-              - 'docs/runbooks/**'
-              - 'deploy/observability/alerts/**'
-              - 'deploy/observability-platform/alerts/**'
-              - 'deploy/observability-platform/loki-rules/**'
-              - 'scripts/runbook-queries.sh'
-              - 'scripts/runbook_queries.py'
-            models:
-              - '.github/workflows/ci.yml'
-              - 'deploy/tools.toml'
-              - 'models/**'
-              - 'rust/crates/baukit-sync/**'
-              - 'rust/crates/baukit-jobs/**'
-            platform:
-              - '**/Cargo.lock'
-              - '**/pnpm-lock.yaml'
-              - '**/package-lock.json'
-              - '**/package.json'
-              - '**/pnpm-workspace.yaml'
-              - '**/rust-toolchain'
-              - '**/rust-toolchain.toml'
-              - '**/.cargo/**'
-              - '**/migrations/**'
-              - 'baukit.toml'
-              - 'limits.json'
-              - 'scripts/**'
-              - 'Makefile'
-              - 'mise.toml'
-              - '.github/**'
-              - 'compose.yaml'
-              - 'deploy/tools.toml'
-              - 'deploy/lib/**'
-              - 'deploy/smoke/**'
-              - 'fixtures/**'
-              - 'rust/deny.toml'
-              - 'rust/Cargo.toml'
-              - 'rust/Cargo.lock'
-              - 'typescript/package.json'
-              - 'typescript/pnpm-lock.yaml'
-              - 'typescript/pnpm-workspace.yaml'
-              - 'typescript/packages/*/package.json'
-              - 'scripts/trace-e2e.sh'
-              - 'scripts/fixture_ports.py'
-              - 'scripts/build-fixture-ts-packages.sh'
-              - 'scripts/fixture-ts-packages.txt'
-              - 'scripts/kyverno-policies.sh'
-              - 'deploy/platform/**'
-              - 'deploy/observability/**'
-              - 'deploy/observability-platform/**'
-              - 'deploy/chart/**'
+          fetch-depth: 0
+      - name: Plan affected steps
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          is_release_tier=false
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ] || [[ "$GIT_REF" == refs/tags/* ]]; then
+            is_release_tier=true
+          fi
+
+          if [ "$is_release_tier" = "true" ]; then
+            plan_json=$(sh scripts/ci-gate.sh --tier release --plan --json)
+          else
+            base=""
+            if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+              base="$PR_BASE_SHA"
+            elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+              base="$PUSH_BEFORE_SHA"
+            fi
+            if [ -n "$base" ] && git rev-parse --verify "${base}^{commit}" >/dev/null 2>&1; then
+              plan_json=$(sh scripts/ci-gate.sh --affected "$base" --plan --json)
+            else
+              plan_json=$(sh scripts/ci-gate.sh --tier release --plan --json)
+            fi
+          fi
+
+          printf '%s\n' "$plan_json"
+          PLAN_JSON="$plan_json" IS_RELEASE_TIER="$is_release_tier" python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          data = json.loads(os.environ["PLAN_JSON"])
+          steps = set(data["steps"])
+          full_gate = bool(data["full_gate"])
+          is_release = os.environ["IS_RELEASE_TIER"] == "true"
+
+          def flag(value: bool) -> str:
+              return "true" if value else "false"
+
+          rust = bool(steps & {"rust-tests", "suite-features", "rust-check", "rust-msrv", "examples-test"})
+          cli = bool(steps & {"cli-tests", "cli-policy-tests", "cli-check", "baukit-check", "template-duplicates"})
+          ts = bool(steps & {"ts-check", "ts-unused", "ts-duplicates", "package-dependencies", "ts-browser"})
+          ts_browser = "ts-browser" in steps
+          keycloak_browser = "keycloak-browser" in steps
+          fixtures = bool(steps & {"fixture-1", "fixture-2", "fixture-3"})
+          affected_fixture = "affected-fixture" in steps
+          native_android = "native-android" in steps
+          expo_device = "expo-device" in steps
+          platform_e2e = "platform-e2e" in steps
+          platform_images = "platform-images" in steps
+          platform_validate = full_gate or bool(
+              steps & {"kyverno-policies", "policy-smt", "platform-images", "platform-e2e", "runbook-queries"}
+          )
+          runbook_queries = "runbook-queries" in steps
+          models = "models" in steps
+          models_inductive = "models-inductive" in steps
+          model_traces = "model-traces" in steps
+          fuzz = "fuzz" in steps
+          kani = "kani" in steps
+          verus = bool(steps & {"verus", "verus-equivalence"})
+          proof_mutants = "proof-mutants" in steps
+          mutants = bool(steps & {"mutants", "ts-mutants"})
+          migrations = "migrations" in steps
+          vectors = "vectors" in steps
+          prep_cli = fixtures or keycloak_browser or native_android or platform_e2e or affected_fixture
+          prep_ts = fixtures or keycloak_browser or native_android or expo_device or is_release
+
+          outputs = {
+              "rust": rust,
+              "cli": cli,
+              "ts": ts,
+              "ts_browser": ts_browser,
+              "keycloak_browser": keycloak_browser,
+              "fixtures": fixtures,
+              "affected_fixture": affected_fixture,
+              "native_android": native_android,
+              "expo_device": expo_device,
+              "platform_validate": platform_validate,
+              "platform_e2e": platform_e2e,
+              "platform_images": platform_images,
+              "runbook_queries": runbook_queries,
+              "models": models,
+              "models_inductive": models_inductive,
+              "model_traces": model_traces,
+              "fuzz": fuzz,
+              "kani": kani,
+              "verus": verus,
+              "proof_mutants": proof_mutants,
+              "mutants": mutants,
+              "migrations": migrations,
+              "vectors": vectors,
+              "prep_cli": prep_cli,
+              "prep_ts": prep_ts,
+              "is_release_tier": is_release,
+          }
+          for key, value in outputs.items():
+              print(f"{key}={flag(value)}")
+          PY
       - name: Select mobile native matrix
         id: mobile-matrix
         env:
-          FULL_MATRIX: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+          FULL_MATRIX: ${{ steps.plan.outputs.is_release_tier }}
         run: |
           if [ "$FULL_MATRIX" = "true" ]; then
             echo 'matrix=[{"provider":"none","flags":"","gradle-home-writer":false},{"provider":"oidc","flags":"--auth oidc","gradle-home-writer":false},{"provider":"clerk","flags":"--auth clerk","gradle-home-writer":true},{"provider":"workos","flags":"--auth workos","gradle-home-writer":false}]' >> "$GITHUB_OUTPUT"
@@ -169,6 +174,8 @@ jobs:
 
   prep-cli:
     name: Build baukit CLI once
+    needs: plan
+    if: needs.plan.outputs.prep_cli == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,6 +200,8 @@ jobs:
 
   prep-ts:
     name: Build fixture TypeScript packages once
+    needs: plan
+    if: needs.plan.outputs.prep_ts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -220,10 +229,8 @@ jobs:
             ${{ runner.os }}-pnpm-
       - name: Install TypeScript dependencies
         run: scripts/ci-gate.sh --step ts-install
-      - name: Build fixture and conformance TypeScript packages
-        run: |
-          scripts/build-fixture-ts-packages.sh
-          corepack pnpm --dir typescript exec turbo run build --concurrency=4 --filter @baukit/notifications-core --filter @baukit/notifications-expo
+      - name: Build workspace TypeScript packages
+        run: corepack pnpm --dir typescript run build:workspace
       - name: Upload built TypeScript packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -280,6 +287,8 @@ jobs:
 
   rust-lint:
     name: Rust fmt, clippy, deny, and suite features
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -302,6 +311,8 @@ jobs:
 
   test:
     name: Test
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -322,6 +333,8 @@ jobs:
 
   msrv:
     name: MSRV (Rust 1.95)
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -338,6 +351,8 @@ jobs:
 
   typescript:
     name: TypeScript
+    needs: plan
+    if: needs.plan.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -387,22 +402,23 @@ jobs:
       - name: Check packed npm dependencies
         run: scripts/ci-gate.sh --step package-dependencies
       - name: Restore an empty Ubuntu apt source
+        if: needs.plan.outputs.ts_browser == 'true'
         run: bash scripts/ci-apt-sources.sh
       - name: Test the browser suites in Chromium and WebKit
-        working-directory: typescript
+        if: needs.plan.outputs.ts_browser == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
         run: |
-          pnpm --filter @baukit/data-contracts-dexie exec playwright install --with-deps chromium webkit
+          corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install --with-deps chromium webkit
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          ../scripts/with-loopback-network.sh pnpm --filter @baukit/data-contracts-dexie run test:browser
-          ../scripts/with-loopback-network.sh pnpm --filter @baukit/navigation run test:browser
-          ../scripts/with-loopback-network.sh pnpm --filter @baukit/csp run test:browser
+          scripts/ci-gate.sh --step ts-browser
 
   platform:
     name: Platform validation
+    needs: plan
+    if: needs.plan.outputs.platform_validate == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -413,30 +429,23 @@ jobs:
           path: .tools
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
+      - name: Render platform manifests once
+        run: |
+          rendered_dir="$RUNNER_TEMP/platform-rendered"
+          ./deploy/platform/validate.sh --render-to "$rendered_dir"
+          echo "BAUKIT_PLATFORM_RENDERED_DIR=$rendered_dir" >> "$GITHUB_ENV"
       - run: scripts/ci-gate.sh --step platform-validate
-      - run: scripts/ci-gate.sh --step platform-images
+      - run: scripts/ci-gate.sh --step kyverno-policies
+      - if: needs.plan.outputs.platform_images == 'true'
+        run: scripts/ci-gate.sh --step platform-images
       - run: scripts/ci-gate.sh --step observability-tests
       - run: scripts/ci-gate.sh --step observability-rules
       - run: scripts/ci-gate.sh --step policy-smt
 
-  kyverno-policies:
-    name: Kyverno policies
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .tools
-          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
-      - run: scripts/install-deploy-tools.sh
-      - run: scripts/ci-gate.sh --step kyverno-policies
-
   runbook-queries:
     name: Runbook queries
-    needs: native-changes
-    if: needs.native-changes.outputs.runbooks == 'true'
+    needs: plan
+    if: needs.plan.outputs.runbook_queries == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -445,11 +454,15 @@ jobs:
       - run: scripts/ci-gate.sh --step runbook-queries
 
   platform-e2e:
-    name: Platform e2e
-    needs: native-changes
-    if: needs.native-changes.outputs.platform == 'true'
+    name: Platform e2e (${{ matrix.shard }})
+    needs: [plan, prep-cli]
+    if: needs.plan.outputs.platform_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -459,6 +472,13 @@ jobs:
           path: .tools
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
+      - name: Download prebuilt baukit CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: baukit-cli
+          path: cli/target/debug
+      - name: Mark baukit CLI executable
+        run: chmod +x cli/target/debug/baukit
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
@@ -466,14 +486,20 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Host sysctls for local k3s
         run: sudo sysctl -w vm.overcommit_memory=1 vm.panic_on_oom=0 kernel.panic=10 kernel.panic_on_oops=1 fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
-      - run: scripts/ci-gate.sh --step platform-e2e
+      - env:
+          BAUKIT_CLI: ${{ github.workspace }}/cli/target/debug/baukit
+          BAUKIT_E2E_SHARD: ${{ matrix.shard }}
+          BAUKIT_BUILDKIT_CACHE_FROM: type=gha,scope=platform-e2e
+          BAUKIT_BUILDKIT_CACHE_TO: type=gha,mode=max,scope=platform-e2e
+        run: scripts/ci-gate.sh --step platform-e2e
       - name: Upload platform e2e diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: platform-e2e-failure
+          name: platform-e2e-failure-${{ strategy.job-index }}
           if-no-files-found: warn
           retention-days: 7
           path: .ci-gate/platform-e2e/
@@ -546,6 +572,8 @@ jobs:
 
   cli:
     name: Baukit CLI
+    needs: plan
+    if: needs.plan.outputs.cli == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -566,11 +594,24 @@ jobs:
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-nextest@0.9.140
+      - if: needs.plan.outputs.rust != 'true'
+        uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-deny@0.20.2
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: baukit-docker-test
       - run: scripts/ci-gate.sh --step cli-fmt
       - run: scripts/ci-gate.sh --step cli-clippy
+      - if: needs.plan.outputs.rust != 'true'
+        run: scripts/ci-gate.sh --step cargo-deny
       - name: Allow unprivileged user namespaces for loopback network tests
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: scripts/ci-gate.sh --step cli-tests
+      - env:
+          BAUKIT_BUILDKIT_CACHE_FROM: type=gha,scope=cli-docker
+          BAUKIT_BUILDKIT_CACHE_TO: type=gha,mode=max,scope=cli-docker
+          BAUKIT_BUILDX_BUILDER: baukit-docker-test
+        run: scripts/ci-gate.sh --step cli-tests
       - run: scripts/ci-gate.sh --step cli-check
       - run: scripts/ci-gate.sh --step baukit-check
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -595,6 +636,8 @@ jobs:
 
   cli-policy-tests:
     name: Baukit policy check
+    needs: plan
+    if: needs.plan.outputs.cli == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -615,6 +658,8 @@ jobs:
 
   fuzz:
     name: Fuzz targets
+    needs: plan
+    if: needs.plan.outputs.fuzz == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -636,11 +681,13 @@ jobs:
       - name: Run fuzz targets
         env:
           BAUKIT_GATE_WORKERS: 4
-          BAUKIT_FUZZ_MODE: ${{ (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) && 'timed' || 'corpus' }}
+          BAUKIT_FUZZ_MODE: ${{ needs.plan.outputs.is_release_tier == 'true' && 'timed' || 'corpus' }}
         run: scripts/ci-gate.sh --step fuzz
 
   kani:
     name: Kani harnesses
+    needs: plan
+    if: needs.plan.outputs.kani == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -669,6 +716,8 @@ jobs:
 
   verus:
     name: Verus proofs
+    needs: plan
+    if: needs.plan.outputs.verus == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -694,6 +743,8 @@ jobs:
 
   verus-equivalence:
     name: Verus Kani equivalence harnesses
+    needs: plan
+    if: needs.plan.outputs.verus == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -722,7 +773,8 @@ jobs:
 
   proof-mutants:
     name: Proof mutants of changed code
-    if: github.event_name == 'pull_request'
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.proof_mutants == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -755,7 +807,8 @@ jobs:
 
   mutants:
     name: Mutants of changed code
-    if: github.event_name == 'pull_request'
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.mutants == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -810,6 +863,8 @@ jobs:
 
   models:
     name: TLA+ models
+    needs: plan
+    if: needs.plan.outputs.models == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -833,8 +888,8 @@ jobs:
 
   models-inductive:
     name: TLA+ inductive invariants
-    needs: native-changes
-    if: needs.native-changes.outputs.models == 'true'
+    needs: plan
+    if: needs.plan.outputs.models_inductive == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -857,6 +912,8 @@ jobs:
 
   model-traces:
     name: TLA+ trace validation
+    needs: plan
+    if: needs.plan.outputs.model_traces == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -868,7 +925,8 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: rust -> target
+          workspaces: rust -> target/model-traces
+          key: model-traces
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
@@ -930,6 +988,8 @@ jobs:
 
   migrations:
     name: Migration safety
+    needs: plan
+    if: needs.plan.outputs.migrations == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -949,6 +1009,8 @@ jobs:
 
   vectors:
     name: Generated vectors
+    needs: plan
+    if: needs.plan.outputs.vectors == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -965,7 +1027,8 @@ jobs:
 
   generated-fixture:
     name: Generated fixture (${{ matrix.flavor }})
-    needs: [prep-cli, prep-ts]
+    needs: [plan, prep-cli, prep-ts]
+    if: needs.plan.outputs.fixtures == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -1071,10 +1134,25 @@ jobs:
         with:
           name: fixture-ts-packages
           path: typescript/packages
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - if: matrix.backend
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
           components: rustfmt, clippy
+      - if: matrix.backend
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            .generated-fixture/target/flavors
+          key: ${{ runner.os }}-fixture-cargo-${{ matrix.flavor }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-fixture-cargo-${{ matrix.flavor }}-
+            ${{ runner.os }}-fixture-cargo-auth-
+            ${{ runner.os }}-fixture-cargo-combined-
+            ${{ runner.os }}-fixture-cargo-
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
@@ -1096,7 +1174,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-generated-
             ${{ runner.os }}-pnpm-
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+      - if: matrix.backend
+        uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-nextest@0.9.140
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
@@ -1111,7 +1190,8 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      - if: startsWith(matrix.flavor, 'platform')
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
@@ -1120,12 +1200,44 @@ jobs:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
           BAUKIT_FIXTURE_FLAVORS: ${{ matrix.flavor }}
+          BAUKIT_FIXTURE_SKIP_IMAGE: ${{ matrix.flavor == 'auth' && '1' || '0' }}
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: scripts/ci-gate.sh --step generated-fixture
 
+  fixture-auth-image:
+    name: Generated fixture image smoke (auth)
+    needs: [plan, prep-cli]
+    if: needs.plan.outputs.fixtures == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download prebuilt baukit CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: baukit-cli
+          path: cli/target/debug
+      - name: Mark baukit CLI executable
+        run: chmod +x cli/target/debug/baukit
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: baukit-docker-test
+      - name: Build and smoke-test the auth fixture backend image
+        env:
+          BAUKIT_CLI_BUILT: "1"
+          BAUKIT_TYPESCRIPT_BUILT: "1"
+          BAUKIT_FIXTURE_ONLY_IMAGE: "1"
+          BAUKIT_BUILDKIT_CACHE_FROM: type=gha,scope=auth-image
+          BAUKIT_BUILDKIT_CACHE_TO: type=gha,mode=max,scope=auth-image
+          BAUKIT_BUILDX_BUILDER: baukit-docker-test
+        run: ./scripts/generated-fixture-gate.sh auth
+
   keycloak-browser:
     name: Keycloak sign-in in a browser
-    needs: [prep-cli, prep-ts]
+    needs: [plan, prep-cli, prep-ts]
+    if: needs.plan.outputs.keycloak_browser == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1184,30 +1296,35 @@ jobs:
 
   affected-fixture:
     name: Affected gate selection fixture
+    needs: [plan, prep-cli]
+    if: needs.plan.outputs.affected_fixture == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Download prebuilt baukit CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          toolchain: "1.100.1"
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: cli -> target
-      - run: scripts/ci-gate.sh --step affected-fixture
+          name: baukit-cli
+          path: cli/target/debug
+      - name: Mark baukit CLI executable
+        run: chmod +x cli/target/debug/baukit
+      - env:
+          BAUKIT_CLI_BUILT: "1"
+        run: scripts/ci-gate.sh --step affected-fixture
 
   generated-mobile-android-build:
     name: Build generated mobile Android fixture (${{ matrix.provider }})
-    needs: [native-changes, prep-cli, prep-ts]
-    if: needs.native-changes.outputs.mobile == 'true'
+    needs: [plan, prep-cli, prep-ts]
+    if: needs.plan.outputs.native_android == 'true'
     runs-on: ubuntu-latest
     env:
-      BAUKIT_ANDROID_ARCH: ${{ (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')) && 'arm64-v8a' || 'x86_64' }}
+      BAUKIT_ANDROID_ARCH: ${{ needs.plan.outputs.is_release_tier == 'true' && 'arm64-v8a' || 'x86_64' }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.native-changes.outputs.mobile-matrix) }}
+        include: ${{ fromJSON(needs.plan.outputs.mobile-matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1357,18 +1474,20 @@ jobs:
 
   generated-mobile-ios-build:
     name: Build generated mobile iOS fixture (${{ matrix.provider }})
-    needs: [native-changes, prep-ts]
-    if: needs.native-changes.outputs.mobile == 'true'
+    needs: [plan, prep-ts]
+    if: needs.plan.outputs.native_android == 'true'
     runs-on: xcode-27
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
+      BAUKIT_QA_IOS_CONFIGURATION: ${{ needs.plan.outputs.is_release_tier == 'true' && 'Release' || 'Debug' }}
+      BAUKIT_IOS_DERIVED_DATA: ${{ github.workspace }}/.generated-native-fixture/fixture/mobile/ios-build
       FIXTURE_FLAGS: ${{ matrix.flags }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.native-changes.outputs.mobile-matrix) }}
+        include: ${{ fromJSON(needs.plan.outputs.mobile-matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1380,6 +1499,7 @@ jobs:
           xcodebuild -version
           xcrun simctl list runtimes
           df -h /
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
       - &ios-rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -1431,6 +1551,21 @@ jobs:
           read -r -a fixture_flags <<< "${FIXTURE_FLAGS:-}"
           cargo build --manifest-path cli/Cargo.toml --bin baukit
           cli/target/debug/baukit new fixture --mobile ${fixture_flags[@]+"${fixture_flags[@]}"} --dir .generated-native-fixture --baukit-path rust
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BAUKIT_IOS_DERIVED_DATA }}
+          key: ${{ runner.os }}-ios-derived-data-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('templates/mobile/**/package.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ios-derived-data-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('templates/mobile/**/package.json') }}-
+            ${{ runner.os }}-ios-derived-data-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ runner.os }}-ios-ccache-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('templates/mobile/**/package.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ios-ccache-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('templates/mobile/**/package.json') }}-
+            ${{ runner.os }}-ios-ccache-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
+            ${{ runner.os }}-ios-ccache-
       - name: Build the Simulator app
         working-directory: .generated-native-fixture/fixture/mobile
         run: |
@@ -1505,13 +1640,14 @@ jobs:
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/
 
-  expo-sqlite-android-build:
-    name: Expo SQLite conformance on Android
-    needs: [native-changes, prep-ts]
-    if: needs.native-changes.outputs.sqlite == 'true'
+  expo-device-android-build:
+    name: Expo device conformance on Android
+    needs: [plan, prep-ts]
+    if: needs.plan.outputs.expo_device == 'true'
     runs-on: ubuntu-latest
     env:
-      BAUKIT_ANDROID_ARCH: x86_64
+      BAUKIT_ANDROID_ARCH: ${{ needs.plan.outputs.is_release_tier == 'true' && 'x86_64,arm64-v8a' || 'x86_64' }}
+      BAUKIT_QA_APK_VARIANT: ${{ needs.plan.outputs.is_release_tier == 'true' && 'release' || 'debug' }}
       BAUKIT_TYPESCRIPT_BUILT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1541,28 +1677,28 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Find pnpm store
-        id: sqlite-pnpm-store
+        id: device-pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.sqlite-pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-sqlite-${{ hashFiles('typescript/pnpm-lock.yaml', 'examples/expo-sqlite-conformance/pnpm-lock.yaml') }}
+          path: ${{ steps.device-pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-device-${{ hashFiles('typescript/pnpm-lock.yaml', 'examples/expo-device-conformance/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-pnpm-sqlite-
+            ${{ runner.os }}-pnpm-device-
             ${{ runner.os }}-pnpm-
-      - name: Prepare Expo SQLite Android project
-        run: make expo-sqlite-conformance-prepare
+      - name: Prepare Expo device conformance Android project
+        run: make expo-device-conformance-prepare
       - name: Find pinned Android NDK
-        id: sqlite-ndk
-        run: bash scripts/ci-android-ndk.sh version examples/expo-sqlite-conformance >> "$GITHUB_OUTPUT"
+        id: device-ndk
+        run: bash scripts/ci-android-ndk.sh version examples/expo-device-conformance >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.sqlite-ndk.outputs.path }}
-          key: ${{ runner.os }}-android-ndk-${{ steps.sqlite-ndk.outputs.version }}
+          path: ${{ steps.device-ndk.outputs.path }}
+          key: ${{ runner.os }}-android-ndk-${{ steps.device-ndk.outputs.version }}
       - name: Install pinned Android NDK
         env:
-          NDK_VERSION: ${{ steps.sqlite-ndk.outputs.version }}
+          NDK_VERSION: ${{ steps.device-ndk.outputs.version }}
         run: bash scripts/ci-android-ndk.sh install "$NDK_VERSION"
       - name: Install ccache and configure cache paths
         run: |
@@ -1589,19 +1725,19 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: ${{ runner.os }}-gradle-build-cache-sqlite-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-sqlite-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-${{ github.sha }}
+          key: ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-gradle-build-cache-sqlite-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-sqlite-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-
-            ${{ runner.os }}-gradle-build-cache-sqlite-${{ env.BAUKIT_ANDROID_ARCH }}-
+            ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-
+            ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_ARCH }}-
             ${{ runner.os }}-gradle-build-cache-${{ env.BAUKIT_ANDROID_ARCH }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-android-ccache-sqlite-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.sqlite-ndk.outputs.version }}-${{ hashFiles('examples/expo-sqlite-conformance/package.json') }}-${{ github.sha }}
+          key: ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-android-ccache-sqlite-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.sqlite-ndk.outputs.version }}-${{ hashFiles('examples/expo-sqlite-conformance/package.json') }}-
-            ${{ runner.os }}-android-ccache-sqlite-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.sqlite-ndk.outputs.version }}-
-            ${{ runner.os }}-android-ccache-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.sqlite-ndk.outputs.version }}-
+            ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
+            ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-
+            ${{ runner.os }}-android-ccache-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
           cache-disabled: true
@@ -1612,189 +1748,26 @@ jobs:
           printf '%s\n' \
             'systemProp.org.gradle.internal.repository.max.retries=6' \
             'systemProp.org.gradle.internal.repository.initial.backoff=2000' >> ~/.gradle/gradle.properties
-      - name: Run real Expo SQLite conformance
+      - name: Run Expo SQLite, Hermes vectors, and notifications conformance
         env:
           BAUKIT_ANDROID_PHASE: run
-        run: make expo-sqlite-conformance
+        run: make expo-device-conformance
       - name: Upload conformance failure diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: expo-sqlite-android-failure
+          name: expo-device-android-failure
           if-no-files-found: warn
           retention-days: 7
           path: |
-            examples/expo-sqlite-conformance/artifacts/
-            examples/expo-sqlite-conformance/.expo/
-            examples/expo-sqlite-conformance/android/app/build/reports/
+            examples/expo-device-conformance/artifacts/
+            examples/expo-device-conformance/.expo/
+            examples/expo-device-conformance/android/app/build/reports/
 
-  expo-sqlite-ios-build:
-    name: Expo SQLite conformance on iOS
-    needs: [native-changes, prep-ts]
-    if: needs.native-changes.outputs.sqlite == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 90
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      COCOAPODS_CDN_MAX_CONCURRENCY: 16
-      BAUKIT_TYPESCRIPT_BUILT: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *ios-show-mac
-      - *ios-node
-      - *ios-corepack
-      - *ios-pnpm
-      - *ios-pnpm-store
-      - *ios-pnpm-cache
-      - *ios-pods-cache
-      - *ios-packages
-      - name: Install bash 5
-        run: |
-          brew install bash
-      - name: Run the conformance app in the iOS Simulator
-        run: ./examples/expo-sqlite-conformance/scripts/run-ios.sh
-      - name: Upload conformance failure diagnostics
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: expo-sqlite-ios-failure
-          if-no-files-found: warn
-          include-hidden-files: true
-          retention-days: 7
-          path: |
-            examples/expo-sqlite-conformance/artifacts/
-            examples/expo-sqlite-conformance/ios/Podfile.lock
-            examples/expo-sqlite-conformance/ios-build/Logs/
-
-  expo-notifications-android-build:
-    name: Expo notifications conformance on Android
-    needs: [native-changes, prep-ts]
-    if: needs.native-changes.outputs.notifications == 'true'
-    runs-on: ubuntu-latest
-    env:
-      BAUKIT_ANDROID_ARCH: x86_64
-      BAUKIT_TYPESCRIPT_BUILT: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Free runner disk
-        run: bash scripts/ci-free-disk.sh
-      - name: Download built fixture TypeScript packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: fixture-ts-packages
-          path: typescript/packages
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: typescript/.nvmrc
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: "25.0.4+101.0.LTS"
-      - name: Install Corepack
-        run: sh templates/common/scripts/install-corepack.sh
-      - name: Enable pinned pnpm
-        run: corepack install
-      - name: Enable KVM for the runner user
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Find pnpm store
-        id: notifications-pnpm-store
-        working-directory: typescript
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.notifications-pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-notifications-${{ hashFiles('typescript/pnpm-lock.yaml', 'examples/expo-notifications-conformance/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-notifications-
-            ${{ runner.os }}-pnpm-
-      - name: Prepare Expo notifications Android project
-        run: make expo-notifications-conformance-prepare
-      - name: Find pinned Android NDK
-        id: notifications-ndk
-        run: bash scripts/ci-android-ndk.sh version examples/expo-notifications-conformance >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.notifications-ndk.outputs.path }}
-          key: ${{ runner.os }}-android-ndk-${{ steps.notifications-ndk.outputs.version }}
-      - name: Install pinned Android NDK
-        env:
-          NDK_VERSION: ${{ steps.notifications-ndk.outputs.version }}
-        run: bash scripts/ci-android-ndk.sh install "$NDK_VERSION"
-      - name: Install ccache and configure cache paths
-        run: |
-          if ! command -v ccache >/dev/null 2>&1; then
-            bash scripts/ci-apt-sources.sh
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ccache
-          fi
-          {
-            echo "CCACHE_DIR=$HOME/.ccache"
-            echo "CCACHE_MAXSIZE=1G"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "BAUKIT_QA_GRADLE_BUILD_CACHE=$HOME/.gradle/caches/build-cache-1"
-          } >> "$GITHUB_ENV"
-      - name: Restore shared Gradle home
-        id: gradle-home
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-android-${{ hashFiles('templates/mobile/**/package.json') }}
-          restore-keys: ${{ runner.os }}-gradle-android-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.gradle/caches/build-cache-1
-          key: ${{ runner.os }}-gradle-build-cache-notifications-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-notifications-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-build-cache-notifications-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-notifications-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-
-            ${{ runner.os }}-gradle-build-cache-notifications-${{ env.BAUKIT_ANDROID_ARCH }}-
-            ${{ runner.os }}-gradle-build-cache-${{ env.BAUKIT_ANDROID_ARCH }}-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.ccache
-          key: ${{ runner.os }}-android-ccache-notifications-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.notifications-ndk.outputs.version }}-${{ hashFiles('examples/expo-notifications-conformance/package.json') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-android-ccache-notifications-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.notifications-ndk.outputs.version }}-${{ hashFiles('examples/expo-notifications-conformance/package.json') }}-
-            ${{ runner.os }}-android-ccache-notifications-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.notifications-ndk.outputs.version }}-
-            ${{ runner.os }}-android-ccache-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.notifications-ndk.outputs.version }}-
-      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
-        with:
-          cache-disabled: true
-      - name: Back off longer when Maven Central rate-limits
-        # Gradle's default of 3 retries from 125 ms gave up on HTTP 429 within a second.
-        run: |
-          mkdir -p ~/.gradle
-          printf '%s\n' \
-            'systemProp.org.gradle.internal.repository.max.retries=6' \
-            'systemProp.org.gradle.internal.repository.initial.backoff=2000' >> ~/.gradle/gradle.properties
-      - name: Run Hermes vectors and real expo-notifications conformance
-        env:
-          BAUKIT_ANDROID_PHASE: run
-        run: make expo-notifications-conformance
-      - name: Upload conformance failure diagnostics
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: expo-notifications-android-failure
-          if-no-files-found: warn
-          retention-days: 7
-          path: |
-            examples/expo-notifications-conformance/artifacts/
-            examples/expo-notifications-conformance/.expo/
-            examples/expo-notifications-conformance/android/app/build/reports/
-
-  expo-notifications-ios-build:
-    name: Expo notifications conformance on iOS
-    needs: [native-changes, prep-ts]
-    if: needs.native-changes.outputs.notifications == 'true'
+  expo-device-ios-build:
+    name: Expo device conformance on iOS
+    needs: [plan, prep-ts]
+    if: needs.plan.outputs.expo_device == 'true'
     # The iOS 27 Simulator answers no notification call for minutes after its first boot, because its
     # scheduler dasd waits for itself: https://github.com/jsayram/nifty-outfit-nook/pull/95
     runs-on: macos-26
@@ -1802,6 +1775,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
+      BAUKIT_QA_IOS_CONFIGURATION: ${{ needs.plan.outputs.is_release_tier == 'true' && 'Release' || 'Debug' }}
+      BAUKIT_IOS_DERIVED_DATA: ${{ github.workspace }}/examples/expo-device-conformance/ios-build
       BAUKIT_TYPESCRIPT_BUILT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1815,51 +1790,65 @@ jobs:
       - *ios-pnpm-cache
       - *ios-pods-cache
       - *ios-packages
-      - name: Install bash 5 and the pinned Maestro
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BAUKIT_IOS_DERIVED_DATA }}
+          key: ${{ runner.os }}-ios-derived-data-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ios-derived-data-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
+            ${{ runner.os }}-ios-derived-data-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ccache
+          key: ${{ runner.os }}-ios-ccache-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ios-ccache-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
+            ${{ runner.os }}-ios-ccache-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
+            ${{ runner.os }}-ios-ccache-
+      - name: Install pinned Maestro
         run: |
-          brew install bash
           /bin/bash templates/mobile/mobile/scripts/qa/install-maestro.sh
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Run the conformance app in the iOS Simulator
-        run: ./examples/expo-notifications-conformance/scripts/run-ios.sh
+        run: ./examples/expo-device-conformance/scripts/run-ios.sh
       - name: Upload conformance failure diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: expo-notifications-ios-failure
+          name: expo-device-ios-failure
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 7
           path: |
-            examples/expo-notifications-conformance/artifacts/
-            examples/expo-notifications-conformance/ios/Podfile.lock
-            examples/expo-notifications-conformance/ios-build/Logs/
+            examples/expo-device-conformance/artifacts/
+            examples/expo-device-conformance/ios/Podfile.lock
+            examples/expo-device-conformance/ios-build/Logs/
 
   ci-summary:
     name: CI native gates summary
     needs:
-      - native-changes
+      - plan
       - generated-mobile-android-build
       - generated-mobile-ios-build
-      - expo-sqlite-android-build
-      - expo-sqlite-ios-build
-      - expo-notifications-android-build
-      - expo-notifications-ios-build
+      - expo-device-android-build
+      - expo-device-ios-build
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Enforce relevant native build and conformance results
         env:
-          MOBILE_RELEVANT: ${{ needs.native-changes.outputs.mobile }}
-          SQLITE_RELEVANT: ${{ needs.native-changes.outputs.sqlite }}
-          NOTIFICATIONS_RELEVANT: ${{ needs.native-changes.outputs.notifications }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          MOBILE_RELEVANT: ${{ needs.plan.outputs.native_android }}
+          DEVICE_RELEVANT: ${{ needs.plan.outputs.expo_device }}
           GENERATED_MOBILE_ANDROID_RESULT: ${{ needs.generated-mobile-android-build.result }}
           GENERATED_MOBILE_IOS_RESULT: ${{ needs.generated-mobile-ios-build.result }}
-          EXPO_SQLITE_ANDROID_RESULT: ${{ needs.expo-sqlite-android-build.result }}
-          EXPO_SQLITE_IOS_RESULT: ${{ needs.expo-sqlite-ios-build.result }}
-          EXPO_NOTIFICATIONS_ANDROID_RESULT: ${{ needs.expo-notifications-android-build.result }}
-          EXPO_NOTIFICATIONS_IOS_RESULT: ${{ needs.expo-notifications-ios-build.result }}
+          EXPO_DEVICE_ANDROID_RESULT: ${{ needs.expo-device-android-build.result }}
+          EXPO_DEVICE_IOS_RESULT: ${{ needs.expo-device-ios-build.result }}
         run: |
+          if [[ "$PLAN_RESULT" != "success" ]]; then
+            echo "Plan job result was $PLAN_RESULT; refusing to report green." >&2
+            exit 1
+          fi
           check_gate() {
             local label="$1" relevant="$2" result="$3"
             if [[ "$relevant" != "true" ]]; then
@@ -1874,8 +1863,6 @@ jobs:
           status=0
           check_gate "Generated mobile Android" "$MOBILE_RELEVANT" "$GENERATED_MOBILE_ANDROID_RESULT" || status=1
           check_gate "Generated mobile iOS" "$MOBILE_RELEVANT" "$GENERATED_MOBILE_IOS_RESULT" || status=1
-          check_gate "Expo SQLite Android" "$SQLITE_RELEVANT" "$EXPO_SQLITE_ANDROID_RESULT" || status=1
-          check_gate "Expo SQLite iOS" "$SQLITE_RELEVANT" "$EXPO_SQLITE_IOS_RESULT" || status=1
-          check_gate "Expo notifications Android" "$NOTIFICATIONS_RELEVANT" "$EXPO_NOTIFICATIONS_ANDROID_RESULT" || status=1
-          check_gate "Expo notifications iOS" "$NOTIFICATIONS_RELEVANT" "$EXPO_NOTIFICATIONS_IOS_RESULT" || status=1
+          check_gate "Expo device Android" "$DEVICE_RELEVANT" "$EXPO_DEVICE_ANDROID_RESULT" || status=1
+          check_gate "Expo device iOS" "$DEVICE_RELEVANT" "$EXPO_DEVICE_IOS_RESULT" || status=1
           exit "$status"
