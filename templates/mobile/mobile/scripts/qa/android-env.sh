@@ -17,7 +17,7 @@ qa_emulator_args=()
 emulator_accel="${BAUKIT_QA_ANDROID_ACCEL:-}"
 qa_reverse_ports=()
 qa_app_id="${BAUKIT_QA_APP_ID:-dev.baukit.{{ context.app_crate }}}"
-qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-release}"
+qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-debug}"
 qa_apk_path=""
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
@@ -68,6 +68,7 @@ adb_bounded() {
 }
 # shellcheck source=android-broker.sh
 source "$root/mobile/scripts/qa/android-broker.sh"
+validate_warm_pool_settings
 
 stop_android() {
   [[ -f "$state_dir/android-owned" ]] || return 0
@@ -111,7 +112,7 @@ stop_emulator() {
 }
 
 clear_ownership() {
-  rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name" "$local_fallback"
+  rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name" "$local_fallback" "$warm_pool_leases"
   rm -f "$state_dir"/android-emulator-*.pid
   rm -rf "$state_dir/renderer"
 }
@@ -119,6 +120,7 @@ clear_ownership() {
 stop_all() {
   local status=0
   release_leased_devices || status=$?
+  release_warm_pool_devices || status=$?
   stop_android || status=$?
   bash "$root/mobile/scripts/qa/services.sh" stop || status=$?
   if [[ "$status" != 0 ]]; then
@@ -130,6 +132,7 @@ stop_all() {
 
 stop_emulators() {
   release_leased_devices || return
+  release_warm_pool_devices || return
   stop_android || {
     echo "qa: Android cleanup failed; ownership state was kept" >&2
     return 1
@@ -596,6 +599,10 @@ acquire_devices() {
     local_emulators_installed || exit "$status"
     echo "qa: the device broker gave no ready emulators; booting local emulators instead" >&2
     : >"$local_fallback"
+  fi
+  if warm_pool_enabled; then
+    acquire_warm_pool_devices
+    return
   fi
   reject_foreign_emulators
   if ! admit_gate_emulators; then

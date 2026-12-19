@@ -69,4 +69,15 @@ describe('app config', () => {
     });
     expect(extra['apiBaseUrl']).toBe('https://api.example.test');
   });
+
+  it('emits extra.qaSessionBootstrap only when BAUKIT_QA_BUILD=1 and never in production', () => {
+    expect(extraFor({ NODE_ENV: 'production' })['qaSessionBootstrap']).toBeUndefined();
+    expect(
+      extraFor({ NODE_ENV: 'production', BAUKIT_QA_BUILD: 'true' })['qaSessionBootstrap'],
+    ).toBeUndefined();
+    expect(extraFor({ NODE_ENV: 'development' })['qaSessionBootstrap']).toBeUndefined();
+    expect(extraFor({ NODE_ENV: 'production', BAUKIT_QA_BUILD: '1' })['qaSessionBootstrap']).toBe(
+      true,
+    );
+  });
 });

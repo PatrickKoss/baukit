@@ -45,8 +45,14 @@ SEED_WAIT_FLOW = """appId: test
 """
 
 
-def render(source: str, backend: bool) -> str:
-    flags = {"backend": backend, "auth_oidc": False, "auth_enabled": False}
+def render(
+    source: str,
+    backend: bool,
+    *,
+    auth_enabled: bool = False,
+    auth_oidc: bool = False,
+) -> str:
+    flags = {"backend": backend, "auth_oidc": auth_oidc, "auth_enabled": auth_enabled}
     pattern = r"{% if context\.(\w+) %}((?:(?!{% if).)*?){% endif (?:%}|-%}\s*)"
     while "{% if" in source:
 
@@ -62,6 +68,8 @@ def render(source: str, backend: bool) -> str:
         ("app_crate", "test"),
         ("app_env", "TEST"),
         ("template_version", "test"),
+        ("mobile_client_id", "test-mobile"),
+        ("mobile_redirect_path", "oauth"),
         ("qa_ports.postgres", "15432"),
         ("qa_ports.redis", "16379"),
         ("qa_ports.api", "18080"),
@@ -119,6 +127,8 @@ class AndroidQaTests(unittest.TestCase):
             "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "10",
             "BAUKIT_QA_STOP_TIMEOUT_SECONDS": "0.5",
             "BAUKIT_QA_SKIP_BUILD": "1",
+            "BAUKIT_QA_ANDROID_WARM_POOL": "0",
+            "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "BAUKIT_QA_POLL_SECONDS": "0",
             "BAUKIT_QA_IOS_CRASH_REPORT_SECONDS": "0",
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
@@ -127,6 +137,7 @@ class AndroidQaTests(unittest.TestCase):
         (self.root / "proc").mkdir()
         (self.root / "proc/loadavg").write_text("0.00 0.00 0.00 1/100 1\n")
         self.environment.pop("BAUKIT_QA_RENDERER_THREADS", None)
+        self.environment.pop("BAUKIT_QA_APK_VARIANT", None)
         base_avd = self.root / "avd/test-qa.avd"
         base_avd.mkdir(parents=True)
         (base_avd / "config.ini").write_text("hw.device.name=pixel_6\nhw.ramSize=4096\n")
@@ -293,8 +304,8 @@ RENDERER
 
     def prepare_start(self):
         self.executable(self.scripts / "services.sh", 'echo "services $*" >> "$EVENTS"\n')
-        apk = self.mobile / "android/app/build/outputs/apk/release/app-release.apk"
-        apk.parent.mkdir(parents=True)
+        apk = self.mobile / "android/app/build/outputs/apk/debug/app-debug.apk"
+        apk.parent.mkdir(parents=True, exist_ok=True)
         apk.touch()
 
     def test_restart_refreshes_devices_and_bounds_renderer_threads(self):

@@ -77,6 +77,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     revenueCat,
     legal,
     clerkPublishableKey: typeof configuredKey === 'string' ? configuredKey : '',
+    ...(isQaBuild && buildVariant === undefined ? { qaSessionBootstrap: true } : {}),
 {% if not context.auth_oidc %}    ...(localSignInBuild &&
     typeof configuredLocalIssuer === 'string' &&
     configuredLocalIssuer !== ''

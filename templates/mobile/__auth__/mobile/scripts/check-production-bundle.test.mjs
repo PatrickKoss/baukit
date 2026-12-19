@@ -9,6 +9,7 @@ import {
   decodeMappings,
   developerEnvironment,
   isProductSource,
+  productionEnvironment,
   publicFiles,
   scanBundleText,
   scanExport,
@@ -144,4 +145,47 @@ test('without a mobile/.env the check exports with the example values a develope
   });
   await writeFile(join(directory, '.env'), 'EXPO_PUBLIC_API_URL=http://localhost:8080\n');
   assert.deepEqual(await developerEnvironment(directory), {});
+});
+
+test('production and APP_VARIANT bundles reject any QA session bootstrap reference or module', async (t) => {
+  const library = mapFor([librarySource], 'AAAA');
+  for (const variant of ['', 'dev', 'lab']) {
+    const markers = bundleMarkers(variant);
+    assert.deepEqual(
+      scanBundleText("url='app://qa-session-bootstrap#access_token=abc'", library, markers),
+      ['QA session bootstrap'],
+    );
+    assert.deepEqual(scanBundleText("flag='qaSessionBootstrap'", library, markers), [
+      'QA session bootstrap',
+    ]);
+    assert.deepEqual(
+      scanBundleText('x=1', mapFor(['/src/sign-in/qa-bootstrap.ts'], 'AAAA'), markers),
+      ['QA session bootstrap module'],
+    );
+  }
+
+  const directory = await mkdtemp(join(tmpdir(), 'bundle-qa-bootstrap-'));
+  t.after(() => rm(directory, { recursive: true }));
+  await writeFile(join(directory, 'entry.js'), "const route = 'app://qa-session-bootstrap';");
+  await writeFile(
+    join(directory, 'entry.js.map'),
+    JSON.stringify(mapFor(['/src/sign-in/qa-bootstrap.ts'], 'AAAA')),
+  );
+  assert.deepEqual(await scanExport(directory), [
+    'entry.js: QA session bootstrap',
+    'entry.js: QA session bootstrap module',
+  ]);
+});
+
+test('production export environment strips BAUKIT_QA_BUILD so QA bootstrap cannot be compiled in', () => {
+  const saved = process.env.BAUKIT_QA_BUILD;
+  process.env.BAUKIT_QA_BUILD = '1';
+  try {
+    const env = productionEnvironment({ BAUKIT_QA_BUILD: '1' }, '/tmp/cache');
+    assert.equal(env.NODE_ENV, 'production');
+    assert.equal(env.BAUKIT_QA_BUILD, undefined);
+  } finally {
+    if (saved === undefined) delete process.env.BAUKIT_QA_BUILD;
+    else process.env.BAUKIT_QA_BUILD = saved;
+  }
 });

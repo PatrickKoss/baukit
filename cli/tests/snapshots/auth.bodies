@@ -7783,7 +7783,19 @@ appId: ${APP_ID}
     timeout: 30000
 - assertNotVisible: Something went wrong
 
-=== 443 mobile/.maestro/shared/sign-in.yaml
+=== 299 mobile/.maestro/shared/sign-in-bootstrap.yaml
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: Sign in with local Keycloak
+    timeout: 30000
+- openLink: snapshot-app://qa-session-bootstrap#access_token=${QA_SESSION_ACCESS_TOKEN}&expires_in=${QA_SESSION_EXPIRES_IN}
+- extendedWaitUntil:
+    visible:
+      id: screen</>
+    timeout: 30000
+
+=== 443 mobile/.maestro/shared/sign-in-ui.yaml
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
@@ -7808,12 +7820,24 @@ appId: ${APP_ID}
       id: screen</>
     timeout: 30000
 
-=== 86 mobile/.maestro/smoke.yaml
+=== 304 mobile/.maestro/shared/sign-in.yaml
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP !== 'undefined' && QA_SESSION_BOOTSTRAP === '1'}
+    file: sign-in-bootstrap.yaml
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP === 'undefined' || QA_SESSION_BOOTSTRAP !== '1'}
+    file: sign-in-ui.yaml
+
+=== 89 mobile/.maestro/smoke.yaml
 appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
-- runFlow: shared/sign-in.yaml
+- runFlow: shared/sign-in-ui.yaml
 
 === 1568 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
@@ -8093,9 +8117,10 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 382 mobile/app/+native-intent.ts
+=== 562 mobile/app/+native-intent.ts
 import { appScheme } from '../src/app-scheme';
 import { OIDC_REDIRECT_PATH } from '../src/product';
+import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
 export function redirectSystemPath({
   path,
@@ -8103,6 +8128,8 @@ export function redirectSystemPath({
   readonly path: string;
   readonly initial: boolean;
 }): string {
+  const adapterTarget = applySignInRedirector(path);
+  if (adapterTarget !== undefined) return adapterTarget;
   const route = path.split(/[?#]/, 1)[0];
   return route === `${appScheme()}://${OIDC_REDIRECT_PATH}` || route === `/${OIDC_REDIRECT_PATH}`
     ? '/'
@@ -8264,7 +8291,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 3962 mobile/app.config.ts
+=== 4048 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -8339,6 +8366,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     revenueCat,
     legal,
     clerkPublishableKey: typeof configuredKey === 'string' ? configuredKey : '',
+    ...(isQaBuild && buildVariant === undefined ? { qaSessionBootstrap: true } : {}),
     oidcIssuer:
       typeof configuredIssuer === 'string'
         ? configuredIssuer
@@ -8472,7 +8500,7 @@ module.exports = {
   transformIgnorePatterns: [],
 };
 
-=== 587 mobile/knip.json
+=== 623 mobile/knip.json
 {
   "include": [
     "files",
@@ -8491,7 +8519,8 @@ module.exports = {
     "app.config.ts!",
     "metro.config.js!",
     "plugins/*.cjs!",
-    "scripts/*.mjs!"
+    "scripts/*.mjs!",
+    "src/sign-in/qa-bootstrap.ts!"
   ],
   "project": [
     "{app,src}/**/*.{ts,tsx}!",
@@ -8506,7 +8535,7 @@ module.exports = {
   "jest": false
 }
 
-=== 1073 mobile/metro.config.js
+=== 2016 mobile/metro.config.js
 import path from 'node:path';
 import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
@@ -8531,6 +8560,27 @@ config.resolver.blockList = [
   ...(Array.isArray(existingBlockList) ? existingBlockList : [existingBlockList]),
   ignoredSiblings,
 ].filter(Boolean);
+
+// QA builds swap the fail-closed sign-in client hook for the QA session bootstrap module;
+// production, development, and APP_VARIANT builds never bundle QA bootstrap code.
+const qaSessionBootstrap =
+  process.env.BAUKIT_QA_BUILD === '1' && (process.env.APP_VARIANT ?? '') === '';
+const signInClientHook = path.join(import.meta.dirname, 'src', 'sign-in', 'client-hook.ts');
+const qaSessionBootstrapHook = path.join(import.meta.dirname, 'src', 'sign-in', 'qa-bootstrap.ts');
+const upstreamResolveRequest = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const resolved = (upstreamResolveRequest ?? context.resolveRequest)(
+    context,
+    moduleName,
+    platform,
+  );
+  if (resolved.type === 'sourceFile') {
+    if (qaSessionBootstrap && resolved.filePath === signInClientHook) {
+      return { type: 'sourceFile', filePath: qaSessionBootstrapHook };
+    }
+  }
+  return resolved;
+};
 
 export default config;
 
@@ -9513,9 +9563,13 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 2450 mobile/scripts/qa/build-cache.init.gradle
-// Keep the local build cache in a caller-provided directory when requested.
+=== 2840 mobile/scripts/qa/build-cache.init.gradle
+// Keep the local build cache in a caller-provided directory, or fall back to a shared
+// host-wide cache namespaced by Gradle version so incompatible versions never collide.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+def xdgCache = System.getenv('XDG_CACHE_HOME')
+def defaultCacheBase = xdgCache ? new File(xdgCache, 'baukit/gradle-build-cache')
+  : new File(System.getProperty('user.home'), '.cache/baukit/gradle-build-cache')
 
 // Android Gradle plugin tasks whose outputs embed absolute checkout paths; excluding them from
 // both local and remote build caches lets checkouts and CI runs share a build cache safely.
@@ -9547,12 +9601,12 @@ def findCmake = { Object android ->
 
 def useCcache = !noCcache && hasExecutableOnPath('ccache')
 
-if (directory) {
-  settingsEvaluated { settings ->
-    settings.buildCache {
-      local {
-        setDirectory(new File(directory))
-      }
+settingsEvaluated { settings ->
+  def cacheDir = directory ? new File(directory)
+    : new File(defaultCacheBase, "gradle-${settings.gradle.gradleVersion}")
+  settings.buildCache {
+    local {
+      setDirectory(cacheDir)
     }
   }
 }
@@ -11904,7 +11958,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 1458 mobile/src/native-intent.test.ts
+=== 1524 mobile/src/native-intent.test.ts
 import { redirectSystemPath } from '../app/+native-intent';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { parseAppRoute } from './routes';
@@ -11937,6 +11991,7 @@ describe('OIDC native callback routing', () => {
     `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}-settings`,
     `/settings?next=${PRODUCT_NAME}://oauth`,
     'another-product://oauth?code=authorization-code',
+    `${PRODUCT_NAME}://qa-session-bootstrap#access_token=forged`,
     `/${OIDC_REDIRECT_PATH}/another-route`,
     'not a URL',
     '',
@@ -13227,6 +13282,26 @@ export function parseLegalLinks(configured: unknown): readonly LegalLink[] {
   });
 }
 
+=== 450 mobile/src/sign-in/client-hook.ts
+import type { SecureStoragePort } from '@baukit/auth-native';
+
+import type { SignInClient } from './port';
+
+export interface SignInClientHookOptions {
+  readonly storage: SecureStoragePort;
+  readonly storageKeyPrefix: string;
+  readonly scheme: string;
+  readonly enabled?: boolean;
+  readonly now?: () => number;
+}
+
+export function decorateSignInClient(
+  base: SignInClient,
+  _options: SignInClientHookOptions,
+): SignInClient {
+  return base;
+}
+
 === 1450 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
@@ -13262,6 +13337,19 @@ export interface SignInAdapter {
   readonly providerLabel: string;
   readonly client: SignInClient;
   readonly Provider?: (props: PropsWithChildren) => ReactNode;
+}
+
+=== 351 mobile/src/sign-in/redirect-hook.ts
+type PathRedirector = (path: string) => string | undefined;
+
+let adapterRedirector: PathRedirector | undefined;
+
+export function registerSignInRedirector(redirector: PathRedirector | undefined): void {
+  adapterRedirector = redirector;
+}
+
+export function applySignInRedirector(path: string): string | undefined {
+  return adapterRedirector?.(path);
 }
 
 === 881 mobile/src/sign-in-layout.test.tsx

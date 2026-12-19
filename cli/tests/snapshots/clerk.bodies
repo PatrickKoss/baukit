@@ -7713,7 +7713,19 @@ appId: ${APP_ID}
     timeout: 30000
 - assertNotVisible: Something went wrong
 
-=== 443 mobile/.maestro/shared/sign-in.yaml
+=== 299 mobile/.maestro/shared/sign-in-bootstrap.yaml
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: Sign in with local Keycloak
+    timeout: 30000
+- openLink: snapshot-app://qa-session-bootstrap#access_token=${QA_SESSION_ACCESS_TOKEN}&expires_in=${QA_SESSION_EXPIRES_IN}
+- extendedWaitUntil:
+    visible:
+      id: screen</>
+    timeout: 30000
+
+=== 443 mobile/.maestro/shared/sign-in-ui.yaml
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
@@ -7738,12 +7750,24 @@ appId: ${APP_ID}
       id: screen</>
     timeout: 30000
 
-=== 86 mobile/.maestro/smoke.yaml
+=== 304 mobile/.maestro/shared/sign-in.yaml
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP !== 'undefined' && QA_SESSION_BOOTSTRAP === '1'}
+    file: sign-in-bootstrap.yaml
+- runFlow:
+    when:
+      true: ${typeof QA_SESSION_BOOTSTRAP === 'undefined' || QA_SESSION_BOOTSTRAP !== '1'}
+    file: sign-in-ui.yaml
+
+=== 89 mobile/.maestro/smoke.yaml
 appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
-- runFlow: shared/sign-in.yaml
+- runFlow: shared/sign-in-ui.yaml
 
 === 1568 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
@@ -8023,9 +8047,10 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 382 mobile/app/+native-intent.ts
+=== 562 mobile/app/+native-intent.ts
 import { appScheme } from '../src/app-scheme';
 import { OIDC_REDIRECT_PATH } from '../src/product';
+import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
 export function redirectSystemPath({
   path,
@@ -8033,6 +8058,8 @@ export function redirectSystemPath({
   readonly path: string;
   readonly initial: boolean;
 }): string {
+  const adapterTarget = applySignInRedirector(path);
+  if (adapterTarget !== undefined) return adapterTarget;
   const route = path.split(/[?#]/, 1)[0];
   return route === `${appScheme()}://${OIDC_REDIRECT_PATH}` || route === `/${OIDC_REDIRECT_PATH}`
     ? '/'
@@ -8194,7 +8221,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 3397 mobile/app.config.ts
+=== 3483 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -8268,6 +8295,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     revenueCat,
     legal,
     clerkPublishableKey: typeof configuredKey === 'string' ? configuredKey : '',
+    ...(isQaBuild && buildVariant === undefined ? { qaSessionBootstrap: true } : {}),
     ...(localSignInBuild &&
     typeof configuredLocalIssuer === 'string' &&
     configuredLocalIssuer !== ''
@@ -8396,7 +8424,7 @@ module.exports = {
   transformIgnorePatterns: [],
 };
 
-=== 627 mobile/knip.json
+=== 663 mobile/knip.json
 {
   "include": [
     "files",
@@ -8416,6 +8444,7 @@ module.exports = {
     "metro.config.js!",
     "plugins/*.cjs!",
     "scripts/*.mjs!",
+    "src/sign-in/qa-bootstrap.ts!",
     "src/sign-in/{lab,production}.ts!"
   ],
   "project": [
@@ -8431,7 +8460,7 @@ module.exports = {
   "jest": false
 }
 
-=== 2339 mobile/metro.config.js
+=== 2984 mobile/metro.config.js
 import path from 'node:path';
 import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
 import metroConfig from 'expo/metro-config.js';
@@ -8457,6 +8486,12 @@ config.resolver.blockList = [
   ignoredSiblings,
 ].filter(Boolean);
 
+// QA builds swap the fail-closed sign-in client hook for the QA session bootstrap module;
+// production, development, and APP_VARIANT builds never bundle QA bootstrap code.
+const qaSessionBootstrap =
+  process.env.BAUKIT_QA_BUILD === '1' && (process.env.APP_VARIANT ?? '') === '';
+const signInClientHook = path.join(import.meta.dirname, 'src', 'sign-in', 'client-hook.ts');
+const qaSessionBootstrapHook = path.join(import.meta.dirname, 'src', 'sign-in', 'qa-bootstrap.ts');
 // Production builds swap the local Keycloak adapter for the provider SDK, so
 // the bundle carries neither. QA builds keep signing in against the local realm.
 // APP_VARIANT builds sign in against the lab realm in every mode.
@@ -8478,11 +8513,15 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     moduleName,
     platform,
   );
-  return replacementSignInAdapter !== undefined &&
-    resolved.type === 'sourceFile' &&
-    resolved.filePath === localSignInAdapter
-    ? { type: 'sourceFile', filePath: replacementSignInAdapter }
-    : resolved;
+  if (resolved.type === 'sourceFile') {
+    if (qaSessionBootstrap && resolved.filePath === signInClientHook) {
+      return { type: 'sourceFile', filePath: qaSessionBootstrapHook };
+    }
+    if (replacementSignInAdapter !== undefined && resolved.filePath === localSignInAdapter) {
+      return { type: 'sourceFile', filePath: replacementSignInAdapter };
+    }
+  }
+  return resolved;
 };
 
 export default config;
@@ -9469,9 +9508,13 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 2450 mobile/scripts/qa/build-cache.init.gradle
-// Keep the local build cache in a caller-provided directory when requested.
+=== 2840 mobile/scripts/qa/build-cache.init.gradle
+// Keep the local build cache in a caller-provided directory, or fall back to a shared
+// host-wide cache namespaced by Gradle version so incompatible versions never collide.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+def xdgCache = System.getenv('XDG_CACHE_HOME')
+def defaultCacheBase = xdgCache ? new File(xdgCache, 'baukit/gradle-build-cache')
+  : new File(System.getProperty('user.home'), '.cache/baukit/gradle-build-cache')
 
 // Android Gradle plugin tasks whose outputs embed absolute checkout paths; excluding them from
 // both local and remote build caches lets checkouts and CI runs share a build cache safely.
@@ -9503,12 +9546,12 @@ def findCmake = { Object android ->
 
 def useCcache = !noCcache && hasExecutableOnPath('ccache')
 
-if (directory) {
-  settingsEvaluated { settings ->
-    settings.buildCache {
-      local {
-        setDirectory(new File(directory))
-      }
+settingsEvaluated { settings ->
+  def cacheDir = directory ? new File(directory)
+    : new File(defaultCacheBase, "gradle-${settings.gradle.gradleVersion}")
+  settings.buildCache {
+    local {
+      setDirectory(cacheDir)
     }
   }
 }
@@ -10345,7 +10388,7 @@ test('the product keeps a screens-skip.txt that parses', async () => {
   assert.ok(skippedPaths(text) instanceof Set);
 });
 
-=== 2374 mobile/scripts/sign-in-config.test.mjs
+=== 3244 mobile/scripts/sign-in-config.test.mjs
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -10354,6 +10397,8 @@ const mobileRoot = join(import.meta.dirname, '..');
 const localAdapter = join(mobileRoot, 'src', 'sign-in', 'local.ts');
 const productionAdapter = join(mobileRoot, 'src', 'sign-in', 'production.ts');
 const labAdapter = join(mobileRoot, 'src', 'sign-in', 'lab.ts');
+const clientHook = join(mobileRoot, 'src', 'sign-in', 'client-hook.ts');
+const qaBootstrapHook = join(mobileRoot, 'src', 'sign-in', 'qa-bootstrap.ts');
 const variables = ['NODE_ENV', 'BAUKIT_QA_BUILD', 'APP_VARIANT'];
 let loads = 0;
 
@@ -10372,39 +10417,82 @@ async function withEnvironment(environment, load) {
 }
 
 const cases = [
-  ['development', { NODE_ENV: 'development' }, localAdapter],
-  ['production', { NODE_ENV: 'production' }, productionAdapter],
-  ['production QA', { NODE_ENV: 'production', BAUKIT_QA_BUILD: '1' }, localAdapter],
+  ['development', { NODE_ENV: 'development' }, localAdapter, clientHook],
+  [
+    'development QA',
+    { NODE_ENV: 'development', BAUKIT_QA_BUILD: '1' },
+    localAdapter,
+    qaBootstrapHook,
+  ],
+  ['production', { NODE_ENV: 'production' }, productionAdapter, clientHook],
+  [
+    'production QA',
+    { NODE_ENV: 'production', BAUKIT_QA_BUILD: '1' },
+    localAdapter,
+    qaBootstrapHook,
+  ],
   [
     'production with a QA flag other than 1',
     { NODE_ENV: 'production', BAUKIT_QA_BUILD: 'true' },
     productionAdapter,
+    clientHook,
   ],
   [
     'production with an empty APP_VARIANT',
     { NODE_ENV: 'production', APP_VARIANT: '' },
     productionAdapter,
+    clientHook,
   ],
-  ['production dev variant', { NODE_ENV: 'production', APP_VARIANT: 'dev' }, labAdapter],
-  ['production lab variant', { NODE_ENV: 'production', APP_VARIANT: 'lab' }, labAdapter],
-  ['development dev variant', { NODE_ENV: 'development', APP_VARIANT: 'dev' }, labAdapter],
+  [
+    'production dev variant',
+    { NODE_ENV: 'production', APP_VARIANT: 'dev' },
+    labAdapter,
+    clientHook,
+  ],
+  [
+    'production lab variant',
+    { NODE_ENV: 'production', APP_VARIANT: 'lab' },
+    labAdapter,
+    clientHook,
+  ],
+  [
+    'production lab variant with QA flag',
+    { NODE_ENV: 'production', APP_VARIANT: 'lab', BAUKIT_QA_BUILD: '1' },
+    labAdapter,
+    clientHook,
+  ],
+  [
+    'development dev variant',
+    { NODE_ENV: 'development', APP_VARIANT: 'dev' },
+    labAdapter,
+    clientHook,
+  ],
 ];
 
-for (const [name, environment, adapter] of cases) {
-  test(`a ${name} build resolves the ${adapter.split('/').at(-1)} sign-in adapter`, async () => {
+for (const [name, environment, adapter, hook] of cases) {
+  test(`a ${name} build resolves ${adapter.split('/').at(-1)} and ${hook.split('/').at(-1)}`, async () => {
     const config = await withEnvironment(
       environment,
       async (key) => (await import(`../metro.config.js?case=${key}`)).default,
     );
     const delegate = (_context, moduleName) => ({
       type: 'sourceFile',
-      filePath: moduleName === './sign-in/local' ? localAdapter : moduleName,
+      filePath:
+        moduleName === './sign-in/local'
+          ? localAdapter
+          : moduleName === './sign-in/client-hook'
+            ? clientHook
+            : moduleName,
     });
     const resolveRequest = (moduleName) =>
       config.resolver.resolveRequest({ resolveRequest: delegate }, moduleName, 'ios');
     assert.deepEqual(resolveRequest('./sign-in/local'), {
       type: 'sourceFile',
       filePath: adapter,
+    });
+    assert.deepEqual(resolveRequest('./sign-in/client-hook'), {
+      type: 'sourceFile',
+      filePath: hook,
     });
     assert.deepEqual(resolveRequest('expo-router'), {
       type: 'sourceFile',
@@ -10941,7 +11029,7 @@ function isCurrentUser(value: unknown): value is CurrentUser {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['subject'] === 'string';
 }
 
-=== 2347 mobile/src/app-config.test.ts
+=== 2874 mobile/src/app-config.test.ts
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 const localIssuer = 'http://localhost:8081/realms/snapshot-app';
@@ -11012,6 +11100,17 @@ describe('app config', () => {
       EXPO_PUBLIC_API_URL: 'https://api.example.test',
     });
     expect(extra['apiBaseUrl']).toBe('https://api.example.test');
+  });
+
+  it('emits extra.qaSessionBootstrap only when BAUKIT_QA_BUILD=1 and never in production', () => {
+    expect(extraFor({ NODE_ENV: 'production' })['qaSessionBootstrap']).toBeUndefined();
+    expect(
+      extraFor({ NODE_ENV: 'production', BAUKIT_QA_BUILD: 'true' })['qaSessionBootstrap'],
+    ).toBeUndefined();
+    expect(extraFor({ NODE_ENV: 'development' })['qaSessionBootstrap']).toBeUndefined();
+    expect(extraFor({ NODE_ENV: 'production', BAUKIT_QA_BUILD: '1' })['qaSessionBootstrap']).toBe(
+      true,
+    );
   });
 });
 
@@ -12121,7 +12220,7 @@ export async function initializeI18n(rawPreference: unknown = 'system'): Promise
   }
 }
 
-=== 1458 mobile/src/native-intent.test.ts
+=== 1524 mobile/src/native-intent.test.ts
 import { redirectSystemPath } from '../app/+native-intent';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { parseAppRoute } from './routes';
@@ -12154,6 +12253,7 @@ describe('OIDC native callback routing', () => {
     `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}-settings`,
     `/settings?next=${PRODUCT_NAME}://oauth`,
     'another-product://oauth?code=authorization-code',
+    `${PRODUCT_NAME}://qa-session-bootstrap#access_token=forged`,
     `/${OIDC_REDIRECT_PATH}/another-route`,
     'not a URL',
     '',
@@ -13444,6 +13544,26 @@ export function parseLegalLinks(configured: unknown): readonly LegalLink[] {
   });
 }
 
+=== 450 mobile/src/sign-in/client-hook.ts
+import type { SecureStoragePort } from '@baukit/auth-native';
+
+import type { SignInClient } from './port';
+
+export interface SignInClientHookOptions {
+  readonly storage: SecureStoragePort;
+  readonly storageKeyPrefix: string;
+  readonly scheme: string;
+  readonly enabled?: boolean;
+  readonly now?: () => number;
+}
+
+export function decorateSignInClient(
+  base: SignInClient,
+  _options: SignInClientHookOptions,
+): SignInClient {
+  return base;
+}
+
 === 1428 mobile/src/sign-in/lab.ts
 import Constants from 'expo-constants';
 import * as AuthSession from 'expo-auth-session';
@@ -13490,7 +13610,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 1335 mobile/src/sign-in/local.ts
+=== 1544 mobile/src/sign-in/local.ts
 import Constants from 'expo-constants';
 import * as AuthSession from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
@@ -13498,6 +13618,7 @@ import { completeExpoAuthSession, createExpoOidcClient } from '@baukit/auth-nati
 
 import { authStorage } from '../auth-storage';
 import { MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../product';
+import { decorateSignInClient } from './client-hook';
 import type { SignInAdapter, SignInClient } from './port';
 
 completeExpoAuthSession();
@@ -13509,20 +13630,26 @@ const issuer =
     : `http://localhost:8081/realms/${PRODUCT_NAME}`;
 
 function nativeClient(): SignInClient {
-  return createExpoOidcClient(
+  const storageKeyPrefix = `${PRODUCT_NAME}.local-oidc`;
+  const client = createExpoOidcClient(
     {
       issuer,
       clientId: MOBILE_OIDC_CLIENT_ID,
       redirectUri: AuthSession.makeRedirectUri({ scheme: PRODUCT_NAME, path: OIDC_REDIRECT_PATH }),
       scopes: [],
       offlineAccess: false,
-      storageKeyPrefix: `${PRODUCT_NAME}.local-oidc`,
+      storageKeyPrefix,
     },
     {
       randomBytes: (size) => Crypto.getRandomBytesAsync(size),
       storage: authStorage,
     },
   );
+  return decorateSignInClient(client, {
+    storage: authStorage,
+    storageKeyPrefix,
+    scheme: PRODUCT_NAME,
+  });
 }
 
 /** Authorization code with PKCE in the system browser against the local Keycloak realm. */
@@ -13693,6 +13820,19 @@ function nativeAdapter(): SignInAdapter {
 
 /** Clerk's Expo SDK with hosted sign-in. */
 export const signInAdapter: SignInAdapter = nativeAdapter();
+
+=== 351 mobile/src/sign-in/redirect-hook.ts
+type PathRedirector = (path: string) => string | undefined;
+
+let adapterRedirector: PathRedirector | undefined;
+
+export function registerSignInRedirector(redirector: PathRedirector | undefined): void {
+  adapterRedirector = redirector;
+}
+
+export function applySignInRedirector(path: string): string | undefined {
+  return adapterRedirector?.(path);
+}
 
 === 881 mobile/src/sign-in-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';

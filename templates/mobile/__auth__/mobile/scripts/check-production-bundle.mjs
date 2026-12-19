@@ -12,10 +12,15 @@ const SECRET_KEY_MARKER = {
   name: 'secret API key (sk_)',
   pattern: /\bsk_(?:test|live)_[A-Za-z0-9]{16,}/gu,
 };
+const QA_SESSION_BOOTSTRAP_MARKER = {
+  name: 'QA session bootstrap',
+  pattern: /qa-session-bootstrap|qaSessionBootstrap/giu,
+};
 const PRODUCT_MARKERS = [
   { name: 'loopback URL', pattern: /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])/giu },
 ];
 const LOCAL_ADAPTER_SOURCE = /(?:^|\/)src\/sign-in\/local\.[cm]?[jt]sx?$/u;
+const QA_BOOTSTRAP_SOURCE = /(?:^|\/)src\/sign-in\/qa-bootstrap\.[cm]?[jt]sx?$/u;
 const PLATFORMS = ['android', 'ios'{% if context.pwa and not context.web %}, 'web'{% endif %}];
 const UNMAPPED_PUBLIC_FILE = { version: 3, sources: [], mappings: '' };
 const SOURCE_MAP_COMMENT = /\n\/\/# sourceMappingURL=[^\n]*/u;
@@ -82,14 +87,16 @@ function position(text, index) {
 /** An `APP_VARIANT` build signs in against the https lab realm, so only a plain build rejects realm URLs. */
 export function bundleMarkers(appVariant = '') {
   return appVariant === ''
-    ? [KEYCLOAK_MARKER, REALM_MARKER, SECRET_KEY_MARKER]
-    : [KEYCLOAK_MARKER, SECRET_KEY_MARKER];
+    ? [KEYCLOAK_MARKER, REALM_MARKER, SECRET_KEY_MARKER, QA_SESSION_BOOTSTRAP_MARKER]
+    : [KEYCLOAK_MARKER, SECRET_KEY_MARKER, QA_SESSION_BOOTSTRAP_MARKER];
 }
 
 export function scanBundleText(text, map, markers = bundleMarkers()) {
   const findings = [...new Set(matches(text, markers).map(({ name }) => name))];
   if (map.sources.some((source) => LOCAL_ADAPTER_SOURCE.test(source)))
     findings.push('Keycloak adapter module');
+  if (map.sources.some((source) => QA_BOOTSTRAP_SOURCE.test(source)))
+    findings.push('QA session bootstrap module');
   const lines = decodeMappings(map.mappings);
   for (const { name, index } of matches(text, PRODUCT_MARKERS)) {
     const { line, column } = position(text, index);
@@ -151,7 +158,7 @@ export async function developerEnvironment(mobileDirectory) {
   return { ...parseEnv(await readFile(join(mobileDirectory, '.env.example'), 'utf8')) };
 }
 
-function productionEnvironment(developer, cacheDirectory) {
+export function productionEnvironment(developer, cacheDirectory) {
   const environment = {
     ...developer,
     ...process.env,
@@ -205,7 +212,7 @@ async function main() {
       return;
     }
     console.log(
-      `${build} ${PLATFORMS.join(', ')} bundles carry no Keycloak adapter, ${appVariant === '' ? 'local realm URL, ' : ''}product loopback URL or secret API key`,
+      `${build} ${PLATFORMS.join(', ')} bundles carry no Keycloak adapter, QA session bootstrap, ${appVariant === '' ? 'local realm URL, ' : ''}product loopback URL or secret API key`,
     );
   } finally {
     await rm(outDir, { recursive: true, force: true });

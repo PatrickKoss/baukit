@@ -5,7 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 cd "$root/mobile"
 qa_gradle_args=()
-qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-release}"
+qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-debug}"
 qa_bundle_entry="${BAUKIT_QA_BUNDLE_ENTRY:-node_modules/expo-router/entry.js}"
 qa_build_env() { :; }
 qa_install_dependencies() {
@@ -29,11 +29,17 @@ if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
   sdk_root="$(<"$state_dir/android-home")"
 fi
 [[ -n "$sdk_root" ]] || { echo "qa: run 'make qa-android-setup' first" >&2; exit 1; }
-architecture="${BAUKIT_QA_ANDROID_ARCHITECTURE:-}"
+architecture="${BAUKIT_ANDROID_ARCH:-${BAUKIT_QA_ANDROID_ARCHITECTURE:-}}"
 if [[ -z "$architecture" && -f "$state_dir/android-architecture" ]]; then
   architecture="$(<"$state_dir/android-architecture")"
 fi
-[[ -n "$architecture" ]] || { echo "qa: Android architecture is unknown; run 'make qa-android-setup'" >&2; exit 1; }
+if [[ -z "$architecture" ]]; then
+  if [[ "$qa_apk_variant" == debug ]]; then
+    architecture="x86_64"
+  else
+    architecture="arm64-v8a"
+  fi
+fi
 
 export ANDROID_HOME="$sdk_root"
 export ANDROID_SDK_ROOT="$sdk_root"
@@ -60,11 +66,135 @@ export BAUKIT_QA_BUILD=1
 qa_build_env
 isolate_metro_cache
 
+compute_prebuild_hash() {
+  python3 - "$root/mobile" "$qa_apk_variant" "$architecture" "${BAUKIT_QA_BUILD:-}" "${APP_VARIANT:-}" <<'PYHASH'
+import hashlib
+import sys
+from pathlib import Path
+
+mobile = Path(sys.argv[1])
+digest = hashlib.sha256()
+for label, value in (
+    ("apk_variant", sys.argv[2]),
+    ("architecture", sys.argv[3]),
+    ("qa_build", sys.argv[4]),
+    ("app_variant", sys.argv[5]),
+):
+    digest.update(f"{label}={value}\0".encode())
+
+candidates: list[Path] = []
+for name in ("app.json", "package.json", "pnpm-lock.yaml", "privacy-manifest.json", "eas.json"):
+    candidate = mobile / name
+    if candidate.is_file():
+        candidates.append(candidate)
+parent_lock = mobile.parent / "pnpm-lock.yaml"
+if parent_lock.is_file():
+    candidates.append(parent_lock)
+for candidate in sorted(mobile.glob("app.config.*")):
+    if candidate.is_file():
+        candidates.append(candidate)
+product_ts = mobile / "src/product.ts"
+if product_ts.is_file():
+    candidates.append(product_ts)
+for directory in ("plugins", "assets"):
+    base = mobile / directory
+    if base.is_dir():
+        candidates.extend(sorted(path for path in base.rglob("*") if path.is_file()))
+
+seen: set[Path] = set()
+for path in candidates:
+    resolved = path.resolve()
+    if resolved in seen:
+        continue
+    seen.add(resolved)
+    rel = path.relative_to(mobile.parent) if path.is_relative_to(mobile.parent) else path
+    digest.update(str(rel).encode() + b"\0")
+    digest.update(path.read_bytes() + b"\0")
+
+print(digest.hexdigest())
+PYHASH
+}
+
+compute_gradle_cache_key() {
+  python3 - "$root/mobile" <<'PYKEY'
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+mobile = Path(sys.argv[1])
+rn_version = "unknown"
+expo_version = "unknown"
+pkg_file = mobile / "package.json"
+if pkg_file.is_file():
+    try:
+        pkg = json.loads(pkg_file.read_text(encoding="utf-8"))
+        deps = {**pkg.get("devDependencies", {}), **pkg.get("dependencies", {})}
+        if isinstance(deps.get("react-native"), str):
+            rn_version = deps["react-native"]
+        if isinstance(deps.get("expo"), str):
+            expo_version = deps["expo"]
+    except (OSError, ValueError):
+        pass
+
+gradle_version = "unknown"
+wrapper = mobile / "android/gradle/wrapper/gradle-wrapper.properties"
+if wrapper.is_file():
+    text = wrapper.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"gradle-([0-9][0-9A-Za-z._-]*)-(?:bin|all)\.zip", text)
+    if match:
+        gradle_version = match.group(1)
+
+agp_version = "unknown"
+build_gradle = mobile / "android/build.gradle"
+if build_gradle.is_file():
+    text = build_gradle.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"com\.android\.tools\.build:gradle:([0-9][0-9A-Za-z._-]*)", text)
+    if match:
+        agp_version = match.group(1)
+
+raw = f"rn={rn_version}|expo={expo_version}|gradle={gradle_version}|agp={agp_version}"
+short_hash = hashlib.sha256(raw.encode()).hexdigest()[:12]
+slug = re.sub(r"[^A-Za-z0-9._-]+", "_", f"rn-{rn_version}-gradle-{gradle_version}").strip("_")
+print(f"{slug}-{short_hash}")
+PYKEY
+}
+
 qa_install_dependencies
 corepack pnpm --dir "$root/mobile" run tokens
-CI=1 ./node_modules/.bin/expo prebuild --clean --platform android --no-install
+prebuild_hash="$(compute_prebuild_hash)"
+prebuild_hash_file="$root/mobile/android/.baukit-prebuild.sha256"
+if [[ "${BAUKIT_FORCE_PREBUILD:-0}" != 1 && -x "$root/mobile/android/gradlew" && -f "$prebuild_hash_file" && "$(<"$prebuild_hash_file")" == "$prebuild_hash" ]]; then
+  echo "qa: skipping expo prebuild (native inputs unchanged: ${prebuild_hash:0:12})"
+else
+  rm -f "$prebuild_hash_file"
+  CI=1 ./node_modules/.bin/expo prebuild --clean --platform android --no-install
+  mkdir -p "$root/mobile/android"
+  printf '%s\n' "$prebuild_hash" > "$prebuild_hash_file"
+fi
 node scripts/check-data-protection.mjs android
-export BAUKIT_QA_GRADLE_BUILD_CACHE="$state_dir/gradle-build-cache"
+
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/baukit"
+if [[ -z "${BAUKIT_QA_GRADLE_BUILD_CACHE:-}" ]]; then
+  gradle_cache_key="$(compute_gradle_cache_key)"
+  export BAUKIT_QA_GRADLE_BUILD_CACHE="$cache_root/gradle-build-cache/$gradle_cache_key"
+else
+  export BAUKIT_QA_GRADLE_BUILD_CACHE
+fi
+mkdir -p "$BAUKIT_QA_GRADLE_BUILD_CACHE"
+
+case "${BAUKIT_NO_CCACHE:-}" in
+  1 | true | TRUE | yes | YES) ;;
+  *)
+    if command -v ccache >/dev/null 2>&1; then
+      export CCACHE_DIR="${CCACHE_DIR:-$cache_root/ccache}"
+      export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$root}"
+      mkdir -p "$CCACHE_DIR"
+    fi
+    ;;
+esac
+
 gradle=(bash "$root/mobile/scripts/android-java.sh" "$root/mobile/android/gradlew" -p "$root/mobile/android"
   --no-daemon --build-cache --init-script "$root/mobile/scripts/qa/build-cache.init.gradle"
   -PreactNativeDevServerIp=127.0.0.1 "${qa_gradle_args[@]}")
@@ -101,6 +231,7 @@ if [[ "$qa_apk_variant" == debug ]]; then
   embed_js_bundle
   NODE_ENV=production run_gradle "${gradle[@]}" -PreactNativeArchitectures="$architecture" assembleDebug
 else
+  rm -f "$root/mobile/android/app/src/main/assets/index.android.bundle"
   if [[ "${BAUKIT_QA_ASSEMBLE_DEBUG:-0}" == 1 ]]; then
     run_gradle "${gradle[@]}" --stacktrace -PreactNativeArchitectures="$architecture" assembleDebug
   fi

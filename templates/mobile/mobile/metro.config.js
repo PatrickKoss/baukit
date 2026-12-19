@@ -23,8 +23,14 @@ config.resolver.blockList = [
   ...(Array.isArray(existingBlockList) ? existingBlockList : [existingBlockList]),
   ignoredSiblings,
 ].filter(Boolean);
-{% if context.auth_enabled and not context.auth_oidc %}
-// Production builds swap the local Keycloak adapter for the provider SDK, so
+{% if context.auth_enabled %}
+// QA builds swap the fail-closed sign-in client hook for the QA session bootstrap module;
+// production, development, and APP_VARIANT builds never bundle QA bootstrap code.
+const qaSessionBootstrap =
+  process.env.BAUKIT_QA_BUILD === '1' && (process.env.APP_VARIANT ?? '') === '';
+const signInClientHook = path.join(import.meta.dirname, 'src', 'sign-in', 'client-hook.ts');
+const qaSessionBootstrapHook = path.join(import.meta.dirname, 'src', 'sign-in', 'qa-bootstrap.ts');
+{% if not context.auth_oidc %}// Production builds swap the local Keycloak adapter for the provider SDK, so
 // the bundle carries neither. QA builds keep signing in against the local realm.
 // APP_VARIANT builds sign in against the lab realm in every mode.
 const labSignIn = (process.env.APP_VARIANT ?? '') !== '';
@@ -38,18 +44,22 @@ const replacementSignInAdapter = labSignIn
   : productionSignIn
     ? productionSignInAdapter
     : undefined;
-const upstreamResolveRequest = config.resolver.resolveRequest;
+{% endif %}const upstreamResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   const resolved = (upstreamResolveRequest ?? context.resolveRequest)(
     context,
     moduleName,
     platform,
   );
-  return replacementSignInAdapter !== undefined &&
-    resolved.type === 'sourceFile' &&
-    resolved.filePath === localSignInAdapter
-    ? { type: 'sourceFile', filePath: replacementSignInAdapter }
-    : resolved;
+  if (resolved.type === 'sourceFile') {
+    if (qaSessionBootstrap && resolved.filePath === signInClientHook) {
+      return { type: 'sourceFile', filePath: qaSessionBootstrapHook };
+    }
+{% if not context.auth_oidc %}    if (replacementSignInAdapter !== undefined && resolved.filePath === localSignInAdapter) {
+      return { type: 'sourceFile', filePath: replacementSignInAdapter };
+    }
+{% endif %}  }
+  return resolved;
 };
 {% endif %}
 export default config;
