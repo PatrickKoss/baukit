@@ -11,7 +11,7 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use tonic::{Code, Request};
 use tracing::Instrument as _;
 
-use crate::support::{
+use super::support::{
     ECHO, HANG, HOST, LATE_STATUS, PROXY_DOWN, QUIET, SHORT, STATUS, Server, channel, code,
     loopback, stream, unary, unary_request, url,
 };

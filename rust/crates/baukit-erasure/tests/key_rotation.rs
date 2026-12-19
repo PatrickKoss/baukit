@@ -1,8 +1,5 @@
 #![cfg(test)]
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
-#[path = "support/profiles_product.rs"]
-mod profiles_product;
+use crate::{postgres_database, profiles_product};
 
 use baukit_config::{LiveSecret, Secret};
 use baukit_credential_vault::managed::{

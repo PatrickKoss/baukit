@@ -228,7 +228,7 @@ mod watchdog {
         let child = Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
-                "watchdog::sigterm_removes_container_and_terminates_child",
+                "container_cleanup::watchdog::sigterm_removes_container_and_terminates_child",
                 "--ignored",
                 "--nocapture",
             ])

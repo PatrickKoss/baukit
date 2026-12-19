@@ -1,0 +1,18 @@
+#![cfg(test)]
+
+mod cassette;
+mod circuit_breaker;
+mod connector;
+mod endpoint;
+mod error_headers;
+mod extra_root_certificates;
+#[path = "grpc/main.rs"]
+mod grpc;
+mod guarded_client;
+mod host_allowlist;
+mod startup_metrics;
+mod telemetry_redaction;
+mod trace_propagation;
+#[cfg(unix)]
+mod unix_socket;
+mod vendor_retry_headers;

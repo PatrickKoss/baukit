@@ -1,7 +1,4 @@
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
-#[path = "support/profiles_product.rs"]
-mod profiles_product;
+use crate::{postgres_database, profiles_product};
 
 use baukit_audit::{
     AuditLog, ChainVerification, PostgresAuditEvents, PostgresAuditLog, RecordedAction,

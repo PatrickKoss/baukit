@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -49,3 +50,26 @@ proptest = "1.12.0"
 proptest-state-machine.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "pull_trace"
+path = "tests/pull_trace.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "pull_trace_order"
+path = "tests/pull_trace_order.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "pull_window"
+path = "tests/pull_window.rs"
+
+[[test]]
+name = "sync_model"
+path = "tests/sync_model.rs"
+required-features = ["trace-validation"]

@@ -1,0 +1,24 @@
+#![cfg(test)]
+
+#[cfg(feature = "jobs")]
+#[path = "support/ring.rs"]
+mod ring;
+
+#[cfg(feature = "jobs")]
+mod delivery_withheld;
+#[cfg(feature = "platform")]
+mod hub_organizations_trace;
+#[cfg(feature = "delivery")]
+mod peer_breaker;
+#[cfg(feature = "platform")]
+mod platform_hub_contract;
+#[cfg(feature = "platform")]
+mod platform_hub_erasure;
+#[cfg(feature = "platform")]
+mod platform_membership_cache;
+#[cfg(feature = "platform")]
+mod platform_plan_organizations;
+#[cfg(feature = "hub-stand-in")]
+mod platform_receiver_rotation;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_storage;

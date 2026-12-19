@@ -35,8 +35,7 @@ fn instant() -> Timestamp {
         .expect("valid test instant")
 }
 
-#[path = "support/migrations.rs"]
-mod merged;
+use crate::merged;
 use merged::migrations;
 
 async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {

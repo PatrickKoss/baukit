@@ -10,8 +10,7 @@ use baukit_cli::{
     generate_new,
 };
 
-#[path = "support/snapshot_flavors.rs"]
-mod snapshot_flavors;
+use crate::snapshot_flavors;
 
 use snapshot_flavors::snapshot_flavors;
 

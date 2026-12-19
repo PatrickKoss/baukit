@@ -5,14 +5,11 @@ use std::{
     process::{Command, Stdio},
 };
 
+use crate::{snapshot_flavors, snapshot_tree};
 use baukit_cli::{
     AuthProvider, Component, Components, NewOptions, OpenApiCompatibility, QualityProfile, doctor,
     generate_new, security_txt::CivilDate,
 };
-#[path = "support/snapshot_flavors.rs"]
-mod snapshot_flavors;
-#[path = "support/snapshot_tree.rs"]
-mod snapshot_tree;
 
 use snapshot_flavors::snapshot_flavors;
 

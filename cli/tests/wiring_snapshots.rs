@@ -2,10 +2,7 @@ use std::{fs, path::Path};
 
 use baukit_cli::generate_new;
 
-#[path = "support/snapshot_flavors.rs"]
-mod snapshot_flavors;
-#[path = "support/snapshot_wiring.rs"]
-mod snapshot_wiring;
+use crate::{snapshot_flavors, snapshot_wiring};
 
 use snapshot_flavors::snapshot_flavors;
 use snapshot_wiring::{render_wiring_snapshot, wiring_snapshot_path};

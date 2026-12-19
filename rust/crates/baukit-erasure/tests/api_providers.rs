@@ -204,8 +204,7 @@ async fn a_rotated_api_key_authenticates_the_next_request() -> Result<(), Box<dy
     Ok(())
 }
 
-#[path = "support/postgres_fixture.rs"]
-mod postgres_fixture;
+use crate::postgres_fixture;
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]

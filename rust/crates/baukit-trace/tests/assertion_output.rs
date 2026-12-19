@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use baukit_trace::{ASSERT_OUTPUT_ENV, always, reachable, sometimes, take_failures};
 
 const CHILD_ENV: &str = "BAUKIT_TRACE_ASSERTION_OUTPUT_CHILD";
-const TEST_NAME: &str = "each_process_writes_one_line_per_distinct_outcome";
+const TEST_NAME: &str = "assertion_output::each_process_writes_one_line_per_distinct_outcome";
 
 fn run_assertions() {
     for value in 0..4_u32 {

@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -71,3 +72,26 @@ proptest-state-machine.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 wiremock = "0.6.5"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "fenced_writes"
+path = "tests/fenced_writes.rs"
+
+[[test]]
+name = "saga_model"
+path = "tests/saga_model.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "saga_production_trace"
+path = "tests/saga_production_trace.rs"
+required-features = ["trace-validation"]
+
+[[test]]
+name = "saga_trace"
+path = "tests/saga_trace.rs"
+required-features = ["trace-validation"]

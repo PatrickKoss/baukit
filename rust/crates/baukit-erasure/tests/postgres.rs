@@ -1,8 +1,5 @@
 #![cfg(test)]
-#[path = "support/logs.rs"]
-mod logs;
-#[path = "support/postgres_fixture.rs"]
-mod postgres_fixture;
+use crate::{logs, postgres_fixture};
 use jiff::SignedDuration;
 use jiff_sqlx::ToSqlx;
 use postgres_fixture::{Product, count, database, fixture};

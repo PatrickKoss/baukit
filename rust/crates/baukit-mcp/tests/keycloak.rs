@@ -1,6 +1,5 @@
 #![cfg(test)]
-#[path = "support/resources.rs"]
-mod resources;
+use crate::support::resources;
 
 use baukit_test::StartContainer as _;
 use std::{

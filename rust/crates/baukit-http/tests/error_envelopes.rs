@@ -155,8 +155,14 @@ async fn error_envelopes_match_the_snapshot() -> TestResult<()> {
         let response = app.clone().oneshot(request).await?;
         envelopes.push(envelope(case, response).await?);
     }
-    insta::assert_yaml_snapshot!(envelopes, {
-        "[].body.error.requestId" => "[request-id]",
+    insta::with_settings!({ prepend_module_to_snapshot => false }, {
+        insta::assert_yaml_snapshot!(
+            "error_envelopes__error_envelopes_match_the_snapshot",
+            envelopes,
+            {
+                "[].body.error.requestId" => "[request-id]",
+            }
+        );
     });
     Ok(())
 }

@@ -5,7 +5,7 @@ use baukit_resilience::deadline::{self, Deadline};
 use tokio_stream::StreamExt as _;
 use tonic::{Code, Request, Status};
 
-use crate::support::{
+use super::support::{
     Channel, ECHO, HANG, LATE_STATUS, PROXY_DOWN, QUIET, SHORT, STATUS, Server, code, egress_error,
     loopback, stream, unary, unary_request,
 };

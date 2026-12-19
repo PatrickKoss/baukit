@@ -21,8 +21,7 @@ use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-#[path = "support/ring.rs"]
-mod ring;
+use crate::ring;
 
 type TestResult = Result<(), Box<dyn Error>>;
 

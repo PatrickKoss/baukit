@@ -24,7 +24,7 @@ use support::{
 use tokio::net::TcpSocket;
 use tokio_rustls::TlsAcceptor;
 
-mod support;
+use crate::support;
 
 const USER: &str = "app";
 const CLOSE_NOTICE: Duration = Duration::from_millis(300);

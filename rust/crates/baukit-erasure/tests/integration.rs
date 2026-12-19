@@ -1,0 +1,28 @@
+#![cfg(test)]
+
+#[path = "support/logs.rs"]
+mod logs;
+#[path = "support/postgres_database.rs"]
+mod postgres_database;
+#[path = "support/postgres_fixture.rs"]
+mod postgres_fixture;
+#[path = "support/profiles_product.rs"]
+mod profiles_product;
+
+mod adapter_vs_fake;
+#[cfg(feature = "api-providers")]
+mod api_providers;
+mod audit;
+mod cassette_erasure;
+mod configuration;
+mod further_subjects;
+mod key_rotation;
+#[cfg(feature = "keycloak")]
+mod keycloak;
+#[cfg(feature = "keycloak")]
+mod keycloak_http;
+mod metrics_registration;
+mod operator_requeue;
+mod postgres;
+mod postgres_inline_timeout;
+mod postgres_protocol_events;

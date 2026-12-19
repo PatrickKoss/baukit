@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -50,3 +51,16 @@ tokio.workspace = true
 proptest = "1.12.0"
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "registry_model"
+path = "tests/registry_model.rs"
+
+[[test]]
+name = "send_once_trace"
+path = "tests/send_once_trace.rs"
+required-features = ["trace-validation"]

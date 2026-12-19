@@ -1,0 +1,9 @@
+#![cfg(test)]
+
+mod adapter_vs_fake;
+mod confidential_read;
+mod consent_event;
+mod maintenance_clock;
+mod maintenance_job;
+mod postgres;
+mod verification;

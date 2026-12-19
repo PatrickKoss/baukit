@@ -40,7 +40,7 @@ fn eu_profile() -> HostAllowlist {
 /// Runs `test` again in a child process with the deployment allowlist set.
 fn run_with_allowed_hosts(test: &str, hosts: &str) {
     let output = Command::new(env::current_exe().expect("test executable"))
-        .args(["--exact", test])
+        .args(["--exact", &format!("host_allowlist::{test}")])
         .env(CHILD, "1")
         .env(ALLOWED_HOSTS_ENV, hosts)
         .output()

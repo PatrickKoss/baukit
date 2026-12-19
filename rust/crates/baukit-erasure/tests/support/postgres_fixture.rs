@@ -1,7 +1,4 @@
-#[path = "postgres_database.rs"]
-mod postgres_database;
-#[path = "profiles_product.rs"]
-mod profiles_product;
+use crate::{postgres_database, profiles_product};
 
 pub use postgres_database::database;
 pub use profiles_product::Product;

@@ -1,6 +1,5 @@
 #![cfg(test)]
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
+use crate::postgres_database;
 
 use std::{collections::BTreeSet, error::Error, future::Future, time::Duration};
 

@@ -4,6 +4,7 @@ version = "0.51.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
+autotests = false
 
 [[bin]]
 name = "baukit"
@@ -85,3 +86,19 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = 0
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "dockerfile"
+path = "tests/dockerfile.rs"
+
+[[test]]
+name = "keys_sops"
+path = "tests/keys_sops.rs"
+
+[[test]]
+name = "policy_check"
+path = "tests/policy_check.rs"

@@ -25,7 +25,7 @@ fn disabled_sdk_skips_the_trace_pipeline_but_keeps_logs_and_metrics() {
         .env("OTEL_SDK_DISABLED", "TrUe")
         .args([
             "--exact",
-            "disabled_sdk_skips_the_trace_pipeline_but_keeps_logs_and_metrics",
+            "sdk_disabled::disabled_sdk_skips_the_trace_pipeline_but_keeps_logs_and_metrics",
             "--nocapture",
         ])
         .status()
