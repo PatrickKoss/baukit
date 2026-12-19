@@ -389,20 +389,7 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
     let root_makefile = fs::read_to_string(combined.join("Makefile"))?;
     assert!(root_makefile.contains("qa-android:"));
     assert!(root_makefile.contains("qa-ios:"));
-    let smoke = fs::read_to_string(combined.join("mobile/.maestro/smoke.yaml"))?;
-    assert!(smoke.contains("appId: ${APP_ID}"));
-    assert!(smoke.contains("- runFlow: shared/sign-in.yaml"));
-    let sign_in = fs::read_to_string(combined.join("mobile/.maestro/shared/sign-in.yaml"))?;
-    assert!(sign_in.contains("Sign in with local Keycloak"));
-    assert!(sign_in.contains("development-password"));
-    assert!(!sign_in.contains("visible: qa-native"));
-    assert!(sign_in.ends_with(
-        "- extendedWaitUntil:\n    visible:\n      id: screen</>\n    timeout: 30000\n"
-    ));
-    assert!(!smoke.contains("Allow"));
-    let consent = fs::read_to_string(combined.join("mobile/.maestro/consent.yaml"))?;
-    assert!(consent.contains("- runFlow: shared/sign-in.yaml"));
-    assert!(consent.contains("- scrollUntilVisible:\n    element:\n      text: Allow\n"));
+    assert_maestro_sign_in_flows(&combined)?;
     let compose = fs::read_to_string(combined.join("mobile/scripts/qa/docker-compose.qa.yml"))?;
     assert!(compose.contains("BAUKIT_QA_POSTGRES_PORT"));
     assert!(compose.contains("BAUKIT_QA_REDIS_PORT"));
@@ -439,6 +426,27 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
             String::from_utf8_lossy(&output.stderr),
         );
     }
+    Ok(())
+}
+
+fn assert_maestro_sign_in_flows(combined: &Path) -> anyhow::Result<()> {
+    let smoke = fs::read_to_string(combined.join("mobile/.maestro/smoke.yaml"))?;
+    assert!(smoke.contains("appId: ${APP_ID}"));
+    assert!(smoke.contains("- runFlow: shared/sign-in-ui.yaml"));
+    assert!(!smoke.contains("Allow"));
+    let sign_in_ui = fs::read_to_string(combined.join("mobile/.maestro/shared/sign-in-ui.yaml"))?;
+    assert!(sign_in_ui.contains("Sign in with local Keycloak"));
+    assert!(sign_in_ui.contains("development-password"));
+    assert!(!sign_in_ui.contains("visible: qa-native"));
+    assert!(sign_in_ui.ends_with(
+        "- extendedWaitUntil:\n    visible:\n      id: screen</>\n    timeout: 30000\n"
+    ));
+    let sign_in = fs::read_to_string(combined.join("mobile/.maestro/shared/sign-in.yaml"))?;
+    assert!(sign_in.contains("file: sign-in-bootstrap.yaml"));
+    assert!(sign_in.contains("file: sign-in-ui.yaml"));
+    let consent = fs::read_to_string(combined.join("mobile/.maestro/consent.yaml"))?;
+    assert!(consent.contains("- runFlow: shared/sign-in.yaml"));
+    assert!(consent.contains("- scrollUntilVisible:\n    element:\n      text: Allow\n"));
     Ok(())
 }
 
@@ -1384,9 +1392,10 @@ fn assert_oidc_compose_and_theme_runner(first: &Path) -> anyhow::Result<()> {
     assert!(compose.contains("./keycloak/themes:/opt/keycloak/themes:ro"));
     assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"));
     let theme_runner = fs::read_to_string(first.join("scripts/test-keycloak-theme-patches.sh"))?;
-    assert!(theme_runner.contains("in 26.7.5 26.8.2"));
+    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.7.5"));
+    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.2"));
     assert!(theme_runner.contains("127.0.0.1::8080"));
-    assert!(theme_runner.contains("compose port keycloak 8080"));
+    assert!(theme_runner.contains("port keycloak 8080"));
     let reconcile = fs::read_to_string(first.join("keycloak/reconcile.json"))?;
     assert!(reconcile.contains("\"loginTheme\""));
     Ok(())
@@ -4164,7 +4173,7 @@ fn generated_preview_binds_the_declared_local_origin() -> anyhow::Result<()> {
     ))?;
     let config = fs::read_to_string(root.join("web/e2e/playwright.config.ts"))?;
     assert!(config.contains("http://localhost:"));
-    assert!(config.contains("vite.js preview --host localhost --port"));
+    assert!(config.contains("scripts/serve-dist.mjs --host localhost --port"));
     Ok(())
 }
 
