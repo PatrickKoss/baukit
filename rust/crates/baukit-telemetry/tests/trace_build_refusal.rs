@@ -22,8 +22,28 @@ fn trace_builds_are_refused_only_in_release_environments() {
     }
 }
 
+const CHILD_PROCESS: &str = "BAUKIT_TEST_TRACE_BUILD_REFUSAL_CHILD";
+
 #[test]
 fn init_in_production_follows_the_build() {
+    if std::env::var_os(CHILD_PROCESS).is_none() {
+        let status = std::process::Command::new(
+            std::env::current_exe().expect("current test executable should be available"),
+        )
+        .env(CHILD_PROCESS, "1")
+        .env_remove("OTEL_EXPORTER_OTLP_ENDPOINT")
+        .env_remove("OTEL_SDK_DISABLED")
+        .args([
+            "--exact",
+            "trace_build_refusal::init_in_production_follows_the_build",
+            "--nocapture",
+        ])
+        .status()
+        .expect("trace-build-refusal child test should start");
+        assert!(status.success(), "trace-build-refusal child test failed");
+        return;
+    }
+
     let identity = ServiceIdentity::new(
         "trace-refusal-test",
         ProcessKind::Worker,
