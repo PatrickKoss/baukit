@@ -717,6 +717,24 @@ class DiffStepTest(unittest.TestCase):
         (external / "steps").unlink()
         self.assertIn("testing for up to 2 s", self.step()[1])
 
+    def test_workspace_target_flag_reuses_backend_target_and_excludes_kani_proofs(self) -> None:
+        self.environment["BAUKIT_MUTANTS_USE_WORKSPACE_TARGET"] = "1"
+        self.plan(planned("a"))
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertTrue((self.root / "backend/target").is_dir())
+        self.assertFalse((self.root / ".mutants/target").exists())
+        recorded: list[list[str]] = []
+
+        def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            recorded.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout="[]", stderr="")
+
+        with unittest.mock.patch.object(mutants, "run_process", fake_run):
+            mutants.listed_mutants()
+        self.assertIn("--exclude-re", recorded[0])
+        self.assertIn(r"\bproofs::", recorded[0])
+
 
 if __name__ == "__main__":
     unittest.main()

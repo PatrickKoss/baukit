@@ -120,6 +120,9 @@ REGEX_SPECIAL = re.compile(r"[\\.+*?()|\[\]{}^$]")
 KERNELS = "kernels"
 PROOF_MARKER = "kani::proof"
 TARGET_DIR_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
+WORKSPACE_TARGET_VARIABLE = "BAUKIT_MUTANTS_USE_WORKSPACE_TARGET"
+# cargo-mutants skips #[cfg(test)], not #[cfg(kani)]; proof-mutants tests Kani proofs.
+KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
 STAMP_FILE = ".stamp"
 
 
@@ -442,9 +445,13 @@ def cargo_wrapper(state: Path) -> Path:
 
 
 def target_dir(state: Path) -> Path:
-    """Cargo target directory for mutant builds, overridden by BAUKIT_MUTANTS_TARGET_DIR."""
+    """Cargo target directory for mutant builds, overridden by env variables."""
     override = os.environ.get(TARGET_DIR_VARIABLE, "").strip()
-    return Path(override).expanduser().resolve() if override else state / "target"
+    if override:
+        return Path(override).expanduser().resolve()
+    if os.environ.get(WORKSPACE_TARGET_VARIABLE, "").strip() == "1":
+        return ROOT / WORKSPACE / "target"
+    return state / "target"
 
 
 def has_target_artifacts(directory: Path) -> bool:
@@ -464,7 +471,15 @@ def cargo_mutants(
     cargo = shutil.which("cargo")
     if cargo is None:
         raise SystemExit("mutants: cargo is not on PATH")
-    command = ["cargo-mutants", "mutants", "--in-place", "--output", str(output), *extra]
+    command = [
+        "cargo-mutants",
+        "mutants",
+        "--in-place",
+        *KANI_PROOFS_EXCLUDE,
+        "--output",
+        str(output),
+        *extra,
+    ]
     environment = {
         **environment_without_counts(),
         "CARGO": str(cargo_wrapper(state)),
@@ -504,7 +519,7 @@ def require_cargo_mutants() -> None:
 
 
 def listed_mutants(*arguments: str) -> list[dict]:
-    command = ["cargo-mutants", "mutants", "--list", "--json", *arguments]
+    command = ["cargo-mutants", "mutants", "--list", "--json", *KANI_PROOFS_EXCLUDE, *arguments]
     result = run_process(command, cwd=ROOT / WORKSPACE, capture_output=True, text=True, check=True)
     return json.loads(result.stdout) if result.stdout.strip() else []
 

@@ -85,7 +85,7 @@ jobs:
       - name: Compile Android debug binary
         run: |
           set -o pipefail
-          bash scripts/android-java.sh ./android/gradlew -p android --no-daemon --stacktrace -PreactNativeDevServerIp=127.0.0.1 assembleDebug 2>&1 | tee native-assemble.log
+          bash scripts/android-java.sh ./android/gradlew -p android --no-daemon --build-cache --init-script scripts/qa/build-cache.init.gradle --stacktrace -Pkotlin.compiler.execution.strategy=in-process -PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug 2>&1 | tee native-assemble.log
       - name: Upload native failure diagnostics
         if: {% raw %}${{ failure() }}{% endraw %}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -108,6 +108,9 @@ jobs:
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      RCT_USE_PREBUILT_RNCORE: "1"
+      RCT_USE_RN_DEP: "1"
+      EXPO_USE_PRECOMPILED_MODULES: "1"
     defaults:
       run:
         working-directory: mobile
@@ -125,6 +128,23 @@ jobs:
           node-version: 26.10.0
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
+      - name: Find pnpm store
+        id: pnpm-store
+        run: echo "path=$(corepack pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: {% raw %}${{ steps.pnpm-store.outputs.path }}{% endraw %}
+          key: {% raw %}${{ runner.os }}-pnpm-mobile-${{ hashFiles('mobile/pnpm-lock.yaml') }}{% endraw %}
+          restore-keys: |
+            {% raw %}${{ runner.os }}-pnpm-mobile-{% endraw %}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: {% raw %}${{ runner.os }}-ios-pods-${{ hashFiles('mobile/pnpm-lock.yaml') }}{% endraw %}
+          restore-keys: |
+            {% raw %}${{ runner.os }}-ios-pods-{% endraw %}
       - name: Install and prebuild
         run: |
           corepack pnpm install --frozen-lockfile
@@ -136,7 +156,7 @@ jobs:
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
           test -n "$workspace"
           scheme="$(xcodebuild -workspace "$workspace" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')"
-          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphonesimulator -derivedDataPath ios-build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee native-ios.log
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphonesimulator -derivedDataPath ios-build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES DEBUG_INFORMATION_FORMAT=dwarf build 2>&1 | tee native-ios.log
       - name: Run product-owned Maestro critical paths when configured
         env:
           SCHEDULED_MAESTRO: {% raw %}${{ vars.RUN_MAESTRO_NATIVE_GATE }}{% endraw %}
