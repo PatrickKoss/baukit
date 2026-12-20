@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-19
+
 ## [0.51.0] - 2026-12-18
 
 - `SyncTrace::pull_failed(owner)` writes the SyncPull `Abort` line for a pull that fails after `Begin`, such as
