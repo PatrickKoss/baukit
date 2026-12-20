@@ -3839,7 +3839,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 2879 mobile/scripts/qa/build-cache.init.gradle
+=== 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
 // host-wide cache namespaced by Gradle version so incompatible versions never collide.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
@@ -3883,7 +3883,6 @@ settingsEvaluated { settings ->
   settings.buildCache {
     local {
       setDirectory(cacheDir)
-      removeUnusedEntriesAfterDays = 7
     }
   }
 }

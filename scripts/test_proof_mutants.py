@@ -171,6 +171,26 @@ class KaniLogTest(unittest.TestCase):
                 (run,) = proof_kani.parse(log.format(check))
                 self.assertEqual((run.refuted, run.verified), (refuted, False))
 
+    def test_consolidated_integration_target_routes_through_integration_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            (crate / "tests").mkdir()
+            (crate / "tests/integration.rs").write_text("mod fenced_writes;\n", encoding="utf-8")
+            (crate / "Cargo.toml").write_text(
+                '[package]\nname = "demo"\nautotests = false\n'
+                '[[test]]\nname = "integration"\npath = "tests/integration.rs"\n'
+                '[[test]]\nname = "saga_trace"\npath = "tests/saga_trace.rs"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                proof_mutants.integration_test_target(crate, "fenced_writes"),
+                (["--test", "integration"], True),
+            )
+            self.assertEqual(
+                proof_mutants.integration_test_target(crate, "saga_trace"),
+                (["--test", "saga_trace"], False),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

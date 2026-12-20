@@ -124,6 +124,18 @@ def package_name(path: Path) -> str:
     return tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["name"]
 
 
+def integration_test_target(directory: Path, stem: str) -> tuple[list[str], bool]:
+    manifest = directory / "Cargo.toml"
+    integration = directory / "tests/integration.rs"
+    if stem != "integration" and manifest.is_file() and integration.is_file():
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        autotests = data.get("package", {}).get("autotests", True)
+        explicit = {entry.get("name") for entry in data.get("test", ())}
+        if not autotests and stem not in explicit:
+            return ["--test", "integration"], True
+    return ["--test", stem], False
+
+
 class Runner:
     def __init__(self, copy: ScratchCopy, work: Path, timeout: int):
         self.copy = copy
@@ -190,8 +202,12 @@ class Runner:
         is_twin = proof.path.is_relative_to(workspace / TWINS)
         directory = workspace / EQUIVALENCE if is_twin else package_directory(proof.path)
         is_integration = proof.path.parent == directory / "tests"
-        target = ["--test", proof.path.stem] if is_integration else ["--lib"]
-        test_filter = f"{proof.path.stem}::" if is_twin else proof.name
+        if is_integration:
+            target, consolidated = integration_test_target(directory, proof.path.stem)
+            test_filter = f"{proof.path.stem}::{proof.name}" if consolidated else proof.name
+        else:
+            target = ["--lib"]
+            test_filter = f"{proof.path.stem}::" if is_twin else proof.name
         command = ["cargo", "test", "--all-features", *target, "--", test_filter]
         output = self.execute([*command, "--include-ignored"], directory)
         results = [
