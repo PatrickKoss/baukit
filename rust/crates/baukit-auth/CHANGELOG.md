@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.51.3] - 2026-12-20
+
 ## [0.51.2] - 2026-12-20
 
 ## [0.51.1] - 2026-12-19
