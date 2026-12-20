@@ -161,6 +161,35 @@ class ProofMutantsTest(unittest.TestCase):
         result = run_process([*command, *target], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_consolidated_nested_integration_proof_catches_mutant(self) -> None:
+        crate = f"{self.workspace}/crates/demo"
+        self.write(
+            f"{crate}/Cargo.toml",
+            '[package]\nname = "demo"\nedition = "2024"\nautotests = false\n'
+            '[[test]]\nname = "integration"\npath = "tests/integration.rs"\n'
+            "[workspace]\n",
+        )
+        self.write(
+            f"{crate}/src/lib.rs",
+            "pub fn admit(left: u64, cost: u64) -> bool { cost <= left }\n",
+        )
+        self.write(f"{crate}/tests/integration.rs", "mod nested;\n")
+        self.write(
+            f"{crate}/tests/nested.rs",
+            "mod inner {\n"
+            "    /// P-02: nested integration proof.\n"
+            "    /// Guards: demo::admit\n"
+            "    /// Mutant: crates/demo/src/lib.rs: `cost <= left` -> `cost < left`\n"
+            "    #[test]\n"
+            "    fn nested_admits() {\n"
+            "        assert!(demo::admit(1, 1));\n"
+            "    }\n"
+            "}\n",
+        )
+        status, output = self.run_main("P-02")
+        self.assertEqual(status, 0, output)
+        self.assertIn("caught P-02 nested_admits", output)
+
 
 class KaniLogTest(unittest.TestCase):
     def test_only_a_failed_property_refutes_a_harness(self) -> None:

@@ -188,7 +188,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
-          key: prep-cli
+          shared-key: cli
       - name: Build baukit CLI binary
         run: cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
       - name: Upload baukit CLI binary
@@ -302,6 +302,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-deny@0.20.2
@@ -325,6 +327,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
+          shared-key: rust-workspace
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-nextest@0.9.140
@@ -490,7 +493,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/registry-mirrors
-          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/**/*.yaml', 'deploy/platform/**/*.yml') }}
+          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/base/**/*.yaml', 'deploy/platform/base/**/*.yml', 'deploy/platform/registry-mirrors.sh') }}
           restore-keys: |
             platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-
       - name: Restore pull-through registry mirrors
@@ -498,7 +501,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/registry-mirrors
-          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/**/*.yaml', 'deploy/platform/**/*.yml') }}
+          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/base/**/*.yaml', 'deploy/platform/base/**/*.yml', 'deploy/platform/registry-mirrors.sh') }}
           restore-keys: |
             platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-
       - name: Host sysctls for local k3s
@@ -601,6 +604,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
+          shared-key: cli
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -664,6 +668,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
+          shared-key: cli
+          save-if: "false"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
@@ -805,7 +811,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
-          key: proof-mutants
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
@@ -843,7 +850,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
-          key: mutants
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -1026,7 +1034,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
-          key: migrations
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -1167,7 +1176,8 @@ jobs:
         with:
           toolchain: "1.100.1"
           components: rustfmt, clippy
-      - if: matrix.backend
+      - name: Cache shared fixture Cargo artifacts (auth flavor writes)
+        if: matrix.backend && matrix.flavor == 'auth'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1175,11 +1185,24 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             .generated-fixture/target/flavors
-          key: ${{ runner.os }}-fixture-cargo-${{ matrix.flavor }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml.jinja') }}
+          key: ${{ runner.os }}-fixture-cargo-v1-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml.jinja') }}
           restore-keys: |
-            ${{ runner.os }}-fixture-cargo-${{ matrix.flavor }}-
+            ${{ runner.os }}-fixture-cargo-v1-
             ${{ runner.os }}-fixture-cargo-auth-
-            ${{ runner.os }}-fixture-cargo-combined-
+            ${{ runner.os }}-fixture-cargo-
+      - name: Restore shared fixture Cargo artifacts
+        if: matrix.backend && matrix.flavor != 'auth'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            .generated-fixture/target/flavors
+          key: ${{ runner.os }}-fixture-cargo-v1-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml.jinja') }}
+          restore-keys: |
+            ${{ runner.os }}-fixture-cargo-v1-
+            ${{ runner.os }}-fixture-cargo-auth-
             ${{ runner.os }}-fixture-cargo-
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -1195,12 +1218,11 @@ jobs:
         id: pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-generated-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-pnpm-generated-
             ${{ runner.os }}-pnpm-
       - if: matrix.backend
         uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
@@ -1298,19 +1320,17 @@ jobs:
         id: pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-keycloak-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-pnpm-keycloak-
             ${{ runner.os }}-pnpm-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: typescript/.playwright-browsers
-          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
             ${{ runner.os }}-playwright-
       - name: Install the browser's system packages
         run: |
@@ -1392,10 +1412,10 @@ jobs:
         id: native-pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.native-pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-native-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-native-
             ${{ runner.os }}-pnpm-

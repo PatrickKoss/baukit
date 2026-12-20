@@ -204,16 +204,21 @@ class Runner:
         is_integration = proof.path.parent == directory / "tests"
         if is_integration:
             target, consolidated = integration_test_target(directory, proof.path.stem)
-            test_filter = f"{proof.path.stem}::{proof.name}" if consolidated else proof.name
+            test_filter = proof.name
         else:
             target = ["--lib"]
+            consolidated = False
             test_filter = f"{proof.path.stem}::" if is_twin else proof.name
         command = ["cargo", "test", "--all-features", *target, "--", test_filter]
         output = self.execute([*command, "--include-ignored"], directory)
         results = [
             found["result"]
             for found in TEST_RESULT.finditer(output.stdout)
-            if is_twin or found["path"].rsplit("::", 1)[-1] == proof.name
+            if is_twin
+            or (
+                found["path"].rsplit("::", 1)[-1] == proof.name
+                and (not consolidated or found["path"].split("::", 1)[0] == proof.path.stem)
+            )
         ]
         if output.status is None or not results:
             return output.error("no test result for this proof"), output
