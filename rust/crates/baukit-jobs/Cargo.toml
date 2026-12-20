@@ -65,14 +65,6 @@ name = "integration"
 path = "tests/integration.rs"
 
 [[test]]
-name = "postgres_lease"
-path = "tests/postgres_lease.rs"
-
-[[test]]
-name = "postgres_state_machine"
-path = "tests/postgres_state_machine.rs"
-
-[[test]]
 name = "postgres_trace_atomic"
 path = "tests/postgres_trace_atomic.rs"
 required-features = ["trace-validation"]

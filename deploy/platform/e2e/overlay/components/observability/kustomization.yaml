@@ -2,12 +2,28 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../../overlays/local/components/observability
+configMapGenerator:
+  - name: otel-collector
+    namespace: observability
+    behavior: merge
+    literals:
+      - |
+        e2e.yaml=processors:
+          tail_sampling:
+            decision_wait: 3s
+generatorOptions:
+  disableNameSuffixHash: true
 patches:
   # Leave the node room for the suites' databases.
   - target:
       kind: HelmRelease
       name: loki
     patch: |-
+      - op: replace
+        path: /spec/dependsOn
+        value:
+          - name: baukit-platform-observability
+            namespace: flux-system
       - op: replace
         path: /spec/values/singleBinary/resources/requests/memory
         value: 384Mi
@@ -18,12 +34,32 @@ patches:
       kind: HelmRelease
       name: tempo
     patch: |-
+      - op: remove
+        path: /spec/dependsOn
       - op: replace
         path: /spec/values/tempo/resources/requests/memory
         value: 256Mi
       - op: replace
         path: /spec/values/tempo/resources/limits/memory
         value: 256Mi
+  - target:
+      kind: HelmRelease
+      name: baukit-observability
+    patch: |-
+      - op: remove
+        path: /spec/dependsOn
+  - target:
+      kind: HelmRelease
+      name: baukit-platform-observability
+    patch: |-
+      - op: remove
+        path: /spec/dependsOn
+  - target:
+      kind: HelmRelease
+      name: alloy
+    patch: |-
+      - op: remove
+        path: /spec/dependsOn
   - target:
       kind: HelmRelease
       name: kube-prometheus-stack
@@ -38,6 +74,9 @@ patches:
       kind: Deployment
       name: otel-collector
     patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --config=/etc/otelcol-contrib/e2e.yaml
       - op: replace
         path: /spec/template/spec/containers/0/resources/requests/memory
         value: 256Mi

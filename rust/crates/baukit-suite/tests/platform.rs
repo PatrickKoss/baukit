@@ -1,5 +1,3 @@
-#![cfg(test)]
-#![cfg(feature = "platform")]
 use axum::{
     body::Body,
     http::{Request, StatusCode},

@@ -161,6 +161,35 @@ class ProofMutantsTest(unittest.TestCase):
         result = run_process([*command, *target], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_consolidated_nested_integration_proof_catches_mutant(self) -> None:
+        crate = f"{self.workspace}/crates/demo"
+        self.write(
+            f"{crate}/Cargo.toml",
+            '[package]\nname = "demo"\nedition = "2024"\nautotests = false\n'
+            '[[test]]\nname = "integration"\npath = "tests/integration.rs"\n'
+            "[workspace]\n",
+        )
+        self.write(
+            f"{crate}/src/lib.rs",
+            "pub fn admit(left: u64, cost: u64) -> bool { cost <= left }\n",
+        )
+        self.write(f"{crate}/tests/integration.rs", "mod nested;\n")
+        self.write(
+            f"{crate}/tests/nested.rs",
+            "mod inner {\n"
+            "    /// P-02: nested integration proof.\n"
+            "    /// Guards: demo::admit\n"
+            "    /// Mutant: crates/demo/src/lib.rs: `cost <= left` -> `cost < left`\n"
+            "    #[test]\n"
+            "    fn nested_admits() {\n"
+            "        assert!(demo::admit(1, 1));\n"
+            "    }\n"
+            "}\n",
+        )
+        status, output = self.run_main("P-02")
+        self.assertEqual(status, 0, output)
+        self.assertIn("caught P-02 nested_admits", output)
+
 
 class KaniLogTest(unittest.TestCase):
     def test_only_a_failed_property_refutes_a_harness(self) -> None:
@@ -170,6 +199,26 @@ class KaniLogTest(unittest.TestCase):
             with self.subTest(check):
                 (run,) = proof_kani.parse(log.format(check))
                 self.assertEqual((run.refuted, run.verified), (refuted, False))
+
+    def test_consolidated_integration_target_routes_through_integration_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            (crate / "tests").mkdir()
+            (crate / "tests/integration.rs").write_text("mod fenced_writes;\n", encoding="utf-8")
+            (crate / "Cargo.toml").write_text(
+                '[package]\nname = "demo"\nautotests = false\n'
+                '[[test]]\nname = "integration"\npath = "tests/integration.rs"\n'
+                '[[test]]\nname = "saga_trace"\npath = "tests/saga_trace.rs"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                proof_mutants.integration_test_target(crate, "fenced_writes"),
+                (["--test", "integration"], True),
+            )
+            self.assertEqual(
+                proof_mutants.integration_test_target(crate, "saga_trace"),
+                (["--test", "saga_trace"], False),
+            )
 
 
 if __name__ == "__main__":

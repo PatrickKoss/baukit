@@ -75,9 +75,17 @@ def trace_filter_matches(crate: Path, target: str) -> bool:
     """Whether the sources of a `target/filter` pair declare the module or test of the filter.
     nextest passes when one pair of many selects no test."""
     name, _, selected = target.partition("/")
-    sources = (crate / "src").rglob("*.rs") if name == "lib" else [crate / f"tests/{name}.rs"]
-    declared = re.compile(rf"\b(?:fn|mod) {re.escape(selected)}\b")
-    return any(declared.search(source.read_text()) for source in sources)
+    parts = [part for part in selected.split("::") if part]
+    if not parts:
+        return False
+    sources = list((crate / "src").rglob("*.rs")) if name == "lib" else [crate / f"tests/{name}.rs"]
+    for index, part in enumerate(parts):
+        declared = re.compile(rf"\b(?:fn|mod) {re.escape(part)}\b")
+        if not any(source.is_file() and declared.search(source.read_text()) for source in sources):
+            return False
+        if index + 1 < len(parts) and name != "lib":
+            sources = [crate / f"tests/{part}.rs", crate / f"tests/{part}/mod.rs"]
+    return True
 
 
 # Inputs that are not tracked repository files, with the reason they need no map entry.

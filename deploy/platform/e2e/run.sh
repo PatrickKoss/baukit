@@ -68,6 +68,7 @@ three_node_suites=(
 # The suites import the echo image long before a pod uses it. On a host disk above kubelet's 85%
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
+kubelet_sync_frequency_arg='--kubelet-arg=sync-frequency=5s@server:0'
 node_registration_poll_seconds=${BAUKIT_E2E_NODE_POLL_SECONDS:-2}
 failed_poll_limit=18
 gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
@@ -146,11 +147,18 @@ parse_args() {
       printf 'ERROR: --shard cannot be combined with --suite or --three-nodes\n' >&2
       exit 2
     fi
-    local shard_out
+    local shard_out shard_without comp
     shard_out=$(python3 "$e2e_dir/shard.py" --tests-dir "$e2e_dir/tests" --shard "$shard_spec") || exit 2
     shard_index=${shard_spec%/*}
     shard_total=${shard_spec#*/}
     mapfile -t test_dirs <<<"$shard_out"
+    shard_without=$(python3 "$e2e_dir/shard.py" --tests-dir "$e2e_dir/tests" --shard "$shard_spec" --without-args) || exit 2
+    if [[ -n $shard_without ]]; then
+      while IFS= read -r comp; do
+        [[ -n $comp ]] || continue
+        leaves_out "$comp" || without+=("e2e-$comp")
+      done <<<"$shard_without"
+    fi
   fi
   apply_topology
   if [[ ! $cluster_name =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
@@ -195,7 +203,8 @@ three_node_args() {
     --agents-memory "$three_node_agent_memory" \
     --k3s-arg "$three_node_server_taint" \
     --k3s-arg '--protect-kernel-defaults@agent:*' \
-    --k3s-arg "${kubelet_image_gc_arg%@*}@agent:*"
+    --k3s-arg "${kubelet_image_gc_arg%@*}@agent:*" \
+    --k3s-arg "${kubelet_sync_frequency_arg%@*}@agent:*"
   platform_local_kubelet_args 'agent:*'
 }
 
@@ -214,15 +223,23 @@ suite_path() {
 require_tools() {
   baukit_use_tools "$repo_root" chainsaw flux helm k3d kubectl kustomize
   flux_version=v$(baukit_tool_version "$repo_root" flux)
-  local missing=() tool
+  local missing=() tool need_cargo=false
   for tool in docker flock git openssl python3 tar; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
   done
+  if [[ -z ${BAUKIT_CLI:-} || ! -x ${BAUKIT_CLI:-} ]]; then
+    if needs_trace_fixture || selects_suite observe-access; then
+      need_cargo=true
+    fi
+  fi
   if needs_trace_fixture; then
-    for tool in cargo java rsync; do
+    for tool in java rsync; do
       command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     [[ -f $tla2tools_jar ]] || missing+=("tla2tools (scripts/install-deploy-tools.sh --only tla2tools)")
+  fi
+  if [[ $need_cargo == true ]]; then
+    command -v cargo >/dev/null 2>&1 || missing+=(cargo)
   fi
   if ((${#missing[@]})); then
     printf 'ERROR: missing required tools: %s\n' "${missing[*]}" >&2
@@ -284,21 +301,23 @@ local_registry_name=
 local_registry_port=
 local_registry_created=false
 shared_pg_pid=
+failover_pg_pid=
+trace_build_pid=
+snapshot_build_pid=
+echo_build_pid=
 stats_pid=
 cluster_created=false
 started=
 
 cleanup() {
-  local status=$?
+  local status=$? bg_pid
   trap - EXIT INT TERM
-  if [[ -n $shared_pg_pid ]]; then
-    kill "$shared_pg_pid" 2>/dev/null || true
-    wait "$shared_pg_pid" 2>/dev/null || true
-  fi
-  if [[ -n $stats_pid ]]; then
-    kill "$stats_pid" 2>/dev/null || true
-    wait "$stats_pid" 2>/dev/null || true
-  fi
+  for bg_pid in "$trace_build_pid" "$snapshot_build_pid" "$echo_build_pid" "$shared_pg_pid" "$failover_pg_pid" "$stats_pid"; do
+    if [[ -n $bg_pid ]]; then
+      kill "$bg_pid" 2>/dev/null || true
+      wait "$bg_pid" 2>/dev/null || true
+    fi
+  done
   if [[ $cluster_created == true ]] && { ((status != 0)) || [[ ${BAUKIT_E2E_ALWAYS_COLLECT:-0} == 1 ]]; }; then
     collect_artifacts || printf 'WARNING: artifact collection failed\n' >&2
   fi
@@ -423,6 +442,7 @@ create_cluster() {
     --registry-config "$state_dir/registries.yaml" \
     --registry-use "k3d-${local_registry_name}:5000" \
     --k3s-arg "$kubelet_image_gc_arg" \
+    --k3s-arg "$kubelet_sync_frequency_arg" \
     --servers-memory "$server_memory" \
     "${node_args[@]}" \
     "${etcd_args[@]}" \
@@ -452,7 +472,7 @@ wait_for_node_registration() {
   return 1
 }
 
-serve_snapshot() {
+prepare_snapshot() {
   local tree=$state_dir/tree git_root=$state_dir/git image=$cluster_name-git-http
   mkdir -p "$tree" "$git_root"
   snapshot_tree "$repo_root" "$tree"
@@ -465,12 +485,14 @@ serve_snapshot() {
   )
   git clone -q --bare "$tree" "$git_root/baukit.git"
   docker build -q -f "$platform_dir/local-git-http.Dockerfile" -t "$image" "$platform_dir" >/dev/null
-  local gateway
+}
+
+start_snapshot() {
+  local git_root=$state_dir/git image=$cluster_name-git-http gateway attempt
   gateway=$(k3d_gateway "$cluster_name")
   snapshot_container=$cluster_name-git
   docker rm -f -v "$snapshot_container" >/dev/null 2>&1 || true
   run_snapshot_container "$snapshot_container" "$image" "$git_root" "$snapshot_port" "$gateway" >/dev/null
-  local attempt
   for ((attempt = 0; attempt < 100; attempt++)); do
     git ls-remote "http://$gateway:$snapshot_port/baukit.git" HEAD >/dev/null 2>&1 && return
     sleep 0.1
@@ -479,8 +501,13 @@ serve_snapshot() {
   exit 1
 }
 
-push_echo_images() {
-  local registry="127.0.0.1:${local_registry_port}" pids=() pushed=() img rc=0 pid
+serve_snapshot() {
+  prepare_snapshot
+  start_snapshot
+}
+
+build_echo_images() {
+  local pids=() rc=0 pid
   docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null &
   pids+=("$!")
   docker build -q -t "$echo_faulty_image" --build-arg ECHO_CONF=faulty.conf "$e2e_dir/echo" >/dev/null &
@@ -494,7 +521,10 @@ push_echo_images() {
   done
   ((rc == 0)) || return 1
   docker tag "$echo_image" "$echo_next_image"
-  pids=()
+}
+
+push_built_echo_images() {
+  local registry="127.0.0.1:${local_registry_port}" pids=() pushed=() img rc=0 pid
   for img in "$echo_image" "$echo_next_image" "$echo_faulty_image" "$echo_fading_image" "$web_image"; do
     local remote="$registry/${img#localhost/}"
     docker tag "$img" "$remote"
@@ -507,6 +537,11 @@ push_echo_images() {
   done
   docker image rm "${pushed[@]}" >/dev/null 2>&1 || true
   return "$rc"
+}
+
+push_echo_images() {
+  build_echo_images
+  push_built_echo_images
 }
 
 # Mints a genuine 10m SA token for keycloak-client-assertion before platform reconciliation so the
@@ -529,18 +564,32 @@ premint_assertion_expiring_token() {
 }
 
 maybe_start_shared_tenant_postgres() {
-  [[ -z $shared_pg_pid ]] || return 0
-  selects_suite node-drain || return 0
   ! leaves_out cnpg && ! leaves_out postgres && ! leaves_out tenant || return 0
+  local need_shared=false need_failover=false
+  if [[ -z $shared_pg_pid ]] && selects_suite node-drain; then
+    need_shared=true
+  fi
+  if [[ -z $failover_pg_pid ]] && selects_suite postgres-failover; then
+    need_failover=true
+  fi
+  [[ $need_shared == true || $need_failover == true ]] || return 0
   local pg_image tenant_ready
   pg_image=$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}' 2>/dev/null || true)
   tenant_ready=$(kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io e2e-tenant \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
   [[ -n $pg_image && $tenant_ready == True ]] || return 0
-  printf 'Pre-warming shared tenant CNPG cluster e2e-shared-postgres\n'
-  "$e2e_dir/trace-fixture.sh" database e2e-tenant e2e-shared-postgres \
-    >"$state_dir/shared-tenant-postgres.log" 2>&1 &
-  shared_pg_pid=$!
+  if [[ $need_shared == true ]]; then
+    printf 'Pre-warming shared tenant CNPG cluster e2e-shared-postgres\n'
+    "$e2e_dir/trace-fixture.sh" database e2e-tenant e2e-shared-postgres \
+      >"$state_dir/shared-tenant-postgres.log" 2>&1 &
+    shared_pg_pid=$!
+  fi
+  if [[ $need_failover == true ]]; then
+    printf 'Pre-warming failover tenant CNPG cluster e2e-failover-postgres\n'
+    "$e2e_dir/trace-fixture.sh" database e2e-tenant e2e-failover-postgres \
+      >"$state_dir/failover-tenant-postgres.log" 2>&1 &
+    failover_pg_pid=$!
+  fi
 }
 
 apply_runtime_identity() {
@@ -814,23 +863,39 @@ main() {
   trap cleanup EXIT
   trap interrupted INT TERM
 
+  build_observe_cli
+  started=$SECONDS
   if needs_trace_fixture; then
-    printf 'Building the trace fixture images\n'
-    "$e2e_dir/trace-fixture.sh" build "$state_dir"
+    printf 'Building the trace fixture images in background\n'
+    CARGO_BUILD_JOBS="${BAUKIT_TRACE_BUILD_JOBS:-2}" \
+      "$e2e_dir/trace-fixture.sh" build "$state_dir" \
+      >"$state_dir/trace-fixture-build.log" 2>&1 &
+    trace_build_pid=$!
     if [[ -z ${BAUKIT_CLI:-} || ! -x ${BAUKIT_CLI:-} ]]; then
       export BAUKIT_CLI=${TRACE_E2E_CLI_TARGET:-$repo_root/cli/target/trace-e2e}/debug/baukit
     fi
     export TLA2TOOLS_JAR=$tla2tools_jar
   fi
-  build_observe_cli
-  started=$SECONDS
+  prepare_snapshot >"$state_dir/snapshot-build.log" 2>&1 &
+  snapshot_build_pid=$!
+  build_echo_images >"$state_dir/echo-build.log" 2>&1 &
+  echo_build_pid=$!
   create_cluster
+  if ! wait "$snapshot_build_pid"; then
+    cat "$state_dir/snapshot-build.log" >&2 || true
+    return 1
+  fi
+  snapshot_build_pid=
+  if ! wait "$echo_build_pid"; then
+    cat "$state_dir/echo-build.log" >&2 || true
+    return 1
+  fi
+  echo_build_pid=
   premint_assertion_expiring_token
   sample_stats &
   stats_pid=$!
-  serve_snapshot
-  push_echo_images
-  if needs_trace_fixture; then "$e2e_dir/trace-fixture.sh" push "127.0.0.1:${local_registry_port}"; fi
+  start_snapshot
+  push_built_echo_images
   check_pod_security_default
   apply_runtime_identity
   apply_keycloak_identity
@@ -842,6 +907,21 @@ main() {
       return 1
     fi
     shared_pg_pid=
+  fi
+  if [[ -n $failover_pg_pid ]]; then
+    if ! wait "$failover_pg_pid"; then
+      cat "$state_dir/failover-tenant-postgres.log" >&2 || true
+      return 1
+    fi
+    failover_pg_pid=
+  fi
+  if [[ -n $trace_build_pid ]]; then
+    if ! wait "$trace_build_pid"; then
+      cat "$state_dir/trace-fixture-build.log" >&2 || true
+      return 1
+    fi
+    trace_build_pid=
+    "$e2e_dir/trace-fixture.sh" push "127.0.0.1:${local_registry_port}"
   fi
   printf 'Platform Ready after %ss\n' "$((SECONDS - started))"
   run_tests

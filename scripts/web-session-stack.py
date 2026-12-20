@@ -392,18 +392,26 @@ def delete_ephemeral_realm(services: SharedServices, realm_name: str) -> None:
         raise RuntimeError(f"deleting Keycloak realm {realm_name} returned {status}")
 
 
+def free_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
 def run_inside(
     fixture: Path,
     binaries: Path,
     ports: FixturePorts,
     stack_env: StackEnvironment | None = None,
+    web_port: int = WEB_PORT,
 ) -> None:
     environment = backend_environment(fixture, ports) if stack_env is None else stack_env.backend
     web = fixture / "web"
     web_server_env = os.environ.copy() if stack_env is None else stack_env.web
     pw_env = {
         **os.environ,
-        "E2E_WEB_PORT": str(WEB_PORT),
+        "E2E_WEB_PORT": str(web_port),
+        "E2E_REUSE_SERVER": "1",
         "E2E_API_URL": f"http://localhost:{ports.api}",
         "E2E_ERASURE_STATE": erasure_state(fixture),
         **({} if stack_env is None else stack_env.playwright),
@@ -427,14 +435,14 @@ def run_inside(
             started.append(api)
             wait_ready(ports.ops, "/readyz", api)
             web_server = start_process(
-                web_server_command(web, WEB_PORT),
+                web_server_command(web, web_port),
                 cwd=web,
                 env=web_server_env,
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
             started.append(web_server)
-            wait_ready(WEB_PORT, "/", web_server)
+            wait_ready(web_port, "/", web_server)
             run_process(
                 [
                     "node",
@@ -503,6 +511,8 @@ def run_shared(
         create_ephemeral_realm(services, fixture, realm_name)
         created_realm = realm_name
 
+        web_port = free_loopback_port()
+        storage_state = fixture / "web" / "test-results" / f"stack-auth-state-{web_port}.json"
         allocation = SharedAllocation(db_url=db_url, redis_url=redis_db_url, realm_name=realm_name)
         stack_env = StackEnvironment(
             backend=shared_backend_environment(fixture, ports, services, allocation),
@@ -512,9 +522,11 @@ def run_shared(
                 "E2E_KEYCLOAK_REALM": realm_name,
                 "E2E_KEYCLOAK_ADMIN_USERNAME": services.keycloak_admin_username,
                 "E2E_KEYCLOAK_ADMIN_PASSWORD": services.keycloak_admin_password,
+                "E2E_WEB_PORT": str(web_port),
+                "E2E_STACK_STORAGE_STATE": str(storage_state),
             },
         )
-        run_inside(fixture, binaries, ports, stack_env)
+        run_inside(fixture, binaries, ports, stack_env, web_port=web_port)
     finally:
         cleanup_shared_resources(services, created_realm, redis_lease, created_db)
 

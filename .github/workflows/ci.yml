@@ -18,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   MISE_HTTP_TIMEOUT: 120s
   MISE_FETCH_REMOTE_VERSIONS_TIMEOUT: 60s
 
@@ -187,7 +188,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
-          key: prep-cli
+          shared-key: cli
       - name: Build baukit CLI binary
         run: cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
       - name: Upload baukit CLI binary
@@ -301,6 +302,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-deny@0.20.2
@@ -324,6 +327,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust -> target
+          shared-key: rust-workspace
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-nextest@0.9.140
@@ -462,7 +466,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -479,19 +483,33 @@ jobs:
           path: cli/target/debug
       - name: Mark baukit CLI executable
         run: chmod +x cli/target/debug/baukit
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.100.1"
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Cache pull-through registry mirrors (full shard writes)
+        if: matrix.shard == '1/4'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/registry-mirrors
+          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/base/**/*.yaml', 'deploy/platform/base/**/*.yml', 'deploy/platform/registry-mirrors.sh') }}
+          restore-keys: |
+            platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pull-through registry mirrors
+        if: matrix.shard != '1/4'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/registry-mirrors
+          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/base/**/*.yaml', 'deploy/platform/base/**/*.yml', 'deploy/platform/registry-mirrors.sh') }}
+          restore-keys: |
+            platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-
       - name: Host sysctls for local k3s
         run: sudo sysctl -w vm.overcommit_memory=1 vm.panic_on_oom=0 kernel.panic=10 kernel.panic_on_oops=1 fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
       - env:
           BAUKIT_CLI: ${{ github.workspace }}/cli/target/debug/baukit
           BAUKIT_E2E_SHARD: ${{ matrix.shard }}
+          BAUKIT_REGISTRY_MIRROR_DIR: ${{ runner.temp }}/registry-mirrors
           BAUKIT_BUILDKIT_CACHE_FROM: type=gha,scope=platform-e2e
           BAUKIT_BUILDKIT_CACHE_TO: type=gha,mode=max,scope=platform-e2e
         run: scripts/ci-gate.sh --step platform-e2e
@@ -501,8 +519,9 @@ jobs:
         with:
           name: platform-e2e-failure-${{ strategy.job-index }}
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 7
-          path: .ci-gate/platform-e2e/
+          path: .ci-gate/platform-e2e*/
 
   platform-e2e-nodes:
     name: Platform e2e on three nodes
@@ -586,6 +605,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
+          shared-key: cli
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -649,6 +669,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: cli -> target
+          shared-key: cli
+          save-if: "false"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
@@ -787,6 +809,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
@@ -821,6 +848,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -1000,6 +1032,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -1022,7 +1059,8 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: rust -> target
+          workspaces: rust -> target/vectors
+          key: vectors
       - run: scripts/ci-gate.sh --step vectors
 
   generated-fixture:
@@ -1139,7 +1177,8 @@ jobs:
         with:
           toolchain: "1.100.1"
           components: rustfmt, clippy
-      - if: matrix.backend
+      - name: Cache shared fixture Cargo artifacts (auth flavor writes)
+        if: matrix.backend && matrix.flavor == 'auth'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1147,11 +1186,24 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             .generated-fixture/target/flavors
-          key: ${{ runner.os }}-fixture-cargo-${{ matrix.flavor }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml') }}
+          key: ${{ runner.os }}-fixture-cargo-v1-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml.jinja') }}
           restore-keys: |
-            ${{ runner.os }}-fixture-cargo-${{ matrix.flavor }}-
+            ${{ runner.os }}-fixture-cargo-v1-
             ${{ runner.os }}-fixture-cargo-auth-
-            ${{ runner.os }}-fixture-cargo-combined-
+            ${{ runner.os }}-fixture-cargo-
+      - name: Restore shared fixture Cargo artifacts
+        if: matrix.backend && matrix.flavor != 'auth'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            .generated-fixture/target/flavors
+          key: ${{ runner.os }}-fixture-cargo-v1-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'templates/backend/**/Cargo.toml.jinja') }}
+          restore-keys: |
+            ${{ runner.os }}-fixture-cargo-v1-
+            ${{ runner.os }}-fixture-cargo-auth-
             ${{ runner.os }}-fixture-cargo-
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -1167,12 +1219,11 @@ jobs:
         id: pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-generated-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-pnpm-generated-
             ${{ runner.os }}-pnpm-
       - if: matrix.backend
         uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
@@ -1270,19 +1321,17 @@ jobs:
         id: pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-keycloak-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-pnpm-keycloak-
             ${{ runner.os }}-pnpm-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: typescript/.playwright-browsers
-          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
             ${{ runner.os }}-playwright-
       - name: Install the browser's system packages
         run: |
@@ -1364,10 +1413,10 @@ jobs:
         id: native-pnpm-store
         working-directory: typescript
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.native-pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-native-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-native-
             ${{ runner.os }}-pnpm-
@@ -1493,11 +1542,10 @@ jobs:
         with:
           persist-credentials: false
       - &ios-show-mac
-        name: Show Xcode, simulator runtimes and free disk
+        name: Show Xcode and free disk
         run: |
           sw_vers
           xcodebuild -version
-          xcrun simctl list runtimes
           df -h /
           echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
       - &ios-rust
@@ -1532,8 +1580,9 @@ jobs:
           path: |
             ~/Library/Caches/CocoaPods
             ~/.cocoapods/repos/trunk
-          key: ${{ runner.os }}-cocoapods-${{ hashFiles('templates/mobile/**/package.json') }}
-          restore-keys: ${{ runner.os }}-cocoapods-
+            ~/Library/Caches/ReactNative
+          key: ${{ runner.os }}-cocoapods-rn-${{ hashFiles('templates/mobile/**/package.json') }}
+          restore-keys: ${{ runner.os }}-cocoapods-rn-
       - &ios-cargo-cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1551,13 +1600,11 @@ jobs:
           read -r -a fixture_flags <<< "${FIXTURE_FLAGS:-}"
           cargo build --manifest-path cli/Cargo.toml --bin baukit
           cli/target/debug/baukit new fixture --mobile ${fixture_flags[@]+"${fixture_flags[@]}"} --dir .generated-native-fixture --baukit-path rust
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.BAUKIT_IOS_DERIVED_DATA }}
-          key: ${{ runner.os }}-ios-derived-data-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('templates/mobile/**/package.json') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-ios-derived-data-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('templates/mobile/**/package.json') }}-
-            ${{ runner.os }}-ios-derived-data-${{ matrix.provider }}-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
+      - name: Install ccache on macOS
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
+          fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.ccache
@@ -1775,7 +1822,6 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       COCOAPODS_CDN_MAX_CONCURRENCY: 16
-      BAUKIT_QA_IOS_CONFIGURATION: ${{ needs.plan.outputs.is_release_tier == 'true' && 'Release' || 'Debug' }}
       BAUKIT_IOS_DERIVED_DATA: ${{ github.workspace }}/examples/expo-device-conformance/ios-build
       BAUKIT_TYPESCRIPT_BUILT: "1"
     steps:
@@ -1787,29 +1833,64 @@ jobs:
       - *ios-corepack
       - *ios-pnpm
       - *ios-pnpm-store
-      - *ios-pnpm-cache
-      - *ios-pods-cache
-      - *ios-packages
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.BAUKIT_IOS_DERIVED_DATA }}
-          key: ${{ runner.os }}-ios-derived-data-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
+          path: ${{ steps.ios-pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-device-${{ hashFiles('typescript/pnpm-lock.yaml', 'examples/expo-device-conformance/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-ios-derived-data-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
-            ${{ runner.os }}-ios-derived-data-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            ${{ runner.os }}-pnpm-device-
+            ${{ runner.os }}-pnpm-native-
+      - *ios-packages
+      - name: Cache compiled Debug Simulator app
+        id: ios-device-app
+        if: needs.plan.outputs.is_release_tier != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/baukit-ios-app/Conformance.app
+          key: ${{ runner.os }}-ios-device-app-v1-${{ env.DEVELOPER_DIR }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'examples/expo-device-conformance/pnpm-lock.yaml', 'examples/expo-device-conformance/app.config.ts', 'scripts/expo-ios-conformance.sh') }}
+      - name: Cache CocoaPods and React Native prebuilts
+        if: steps.ios-device-app.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods/repos/trunk
+            ~/Library/Caches/ReactNative
+          key: ${{ runner.os }}-cocoapods-rn-device-${{ hashFiles('examples/expo-device-conformance/package.json', 'examples/expo-device-conformance/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-cocoapods-rn-device-
+            ${{ runner.os }}-cocoapods-rn-
+      - name: Install ccache on macOS
+        if: steps.ios-device-app.outputs.cache-hit != 'true'
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
+          fi
+      - name: Cache ccache for iOS device build
+        if: steps.ios-device-app.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-ios-ccache-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
+          key: ${{ runner.os }}-ios-ccache-device-Debug-${{ hashFiles('examples/expo-device-conformance/package.json', 'examples/expo-device-conformance/pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-ios-ccache-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
-            ${{ runner.os }}-ios-ccache-device-${{ env.BAUKIT_QA_IOS_CONFIGURATION }}-
+            ${{ runner.os }}-ios-ccache-device-Debug-${{ hashFiles('examples/expo-device-conformance/package.json', 'examples/expo-device-conformance/pnpm-lock.yaml') }}-
+            ${{ runner.os }}-ios-ccache-device-Debug-
             ${{ runner.os }}-ios-ccache-
+      - name: Cache pinned Maestro
+        id: maestro-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.maestro
+          key: ${{ runner.os }}-maestro-${{ hashFiles('templates/mobile/mobile/scripts/qa/install-maestro.sh') }}
       - name: Install pinned Maestro
-        run: |
-          /bin/bash templates/mobile/mobile/scripts/qa/install-maestro.sh
-          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+        if: steps.maestro-cache.outputs.cache-hit != 'true'
+        run: /bin/bash templates/mobile/mobile/scripts/qa/install-maestro.sh
+      - name: Add Maestro to PATH
+        run: echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Run the conformance app in the iOS Simulator
+        env:
+          BAUKIT_IOS_PREBUILT_APP: ${{ needs.plan.outputs.is_release_tier != 'true' && format('{0}/baukit-ios-app/Conformance.app', runner.temp) || '' }}
+          BAUKIT_IOS_SAVE_APP_TO: ${{ runner.temp }}/baukit-ios-app/Conformance.app
         run: ./examples/expo-device-conformance/scripts/run-ios.sh
       - name: Upload conformance failure diagnostics
         if: ${{ failure() }}

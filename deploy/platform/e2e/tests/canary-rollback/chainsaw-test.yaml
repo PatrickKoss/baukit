@@ -1,0 +1,153 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: canary-rollback
+spec:
+  description: >-
+    Flagger initializes a canary release with its own product Gateway. The echo-faulty image
+    answers 500, so the pre-rollout webhook fails twice and Flagger rolls it back while its route
+    weight stays 0. The echo-fading image starts answering 500 after the pre-rollout webhook
+    passed, so the loadtester's requests trip the error-budget-burn gate twice and Flagger rolls it
+    back too. Both leave the primary on the healthy image.
+  namespaceTemplate:
+    metadata:
+      labels:
+        baukit.dev/ingress-backend: "true"
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: v1.37
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted
+  timeouts:
+    assert: 4m
+    exec: 5m
+  steps:
+    - name: install-and-initialize
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
+        - script:
+            content: kubectl -n flagger-system delete networkpolicy "loadtester-in-$NAMESPACE" --ignore-not-found
+      try:
+        - script:
+            timeout: 10m
+            content: |
+              set -eu
+              kubectl -n flagger-system apply -f - <<YAML
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: loadtester-in-$NAMESPACE
+                labels:
+                  app.kubernetes.io/part-of: baukit-platform
+              spec:
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: flagger
+                policyTypes: [Egress]
+                egress:
+                  - to:
+                      - namespaceSelector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: $NAMESPACE
+                        podSelector:
+                          matchLabels:
+                            app.kubernetes.io/name: loadtester
+                    ports:
+                      - {protocol: TCP, port: 8080}
+              YAML
+              bash ../../product-gateway.sh "$NAMESPACE" echo-canary-rollback.localhost echo-canary-rollback-web.localhost
+              helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
+                --values values.yaml --wait --timeout 4m
+        - assert:
+            resource:
+              apiVersion: flagger.app/v1beta1
+              kind: Canary
+              metadata:
+                name: echo-api
+              status:
+                phase: Initialized
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: echo-api-primary
+              spec:
+                selector:
+                  matchLabels:
+                    baukit.dev/workload: echo-api-primary
+              status:
+                readyReplicas: 1
+    - name: failing-canary-gets-no-user-traffic
+      try:
+        - script:
+            timeout: 6m
+            content: bash no-user-traffic.sh "$NAMESPACE"
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: echo-api
+              spec:
+                replicas: 0
+      catch:
+        - script:
+            content: |
+              kubectl -n "$NAMESPACE" get canary echo-api -o yaml
+              kubectl -n "$NAMESPACE" get httproute echo-api -o yaml
+              kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
+    - name: failing-canary-rolls-back
+      try:
+        - script:
+            timeout: 5m
+            content: |
+              set -eu
+              helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
+                --values values.yaml --set podAnnotations.revision=fading \
+                --set api.image.repository=localhost/baukit-e2e/echo-fading --wait --timeout 4m
+        - assert:
+            resource:
+              apiVersion: flagger.app/v1beta1
+              kind: Canary
+              metadata:
+                name: echo-api
+              status:
+                phase: Progressing
+        - assert:
+            resource:
+              apiVersion: flagger.app/v1beta1
+              kind: Canary
+              metadata:
+                name: echo-api
+              status:
+                phase: Failed
+        - script:
+            content: |
+              set -eu
+              log=$(kubectl -n flagger-system logs deployment/flagger --since=10m | grep "echo-api.$NAMESPACE")
+              echo "$log" | grep -E 'advancement error-budget-burn [0-9.]+ > 14.4' || {
+                echo 'the error-budget-burn gate never halted the fading canary' >&2
+                echo "$log" >&2
+                exit 1
+              }
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: echo-api
+              spec:
+                replicas: 0
+        - script:
+            content: |
+              kubectl -n "$NAMESPACE" get deployment echo-api-primary \
+                -o jsonpath='{.spec.template.spec.containers[0].image}'
+            check:
+              ($stdout): localhost/baukit-e2e/echo:local
+      catch:
+        - script:
+            content: |
+              kubectl -n "$NAMESPACE" get canary echo-api -o yaml
+              kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary

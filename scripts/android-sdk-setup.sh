@@ -66,7 +66,7 @@ lines = [
     line for line in path.read_text().splitlines()
     if line.partition("=")[0].strip() != "hw.cpu.ncore"
 ]
-lines.append("hw.cpu.ncore=4")
+lines.append("hw.cpu.ncore=2")
 path.write_text("\n".join(lines) + "\n")
 PY
 

@@ -45,7 +45,7 @@ LEASE_POLL_SECONDS = 0.5
 SLOT_NAME = re.compile(r"(.+)\.slot-\d+\.lock")
 DEFAULT_CAPACITY = {"docker-heavy": 2, "emulator-browser": 2}
 DEFAULT_COUNTED = {
-    "emulator-browser": ("android-e2e", "playwright", "webkit-repeats"),
+    "emulator-browser": ("android-boot", "android-e2e", "playwright", "webkit-repeats"),
     "docker-heavy": ("rust-tests", "full-stack-e2e"),
 }
 SIGNAL_EXIT_BASE = 128

@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -348,8 +349,22 @@ class Side:
     def has(self, relative: str) -> bool:
         return (self.tree / relative).is_file()
 
+    def rust_args(self, check: RustCheck) -> tuple[str, ...]:
+        match check.args:
+            case ("--test", target):
+                manifest = self.tree / "rust/crates" / check.crate / "Cargo.toml"
+                integration = self.tree / "rust/crates" / check.crate / "tests/integration.rs"
+                if manifest.is_file() and integration.is_file():
+                    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+                    autotests = data.get("package", {}).get("autotests", True)
+                    explicit = {entry.get("name") for entry in data.get("test", ())}
+                    if target != "integration" and not autotests and target not in explicit:
+                        return ("--test", "integration", "--", f"{target}::")
+        return check.args
+
     def run_rust(self, check: RustCheck) -> CheckResult:
-        label = f"cargo test -p {check.crate} {' '.join(check.args)}"
+        args = self.rust_args(check)
+        label = f"cargo test -p {check.crate} {' '.join(args)}"
         if not self.has(check.source):
             return CheckResult(self.name, label, True, "no decoder on this side")
         command = [
@@ -360,7 +375,7 @@ class Side:
             "-p",
             check.crate,
         ]
-        command += ["--target-dir", str(self.target), *check.args]
+        command += ["--target-dir", str(self.target), *args]
         code, output = run_logged(command, self.tree, self.log, self.env)
         return outcome(self.name, label, code, passed_count(output, CARGO_RESULT))
 

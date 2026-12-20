@@ -6,4 +6,5 @@ mod hlc_properties;
 mod owner_isolation;
 mod postgres;
 mod protocol_events;
+mod pull_window;
 mod purge_horizons;

@@ -50,7 +50,7 @@ registry_mirror_prune() {
 
 # Starts each mirror that is not running yet and prunes the dangling layer links of each.
 registry_mirrors_start() {
-  local entry name mirror_host mirror_port mirror_url
+  local entry name mirror_host mirror_port mirror_url volume_arg mirror_dir
   for entry in "${registry_mirror_upstreams[@]}"; do
     registry_mirror_fields "$entry"
     name=$(registry_mirror_name "$mirror_host")
@@ -59,11 +59,19 @@ registry_mirrors_start() {
       registry_mirror_prune "k3d-$name"
       continue
     fi
+    if [[ -n ${BAUKIT_REGISTRY_MIRROR_DIR:-} ]]; then
+      mkdir -p -- "$BAUKIT_REGISTRY_MIRROR_DIR/$name"
+      mirror_dir=$(cd -- "$BAUKIT_REGISTRY_MIRROR_DIR/$name" && pwd)
+      volume_arg="$mirror_dir:/var/lib/registry"
+    else
+      volume_arg="k3d-$name:/var/lib/registry"
+    fi
     k3d registry create "$name" \
       --image "$registry_mirror_image" \
       --port "127.0.0.1:$mirror_port" \
       --proxy-remote-url "$mirror_url" \
-      --volume "k3d-$name:/var/lib/registry" >/dev/null
+      --volume "$volume_arg" >/dev/null
+    [[ -z ${BAUKIT_REGISTRY_MIRROR_DIR:-} ]] || registry_mirror_prune "k3d-$name"
   done
 }
 

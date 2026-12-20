@@ -1,9 +1,10 @@
-#![cfg(test)]
 use baukit_telemetry::{
     DB_POOL_ACQUIRE_DURATION_BUCKETS, DeploymentEnvironment, HTTP_DURATION_BUCKETS, LogFormat,
     ProcessKind, ServiceIdentity, TelemetryBuilder, TelemetryError, WORKER_DURATION_BUCKETS,
     metrics,
 };
+
+const CHILD_PROCESS: &str = "BAUKIT_TEST_GLOBAL_INIT_CHILD";
 
 fn identity() -> ServiceIdentity {
     ServiceIdentity::new(
@@ -17,8 +18,22 @@ fn identity() -> ServiceIdentity {
 
 #[test]
 fn process_global_init_build_info_idempotence_and_shutdown() {
-    // This integration-test binary isolates the non-resettable tracing and
-    // metrics globals from unit tests that install scoped test subscribers.
+    if std::env::var_os(CHILD_PROCESS).is_none() {
+        let status = std::process::Command::new(
+            std::env::current_exe().expect("current test executable should be available"),
+        )
+        .env(CHILD_PROCESS, "1")
+        .args([
+            "--exact",
+            "global_init::process_global_init_build_info_idempotence_and_shutdown",
+            "--nocapture",
+        ])
+        .status()
+        .expect("global-init child test should start");
+        assert!(status.success(), "global-init child test failed");
+        return;
+    }
+
     let telemetry = TelemetryBuilder::new(identity())
         .log_format(LogFormat::Json)
         .init()

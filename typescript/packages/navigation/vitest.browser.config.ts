@@ -51,6 +51,20 @@ const appPages: Plugin = {
   },
 };
 
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
+
 export default defineConfig({
   plugins: [appPages],
   resolve: {
@@ -77,7 +91,17 @@ export default defineConfig({
       enabled: true,
       headless: true,
       provider: playwright(),
-      instances: [{ browser: 'chromium' }, { browser: 'webkit' }],
+      instances: [
+        {
+          browser: 'chromium',
+          provider: playwright({ launchOptions: { args: CHROMIUM_LAUNCH_ARGS } }),
+          sequence: { groupOrder: 0 },
+        },
+        {
+          browser: 'webkit',
+          sequence: { groupOrder: 1 },
+        },
+      ],
     },
     ...gateReports('browser'),
   },

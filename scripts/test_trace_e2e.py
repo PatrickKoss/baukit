@@ -401,15 +401,22 @@ class TraceE2eImagesTest(unittest.TestCase):
             self.assertNotIn("cache-from", spec)
             self.assertNotIn("cache-to", spec)
 
-    def test_images_scopes_buildkit_cache_per_target(self) -> None:
+    def test_images_shares_one_buildkit_cache_scope_across_targets(self) -> None:
         _, gha_bake = self.run_bake(
-            BAUKIT_BUILDKIT_CACHE_FROM="type=gha,scope=trace",
-            BAUKIT_BUILDKIT_CACHE_TO="type=gha,mode=max,scope=trace",
+            BAUKIT_BUILDKIT_CACHE_FROM="type=gha,scope=platform-e2e",
+            BAUKIT_BUILDKIT_CACHE_TO="type=gha,mode=max,scope=platform-e2e",
+            CARGO_BUILD_JOBS="2",
         )
         for target in ("api", "worker", "migrate"):
             spec = gha_bake["target"][target]
-            self.assertEqual(spec["cache-from"], [f"type=gha,scope=trace-{target}"])
-            self.assertEqual(spec["cache-to"], [f"type=gha,mode=max,scope=trace-{target}"])
+            self.assertEqual(spec["cache-from"], ["type=gha,scope=platform-e2e-trace-fixture"])
+            self.assertEqual(spec["args"]["CARGO_BUILD_JOBS"], "2")
+            if target == "api":
+                self.assertEqual(
+                    spec["cache-to"], ["type=gha,mode=max,scope=platform-e2e-trace-fixture"]
+                )
+            else:
+                self.assertNotIn("cache-to", spec)
 
         _, local_bake = self.run_bake(
             BAUKIT_BUILDKIT_CACHE_FROM="type=local,src=/tmp/bk-cache",
@@ -417,8 +424,14 @@ class TraceE2eImagesTest(unittest.TestCase):
         )
         for target in ("api", "worker", "migrate"):
             spec = local_bake["target"][target]
-            self.assertEqual(spec["cache-from"], [f"type=local,src=/tmp/bk-cache/{target}"])
-            self.assertEqual(spec["cache-to"], [f"type=local,dest=/tmp/bk-cache/{target},mode=max"])
+            self.assertEqual(spec["cache-from"], ["type=local,src=/tmp/bk-cache/trace-fixture"])
+            self.assertNotIn("CARGO_BUILD_JOBS", spec["args"])
+            if target == "api":
+                self.assertEqual(
+                    spec["cache-to"], ["type=local,dest=/tmp/bk-cache/trace-fixture,mode=max"]
+                )
+            else:
+                self.assertNotIn("cache-to", spec)
 
         _, reg_bake = self.run_bake(
             BAUKIT_BUILDKIT_CACHE_FROM="type=registry,ref=ghcr.io/org/cache:main",
@@ -427,11 +440,15 @@ class TraceE2eImagesTest(unittest.TestCase):
         for target in ("api", "worker", "migrate"):
             spec = reg_bake["target"][target]
             self.assertEqual(
-                spec["cache-from"], [f"type=registry,ref=ghcr.io/org/cache:main-{target}"]
+                spec["cache-from"], ["type=registry,ref=ghcr.io/org/cache:main-trace-fixture"]
             )
-            self.assertEqual(
-                spec["cache-to"], [f"type=registry,ref=ghcr.io/org/cache:main-{target},mode=max"]
-            )
+            if target == "api":
+                self.assertEqual(
+                    spec["cache-to"],
+                    ["type=registry,ref=ghcr.io/org/cache:main-trace-fixture,mode=max"],
+                )
+            else:
+                self.assertNotIn("cache-to", spec)
 
 
 GATE_CURL = """#!/bin/sh

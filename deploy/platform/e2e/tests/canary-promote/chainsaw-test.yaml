@@ -2,25 +2,16 @@
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: canary
+  name: canary-promote
 spec:
   description: >-
-    The release starts with canary.enabled off and its own route. The chart README's steps turn the canary on while
-    a probe through Traefik gets only 200s. The baukit-app chart with canary.enabled and autoscaling.enabled then has
-    handed its API Deployment to Flagger. Flagger creates
-    echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
-    rollout="canary". The echo counts the requests it answers, and the first new pod template gets
-    requests only from the canary.traffic loadtester. It never answered a 5xx, and Flagger promotes
-    it. A second promotion runs under load through the edge and fails no request. The echo-faulty
-    image answers 500, so the pre-rollout webhook fails twice and Flagger rolls it back while its route
-    weight is still 0. The echo-fading image starts to answer 500 after that webhook passed, so the
-    loadtester's own requests trip the error-budget-burn gate, checked first, twice and Flagger rolls
-    it back too. Both leave the primary on the healthy image.
-    The release attaches to its product Gateway (components/product-gateway) and Flagger's route keeps
-    it after promotion. One client that floods the canary host over two connections gets 429s from the
-    entrypoint rate limit and no more than one client's budget, while a route on the platform Gateway
-    answers it 200. A request to the canary pod and one to the primary each leave a Tempo trace whose
-    resource carries that pod's track as baukit.workload (echo-api, echo-api-primary).
+    The release starts with canary.enabled off and its own route, then turns the canary on while a
+    probe through Traefik gets only 200s. Flagger creates echo-api-primary, the ServiceMonitor
+    labels its series rollout="primary", and the generated route serves the exact MCP paths while
+    enforcing the entrypoint rate limit independently from the platform Gateway. A first healthy
+    revision promotes without user traffic, and a second promotion runs under load through the edge
+    with zero failed requests while both canary and primary tracks leave Tempo traces tagged with
+    baukit.workload.
   namespaceTemplate:
     metadata:
       labels:
@@ -46,8 +37,6 @@ spec:
             timeout: 16m
             content: |
               set -eu
-              # The test namespace is not a tenant; admit its echo pods to the collector's OTLP port
-              # and Flagger to its loadtester, as flagger/network-policy.yaml does for tenants.
               kubectl -n observability apply -f - <<YAML
               apiVersion: networking.k8s.io/v1
               kind: NetworkPolicy
@@ -91,11 +80,11 @@ spec:
                     ports:
                       - {protocol: TCP, port: 8080}
               YAML
-              bash ../../product-gateway.sh "$NAMESPACE" echo-canary.localhost echo-canary-web.localhost
+              bash ../../product-gateway.sh "$NAMESPACE" echo-canary-promote.localhost echo-canary-promote-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --set canary.enabled=false --set canary.traffic.enabled=false \
                 --wait --timeout 4m
-              bash turn-canary-on.sh "$NAMESPACE" echo-canary.localhost
+              bash turn-canary-on.sh "$NAMESPACE" echo-canary-promote.localhost
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -141,7 +130,7 @@ spec:
                   - name: ($namespace)
                     namespace: traefik
                     sectionName: api
-                hostnames: [echo-canary.localhost]
+                hostnames: [echo-canary-promote.localhost]
                 rules:
                   - matches:
                       - path: {type: Exact, value: /mcp}
@@ -164,7 +153,7 @@ spec:
                 [ "$(date +%s)" -lt "$deadline" ] || { echo 'port-forward to traefik never started' >&2; cat "$dir/pf.log" >&2; exit 1; }
                 sleep 1
               done
-              host=echo-canary.localhost
+              host=echo-canary-promote.localhost
               expect() {
                 code=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port$2")
                 [ "$code" = "$1" ] || { echo "$2 got $code, not $1" >&2; exit 1; }
@@ -283,7 +272,7 @@ spec:
             timeout: 5m
             content: |
               set -eu
-              bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 240
+              bash ../api-disruption/edge-load.sh start promote echo-canary-promote.localhost 240
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --set podAnnotations.revision=under-load --wait --timeout 4m
         - script:
@@ -317,75 +306,3 @@ spec:
               kubectl -n "$NAMESPACE" get canary echo-api -o yaml
               kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary
               kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
-    - name: failing-canary-gets-no-user-traffic
-      try:
-        - script:
-            timeout: 6m
-            content: bash no-user-traffic.sh "$NAMESPACE"
-        - assert:
-            resource:
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: echo-api
-              spec:
-                replicas: 0
-      catch:
-        - script:
-            content: |
-              kubectl -n "$NAMESPACE" get canary echo-api -o yaml
-              kubectl -n "$NAMESPACE" get httproute echo-api -o yaml
-              kubectl -n "$NAMESPACE" logs deployment/echo-loadtester --tail=200
-    - name: failing-canary-rolls-back
-      try:
-        - script:
-            timeout: 5m
-            content: |
-              set -eu
-              helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set podAnnotations.revision=fading \
-                --set api.image.repository=localhost/baukit-e2e/echo-fading --wait --timeout 4m
-        - assert:
-            resource:
-              apiVersion: flagger.app/v1beta1
-              kind: Canary
-              metadata:
-                name: echo-api
-              status:
-                phase: Progressing
-        - assert:
-            resource:
-              apiVersion: flagger.app/v1beta1
-              kind: Canary
-              metadata:
-                name: echo-api
-              status:
-                phase: Failed
-        - script:
-            content: |
-              set -eu
-              log=$(kubectl -n flagger-system logs deployment/flagger --since=10m | grep "echo-api.$NAMESPACE")
-              echo "$log" | grep -E 'advancement error-budget-burn [0-9.]+ > 14.4' || {
-                echo 'the error-budget-burn gate never halted the fading canary' >&2
-                echo "$log" >&2
-                exit 1
-              }
-        - assert:
-            resource:
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: echo-api
-              spec:
-                replicas: 0
-        - script:
-            content: |
-              kubectl -n "$NAMESPACE" get deployment echo-api-primary \
-                -o jsonpath='{.spec.template.spec.containers[0].image}'
-            check:
-              ($stdout): localhost/baukit-e2e/echo:local
-      catch:
-        - script:
-            content: |
-              kubectl -n "$NAMESPACE" get canary echo-api -o yaml
-              kubectl -n "$NAMESPACE" get events --field-selector involvedObject.kind=Canary

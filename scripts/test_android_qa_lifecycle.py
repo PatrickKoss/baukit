@@ -169,7 +169,11 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(len(runs), 2)
         for run in runs:
             self.assertTrue(
-                run.startswith("maestro --host localhost --port 5557 test --platform android "), run
+                run.startswith(
+                    "maestro --host localhost --port 5557 "
+                    "--driver-host-port 7002 test --platform android "
+                ),
+                run,
             )
 
     def test_flows_hook_runs_each_devices_list_sequentially(self):
@@ -187,11 +191,17 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         runs = sorted(event for event in self.events_list() if event.startswith("maestro"))
         self.assertEqual(len(runs), 3)
         self.assertTrue(
-            runs[0].startswith("maestro 0 --host localhost --port 5557 test --platform android ")
+            runs[0].startswith(
+                "maestro 0 --host localhost --port 5557 "
+                "--driver-host-port 7002 test --platform android "
+            )
         )
         self.assertTrue(runs[0].endswith(".maestro/a.yaml"))
         self.assertTrue(runs[1].endswith(".maestro/b.yaml"))
-        self.assertIn(" --host localhost --port 5559 test --platform android ", runs[2])
+        self.assertIn(
+            " --host localhost --port 5559 --driver-host-port 7003 test --platform android ",
+            runs[2],
+        )
         self.assertTrue((self.mobile / "maestro-debug/shard-1/maestro-output.log").exists())
 
     def test_flows_hook_receives_the_device_count(self):

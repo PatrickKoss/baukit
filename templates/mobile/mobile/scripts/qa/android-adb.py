@@ -414,6 +414,20 @@ def retarget_hardware(hardware: Path, base_avd: str, clone_avd: str) -> None:
     hardware.write_text("\n".join(lines) + "\n")
 
 
+def copy_cow(source: Path, target: Path) -> None:
+    result = run_command(
+        ["cp", "-a", "--reflink=auto", str(source), str(target)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        return
+    if source.is_dir():
+        shutil.copytree(source, target)
+    else:
+        shutil.copy2(source, target)
+
+
 def seed_clone(base_dir: Path, clone_dir: Path, snapshot: str, running: bool) -> int:
     """Copy the base AVD's disks and quick-boot snapshot into an extra AVD that has none.
 
@@ -426,10 +440,11 @@ def seed_clone(base_dir: Path, clone_dir: Path, snapshot: str, running: bool) ->
         return 1
     target = clone_dir / "snapshots" / snapshot
     shutil.rmtree(target, ignore_errors=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     for image in base_dir.iterdir():
         if image.is_file() and image.name.endswith(SEED_SUFFIXES):
-            shutil.copy2(image, clone_dir / image.name)
-    shutil.copytree(source, target)
+            copy_cow(image, clone_dir / image.name)
+    copy_cow(source, target)
     retarget_hardware(target / "hardware.ini", base_dir.name, clone_dir.name)
     (clone_dir / f"{snapshot}.ready").touch()
     prune_snapshots(clone_dir, snapshot, loaded_snapshots(clone_dir.name.removesuffix(".avd")))
@@ -499,6 +514,7 @@ class MaestroTargets:
     serials: tuple[str, ...]
     grace: float
     foreign_limit: float
+    own_only: bool = False
 
 
 def transport_states(adb: str, timeout: float) -> dict[str, str] | None:
@@ -549,6 +565,8 @@ def await_maestro_devices(
     announced = False
     while True:
         own, foreign = unready_transports(transport_states(adb, probe_timeout), targets.serials)
+        if targets.own_only:
+            foreign = []
         if not own and not foreign:
             return 0
         now = timing.clock()
@@ -773,8 +791,13 @@ def attached_mode(probe_timeout: float) -> int:
 
 def await_devices_mode(probe_timeout: float) -> int:
     foreign_limit = timeout_setting("BAUKIT_QA_BOOT_TIMEOUT_SECONDS", DEFAULT_BOOT_TIMEOUT)
-    targets = MaestroTargets(tuple(sys.argv[4:]), float(sys.argv[3]), foreign_limit)
-    return await_maestro_devices(sys.argv[2], targets, probe_timeout)
+    args = sys.argv[2:]
+    own_only = False
+    if args and args[0] == "--own-only":
+        own_only = True
+        args = args[1:]
+    targets = MaestroTargets(tuple(args[2:]), float(args[1]), foreign_limit, own_only=own_only)
+    return await_maestro_devices(args[0], targets, probe_timeout)
 
 
 def report_unready_mode(probe_timeout: float) -> int:

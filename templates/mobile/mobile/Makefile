@@ -31,6 +31,7 @@ e2e-mobile-live: e2e-android-live
 
 e2e-android:
 	@set -eu; \
+		export BAUKIT_QA_DEVICE_OWNER_PID="$${BAUKIT_QA_DEVICE_OWNER_PID:-$$$$}"; \
 		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-android-down || status=$$?; exit "$$status"; }; \
 		trap cleanup EXIT; \
 		trap 'exit 130' INT; \

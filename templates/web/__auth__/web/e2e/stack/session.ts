@@ -14,9 +14,13 @@ import { stack } from './keycloak';
 
 export const apiUrl = process.env['E2E_API_URL'] ?? 'http://localhost:{{ context.api_host_port }}';
 export const refreshUrl = `${apiUrl}/auth/session/refresh`;
-export const storageStatePath = fileURLToPath(
-  new URL('../../test-results/stack-auth-state.json', import.meta.url),
-);
+const defaultStorageStateFile =
+  process.env['E2E_WEB_PORT'] === undefined
+    ? 'stack-auth-state.json'
+    : `stack-auth-state-${process.env['E2E_WEB_PORT']}.json`;
+export const storageStatePath =
+  process.env['E2E_STACK_STORAGE_STATE'] ??
+  fileURLToPath(new URL(`../../test-results/${defaultStorageStateFile}`, import.meta.url));
 const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/u;
 
 type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;

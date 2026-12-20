@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod address_policy_vectors;
 mod cassette;
 mod circuit_breaker;
 mod connector;

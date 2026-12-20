@@ -388,6 +388,13 @@ def destination_address(cluster: Cluster, row: Row, node_ip: str) -> str:
     return node_ip if row.target == netpol_matrix.NODE_HOST else row.target
 
 
+def row_avoid_nodes(cluster: Cluster, row: Row, nodes: Nodes | None) -> tuple[str, ...]:
+    if nodes is None:
+        return ()
+    destinations = destination_nodes(cluster, row, nodes)
+    return tuple(sorted(destinations)) if nodes.take_pods - destinations else ()
+
+
 def wait_until(check: Callable[[], bool], timeout: float, message: str) -> None:
     deadline = time.monotonic() + timeout
     while not check():
@@ -398,11 +405,17 @@ def wait_until(check: Callable[[], bool], timeout: float, message: str) -> None:
 
 class Probe:
     def __init__(
-        self, cluster: Cluster, row: Row, prefix: str = POD_PREFIX, nodes: Nodes | None = None
+        self,
+        cluster: Cluster,
+        row: Row,
+        prefix: str = POD_PREFIX,
+        nodes: Nodes | None = None,
+        avoid_nodes: tuple[str, ...] | None = None,
     ) -> None:
         self.cluster = cluster
         self.row = row
         self.nodes = nodes
+        self._avoid_nodes = avoid_nodes
         self.name = f"{prefix}-{row.number}"
         self.pod = ""
         self.node = ""
@@ -411,15 +424,14 @@ class Probe:
         self.egress_policed = False
 
     def avoid_nodes(self) -> list[str]:
-        if self.nodes is None:
-            return []
-        destinations = destination_nodes(self.cluster, self.row, self.nodes)
-        return sorted(destinations) if self.nodes.take_pods - destinations else []
+        if self._avoid_nodes is not None:
+            return list(self._avoid_nodes)
+        return list(row_avoid_nodes(self.cluster, self.row, self.nodes))
 
-    def crossed_nodes(self) -> bool:
+    def crossed_nodes(self, row: Row | None = None) -> bool:
         if self.nodes is None:
             return False
-        destinations = destination_nodes(self.cluster, self.row, self.nodes)
+        destinations = destination_nodes(self.cluster, row or self.row, self.nodes)
         return bool(destinations) and self.node not in destinations
 
     def start(self) -> tuple[str, str]:
@@ -507,24 +519,48 @@ class Probe:
             return self.nodes.control_plane_ip
         return internal_ip(self.cluster.json("get", "node", node))
 
-    def resolve(self, address: str) -> None:
-        if self.row.kind != "service":
+    def resolve(self, address: str, row: Row | None = None) -> None:
+        target = row or self.row
+        if target.kind != "service":
             return
-        code, output = self.cluster.exec(self.row.namespace, self.pod, f"nslookup {address}")
+        code, output = self.cluster.exec(target.namespace, self.pod, f"nslookup {address}")
         if code != 0:
             raise ProbeError(f"DNS lookup of {address} failed: {output[-200:]}")
 
-    def connect(self, address: str) -> tuple[str, str, int]:
-        attempts = ALLOW_ATTEMPTS if self.row.expect == "allow" else 1
-        command = f"nc -v -z -w {CONNECT_TIMEOUT_SECONDS} {address} {self.row.port}"
+    def connect(self, address: str, row: Row | None = None) -> tuple[str, str, int]:
+        target = row or self.row
+        attempts = ALLOW_ATTEMPTS if target.expect == "allow" else 1
+        command = f"nc -v -z -w {CONNECT_TIMEOUT_SECONDS} {address} {target.port}"
         verdict, reason = "deny", ""
         for attempt in range(1, attempts + 1):
-            verdict, reason = classify(*self.cluster.exec(self.row.namespace, self.pod, command))
+            verdict, reason = classify(*self.cluster.exec(target.namespace, self.pod, command))
             if verdict == "allow":
                 return verdict, reason, attempt
             if attempt < attempts:
                 time.sleep(ATTEMPT_GAP_SECONDS)
         return verdict, reason, attempts
+
+    def check_row(self, row: Row, node_ip: str) -> Outcome:
+        try:
+            address = destination_address(self.cluster, row, node_ip)
+            self.resolve(address, row)
+            verdict, reason, attempts = self.connect(address, row)
+            self.check_still_fenced()
+            crossed = self.crossed_nodes(row)
+        except ChainDropped:
+            raise
+        except ProbeError as error:
+            return Outcome(row, "ERROR", str(error))
+        tries = f", {attempts} attempts" if attempts > 1 else ""
+        route = f", from {self.node} to another node" if crossed else ""
+        if verdict == row.expect:
+            return Outcome(row, "PASS", f"{verdict} ({reason}{tries}{route})", crossed)
+        return Outcome(
+            row,
+            "FAIL",
+            f"expected {row.expect}, got {verdict} ({reason}{tries}{route}) to {address}",
+            crossed,
+        )
 
     def stop(self) -> None:
         self.cluster.run(
@@ -545,43 +581,68 @@ class Probe:
         )
 
 
+def run_group(
+    cluster: Cluster,
+    rows: list[Row],
+    prefix: str = POD_PREFIX,
+    nodes: Nodes | None = None,
+    avoid_nodes: tuple[str, ...] | None = None,
+) -> list[Outcome]:
+    outcomes: list[Outcome] = []
+    pending = list(rows)
+    chain_drops: dict[int, int] = {}
+    while pending:
+        probe = Probe(cluster, pending[0], prefix, nodes, avoid_nodes)
+        try:
+            _, node_ip = probe.start()
+            remaining: list[Row] = []
+            for idx, row in enumerate(pending):
+                try:
+                    outcomes.append(probe.check_row(row, node_ip))
+                except ChainDropped as error:
+                    drops = chain_drops.get(row.number, 0) + 1
+                    chain_drops[row.number] = drops
+                    if drops >= CHAIN_DROP_ATTEMPTS:
+                        outcomes.append(
+                            Outcome(row, "ERROR", f"{error} ({CHAIN_DROP_ATTEMPTS} probe pods)")
+                        )
+                        remaining = pending[idx + 1 :]
+                    else:
+                        remaining = pending[idx:]
+                    break
+            pending = remaining
+        except ProbeError as error:
+            outcomes.extend(Outcome(row, "ERROR", str(error)) for row in pending)
+            pending = []
+        finally:
+            probe.stop()
+    return outcomes
+
+
 def run_row(
     cluster: Cluster, row: Row, prefix: str = POD_PREFIX, nodes: Nodes | None = None
 ) -> Outcome:
-    dropped = ChainDropped("no attempt ran")
-    for _ in range(CHAIN_DROP_ATTEMPTS):
+    return run_group(cluster, [row], prefix, nodes)[0]
+
+
+def group_rows(
+    cluster: Cluster, rows: list[Row], nodes: Nodes | None = None
+) -> tuple[list[tuple[list[Row], tuple[str, ...]]], list[Outcome]]:
+    grouped: dict[tuple[str, tuple[tuple[str, str], ...], tuple[str, ...]], list[Row]] = {}
+    errors: list[Outcome] = []
+    for row in rows:
         try:
-            return probe_row(cluster, row, prefix, nodes)
-        except ChainDropped as error:
-            dropped = error
-    return Outcome(row, "ERROR", f"{dropped} ({CHAIN_DROP_ATTEMPTS} probe pods)")
-
-
-def probe_row(cluster: Cluster, row: Row, prefix: str, nodes: Nodes | None) -> Outcome:
-    probe = Probe(cluster, row, prefix, nodes)
-    try:
-        _, node_ip = probe.start()
-        address = destination_address(cluster, row, node_ip)
-        probe.resolve(address)
-        verdict, reason, attempts = probe.connect(address)
-        probe.check_still_fenced()
-        crossed = probe.crossed_nodes()
-    except ChainDropped:
-        raise
-    except ProbeError as error:
-        return Outcome(row, "ERROR", str(error))
-    finally:
-        probe.stop()
-    tries = f", {attempts} attempts" if attempts > 1 else ""
-    route = f", from {probe.node} to another node" if crossed else ""
-    if verdict == row.expect:
-        return Outcome(row, "PASS", f"{verdict} ({reason}{tries}{route})", crossed)
-    return Outcome(
-        row,
-        "FAIL",
-        f"expected {row.expect}, got {verdict} ({reason}{tries}{route}) to {address}",
-        crossed,
+            avoid = row_avoid_nodes(cluster, row, nodes)
+        except ProbeError as error:
+            errors.append(Outcome(row, "ERROR", str(error)))
+            continue
+        key = (row.namespace, tuple(sorted(row.labels.items())), avoid)
+        grouped.setdefault(key, []).append(row)
+    ordered = sorted(
+        ((bucket, key[2]) for key, bucket in grouped.items()),
+        key=lambda item: (-len(item[0]), item[0][0].number),
     )
+    return ordered, errors
 
 
 def row_namespaces(row: Row) -> set[str]:
@@ -616,13 +677,18 @@ def uncrossed_verdicts(outcomes: list[Outcome]) -> list[str]:
 def run_matrix(
     cluster: Cluster, rows: list[Row], workers: int, prefix: str, nodes: Nodes | None = None
 ) -> list[Outcome]:
-    outcomes = []
+    groups, outcomes = group_rows(cluster, rows, nodes)
+    for outcome in outcomes:
+        print(outcome.line(), flush=True)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(run_row, cluster, row, prefix, nodes) for row in rows]
+        futures = [
+            pool.submit(run_group, cluster, bucket, prefix, nodes, avoid)
+            for bucket, avoid in groups
+        ]
         for future in as_completed(futures):
-            outcome = future.result()
-            outcomes.append(outcome)
-            print(outcome.line(), flush=True)
+            for outcome in future.result():
+                outcomes.append(outcome)
+                print(outcome.line(), flush=True)
     return sorted(outcomes, key=lambda item: item.row.number)
 
 

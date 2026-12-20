@@ -78,10 +78,6 @@ name = "integration"
 path = "tests/integration.rs"
 
 [[test]]
-name = "fenced_writes"
-path = "tests/fenced_writes.rs"
-
-[[test]]
 name = "saga_model"
 path = "tests/saga_model.rs"
 required-features = ["trace-validation"]

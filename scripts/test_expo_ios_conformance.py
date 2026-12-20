@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -16,6 +17,10 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 QA_SCRIPTS = "templates/mobile/mobile/scripts/qa"
 RUN_TIMEOUT_SECONDS = 60
 XCODEBUILD_STATUS = 65
+EXPECTED_CCACHE_SLOPPINESS = (
+    "clang_index_store,file_stat_matches,include_file_ctime,include_file_mtime,"
+    "ivfsoverlay,pch_defines,modules,system_headers,time_macros"
+)
 
 XCRUN = r"""
 shift
@@ -24,7 +29,7 @@ container="$STATE/container"
 case "$1" in
   create) echo TEST-UDID ;;
   install) mkdir -p "$container/Documents" ;;
-  erase) rm -rf "$container" ;;
+  uninstall|erase) rm -rf "$container" ;;
   get_app_container) [[ -d "$container" ]] && echo "$container" ;;
   launch) exec start-app "$APP_RESULT" ;;
 esac
@@ -54,11 +59,23 @@ esac
 
 XCODEBUILD = r"""
 printf 'xcodebuild %s\n' "$*" >> "$EVENTS"
-printf 'xcodebuild-env PREBUILT=%s RN_DEP=%s CCACHE_DIR=%s\n' \
-  "${RCT_USE_PREBUILT_RNCORE:-}" "${RCT_USE_RN_DEP:-}" "${CCACHE_DIR:-}" >> "$EVENTS"
+printf '%s %s %s %s %s %s %s %s %s %s %s\n' \
+  "xcodebuild-env PREBUILT=${RCT_USE_PREBUILT_RNCORE:-}" \
+  "RN_DEP=${RCT_USE_RN_DEP:-}" \
+  "EXPO_PRECOMPILED=${EXPO_USE_PRECOMPILED_MODULES:-}" \
+  "USE_CCACHE=${USE_CCACHE:-}" \
+  "CCACHE_DIR=${CCACHE_DIR:-}" \
+  "CCACHE_BASEDIR=${CCACHE_BASEDIR:-}" \
+  "CCACHE_MAXSIZE=${CCACHE_MAXSIZE:-}" \
+  "CCACHE_DEPEND=${CCACHE_DEPEND:-}" \
+  "CCACHE_FILECLONE=${CCACHE_FILECLONE:-}" \
+  "CCACHE_INODECACHE=${CCACHE_INODECACHE:-}" \
+  "CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-}" >> "$EVENTS"
 [[ -z "${BUILD_STATUS:-}" ]] || exit "$BUILD_STATUS"
 while [[ "$1" != -derivedDataPath ]]; do shift; done
-mkdir -p "$2/Build/Products/Debug-iphonesimulator/Conformance.app"
+app_dir="$2/Build/Products/Debug-iphonesimulator/Conformance.app"
+mkdir -p "$app_dir"
+printf '<plist/>\n' > "$app_dir/Info.plist"
 """
 
 CURL = r"""
@@ -77,6 +94,12 @@ echo packager-status:running
 
 MAESTRO = r"""
 if [[ "$*" == --version ]]; then echo "${MAESTRO_VERSION}"; exit 0; fi
+if [[ "$*" == "test --help" ]]; then
+  if [[ -z "${MAESTRO_NO_REINSTALL_UNSUPPORTED:-}" ]]; then
+    echo "  --no-reinstall-driver   Reuse the installed XCTest driver"
+  fi
+  exit 0
+fi
 printf 'maestro %s\n' "$*" >> "$EVENTS"
 if ((${MAESTRO_DRIVER_STARTUP_TIMEOUT:-120000} < ${DRIVER_START_MILLISECONDS:-0})); then
   echo "iOS driver not ready in time" >&2
@@ -85,13 +108,20 @@ fi
 flow_log="$(sed -E 's/.*--debug-output ([^ ]+).*/\1/' <<< "$*")/.maestro/tests/2026-12-13_062758"
 mkdir -p "$flow_log"
 runs="$(grep -c '^maestro ' "$EVENTS")"
+die_this_run=0
+if ((runs <= ${DRIVER_DEATHS:-0})); then
+  die_this_run=1
+fi
+if [[ -n "${DEATH_ON_RUN:-}" && "$runs" == "${DEATH_ON_RUN}" ]]; then
+  die_this_run=1
+fi
 taps="${PROMPT_TAPS:-1}"
-((runs > ${DRIVER_DEATHS:-0})) || taps="${TAPS_BEFORE_DEATH:-0}"
+((die_this_run == 0)) || taps="${TAPS_BEFORE_DEATH:-0}"
 for ((tap = 0; tap < taps; tap++)); do
   echo "06:29:22.959 [ INFO] maestro.Maestro.screenshotBasedTap: Try tapping at (127, 529) using" \
     >> "$flow_log/maestro.log"
 done
-if ((runs <= ${DRIVER_DEATHS:-0})); then
+if ((die_this_run != 0)); then
   echo "20:01:14.031 [ERROR] Device unreachable while processing deviceInfo command" \
     >> "$flow_log/maestro.log"
   exit 1
@@ -135,8 +165,9 @@ class ExpoIosTestCase(unittest.TestCase):
         self.tool("uname", '[[ "$1" == -m ]] && echo arm64 || echo Darwin')
         self.tool(
             "pod",
-            "printf 'pod-env PREBUILT=%s RN_DEP=%s\\n' "
-            '"${RCT_USE_PREBUILT_RNCORE:-}" "${RCT_USE_RN_DEP:-}" >> "$EVENTS"',
+            "printf 'pod-env PREBUILT=%s RN_DEP=%s EXPO_PRECOMPILED=%s USE_CCACHE=%s\\n' "
+            '"${RCT_USE_PREBUILT_RNCORE:-}" "${RCT_USE_RN_DEP:-}" '
+            '"${EXPO_USE_PRECOMPILED_MODULES:-}" "${USE_CCACHE:-}" >> "$EVENTS"',
         )
         for name, body in (
             ("xcrun", XCRUN),
@@ -175,11 +206,14 @@ class ExpoIosTestCase(unittest.TestCase):
             timeout=RUN_TIMEOUT_SECONDS,
         )
 
-    def assert_stopped(self) -> None:
+    def assert_simulator_cleaned_up(self) -> None:
         self.assertEqual(
             self.events.read_text(encoding="utf-8").splitlines()[-2:],
             ["simctl shutdown TEST-UDID", "simctl delete TEST-UDID"],
         )
+
+    def assert_stopped(self) -> None:
+        self.assert_simulator_cleaned_up()
         metro = int((self.state / "metro").read_text(encoding="utf-8"))
         deadline = time.monotonic() + 5
         while is_running(metro) and time.monotonic() < deadline:
@@ -219,6 +253,13 @@ class DeviceRunTest(ExpoIosTestCase):
     def maestro_runs(self, answer: str) -> int:
         return self.events.read_text(encoding="utf-8").count(f"ANSWER={answer} ")
 
+    def maestro_lines(self) -> list[str]:
+        return [
+            line
+            for line in self.events.read_text(encoding="utf-8").splitlines()
+            if line.startswith("maestro ")
+        ]
+
     def test_device_suite_runs_once_and_records_combined_counts(self) -> None:
         counts_file = self.root / "gate-counts"
 
@@ -231,7 +272,19 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertIn("288 total", result.stdout)
         events = self.events.read_text(encoding="utf-8")
         self.assertEqual(events.count("xcodebuild "), 1)
-        self.assertRegex(events, r"(?s)ANSWER=Allow .*simctl erase TEST-UDID.*ANSWER=Don.t Allow ")
+        self.assertNotIn("simctl erase TEST-UDID", events)
+        self.assertRegex(
+            events,
+            r"(?s)ANSWER=Allow .*"
+            r"simctl terminate TEST-UDID dev\.baukit\.deviceconformance\n"
+            r"simctl uninstall TEST-UDID dev\.baukit\.deviceconformance\n"
+            r"simctl spawn TEST-UDID launchctl kickstart -k system/com\.apple\.usernoted\n"
+            r"simctl install TEST-UDID .*ANSWER=Don\.t Allow ",
+        )
+        maestro_calls = self.maestro_lines()
+        self.assertEqual(len(maestro_calls), 2)
+        self.assertNotIn("--no-reinstall-driver", maestro_calls[0])
+        self.assertIn("--no-reinstall-driver", maestro_calls[1])
         self.assertEqual(
             counts_file.read_text(encoding="utf-8").splitlines(),
             [
@@ -288,27 +341,41 @@ class DeviceRunTest(ExpoIosTestCase):
                 self.assertTrue((self.artifacts / "app.ips").is_file())
                 self.assert_stopped()
 
-    def test_a_failed_build_keeps_its_status_and_creates_no_simulator(self) -> None:
+    def test_a_failed_build_keeps_its_status_and_cleans_up_the_simulator(self) -> None:
         result = self.run_app(BUILD_STATUS=str(XCODEBUILD_STATUS))
 
         self.assertEqual(result.returncode, XCODEBUILD_STATUS)
-        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
+        events = self.events.read_text(encoding="utf-8")
+        self.assertIn("simctl boot TEST-UDID", events)
+        self.assertNotIn("simctl bootstatus", events)
+        self.assertNotIn("simctl install", events)
+        self.assert_simulator_cleaned_up()
 
-    def test_the_bundle_is_ready_before_the_simulator_boots(self) -> None:
+    def test_the_bundle_is_ready_before_the_simulator_installs_while_boot_overlaps_build(
+        self,
+    ) -> None:
         result = self.run_app()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(
             self.events.read_text(encoding="utf-8"),
-            r"(?s)bundle for dev\.baukit\.deviceconformance\n.*simctl bootstatus",
+            r"(?s)simctl create .*\n"
+            r"simctl boot TEST-UDID\n.*"
+            r"xcodebuild .*"
+            r"bundle for dev\.baukit\.deviceconformance\n"
+            r"simctl bootstatus TEST-UDID -b\n"
+            r"simctl install TEST-UDID ",
         )
 
-    def test_a_bundle_that_does_not_build_fails_without_a_simulator(self) -> None:
+    def test_a_bundle_that_does_not_build_fails_and_cleans_up_the_simulator(self) -> None:
         result = self.run_app(BUNDLE_BROKEN="1")
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("Metro did not build the app's JavaScript", result.stderr)
-        self.assertNotIn("simctl", self.events.read_text(encoding="utf-8"))
+        events = self.events.read_text(encoding="utf-8")
+        self.assertNotIn("simctl bootstatus", events)
+        self.assertNotIn("simctl install", events)
+        self.assert_stopped()
 
     def test_a_foreign_server_on_the_metro_port_fails(self) -> None:
         result = self.run_app(PORT_IN_USE="1")
@@ -316,6 +383,7 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Port 8081 is in use", result.stderr)
         self.assertFalse((self.state / "metro").exists())
+        self.assert_simulator_cleaned_up()
 
     def test_a_terminated_run_stops_metro_and_the_simulator(self) -> None:
         environment = {
@@ -399,6 +467,56 @@ class DeviceRunTest(ExpoIosTestCase):
             r"(?s)ANSWER=Allow .*simctl erase TEST-UDID.*ANSWER=Allow ",
         )
 
+    def test_warm_driver_death_on_second_run_recovers_without_no_reinstall_driver(self) -> None:
+        result = self.run_app(DEATH_ON_RUN="2")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver died before a tap on 'Don.t Allow'", result.stderr)
+        maestro_calls = self.maestro_lines()
+        expected_calls = 3
+        self.assertEqual(len(maestro_calls), expected_calls)
+        self.assertNotIn("--no-reinstall-driver", maestro_calls[0])
+        self.assertIn("--no-reinstall-driver", maestro_calls[1])
+        self.assertNotIn("--no-reinstall-driver", maestro_calls[2])
+        self.assertRegex(
+            self.events.read_text(encoding="utf-8"),
+            r"(?s)--no-reinstall-driver.*simctl erase TEST-UDID.*ANSWER=Don\.t Allow ",
+        )
+        self.assert_stopped()
+
+    def test_no_reinstall_driver_is_omitted_when_maestro_lacks_the_flag(self) -> None:
+        result = self.run_app(MAESTRO_NO_REINSTALL_UNSUPPORTED="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--no-reinstall-driver", self.events.read_text(encoding="utf-8"))
+        self.assert_stopped()
+
+    def test_fast_reset_clears_section_info_plist_entry_for_the_app(self) -> None:
+        plist_path = (
+            self.root
+            / "Library/Developer/CoreSimulator/Devices/TEST-UDID"
+            / "data/Library/BulletinBoard/SectionInfo.plist"
+        )
+        plist_path.parent.mkdir(parents=True)
+        plist_path.write_bytes(
+            plistlib.dumps(
+                {
+                    "dev.baukit.deviceconformance": {"allowsNotifications": True},
+                    "com.apple.mobilesafari": {"allowsNotifications": False},
+                },
+                fmt=plistlib.FMT_BINARY,
+            )
+        )
+
+        result = self.run_app()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        updated = plistlib.loads(plist_path.read_bytes())
+        self.assertNotIn("dev.baukit.deviceconformance", updated)
+        self.assertIn("com.apple.mobilesafari", updated)
+        self.assertNotIn("simctl erase TEST-UDID", self.events.read_text(encoding="utf-8"))
+        self.assert_stopped()
+
     def test_a_driver_that_dies_again_fails_after_the_second_run(self) -> None:
         result = self.run_app(DRIVER_DEATHS="9")
 
@@ -424,12 +542,62 @@ class DeviceRunTest(ExpoIosTestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("is required (found 1.0.0)", result.stderr)
-        self.assertNotIn("corepack", self.events.read_text(encoding="utf-8"))
+        events = self.events.read_text(encoding="utf-8")
+        self.assertNotIn("corepack", events)
+        self.assertNotIn("simctl", events)
+
+    def test_prebuilt_app_fast_path_skips_prebuild_pods_and_xcodebuild(self) -> None:
+        prebuilt = self.root / "cached-apps/Conformance.app"
+        prebuilt.mkdir(parents=True)
+        (prebuilt / "Info.plist").write_text("<plist/>\n", encoding="utf-8")
+
+        result = self.run_app(BAUKIT_IOS_PREBUILT_APP=str(prebuilt))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.events.read_text(encoding="utf-8")
+        self.assertIn("install --frozen-lockfile", events)
+        self.assertIn("run typecheck", events)
+        self.assertNotIn("expo prebuild", events)
+        self.assertNotIn("pod-env", events)
+        self.assertNotIn("xcodebuild ", events)
+        self.assertIn(f"simctl install TEST-UDID {prebuilt}", events)
+        self.assert_stopped()
+
+    def test_save_app_to_copies_built_app_for_subsequent_prebuilt_reuse(self) -> None:
+        saved_app = self.root / "app-cache/Conformance.app"
+        saved_app.mkdir(parents=True)
+        stale_file = saved_app / "stale.txt"
+        stale_file.write_text("old", encoding="utf-8")
+
+        first = self.run_app(
+            BAUKIT_IOS_PREBUILT_APP=str(saved_app),
+            BAUKIT_IOS_SAVE_APP_TO=str(saved_app),
+        )
+
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertFalse(stale_file.exists())
+        self.assertTrue((saved_app / "Info.plist").is_file())
+        self.assertEqual(self.events.read_text(encoding="utf-8").count("xcodebuild "), 1)
+
+        self.events.write_text("", encoding="utf-8")
+        second = self.run_app(
+            BAUKIT_IOS_PREBUILT_APP=str(saved_app),
+            BAUKIT_IOS_SAVE_APP_TO=str(saved_app),
+        )
+
+        self.assertEqual(second.returncode, 0, second.stderr)
+        events = self.events.read_text(encoding="utf-8")
+        self.assertNotIn("xcodebuild ", events)
+        self.assertNotIn("expo prebuild", events)
+        self.assertNotIn("pod-env", events)
+        self.assertIn(f"simctl install TEST-UDID {saved_app}", events)
+        self.assertTrue((saved_app / "Info.plist").is_file())
+        self.assert_stopped()
 
     def test_prebuilt_flags_derived_data_and_ccache_wiring(self) -> None:
         custom_derived = self.root / "custom-derived"
         custom_ccache_dir = self.root / "ccache-store"
-        self.tool("ccache", "exit 0")
+        self.tool("ccache", 'printf "ccache %s\\n" "$*" >> "$EVENTS"')
 
         result = self.run_app(
             BAUKIT_IOS_DERIVED_DATA=str(custom_derived),
@@ -438,12 +606,18 @@ class DeviceRunTest(ExpoIosTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
-        self.assertIn("pod-env PREBUILT=1 RN_DEP=1", events)
+        self.assertIn("pod-env PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 USE_CCACHE=1", events)
         self.assertIn(
-            f"xcodebuild-env PREBUILT=1 RN_DEP=1 CCACHE_DIR={custom_ccache_dir}",
+            f"xcodebuild-env PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 USE_CCACHE=1 "
+            f"CCACHE_DIR={custom_ccache_dir} CCACHE_BASEDIR={self.root} CCACHE_MAXSIZE=1G "
+            f"CCACHE_DEPEND=1 CCACHE_FILECLONE=1 CCACHE_INODECACHE=1 "
+            f"CCACHE_SLOPPINESS={EXPECTED_CCACHE_SLOPPINESS}",
             events,
         )
         self.assertIn(f"-derivedDataPath {custom_derived}", events)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", events)
+        self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertIn("DEBUG_INFORMATION_FORMAT=dwarf", events)
         self.assertIn(
             f"simctl install TEST-UDID {custom_derived}"
             "/Build/Products/Debug-iphonesimulator/Conformance.app",
@@ -451,25 +625,83 @@ class DeviceRunTest(ExpoIosTestCase):
         )
         self.assertIn(f"CC={self.artifacts}/ccache-wrappers/cc", events)
         self.assertIn(f"CXX={self.artifacts}/ccache-wrappers/cxx", events)
-        self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
-        self.assertIn("exec ccache clang", (self.artifacts / "ccache-wrappers/cc").read_text())
-        self.assertIn("exec ccache clang++", (self.artifacts / "ccache-wrappers/cxx").read_text())
+        self.assertIn("ccache -s", events)
+        cc_wrapper = (self.artifacts / "ccache-wrappers/cc").read_text(encoding="utf-8")
+        cxx_wrapper = (self.artifacts / "ccache-wrappers/cxx").read_text(encoding="utf-8")
+        for wrapper, compiler in ((cc_wrapper, "clang"), (cxx_wrapper, "clang++")):
+            self.assertIn(f"exec ccache {compiler}", wrapper)
+            self.assertIn("ivfsoverlay", wrapper)
+            self.assertIn("export CCACHE_DEPEND=1", wrapper)
+            self.assertIn("export CCACHE_FILECLONE=1", wrapper)
+            self.assertIn("export CCACHE_INODECACHE=1", wrapper)
+            self.assertIn(f"export CCACHE_BASEDIR='{self.root}'", wrapper)
+            self.assertIn("export CCACHE_MAXSIZE='1G'", wrapper)
 
     def test_no_ccache_and_prebuilt_overrides_are_honored(self) -> None:
-        self.tool("ccache", "exit 0")
+        self.tool("ccache", 'printf "ccache %s\\n" "$*" >> "$EVENTS"')
 
         result = self.run_app(
             BAUKIT_NO_CCACHE="1",
             RCT_USE_PREBUILT_RNCORE="0",
             RCT_USE_RN_DEP="0",
+            EXPO_USE_PRECOMPILED_MODULES="0",
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
-        self.assertIn("pod-env PREBUILT=0 RN_DEP=0", events)
-        self.assertIn("xcodebuild-env PREBUILT=0 RN_DEP=0", events)
+        self.assertIn("pod-env PREBUILT=0 RN_DEP=0 EXPO_PRECOMPILED=0 USE_CCACHE=", events)
+        self.assertIn(
+            "xcodebuild-env PREBUILT=0 RN_DEP=0 EXPO_PRECOMPILED=0 USE_CCACHE=",
+            events,
+        )
         self.assertNotIn("ccache-wrappers", events)
-        self.assertNotIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertNotIn("ccache -s", events)
+        self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", events)
+        self.assertIn("DEBUG_INFORMATION_FORMAT=dwarf", events)
+
+    def test_local_hash_gate_skips_prebuild_and_pod_install_when_unchanged(self) -> None:
+        example_root = self.root / "examples" / self.example
+        app_json = example_root / "app.json"
+        app_json.write_text('{"expo": {"name": "Conformance"}}', encoding="utf-8")
+        self.tool(
+            "pod",
+            r"""
+printf 'pod %s\n' "$*" >> "$EVENTS"
+mkdir -p "$PWD/Pods"
+printf 'PODS: v1\n' > "$PWD/Podfile.lock"
+printf 'PODS: v1\n' > "$PWD/Pods/Manifest.lock"
+""",
+        )
+
+        first = self.run_app(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(first_events.count("expo prebuild"), 1)
+        self.assertEqual(first_events.count("pod install"), 1)
+
+        self.events.write_text("", encoding="utf-8")
+        second = self.run_app(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        second_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(second_events.count("expo prebuild"), 0)
+        self.assertEqual(second_events.count("pod install"), 0)
+        self.assertEqual(second_events.count("xcodebuild "), 1)
+
+        (example_root / "ios/Pods/Manifest.lock").write_text("PODS: stale\n", encoding="utf-8")
+        self.events.write_text("", encoding="utf-8")
+        third = self.run_app(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(third.returncode, 0, third.stderr)
+        third_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(third_events.count("expo prebuild"), 1)
+        self.assertEqual(third_events.count("pod install"), 1)
+
+        self.events.write_text("", encoding="utf-8")
+        forced = self.run_app(BAUKIT_NO_CCACHE="1", BAUKIT_IOS_FORCE_PREBUILD="1")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        forced_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(forced_events.count("expo prebuild"), 1)
+        self.assertEqual(forced_events.count("pod install"), 1)
 
 
 class Bash32CompatibilityTest(unittest.TestCase):
@@ -523,19 +755,30 @@ class TemplateBuildIosTest(unittest.TestCase):
         self.render_script()
         self.tool("uname", '[[ "$1" == -m ]] && echo arm64 || echo Darwin')
         self.tool("corepack", "exit 0")
-        self.tool("node", "exit 0")
+        self.tool("node", 'printf "node %s\\n" "$*" >> "$EVENTS"')
         self.tool(
             "pod",
-            "printf 'pod-env PREBUILT=%s RN_DEP=%s\\n' "
-            '"${RCT_USE_PREBUILT_RNCORE:-}" "${RCT_USE_RN_DEP:-}" >> "$EVENTS"',
+            "printf 'pod-env PREBUILT=%s RN_DEP=%s EXPO_PRECOMPILED=%s USE_CCACHE=%s\\n' "
+            '"${RCT_USE_PREBUILT_RNCORE:-}" "${RCT_USE_RN_DEP:-}" '
+            '"${EXPO_USE_PRECOMPILED_MODULES:-}" "${USE_CCACHE:-}" >> "$EVENTS"',
         )
         self.tool(
             "xcodebuild",
             r"""
 printf 'xcodebuild %s\n' "$*" >> "$EVENTS"
-printf 'xcodebuild-env FORCE_BUNDLING=%s PREBUILT=%s RN_DEP=%s NODE_ENV=%s\n' \
-  "${FORCE_BUNDLING:-}" "${RCT_USE_PREBUILT_RNCORE:-}" \
-  "${RCT_USE_RN_DEP:-}" "${NODE_ENV:-}" >> "$EVENTS"
+printf '%s %s %s %s %s %s %s %s %s %s %s %s\n' \
+  "xcodebuild-env FORCE_BUNDLING=${FORCE_BUNDLING:-}" \
+  "PREBUILT=${RCT_USE_PREBUILT_RNCORE:-}" \
+  "RN_DEP=${RCT_USE_RN_DEP:-}" \
+  "EXPO_PRECOMPILED=${EXPO_USE_PRECOMPILED_MODULES:-}" \
+  "USE_CCACHE=${USE_CCACHE:-}" \
+  "NODE_ENV=${NODE_ENV:-}" \
+  "CCACHE_BASEDIR=${CCACHE_BASEDIR:-}" \
+  "CCACHE_MAXSIZE=${CCACHE_MAXSIZE:-}" \
+  "CCACHE_DEPEND=${CCACHE_DEPEND:-}" \
+  "CCACHE_FILECLONE=${CCACHE_FILECLONE:-}" \
+  "CCACHE_INODECACHE=${CCACHE_INODECACHE:-}" \
+  "CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-}" >> "$EVENTS"
 config=Debug
 derived="$PWD/ios-build"
 while [[ $# -gt 0 ]]; do
@@ -551,7 +794,9 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
         expo_bin = self.mobile / "node_modules/.bin/expo"
         expo_bin.parent.mkdir(parents=True)
         expo_bin.write_text(
-            '#!/usr/bin/env bash\nmkdir -p "$PWD/ios/SampleApp.xcworkspace"\n',
+            "#!/usr/bin/env bash\n"
+            'printf "expo %s\\n" "$*" >> "$EVENTS"\n'
+            'mkdir -p "$PWD/ios/SampleApp.xcworkspace"\n',
             encoding="utf-8",
         )
         expo_bin.chmod(0o755)
@@ -574,13 +819,16 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
         path.chmod(0o755)
 
     def run_build(self, **extra: str) -> subprocess.CompletedProcess[str]:
-        env = {k: v for k, v in self.environment.items()}
+        env = dict(self.environment)
         for key in (
             "BAUKIT_QA_IOS_CONFIGURATION",
             "BAUKIT_IOS_DERIVED_DATA",
             "BAUKIT_NO_CCACHE",
+            "BAUKIT_FORCE_PREBUILD",
+            "BAUKIT_IOS_FORCE_PREBUILD",
             "RCT_USE_PREBUILT_RNCORE",
             "RCT_USE_RN_DEP",
+            "EXPO_USE_PRECOMPILED_MODULES",
             "FORCE_BUNDLING",
         ):
             env.pop(key, None)
@@ -598,13 +846,17 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
 
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
-        self.assertIn("pod-env PREBUILT=1 RN_DEP=1", events)
+        self.assertIn("pod-env PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 USE_CCACHE=", events)
         self.assertIn(
-            "xcodebuild-env FORCE_BUNDLING=1 PREBUILT=1 RN_DEP=1 NODE_ENV=production",
+            "xcodebuild-env FORCE_BUNDLING=1 PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 "
+            "USE_CCACHE= NODE_ENV=production",
             events,
         )
         self.assertIn("-configuration Debug -sdk iphonesimulator", events)
         self.assertIn("FORCE_BUNDLING=1", events)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", events)
+        self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertIn("DEBUG_INFORMATION_FORMAT=dwarf", events)
         app_path = (self.mobile / ".qa/ios-app").read_text(encoding="utf-8").strip()
         self.assertEqual(
             app_path,
@@ -617,11 +869,15 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
         self.assertIn(
-            "xcodebuild-env FORCE_BUNDLING= PREBUILT=1 RN_DEP=1 NODE_ENV=production",
+            "xcodebuild-env FORCE_BUNDLING= PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 "
+            "USE_CCACHE= NODE_ENV=production",
             events,
         )
         self.assertIn("-configuration Release -sdk iphonesimulator", events)
         self.assertNotIn("FORCE_BUNDLING=1", events)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", events)
+        self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertIn("DEBUG_INFORMATION_FORMAT=dwarf", events)
         app_path = (self.mobile / ".qa/ios-app").read_text(encoding="utf-8").strip()
         self.assertEqual(
             app_path,
@@ -637,31 +893,107 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
 
     def test_derived_data_and_ccache_wiring(self) -> None:
         derived = self.root / "shared-derived"
-        self.tool("ccache", "exit 0")
+        self.tool("ccache", 'printf "ccache %s\\n" "$*" >> "$EVENTS"')
 
         result = self.run_build(BAUKIT_IOS_DERIVED_DATA=str(derived))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
+        self.assertIn("pod-env PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 USE_CCACHE=1", events)
+        self.assertIn(
+            f"xcodebuild-env FORCE_BUNDLING=1 PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 "
+            f"USE_CCACHE=1 NODE_ENV=production CCACHE_BASEDIR={self.root} CCACHE_MAXSIZE=1G "
+            f"CCACHE_DEPEND=1 CCACHE_FILECLONE=1 CCACHE_INODECACHE=1 "
+            f"CCACHE_SLOPPINESS={EXPECTED_CCACHE_SLOPPINESS}",
+            events,
+        )
         self.assertIn(f"-derivedDataPath {derived}", events)
         self.assertIn(f"CC={self.mobile}/.qa/ccache-wrappers/cc", events)
         self.assertIn(f"CXX={self.mobile}/.qa/ccache-wrappers/cxx", events)
         self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", events)
+        self.assertIn("DEBUG_INFORMATION_FORMAT=dwarf", events)
+        self.assertIn("ccache -s", events)
+        cc_wrapper = (self.mobile / ".qa/ccache-wrappers/cc").read_text(encoding="utf-8")
+        cxx_wrapper = (self.mobile / ".qa/ccache-wrappers/cxx").read_text(encoding="utf-8")
+        for wrapper, compiler in ((cc_wrapper, "clang"), (cxx_wrapper, "clang++")):
+            self.assertIn(f"exec ccache {compiler}", wrapper)
+            self.assertIn("ivfsoverlay", wrapper)
+            self.assertIn("export CCACHE_DEPEND=1", wrapper)
+            self.assertIn("export CCACHE_FILECLONE=1", wrapper)
+            self.assertIn("export CCACHE_INODECACHE=1", wrapper)
         app_path = (self.mobile / ".qa/ios-app").read_text(encoding="utf-8").strip()
         self.assertEqual(
             app_path,
             f"{derived}/Build/Products/Debug-iphonesimulator/SampleApp.app",
         )
 
-    def test_no_ccache_disables_ccache_wrappers(self) -> None:
-        self.tool("ccache", "exit 0")
+    def test_no_ccache_disables_ccache_wrappers_but_keeps_xcode_speed_flags(self) -> None:
+        self.tool("ccache", 'printf "ccache %s\\n" "$*" >> "$EVENTS"')
 
         result = self.run_build(BAUKIT_NO_CCACHE="1")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
         self.assertNotIn("ccache-wrappers", events)
-        self.assertNotIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertNotIn("ccache -s", events)
+        self.assertIn("pod-env PREBUILT=1 RN_DEP=1 EXPO_PRECOMPILED=1 USE_CCACHE=", events)
+        self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", events)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", events)
+        self.assertIn("DEBUG_INFORMATION_FORMAT=dwarf", events)
+
+    def test_prebuild_hash_skips_prebuild_and_pod_install_when_unchanged(self) -> None:
+        self.tool(
+            "pod",
+            r"""
+printf 'pod %s\n' "$*" >> "$EVENTS"
+mkdir -p "$PWD/Pods"
+printf 'PODS: v1\n' > "$PWD/Podfile.lock"
+printf 'PODS: v1\n' > "$PWD/Pods/Manifest.lock"
+""",
+        )
+
+        first = self.run_build(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(first_events.count("expo prebuild"), 1)
+        self.assertEqual(first_events.count("pod install"), 1)
+        self.assertEqual(first_events.count("node scripts/check-data-protection.mjs ios"), 1)
+
+        self.events.write_text("", encoding="utf-8")
+        second = self.run_build(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        second_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(second_events.count("expo prebuild"), 0)
+        self.assertEqual(second_events.count("pod install"), 0)
+        self.assertEqual(second_events.count("node scripts/check-data-protection.mjs ios"), 1)
+        self.assertEqual(second_events.count("xcodebuild "), 1)
+
+        (self.mobile / "app.json").write_text(
+            '{"expo": {"name": "SampleApp", "version": "2.0.0"}}',
+            encoding="utf-8",
+        )
+        self.events.write_text("", encoding="utf-8")
+        changed_input = self.run_build(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(changed_input.returncode, 0, changed_input.stderr)
+        changed_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(changed_events.count("expo prebuild"), 1)
+        self.assertEqual(changed_events.count("pod install"), 1)
+
+        (self.mobile / "ios/Pods/Manifest.lock").write_text("PODS: stale\n", encoding="utf-8")
+        self.events.write_text("", encoding="utf-8")
+        mismatched_pods = self.run_build(BAUKIT_NO_CCACHE="1")
+        self.assertEqual(mismatched_pods.returncode, 0, mismatched_pods.stderr)
+        mismatched_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(mismatched_events.count("expo prebuild"), 1)
+        self.assertEqual(mismatched_events.count("pod install"), 1)
+
+        self.events.write_text("", encoding="utf-8")
+        forced = self.run_build(BAUKIT_NO_CCACHE="1", BAUKIT_FORCE_PREBUILD="1")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        forced_events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(forced_events.count("expo prebuild"), 1)
+        self.assertEqual(forced_events.count("pod install"), 1)
 
 
 if __name__ == "__main__":

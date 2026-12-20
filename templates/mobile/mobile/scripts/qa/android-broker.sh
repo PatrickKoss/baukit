@@ -7,6 +7,7 @@
 # has no free emulators in time, or a leased one does not get ready, and local AVDs are installed,
 # the environment boots local emulators instead.
 
+export ADB_LOCAL_TRANSPORT_MAX_PORT=5811
 broker_leases="${state_dir:?}/android-leases"
 broker_heartbeat_pid="${state_dir:?}/android-heartbeat.pid"
 forward_pid="${state_dir:?}/android-forward.pid"
@@ -288,10 +289,12 @@ lease_devices() {
 warm_pool_leases="${state_dir:?}/android-pool-leases"
 warm_pool_dir="${BAUKIT_QA_ANDROID_POOL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-pool}"
 warm_pool_size="${BAUKIT_QA_ANDROID_POOL_SIZE:-2}"
-warm_pool_base_port="${BAUKIT_QA_ANDROID_POOL_BASE_PORT:-5580}"
+warm_pool_base_port="${BAUKIT_QA_ANDROID_POOL_BASE_PORT:-5700}"
 warm_pool_ttl="${BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS:-3600}"
 warm_pool_wait="${BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS:-300}"
+warm_pool_idle_ttl="${BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS:-600}"
 warm_pool_mode="${BAUKIT_QA_ANDROID_WARM_POOL:-}"
+warm_pool_fingerprint=""
 
 validate_warm_pool_settings() {
   if [[ -z "$warm_pool_mode" ]]; then
@@ -322,6 +325,10 @@ validate_warm_pool_settings() {
     echo "qa: BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS must be a non-negative integer" >&2
     exit 2
   }
+  [[ "$warm_pool_idle_ttl" =~ ^[0-9]+$ ]] || {
+    echo "qa: BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS must be a non-negative integer" >&2
+    exit 2
+  }
 }
 
 warm_pool_enabled() {
@@ -336,8 +343,56 @@ warm_pool_slot_port() {
   echo $((warm_pool_base_port + 2 * $1))
 }
 
+warm_pool_env_fingerprint() {
+  local base_config="${avd_home:?}/${avd_name:?}.avd/config.ini"
+  python3 - "$base_config" "${BAUKIT_QA_ANDROID_API_LEVEL:-}" \
+    "${BAUKIT_QA_ANDROID_IMAGE_TAG:-}" "${BAUKIT_QA_ANDROID_ARCHITECTURE:-}" \
+    "${android_wifi:-0}" <<'PYFP'
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+config_path = Path(sys.argv[1])
+api_override, tag_override, arch_override, wifi = sys.argv[2:6]
+config_bytes = config_path.read_bytes() if config_path.is_file() else b""
+config_hash = hashlib.sha256(config_bytes).hexdigest()
+sysdir = ""
+for line in config_bytes.decode("utf-8", errors="replace").splitlines():
+    key, sep, value = line.partition("=")
+    if sep and key.strip() == "image.sysdir.1":
+        sysdir = value.strip().strip("/")
+        break
+match = re.match(r"system-images/android-([^/]+)/([^/]+)/([^/]+)$", sysdir)
+api_level = api_override or (match.group(1) if match else "36")
+image_tag = tag_override or (match.group(2) if match else "google_apis")
+arch = arch_override or (match.group(3) if match else "x86_64")
+raw = f"api={api_level}\0tag={image_tag}\0arch={arch}\0cfg={config_hash}\0wifi={wifi}"
+print(hashlib.sha256(raw.encode()).hexdigest()[:12])
+PYFP
+}
+
 warm_pool_slot_avd() {
-  echo "baukit-pool-$1"
+  echo "baukit-pool-$1-${warm_pool_fingerprint:?}"
+}
+
+warm_pool_uses_chrome() {
+  declare -F warm_chrome >/dev/null 2>&1 && echo 1 || echo 0
+}
+
+warm_pool_slot_meta_matches() {
+  local meta="$warm_pool_dir/slot-$1.meta" expected_fp="$2"
+  [[ -f "$meta" ]] || return 1
+  local recorded_fp="" recorded_wifi=""
+  recorded_fp="$(awk -F= '$1 == "fingerprint" { print $2; exit }' "$meta" 2>/dev/null || true)"
+  recorded_wifi="$(awk -F= '$1 == "wifi" { print $2; exit }' "$meta" 2>/dev/null || true)"
+  [[ "$recorded_fp" == "$expected_fp" && "$recorded_wifi" == "${android_wifi:-0}" ]]
+}
+
+warm_pool_write_slot_meta() {
+  local slot="$1" fp="$2" tmp="$warm_pool_dir/.slot-$1.meta.$$.tmp"
+  printf 'fingerprint=%s\nwifi=%s\navd=%s\n' "$fp" "${android_wifi:-0}" "$(warm_pool_slot_avd "$slot")" >"$tmp"
+  mv -f "$tmp" "$warm_pool_dir/slot-$slot.meta"
 }
 
 warm_pool_slot_pid() {
@@ -346,12 +401,98 @@ warm_pool_slot_pid() {
   return 0
 }
 
+warm_pool_reap_idle_slots() {
+  ((warm_pool_idle_ttl > 0)) || return 0
+  [[ -d "$warm_pool_dir" ]] || return 0
+  local slot serial
+  while read -r slot serial; do
+    [[ -n "$slot" && -n "$serial" ]] || continue
+    echo "qa: stopping idle warm pool emulator $serial (slot $slot) after ${warm_pool_idle_ttl}s idle"
+    warm_pool_stop_slot_emulator "$slot" "$serial"
+    rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta"
+  done < <(
+    python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_base_port" "$warm_pool_idle_ttl" <<'PYIDLE'
+import fcntl
+import sys
+import time
+from pathlib import Path
+
+pool_dir = Path(sys.argv[1])
+pool_size = int(sys.argv[2])
+base_port = int(sys.argv[3])
+idle_ttl = int(sys.argv[4])
+lock_path = pool_dir / "pool.lock"
+now = time.time()
+with lock_path.open("a+", encoding="utf-8") as lock_file:
+    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+    for slot in range(pool_size):
+        if (pool_dir / f"slot-{slot}.lease").exists():
+            continue
+        idle_path = pool_dir / f"slot-{slot}.idle"
+        if not idle_path.is_file():
+            continue
+        try:
+            released_at = float(idle_path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            idle_path.unlink(missing_ok=True)
+            continue
+        if now - released_at >= idle_ttl:
+            print(f"{slot} emulator-{base_port + 2 * slot}")
+PYIDLE
+  )
+}
+
+warm_pool_schedule_idle_reaper() {
+  local slot="$1" serial="$2" released_at="$3" reaper_pid_file="$warm_pool_dir/slot-$1.reaper.pid"
+  ((warm_pool_idle_ttl > 0)) || return 0
+  kill_pid_file "$reaper_pid_file"
+  (
+    close_inherited_fds
+    sleep "$warm_pool_idle_ttl"
+    [[ -d "$warm_pool_dir" ]] || exit 0
+    should_reap="$(
+      python3 - "$warm_pool_dir" "$slot" "$released_at" "$warm_pool_idle_ttl" <<'PYCHECK'
+import fcntl
+import sys
+import time
+from pathlib import Path
+
+pool_dir = Path(sys.argv[1])
+slot = sys.argv[2]
+expected_released = float(sys.argv[3])
+idle_ttl = float(sys.argv[4])
+lock_path = pool_dir / "pool.lock"
+lease_path = pool_dir / f"slot-{slot}.lease"
+idle_path = pool_dir / f"slot-{slot}.idle"
+with lock_path.open("a+", encoding="utf-8") as lock_file:
+    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+    if lease_path.exists() or not idle_path.is_file():
+        raise SystemExit(0)
+    try:
+        recorded = float(idle_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        raise SystemExit(0)
+    if recorded == expected_released and time.time() - recorded >= idle_ttl:
+        print("REAP")
+PYCHECK
+    )"
+    if [[ "$should_reap" == REAP ]]; then
+      warm_pool_stop_slot_emulator "$slot" "$serial"
+      rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta" "$reaper_pid_file"
+    fi
+  ) </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" >"$reaper_pid_file"
+}
+
 warm_pool_claim_slots() {
   local requested="$1" owner_pid="${BAUKIT_QA_POOL_OWNER_PID:-${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}}"
   local poll="${BAUKIT_QA_ANDROID_POOL_POLL_SECONDS:-${BAUKIT_QA_POLL_SECONDS:-2}}"
+  local uses_chrome
+  uses_chrome="$(warm_pool_uses_chrome)"
   mkdir -p "$warm_pool_dir"
   python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_base_port" "$requested" \
-    "$owner_pid" "$warm_pool_ttl" "$warm_pool_wait" "$poll" "${qa_app_id:?}" "$state_dir" <<'PYPOOL'
+    "$owner_pid" "$warm_pool_ttl" "$warm_pool_wait" "$poll" "${qa_app_id:?}" "$state_dir" \
+    "$warm_pool_fingerprint" "$uses_chrome" <<'PYPOOL'
 import fcntl
 import os
 import subprocess
@@ -369,6 +510,8 @@ wait_seconds = float(sys.argv[7])
 poll_seconds = float(sys.argv[8])
 app_id = sys.argv[9]
 state_dir = sys.argv[10]
+fingerprint = sys.argv[11]
+uses_chrome = sys.argv[12]
 
 
 def process_alive(pid: int) -> bool:
@@ -411,7 +554,7 @@ lock_path = pool_dir / "pool.lock"
 deadline = time.monotonic() + wait_seconds
 
 while True:
-    recovered: list[tuple[int, str, str, str]] = []
+    recovered: list[tuple[int, str, str, str, str]] = []
     claimed: list[tuple[int, str]] = []
     with lock_path.open("a+", encoding="utf-8") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
@@ -429,6 +572,7 @@ while True:
                             serial,
                             lease.get("app_id", ""),
                             lease.get("owner_pid", "unknown"),
+                            lease.get("chrome", "0"),
                         )
                     )
                     lease_path.unlink(missing_ok=True)
@@ -445,16 +589,19 @@ while True:
                     f"claimed_at={int(now)}\n"
                     f"ttl={ttl}\n"
                     f"serial={serial}\n"
-                    f"avd=baukit-pool-{slot}\n"
+                    f"avd=baukit-pool-{slot}-{fingerprint}\n"
+                    f"fingerprint={fingerprint}\n"
+                    f"chrome={uses_chrome}\n"
                     f"app_id={app_id}\n"
                     f"state_dir={state_dir}\n",
                     encoding="utf-8",
                 )
                 os.replace(tmp_path, lease_path)
+                (pool_dir / f"slot-{slot}.idle").unlink(missing_ok=True)
                 claimed.append((slot, serial))
     if claimed:
-        for slot, serial, old_app, old_pid in recovered:
-            print(f"RECOVER {slot} {serial} {old_pid} {old_app}")
+        for slot, serial, old_app, old_pid, old_chrome in recovered:
+            print(f"RECOVER {slot} {serial} {old_pid} {old_chrome} {old_app}")
         for slot, serial in claimed:
             print(f"CLAIM {slot} {serial}")
         raise SystemExit(0)
@@ -474,7 +621,9 @@ warm_pool_release_slot_file() {
   mkdir -p "$warm_pool_dir"
   python3 - "$warm_pool_dir" "$slot" "$state_dir" <<'PYREL'
 import fcntl
+import os
 import sys
+import time
 from pathlib import Path
 
 pool_dir = Path(sys.argv[1])
@@ -482,6 +631,7 @@ slot = sys.argv[2]
 state_dir = sys.argv[3]
 lock_path = pool_dir / "pool.lock"
 lease_path = pool_dir / f"slot-{slot}.lease"
+idle_path = pool_dir / f"slot-{slot}.idle"
 with lock_path.open("a+", encoding="utf-8") as lock_file:
     fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
     if lease_path.is_file():
@@ -492,14 +642,23 @@ with lock_path.open("a+", encoding="utf-8") as lock_file:
         )
         if not owner_state or owner_state == state_dir:
             lease_path.unlink(missing_ok=True)
+            now = f"{time.time():.3f}"
+            tmp_idle = pool_dir / f".slot-{slot}.idle.{os.getpid()}.tmp"
+            tmp_idle.write_text(f"{now}\n", encoding="utf-8")
+            os.replace(tmp_idle, idle_path)
+            print(now)
 PYREL
 }
 
 warm_pool_clean_app() {
-  local serial="$1" pkg="$2"
-  [[ -n "$pkg" ]] || return 0
-  adb_bounded -s "$serial" shell pm clear "$pkg" >/dev/null 2>&1 || true
-  adb_bounded -s "$serial" uninstall "$pkg" >/dev/null 2>&1 || true
+  local serial="$1" pkg="$2" clear_chrome="${3:-0}"
+  if [[ -n "$pkg" ]]; then
+    adb_bounded -s "$serial" shell pm clear "$pkg" >/dev/null 2>&1 || true
+    adb_bounded -s "$serial" uninstall "$pkg" >/dev/null 2>&1 || true
+  fi
+  if [[ "$clear_chrome" == 1 ]] || declare -F warm_chrome >/dev/null 2>&1; then
+    adb_bounded -s "$serial" shell pm clear com.android.chrome >/dev/null 2>&1 || true
+  fi
   adb_bounded -s "$serial" reverse --remove-all >/dev/null 2>&1 || true
 }
 
@@ -573,6 +732,12 @@ launch_warm_pool_emulator() {
     -no-snapshot-save
     -no-audio
     -no-boot-anim
+    -no-metrics
+    -camera-back none
+    -camera-front none
+    -skip-adb-auth
+    -memory "${emulator_memory_mb:?}"
+    -cores "${emulator_cores:?}"
     -gpu "${gpu_mode:?}"
   )
   if [[ -n "$emulator_features" ]]; then
@@ -626,6 +791,7 @@ boot_warm_pool_slot() {
       adb_bounded -s "$serial" shell svc wifi enable >/dev/null
       python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || return 1
     fi
+    warm_pool_write_slot_meta "$slot" "$warm_pool_fingerprint"
     return 0
   fi
   echo "qa: cold-booting warm pool emulator $serial (slot $slot) to save golden snapshot $snapshot_name"
@@ -658,19 +824,28 @@ boot_warm_pool_slot() {
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "${adb:?}" "$serial" "$(warm_pool_slot_pid "$slot")" || { exec 9>&-; return 1; }
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || { exec 9>&-; return 1; }
     python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
+    if ((${android_wifi:?})); then
+      adb_bounded -s "$serial" shell cmd connectivity airplane-mode disable >/dev/null
+      adb_bounded -s "$serial" shell svc wifi enable >/dev/null
+      python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || { exec 9>&-; return 1; }
+    fi
   fi
+  warm_pool_write_slot_meta "$slot" "$warm_pool_fingerprint"
   exec 9>&-
 }
 
 release_warm_pool_devices() {
   [[ -f "$warm_pool_leases" ]] || return 0
-  local slot leased_serial leased_app released=()
-  while read -r slot leased_serial leased_app; do
+  local slot leased_serial leased_app leased_chrome released_at released=()
+  while read -r slot leased_serial leased_app leased_chrome; do
     [[ -n "$slot" && -n "$leased_serial" ]] || continue
     if [[ -n "$sdk_root" && -x "$adb" ]]; then
-      warm_pool_clean_app "$leased_serial" "$leased_app"
+      warm_pool_clean_app "$leased_serial" "$leased_app" "${leased_chrome:-0}"
     fi
-    warm_pool_release_slot_file "$slot"
+    released_at="$(warm_pool_release_slot_file "$slot")"
+    if [[ -n "$released_at" ]]; then
+      warm_pool_schedule_idle_reaper "$slot" "$leased_serial" "$released_at"
+    fi
     released+=("$leased_serial")
   done <"$warm_pool_leases"
   rm -f "$warm_pool_leases" "$state_dir/android-serial"
@@ -688,7 +863,7 @@ release_warm_pool_on_failure() {
 }
 
 acquire_warm_pool_devices() {
-  local requested="$emulator_count" line kind slot claimed_serial old_pid old_app claim_output status=0
+  local requested="$emulator_count" line kind slot claimed_serial old_pid old_chrome old_app claim_output status=0 uses_chrome
   local -a claim_lines=()
   if ((requested > warm_pool_size)); then
     echo "qa: capping requested emulators from $requested to BAUKIT_QA_ANDROID_POOL_SIZE=$warm_pool_size"
@@ -699,6 +874,9 @@ acquire_warm_pool_devices() {
   if ((android_wifi)); then
     emulator_features="$emulator_features,-WiFiPacketStream"
   fi
+  warm_pool_fingerprint="$(warm_pool_env_fingerprint)"
+  uses_chrome="$(warm_pool_uses_chrome)"
+  warm_pool_reap_idle_slots
   trap release_warm_pool_on_failure EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -709,12 +887,13 @@ acquire_warm_pool_devices() {
   : >"$state_dir/android-serial"
   serials=()
   for line in "${claim_lines[@]}"; do
-    read -r kind slot claimed_serial old_pid old_app <<<"$line"
+    read -r kind slot claimed_serial old_pid old_chrome old_app <<<"$line"
     if [[ "$kind" == RECOVER ]]; then
       echo "qa: recovering stale warm-pool lease on slot $slot ($claimed_serial, owner_pid=$old_pid)" >&2
-      warm_pool_clean_app "$claimed_serial" "$old_app"
+      warm_pool_clean_app "$claimed_serial" "$old_app" "${old_chrome:-0}"
     elif [[ "$kind" == CLAIM ]]; then
-      printf '%s %s %s\n' "$slot" "$claimed_serial" "$qa_app_id" >>"$warm_pool_leases"
+      kill_pid_file "$warm_pool_dir/slot-$slot.reaper.pid"
+      printf '%s %s %s %s\n' "$slot" "$claimed_serial" "$qa_app_id" "$uses_chrome" >>"$warm_pool_leases"
       printf '%s\n' "$claimed_serial" >>"$state_dir/android-serial"
       serials+=("$claimed_serial")
     fi
@@ -724,11 +903,24 @@ acquire_warm_pool_devices() {
     exit 1
   }
   serial="${serials[0]}"
-  while read -r slot claimed_serial _; do
+  while read -r slot claimed_serial _ _; do
     [[ -n "$slot" && -n "$claimed_serial" ]] || continue
-    if warm_pool_emulator_healthy "$claimed_serial"; then
+    local reusable=0
+    if warm_pool_slot_meta_matches "$slot" "$warm_pool_fingerprint" && warm_pool_emulator_healthy "$claimed_serial"; then
+      reusable=1
       adb_bounded -s "$claimed_serial" reverse --remove-all >/dev/null 2>&1 || true
       adb_bounded -s "$claimed_serial" logcat -b all -c >/dev/null 2>&1 || true
+      if ((${android_wifi:?})); then
+        if ! {
+          adb_bounded -s "$claimed_serial" shell cmd connectivity airplane-mode disable >/dev/null &&
+          adb_bounded -s "$claimed_serial" shell svc wifi enable >/dev/null &&
+          python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$claimed_serial"
+        }; then
+          reusable=0
+        fi
+      fi
+    fi
+    if ((reusable)); then
       echo "qa: reusing warm pool emulator $claimed_serial (slot $slot)"
     else
       echo "qa: warm pool emulator $claimed_serial (slot $slot) is not ready; booting fresh" >&2

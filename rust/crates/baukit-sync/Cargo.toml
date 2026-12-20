@@ -66,10 +66,6 @@ path = "tests/pull_trace_order.rs"
 required-features = ["trace-validation"]
 
 [[test]]
-name = "pull_window"
-path = "tests/pull_window.rs"
-
-[[test]]
 name = "sync_model"
 path = "tests/sync_model.rs"
 required-features = ["trace-validation"]

@@ -61,15 +61,3 @@ tracing-subscriber.workspace = true
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
-
-[[test]]
-name = "portable_export"
-path = "tests/portable_export.rs"
-
-[[test]]
-name = "receipts"
-path = "tests/receipts.rs"
-
-[[test]]
-name = "wire"
-path = "tests/wire.rs"

@@ -118,7 +118,14 @@ expo_android_install
         build_cache_init = (
             SCRIPT.parent.parent / "templates/mobile/mobile/scripts/qa/build-cache.init.gradle"
         )
-        environment = {k: v for k, v in os.environ.items() if k != "BAUKIT_ANDROID_ARCH"}
+        native_jobs_init = (
+            SCRIPT.parent.parent / "templates/mobile/mobile/scripts/qa/native-jobs.init.gradle"
+        )
+        environment = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("BAUKIT_ANDROID_ARCH", "BAUKIT_QA_GRADLE_WORKERS")
+        }
         environment["EVENTS"] = str(self.events)
         result = run_process(
             ["bash", "-c", driver, "test", str(SCRIPT), str(self.example)],
@@ -132,6 +139,9 @@ expo_android_install
             self.read_events()[0],
             f"gradle -p {self.example}/android --no-daemon --stacktrace --warning-mode all "
             f"--build-cache --init-script {build_cache_init} "
+            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
+            f"--max-workers 2 --init-script {native_jobs_init} "
             "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug",
         )
 
@@ -210,7 +220,9 @@ printf 'caller-options %s\n' "${JAVA_TOOL_OPTIONS:-}" >> "$EVENTS"
 
 
 class ExpoAndroidSerialTest(unittest.TestCase):
-    def run_driver(self, body: str, serial: str = "") -> subprocess.CompletedProcess[str]:
+    def run_driver(
+        self, body: str, serial: str = "", extra_env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         example = Path(directory.name) / "examples/conformance"
@@ -221,8 +233,11 @@ class ExpoAndroidSerialTest(unittest.TestCase):
         )
         environment = os.environ.copy()
         environment.pop("ANDROID_SERIAL", None)
+        environment["XDG_CACHE_HOME"] = str(Path(directory.name) / "cache")
         if serial:
             environment["ANDROID_SERIAL"] = serial
+        if extra_env:
+            environment.update(extra_env)
         return run_process(
             ["bash", "-c", driver, "test", str(SCRIPT), str(example)],
             env=environment,
@@ -234,12 +249,27 @@ class ExpoAndroidSerialTest(unittest.TestCase):
     def test_picks_the_first_port_no_attached_device_uses(self) -> None:
         result = self.run_driver(
             "adb() { printf 'List of devices "
-            "attached\\nemulator-5554\\tdevice\\nemulator-5556\\tdevice\\n'; }\n"
-            'expo_android_pick_serial\necho "$android_serial"\n'
+            "attached\\nemulator-5760\\tdevice\\nemulator-5762\\tdevice\\n'; }\n"
+            'expo_android_pick_serial\necho "$android_serial $ADB_LOCAL_TRANSPORT_MAX_PORT"\n'
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "emulator-5558")
+        self.assertEqual(result.stdout.strip(), "emulator-5764 5811")
+
+    def test_concurrent_port_picks_do_not_collide_under_flock(self) -> None:
+        result = self.run_driver(
+            "adb() { printf 'List of devices attached\\n'; }\n"
+            'expo_android_pick_serial\nfirst="$android_serial"\n'
+            'second="$(bash -c \'set -euo pipefail; source "$1"; '
+            'expo_android_init "$2" dev.baukit.conformance; '
+            'adb() { printf "List of devices attached\\n"; }; '
+            'expo_android_pick_serial; echo "$android_serial"\' '
+            'test "$1" "$2")"\n'
+            'echo "$first $second"\n'
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "emulator-5760 emulator-5762")
 
     def test_honors_android_serial_and_pins_every_adb_call(self) -> None:
         result = self.run_driver(

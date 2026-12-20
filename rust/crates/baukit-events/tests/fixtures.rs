@@ -1,4 +1,3 @@
-#![cfg(test)]
 use baukit_events::{
     EVENT_SCHEMA_VERSION, EventEnvelope, EventValidationCode, MAX_EVENT_AGE_SECONDS,
     MAX_EVENT_CLOCK_SKEW_SECONDS, MAX_EVENT_ID_CHARACTERS, MAX_EVENT_PAYLOAD_KEYS,

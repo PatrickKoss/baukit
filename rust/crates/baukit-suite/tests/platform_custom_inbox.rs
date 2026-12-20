@@ -1,6 +1,3 @@
-#![cfg(test)]
-#![cfg(feature = "platform")]
-
 use baukit_suite::platform::*;
 use jiff::Timestamp;
 use std::{

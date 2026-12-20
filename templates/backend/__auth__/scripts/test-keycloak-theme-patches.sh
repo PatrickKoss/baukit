@@ -14,6 +14,10 @@ services:
     environment:
       KC_HOSTNAME: !reset null
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+      JAVA_OPTS_APPEND: "-XX:ActiveProcessorCount=2"
+    cpus: 2
+    mem_limit: 1g
     ports: !override
       - "127.0.0.1::8080"
 YAML
@@ -53,8 +57,28 @@ down_version() {
 cleanup() {
   cleanup_status=0
   for pid in $child_pids; do
-    kill "$pid" 2>/dev/null || true
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
   done
+  if [ -n "$child_pids" ]; then
+    wait_tries=0
+    while [ "$wait_tries" -lt 50 ]; do
+      alive=0
+      for pid in $child_pids; do
+        if kill -0 "$pid" 2>/dev/null; then
+          alive=1
+          break
+        fi
+      done
+      [ "$alive" -eq 0 ] && break
+      sleep 0.1
+      wait_tries=$((wait_tries + 1))
+    done
+    for pid in $child_pids; do
+      kill -KILL -- "-$pid" 2>/dev/null || true
+      kill -KILL "$pid" 2>/dev/null || true
+    done
+  fi
   for pid in $child_pids; do
     wait "$pid" 2>/dev/null || true
   done
@@ -113,10 +137,12 @@ run_suite_for() {
 
 active_versions="26.7.5 26.8.2"
 
+set -m
 compose_for "$project_26_7_5" "$image_26_7_5" up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
 compose_for "$project_26_8_2" "$image_26_8_2" up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
 pid_up_8=$!
+set +m
 child_pids="$pid_up_7 $pid_up_8"
 
 up_status=0
@@ -137,10 +163,12 @@ if [ "$up_status" -ne 0 ]; then
   exit "$up_status"
 fi
 
+set -m
 run_suite_for "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
 pid_suite_7=$!
 run_suite_for "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
 pid_suite_8=$!
+set +m
 child_pids="$pid_suite_7 $pid_suite_8"
 
 suite_status=0

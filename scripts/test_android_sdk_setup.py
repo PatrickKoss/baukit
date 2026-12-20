@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class AndroidSdkSetupTest(unittest.TestCase):
-    def test_new_and_existing_avds_use_four_cores_without_duplicate_keys(self) -> None:
+    def test_new_and_existing_avds_use_two_cores_without_duplicate_keys(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             sdk = root / "sdk"
@@ -20,7 +20,7 @@ class AndroidSdkSetupTest(unittest.TestCase):
             (tools / "avdmanager").write_text("""#!/bin/sh
 mkdir -p "$ANDROID_AVD_HOME/test.avd"
 touch "$ANDROID_AVD_HOME/test.ini"
-printf 'hw.cpu.ncore = 1\nhw.cpu.ncore=2\n' > "$ANDROID_AVD_HOME/test.avd/config.ini"
+printf 'hw.cpu.ncore = 1\nhw.cpu.ncore=4\n' > "$ANDROID_AVD_HOME/test.avd/config.ini"
 printf 'hw.gpu.mode=auto\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
 """)
             for tool in tools.iterdir():
@@ -43,7 +43,7 @@ printf 'hw.gpu.mode=auto\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
                     (avds / "test.avd/config.ini").read_text().splitlines(),
-                    ["hw.gpu.mode=auto", "hw.cpu.ncore=4"],
+                    ["hw.gpu.mode=auto", "hw.cpu.ncore=2"],
                 )
 
     def test_native_gate_and_ci_builds_set_the_loopback_gradle_property(self) -> None:
@@ -55,14 +55,16 @@ printf 'hw.gpu.mode=auto\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        commands = [result.stdout]
-        commands.extend(
+        self.assertIn("scripts/qa/build-android.sh", result.stdout)
+        self.assertIn("BAUKIT_QA_SKIP_BUILD=1", result.stdout)
+        self.assertIn("--warning-mode all", result.stdout)
+        commands = [
             (ROOT / path).read_text()
             for path in (
                 ".github/workflows/ci.yml",
                 "templates/common/.github/workflows/native.yml",
             )
-        )
+        ]
         for command in commands:
             gradle_lines = [
                 line
@@ -78,8 +80,10 @@ printf 'hw.gpu.mode=auto\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
         definition = script[script.index("gradle=(") : script.index(")", script.index("gradle=("))]
         self.assertIn("gradlew", definition)
         self.assertIn("-PreactNativeDevServerIp=127.0.0.1", definition)
+        self.assertIn("-Pkotlin.compiler.execution.strategy=in-process", definition)
         self.assertIn(
-            '"${gradle[@]}" --stacktrace -PreactNativeArchitectures="$architecture" assembleDebug',
+            '"${gradle[@]}" --stacktrace '
+            '-PreactNativeArchitectures="$architecture" assembleDebug assembleRelease',
             script,
         )
 

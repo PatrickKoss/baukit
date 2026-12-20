@@ -32,5 +32,5 @@ sys.exit(1)
     printf 'no "%s" alert with %s reached alert-sink within %ss\n' "$rule" "$*" "$timeout" >&2
     exit 1
   fi
-  sleep 10
+  sleep 2
 done

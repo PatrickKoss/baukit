@@ -11,8 +11,7 @@
 //! job's failure, answers lost after the provider deleted the account, deferred attempts, and a worker
 //! that does not notice its lost lease. `support/erasure_saga/ledger.rs` holds the invariants.
 
-#[path = "support/erasure_saga/mod.rs"]
-mod support;
+use crate::erasure_saga_support as support;
 
 use std::{collections::BTreeSet, time::Duration};
 

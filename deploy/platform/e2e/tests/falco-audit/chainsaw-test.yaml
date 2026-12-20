@@ -23,7 +23,7 @@ spec:
                 namespace: falco
               status:
                 readyReplicas: 1
-    - name: exec-into-pod-reaches-the-sink
+    - name: fire-audit-triggers
       try:
         - apply:
             resource:
@@ -57,23 +57,6 @@ spec:
                       limits:
                         cpu: 100m
                         memory: 32Mi
-        - assert:
-            resource:
-              apiVersion: v1
-              kind: Pod
-              metadata:
-                name: audit-exec-target
-              status:
-                phase: Running
-        - script:
-            content: |
-              set -eu
-              # cat, not a shell, so the syscall rules stay quiet for the falco suite's noise check.
-              kubectl -n "$NAMESPACE" exec audit-exec-target -c target -- cat /etc/hostname >/dev/null
-              ./sink-alert.sh 300 'Baukit exec or attach into pod' \
-                ka_target_namespace="$NAMESPACE" ka_target_name=audit-exec-target ka_target_subresource=exec
-    - name: secret-read-by-test-service-account-reaches-the-sink
-      try:
         - apply:
             resource:
               apiVersion: v1
@@ -114,24 +97,6 @@ spec:
                 - kind: ServiceAccount
                   name: audit-reader
                   namespace: ($namespace)
-        - script:
-            content: |
-              set -eu
-              dir=$(mktemp -d)
-              trap 'rm -rf "$dir"' EXIT
-              # Only the token authenticates; the admin client certificate stays out of this kubeconfig.
-              server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-              kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' |
-                base64 -d >"$dir/ca.crt"
-              token=$(kubectl -n "$NAMESPACE" create token audit-reader --duration=10m)
-              printf 'apiVersion: v1\nkind: Config\n' >"$dir/kubeconfig"
-              KUBECONFIG=$dir/kubeconfig kubectl --server="$server" --certificate-authority="$dir/ca.crt" \
-                --token="$token" -n "$NAMESPACE" get secret audit-probe -o name
-              ./sink-alert.sh 300 'Baukit secret read by unexpected service account' \
-                ka_user_name="system:serviceaccount:$NAMESPACE:audit-reader" \
-                ka_target_namespace="$NAMESPACE" ka_target_name=audit-probe
-    - name: cluster-role-binding-change-reaches-the-sink
-      try:
         - apply:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
@@ -146,8 +111,38 @@ spec:
                 - kind: ServiceAccount
                   name: audit-reader
                   namespace: ($namespace)
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: audit-exec-target
+              status:
+                phase: Running
         - script:
             content: |
               set -eu
+              # cat, not a shell, so the syscall rules stay quiet for the falco suite's noise check.
+              kubectl -n "$NAMESPACE" exec audit-exec-target -c target -- cat /etc/hostname >/dev/null
+              dir=$(mktemp -d)
+              trap 'rm -rf "$dir"' EXIT
+              # Only the token authenticates; the admin client certificate stays out of this kubeconfig.
+              server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+              kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' |
+                base64 -d >"$dir/ca.crt"
+              token=$(kubectl -n "$NAMESPACE" create token audit-reader --duration=10m)
+              printf 'apiVersion: v1\nkind: Config\n' >"$dir/kubeconfig"
+              KUBECONFIG=$dir/kubeconfig kubectl --server="$server" --certificate-authority="$dir/ca.crt" \
+                --token="$token" -n "$NAMESPACE" get secret audit-probe -o name
+    - name: alerts-reach-the-sink
+      try:
+        - script:
+            content: |
+              set -eu
+              ./sink-alert.sh 300 'Baukit exec or attach into pod' \
+                ka_target_namespace="$NAMESPACE" ka_target_name=audit-exec-target ka_target_subresource=exec
+              ./sink-alert.sh 300 'Baukit secret read by unexpected service account' \
+                ka_user_name="system:serviceaccount:$NAMESPACE:audit-reader" \
+                ka_target_namespace="$NAMESPACE" ka_target_name=audit-probe
               ./sink-alert.sh 300 'Baukit ClusterRoleBinding changed outside GitOps' \
                 ka_target_name="falco-audit-$NAMESPACE"

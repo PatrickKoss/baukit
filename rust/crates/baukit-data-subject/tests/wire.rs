@@ -1,4 +1,3 @@
-#![cfg(test)]
 use std::{fmt::Debug, fs, path::Path};
 
 use baukit_data_subject::*;

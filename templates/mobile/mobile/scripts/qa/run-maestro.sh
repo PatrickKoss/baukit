@@ -25,7 +25,8 @@ local_hooks="$mobile_dir/scripts/qa/local.sh"
 [[ ! -f "$local_hooks" ]] || source "$local_hooks"
 export BAUKIT_QA_API_PORT="$api_port"
 {% if context.auth_enabled %}export BAUKIT_QA_KEYCLOAK_PORT="$keycloak_port"
-{% endif %}
+{% endif %}export MAESTRO_CLI_NO_ANALYTICS=1
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xmx768m -XX:ActiveProcessorCount=2"
 case "$platform" in
   android)
     state_file="$state_dir/android-serial"
@@ -202,29 +203,44 @@ trap 'exit 130' INT
 start_device_evidence
 warm_keyboards
 
-detached_since=()
+declare -A detached_since=()
 
 all_attached() {
+  local message="$1"
+  shift
   local index device
-  for index in "${!devices[@]}"; do
-    device="${devices[index]}"
+  for index in "$@"; do
+    device="$index"
     if python3 "$mobile_dir/scripts/qa/android-adb.py" --attached "$adb" "$device"; then
-      detached_since[index]=""
+      detached_since["$device"]=""
       continue
     fi
-    [[ -n "${detached_since[index]:-}" ]] || detached_since[index]=$SECONDS
-    if ((SECONDS - detached_since[index] >= detach_grace_seconds)); then
-      echo "qa: emulator $device died $1; adb has not listed it as a device for $detach_grace_seconds s" >&2
+    [[ -n "${detached_since[$device]:-}" ]] || detached_since["$device"]=$SECONDS
+    if ((SECONDS - detached_since["$device"] >= detach_grace_seconds)); then
+      echo "qa: emulator $device died $message; adb has not listed it as a device for $detach_grace_seconds s" >&2
       return 1
     fi
   done
 }
 
+direct_port_targets() {
+  local serial
+  [[ "$platform" == android && $# -gt 0 ]] || return 1
+  for serial in "$@"; do
+    [[ "$serial" =~ ^emulator-[0-9]+$ ]] || return 1
+  done
+  return 0
+}
+
 await_maestro_devices() {
   local label="$1" status=0
+  local -a extra=()
   shift
   [[ "$platform" == android ]] || return 0
-  python3 "$mobile_dir/scripts/qa/android-adb.py" --await-devices "$adb" "$detach_grace_seconds" "$@" ||
+  if direct_port_targets "$@"; then
+    extra=(--own-only)
+  fi
+  python3 "$mobile_dir/scripts/qa/android-adb.py" --await-devices "${extra[@]}" "$adb" "$detach_grace_seconds" "$@" ||
     status=$?
   ((status != 0)) || return 0
   if ((status == foreign_unready_status)); then
@@ -290,7 +306,7 @@ run_maestro_once() {
   pid=$!
   set +m
   while kill -0 "$pid" 2>/dev/null; do
-    if [[ -n "$check" ]] && ! all_attached "$check"; then
+    if [[ -n "$check" ]] && ! all_attached "$check" "${targets[@]}"; then
       stop_maestro "$pid"
       return 1
     fi
@@ -353,14 +369,21 @@ run_maestro() {
   return "$status"
 }
 
-# Maestro 2.8.0 lists every device on the shared adb server before it applies --device, so a
-# foreign offline emulator aborts the run. --host/--port opens the emulator's adbd directly and
-# skips that scan; the multi-device sharded run still needs --device.
-maestro_target() {
-  if [[ "$platform" == android && "$1" =~ ^emulator-([0-9]+)$ ]]; then
-    target=(--host localhost --port "$((BASH_REMATCH[1] + 1))")
+maestro_driver_host_port() {
+  if [[ "$1" =~ ^emulator-([0-9]+)$ ]]; then
+    echo $((7001 + (BASH_REMATCH[1] - 5554) / 2))
   else
-    target=(--device "$1")
+    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+  fi
+}
+
+maestro_target() {
+  local driver_port
+  driver_port="$(maestro_driver_host_port "$1")"
+  if [[ "$platform" == android && "$1" =~ ^emulator-([0-9]+)$ ]]; then
+    target=(--host localhost --port "$((BASH_REMATCH[1] + 1))" --driver-host-port "$driver_port")
+  else
+    target=(--device "$1" --driver-host-port "$driver_port")
   fi
 }
 
@@ -690,6 +713,8 @@ cd "$mobile_dir"
 mapfile -t flows < <(find .maestro -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) ! -name 'config.y*ml' | sort)
 [[ -n "${flows[*]:-}" ]] || { echo "qa: mobile/.maestro has no flows" >&2; exit 1; }
 
+selected="$(select_tagged_flows "${flows[@]}")" || exit
+mapfile -t flows <<<"$selected"
 flow_count="$(count "${flows[@]}")"
 shards="$(count "${devices[@]}")"
 if ((shards > flow_count)); then
@@ -697,8 +722,6 @@ if ((shards > flow_count)); then
 fi
 # A sharded run keeps running its other flows after one fails but stops on a stall.
 if ((shards < 2)); then
-  selected="$(select_tagged_flows "${flows[@]}")" || exit
-  mapfile -t flows <<<"$selected"
   run_status=0
   for flow in "${flows[@]}"; do
     window="$(stall_window "${flow#.maestro/}" "$flow")" || exit
@@ -721,14 +744,40 @@ fi
 
 devices=("${devices[@]:0:shards}")
 device_list="$(IFS=,; printf '%s' "${devices[*]}")"
-window="$(stall_window "the sharded run" "${flows[@]}")" || exit
 echo "qa: sharding $flow_count flows across $device_list"
 note_flows "$flow_count"
-run_maestro "the sharded run" "during the sharded run" "$window" "$device_list" --device "$device_list" test \
-  --platform "$platform" \
-  --env "APP_ID=$app_id" \
-  "${qa_bootstrap_args[@]}" \
-  --debug-output "$debug_dir" \
-  --shard-split "$shards" \
-  "${qa_maestro_args[@]}" \
-  "${flows[@]}"
+
+run_round_robin_shard() {
+  local index="$1" device="${devices[$1]}" shard_debug_dir="$debug_dir/shard-$1"
+  local maestro_log="$shard_debug_dir/maestro-output.log" window flow_index
+  local -a shard_flows=()
+  for ((flow_index = index; flow_index < flow_count; flow_index += shards)); do
+    shard_flows+=("${flows[flow_index]}")
+  done
+  qa_maestro_env "$index"
+  mkdir -p "$shard_debug_dir"
+  window="$(stall_window "shard-$index" "${shard_flows[@]}")" || fail_device "$device" "$?"
+  prepare_flow_device "$device" "shard-$index" || fail_device "$device" "$?"
+  maestro_target "$device"
+  run_maestro "shard-$index" "during the sharded run" "$window" "$device" "${target[@]}" test \
+    --platform "$platform" \
+    --env "APP_ID=$app_id" \
+    "${qa_bootstrap_args[@]}" \
+    --debug-output "$shard_debug_dir" \
+    "${qa_maestro_args[@]}" \
+    "${shard_flows[@]}" || fail_device "$device" "$?"
+}
+
+shard_pids=()
+shard_status=0
+for index in "${!devices[@]}"; do
+  run_round_robin_shard "$index" &
+  shard_pids+=("$!")
+done
+for pid in "${shard_pids[@]}"; do
+  wait "$pid" || {
+    rc=$?
+    ((shard_status != 0)) || shard_status=$rc
+  }
+done
+(exit "$shard_status")

@@ -310,14 +310,14 @@ RENDERER
 
     def test_restart_refreshes_devices_and_bounds_renderer_threads(self):
         self.prepare_start()
-        for threads in ("4", "2"):
+        for threads in ("2", "4"):
             with self.subTest(threads=threads):
                 self.owned()
                 self.events.unlink(missing_ok=True)
                 result = self.run_script(
                     "android-env.sh",
                     "start",
-                    **({} if threads == "4" else {"BAUKIT_QA_RENDERER_THREADS": threads}),
+                    **({} if threads == "2" else {"BAUKIT_QA_RENDERER_THREADS": threads}),
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 events = self.events.read_text().splitlines()
@@ -640,20 +640,27 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
     def test_maestro_shards_flows_across_every_emulator(self):
         result = self.sharded('echo "maestro $*" >> "$EVENTS"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        runs = [
+        runs = sorted(
             event for event in self.events.read_text().splitlines() if event.startswith("maestro")
-        ]
-        self.assertEqual(len(runs), 1)
+        )
+        self.assertEqual(len(runs), 2)
         self.assertTrue(
             runs[0].startswith(
-                "maestro --device emulator-5556,emulator-5558 test --platform android "
+                "maestro --host localhost --port 5557 "
+                "--driver-host-port 7002 test --platform android "
             ),
             runs[0],
         )
-        self.assertIn(" --shard-split 2 ", runs[0])
+        self.assertTrue(runs[0].endswith(".maestro/a-first.yaml .maestro/c-third.yaml"), runs[0])
         self.assertTrue(
-            runs[0].endswith(".maestro/a-first.yaml .maestro/b-second.yaml .maestro/c-third.yaml")
+            runs[1].startswith(
+                "maestro --host localhost --port 5559 "
+                "--driver-host-port 7003 test --platform android "
+            ),
+            runs[1],
         )
+        self.assertTrue(runs[1].endswith(".maestro/b-second.yaml"), runs[1])
+        self.assertNotIn("--shard-split", "\n".join(runs))
         events = self.events.read_text()
         for serial in ("emulator-5556", "emulator-5558"):
             self.assertIn(f"adb -s {serial} shell dumpsys activity lastanr", events)
@@ -721,27 +728,23 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
             event for event in self.events.read_text().splitlines() if event.startswith("maestro")
         ]
 
-    def test_maestro_waits_for_another_sessions_transport_before_each_flow(self):
+    def test_direct_port_maestro_ignores_foreign_offline_transports(self):
         self.flows("a-first.yaml", "b-second.yaml")
         foreign = self.root / "foreign"
         self.executable(
             self.tools / "maestro", f'echo "maestro ${{*: -1}}" >> "$EVENTS"\necho 2 > {foreign}\n'
         )
-        foreign.write_text("2\n")
+        foreign.write_text("forever\n")
         result = self.run_script("run-maestro.sh", "android")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            result.stderr.count("qa: waiting for emulator-5700 (offline, not this run's) on adb"),
-            2,
-        )
+        self.assertNotIn("waiting for emulator-5700", result.stderr)
         self.assertEqual(
             self.maestro_runs(), ["maestro .maestro/a-first.yaml", "maestro .maestro/b-second.yaml"]
         )
-        events = self.events.read_text().splitlines()
-        self.assertEqual(events[events.index("maestro .maestro/b-second.yaml") - 1], "adb devices")
 
-    def test_a_transport_that_never_gets_ready_fails_before_maestro_starts(self):
+    def test_a_foreign_transport_blocks_remote_device_runs_that_never_get_ready(self):
         self.flows("a-first.yaml")
+        (self.state / "android-serial").write_text("127.0.0.1:15555\n")
         self.executable(self.tools / "maestro", 'echo maestro >> "$EVENTS"\n')
         (self.root / "foreign").write_text("forever\n")
         result = self.run_script(
@@ -774,13 +777,12 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.assertNotIn("died", result.stderr)
         self.assertEqual(len(self.maestro_runs()), 2)
 
-    def test_the_sharded_run_waits_for_every_transport_to_be_ready(self):
-        (self.root / "foreign").write_text("2\n")
+    def test_the_sharded_run_ignores_foreign_offline_transports_on_direct_ports(self):
+        (self.root / "foreign").write_text("forever\n")
         result = self.sharded('echo "maestro $*" >> "$EVENTS"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("qa: waiting for emulator-5700 (offline, not this run's)", result.stderr)
-        self.assertEqual(len(self.maestro_runs()), 1)
-        self.assertFalse((self.root / "foreign").exists())
+        self.assertNotIn("waiting for emulator-5700", result.stderr)
+        self.assertEqual(len(self.maestro_runs()), 2)
 
     def test_a_not_connected_failure_reports_the_transports_adb_lists(self):
         self.flows("a-first.yaml")
@@ -891,7 +893,7 @@ echo finished >> "$EVENTS"
             (flows / name).write_text("appId: test\n")
         result = self.run_watched("sleep 60\n")
         self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
-        self.assertIn("qa: the sharded run made no progress for 1 s", result.stderr)
+        self.assertIn("qa: shard-0 made no progress for 1 s", result.stderr)
 
     def flow_tree(self, tree):
         for name, body in tree.items():
@@ -910,7 +912,7 @@ echo finished >> "$EVENTS"
         result = self.run_script("run-maestro.sh", "android")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "qa: extendedWaitUntil in .maestro/b-perf.yaml:7 may wait 600 s, so the sharded run"
+            "qa: extendedWaitUntil in .maestro/b-perf.yaml:7 may wait 600 s, so shard-1"
             " gets a 660 s stall window instead of 300 s",
             result.stderr,
         )

@@ -220,7 +220,7 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:lib/{stem}" }]
 [[run]]
 step = "model-traces"
 files = ["rust/crates/baukit-suite/tests/support/link_trace.rs"]
-evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:protocol/{stem}" }]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protocol::{stem}" }]
 
 # The cli test runs the script tests of a generated product through the step that products run.
 [[run]]

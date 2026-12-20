@@ -1,5 +1,3 @@
-#![cfg(test)]
-#![cfg(feature = "platform")]
 use axum::{
     Json, Router,
     body::{Bytes, to_bytes},

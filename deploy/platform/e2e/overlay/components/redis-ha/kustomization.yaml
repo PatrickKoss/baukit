@@ -19,3 +19,31 @@ generatorOptions:
   labels:
     app.kubernetes.io/part-of: baukit-platform
     baukit.dev/component: redis
+patches:
+  - target:
+      kind: StatefulSet
+      name: redis
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: redis
+        namespace: platform-redis
+      spec:
+        template:
+          spec:
+            containers:
+              - name: redis
+                env:
+                  - name: BOOTSTRAP_WAIT_SECONDS
+                    value: "10"
+                  - name: RETRY_SECONDS
+                    value: "2"
+              - name: sentinel
+                env:
+                  - name: RETRY_SECONDS
+                    value: "2"
+              - name: acl-reload
+                env:
+                  - name: ACL_POLL_SECONDS
+                    value: "2"

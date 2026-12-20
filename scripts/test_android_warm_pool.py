@@ -62,7 +62,10 @@ case "$*" in
     serial="$2"
     port="${serial#emulator-}"
     slot=$(( (port - BAUKIT_QA_ANDROID_POOL_BASE_PORT) / 2 ))
-    mkdir -p "$ANDROID_AVD_HOME/baukit-pool-$slot.avd/snapshots/${@: -1}" ;;
+    for dir in "$ANDROID_AVD_HOME"/baukit-pool-"$slot"-*.avd; do
+      [[ -d "$dir" ]] || continue
+      mkdir -p "$dir/snapshots/${@: -1}"
+    done ;;
 esac
 exit 0
 """
@@ -101,7 +104,8 @@ class AndroidWarmPoolTests(unittest.TestCase):
                 "POOL_STATE": str(self.pool_state),
                 "BAUKIT_QA_ANDROID_POOL_DIR": str(self.pool_dir),
                 "BAUKIT_QA_ANDROID_POOL_SIZE": "2",
-                "BAUKIT_QA_ANDROID_POOL_BASE_PORT": "5580",
+                "BAUKIT_QA_ANDROID_POOL_BASE_PORT": "5700",
+                "BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS": "0",
                 "BAUKIT_QA_ANDROID_POOL_POLL_SECONDS": "0.05",
                 "BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS": "1",
                 "BAUKIT_QA_ANDROID_EMULATORS": "1",
@@ -121,13 +125,25 @@ class AndroidWarmPoolTests(unittest.TestCase):
         return self.events.read_text().splitlines() if self.events.exists() else []
 
     def test_warm_pool_is_default_locally_and_disabled_in_ci(self):
+        env_no_port = {
+            k: v for k, v in self.environment.items() if k != "BAUKIT_QA_ANDROID_POOL_BASE_PORT"
+        }
         local = self.run_script("android-env.sh", "start")
         self.assertEqual(local.returncode, 0, local.stderr)
-        self.assertEqual((self.state / "android-serial").read_text().strip(), "emulator-5580")
+        self.assertEqual((self.state / "android-serial").read_text().strip(), "emulator-5700")
         self.assertTrue((self.pool_dir / "slot-0.lease").is_file())
         stop = self.run_script("android-env.sh", "stop")
         self.assertEqual(stop.returncode, 0, stop.stderr)
         self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+        self.events.unlink()
+        self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT", None)
+        default_port = self.run_script("android-env.sh", "start")
+        self.assertEqual(default_port.returncode, 0, default_port.stderr)
+        self.assertEqual((self.state / "android-serial").read_text().strip(), "emulator-5700")
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        self.environment.update(env_no_port)
+        self.environment["BAUKIT_QA_ANDROID_POOL_BASE_PORT"] = "5700"
 
         self.events.unlink()
         ci_run = self.run_script("android-env.sh", "boot", CI="true")
@@ -146,9 +162,9 @@ class AndroidWarmPoolTests(unittest.TestCase):
             BAUKIT_QA_APP_ID="dev.baukit.alpha",
         )
         self.assertEqual(start_a.returncode, 0, start_a.stderr)
-        self.assertIn("cold-booting warm pool emulator emulator-5580", start_a.stdout)
+        self.assertIn("cold-booting warm pool emulator emulator-5700", start_a.stdout)
         self.assertIn("saved warm pool golden snapshot", start_a.stdout)
-        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5580")
+        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5700")
         events_a = self.events_list()
         self.assertEqual(sum(1 for e in events_a if e.startswith("emulator ")), 1)
 
@@ -160,9 +176,9 @@ class AndroidWarmPoolTests(unittest.TestCase):
         )
         self.assertEqual(stop_a.returncode, 0, stop_a.stderr)
         stop_events = self.events_list()[len(events_a) :]
-        self.assertIn("adb -s emulator-5580 shell pm clear dev.baukit.alpha", stop_events)
-        self.assertIn("adb -s emulator-5580 uninstall dev.baukit.alpha", stop_events)
-        self.assertIn("adb -s emulator-5580 reverse --remove-all", stop_events)
+        self.assertIn("adb -s emulator-5700 shell pm clear dev.baukit.alpha", stop_events)
+        self.assertIn("adb -s emulator-5700 uninstall dev.baukit.alpha", stop_events)
+        self.assertIn("adb -s emulator-5700 reverse --remove-all", stop_events)
         self.assertFalse(any("emu kill" in e for e in stop_events))
         self.assertFalse((self.pool_dir / "slot-0.lease").exists())
 
@@ -174,7 +190,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
             BAUKIT_QA_APP_ID="dev.baukit.beta",
         )
         self.assertEqual(start_b.returncode, 0, start_b.stderr)
-        self.assertIn("reusing warm pool emulator emulator-5580", start_b.stdout)
+        self.assertIn("reusing warm pool emulator emulator-5700", start_b.stdout)
         self.assertFalse(any(e.startswith("emulator ") for e in self.events_list()))
 
     def test_unhealthy_warm_emulator_is_rebooted_from_golden_snapshot(self):
@@ -182,7 +198,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
 
-        (self.pool_state / "unhealthy-emulator-5580").touch()
+        (self.pool_state / "unhealthy-emulator-5700").touch()
         self.events.unlink()
         second = self.run_script("android-env.sh", "start")
         self.assertEqual(second.returncode, 0, second.stderr)
@@ -194,14 +210,14 @@ class AndroidWarmPoolTests(unittest.TestCase):
 
     def test_stale_lease_from_dead_pid_or_expired_ttl_is_recovered(self):
         self.pool_dir.mkdir(parents=True, exist_ok=True)
-        (self.pool_state / "running-emulator-5580").touch()
+        (self.pool_state / "running-emulator-5700").touch()
         lease_path = self.pool_dir / "slot-0.lease"
 
         lease_path.write_text(
             "owner_pid=999999999\n"
             f"claimed_at={int(time.time())}\n"
             "ttl=3600\n"
-            "serial=emulator-5580\n"
+            "serial=emulator-5700\n"
             "avd=baukit-pool-0\n"
             "app_id=dev.baukit.crashed\n"
             "state_dir=/tmp/dead-project/.qa\n"
@@ -209,8 +225,8 @@ class AndroidWarmPoolTests(unittest.TestCase):
         recovered = self.run_script("android-env.sh", "start")
         self.assertEqual(recovered.returncode, 0, recovered.stderr)
         self.assertIn("recovering stale warm-pool lease on slot 0", recovered.stderr)
-        self.assertIn("adb -s emulator-5580 shell pm clear dev.baukit.crashed", self.events_list())
-        self.assertIn("adb -s emulator-5580 uninstall dev.baukit.crashed", self.events_list())
+        self.assertIn("adb -s emulator-5700 shell pm clear dev.baukit.crashed", self.events_list())
+        self.assertIn("adb -s emulator-5700 uninstall dev.baukit.crashed", self.events_list())
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
 
         self.events.unlink()
@@ -218,7 +234,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
             f"owner_pid={os.getpid()}\n"
             f"claimed_at={int(time.time()) - 7200}\n"
             "ttl=60\n"
-            "serial=emulator-5580\n"
+            "serial=emulator-5700\n"
             "avd=baukit-pool-0\n"
             "app_id=dev.baukit.expired\n"
             "state_dir=/tmp/expired-project/.qa\n"
@@ -226,7 +242,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
         recovered_ttl = self.run_script("android-env.sh", "start")
         self.assertEqual(recovered_ttl.returncode, 0, recovered_ttl.stderr)
         self.assertIn("recovering stale warm-pool lease on slot 0", recovered_ttl.stderr)
-        self.assertIn("adb -s emulator-5580 uninstall dev.baukit.expired", self.events_list())
+        self.assertIn("adb -s emulator-5700 uninstall dev.baukit.expired", self.events_list())
 
     def test_failed_start_releases_warm_pool_lease_via_trap(self):
         failed = self.run_script("android-env.sh", "start", FAILURE="install")
@@ -244,11 +260,11 @@ class AndroidWarmPoolTests(unittest.TestCase):
 
         run_a = self.run_script("android-env.sh", "start", BAUKIT_QA_STATE_DIR=str(state_a))
         self.assertEqual(run_a.returncode, 0, run_a.stderr)
-        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5580")
+        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5700")
 
         run_b = self.run_script("android-env.sh", "start", BAUKIT_QA_STATE_DIR=str(state_b))
         self.assertEqual(run_b.returncode, 0, run_b.stderr)
-        self.assertEqual((state_b / "android-serial").read_text().strip(), "emulator-5582")
+        self.assertEqual((state_b / "android-serial").read_text().strip(), "emulator-5702")
 
         run_c = self.run_script(
             "android-env.sh",
@@ -259,12 +275,53 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(run_c.returncode, 3, run_c.stderr)
         self.assertIn("had no 1 free slot(s) of 2", run_c.stderr)
 
+    def test_environment_fingerprint_mismatch_reboots_and_gate_cores_cap_warm_pool(self):
+        first = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_WIFI="0")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+        self.events.unlink()
+        wifi_run = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_WIFI="1")
+        self.assertEqual(wifi_run.returncode, 0, wifi_run.stderr)
+        self.assertIn("is not ready; booting fresh", wifi_run.stderr)
+        self.assertTrue(any(e.startswith("emulator ") for e in self.events_list()))
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+        capped = self.run_script(
+            "android-env.sh",
+            "boot",
+            BAUKIT_QA_ANDROID_EMULATORS="2",
+            BAUKIT_GATE_EMULATOR_CORES_GRANTED="2",
+        )
+        self.assertEqual(capped.returncode, 0, capped.stderr)
+        self.assertEqual(
+            (self.state / "android-serial").read_text().splitlines(),
+            ["emulator-5700"],
+        )
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+    def test_idle_reaper_shuts_down_expired_slot_while_keeping_snapshot(self):
+        first = self.run_script(
+            "android-env.sh", "start", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="1"
+        )
+        self.assertEqual(first.returncode, 0, first.stderr)
+        stop = self.run_script(
+            "android-env.sh", "stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="1"
+        )
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and (self.pool_state / "running-emulator-5700").exists():
+            time.sleep(0.1)
+        self.assertFalse((self.pool_state / "running-emulator-5700").exists())
+        self.assertTrue(list((self.root / "avd").glob("baukit-pool-0-*.avd/baukit-clean-*.ready")))
+
     def test_invalid_warm_pool_settings_exit_2(self):
         for variable, value in (
             ("BAUKIT_QA_ANDROID_WARM_POOL", "maybe"),
             ("BAUKIT_QA_ANDROID_POOL_SIZE", "0"),
             ("BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS", "0"),
             ("BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS", "-1"),
+            ("BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS", "-1"),
         ):
             with self.subTest(variable=variable, value=value):
                 result = self.run_script("android-env.sh", "start", **{variable: value})

@@ -592,15 +592,17 @@ class ChartValuesSuiteTests(unittest.TestCase):
                 self.render(values)
 
     def test_canary_suite_queries_the_platform_prometheus(self):
-        rendered = self.render(E2E / "tests/canary/values.yaml")
-        self.assertIn("kind: Canary", rendered)
-        self.assertEqual(
-            rendered.count(
-                'address: "http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090"'
-            ),
-            3,
-        )
-        self.assertNotIn("kind: HTTPRoute", rendered)
+        for suite in ("canary-promote", "canary-rollback"):
+            with self.subTest(suite=suite):
+                rendered = self.render(E2E / f"tests/{suite}/values.yaml")
+                self.assertIn("kind: Canary", rendered)
+                self.assertEqual(
+                    rendered.count(
+                        'address: "http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090"'
+                    ),
+                    3,
+                )
+                self.assertNotIn("kind: HTTPRoute", rendered)
 
 
 ECHO_REQUESTS = """
@@ -662,7 +664,7 @@ class EchoImageTests(unittest.TestCase):
 
     def test_fading_echo_passes_the_first_traffic_window_and_fails_within_the_second(self):
         self.assertEqual(self.handlers("fading.conf"), {"/": "fade", "/metrics": "metrics"})
-        canary = yaml.safe_load((E2E / "tests/canary/values.yaml").read_text())["canary"]
+        canary = yaml.safe_load((E2E / "tests/canary-rollback/values.yaml").read_text())["canary"]
         self.assertNotIn("requestsPerSecond", canary["traffic"])
         requests_per_window = int(canary["metrics"]["interval"].removesuffix("s"))
         answers = self.answers(*["fade"] * requests_per_window * 2)
@@ -1173,6 +1175,27 @@ class RegistryMirrorTests(unittest.TestCase):
         image = self.source('printf %s "$registry_mirror_image"')
         self.assertRegex(image, r"^docker\.io/library/registry:[0-9.]+@sha256:[0-9a-f]{64}$")
 
+    def test_start_uses_named_volumes_by_default_and_host_bind_mounts_when_configured(self):
+        stub = (
+            "docker() { [[ $1 == container && $2 == inspect ]] && return 1; return 0; }\n"
+            'k3d() { printf "%s\\n" "$*" >&3; }\n'
+        )
+        default_out = self.source(
+            f"unset BAUKIT_REGISTRY_MIRROR_DIR\n{stub}registry_mirrors_start 3>&1"
+        )
+        self.assertIn(
+            "--volume k3d-baukit-mirror-docker-io:/var/lib/registry",
+            default_out,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            bound_out = self.source(
+                f'BAUKIT_REGISTRY_MIRROR_DIR="{tmp}"\n{stub}registry_mirrors_start 3>&1'
+            )
+            for host in ("docker-io", "ghcr-io", "quay-io", "registry-k8s-io"):
+                expected = Path(tmp) / f"baukit-mirror-{host}"
+                self.assertTrue(expected.is_dir(), expected)
+                self.assertIn(f"--volume {expected}:/var/lib/registry", bound_out)
+
 
 class SpeedupBehaviorTests(unittest.TestCase):
     def source_run(self, body, extra_env=None):
@@ -1287,6 +1310,59 @@ class SpeedupBehaviorTests(unittest.TestCase):
         self.assertEqual(len(obs_docs), 1)
         self.assertEqual(crd_doc["spec"]["url"], obs_docs[0]["spec"]["url"])
         self.assertEqual(crd_doc["spec"]["ref"], obs_docs[0]["spec"]["ref"])
+
+    def test_require_tools_skips_cargo_when_prebuilt_baukit_cli_is_provided(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "baukit"
+            cli.write_text("#!/bin/sh\nexit 0\n")
+            cli.chmod(0o755)
+            jar = Path(tmp) / "tla2tools"
+            jar.write_text("stub")
+            body = (
+                "baukit_use_tools() { :; }\n"
+                "baukit_tool_version() { echo 2.8.0; }\n"
+                'command() { [[ $1 == -v && $2 == cargo ]] && return 1; builtin command "$@"; }\n'
+                f'tla2tools_jar="{jar}"\n'
+                'test_dirs=("$e2e_dir/tests/postgres-failover" "$e2e_dir/tests/observe-access")\n'
+                "require_tools\n"
+            )
+            res, _ = self.source_run(body, extra_env={"BAUKIT_CLI": str(cli)})
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            res_missing, _ = self.source_run(body, extra_env={"BAUKIT_CLI": ""})
+            self.assertEqual(res_missing.returncode, 2)
+            self.assertIn("cargo", res_missing.stderr)
+
+    def test_kubelet_sync_frequency_is_configured_on_e2e_cluster(self):
+        text = (E2E / "run.sh").read_text()
+        arg = "--kubelet-arg=sync-frequency=5s@server:0"
+        self.assertIn(f"kubelet_sync_frequency_arg='{arg}'", text)
+        self.assertIn('--k3s-arg "$kubelet_sync_frequency_arg"', text)
+
+    def test_maybe_start_shared_tenant_postgres_prewarms_failover_cluster(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_e2e = Path(tmp) / "e2e"
+            fake_e2e.mkdir()
+            tf = fake_e2e / "trace-fixture.sh"
+            tf.write_text('#!/bin/sh\nprintf "trace-fixture %s\\n" "$*" >>"$CALLS"\n')
+            tf.chmod(0o755)
+            body = (
+                "kubectl() {\n"
+                '  case "$*" in\n'
+                '    *postgres-cluster*) echo "pg:18" ;;\n'
+                '    *e2e-tenant*) echo "True" ;;\n'
+                "  esac\n"
+                "}\n"
+                f'e2e_dir="{fake_e2e}"\n'
+                'state_dir="$TMP"\n'
+                'test_dirs=("$e2e_dir/tests/postgres-failover" "$e2e_dir/tests/node-drain")\n'
+                "maybe_start_shared_tenant_postgres\n"
+                'wait "$shared_pg_pid" "$failover_pg_pid"\n'
+            )
+            res, calls = self.source_run(body)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("trace-fixture database e2e-tenant e2e-shared-postgres", calls)
+            self.assertIn("trace-fixture database e2e-tenant e2e-failover-postgres", calls)
 
 
 if __name__ == "__main__":

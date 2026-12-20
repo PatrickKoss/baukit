@@ -57,10 +57,6 @@ name = "integration"
 path = "tests/integration.rs"
 
 [[test]]
-name = "registry_model"
-path = "tests/registry_model.rs"
-
-[[test]]
 name = "send_once_trace"
 path = "tests/send_once_trace.rs"
 required-features = ["trace-validation"]

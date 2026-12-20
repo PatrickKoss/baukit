@@ -39,8 +39,12 @@ user="$(id -u):$(id -g)"
 case "$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')" in
   *rootless*) user=0:0 ;;
 esac
-set -- "$@" --rm --init --ipc=host --network none --platform linux/amd64 \
+cpus="${BAUKIT_PLAYWRIGHT_CPUS:-${E2E_WORKERS:-2}}"
+set -- "$@" --rm --init --shm-size=512m --pids-limit=512 --cpus="$cpus" --network none --platform linux/amd64 \
   --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
+if [ -n "${BAUKIT_DOCKER_CGROUP_PARENT:-}" ]; then
+  set -- "$@" --cgroup-parent "$BAUKIT_DOCKER_CGROUP_PARENT"
+fi
 memory=$(memory_limit)
 if [ -n "$memory" ]; then
   set -- "$@" --memory "$memory" --memory-swap "$memory"

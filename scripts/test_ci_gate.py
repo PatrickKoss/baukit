@@ -381,7 +381,7 @@ class CiGateTests(unittest.TestCase):
         body = workflow_jobs()["platform-e2e"]
         self.assertIn("needs: [plan, prep-cli]\n", body)
         self.assertIn("if: needs.plan.outputs.platform_e2e == 'true'\n", body)
-        self.assertIn('shard: ["1/2", "2/2"]\n', body)
+        self.assertIn('shard: ["1/4", "2/4", "3/4", "4/4"]\n', body)
         plan_body = workflow_jobs()["plan"]
         self.assertIn("--plan --json", plan_body)
         self.assertIn('platform_e2e = "platform-e2e" in steps', plan_body)

@@ -1,4 +1,3 @@
-#![cfg(test)]
 use std::{collections::BTreeSet, error::Error, num::NonZeroU32, path::PathBuf};
 
 use baukit_push::{

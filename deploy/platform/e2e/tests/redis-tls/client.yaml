@@ -18,9 +18,8 @@ metadata:
 spec:
   secretName: redis-client
   commonName: e2e-redis-cert
-  # The shortest lifetime cert-manager signs. This renews the certificate every 90 seconds.
   duration: 1h
-  renewBefore: 58m30s
+  renewBefore: 59m15s
   privateKey:
     algorithm: ECDSA
     size: 256

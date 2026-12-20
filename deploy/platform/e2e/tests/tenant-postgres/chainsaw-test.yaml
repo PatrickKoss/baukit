@@ -401,6 +401,34 @@ spec:
               printf 'cluster ready, WAL archiving, %s-app carries the uri\n' "$name"
 
               kubectl -n "$ns" --as="$as" apply -f - <<YAML
+              apiVersion: v1
+              kind: Service
+              metadata:
+                name: $name-metrics
+                labels:
+                  baukit.dev/scrape: $name
+              spec:
+                clusterIP: None
+                selector:
+                  cnpg.io/cluster: $name
+                  cnpg.io/podRole: instance
+                ports:
+                  - {name: metrics, protocol: TCP, port: 9187, targetPort: metrics}
+              ---
+              apiVersion: monitoring.coreos.com/v1
+              kind: ServiceMonitor
+              metadata:
+                name: $name
+              spec:
+                selector:
+                  matchLabels:
+                    baukit.dev/scrape: $name
+                endpoints:
+                  - port: metrics
+                    interval: 5s
+                    scrapeTimeout: 4s
+                    honorLabels: false
+              ---
               apiVersion: postgresql.cnpg.io/v1
               kind: ScheduledBackup
               metadata:
@@ -427,33 +455,6 @@ spec:
               done
               printf 'immediate scheduled backup completed\n'
 
-              kubectl -n "$ns" --as="$as" apply -f - <<YAML
-              apiVersion: v1
-              kind: Service
-              metadata:
-                name: $name-metrics
-                labels:
-                  baukit.dev/scrape: $name
-              spec:
-                clusterIP: None
-                selector:
-                  cnpg.io/cluster: $name
-                  cnpg.io/podRole: instance
-                ports:
-                  - {name: metrics, protocol: TCP, port: 9187, targetPort: metrics}
-              ---
-              apiVersion: monitoring.coreos.com/v1
-              kind: ServiceMonitor
-              metadata:
-                name: $name
-              spec:
-                selector:
-                  matchLabels:
-                    baukit.dev/scrape: $name
-                endpoints:
-                  - port: metrics
-                    honorLabels: false
-              YAML
               dir=$(mktemp -d)
               port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
               kubectl -n observability port-forward svc/kube-prometheus-stack-prometheus "$port:9090" >"$dir/pf.log" 2>&1 &
@@ -474,7 +475,7 @@ spec:
                     cat "$dir/curl.err" "$dir/pf.log" >&2
                     exit 1
                   }
-                  sleep 5
+                  sleep 2
                 done
               done
               printf 'Prometheus has cnpg_collector_up and the creation time of the dedicated cluster\n'

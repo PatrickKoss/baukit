@@ -167,7 +167,7 @@ spec:
   interval: 10m
   retryInterval: 30s
   timeout: 20m
-  path: ./deploy/platform/overlays/local/components/postgres
+  path: ./deploy/platform/e2e/overlay/components/postgres
   prune: true
   wait: true
   # kstatus counts a CNPG Cluster without conditions as current, so the wait ended before the primary
@@ -249,7 +249,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
-    - name: e2e-postgres
+    - name: e2e-cnpg
     - name: e2e-monitoring-crds
     - name: e2e-kyverno-policies
   interval: 10m

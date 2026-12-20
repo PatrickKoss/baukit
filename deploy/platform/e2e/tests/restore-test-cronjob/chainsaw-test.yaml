@@ -37,7 +37,7 @@ spec:
                   kubectl -n "$ns" describe job "$job" >&2 || true
                   exit 1
                 fi
-                sleep 10
+                sleep 3
               done
               log="$(kubectl -n "$ns" logs job/"$job" -c restore-test)"
               printf '%s\n' "$log" | grep 'restored sentinel .* matches'

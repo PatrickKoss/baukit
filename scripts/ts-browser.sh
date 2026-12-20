@@ -43,7 +43,7 @@ if [[ ${#suites[@]} -eq 0 ]]; then
     suites=(data-contracts-dexie navigation csp)
 fi
 
-PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
 export PLAYWRIGHT_BROWSERS_PATH
 
 playwright_browsers_present() {
@@ -70,8 +70,34 @@ process.exit(present ? 0 : 1);
 ' "$repo_root"
 }
 
-if ! playwright_browsers_present; then
-    corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
+ensure_playwright_browsers() {
+    if playwright_browsers_present; then
+        return 0
+    fi
+    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+    if command -v flock >/dev/null 2>&1; then
+        (
+            flock 9
+            if ! playwright_browsers_present; then
+                corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
+            fi
+        ) 9>"$PLAYWRIGHT_BROWSERS_PATH/.install.lock"
+    else
+        corepack pnpm --dir typescript --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
+    fi
+}
+
+ensure_playwright_browsers
+
+max_parallel=${BAUKIT_TS_BROWSER_MAX_SUITES:-2}
+if [[ ! "$max_parallel" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ts-browser.sh: BAUKIT_TS_BROWSER_MAX_SUITES must be a positive integer" >&2
+    exit 2
+fi
+if [[ -n "${BAUKIT_GATE_WORKERS:-}" && "$BAUKIT_GATE_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+    if (( BAUKIT_GATE_WORKERS < max_parallel )); then
+        max_parallel=$BAUKIT_GATE_WORKERS
+    fi
 fi
 
 report_dir=$log_dir/counts
@@ -80,16 +106,35 @@ work_dir=$(mktemp -d)
 pids=()
 suite_names=()
 reports=()
+active_pids=()
 
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
-    if [[ ${#pids[@]} -gt 0 ]]; then
-        for pid in "${pids[@]}"; do
+    if [[ ${#active_pids[@]} -gt 0 ]]; then
+        for pid in "${active_pids[@]}"; do
+            kill -TERM -- "-$pid" 2>/dev/null || true
             pkill -TERM -P "$pid" 2>/dev/null || true
             kill -TERM "$pid" 2>/dev/null || true
         done
-        for pid in "${pids[@]}"; do
+        local deadline=$((SECONDS + 5))
+        while (( SECONDS < deadline )); do
+            local alive=0
+            for pid in "${active_pids[@]}"; do
+                if kill -0 "$pid" 2>/dev/null; then
+                    alive=1
+                    break
+                fi
+            done
+            (( alive == 0 )) && break
+            sleep 0.1
+        done
+        for pid in "${active_pids[@]}"; do
+            kill -KILL -- "-$pid" 2>/dev/null || true
+            pkill -KILL -P "$pid" 2>/dev/null || true
+            kill -KILL "$pid" 2>/dev/null || true
+        done
+        for pid in "${active_pids[@]}"; do
             wait "$pid" 2>/dev/null || true
         done
     fi
@@ -100,19 +145,42 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+wait_for_slot() {
+    while (( ${#active_pids[@]} >= max_parallel )); do
+        local remaining=()
+        local freed=0
+        for pid in "${active_pids[@]}"; do
+            if kill -0 "$pid" 2>/dev/null; then
+                remaining+=("$pid")
+            else
+                freed=1
+            fi
+        done
+        active_pids=("${remaining[@]}")
+        if (( freed == 0 && ${#active_pids[@]} >= max_parallel )); then
+            sleep 0.05
+        fi
+    done
+}
+
 for suite in "${suites[@]}"; do
+    wait_for_slot
     report=$report_dir/ts-browser-$suite.xml
     rm -f "$report"
     reports+=("$report")
     suite_names+=("$suite")
     suite_log=$work_dir/$suite.log
+    set -m
     (
         unset BAUKIT_GATE_COUNTS
         exec scripts/with-loopback-network.sh corepack pnpm --dir typescript \
             --filter "@baukit/$suite" run test:browser \
             --reporter=default --reporter=junit --outputFile.junit="$report"
     ) >"$suite_log" 2>&1 &
-    pids+=("$!")
+    pid=$!
+    set +m
+    pids+=("$pid")
+    active_pids+=("$pid")
 done
 
 failed=0
@@ -128,6 +196,7 @@ for index in "${!pids[@]}"; do
         failed=$suite_status
     fi
 done
+active_pids=()
 pids=()
 
 if [[ $failed -ne 0 ]]; then

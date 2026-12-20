@@ -1,4 +1,3 @@
-#![cfg(test)]
 //! Runs the shared vectors in `fixtures/egress/address-policy-v1.json`.
 
 use std::{

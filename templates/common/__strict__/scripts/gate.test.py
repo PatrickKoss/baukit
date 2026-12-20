@@ -310,6 +310,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_browser_workers_stop_at_the_default_cap_unless_the_product_sets_one(self):
         default = gate.DEFAULT_WORKER_CAPS["E2E_WORKERS"]
+        self.assertEqual(default, 4)
         environment = {}
         gate.worker_environment(environment, default + 4)
         self.assertEqual(environment["E2E_WORKERS"], str(default))
@@ -1342,7 +1343,7 @@ class TeardownTests(unittest.TestCase):
             self.assertEqual(ran.count("ran android-stop"), 1, output)
             self.assert_all_gone(self.pids(root))
 
-    def test_sigkill_to_the_gate_group_ends_every_step(self):
+    def test_sigterm_to_the_gate_ends_every_step_in_its_own_session(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(
@@ -1359,8 +1360,9 @@ class TeardownTests(unittest.TestCase):
             while time.monotonic() < deadline and len(self.pids(root)) < 4:
                 time.sleep(0.05)
             self.assertEqual(len(self.pids(root)), 4, self.ran(root))
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate(timeout=10)
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=20)
+            self.assertEqual(process.returncode, gate.INTERRUPTED_EXIT)
             self.assert_all_gone(self.pids(root))
 
 
@@ -1420,6 +1422,21 @@ class ProcessTreeTests(unittest.TestCase):
             gate.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             assert_all_gone(self, [shell.pid, int(pid.read_text())])
+
+    def test_end_process_trees_kills_reparented_orphans_via_process_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            orphan_pid_file = Path(directory) / "orphan.pid"
+            script = f'sh -c "sleep 60 & echo \\$! > {orphan_pid_file}" & wait $!; sleep 60'
+            shell = subprocess.Popen(["sh", "-c", script], start_new_session=True)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not (
+                orphan_pid_file.exists() and orphan_pid_file.read_text().strip()
+            ):
+                time.sleep(0.05)
+            orphan_pid = int(orphan_pid_file.read_text().strip())
+            gate.end_process_trees([shell.pid], 1)
+            shell.wait(timeout=5)
+            assert_all_gone(self, [shell.pid, orphan_pid])
 
 
 class RunnerTests(unittest.TestCase):

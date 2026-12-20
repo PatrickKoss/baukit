@@ -306,7 +306,7 @@ step_preflight() {
 }
 
 run_baukit_cli() {
-  CARGO_TARGET_DIR="${BAUKIT_GATE_LOG_DIR:-$(pwd)/.quality-gate}/baukit-target" \
+  CARGO_TARGET_DIR="${BAUKIT_CLI_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/cli-target/v{{ context.template_version }}}" \
     cargo run --quiet --locked --manifest-path "$baukit_root/cli/Cargo.toml" --bin baukit -- "$@"
 }
 
@@ -461,7 +461,7 @@ if match is None:
 print(match.group(1))
 PY
 )
-  cargo "+$rust_version" check --manifest-path backend/Cargo.toml --workspace --all-targets --locked
+  cargo "+$rust_version" check --manifest-path backend/Cargo.toml --workspace --all-targets --locked --target-dir backend/target/msrv
   count cargo-targets backend/Cargo.toml
 }
 
