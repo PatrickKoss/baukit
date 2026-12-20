@@ -82,7 +82,7 @@ jobs:
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
-          cache: false
+          cache: true
           install_args: >-
             aqua:rhysd/actionlint aqua:zizmorcore/zizmor aqua:gitleaks/gitleaks
             aqua:google/osv-scanner aqua:astral-sh/ruff aqua:koalaman/shellcheck
@@ -111,7 +111,7 @@ jobs:
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
-          cache: false
+          cache: true
           install_args: aqua:ast-grep/ast-grep
       - name: Check the product with baukit doctor
         env:
@@ -160,7 +160,7 @@ jobs:
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
-          cache: false
+          cache: true
           install_args: >-
             aqua:rhysd/actionlint aqua:zizmorcore/zizmor aqua:gitleaks/gitleaks
             aqua:google/osv-scanner aqua:astral-sh/ruff aqua:koalaman/shellcheck
@@ -178,6 +178,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: backend -> target
+          shared-key: backend-workspace
       # The per-mutant time of the newest nightly run; without it the mutants step tests what its budget allows.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -189,7 +190,23 @@ jobs:
           node-version: 26.10.0
       - name: Install Corepack
         run: sh scripts/install-corepack.sh
-{% endif %}{% if context.web %}      - name: Install Playwright browsers
+{% endif %}{% if context.web %}      - name: Find pnpm store
+        id: pnpm-store
+        working-directory: web
+        run: echo "path=$(corepack pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: {% raw %}${{ steps.pnpm-store.outputs.path }}{% endraw %}
+          key: {% raw %}${{ runner.os }}-pnpm-strict-${{ hashFiles('web/pnpm-lock.yaml', 'mobile/pnpm-lock.yaml') }}{% endraw %}
+          restore-keys: |
+            {% raw %}${{ runner.os }}-pnpm-strict-{% endraw %}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: {% raw %}${{ runner.os }}-playwright-${{ hashFiles('web/pnpm-lock.yaml') }}{% endraw %}
+          restore-keys: |
+            {% raw %}${{ runner.os }}-playwright-{% endraw %}
+      - name: Install Playwright browsers
         working-directory: web
         run: |
           corepack pnpm install --frozen-lockfile
@@ -254,6 +271,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: backend -> target
+          shared-key: backend-workspace
       - run: cargo fmt --manifest-path backend/Cargo.toml --all --check
       - run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path backend/Cargo.toml -- --include-ignored
@@ -317,6 +335,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: backend -> target
+          shared-key: backend-workspace
 {% if context.web or context.mobile %}      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26.10.0
@@ -457,6 +476,21 @@ jobs:
           node-version: 26.10.0
       - name: Install Corepack
         run: sh ../scripts/install-corepack.sh
+      - name: Find pnpm store
+        id: pnpm-store
+        run: echo "path=$(corepack pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: {% raw %}${{ steps.pnpm-store.outputs.path }}{% endraw %}
+          key: {% raw %}${{ runner.os }}-pnpm-web-${{ hashFiles('web/pnpm-lock.yaml') }}{% endraw %}
+          restore-keys: |
+            {% raw %}${{ runner.os }}-pnpm-web-{% endraw %}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: {% raw %}${{ runner.os }}-playwright-${{ matrix.browser }}-${{ hashFiles('web/pnpm-lock.yaml') }}{% endraw %}
+          restore-keys: |
+            {% raw %}${{ runner.os }}-playwright-${{ matrix.browser }}-{% endraw %}
       - run: corepack pnpm install --frozen-lockfile
       - name: Install Playwright browsers and system dependencies
         run: corepack pnpm exec playwright install --with-deps {% raw %}${{ matrix.browser }}{% endraw %}

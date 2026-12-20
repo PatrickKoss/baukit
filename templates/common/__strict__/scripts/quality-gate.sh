@@ -54,7 +54,11 @@ test_postgres_container=
 remove_test_postgres() {
   [ -z "$test_postgres_container" ] || docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
 }
-trap 'remove_temporary_paths; remove_test_postgres' EXIT
+test_redis_container=
+remove_test_redis() {
+  [ -z "$test_redis_container" ] || docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
+}
+trap 'remove_temporary_paths; remove_test_postgres; remove_test_redis' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -480,6 +484,40 @@ compose_postgres_image() {
   awk '/^  [^ #]/ { service = $1 } service == "postgres:" && $1 == "image:" { print $2; exit }' compose.yaml
 }
 
+compose_redis_image() {
+  [ -f compose.yaml ] || return 0
+  awk '/^  [^ #]/ { service = $1 } service == "redis:" && $1 == "image:" { print $2; exit }' compose.yaml
+}
+
+start_test_redis() {
+  test_redis_image=$(compose_redis_image)
+  [ -n "$test_redis_image" ] || return 0
+  test_redis_container="{{ context.app_name }}-test-redis-$$"
+  docker run --detach --name "$test_redis_container" \
+    --label dev.baukit.test=true \
+    --label "dev.baukit.test.pid=$$" \
+    --label "dev.baukit.test.started-at=$(date +%s)" \
+    --label "dev.baukit.test.binary=$(test_postgres_shell)" \
+    --label "dev.baukit.test.pid-ns=$(readlink /proc/self/ns/pid 2>/dev/null || true)" \
+    --label "dev.baukit.test.host=$(uname -n)" \
+    --publish 127.0.0.1::6379 \
+    "$test_redis_image" \
+    redis-server --save "" --appendonly no >/dev/null
+  attempt=0
+  until docker exec "$test_redis_container" redis-cli ping >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge "$test_postgres_ready_attempts" ]; then
+      echo "quality gate: the shared test Redis server never became ready" >&2
+      docker logs "$test_redis_container" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+  port=$(docker port "$test_redis_container" 6379/tcp | sed -n '1s/.*://p')
+  BAUKIT_TEST_REDIS_URL="redis://127.0.0.1:$port"
+  export BAUKIT_TEST_REDIS_URL
+}
+
 # Starts one PostgreSQL server for the test run. Each baukit-test PostgreSQL fixture creates its
 # own database on it instead of starting a container; fixtures that call with_own_container()
 # still start their own. The EXIT trap removes the server.
@@ -536,6 +574,7 @@ step_rust_tests() {
     fi
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets --no-run
     start_test_postgres
+    start_test_redis
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets \
       --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
       --tool-config-file "baukit:$nextest_config"
@@ -548,6 +587,7 @@ step_rust_tests() {
   cargo llvm-cov clean --workspace --manifest-path backend/Cargo.toml
   cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets --no-run
   start_test_postgres
+  start_test_redis
   cargo nextest run --manifest-path backend/Cargo.toml --workspace --all-targets \
     --run-ignored all --no-fail-fast --test-threads "$nextest_threads" \
     --tool-config-file "baukit:$nextest_config"

@@ -28,6 +28,16 @@ SCRIPT = (
 )
 
 
+REDIS_SCRIPT = (
+    "set -eu\ntest_postgres_ready_attempts=1\n"
+    + "".join(
+        map(gate_function, ("compose_redis_image", "test_postgres_shell", "start_test_redis"))
+    )
+    + "start_test_redis\n"
+    + 'printf "REDIS_URL=%s\\n" "${BAUKIT_TEST_REDIS_URL:-}"\n'
+)
+
+
 PROFILE_FILE = "backend/target/backend-%p.profraw"
 FAKE_CARGO = f"""#!/bin/sh
 echo "cargo $* profile=${{LLVM_PROFILE_FILE:-}}" >>calls
@@ -41,7 +51,9 @@ case "$*" in
 esac
 """
 RUST_TESTS = (
-    "set -eu\nmanifest_value() { echo 70; }\nstart_test_postgres() { echo postgres >>calls; }\n"
+    "set -eu\nmanifest_value() { echo 70; }\n"
+    "start_test_postgres() { echo postgres >>calls; }\n"
+    "start_test_redis() { echo redis >>calls; }\n"
     "use_nextest_report() { nextest_report=; nextest_config=; }\ncount() { :; }\n"
     + gate_function("step_rust_tests")
     + "step_rust_tests"
@@ -115,6 +127,40 @@ class StrictGatePostgresTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no image for its postgres service", result.stderr)
         self.assertEqual(calls, "")
+
+    def test_shared_redis_starts_only_when_compose_names_redis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docker").write_text(FAKE_DOCKER)
+            (root / "docker").chmod(0o755)
+            (root / "compose.yaml").write_text(COMPOSE)
+            skipped = run_process(
+                ["sh", "-c", REDIS_SCRIPT],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={"PATH": f"{root}:/usr/bin:/bin"},
+            )
+            self.assertEqual(skipped.returncode, 0, skipped.stderr)
+            self.assertIn("REDIS_URL=\n", skipped.stdout)
+            self.assertFalse((root / "docker-calls").exists())
+
+            (root / "compose.yaml").write_text("services:\n  redis:\n    image: redis:8\n")
+            started = run_process(
+                ["sh", "-c", REDIS_SCRIPT],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={"PATH": f"{root}:/usr/bin:/bin"},
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            self.assertIn("REDIS_URL=redis://127.0.0.1:5999\n", started.stdout)
+            self.assertIn(
+                " redis:8 redis-server --save  --appendonly no",
+                (root / "docker-calls").read_text(),
+            )
 
 
 if __name__ == "__main__":
