@@ -240,3 +240,40 @@ fn access_tokens_with_several_audiences_check_azp_only_with_an_allow_list() {
         Err(VerificationError::WrongAuthorizedParty)
     ));
 }
+
+#[test]
+fn id_token_client_validation_rejects_multi_audience_without_azp_and_mismatched_azp() {
+    let multi_without_azp: JwtClaims = serde_json::from_value(
+        json!({"sub": "u", "iss": ISSUER, "exp": 1, "aud": ["client-a", "other"]}),
+    )
+    .expect("claims");
+    assert!(matches!(
+        validate_id_token_client(&multi_without_azp, "client-a"),
+        Err(VerificationError::WrongAuthorizedParty)
+    ));
+
+    let wrong_azp: JwtClaims = serde_json::from_value(
+        json!({"sub": "u", "iss": ISSUER, "exp": 1, "aud": "client-a", "azp": "client-b"}),
+    )
+    .expect("claims");
+    assert!(matches!(
+        validate_id_token_client(&wrong_azp, "client-a"),
+        Err(VerificationError::WrongAuthorizedParty)
+    ));
+
+    let ok_multi: JwtClaims = serde_json::from_value(
+        json!({"sub": "u", "iss": ISSUER, "exp": 1, "aud": ["client-a", "other"], "azp": "client-a"}),
+    )
+    .expect("claims");
+    assert!(validate_id_token_client(&ok_multi, "client-a").is_ok());
+}
+
+#[test]
+fn mapped_claim_rejects_empty_string_values() {
+    let mapping = crate::PrincipalClaimMapping::default().organization_claim("org");
+    let claims = BTreeMap::from([("org".to_owned(), json!(""))]);
+    assert!(matches!(
+        mapped_claim(&claims, mapping.organization.as_ref()),
+        Err(VerificationError::InvalidPrincipalContext)
+    ));
+}

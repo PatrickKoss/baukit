@@ -216,6 +216,7 @@ async fn lock_counter(
 /// Checks `after`, takes `FOR KEY SHARE` on the owner's counter row and
 /// returns the purge horizon, which that lock keeps still until the
 /// transaction ends.
+#[cfg(feature = "trace-validation")]
 pub(crate) async fn lock_pull_guard(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
@@ -229,6 +230,7 @@ pub(crate) async fn lock_pull_guard(
 }
 
 /// The owner's counter without a row lock, so it never waits.
+#[cfg(feature = "trace-validation")]
 pub(crate) async fn read_counter(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,

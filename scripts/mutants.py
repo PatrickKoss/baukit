@@ -88,13 +88,20 @@ STRYKER_TOOLS = Path(TYPESCRIPT, "tools", "mutation")
 STRYKER_SANDBOXES = Path(TYPESCRIPT, ".stryker-tmp")
 STATE = Path(".ci-gate", "mutants")
 TARGET_DIR_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
+WORKSPACE_TARGET_VARIABLE = "BAUKIT_MUTANTS_USE_WORKSPACE_TARGET"
 TIMING = "timing.json"
 FULL_SHARDS = 2
 NIGHT_JOBS = 12
 NIGHT_SHARDS = 144
 NIGHTS = NIGHT_SHARDS // NIGHT_JOBS
+CRITICAL_NIGHT_JOBS = 4
+CRITICAL_NIGHT_SHARDS = 84
+CRITICAL_NIGHTS = CRITICAL_NIGHT_SHARDS // CRITICAL_NIGHT_JOBS
 # Ends before the 360 minutes of the nightly job, so the run can still say what it left out.
 NIGHT_LIMIT_SECONDS = 330 * 60
+CRITICAL_NIGHT_LIMIT_SECONDS = 15 * 60
+# cargo-mutants skips #[cfg(test)], not #[cfg(kani)]; proof-mutants.py tests Kani proofs.
+KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
 CARGO_FINISHED = {0, 2, 3}
 TS_SOURCE = re.compile(r"^typescript/packages/(?P<package>[^/]+)/(?P<file>src/.+\.tsx?)$")
@@ -486,7 +493,7 @@ def rust_diff_file(workspace: str, base: str, work: Path) -> Path:
 
 
 def listed_mutants(workspace: str, *filters: str) -> list[dict]:
-    command = ["cargo", "mutants", "--list", "--json", *filters]
+    command = ["cargo", "mutants", "--list", "--json", *KANI_PROOFS_EXCLUDE, *filters]
     result = run_process(command, cwd=ROOT / workspace, capture_output=True, text=True, check=True)
     return json.loads(result.stdout) if result.stdout.strip() else []
 
@@ -561,8 +568,10 @@ def policy_tools() -> dict[str, str]:
 
 
 def cargo_target_dir(run: CargoRun) -> Path:
+    if os.environ.get(WORKSPACE_TARGET_VARIABLE) == "1" and run.label in ("diff", "shard-1"):
+        return ROOT / run.workspace / "target"
     override = os.environ.get(TARGET_DIR_VARIABLE, "").strip()
-    if override and run.label == "diff":
+    if override and run.label in ("diff", "shard-1"):
         return Path(override).expanduser().resolve() / run.workspace
     return run.copy.with_name("build")
 
@@ -589,7 +598,16 @@ def run_cargo_mutants(
         features = test_features(workspace, run.package, run.left_out)
         selection = ["--package", run.package, *features, *run.filters]
     tasks = ["--jobserver-tasks", jobserver_tasks()]
-    command = ["cargo", "mutants", "--in-place", *tasks, "--output", str(run.output), *selection]
+    command = [
+        "cargo",
+        "mutants",
+        "--in-place",
+        *tasks,
+        *KANI_PROOFS_EXCLUDE,
+        "--output",
+        str(run.output),
+        *selection,
+    ]
     try:
         with start_process(command, cwd=copy / workspace, env=environment) as process:
             status = wait_until(process, deadline)
@@ -715,15 +733,29 @@ def workspace_run(workspace: str, label: str, output: Path, mutants: dict[str, s
 
 
 def test_missed_against_workspace(
-    database: SharedPostgres, runs: list[CargoRun], deadline: float | None = None
+    database: SharedPostgres,
+    runs: list[CargoRun],
+    deadline: float | None = None,
+    *,
+    blocking_only: bool = False,
 ) -> int | None:
     """Give what the packages of one Cargo workspace missed the tests of all of them.
 
     That result counts. A mutant the run did not get to loses its outcome and is reported.
     """
-    missed = [(run, missed_mutants(run)) for run in runs]
-    names = {name: file for _, found in missed for name, file in found.items()}
     workspace, label = runs[0].workspace, runs[0].label
+    guarded = survivor_policy().guarded_files(ROOT, [workspace]) if blocking_only else set()
+    missed = []
+    for run in runs:
+        found = missed_mutants(run)
+        if blocking_only:
+            found = {
+                name: file
+                for name, file in found.items()
+                if fails_the_run(f"{workspace}/{file}", guarded)
+            }
+        missed.append((run, found))
+    names = {name: file for _, found in missed for name, file in found.items()}
     if not names or not has_other_packages(workspace):
         return 0
     print(f"mutants: testing the {len(names)} missed above with the tests of all of {workspace}/")
@@ -880,14 +912,14 @@ def rust_diff(arguments: argparse.Namespace) -> int:
         note("empty the branch changes no line that has mutants")
         return 0
     if not arguments.no_budget:
-        if found.seconds is None:
+        budget = arguments.budget or budget_seconds()["later"]
+        if found.seconds is None or (arguments.no_defer and not found.fits(budget)):
             guarded = survivor_policy().guarded_files(ROOT, list(RUST_WORKSPACES))
             candidates = rust_candidates(listed, guarded)
             with shared_postgres() as database:
                 batch = partial(rust_batch, database)
                 run = BudgetedRun("rust", candidates, batch, "make mutants-diff", "mutants")
                 return run.run(started, arguments.budget)
-        budget = arguments.budget or budget_seconds()["later"]
         if not found.fits(budget):
             defer("rust", found, budget, "make mutants-diff")
             return 0
@@ -924,9 +956,9 @@ def rust_verdict(runs: list[CargoRun], statuses: list[int | None]) -> int:
     return 1 if any(status not in CARGO_FINISHED for status in statuses) else blocked
 
 
-def night_shard(day: date, job: int) -> int:
-    """The shard a nightly job runs on `day`. NIGHTS days in a row cover every shard once."""
-    return day.toordinal() % NIGHTS * NIGHT_JOBS + job
+def night_shard(day: date, job: int, jobs: int = NIGHT_JOBS, nights: int = NIGHTS) -> int:
+    """The shard a nightly job runs on `day`. `nights` days in a row cover every shard once."""
+    return day.toordinal() % nights * jobs + job
 
 
 @dataclass(frozen=True)
@@ -957,17 +989,28 @@ class ShardRun:
         return self.finished and CARGO_FINISHED.issuperset(self.statuses)
 
     def test(self, database: SharedPostgres, deadline: float | None, stopped: Event) -> None:
-        for run in self.runs:
-            if stopped.is_set():
-                return
-            status = run_with_every_feature(database, run, deadline)
-            self.statuses.append(status)
-            if status is None:
+        for workspace_runs in by_workspace(self.runs):
+            completed: list[CargoRun] = []
+            try:
+                for run in workspace_runs:
+                    if stopped.is_set():
+                        return
+                    status = run_with_every_feature(database, run, deadline)
+                    self.statuses.append(status)
+                    completed.append(run)
+                    if status is None:
+                        break
+                if completed and not stopped.is_set():
+                    self.statuses.append(
+                        test_missed_against_workspace(
+                            database, completed, deadline, blocking_only=True
+                        )
+                    )
+            finally:
+                for directory in {run.copy.parent for run in workspace_runs}:
+                    shutil.rmtree(directory, ignore_errors=True)
+            if self.statuses and self.statuses[-1] is None:
                 break
-        for runs in by_workspace(self.runs[: len(self.statuses)]):
-            if stopped.is_set():
-                return
-            self.statuses.append(test_missed_against_workspace(database, runs, deadline))
         self.finished = True
 
     def delete_builds(self) -> None:
@@ -981,22 +1024,40 @@ class ShardRun:
             return
         reason = "failed" if self.finished and None not in self.statuses else "was cut off"
         again = ""
-        if self.shard.total == NIGHT_SHARDS:
-            again = f". Run it by hand: BAUKIT_MUTANTS_SHARD={self.shard.number} make mutants"
+        if self.shard.total in (NIGHT_SHARDS, CRITICAL_NIGHT_SHARDS):
+            prefix = (
+                "BAUKIT_MUTANTS_BLOCKING_ONLY=1 "
+                if self.shard.total == CRITICAL_NIGHT_SHARDS
+                else ""
+            )
+            again = (
+                f". Run it by hand: {prefix}BAUKIT_MUTANTS_SHARD={self.shard.number} make mutants"
+            )
         print(f"rust mutants: {self.shard.name} {reason} and does not count as covered{again}")
 
 
 def selected_shards(arguments: argparse.Namespace) -> list[Shard]:
+    jobs = CRITICAL_NIGHT_JOBS if arguments.blocking_only else NIGHT_JOBS
+    total = CRITICAL_NIGHT_SHARDS if arguments.blocking_only else NIGHT_SHARDS
+    nights = total // jobs
     if arguments.nightly_job is not None:
-        number = night_shard(arguments.date or datetime.now(UTC).date(), arguments.nightly_job)
-        night = (number - 1) // NIGHT_JOBS + 1
-        print(
-            f"rust mutants: shard {number} of {NIGHT_SHARDS}, night {night} of {NIGHTS}. "
-            f"A full cycle takes {NIGHTS} nights with {NIGHT_JOBS} shards each"
+        if not 1 <= arguments.nightly_job <= jobs:
+            raise SystemExit(
+                f"mutants: --nightly-job must be in 1..{jobs}, got {arguments.nightly_job}"
+            )
+        number = night_shard(
+            arguments.date or datetime.now(UTC).date(), arguments.nightly_job, jobs, nights
         )
-        return [Shard(number, NIGHT_SHARDS)]
+        night = (number - 1) // jobs + 1
+        print(
+            f"rust mutants: shard {number} of {total}, night {night} of {nights}. "
+            f"A full cycle takes {nights} nights with {jobs} shards each"
+        )
+        return [Shard(number, total)]
     if arguments.shard is not None:
-        return [Shard(arguments.shard, NIGHT_SHARDS)]
+        if not 1 <= arguments.shard <= total:
+            raise SystemExit(f"mutants: --shard must be in 1..{total}, got {arguments.shard}")
+        return [Shard(arguments.shard, total)]
     return [Shard(number, FULL_SHARDS) for number in range(1, FULL_SHARDS + 1)]
 
 
@@ -1017,35 +1078,118 @@ def package_timing(shards: list[ShardRun]) -> dict:
     }
 
 
+def blocking_shard_assignments(
+    workspaces: list[str],
+    selected_packages: list[str] | None,
+    total_shards: int,
+) -> list[list[tuple[str, str, list[str], Shard]]]:
+    """Partition blocking (workspace, package) groups across `total_shards` slots.
+
+    Each package gets shards proportional to its blocking mutant count (at least 1 when
+    `len(packages) <= total_shards`), so every nightly critical job builds only one crate
+    instead of running a baseline for every crate.
+    """
+    guarded = survivor_policy().guarded_files(ROOT, workspaces)
+    specs: list[tuple[str, str, list[str], int]] = []
+    for workspace in workspaces:
+        by_package: dict[str, set[str]] = {}
+        counts: Counter[str] = Counter()
+        for mutant in listed_mutants(workspace):
+            package, file = mutant["package"], mutant["file"]
+            if selected_packages and package not in selected_packages:
+                continue
+            if fails_the_run(f"{workspace}/{file}", guarded):
+                by_package.setdefault(package, set()).add(file)
+                counts[package] += 1
+        for package in sorted(by_package):
+            specs.append((workspace, package, sorted(by_package[package]), counts[package]))
+    if not specs:
+        return []
+    assignments: list[list[tuple[str, str, list[str], Shard]]] = [[] for _ in range(total_shards)]
+    if len(specs) > total_shards:
+        for index, (workspace, package, files, _) in enumerate(specs):
+            assignments[index % total_shards].append((workspace, package, files, Shard(1, 1)))
+        return assignments
+    total_mutants = sum(count for *_, count in specs)
+    remaining = total_shards - len(specs)
+    exact = [remaining * count / total_mutants for *_, count in specs]
+    slots = [1 + int(value) for value in exact]
+    order = sorted(
+        range(len(specs)),
+        key=lambda i: (-(exact[i] - int(exact[i])), -specs[i][3], specs[i][1]),
+    )
+    for index in order[: total_shards - sum(slots)]:
+        slots[index] += 1
+    cursor = 0
+    for (workspace, package, files, _), count in zip(specs, slots, strict=True):
+        for local in range(1, count + 1):
+            assignments[cursor].append((workspace, package, files, Shard(local, count)))
+            cursor += 1
+    return assignments
+
+
 def rust_full(arguments: argparse.Namespace) -> int:
     started = time.monotonic()
-    limit = arguments.time_limit or (NIGHT_LIMIT_SECONDS if arguments.nightly_job else None)
+    default_limit = (
+        CRITICAL_NIGHT_LIMIT_SECONDS
+        if arguments.blocking_only and arguments.nightly_job
+        else (NIGHT_LIMIT_SECONDS if arguments.nightly_job else None)
+    )
+    limit = arguments.time_limit or default_limit
     deadline = started + limit if limit else None
     shards = selected_shards(arguments)
-    packages = [
-        (workspace, package)
-        for workspace in arguments.workspace
-        for package in mutated_crates(listed_mutants(workspace))
-        if not arguments.package or package in arguments.package
-    ]
-    if not packages:
-        raise SystemExit("mutants: the selected packages have no mutants")
-    shard_runs = [
-        ShardRun(
-            shard,
-            [
-                CargoRun(
-                    workspace,
-                    package,
-                    f"shard-{place}",
-                    ROOT / STATE / f"full-{workspace}-{place}" / package,
-                    ["--shard", shard.argument, *arguments.extra],
-                )
-                for workspace, package in packages
-            ],
+    if arguments.blocking_only:
+        assignments = blocking_shard_assignments(
+            list(arguments.workspace), arguments.package, shards[0].total
         )
-        for place, shard in enumerate(shards, start=1)
-    ]
+        if not assignments:
+            raise SystemExit("mutants: the selected packages have no mutants")
+        shard_runs = [
+            ShardRun(
+                shard,
+                [
+                    CargoRun(
+                        workspace,
+                        package,
+                        f"shard-{place}",
+                        ROOT / STATE / f"full-{workspace}-{place}" / package,
+                        [
+                            *(part for file in files for part in ("--file", file)),
+                            "--shard",
+                            local_shard.argument,
+                            *arguments.extra,
+                        ],
+                    )
+                    for workspace, package, files, local_shard in assignments[shard.number - 1]
+                ],
+            )
+            for place, shard in enumerate(shards, start=1)
+        ]
+    else:
+        package_specs = [
+            (workspace, package)
+            for workspace in arguments.workspace
+            for package in mutated_crates(listed_mutants(workspace))
+            if not arguments.package or package in arguments.package
+        ]
+        if not package_specs:
+            raise SystemExit("mutants: the selected packages have no mutants")
+        shard_runs = [
+            ShardRun(
+                shard,
+                [
+                    CargoRun(
+                        workspace,
+                        package,
+                        f"shard-{place}",
+                        ROOT / STATE / f"full-{workspace}-{place}" / package,
+                        ["--shard", shard.argument, *arguments.extra],
+                    )
+                    for workspace, package in package_specs
+                ],
+            )
+            for place, shard in enumerate(shards, start=1)
+        ]
     stopped = Event()
     try:
         with (
@@ -1210,11 +1354,11 @@ def ts_diff(arguments: argparse.Namespace) -> int:
         note("empty the branch changes no line that has mutants")
         return 0
     if not arguments.no_budget:
-        if found.seconds is None:
+        budget = arguments.budget or budget_seconds()["later"]
+        if found.seconds is None or (arguments.no_defer and not found.fits(budget)):
             candidates = ts_candidates(changes)
             run = BudgetedRun("ts", candidates, ts_batch, "make ts-mutants-diff", "files")
             return run.run(started, arguments.budget)
-        budget = arguments.budget or budget_seconds()["later"]
         if not found.fits(budget):
             defer("ts", found, budget, "make ts-mutants-diff")
             return 0
@@ -1235,10 +1379,53 @@ def source_lines(package: str, report: dict) -> int:
     )
 
 
+def parse_shard_spec(spec: str) -> tuple[int, int]:
+    index_str, separator, total_str = spec.partition("/")
+    if not separator or "/" in total_str or not index_str.isdigit() or not total_str.isdigit():
+        raise SystemExit(f"mutants: invalid --shard {spec!r}; expected K/N with 1 <= K <= N")
+    index, total = int(index_str), int(total_str)
+    if total < 1 or index < 1 or index > total:
+        raise SystemExit(f"mutants: invalid --shard {spec!r}; expected 1 <= K <= N")
+    return index, total
+
+
+def ts_package_lines(package: str) -> int:
+    src = ROOT / PACKAGES / package / "src"
+    if not src.is_dir():
+        return 0
+    total = 0
+    for path in src.rglob("*.ts*"):
+        if not path.is_file() or path.suffix not in {".ts", ".tsx"}:
+            continue
+        relative = path.relative_to(ROOT / PACKAGES / package).as_posix()
+        if TS_SKIPPED.search(relative) or relative.endswith((".spec.ts", ".spec.tsx")):
+            continue
+        total += sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    return total
+
+
+def shard_ts_packages(packages: list[str], index: int, total: int) -> list[str]:
+    ranked = sorted(packages, key=lambda pkg: (-ts_package_lines(pkg), pkg))
+    bins: list[tuple[int, list[str]]] = [(0, []) for _ in range(total)]
+    for pkg in ranked:
+        weight = ts_package_lines(pkg)
+        slot = min(range(total), key=lambda i: (bins[i][0], i))
+        bins[slot] = (bins[slot][0] + weight, [*bins[slot][1], pkg])
+    return sorted(bins[index - 1][1])
+
+
 def ts_full(arguments: argparse.Namespace) -> int:
     packages = arguments.package or mutated_packages()
+    if arguments.shard:
+        index, total = parse_shard_spec(arguments.shard)
+        packages = shard_ts_packages(packages, index, total)
+    had_incremental = any(
+        (ROOT / PACKAGES / package / "reports" / "stryker-incremental.json").is_file()
+        for package in packages
+    )
     started = time.monotonic()
-    status = run_turbo_mutate(packages, ["--force"])
+    stryker_args = ["--force"] if arguments.force else []
+    status = run_turbo_mutate(packages, stryker_args)
     elapsed = time.monotonic() - started
     mutants = lines = 0
     for package in packages:
@@ -1248,7 +1435,7 @@ def ts_full(arguments: argparse.Namespace) -> int:
                 len(entry.get("mutants", [])) for entry in report.get("files", {}).values()
             )
             lines += source_lines(package, report)
-    if mutants and lines:
+    if mutants and lines and (arguments.force or not had_incremental):
         entry = {
             "seconds_per_mutant": elapsed / mutants,
             "mutants_per_line": mutants / lines,
@@ -1267,21 +1454,32 @@ def main(argv: list[str] | None = None) -> int:
         diff.add_argument("--base", help="defaults to the merge base with origin/main")
         diff.add_argument("--budget", type=float, help=f"seconds; default [quality.{BUDGET_KEY}]")
         diff.add_argument("--no-budget", action="store_true", help="run whatever the estimate")
+        diff.add_argument(
+            "--no-defer",
+            action="store_true",
+            help="test up to --budget instead of deferring when the estimate is over budget",
+        )
         diff.set_defaults(handler=handler)
     full = commands.add_parser("rust-full", help="mutate both Cargo workspaces")
     part = full.add_mutually_exclusive_group()
     part.add_argument(
         "--shard",
         type=int,
-        choices=range(1, NIGHT_SHARDS + 1),
         metavar="N",
-        help=f"run only this one of the {NIGHT_SHARDS} nightly shards",
+        help="run only this shard number of the nightly cycle",
     )
     part.add_argument(
         "--nightly-job",
         type=int,
-        choices=range(1, NIGHT_JOBS + 1),
         help="run the shard the date gives this nightly job",
+    )
+    full.add_argument(
+        "--blocking-only",
+        action="store_true",
+        help=(
+            f"mutate only proof-guarded and kernel files on the "
+            f"{CRITICAL_NIGHTS}-night critical cycle"
+        ),
     )
     full.add_argument(
         "--date", type=date.fromisoformat, help="date for --nightly-job; default today in UTC"
@@ -1297,6 +1495,16 @@ def main(argv: list[str] | None = None) -> int:
     full.set_defaults(handler=rust_full)
     typescript = commands.add_parser("ts-full", help="mutate every package with a mutate script")
     typescript.add_argument("--package", action="append", help="package directory name")
+    typescript.add_argument(
+        "--shard",
+        metavar="K/N",
+        help="run only shard K of N (1-indexed) of the TypeScript packages",
+    )
+    typescript.add_argument(
+        "--force",
+        action="store_true",
+        help="ignore Stryker's incremental cache and re-mutate every file",
+    )
     typescript.set_defaults(handler=ts_full)
     arguments = parser.parse_args(argv)
     if arguments.command == "rust-full" and not arguments.workspace:

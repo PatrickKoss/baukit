@@ -185,6 +185,7 @@ struct Lifetimes {
 }
 
 impl<S, P, C> SessionService<S, P, C> {
+    #[cfg(feature = "trace-validation")]
     pub(crate) fn set_trace(&mut self, trace: SessionTrace) {
         self.trace = trace;
     }
@@ -847,6 +848,10 @@ fn after(instant: Timestamp, duration: Duration) -> Timestamp {
         .and_then(|delta| instant.checked_add(delta).ok())
         .unwrap_or(Timestamp::MAX)
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod service_tests;
 
 #[cfg(test)]
 mod tests {

@@ -212,6 +212,18 @@ fn a_replayed_key_after_settle_is_refused() {
 }
 
 #[test]
+fn pending_reservation_with_a_charge_is_rejected() {
+    let mut pending = Ledger::default().reserve(1, 4);
+    pending.charged = Some(0);
+    assert_eq!(
+        checked_reservation(pending.clone(), 4),
+        Err(invalid_response())
+    );
+    pending.charged = Some(2);
+    assert_eq!(checked_reservation(pending, 4), Err(invalid_response()));
+}
+
+#[test]
 fn settle_and_release_answers_are_checked() {
     let pending = Ledger::default().reserve(1, 4);
     let settled = |status, charged| CreditReservation {
@@ -225,9 +237,126 @@ fn settle_and_release_answers_are_checked() {
     assert!(checked_settlement(settled(ReservationStatus::Settled, None), 2).is_err());
     assert!(checked_settlement(settled(ReservationStatus::Pending, Some(1)), 2).is_err());
     assert!(checked_release(settled(ReservationStatus::Released, None)).is_ok());
+    assert!(checked_release(settled(ReservationStatus::Released, Some(0))).is_ok());
     assert!(checked_release(settled(ReservationStatus::Expired, None)).is_ok());
+    assert!(checked_release(settled(ReservationStatus::Expired, Some(0))).is_ok());
     assert!(checked_release(settled(ReservationStatus::Released, Some(1))).is_err());
     assert!(checked_release(settled(ReservationStatus::Expired, Some(1))).is_err());
     assert!(checked_release(settled(ReservationStatus::Pending, None)).is_err());
     assert!(checked_release(settled(ReservationStatus::Settled, Some(1))).is_err());
+}
+
+async fn start_max_amount_hub(
+    reservation_id: Uuid,
+) -> (
+    HubCredits,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    use axum::{Json, Router, extract::Path, routing::post};
+    use baukit_config::{LiveSecret, Secret};
+    use baukit_egress::{AddressPolicy, EgressOptions, GuardedClient};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let reserve_calls = Arc::clone(&calls);
+    let settle_calls = Arc::clone(&calls);
+    let app = Router::new()
+        .route(
+            "/api/platform/v1/credits/reservations",
+            post(move || {
+                let reserve_calls = Arc::clone(&reserve_calls);
+                async move {
+                    reserve_calls.fetch_add(1, Ordering::SeqCst);
+                    Json(CreditReservation {
+                        id: reservation_id,
+                        wallet: WALLET.to_owned(),
+                        amount: MAX_CREDIT_AMOUNT,
+                        charged: None,
+                        status: ReservationStatus::Pending,
+                        expires_at: 0,
+                    })
+                }
+            }),
+        )
+        .route(
+            "/api/platform/v1/credits/reservations/{id}/settle",
+            post(move |Path(id): Path<Uuid>| {
+                let settle_calls = Arc::clone(&settle_calls);
+                async move {
+                    settle_calls.fetch_add(1, Ordering::SeqCst);
+                    Json(CreditReservation {
+                        id,
+                        wallet: WALLET.to_owned(),
+                        amount: MAX_CREDIT_AMOUNT,
+                        charged: Some(MAX_CREDIT_AMOUNT),
+                        status: ReservationStatus::Settled,
+                        expires_at: 0,
+                    })
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("addr");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let config = crate::platform::HubClientConfig {
+        api_url: format!("http://{address}/api"),
+        token: Some(LiveSecret::fixed(Secret::new("sbsvc_test".to_owned()))),
+        ..Default::default()
+    };
+    let guarded = GuardedClient::new(
+        "suite-peer",
+        EgressOptions::default()
+            .with_policy(AddressPolicy::AllowLoopback)
+            .with_error_body_limit(1024)
+            .expect("limit"),
+    )
+    .expect("client");
+    let hub = Arc::new(HubClient::new(&config, WALLET, guarded).expect("hub"));
+    (HubCredits::new(hub), calls, server)
+}
+
+#[tokio::test]
+async fn hub_credits_enforces_maximum_credit_amount_bounds() {
+    use std::sync::atomic::Ordering;
+
+    let reservation_id = Uuid::from_u128(0x42);
+    let (credits, calls, server) = start_max_amount_hub(reservation_id).await;
+
+    assert_eq!(
+        credits
+            .reserve("suite|alice", MAX_CREDIT_AMOUNT + 1, "over-max")
+            .await,
+        Err(CreditsError::AmountInvalid)
+    );
+    assert_eq!(
+        credits.settle(reservation_id, MAX_CREDIT_AMOUNT + 1).await,
+        Err(CreditsError::AmountInvalid)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let hold = credits
+        .reserve("suite|alice", MAX_CREDIT_AMOUNT, "at-max")
+        .await
+        .expect("max reserve");
+    assert!(matches!(
+        hold,
+        CreditHold::Reserved(CreditReservation {
+            amount: MAX_CREDIT_AMOUNT,
+            ..
+        })
+    ));
+    let settled = credits
+        .settle(reservation_id, MAX_CREDIT_AMOUNT)
+        .await
+        .expect("max settle");
+    assert_eq!(settled.charged, Some(MAX_CREDIT_AMOUNT));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    server.abort();
 }

@@ -160,19 +160,12 @@ pub(super) async fn finish_on(
     .await
     .map_err(StoreError::database)?;
     if let Some(row) = &row {
-        assert_write_by_latest_attempt(row, key.attempt)?;
+        let written: i32 = row.try_get("attempts")?;
+        always!(written == key.attempt, "jobs.lease.write_by_latest_attempt", {
+            lease_attempt: key.attempt,
+            row_attempts: written
+        });
+        reachable!("jobs.lease.owned_write");
     }
     Ok(row)
-}
-
-/// `WriteByLatestAttempt` of `models/JobLease`: an owned terminal write
-/// changed only the row whose attempt count is the lease's attempt.
-fn assert_write_by_latest_attempt(row: &PgRow, attempt: i32) -> Result<(), StoreError> {
-    let written: i32 = row.try_get("attempts")?;
-    always!(written == attempt, "jobs.lease.write_by_latest_attempt", {
-        lease_attempt: attempt,
-        row_attempts: written
-    });
-    reachable!("jobs.lease.owned_write");
-    Ok(())
 }

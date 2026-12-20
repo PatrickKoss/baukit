@@ -192,3 +192,16 @@ mod proofs {
         kani::cover!(len == TOKEN_CHARS);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_length_gate_admits_only_exact_token_length() {
+        assert!(has_token_length(&"A".repeat(TOKEN_CHARS)));
+        assert!(!has_token_length(""));
+        assert!(!has_token_length(&"A".repeat(TOKEN_CHARS - 1)));
+        assert!(!has_token_length(&"A".repeat(TOKEN_CHARS + 1)));
+    }
+}

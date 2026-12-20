@@ -692,3 +692,19 @@ async fn an_expired_session_gets_a_bearer_challenge() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn failed_commits_back_off_linearly_across_retries() -> TestResult {
+    let harness = harness(FakeIdp::default()).await?;
+    let first = signed_in(&harness).await?;
+    harness.store.failing_commits.store(2, Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let refreshed = refreshed(&harness, &first).await?;
+    let elapsed = started.elapsed();
+    assert_eq!(refreshed.status, StatusCode::OK);
+    assert!(
+        elapsed >= Duration::from_millis(150),
+        "expected linear backoff of 50ms + 100ms, saw {elapsed:?}"
+    );
+    Ok(())
+}

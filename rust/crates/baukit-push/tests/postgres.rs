@@ -9,7 +9,7 @@ use baukit_push::{
     PushDeliveryStatus, PushMessage, PushOutcome, PushReceipt, PushRejection, PushSender,
     PushTicketId, RECEIPT_POLL_DELAY, RECEIPT_RETENTION, ReceiptPoll, erase_owner_delivery_claims,
     erase_owner_pending_receipts, erase_owner_push_devices, poll_pending_receipts,
-    purge_delivery_claims,
+    purge_delivery_claims, purges,
 };
 use baukit_test::PostgresTestContainer;
 use jiff::{SignedDuration, Timestamp, civil::Date};
@@ -19,6 +19,9 @@ use uuid::Uuid;
 type TestError = Box<dyn Error + Send + Sync>;
 
 const CAP: NonZeroU32 = NonZeroU32::new(3).expect("three is not zero");
+const SINGLE_DEVICE_CAP: NonZeroU32 = NonZeroU32::new(1).expect("one is not zero");
+const TEST_GATE_KEY_HIGH: i32 = 9_988;
+const TEST_GATE_KEY_LOW: i32 = 7_766;
 const CONCURRENT_REGISTRATIONS: usize = 16;
 const CONCURRENT_OWNERS: usize = 8;
 const CONCURRENT_CLAIMS: usize = 10;
@@ -751,5 +754,183 @@ async fn batches_keep_their_limit_under_a_nested_loop() -> Result<(), TestError>
     for expected in [1, 1, 1, 0] {
         assert_eq!(store.purge(at(1), PURGE_BATCH).await?, expected);
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn maintenance_purges_delete_only_expired_claims_and_receipts() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let claims = PostgresDeliveryClaimStore::new(pool.clone());
+    let receipts = PostgresPendingReceiptStore::new(pool.clone());
+    let alice = owner(&pool).await?;
+    let kind = DeliveryKind::new("daily_reminder")?;
+    let now = at(0);
+
+    for local_date in [
+        Date::new(2026, 8, 27)?,
+        Date::new(2026, 8, 28)?,
+        Date::new(2026, 9, 20)?,
+    ] {
+        claims
+            .claim(DeliveryClaim::new(alice, local_date, kind.clone()), now)
+            .await?;
+    }
+
+    let expired = PendingReceipt {
+        ticket: ticket("expired"),
+        owner_id: alice,
+        token: token("token-expired"),
+        sent_at: now - RECEIPT_RETENTION - SignedDuration::from_mins(1),
+    };
+    let fresh = PendingReceipt {
+        ticket: ticket("fresh"),
+        owner_id: alice,
+        token: token("token-fresh"),
+        sent_at: now - RECEIPT_RETENTION,
+    };
+    receipts.record(vec![expired, fresh], now).await?;
+
+    let list = purges(&pool);
+    assert_eq!(
+        list.tables().collect::<Vec<_>>(),
+        ["push_delivery_claims", "push_pending_receipts"]
+    );
+    for purge in list.as_slice() {
+        let batch = purge.batch(now).await?;
+        assert_eq!(batch.deleted, 1, "{}", purge.table());
+        assert!(!batch.more, "{}", purge.table());
+    }
+
+    let kept_claims: Vec<Date> =
+        sqlx::query_scalar("SELECT local_date FROM push_delivery_claims ORDER BY local_date")
+            .fetch_all(&pool)
+            .await?
+            .into_iter()
+            .map(jiff_sqlx::Date::to_jiff)
+            .collect();
+    assert_eq!(
+        kept_claims,
+        [Date::new(2026, 8, 28)?, Date::new(2026, 9, 20)?]
+    );
+    assert_eq!(stored_tickets(&pool).await?, ["fresh"]);
+    Ok(())
+}
+
+async fn install_slow_insert_gate(pool: &PgPool) -> Result<(), TestError> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION hold_slow_insert() RETURNS trigger AS $$
+         BEGIN
+             IF NEW.token = 'slow' THEN
+                 PERFORM pg_advisory_xact_lock(9988, 7766);
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER hold_slow_insert
+             AFTER INSERT ON push_devices
+             FOR EACH ROW EXECUTE FUNCTION hold_slow_insert();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn has_gate_waiter(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_locks
+             WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+               AND locktype = 'advisory'
+               AND NOT granted
+               AND objsubid = 2
+               AND classid = $1::oid
+               AND objid = $2::oid
+         )",
+    )
+    .bind(TEST_GATE_KEY_HIGH)
+    .bind(TEST_GATE_KEY_LOW)
+    .fetch_one(pool)
+    .await
+}
+
+async fn has_owner_lock_waiter(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_locks
+             WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+               AND locktype = 'advisory'
+               AND NOT granted
+               AND objsubid = 1
+         )",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn concurrent_registrations_for_one_owner_serialize_on_the_owner_lock()
+-> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let registry =
+        PostgresDeviceRegistry::new(pool.clone()).with_devices_per_owner(SINGLE_DEVICE_CAP);
+    let alice = owner(&pool).await?;
+    install_slow_insert_gate(&pool).await?;
+
+    let mut gate = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(TEST_GATE_KEY_HIGH)
+        .bind(TEST_GATE_KEY_LOW)
+        .execute(&mut *gate)
+        .await?;
+
+    let first = tokio::spawn({
+        let registry = registry.clone();
+        async move { registry.register(registration(alice, "slow", 1)).await }
+    });
+
+    let mut first_at_gate = false;
+    for _ in 0..400 {
+        if has_gate_waiter(&pool).await? {
+            first_at_gate = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    if !first_at_gate {
+        gate.rollback().await?;
+        let _ = first.await;
+        return Err("first registration did not reach the test gate".into());
+    }
+
+    let second = tokio::spawn({
+        let registry = registry.clone();
+        async move { registry.register(registration(alice, "fast", 2)).await }
+    });
+
+    let mut second_waited = false;
+    for _ in 0..400 {
+        if second.is_finished() {
+            break;
+        }
+        if has_owner_lock_waiter(&pool).await? {
+            second_waited = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    gate.rollback().await?;
+    let first_outcome = first.await??;
+    let second_outcome = second.await??;
+
+    assert!(
+        second_waited,
+        "concurrent registration for the same owner must wait on the owner advisory lock"
+    );
+    assert_eq!(first_outcome.evicted, 0);
+    assert_eq!(second_outcome.evicted, 1);
+    assert_eq!(tokens(&registry, alice).await?, ["fast"]);
     Ok(())
 }

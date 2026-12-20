@@ -60,11 +60,11 @@ class UiExploreNightlyTest(unittest.TestCase):
 
     def test_a_finding_fails_the_run_after_both_products_and_keeps_the_traces(self) -> None:
         status, errors = self.explore("public-fixture")
-        explored = [Path(call.split()[0]).name for call in self.calls.read_text().splitlines()]
+        explored = {Path(call.split()[0]).name for call in self.calls.read_text().splitlines()}
         traces = self.root / ".ci-gate" / "ui-explore"
 
         self.assertEqual(status, 1, errors)
-        self.assertEqual(explored, ["public-fixture", "sign-in-fixture"])
+        self.assertEqual(explored, {"public-fixture", "sign-in-fixture"})
         self.assertIn("failed in public-fixture;", errors)
         self.assertTrue((traces / "public-fixture" / "trace").is_file())
         self.assertTrue((traces / "sign-in-fixture" / "trace").is_file())

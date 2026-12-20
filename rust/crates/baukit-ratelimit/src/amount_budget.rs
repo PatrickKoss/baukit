@@ -528,6 +528,46 @@ mod tests {
         assert!(!budget.consume("subject", 1).await.allowed);
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn options_getters_utc_day_length_and_decision_metrics_are_observed() {
+        use metrics_util::debugging::DebuggingRecorder;
+
+        let utc_day = FixedWindow::utc_day();
+        assert_eq!(utc_day.length(), Duration::from_secs(86_400));
+        let options =
+            FixedWindowBudgetOptions::new("uploads", utc_day, 5, RateLimitFailMode::Closed)
+                .expect("options");
+        assert_eq!(options.namespace(), "uploads");
+        assert_eq!(options.limit(), 5);
+        assert_eq!(options.window(), utc_day);
+        assert_eq!(options.fail_mode(), RateLimitFailMode::Closed);
+
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        let clock = TestClock::new(UNIX_EPOCH + Duration::from_secs(1_005));
+        let budget = FixedWindowAmountBudget::with_clock(
+            InMemoryRateLimitStore::new(8).expect("store"),
+            options,
+            clock,
+        );
+        assert!(budget.consume("subject", 2).await.allowed);
+
+        let metrics = snapshotter.snapshot().into_vec();
+        let metric = metrics
+            .iter()
+            .find(|(key, _, _, _)| key.key().name() == FIXED_WINDOW_AMOUNT_BUDGET_DECISIONS_TOTAL)
+            .expect("amount-budget decision metric");
+        let labels = metric
+            .0
+            .key()
+            .labels()
+            .map(|label| (label.key(), label.value()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(labels.get("namespace"), Some(&"uploads"));
+        assert_eq!(labels.get("outcome"), Some(&"allowed"));
+    }
+
     #[tokio::test]
     async fn release_within_the_window_returns_units() {
         let clock = TestClock::new(UNIX_EPOCH + Duration::from_secs(1_005));

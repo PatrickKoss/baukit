@@ -984,3 +984,5 @@ fn validate_peer_metadata(peers: &[PeerMetadata]) -> Result<(), SuiteDataError> 
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod validation_tests;

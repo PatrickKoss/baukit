@@ -18,7 +18,7 @@ pub(crate) fn is_metadata_address(address: IpAddr) -> bool {
 
 pub(crate) fn is_internal_endpoint_address(address: IpAddr) -> bool {
     let address = address.to_canonical();
-    !CLOUD_METADATA_ADDRESSES.contains(&address)
+    !is_metadata_address(address)
         && (is_public_address(address)
             || address.is_loopback()
             || ALLOWLISTABLE_NETWORKS
@@ -170,8 +170,7 @@ impl PrivateNetworks {
 
     fn permits(&self, address: IpAddr) -> bool {
         let address = address.to_canonical();
-        !CLOUD_METADATA_ADDRESSES.contains(&address)
-            && self.0.iter().any(|network| network.contains(address))
+        !is_metadata_address(address) && self.0.iter().any(|network| network.contains(address))
     }
 }
 
@@ -240,7 +239,7 @@ impl AddressPolicy {
     /// Returns whether a connection to `address` is allowed.
     #[must_use]
     pub fn permits(&self, address: IpAddr) -> bool {
-        if CLOUD_METADATA_ADDRESSES.contains(&address.to_canonical()) {
+        if is_metadata_address(address) {
             return false;
         }
         is_public_address(address)

@@ -566,6 +566,86 @@ mod tests {
     }
 
     #[test]
+    fn classify_maps_transient_statuses_and_oversized_responses() {
+        let status_error = |status| EgressError::Status {
+            status,
+            class: baukit_http::RetryClass::Permanent,
+            body: None,
+            headers: Box::new(HeaderMap::new()),
+        };
+        assert_eq!(
+            classify(&status_error(StatusCode::UNAUTHORIZED)),
+            HubError::Unauthorized
+        );
+        for status in [
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::REQUEST_TIMEOUT,
+        ] {
+            assert_eq!(classify(&status_error(status)), HubError::Unavailable);
+        }
+        assert_eq!(
+            classify(&status_error(StatusCode::BAD_REQUEST)),
+            HubError::Rejected {
+                status: 400,
+                code: None,
+            }
+        );
+        assert_eq!(
+            classify(&EgressError::ResponseTooLarge { limit: 1024 }),
+            HubError::InvalidResponse
+        );
+    }
+
+    #[test]
+    fn client_id_validation_rejects_empty_padded_and_control_values() {
+        let config_with_id = |client_id: Option<&str>| HubClientConfig {
+            api_url: "https://hub.example/api/".into(),
+            token: None,
+            token_url: Some("https://hub.example/token".into()),
+            client_id: client_id.map(str::to_owned),
+            client_auth: Some(ClientAuth::ClientSecretBasic {
+                client_secret: LiveSecret::fixed(Secret::new("secret".into())),
+            }),
+        };
+        assert!(config_with_id(Some("platform-app")).validate().is_ok());
+        for invalid in ["", " padded", "padded ", "bad\x07id"] {
+            assert!(
+                config_with_id(Some(invalid)).validate().is_err(),
+                "client_id={invalid:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "trace-validation")]
+    #[test]
+    fn response_trace_clock_reads_single_valid_tracestate_header() {
+        let empty = HeaderMap::new();
+        assert_eq!(response_trace_clock(&empty), None);
+
+        let mut single = HeaderMap::new();
+        single.insert("tracestate", HeaderValue::from_static("baukit=lc:7,v=x"));
+        assert_eq!(response_trace_clock(&single), Some(7));
+
+        let mut duplicate = HeaderMap::new();
+        duplicate.append("tracestate", HeaderValue::from_static("baukit=lc:3"));
+        duplicate.append("tracestate", HeaderValue::from_static("baukit=lc:4"));
+        assert_eq!(response_trace_clock(&duplicate), None);
+
+        let mut malformed = HeaderMap::new();
+        malformed.insert("tracestate", HeaderValue::from_static("baukit=lc:bad"));
+        assert_eq!(response_trace_clock(&malformed), None);
+    }
+
+    #[cfg(not(feature = "trace-validation"))]
+    #[test]
+    fn response_trace_clock_is_none_without_trace_validation() {
+        let mut single = HeaderMap::new();
+        single.insert("tracestate", HeaderValue::from_static("baukit=lc:7"));
+        assert_eq!(response_trace_clock(&single), None);
+    }
+
+    #[test]
     fn query_values_are_form_encoded_in_order() {
         assert_eq!(
             query_of(&[("product", "laufbefund"), ("cursor", "a+b/c=d&e?f#g%h"),]).as_deref(),
@@ -658,6 +738,18 @@ mod segment_tests {
     use super::segment_stays_in_its_slot;
     use proptest::prelude::*;
 
+    fn encoded_byte_stays_in_its_slot(byte: u8, encoded: Option<&str>) -> bool {
+        const ENCODED_DOT: &[u8] = b"%2e";
+        let Some(part) = encoded.map(str::as_bytes) else {
+            return false;
+        };
+        let forbidden = part
+            .iter()
+            .any(|encoded| matches!(encoded, b'/' | b'?' | b'#' | b'\\'));
+        let dot = part == b"." || part.eq_ignore_ascii_case(ENCODED_DOT);
+        !forbidden && dot == (byte == b'.')
+    }
+
     proptest! {
         /// K-21 beyond the Kani bound: up to 16 arbitrary chars.
         /// Guards: baukit_suite::platform::hub::encode_segment_bytes
@@ -671,7 +763,7 @@ mod segment_tests {
         fn every_byte_encodes_inside_its_slot(byte in any::<u8>()) {
             let input = [byte];
             let encoded = super::encoded_parts(&input).next();
-            prop_assert!(super::encoded_byte_stays_in_its_slot(byte, encoded));
+            prop_assert!(encoded_byte_stays_in_its_slot(byte, encoded));
         }
 
         #[test]
@@ -681,24 +773,23 @@ mod segment_tests {
     }
 }
 
-/// Checks the `encoded_parts` of one byte. They map each byte on its own, so a segment stays in
-/// its slot when every byte does and the only dot-only inputs, `.` and `..`, are refused.
-#[cfg(any(kani, test))]
-fn encoded_byte_stays_in_its_slot(byte: u8, encoded: Option<&str>) -> bool {
-    const ENCODED_DOT: &[u8] = b"%2e";
-    let Some(part) = encoded.map(str::as_bytes) else {
-        return false;
-    };
-    let forbidden = part
-        .iter()
-        .any(|encoded| matches!(encoded, b'/' | b'?' | b'#' | b'\\'));
-    let dot = part == b"." || part.eq_ignore_ascii_case(ENCODED_DOT);
-    !forbidden && dot == (byte == b'.')
-}
-
 #[cfg(kani)]
 mod proofs {
-    use super::{encode_segment_bytes, encoded_byte_stays_in_its_slot, encoded_parts};
+    use super::{encode_segment_bytes, encoded_parts};
+
+    /// Checks the `encoded_parts` of one byte. They map each byte on its own, so a segment stays in
+    /// its slot when every byte does and the only dot-only inputs, `.` and `..`, are refused.
+    fn encoded_byte_stays_in_its_slot(byte: u8, encoded: Option<&str>) -> bool {
+        const ENCODED_DOT: &[u8] = b"%2e";
+        let Some(part) = encoded.map(str::as_bytes) else {
+            return false;
+        };
+        let forbidden = part
+            .iter()
+            .any(|encoded| matches!(encoded, b'/' | b'?' | b'#' | b'\\'));
+        let dot = part == b"." || part.eq_ignore_ascii_case(ENCODED_DOT);
+        !forbidden && dot == (byte == b'.')
+    }
 
     /// K-21 over every byte string of up to 3 bytes, a superset of every string of up to 3
     /// bytes. The encoder maps bytes one by one, so the proof checks each byte's encoding and

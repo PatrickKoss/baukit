@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import proof_kani
 from process_runner import run_process
@@ -219,6 +220,22 @@ class KaniLogTest(unittest.TestCase):
                 proof_mutants.integration_test_target(crate, "saga_trace"),
                 (["--test", "saga_trace"], False),
             )
+
+    def test_parse_shard_validates_bounds_and_partitions_cleanly(self) -> None:
+        self.assertEqual(proof_mutants.parse_shard("2/4"), (2, 4))
+        for bad in ("0/4", "5/4", "2/0", "2", "a/b"):
+            with self.subTest(bad), self.assertRaisesRegex(SystemExit, "invalid --shard"):
+                proof_mutants.parse_shard(bad)
+
+    def test_workspace_target_flag_reuses_workspace_target_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "target" / "proof-mutants"
+            copy = type("FakeCopy", (), {"path": work / "copy"})()
+            default_runner = proof_mutants.Runner(copy, work, 30)
+            self.assertEqual(default_runner.environment["CARGO_TARGET_DIR"], str(work / "build"))
+            with mock.patch.dict("os.environ", {proof_mutants.WORKSPACE_TARGET_VARIABLE: "1"}):
+                shared_runner = proof_mutants.Runner(copy, work, 30)
+            self.assertEqual(shared_runner.environment["CARGO_TARGET_DIR"], str(work.parent))
 
 
 if __name__ == "__main__":

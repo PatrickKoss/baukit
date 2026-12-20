@@ -100,25 +100,6 @@ pub(crate) mod imp {
         ) -> impl Future<Output = Request> + Send {
             ready(Request)
         }
-
-        pub(crate) const fn active(&self) -> bool {
-            false
-        }
-
-        pub(crate) fn lock_exclusive(
-            &self,
-            _conn: &mut PgConnection,
-        ) -> impl Future<Output = bool> + Send {
-            ready(true)
-        }
-
-        pub(crate) fn purged(
-            &self,
-            _conn: &mut PgConnection,
-            _event_id: &str,
-        ) -> impl Future<Output = ()> + Send {
-            ready(())
-        }
     }
 
     impl Request {

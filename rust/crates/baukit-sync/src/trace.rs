@@ -33,8 +33,10 @@ use jiff::Timestamp;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+#[cfg(feature = "trace-validation")]
+use crate::pull::{lock_pull_guard, pull_window, read_counter};
 use crate::{
-    pull::{PullCursor, PullWindow, lock_pull_guard, open_pull_window, pull_window, read_counter},
+    pull::{PullCursor, PullWindow, open_pull_window},
     purge::{
         Candidate as PurgedRow, PullGuardError, PurgeError, PurgedTable, TombstoneTable,
         purge_tombstones_with,
@@ -156,6 +158,7 @@ impl SyncTrace {
         window
     }
 
+    #[cfg(feature = "trace-validation")]
     async fn traced_pull_window(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
@@ -183,6 +186,18 @@ impl SyncTrace {
                 window
             }
         }
+    }
+
+    #[cfg(not(feature = "trace-validation"))]
+    async fn traced_pull_window(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        owner_id: Uuid,
+        after: PullCursor,
+        pass_horizon: Option<i64>,
+        _isolation: PullIsolation,
+    ) -> Result<PullWindow, PullGuardError> {
+        open_pull_window(transaction, owner_id, after, pass_horizon).await
     }
 
     /// Commits a write transaction that stamped `rows` with `revision`, then logs
@@ -364,9 +379,7 @@ mod imp {
     use sqlx::{Postgres, Transaction};
     use uuid::Uuid;
 
-    use super::{
-        PullCursor, PullGuardError, PullIsolation, PullWindow, PurgedRow, SyncTraceError, TracedRow,
-    };
+    use super::{PullCursor, PullWindow, PurgedRow, SyncTraceError, TracedRow};
 
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
@@ -392,15 +405,6 @@ mod imp {
 
         pub(crate) fn finish(&self) -> impl Future<Output = Result<(), SyncTraceError>> + Send {
             ready(Ok(()))
-        }
-
-        pub(crate) fn begin(
-            &self,
-            _owner: Uuid,
-            _isolation: PullIsolation,
-            _window: &Result<PullWindow, PullGuardError>,
-        ) -> impl Future<Output = ()> + Send {
-            ready(())
         }
 
         pub(crate) fn read(
@@ -442,10 +446,6 @@ mod imp {
             _revision: i64,
         ) -> impl Future<Output = ()> + Send {
             ready(())
-        }
-
-        pub(crate) const fn enabled(&self) -> bool {
-            false
         }
 
         pub(crate) fn order(&self) -> impl Future<Output = Order<'_>> + Send {

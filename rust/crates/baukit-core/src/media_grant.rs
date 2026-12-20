@@ -939,6 +939,25 @@ mod tests {
             assert!(!text.contains(signature), "{text}");
         }
         assert!(rendered[0].contains(&fixture.key_id));
+        assert!(rendered[2].contains("MediaGrant"));
+        assert!(rendered[2].contains(&fixture.key_id));
+        assert!(rendered[2].contains(&grant.expires().to_string()));
+        assert!(rendered[2].contains(REDACTED));
         assert!(rendered[3].contains(REDACTED));
+    }
+
+    #[test]
+    fn sign_accepts_the_largest_ten_digit_expiry_and_rejects_eleven_digits() {
+        let corpus = corpus();
+        let keys = keys(&corpus);
+        let key = named(&keys, "current");
+        let grant = key
+            .sign("/media/clip.mp4", MAX_EXPIRES, MAX_EXPIRES - 60)
+            .expect("largest ten-digit expiry");
+        assert_eq!(grant.expires(), MAX_EXPIRES);
+        assert_eq!(
+            key.sign("/media/clip.mp4", MAX_EXPIRES + 1, MAX_EXPIRES - 60),
+            Err(MediaGrantError::InvalidQuery)
+        );
     }
 }
