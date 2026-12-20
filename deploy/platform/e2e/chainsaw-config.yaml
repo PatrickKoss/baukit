@@ -6,7 +6,7 @@ metadata:
   name: platform-e2e
 spec:
   execution:
-    parallel: 6
+    parallel: 4
   namespace:
     template:
       metadata:

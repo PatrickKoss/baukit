@@ -325,11 +325,10 @@ spec:
   serviceAccountName: kustomize-controller
   dependsOn:
     - name: e2e-baseline
-    - name: e2e-monitoring-crds
   interval: 10m
   retryInterval: 30s
   timeout: 15m
-  path: ./deploy/platform/e2e/overlay/components/kyverno
+  path: ./deploy/platform/overlays/local/components/kyverno
   prune: true
   wait: true
   sourceRef:
@@ -376,19 +375,6 @@ spec:
   sourceRef:
     kind: GitRepository
     name: baukit
-  patches:
-    - target:
-        version: v1
-        kind: ConfigMap
-        name: kyverno-monitoring-values
-        namespace: kyverno
-      patch: |-
-        $patch: delete
-        apiVersion: v1
-        kind: ConfigMap
-        metadata:
-          name: kyverno-monitoring-values
-          namespace: kyverno
 ---
 # The MetricTemplate CRD comes from the chart, so the templates apply in e2e-flagger-metrics.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
