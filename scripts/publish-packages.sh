@@ -81,7 +81,8 @@ for pkg in "${ORDER[@]}"; do
     continue
   fi
 
-  python3 scripts/check-package-dependencies.py "$dir"
+  # publish-npm runs without node_modules; publish-github-release already ran ts-check.
+  python3 scripts/check-package-dependencies.py --skip-exports "$dir"
   echo "== publishing @baukit/$pkg $version"
   # --ignore-scripts: dist/ is already built by the caller; `prepare` would
   # rebuild it once per package and roughly double the job runtime.

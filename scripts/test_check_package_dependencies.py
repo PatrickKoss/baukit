@@ -352,3 +352,7 @@ assert.deepEqual(cjs.verifyTicket(vector.ticket, fixture.jwks, {
             self.assertIn("@baukit/first", message)
             self.assertIn("@baukit/second", message)
             self.assertLess(message.index("@baukit/first"), message.index("@baukit/second"))
+
+    def test_publish_packages_skips_packed_export_runtime_loading(self) -> None:
+        script = (check.ROOT / "scripts/publish-packages.sh").read_text(encoding="utf-8")
+        self.assertIn('check-package-dependencies.py --skip-exports "$dir"', script)
