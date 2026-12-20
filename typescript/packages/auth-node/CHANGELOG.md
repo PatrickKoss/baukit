@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.51.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.1 train.
+- Updated dependencies
+  - @baukit/async@0.51.1
+  - @baukit/type-guards@0.51.1
+
 ## 0.51.0
 
 ### Minor Changes

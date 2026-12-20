@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 0.51.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.1 train.
+- Updated dependencies
+  - @baukit/a11y-core@0.51.1
+  - @baukit/ui-tokens@0.51.1
+
 ## 0.51.0
 
 - `useGoUp(destination)` from `@baukit/navigation/expo-router` is the action of a button that names its destination, such as "Back to items". It pops to the destination when a screen below in the stack shows it and replaces the current screen with it otherwise, on Android, iOS and the web. `useGoBack` follows browser history on the web, so in a section that reopened on its last detail screen it opened the screen the user came from instead of the list.

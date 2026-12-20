@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-19
+
 ## [0.51.0] - 2026-12-18
 
 ## [0.50.0] - 2026-12-17
