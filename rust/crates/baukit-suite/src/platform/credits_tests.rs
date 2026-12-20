@@ -310,7 +310,7 @@ async fn start_max_amount_hub(
         ..Default::default()
     };
     let guarded = GuardedClient::new(
-        "hub",
+        "suite-peer",
         EgressOptions::default()
             .with_policy(AddressPolicy::AllowLoopback)
             .with_error_body_limit(1024)
