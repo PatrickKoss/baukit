@@ -122,7 +122,7 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-gate/mutants/last-nightly-sha
@@ -270,7 +270,7 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
       - env:
           BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
           BAUKIT_MUTANTS_BLOCKING_ONLY: "1"
@@ -310,7 +310,7 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
       - env:
           BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
           BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"

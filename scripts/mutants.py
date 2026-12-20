@@ -95,7 +95,7 @@ NIGHT_JOBS = 12
 NIGHT_SHARDS = 144
 NIGHTS = NIGHT_SHARDS // NIGHT_JOBS
 CRITICAL_NIGHT_JOBS = 4
-CRITICAL_NIGHT_SHARDS = 56
+CRITICAL_NIGHT_SHARDS = 84
 CRITICAL_NIGHTS = CRITICAL_NIGHT_SHARDS // CRITICAL_NIGHT_JOBS
 # Ends before the 360 minutes of the nightly job, so the run can still say what it left out.
 NIGHT_LIMIT_SECONDS = 330 * 60
@@ -1389,11 +1389,36 @@ def parse_shard_spec(spec: str) -> tuple[int, int]:
     return index, total
 
 
+def ts_package_lines(package: str) -> int:
+    src = ROOT / PACKAGES / package / "src"
+    if not src.is_dir():
+        return 0
+    total = 0
+    for path in src.rglob("*.ts*"):
+        if not path.is_file() or path.suffix not in {".ts", ".tsx"}:
+            continue
+        relative = path.relative_to(ROOT / PACKAGES / package).as_posix()
+        if TS_SKIPPED.search(relative) or relative.endswith((".spec.ts", ".spec.tsx")):
+            continue
+        total += sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    return total
+
+
+def shard_ts_packages(packages: list[str], index: int, total: int) -> list[str]:
+    ranked = sorted(packages, key=lambda pkg: (-ts_package_lines(pkg), pkg))
+    bins: list[tuple[int, list[str]]] = [(0, []) for _ in range(total)]
+    for pkg in ranked:
+        weight = ts_package_lines(pkg)
+        slot = min(range(total), key=lambda i: (bins[i][0], i))
+        bins[slot] = (bins[slot][0] + weight, [*bins[slot][1], pkg])
+    return sorted(bins[index - 1][1])
+
+
 def ts_full(arguments: argparse.Namespace) -> int:
     packages = arguments.package or mutated_packages()
     if arguments.shard:
         index, total = parse_shard_spec(arguments.shard)
-        packages = sorted(packages)[index - 1 :: total]
+        packages = shard_ts_packages(packages, index, total)
     had_incremental = any(
         (ROOT / PACKAGES / package / "reports" / "stryker-incremental.json").is_file()
         for package in packages
@@ -1451,7 +1476,10 @@ def main(argv: list[str] | None = None) -> int:
     full.add_argument(
         "--blocking-only",
         action="store_true",
-        help="mutate only proof-guarded and kernel files on the 7-night critical cycle",
+        help=(
+            f"mutate only proof-guarded and kernel files on the "
+            f"{CRITICAL_NIGHTS}-night critical cycle"
+        ),
     )
     full.add_argument(
         "--date", type=date.fromisoformat, help="date for --nightly-job; default today in UTC"

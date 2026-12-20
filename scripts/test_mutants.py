@@ -555,6 +555,22 @@ class WorkspaceTargetAndTsFullTest(unittest.TestCase):
                 self.assertEqual(calls[-1], (["b-pkg", "d-pkg"], ["--force"]))
                 self.assertIn("ts", mutants.load_timing(root / mutants.STATE))
 
+    def test_shard_ts_packages_balances_unequal_packages_by_source_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sizes = {"alpha": 100, "beta": 90, "gamma": 20, "delta": 15}
+            for pkg, count in sizes.items():
+                src = root / mutants.PACKAGES / pkg / "src"
+                src.mkdir(parents=True)
+                (src / "index.ts").write_text(
+                    "".join(f"export const v{i} = {i};\n" for i in range(count))
+                )
+            with mock.patch.object(mutants, "ROOT", root):
+                shard1 = mutants.shard_ts_packages(sorted(sizes), 1, 2)
+                shard2 = mutants.shard_ts_packages(sorted(sizes), 2, 2)
+                self.assertEqual(shard1, ["alpha", "delta"])
+                self.assertEqual(shard2, ["beta", "gamma"])
+
 
 if __name__ == "__main__":
     unittest.main()
