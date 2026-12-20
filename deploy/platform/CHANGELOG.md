@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-12-20
+
 ## [0.51.1] - 2026-12-19
 
 - `amazon/aws-cli` moves from `2.43.7` to `2.44.5` (`sha256:ac9e777b...7af12d0835`), clearing all 14 expat findings from `lint/image-findings.toml`.

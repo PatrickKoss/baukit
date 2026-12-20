@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-12-20
+
 ## [0.51.1] - 2026-12-19
 
 {% if context.quality_strict %}- `BAUKIT_GATE_REMOTE=prefer` sends remote-capable steps to a free host from `gate-hosts.toml` right away without waiting for local host pressure, and remote hosts keep warm Cargo and pnpm caches across runs. Copy `scripts/gate_remote.py`, `scripts/gate_remote_host.py`, `scripts/gate_remote.test.py`, `scripts/quality-gate.sh` and `docs/gate-remote-hosts.md`.
