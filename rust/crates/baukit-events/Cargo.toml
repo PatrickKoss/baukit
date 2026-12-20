@@ -10,6 +10,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
+autotests = false
 
 [lints]
 workspace = true
@@ -18,3 +19,11 @@ workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "generated"
+path = "tests/generated.rs"

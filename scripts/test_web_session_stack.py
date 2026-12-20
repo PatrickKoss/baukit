@@ -433,8 +433,10 @@ class WebSessionStackTest(unittest.TestCase):
         deleted = [(path, auth) for method, path, auth, _ in kc_events if method == "DELETE"]
         self.assertEqual(deleted, [(f"/admin/realms/{realm_name}", "Bearer admin-tok")])
 
-        stack_env = captured_env[0]
+        stack_env, web_port = captured_env[0]
         assert isinstance(stack_env, STACK.StackEnvironment)
+        assert isinstance(web_port, int)
+        self.assertGreater(web_port, 0)
         expected_issuer = f"http://127.0.0.1:{kc_port}/realms/{realm_name}"
         self.assertEqual(
             stack_env.backend["DEMO_APP__DATABASE__URL"],
@@ -449,6 +451,12 @@ class WebSessionStackTest(unittest.TestCase):
         self.assertEqual(stack_env.web["BAUKIT_WEB_OIDC_ISSUER"], expected_issuer)
         self.assertEqual(stack_env.playwright["E2E_KEYCLOAK_REALM"], realm_name)
         self.assertEqual(stack_env.playwright["E2E_KEYCLOAK_URL"], f"http://127.0.0.1:{kc_port}")
+        self.assertEqual(stack_env.playwright["E2E_WEB_PORT"], str(web_port))
+        self.assertTrue(
+            stack_env.playwright["E2E_STACK_STORAGE_STATE"].endswith(
+                f"stack-auth-state-{web_port}.json"
+            )
+        )
 
     def _run_shared_services_case(self, *, fail_run: bool) -> None:
         kc_port, kc_events = _start_fake_keycloak(self)
@@ -464,8 +472,9 @@ class WebSessionStackTest(unittest.TestCase):
             _binaries: Path,
             _ports: object,
             stack_env: object = None,
+            web_port: int = STACK.WEB_PORT,
         ) -> None:
-            captured_env.append(stack_env)
+            captured_env.append((stack_env, web_port))
             if fail_run:
                 raise RuntimeError("playwright failed")
 

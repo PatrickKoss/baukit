@@ -1,4 +1,3 @@
-#![cfg(test)]
 //! The jobs lifecycle as a proptest state machine on PostgreSQL.
 //!
 //! A reference model of `job_outbox` runs beside the real `PostgresJobStore`.

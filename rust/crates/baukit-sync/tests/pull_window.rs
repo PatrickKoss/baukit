@@ -1,4 +1,3 @@
-#![cfg(test)]
 //! F-06/F-07 regressions, the pull-conformance helper, and the P-11 sync state machine.
 use std::{
     collections::BTreeMap,

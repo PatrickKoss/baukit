@@ -18,11 +18,18 @@ OFFLINE = "qa: foreign emulator-5800 went offline on the shared adb server"
 class MaestroForeignRetryTests(unittest.TestCase):
     setUp = qa.AndroidQaTests.setUp
     executable = qa.AndroidQaTests.executable
+    owned = qa.AndroidQaTests.owned
+    flows = qa.AndroidQaTests.flows
     run_script = qa.AndroidQaTests.run_script
     sharded = qa.AndroidQaTests.sharded
 
     def run_mode(self, mode):
-        result = self.sharded(FAKE_MAESTRO, MODE=mode, COUNT=str(self.root / "count"))
+        self.owned()
+        self.flows("a-first.yaml")
+        self.executable(self.tools / "maestro", FAKE_MAESTRO)
+        result = self.run_script(
+            "run-maestro.sh", "android", MODE=mode, COUNT=str(self.root / "count")
+        )
         runs = [line for line in self.events.read_text().splitlines() if line.startswith("maestro")]
         return result, len(runs)
 

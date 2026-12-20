@@ -67,22 +67,27 @@ trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-vali
 [[bin]]
 name = "api"
 path = "src/bin/api.rs"
+test = false
 
 [[bin]]
 name = "migrate"
 path = "src/bin/migrate.rs"
+test = false
 
 [[bin]]
 name = "openapi"
 path = "src/bin/openapi.rs"
+test = false
 {% if context.worker %}
 [[bin]]
 name = "worker"
 path = "src/bin/worker.rs"
+test = false
 {% else %}
 [[bin]]
 name = "purge"
 path = "src/bin/purge.rs"
+test = false
 {% endif %}
 
 [[test]]

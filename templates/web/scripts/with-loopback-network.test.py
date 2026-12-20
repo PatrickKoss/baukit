@@ -96,6 +96,52 @@ class WithLoopbackNetworkTest(unittest.TestCase):
             self.assertIn("unavailable", result.stderr)
             self.assertFalse(marker.exists())
 
+    def test_prefers_pid_namespace_and_falls_back_when_mount_proc_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory) / "unshare-calls"
+            shim = Path(directory) / "unshare"
+            shim.write_text(
+                """#!/bin/sh
+echo "$*" >> "__CALLS__"
+case "$*" in
+  *--mount-proc*)
+    [ "${ALLOW_MOUNT_PROC:-0}" = "1" ] || exit 1
+    ;;
+esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --*) shift ;;
+    *) break ;;
+  esac
+done
+[ "$1" = true ] && exit 0
+exit 0
+""".replace("__CALLS__", str(calls)),
+                encoding="utf-8",
+            )
+            shim.chmod(0o755)
+            base_env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
+
+            result = run("true", env={**base_env, "ALLOW_MOUNT_PROC": "1"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = calls.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(
+                any("--pid --fork --mount-proc --kill-child" in line for line in lines),
+                lines,
+            )
+
+            calls.unlink()
+            fallback = run("true", env={**base_env, "ALLOW_MOUNT_PROC": "0"})
+            self.assertEqual(fallback.returncode, 0, fallback.stderr)
+            fallback_lines = calls.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("--mount-proc" in line for line in fallback_lines))
+            self.assertTrue(
+                any(
+                    line.startswith("--user --map-root-user --net sh -c") for line in fallback_lines
+                ),
+                fallback_lines,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

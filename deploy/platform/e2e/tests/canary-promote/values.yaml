@@ -1,9 +1,5 @@
-# The echo app with a Flagger Canary that queries the platform Prometheus directly. The test
-# namespace is not a tenant, so it needs no tenant-metrics-proxy. Short intervals keep each
-# analysis near a minute. The echo counts the requests it answers, so canary.traffic alone gives
-# the checks their samples.
 fullnameOverride: echo
-product: e2e-canary
+product: e2e-canary-promote
 deploymentEnvironment: local
 api:
   image:
@@ -20,7 +16,6 @@ migration:
 networkPolicy:
   dns:
     k3sCompatible: true
-  # canary_trace.py has each echo track post a span to the collector's OTLP/HTTP port.
   additionalEgress:
     - to:
         - namespaceSelector:
@@ -36,19 +31,18 @@ serviceMonitor:
   enabled: true
   interval: 5s
   scrapeTimeout: 4s
-# Only exact paths, so a 404 next to an MCP path shows that Flagger's route keeps them exact.
 route:
   enabled: true
   hosts:
-    - host: echo-canary.localhost
+    - host: echo-canary-promote.localhost
       paths:
         - path: /
           pathType: Exact
 mcp:
   enabled: true
-  resourceUrl: https://echo-canary.localhost/mcp
+  resourceUrl: https://echo-canary-promote.localhost/mcp
   issuer: https://identity.localhost
-  allowedHosts: [echo-canary.localhost]
+  allowedHosts: [echo-canary-promote.localhost]
 autoscaling:
   enabled: true
   minReplicas: 1

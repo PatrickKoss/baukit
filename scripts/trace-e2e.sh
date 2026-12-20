@@ -186,29 +186,31 @@ build_images() {
   bake_file=$(mktemp "${TMPDIR:-/tmp}/trace-e2e-bake.XXXXXX.json")
   trap 'rm -f -- "${bake_file:-}"' EXIT INT TERM
   python3 - "$fixture" "$repository" "$tag" "$REPO/rust" \
-    "${BAUKIT_BUILDKIT_CACHE_FROM:-}" "${BAUKIT_BUILDKIT_CACHE_TO:-}" >"$bake_file" <<'PY'
+    "${BAUKIT_BUILDKIT_CACHE_FROM:-}" "${BAUKIT_BUILDKIT_CACHE_TO:-}" "${CARGO_BUILD_JOBS:-}" >"$bake_file" <<'PY'
 import json
 import sys
 
-fixture, repository, tag, baukit_destination, cache_from, cache_to = sys.argv[1:7]
+fixture, repository, tag, baukit_destination, cache_from, cache_to, cargo_build_jobs = sys.argv[1:8]
+SHARED_CACHE_SUFFIX = "trace-fixture"
 
 
-def scoped_cache(spec: str, target: str) -> str:
+def shared_cache(spec: str) -> str:
     parts = [part.strip() for part in spec.split(",") if part.strip()]
     kind = next((part.split("=", 1)[1] for part in parts if part.startswith("type=")), "")
     if kind == "gha":
         for idx, part in enumerate(parts):
             if part.startswith("scope="):
-                parts[idx] = f"{part}-{target}"
+                if not part.endswith(f"-{SHARED_CACHE_SUFFIX}"):
+                    parts[idx] = f"{part}-{SHARED_CACHE_SUFFIX}"
                 return ",".join(parts)
-        parts.append(f"scope=trace-fixture-{target}")
+        parts.append(f"scope={SHARED_CACHE_SUFFIX}")
         return ",".join(parts)
     if kind == "local":
         updated = False
         for idx, part in enumerate(parts):
             if part.startswith(("src=", "dest=")):
                 key, value = part.split("=", 1)
-                parts[idx] = f"{key}={value.rstrip('/')}/{target}"
+                parts[idx] = f"{key}={value.rstrip('/')}/{SHARED_CACHE_SUFFIX}"
                 updated = True
         if updated:
             return ",".join(parts)
@@ -216,10 +218,23 @@ def scoped_cache(spec: str, target: str) -> str:
         for idx, part in enumerate(parts):
             if part.startswith("ref="):
                 key, value = part.split("=", 1)
-                parts[idx] = f"{key}={value}-{target}"
+                parts[idx] = f"{key}={value}-{SHARED_CACHE_SUFFIX}"
                 return ",".join(parts)
     return spec
 
+
+build_args = {
+    "BAUKIT_TRACE_VALIDATION": "1",
+    "BACKEND_CONTEXT": "backend",
+    "LIMITS_FILE": "limits.json",
+    "BAUKIT_CONTEXT": "baukit-rust",
+    "BAUKIT_DESTINATION": baukit_destination,
+}
+if cargo_build_jobs:
+    build_args["CARGO_BUILD_JOBS"] = cargo_build_jobs
+
+shared_from = [shared_cache(cache_from)] if cache_from else None
+shared_to = [shared_cache(cache_to)] if cache_to else None
 
 targets = {}
 for name in ("api", "worker", "migrate"):
@@ -229,18 +244,12 @@ for name in ("api", "worker", "migrate"):
         "dockerfile": "backend/Dockerfile",
         "target": name,
         "tags": [f"{image}:{tag}"],
-        "args": {
-            "BAUKIT_TRACE_VALIDATION": "1",
-            "BACKEND_CONTEXT": "backend",
-            "LIMITS_FILE": "limits.json",
-            "BAUKIT_CONTEXT": "baukit-rust",
-            "BAUKIT_DESTINATION": baukit_destination,
-        },
+        "args": dict(build_args),
     }
-    if cache_from:
-        entry["cache-from"] = [scoped_cache(cache_from, name)]
-    if cache_to:
-        entry["cache-to"] = [scoped_cache(cache_to, name)]
+    if shared_from:
+        entry["cache-from"] = list(shared_from)
+    if shared_to and name == "api":
+        entry["cache-to"] = list(shared_to)
     targets[name] = entry
 
 json.dump({"group": {"default": {"targets": ["api", "worker", "migrate"]}}, "target": targets}, sys.stdout, indent=2)

@@ -89,7 +89,3 @@ metrics-util.workspace = true
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
-
-[[test]]
-name = "api_token_activity"
-path = "tests/api_token_activity.rs"

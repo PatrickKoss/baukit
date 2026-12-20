@@ -55,3 +55,19 @@ ref_option = "warn"
 unnecessary_box_returns = "warn"
 rc_buffer = "warn"
 rc_mutex = "warn"
+
+[profile.dev]
+debug = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+[profile.debugger.package."*"]
+debug = "full"

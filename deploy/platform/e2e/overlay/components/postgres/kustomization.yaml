@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../overlays/local/components/postgres
+patches:
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: postgres-restore-test
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: postgres-restore-test
+        namespace: postgres
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: restore-test
+                    env:
+                      - name: POLL_SECONDS
+                        value: "3"
+                  - name: read-sentinel
+                    env:
+                      - name: POLL_SECONDS
+                        value: "3"

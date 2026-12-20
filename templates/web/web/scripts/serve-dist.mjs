@@ -326,6 +326,16 @@ function createDistServer({ dir = 'dist', root, env = process.env, csp } = {}) {
   );
   const runtime = loadRuntimeContext(distRoot, webRoot, env);
   const context = csp === undefined ? runtime : { ...runtime, csp };
+  const fileCache = new Map();
+
+  function readCachedFile(filePath) {
+    let buffer = fileCache.get(filePath);
+    if (buffer === undefined) {
+      buffer = readFileSync(filePath);
+      fileCache.set(filePath, buffer);
+    }
+    return buffer;
+  }
 
   return createServer((request, response) => {
     const method = request.method ?? 'GET';
@@ -381,7 +391,7 @@ function createDistServer({ dir = 'dist', root, env = process.env, csp } = {}) {
     sendResponse(response, method, {
       status: 200,
       headers: { ...headers, 'Cache-Control': cacheControl, 'Content-Type': contentType },
-      body: readFileSync(resolved.filePath),
+      body: readCachedFile(resolved.filePath),
     });
   });
 }

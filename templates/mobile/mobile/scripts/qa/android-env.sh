@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export ADB_LOCAL_TRANSPORT_MAX_PORT=5811
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 action="${1:-start}"
@@ -162,9 +163,19 @@ sdk_complete || {
   exit 1
 }
 
-renderer_threads="${BAUKIT_QA_RENDERER_THREADS:-4}"
+renderer_threads="${BAUKIT_QA_RENDERER_THREADS:-2}"
 [[ "$renderer_threads" =~ ^[1-9][0-9]*$ ]] || {
   echo "qa: BAUKIT_QA_RENDERER_THREADS must be a positive integer" >&2
+  exit 2
+}
+emulator_memory_mb="${BAUKIT_QA_ANDROID_MEMORY_MB:-2048}"
+[[ "$emulator_memory_mb" =~ ^[1-9][0-9]*$ ]] || {
+  echo "qa: BAUKIT_QA_ANDROID_MEMORY_MB must be a positive integer" >&2
+  exit 2
+}
+emulator_cores="${BAUKIT_QA_ANDROID_CORES:-2}"
+[[ "$emulator_cores" =~ ^[1-9][0-9]*$ ]] || {
+  echo "qa: BAUKIT_QA_ANDROID_CORES must be a positive integer" >&2
   exit 2
 }
 
@@ -341,6 +352,12 @@ launch_emulator() {
     -no-snapshot-save
     -no-audio
     -no-boot-anim
+    -no-metrics
+    -camera-back none
+    -camera-front none
+    -skip-adb-auth
+    -memory "$emulator_memory_mb"
+    -cores "$emulator_cores"
     -gpu "$gpu_mode"
   )
   if [[ -n "$emulator_features" ]]; then
@@ -601,6 +618,7 @@ acquire_devices() {
     : >"$local_fallback"
   fi
   if warm_pool_enabled; then
+    admit_gate_emulators || true
     acquire_warm_pool_devices
     return
   fi

@@ -1589,6 +1589,7 @@ class Runner:
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 env=environment,
+                start_new_session=True,
             )
             self.processes[step.name] = process
             self.launched.add(step.name)
@@ -1681,17 +1682,25 @@ def interrupt_grace(environment: dict[str, str]) -> float:
         return INTERRUPT_GRACE_SECONDS
 
 
-def live_parents() -> dict[int, int]:
-    """Map each live, non-zombie pid to its parent pid."""
+def live_processes() -> tuple[dict[int, int], dict[int, int]]:
+    """Map each live, non-zombie pid to its parent pid and process group id."""
     listing = run_process(
-        ["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True
+        ["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True
     ).stdout
     parents = {}
+    pgids = {}
     for line in listing.splitlines():
-        pid, parent, state, *_ = [*line.split(), "", "", ""]
+        pid, parent, pgid, state, *_ = [*line.split(), "", "", "", ""]
         if state and not state.startswith("Z"):
-            parents[int(pid)] = int(parent)
-    return parents
+            pid_int = int(pid)
+            parents[pid_int] = int(parent)
+            pgids[pid_int] = int(pgid)
+    return parents, pgids
+
+
+def live_parents() -> dict[int, int]:
+    """Map each live, non-zombie pid to its parent pid."""
+    return live_processes()[0]
 
 
 def tree_of(roots: list[int], parents: dict[int, int]) -> set[int]:
@@ -1704,6 +1713,16 @@ def tree_of(roots: list[int], parents: dict[int, int]) -> set[int]:
     return tree
 
 
+def group_members(groups: set[int], pgids: dict[int, int]) -> set[int]:
+    return {pid for pid, pgid in pgids.items() if pgid in groups}
+
+
+def signal_groups(groups: set[int], signum: int) -> None:
+    for pgid in groups:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signum)
+
+
 def signal_all(pids: set[int], signum: int) -> None:
     for pid in pids:
         with contextlib.suppress(ProcessLookupError):
@@ -1711,18 +1730,25 @@ def signal_all(pids: set[int], signum: int) -> None:
 
 
 def end_process_trees(roots: list[int], grace: float) -> None:
-    """SIGTERM every process under the roots, then SIGKILL what outlives the grace.
+    """SIGTERM every process under the roots and their process groups, then SIGKILL stragglers.
 
     A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
     trap, so it gets the whole grace.
     """
-    tree = tree_of(roots, live_parents())
+    own_pgrp = os.getpgrp()
+    parents, pgids = live_processes()
+    groups = {root for root in roots if pgids.get(root) == root and root != own_pgrp}
+    tree = tree_of(roots, parents) | group_members(groups, pgids)
+    signal_groups(groups, signal.SIGTERM)
     signal_all(tree, signal.SIGTERM)
     deadline = time.monotonic() + grace
-    tree = tree_of(list(tree), live_parents())
+    parents, pgids = live_processes()
+    tree = tree_of(list(tree), parents) | group_members(groups, pgids)
     while tree and time.monotonic() < deadline:
         time.sleep(CANCEL_POLL_SECONDS)
-        tree = tree_of(list(tree), live_parents())
+        parents, pgids = live_processes()
+        tree = tree_of(list(tree), parents) | group_members(groups, pgids)
+    signal_groups(groups, signal.SIGKILL)
     signal_all(tree, signal.SIGKILL)
 
 
@@ -1786,7 +1812,7 @@ WORKER_VARIABLES = (
     "BAUKIT_QA_NATIVE_JOBS",
 )
 NEXTEST_THREADS_VARIABLE = "NEXTEST_TEST_THREADS"
-DEFAULT_WORKER_CAPS = {"E2E_WORKERS": 8}
+DEFAULT_WORKER_CAPS = {"E2E_WORKERS": 4}
 
 
 def worker_caps(settings: dict) -> dict[str, int]:

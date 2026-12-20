@@ -1,4 +1,3 @@
-#![cfg(test)]
 use axum::{
     Router,
     body::Body,
@@ -25,8 +24,7 @@ use baukit_suite::ports::*;
 use baukit_suite::services::*;
 use baukit_test::SeededSecretRng;
 
-#[path = "support/ring.rs"]
-mod ring;
+use crate::ring;
 
 struct TestPorts;
 impl SuitePorts for TestPorts {

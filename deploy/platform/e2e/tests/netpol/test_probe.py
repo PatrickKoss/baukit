@@ -455,5 +455,96 @@ class HelperTests(unittest.TestCase):
             cluster.exec("ns", POD, "true")
 
 
+class GroupRowsTests(unittest.TestCase):
+    @staticmethod
+    def rules_for(pod_name: str, namespace: str = "ns") -> str:
+        return (
+            f"-A KUBE-ROUTER-FORWARD -s {POD_IP}/32 "
+            f'-m comment --comment "{namespace}/{pod_name} out" -j KUBE-POD-FW-X\n'
+            f'-A KUBE-POD-FW-X -m comment --comment "{namespace}/{pod_name} reject" -j REJECT\n'
+        )
+
+    @mock.patch.object(probe.time, "sleep", lambda _: None)
+    def test_run_matrix_shares_one_pod_per_source_identity_and_probes_every_row(self):
+        matrix = (
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {service: svc.dest, port: 80}\n"
+            "  expect: deny\n"
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {service: svc.dest, port: 80}\n"
+            "  expect: allow\n"
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {host: node, port: 6443}\n"
+            "  expect: allow\n"
+            "- from: {namespace: ns, labels: {app: b}}\n"
+            "  to: {service: svc.dest, port: 80}\n"
+            "  expect: deny\n"
+        )
+        rows = netpol_matrix.parse(matrix)
+        rules = self.rules_for("netpol-probe-1") + self.rules_for("netpol-probe-4")
+        runner = FakeRunner(connects=[1, 0, 0, 1], rules=rules)
+        outcomes = probe.run_matrix(probe.Cluster(runner), rows, workers=1, prefix=probe.POD_PREFIX)
+        self.assertEqual([o.status for o in outcomes], ["PASS", "PASS", "PASS", "PASS"])
+        self.assertEqual(len(runner.ran(" create ")), 2)
+        self.assertEqual(len(runner.ran(" nc ")), 4)
+
+    @mock.patch.object(probe.time, "sleep", lambda _: None)
+    def test_a_probe_error_on_one_row_does_not_abort_sibling_rows_in_the_same_pod(self):
+        matrix = (
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {service: svc.dest, port: 80}\n"
+            "  expect: deny\n"
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {host: node, port: 6443}\n"
+            "  expect: allow\n"
+        )
+        rows = netpol_matrix.parse(matrix)
+        runner = FakeRunner(connects=[0], endpoints=False, rules=self.rules_for("netpol-probe-1"))
+        outcomes = probe.run_matrix(probe.Cluster(runner), rows, workers=1, prefix=probe.POD_PREFIX)
+        self.assertEqual([o.status for o in outcomes], ["ERROR", "PASS"])
+        self.assertEqual(len(runner.ran(" create ")), 1)
+
+    @mock.patch.object(probe.time, "sleep", lambda _: None)
+    def test_a_chain_drop_mid_group_reruns_remaining_rows_in_a_fresh_pod(self):
+        matrix = (
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {host: node, port: 6443}\n"
+            "  expect: allow\n"
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {host: node, port: 10250}\n"
+            "  expect: deny\n"
+        )
+        rows = netpol_matrix.parse(matrix)
+        r1 = self.rules_for("netpol-probe-1")
+        r2 = self.rules_for("netpol-probe-2")
+        runner = FakeRunner(connects=[0, 0, 1], rules=[r1, r1, "", r2, r2])
+        outcomes = probe.run_matrix(probe.Cluster(runner), rows, workers=1, prefix=probe.POD_PREFIX)
+        self.assertEqual([o.status for o in outcomes], ["PASS", "PASS"])
+        self.assertEqual(len(runner.ran(" create ")), 2)
+        self.assertEqual(len(runner.ran(" nc ")), 3)
+
+    def test_across_nodes_splits_groups_by_avoid_nodes(self):
+        matrix = (
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {service: svc.dest, port: 80}\n"
+            "  expect: allow\n"
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {service: svc.dest, port: 80}\n"
+            "  expect: deny\n"
+            "- from: {namespace: ns, labels: {app: a}}\n"
+            "  to: {host: node, port: 6443}\n"
+            "  expect: allow\n"
+        )
+        rows = netpol_matrix.parse(matrix)
+        cluster = probe.Cluster(ThreeNodeRunner(endpoint_nodes=("agent-0",)))
+        groups, errors = probe.group_rows(cluster, rows, probe.load_nodes(cluster))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(
+            [(len(bucket), avoid) for bucket, avoid in groups],
+            [(2, ("agent-0",)), (1, ("server-0",))],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

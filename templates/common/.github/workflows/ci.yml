@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   generated-scripts:
     name: Generated repository scripts
@@ -101,26 +104,38 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
+          key: {% raw %}${{ runner.os }}-${{ runner.arch }}{% endraw %}-baukit-cli-{{ context.template_version }}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
           cache: false
           install_args: aqua:ast-grep/ast-grep
       - name: Check the product with baukit doctor
+        env:
+          CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
         run: |
           git clone --branch v{{ context.template_version }} --depth 1 https://github.com/PatrickKoss/baukit.git "$RUNNER_TEMP/baukit"
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- doctor
 {% if context.web %}      - name: Check the generated web image files
+        env:
+          CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
         run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- generate dockerfile --check
 {% endif %}{% if context.backend %}      - name: Install the helm, kustomize and kyverno versions Baukit pins
         run: |
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
 {% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks, the architecture description and the docs with baukit check
+        env:
+          CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
         run: |
           docs_rule=$(python3 -c 'import tomllib; print("docs" if tomllib.load(open("baukit.toml", "rb")).get("quality", {}).get("docs_policy") == "enforce" else "")')
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
       - name: Check the TLA+ models and their golden traces
+        env:
+          CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
         run: |
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models check
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models trace

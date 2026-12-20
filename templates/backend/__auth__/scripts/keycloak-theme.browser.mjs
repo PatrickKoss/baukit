@@ -21,6 +21,19 @@ const adminUsername = requiredEnvironment('KEYCLOAK_ADMIN_USERNAME');
 const adminPassword = requiredEnvironment('KEYCLOAK_ADMIN_PASSWORD');
 const testUsername = requiredEnvironment('KEYCLOAK_TEST_USERNAME');
 const testPassword = requiredEnvironment('KEYCLOAK_TEST_PASSWORD');
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
 
 function requiredEnvironment(name) {
   const value = process.env[name];
@@ -424,7 +437,26 @@ const client = await webClient();
 const redirectUri = redirectAddress(client);
 const originalRealm = await realm();
 assert.equal(originalRealm.loginTheme, loginTheme);
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: CHROMIUM_LAUNCH_ARGS });
+let browserClosed = false;
+async function closeBrowser() {
+  if (browserClosed) return;
+  browserClosed = true;
+  await browser.close().catch(() => undefined);
+}
+for (const [signal, status] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+]) {
+  process.once(signal, () => {
+    void Promise.race([
+      closeBrowser(),
+      new Promise((resolve) => setTimeout(resolve, 3_000)),
+    ]).finally(() => {
+      process.exit(status);
+    });
+  });
+}
 try {
   for (const browserTest of [
     testEmptyLogin,
@@ -454,5 +486,5 @@ try {
     webAuthnPolicyPasswordlessPasskeysEnabled:
       originalRealm.webAuthnPolicyPasswordlessPasskeysEnabled,
   });
-  await browser.close();
+  await closeBrowser();
 }

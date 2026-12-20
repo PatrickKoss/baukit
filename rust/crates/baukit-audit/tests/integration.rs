@@ -6,4 +6,5 @@ mod consent_event;
 mod maintenance_clock;
 mod maintenance_job;
 mod postgres;
+mod vectors;
 mod verification;

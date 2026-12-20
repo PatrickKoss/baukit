@@ -1,4 +1,3 @@
-#![cfg(test)]
 use baukit_events::{EVENT_SCHEMA_VERSION, EventEnvelope, wire_instant};
 use jiff::Timestamp;
 use serde_json::{Map, json};

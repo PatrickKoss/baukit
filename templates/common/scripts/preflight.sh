@@ -103,10 +103,21 @@ if [ "$has_playwright" = "true" ]; then
   )
 
   if ! check_playwright_browsers; then
-    (
-      cd "$repository_root/web"
-      install_playwright_browsers
-    )
+    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+    if command -v flock >/dev/null 2>&1; then
+      (
+        flock 9
+        if ! check_playwright_browsers; then
+          cd "$repository_root/web"
+          install_playwright_browsers
+        fi
+      ) 9>"$PLAYWRIGHT_BROWSERS_PATH/.install.lock"
+    else
+      (
+        cd "$repository_root/web"
+        install_playwright_browsers
+      )
+    fi
     if ! check_playwright_browsers; then
       echo 'preflight: Playwright browser executables are missing from PLAYWRIGHT_BROWSERS_PATH.' >&2
       exit 1

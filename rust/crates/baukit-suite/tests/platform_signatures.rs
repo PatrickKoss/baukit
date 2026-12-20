@@ -1,6 +1,3 @@
-#![cfg(test)]
-#![cfg(feature = "platform")]
-
 use baukit_core::clock::Clock;
 use baukit_core::webhook_signature::{sign_webhook_hmac_sha256, verify_webhook_hmac_sha256};
 use serde::Deserialize;

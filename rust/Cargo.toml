@@ -108,7 +108,7 @@ tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
 url = "2.5.8"
-utoipa = { version = "6.0.0", features = ["axum_extras", "time"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time"] }
 uuid = { version = "1.27.0", features = ["v4", "v7", "serde"] }
 zeroize = "1.9.0"
 
@@ -157,10 +157,17 @@ rc_buffer = "warn"
 rc_mutex = "warn"
 
 [profile.dev]
-debug = "line-tables-only"
-
-[profile.test]
-debug = "line-tables-only"
+debug = false
 
 [profile.dev.package."*"]
-debug = 0
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+[profile.debugger.package."*"]
+debug = "full"

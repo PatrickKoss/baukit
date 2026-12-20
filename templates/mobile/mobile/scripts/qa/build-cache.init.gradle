@@ -41,6 +41,7 @@ settingsEvaluated { settings ->
   settings.buildCache {
     local {
       setDirectory(cacheDir)
+      removeUnusedEntriesAfterDays = 7
     }
   }
 }

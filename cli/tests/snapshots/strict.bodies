@@ -2095,7 +2095,7 @@ priority = 0
 target
 .git
 
-=== 2929 backend/Cargo.toml
+=== 2990 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -2139,7 +2139,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.53.2", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
-utoipa = { version = "6.0.0", features = ["uuid"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time", "uuid"] }
 uuid = { version = "1.27.0", features = ["v4", "v5", "v7", "serde"] }
 
 snapshot-app-domain = { path = "crates/snapshot-app-domain" }
@@ -2193,13 +2193,16 @@ rc_buffer = "warn"
 rc_mutex = "warn"
 
 [profile.dev]
-debug = "line-tables-only"
+debug = false
 
 [profile.dev.package."*"]
 debug = false
 
 [profile.test]
 debug = false
+
+[profile.release]
+strip = "debuginfo"
 
 [profile.debugger]
 inherits = "dev"
@@ -2306,7 +2309,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 1801 backend/crates/snapshot-app-bin/Cargo.toml
+=== 1853 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -2360,18 +2363,22 @@ trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-vali
 [[bin]]
 name = "api"
 path = "src/bin/api.rs"
+test = false
 
 [[bin]]
 name = "migrate"
 path = "src/bin/migrate.rs"
+test = false
 
 [[bin]]
 name = "openapi"
 path = "src/bin/openapi.rs"
+test = false
 
 [[bin]]
 name = "purge"
 path = "src/bin/purge.rs"
+test = false
 
 
 [[test]]
@@ -5994,7 +6001,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in.yaml
 
-=== 1568 mobile/Makefile
+=== 1646 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -6028,6 +6035,7 @@ e2e-mobile-live: e2e-android-live
 
 e2e-android:
 	@set -eu; \
+		export BAUKIT_QA_DEVICE_OWNER_PID="$${BAUKIT_QA_DEVICE_OWNER_PID:-$$$$}"; \
 		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-android-down || status=$$?; exit "$$status"; }; \
 		trap cleanup EXIT; \
 		trap 'exit 130' INT; \
@@ -7387,7 +7395,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 2840 mobile/scripts/qa/build-cache.init.gradle
+=== 2879 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
 // host-wide cache namespaced by Gradle version so incompatible versions never collide.
 def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
@@ -7431,6 +7439,7 @@ settingsEvaluated { settings ->
   settings.buildCache {
     local {
       setDirectory(cacheDir)
+      removeUnusedEntriesAfterDays = 7
     }
   }
 }
@@ -7460,119 +7469,6 @@ if (useCcache) {
     }
   }
 }
-
-=== 3856 mobile/scripts/qa/build-ios.sh
-#!/usr/bin/env bash
-set -euo pipefail
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
-cd "$root/mobile"
-qa_build_env() { :; }
-qa_install_dependencies() {
-  corepack pnpm --dir "$root/mobile" install --frozen-lockfile
-}
-api_port="${BAUKIT_QA_API_PORT:-18080}"
-local_hooks="$root/mobile/scripts/qa/local.sh"
-# shellcheck source=/dev/null
-[[ ! -f "$local_hooks" ]] || source "$local_hooks"
-isolate_metro_cache() {
-  local key
-  key="$({ env | grep '^EXPO_PUBLIC_' || true; } | LC_ALL=C sort | cksum | cut -d' ' -f1)"
-  export TMPDIR="$state_dir/metro-cache/$key"
-  mkdir -p "$TMPDIR"
-}
-
-[[ "$(uname -s)" == Darwin ]] || { echo "qa: iOS builds require macOS and Xcode" >&2; exit 1; }
-
-configuration="${BAUKIT_QA_IOS_CONFIGURATION:-Debug}"
-case "$configuration" in
-  Debug|Release) ;;
-  *)
-    echo "qa: BAUKIT_QA_IOS_CONFIGURATION must be Debug or Release (got $configuration)" >&2
-    exit 2
-    ;;
-esac
-
-derived_data="${BAUKIT_IOS_DERIVED_DATA:-$root/mobile/ios-build}"
-export RCT_USE_PREBUILT_RNCORE="${RCT_USE_PREBUILT_RNCORE:-1}"
-export RCT_USE_RN_DEP="${RCT_USE_RN_DEP:-1}"
-
-export BAUKIT_QA_BUILD=1
-export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
-
-
-if [[ -f "$root/mobile/.env" ]]; then
-  set -a
-  # The developer-owned .env is optional and absent when shellcheck runs.
-  # shellcheck source=/dev/null
-  source "$root/mobile/.env"
-  set +a
-fi
-export BAUKIT_QA_BUILD=1
-export EXPO_PUBLIC_API_URL="http://localhost:$api_port"
-
-
-qa_build_env
-isolate_metro_cache
-qa_install_dependencies
-corepack pnpm --dir "$root/mobile" run tokens
-CI=1 ./node_modules/.bin/expo prebuild --clean --platform ios --no-install
-node scripts/check-data-protection.mjs ios
-(cd "$root/mobile/ios" && pod install)
-
-workspace="$(find "$root/mobile/ios" -maxdepth 1 -name '*.xcworkspace' -print -quit)"
-[[ -n "$workspace" ]] || { echo "qa: Expo did not produce an Xcode workspace" >&2; exit 1; }
-scheme="${BAUKIT_QA_IOS_SCHEME:-}"
-if [[ -z "$scheme" && -f "$root/mobile/app.json" ]]; then
-  scheme="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("expo", {}).get("name", ""))' "$root/mobile/app.json")"
-fi
-[[ -n "$scheme" ]] || scheme="$(basename "$workspace" .xcworkspace)"
-[[ -n "$scheme" ]] || scheme="$(xcodebuild -workspace "$workspace" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')"
-[[ -n "$scheme" ]] || { echo "qa: Xcode workspace has no build scheme" >&2; exit 1; }
-
-mkdir -p "$state_dir"
-xcode_extra_args=()
-if [[ "$configuration" == Debug ]]; then
-  export FORCE_BUNDLING=1
-  xcode_extra_args+=("FORCE_BUNDLING=1")
-fi
-if [[ -z "${BAUKIT_NO_CCACHE:-}" ]] && command -v ccache >/dev/null 2>&1; then
-  ccache_wrappers="$state_dir/ccache-wrappers"
-  mkdir -p "$ccache_wrappers"
-  cat >"$ccache_wrappers/cc" <<'EOF'
-#!/bin/sh
-exec ccache clang "$@"
-EOF
-  cat >"$ccache_wrappers/cxx" <<'EOF'
-#!/bin/sh
-exec ccache clang++ "$@"
-EOF
-  chmod +x "$ccache_wrappers/cc" "$ccache_wrappers/cxx"
-  export CCACHE_DIR="${CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/ccache}"
-  mkdir -p "$CCACHE_DIR"
-  xcode_extra_args+=(
-    "CC=$ccache_wrappers/cc"
-    "CXX=$ccache_wrappers/cxx"
-    "COMPILER_INDEX_STORE_ENABLE=NO"
-  )
-fi
-
-NODE_ENV=production xcodebuild \
-  -workspace "$workspace" \
-  -scheme "$scheme" \
-  -configuration "$configuration" \
-  -sdk iphonesimulator \
-  -derivedDataPath "$derived_data" \
-  ARCHS="$(uname -m)" \
-  CODE_SIGNING_ALLOWED=NO \
-  ${xcode_extra_args[@]+"${xcode_extra_args[@]}"} \
-  build 2>&1 | tee "$state_dir/ios-build.log"
-
-app="$(find "$derived_data/Build/Products/${configuration}-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
-[[ -n "$app" ]] || { echo "qa: iOS build did not produce a Simulator app" >&2; exit 1; }
-printf '%s\n' "$app" > "$state_dir/ios-app"
-echo "qa: built $app"
 
 === 404 mobile/scripts/qa/docker-compose.qa.yml
 services:
@@ -11499,137 +11395,6 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3820 scripts/preflight.sh
-#!/bin/sh
-set -eu
-
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-repository_root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
-
-uses_git_dependency=false
-if grep -Eq '^source[[:space:]]*=[[:space:]]*"git"' "$repository_root/baukit.toml"; then
-  uses_git_dependency=true
-fi
-
-if [ "${1:-}" = "--playwright" ]; then
-  :
-elif [ "${BAUKIT_PREBUILT_IMAGES:-false}" = "true" ]; then
-  echo "preflight: prebuilt-image mode skips build-only SSH checks"
-elif [ "$uses_git_dependency" = "true" ]; then
-  if [ -z "${SSH_AUTH_SOCK:-}" ]; then
-    echo "preflight: SSH_AUTH_SOCK is unset; start an agent with \`eval \"\$(ssh-agent -s)\"\`, then load a key with \`ssh-add ~/.ssh/<private-key>\`." >&2
-    exit 1
-  fi
-  if [ ! -S "$SSH_AUTH_SOCK" ]; then
-    echo "preflight: SSH_AUTH_SOCK does not point to a socket; restart the agent, then load a key with \`ssh-add ~/.ssh/<private-key>\`." >&2
-    exit 1
-  fi
-  if ! command -v ssh-add >/dev/null 2>&1; then
-    echo 'preflight: ssh-add is unavailable; install an OpenSSH client, start an agent, and load a key.' >&2
-    exit 1
-  fi
-  set +e
-  ssh-add -l >/dev/null 2>&1
-  ssh_add_status=$?
-  set -e
-  case "$ssh_add_status" in
-    0) ;;
-    1)
-      echo "preflight: the SSH agent has no loaded identities; add one with \`ssh-add ~/.ssh/<private-key>\`." >&2
-      exit 1
-      ;;
-    2)
-      echo "preflight: the SSH agent is unusable; restart it, then add a key with \`ssh-add ~/.ssh/<private-key>\`." >&2
-      exit 1
-      ;;
-    *)
-      echo 'preflight: could not query the SSH agent; restart it, then add a key.' >&2
-      exit 1
-      ;;
-  esac
-fi
-
-only_playwright=false
-if [ "${1:-}" = "--playwright" ]; then
-  only_playwright=true
-  shift
-fi
-
-has_playwright=false
-if [ -f "$repository_root/web/package.json" ] && grep -Eq '"(@playwright/test|playwright)"' "$repository_root/web/package.json"; then
-  has_playwright=true
-fi
-
-if [ "${BAUKIT_PREFLIGHT_PLAYWRIGHT:-1}" = 0 ]; then
-  has_playwright=false
-fi
-
-if [ "$has_playwright" = "true" ]; then
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
-  case "$PLAYWRIGHT_BROWSERS_PATH" in
-    /*) ;;
-    *) PLAYWRIGHT_BROWSERS_PATH="$repository_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
-  esac
-  export PLAYWRIGHT_BROWSERS_PATH
-  if ! command -v corepack >/dev/null 2>&1; then
-    echo 'preflight: Playwright requires current Node.js LTS with corepack.' >&2
-    exit 1
-  fi
-  if [ ! -d "$repository_root/web/node_modules/@playwright/test" ]; then
-    (
-      cd "$repository_root/web"
-      corepack pnpm install --frozen-lockfile
-    )
-  fi
-  if [ ! -d "$repository_root/web/node_modules/@playwright/test" ]; then
-    echo 'preflight: the installed web dependencies do not provide Playwright.' >&2
-    exit 1
-  fi
-
-  install_playwright_browsers() {
-    corepack pnpm exec playwright install "$@" chromium chromium-headless-shell webkit
-  }
-
-  check_playwright_browsers() (
-    cd "$repository_root/web"
-    locations=$(install_playwright_browsers --dry-run 2>/dev/null |
-      sed -n 's/^ *Install location: *//p')
-    [ -n "$locations" ] || exit 1
-    printf '%s\n' "$locations" | while IFS= read -r location; do
-      case "$location" in
-        "$PLAYWRIGHT_BROWSERS_PATH"/*) ;;
-        *) exit 1 ;;
-      esac
-      [ -f "$location/INSTALLATION_COMPLETE" ] || exit 1
-    done
-  )
-
-  if ! check_playwright_browsers; then
-    (
-      cd "$repository_root/web"
-      install_playwright_browsers
-    )
-    if ! check_playwright_browsers; then
-      echo 'preflight: Playwright browser executables are missing from PLAYWRIGHT_BROWSERS_PATH.' >&2
-      exit 1
-    fi
-  fi
-fi
-
-if [ "$only_playwright" = "true" ]; then
-  exit 0
-fi
-
-echo "preflight: environment is ready"
-
-if [ "${1:-}" = "--" ]; then
-  shift
-fi
-if [ "$#" -gt 0 ]; then
-  cd "$repository_root"
-  exec "$@"
-fi
-
 === 1262 scripts/process_runner.py
 import shutil
 import subprocess
@@ -12391,13 +12156,33 @@ step = "mobile-unit"
 files = ["mobile/scripts/qa/test_android.py"]
 evidence = ["count tests {path}"]
 
-=== 882 scripts/with-loopback-network.sh
+=== 1645 scripts/with-loopback-network.sh
 #!/bin/sh
 set -eu
 
 if [ $# -eq 0 ]; then
   echo "usage: with-loopback-network.sh COMMAND [ARGUMENT ...]" >&2
   exit 64
+fi
+
+if unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child true 2>/dev/null; then
+  exec unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child sh -c '
+    set -e
+    ip link set lo up
+    if ! ip link add online0 type veth peer name online1; then
+      echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
+      exit 69
+    fi
+    ip link set online0 addrgenmode none
+    ip link set online1 addrgenmode none
+    ip link set online1 up
+    ip link set online0 up
+    ip address add 192.0.2.1/32 dev online0
+    ip route add default dev online0
+    ip route add unreachable 0.0.0.0/1
+    ip route add unreachable 128.0.0.0/1
+    exec "$@"
+  ' with-loopback-network "$@"
 fi
 
 if ! unshare --user --map-root-user --net true 2>/dev/null; then
@@ -12422,109 +12207,6 @@ exec unshare --user --map-root-user --net sh -c '
   ip route add unreachable 128.0.0.0/1
   exec "$@"
 ' with-loopback-network "$@"
-
-=== 3672 scripts/with-loopback-network.test.py
-import os
-import stat
-import sys
-import tempfile
-import unittest
-from pathlib import Path
-
-from process_runner import run_process
-
-SCRIPT = Path(__file__).resolve().parent / "with-loopback-network.sh"
-OUTSIDE_PROBE = """
-import socket, sys, time
-
-started = time.monotonic()
-try:
-    socket.create_connection((sys.argv[1], 443), timeout=10)
-except OSError as error:
-    print(f"{time.monotonic() - started:.3f}")
-    sys.exit(0)
-sys.exit("connected")
-"""
-LOCALHOST_PROBE = """
-import socket
-
-with socket.create_server(("::1", 0), family=socket.AF_INET6) as server:
-    socket.create_connection(("::1", server.getsockname()[1]), timeout=10).close()
-"""
-FAILS_AT_ONCE_SECONDS = 2
-IP_WITHOUT_VETH = """#!/bin/sh
-case "$*" in
-  *veth*) echo 'RTNETLINK answers: Operation not supported' >&2; exit 2 ;;
-esac
-PATH=${PATH#*:} exec ip "$@"
-"""
-UNSHARE_UNAVAILABLE = "#!/bin/sh\nexit 1\n"
-
-
-def run(*command, env=None):
-    return run_process(
-        ["sh", str(SCRIPT), *command],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
-
-
-class WithLoopbackNetworkTest(unittest.TestCase):
-    def test_the_default_route_makes_a_browser_count_as_online(self):
-        result = run("ip", "route", "show", "default")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("default dev", result.stdout)
-
-    def test_outside_addresses_and_names_fail_at_once(self):
-        for outside in ("203.0.113.9", "192.0.2.77", "2001:db8::1", "example.com"):
-            with self.subTest(outside=outside):
-                result = run(sys.executable, "-c", OUTSIDE_PROBE, outside)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertLess(float(result.stdout), FAILS_AT_ONCE_SECONDS)
-
-    def test_localhost_works_over_ipv6(self):
-        result = run(sys.executable, "-c", LOCALHOST_PROBE)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_a_kernel_without_veth_exits_69_without_running_the_command(self):
-        with tempfile.TemporaryDirectory() as directory:
-            shim = Path(directory) / "ip"
-            shim.write_text(IP_WITHOUT_VETH, encoding="utf-8")
-            shim.chmod(0o755)
-            marker = Path(directory) / "ran"
-            env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
-            result = run("touch", str(marker), env=env)
-            self.assertEqual(result.returncode, 69, result.stderr)
-            self.assertIn("cannot create a veth interface", result.stderr)
-            self.assertFalse(marker.exists())
-
-    def test_exit_status_and_arguments_pass_through(self):
-        result = run("sh", "-c", 'printf "%s|" "$@"; exit 7', "probe", "a b", "c")
-        self.assertEqual(result.returncode, 7)
-        self.assertEqual(result.stdout, "a b|c|")
-
-    def test_usage_without_a_command(self):
-        result = run()
-        self.assertEqual(result.returncode, 64)
-        self.assertIn("usage:", result.stderr)
-
-    def test_missing_user_namespaces_exit_69_without_running_the_command(self):
-        with tempfile.TemporaryDirectory() as directory:
-            shim = Path(directory) / "unshare"
-            shim.write_text(UNSHARE_UNAVAILABLE)
-            shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
-            marker = Path(directory) / "ran"
-            env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
-            result = run("touch", str(marker), env=env)
-            self.assertEqual(result.returncode, 69, result.stderr)
-            self.assertIn("unavailable", result.stderr)
-            self.assertFalse(marker.exists())
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 === 391 web/.env.example
 # vite dev and vite preview serve /runtime-config.json from these values. The image reads the same
@@ -13123,13 +12805,26 @@ export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
   }
 ]
 
-=== 3403 web/e2e/playwright.config.ts
+=== 3971 web/e2e/playwright.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const port = Number(process.env['E2E_WEB_PORT'] ?? '4173');
 const baseURL = `http://localhost:${String(port)}`;
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
 const allPurposes = process.env['E2E_ALL_PURPOSES'] === '1';
 const logicOnElsewhere = allPurposes ? [] : [/@logic\b/];
 const pathPatterns = (value: string | undefined): RegExp[] =>
@@ -13189,7 +12884,7 @@ export default defineConfig({
     // worker claiming the page would hide them.
     serviceWorkers: 'block',
     trace: 'on-first-retry',
-    video: 'on-first-retry',
+    video: process.env['E2E_VIDEO'] === '1' ? 'on-first-retry' : 'off',
   },
   projects: [
     {
@@ -13197,9 +12892,17 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1440, height: 900 },
+        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
       },
     },
-    { name: 'mobile-chrome', grepInvert: logicOnElsewhere, use: { ...devices['Pixel 7'] } },
+    {
+      name: 'mobile-chrome',
+      grepInvert: logicOnElsewhere,
+      use: {
+        ...devices['Pixel 7'],
+        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
+      },
+    },
     { name: 'webkit-desktop', ...webkitProject, use: { ...devices['Desktop Safari'] } },
     { name: 'mobile-safari', ...webkitProject, use: { ...devices['iPhone 14'] } },
     ...webkitCriticalProjects,
@@ -13208,13 +12911,29 @@ export default defineConfig({
     command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
-    reuseExistingServer: process.env['CI'] === undefined,
+    reuseExistingServer: process.env['E2E_REUSE_SERVER'] === '1',
     timeout: 120_000,
   },
 });
 
-=== 945 web/e2e/playwright.screenshots.config.ts
+=== 1525 web/e2e/playwright.screenshots.config.ts
 import { defineConfig } from '@playwright/test';
+
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
+const rawWorkers = Number(process.env['E2E_WORKERS'] ?? '2');
+const workers = Number.isFinite(rawWorkers) ? Math.min(2, Math.max(1, Math.trunc(rawWorkers))) : 2;
 
 /** Run this through `scripts/screenshots.sh`. Outside its image the fonts differ. */
 export default defineConfig({
@@ -13223,7 +12942,7 @@ export default defineConfig({
   snapshotPathTemplate: '{testDir}/baselines/{arg}{ext}',
   fullyParallel: true,
   forbidOnly: Boolean(process.env['CI']),
-  workers: 2,
+  workers,
   reporter: [
     ['line'],
     ['html', { open: 'never', outputFolder: '../playwright-report/screenshots' }],
@@ -13240,6 +12959,7 @@ export default defineConfig({
   },
   use: {
     browserName: 'chromium',
+    launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
     locale: 'en-US',
     timezoneId: 'UTC',
     contextOptions: { reducedMotion: 'reduce' },
@@ -14566,7 +14286,7 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
 
-=== 2310 web/scripts/playwright-image.sh
+=== 2514 web/scripts/playwright-image.sh
 #!/bin/sh
 # Runs the Playwright CLI of web/node_modules in one pinned image, so fonts, rendering and the
 # browsers' system libraries are the same on every machine. The container has no network.
@@ -14608,8 +14328,12 @@ user="$(id -u):$(id -g)"
 case "$(docker info --format '{{json .SecurityOptions}}')" in
   *rootless*) user=0:0 ;;
 esac
-set -- "$@" --rm --init --ipc=host --network none --platform linux/amd64 \
+cpus="${BAUKIT_PLAYWRIGHT_CPUS:-${E2E_WORKERS:-2}}"
+set -- "$@" --rm --init --shm-size=512m --pids-limit=512 --cpus="$cpus" --network none --platform linux/amd64 \
   --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
+if [ -n "${BAUKIT_DOCKER_CGROUP_PARENT:-}" ]; then
+  set -- "$@" --cgroup-parent "$BAUKIT_DOCKER_CGROUP_PARENT"
+fi
 memory=$(memory_limit)
 if [ -n "$memory" ]; then
   set -- "$@" --memory "$memory" --memory-swap "$memory"

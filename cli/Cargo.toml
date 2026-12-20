@@ -79,13 +79,20 @@ similar = "3.2.1"
 jsonschema = { version = "0.58.5", default-features = false }
 
 [profile.dev]
-debug = "line-tables-only"
-
-[profile.test]
-debug = "line-tables-only"
+debug = false
 
 [profile.dev.package."*"]
-debug = 0
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.debugger]
+inherits = "dev"
+debug = "full"
+
+[profile.debugger.package."*"]
+debug = "full"
 
 [[test]]
 name = "integration"

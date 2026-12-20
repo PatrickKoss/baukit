@@ -715,7 +715,7 @@ class CountedResourceTests(unittest.TestCase):
             [item.name for item in locks.counted_for({"playwright", "web"}, rules)],
             ["emulator-browser"],
         )
-        for step in ("android-e2e", "webkit-repeats"):
+        for step in ("android-boot", "android-e2e", "webkit-repeats"):
             self.assertEqual(
                 [item.name for item in locks.counted_for({step}, rules)], ["emulator-browser"]
             )

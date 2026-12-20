@@ -52,6 +52,10 @@ test('runs the Playwright CLI in the pinned image without a network', async (t) 
   ]);
   const options = args.slice(0, image);
   assert.equal(options[0], 'run');
+  assert.ok(options.includes('--shm-size=512m'));
+  assert.ok(!options.includes('--ipc=host'));
+  assert.ok(options.includes('--pids-limit=512'));
+  assert.ok(options.includes('--cpus=2'));
   assert.ok(options.includes('--network') && options[options.indexOf('--network') + 1] === 'none');
   assert.ok(options.includes(`${root}:${root}`));
   assert.ok(options.includes(`${join(root, 'gate', 'counts')}:${join(root, 'gate', 'counts')}`));
@@ -102,4 +106,17 @@ test("falls back to the memory.max of the caller's cgroup, and to no limit witho
   await rm(join(cgroupRoot, cgroup, 'memory.max'));
   run(['test']);
   assert.equal(optionValue(await dockerArguments(), '--memory'), undefined);
+});
+
+test('caps CPUs from BAUKIT_PLAYWRIGHT_CPUS or E2E_WORKERS and forwards cgroup-parent when set', async (t) => {
+  const { run, dockerArguments } = await checkout(t);
+  run(['test'], { E2E_WORKERS: '3', BAUKIT_DOCKER_CGROUP_PARENT: 'compute.slice' });
+  let args = await dockerArguments();
+  assert.ok(args.includes('--cpus=3'));
+  assert.equal(optionValue(args, '--cgroup-parent'), 'compute.slice');
+
+  run(['test'], { E2E_WORKERS: '3', BAUKIT_PLAYWRIGHT_CPUS: '4' });
+  args = await dockerArguments();
+  assert.ok(args.includes('--cpus=4'));
+  assert.equal(optionValue(args, '--cgroup-parent'), undefined);
 });

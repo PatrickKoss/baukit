@@ -1,6 +1,4 @@
-#![cfg(test)]
-#[path = "support/postgres_database.rs"]
-mod postgres_database;
+use crate::postgres_database;
 
 use baukit_erasure::{
     ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,

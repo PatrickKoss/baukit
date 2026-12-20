@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use std::collections::BTreeMap;
 
 use baukit_core::media_grant::{MediaGrantKey, MediaGrantKeyRing, MediaGrantRequest};

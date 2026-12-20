@@ -195,12 +195,22 @@ case "${BAUKIT_NO_CCACHE:-}" in
     ;;
 esac
 
+gradle_workers="${BAUKIT_QA_GRADLE_WORKERS:-2}"
+[[ "$gradle_workers" =~ ^[1-9][0-9]*$ ]] || {
+  echo "qa: BAUKIT_QA_GRADLE_WORKERS must be a positive integer" >&2
+  exit 2
+}
+extra_gradle_args=()
+if [[ -n "${BAUKIT_QA_GRADLE_ARGS:-}" ]]; then
+  read -ra extra_gradle_args <<<"$BAUKIT_QA_GRADLE_ARGS"
+fi
+
 gradle=(bash "$root/mobile/scripts/android-java.sh" "$root/mobile/android/gradlew" -p "$root/mobile/android"
   --no-daemon --build-cache --init-script "$root/mobile/scripts/qa/build-cache.init.gradle"
-  -PreactNativeDevServerIp=127.0.0.1 "${qa_gradle_args[@]}")
-if [[ -n "${BAUKIT_QA_GRADLE_WORKERS:-}" ]]; then
-  gradle+=(--max-workers "$BAUKIT_QA_GRADLE_WORKERS")
-fi
+  "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
+  -Pkotlin.compiler.execution.strategy=in-process
+  --max-workers "$gradle_workers"
+  -PreactNativeDevServerIp=127.0.0.1 "${extra_gradle_args[@]}" "${qa_gradle_args[@]}")
 if [[ -n "${BAUKIT_QA_NATIVE_JOBS:-}" ]]; then
   export BAUKIT_QA_NATIVE_JOBS
   gradle+=(--init-script "$root/mobile/scripts/qa/native-jobs.init.gradle")
@@ -218,6 +228,7 @@ embed_js_bundle() {
   local assets="$root/mobile/android/app/src/main/assets"
   mkdir -p "$assets"
   ./node_modules/.bin/expo export:embed --platform android --dev false \
+    --max-workers "$gradle_workers" \
     --entry-file "$qa_bundle_entry" \
     --bundle-output "$assets/index.android.bundle" \
     --assets-dest "$root/mobile/android/app/src/main/res"
@@ -233,9 +244,10 @@ if [[ "$qa_apk_variant" == debug ]]; then
 else
   rm -f "$root/mobile/android/app/src/main/assets/index.android.bundle"
   if [[ "${BAUKIT_QA_ASSEMBLE_DEBUG:-0}" == 1 ]]; then
-    run_gradle "${gradle[@]}" --stacktrace -PreactNativeArchitectures="$architecture" assembleDebug
+    NODE_ENV=production run_gradle "${gradle[@]}" --stacktrace -PreactNativeArchitectures="$architecture" assembleDebug assembleRelease
+  else
+    NODE_ENV=production run_gradle "${gradle[@]}" -PreactNativeArchitectures="$architecture" assembleRelease
   fi
-  NODE_ENV=production run_gradle "${gradle[@]}" -PreactNativeArchitectures="$architecture" assembleRelease
 fi
 
 apk="$root/mobile/android/app/build/outputs/apk/$qa_apk_variant/app-$qa_apk_variant.apk"

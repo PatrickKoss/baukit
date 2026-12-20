@@ -1,4 +1,3 @@
-#![cfg(test)]
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_jobs::{

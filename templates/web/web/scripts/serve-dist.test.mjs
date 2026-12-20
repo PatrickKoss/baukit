@@ -290,3 +290,17 @@ test('shuts down cleanly on SIGTERM', async (t) => {
   });
   assert.equal(exitCode, 0);
 });
+
+test('caches static file buffers in memory across repeated requests', async (t) => {
+  const { distDir, webRoot } = await createFixture(t);
+  const { port } = await startFixtureServer(t, { distDir, webRoot });
+
+  const first = await sendHttp(port, '/assets/app.js');
+  assert.equal(first.status, 200);
+  assert.equal(first.body, 'console.log("ok");\n');
+
+  await writeFile(join(distDir, 'assets', 'app.js'), 'console.log("modified");\n');
+  const second = await sendHttp(port, '/assets/app.js');
+  assert.equal(second.status, 200);
+  assert.equal(second.body, 'console.log("ok");\n');
+});

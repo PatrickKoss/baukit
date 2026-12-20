@@ -1,7 +1,7 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 
 import { type Browser, chromium, type Page, webkit } from 'playwright';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { SECURITY_HEADERS, securityHeaders } from './index.js';
 
@@ -19,8 +19,22 @@ const APP_PAGE = `<!doctype html><title>app</title><button>Sign in</button><scri
 
 const START_PATH = '/sign-in-popup.html';
 const OTHER_START_PATH = '/sign-in-start';
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
 
 const servers: Server[] = [];
+const openedPages: Page[] = [];
 let browser: Browser;
 let headersFor: HeadersFor;
 let app: string;
@@ -63,6 +77,7 @@ afterAll(() => {
 /** Opens `popupUrl` from the app and follows the provider's link back to the callback. */
 async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }> {
   const page = await browser.newPage();
+  openedPages.push(page);
   await page.goto(app);
   await page.evaluate((url) => {
     document.querySelector('button')?.addEventListener('click', () => window.open(url));
@@ -70,6 +85,7 @@ async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }>
   const opened = page.waitForEvent('popup');
   await page.click('button');
   const popup = await opened;
+  openedPages.push(popup);
   await popup.click('a');
   await popup.waitForURL(`${app}/callback?code=x&state=y`);
   await popup.waitForFunction(() => document.title !== 'callback');
@@ -79,12 +95,21 @@ async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }>
 describe.each([
   ['chromium', chromium],
   ['webkit', webkit],
-])('a cross-origin sign-in popup in %s', (_name, engine) => {
+])('a cross-origin sign-in popup in %s', (name, engine) => {
   beforeAll(async () => {
-    browser = await engine.launch();
+    browser = await engine.launch(name === 'chromium' ? { args: CHROMIUM_LAUNCH_ARGS } : {});
   });
 
   afterAll(() => browser.close());
+
+  afterEach(async () => {
+    while (openedPages.length > 0) {
+      const page = openedPages.pop();
+      if (page !== undefined && !page.isClosed()) {
+        await page.close();
+      }
+    }
+  });
 
   beforeEach(() => {
     headersFor = (requestUrl) => securityHeaders({ popupSignIn: true, requestUrl });

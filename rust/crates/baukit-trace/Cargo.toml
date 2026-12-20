@@ -41,7 +41,3 @@ tracing-subscriber.workspace = true
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
-
-[[test]]
-name = "vectors"
-path = "tests/vectors.rs"

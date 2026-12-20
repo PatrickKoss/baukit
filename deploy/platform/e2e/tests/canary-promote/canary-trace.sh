@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: canary-trace.sh NAMESPACE. Runs while Flagger analyses the healthy canary: sends one traced
-# request to the canary pod and one to the primary pod, and checks with canary_trace.py that Tempo
-# holds each trace with that pod's track as baukit.workload.
+# request to the canary pod and one to the primary pod in parallel, and checks with canary_trace.py
+# that Tempo holds each trace with that pod's track as baukit.workload.
 set -euo pipefail
 
 namespace=$1
@@ -16,8 +16,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Usage: forward NAMESPACE TARGET PORT NAME. Starts a port-forward, records its PID in $dir/NAME.pid
-# and prints its local port.
 forward() {
   local log="$dir/$4.log" port deadline
   kubectl -n "$1" port-forward "$2" ":$3" >"$log" 2>&1 &
@@ -30,8 +28,6 @@ forward() {
   printf '%s\n' "$port"
 }
 
-# Usage: ready_pod WORKLOAD. Prints a Ready pod of that track that is not terminating, waiting while
-# Flagger scales it up. The canary pod of the previous promotion stays Ready through its preStop drain.
 ready_pod() {
   local deadline=$((SECONDS + 90)) pod
   until pod=$(kubectl -n "$namespace" get pods -l "baukit.dev/workload=$1" \
@@ -53,5 +49,11 @@ check() {
   python3 "$e2e_dir/canary_trace.py" --echo-url "http://127.0.0.1:$2" \
     --tempo-url "http://127.0.0.1:$tempo_port" --collector-ip "$collector_ip" --workload "$1"
 }
-check echo-api "$canary_port"
-check echo-api-primary "$primary_port"
+check echo-api "$canary_port" &
+canary_pid=$!
+check echo-api-primary "$primary_port" &
+primary_pid=$!
+rc=0
+wait "$canary_pid" || rc=1
+wait "$primary_pid" || rc=1
+((rc == 0))

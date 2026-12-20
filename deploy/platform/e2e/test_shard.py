@@ -105,20 +105,90 @@ class ShardPartitionTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
         self.assertIn("ERROR:", bad.stderr)
 
+    def test_every_discovered_suite_has_an_explicit_weight(self) -> None:
+        discovered = {suite.name for suite in self.suites}
+        self.assertEqual(discovered, set(shard.SUITE_WEIGHTS_SECONDS))
+
+    def test_shards_emit_suites_longest_first_and_pin_full_platform_to_shard_one(self) -> None:
+        for total in (1, 2, 3, 4):
+            with self.subTest(total=total):
+                buckets = shard.partition(self.suites, total)
+                shard_one_names = {suite.name for suite in buckets[0]}
+                self.assertTrue(shard_one_names >= shard.FULL_PLATFORM_SUITES)
+                for bucket in buckets:
+                    weights = [
+                        shard.SUITE_WEIGHTS_SECONDS.get(s.name, shard.DEFAULT_WEIGHT_SECONDS)
+                        for s in bucket
+                    ]
+                    self.assertEqual(weights, sorted(weights, reverse=True))
+
+    def test_prunable_components_keeps_shard_one_full_and_fails_closed_on_unknown(self) -> None:
+        self.assertEqual(shard.prunable_components(self.suites, 1), [])
+        for total in (3, 4):
+            buckets = shard.partition(self.suites, total)
+            self.assertEqual(shard.prunable_components(buckets[0], 1), [])
+            for idx in range(2, total + 1):
+                bucket = buckets[idx - 1]
+                pruned = shard.prunable_components(bucket, idx)
+                names = {suite.name for suite in bucket}
+                for component in pruned:
+                    self.assertTrue(names.isdisjoint(shard.PRUNABLE_COMPONENTS[component]))
+        self.assertEqual(
+            shard.prunable_components([TESTS_DIR / "flags", TESTS_DIR / "brand-new-suite"], 2),
+            [],
+        )
+
+    def test_without_args_cli_matches_prunable_components(self) -> None:
+        for spec in ("1/4", "2/4", "3/4", "4/4"):
+            index, total = shard.parse_shard(spec)
+            result = process_runner.run_process(
+                [
+                    sys.executable,
+                    str(E2E / "shard.py"),
+                    "--tests-dir",
+                    str(TESTS_DIR),
+                    "--shard",
+                    spec,
+                    "--without-args",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = shard.prunable_components(
+                shard.select_shard(self.suites, index, total), index
+            )
+            self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_run_sh_parses_shard_and_scopes_cluster_name_and_paths(self) -> None:
         script = (
             f'source "{E2E / "run.sh"}"\n'
             "parse_args --shard 2/3\n"
-            'printf "%s\\n%s\\n%s\\n%d\\n" '
-            '"$cluster_name" "$cluster_lock" "$artifacts_dir" "${#test_dirs[@]}"\n'
+            'printf "%s\\n%s\\n%s\\n%d\\n%s\\n" '
+            '"$cluster_name" "$cluster_lock" "$artifacts_dir" "${#test_dirs[@]}" "${without[*]}"\n'
         )
         result = process_runner.run_process(["bash", "-c", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        lines = result.stdout.splitlines()
-        self.assertEqual(lines[0], "baukit-platform-e2e-s2of3")
-        self.assertTrue(lines[1].endswith("platform-e2e-s2of3.lock"), lines[1])
-        self.assertTrue(lines[2].endswith("platform-e2e-s2of3"), lines[2])
-        self.assertEqual(int(lines[3]), len(shard.select_shard(self.suites, 2, 3)))
+        cluster, lock, artifacts, count, *rest = result.stdout.splitlines()
+        self.assertEqual(cluster, "baukit-platform-e2e-s2of3")
+        self.assertTrue(lock.endswith("platform-e2e-s2of3.lock"), lock)
+        self.assertTrue(artifacts.endswith("platform-e2e-s2of3"), artifacts)
+        self.assertEqual(int(count), len(shard.select_shard(self.suites, 2, 3)))
+        expected_without = [
+            f"e2e-{c}" for c in shard.prunable_components(shard.select_shard(self.suites, 2, 3), 2)
+        ]
+        self.assertEqual(rest[0].split() if rest else [], expected_without)
+
+        script_s1 = (
+            f'source "{E2E / "run.sh"}"\n'
+            "parse_args --shard 1/3\n"
+            'printf "%d\\n" "${#without[@]}"\n'
+        )
+        result_s1 = process_runner.run_process(
+            ["bash", "-c", script_s1], capture_output=True, text=True
+        )
+        self.assertEqual(result_s1.returncode, 0, result_s1.stderr)
+        self.assertEqual(result_s1.stdout.strip(), "0")
 
     def test_run_sh_rejects_combining_shard_with_suite_or_three_nodes(self) -> None:
         for args in ("--shard 1/2 --suite smoke", "--shard 1/2 --three-nodes", "--shard 0/2"):

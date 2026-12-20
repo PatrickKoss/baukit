@@ -88,7 +88,8 @@ class TopologyTests(unittest.TestCase):
 
         agents = bash("three_node_args").splitlines()
         server = bash(
-            'platform_local_kubelet_args; printf "%s\\n" "$kubelet_image_gc_arg"'
+            'platform_local_kubelet_args; printf "%s\\n%s\\n" '
+            '"$kubelet_image_gc_arg" "$kubelet_sync_frequency_arg"'
         ).splitlines()
         self.assertTrue(kubelet(server, "server:0") <= kubelet(agents, "agent:*"))
         self.assertIn("--protect-kernel-defaults@agent:*", agents)

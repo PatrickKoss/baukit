@@ -1,0 +1,51 @@
+fullnameOverride: echo
+product: e2e-canary-rollback
+deploymentEnvironment: local
+api:
+  image:
+    repository: localhost/baukit-e2e/echo
+    tag: local
+    pullPolicy: IfNotPresent
+  command:
+    - nginx
+    - -g
+    - daemon off;
+  terminationGracePeriodSeconds: 11
+migration:
+  enabled: false
+networkPolicy:
+  dns:
+    k3sCompatible: true
+serviceMonitor:
+  enabled: true
+  interval: 5s
+  scrapeTimeout: 4s
+route:
+  enabled: true
+  hosts:
+    - host: echo-canary-rollback.localhost
+      paths:
+        - path: /
+          pathType: Exact
+mcp:
+  enabled: true
+  resourceUrl: https://echo-canary-rollback.localhost/mcp
+  issuer: https://identity.localhost
+  allowedHosts: [echo-canary-rollback.localhost]
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 1
+canary:
+  enabled: true
+  prometheusAddress: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
+  progressDeadlineSeconds: 180
+  analysis:
+    interval: 15s
+    threshold: 2
+    stepWeight: 50
+    maxWeight: 50
+  metrics:
+    interval: 30s
+  traffic:
+    enabled: true

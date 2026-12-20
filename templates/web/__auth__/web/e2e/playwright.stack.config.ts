@@ -2,14 +2,31 @@ import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
-const storageStatePath = fileURLToPath(
-  new URL('../test-results/stack-auth-state.json', import.meta.url),
-);
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '{{ context.web_port }}');
+const defaultStorageStateFile =
+  process.env['E2E_WEB_PORT'] === undefined
+    ? 'stack-auth-state.json'
+    : `stack-auth-state-${String(port)}.json`;
+const storageStatePath =
+  process.env['E2E_STACK_STORAGE_STATE'] ??
+  fileURLToPath(new URL(`../test-results/${defaultStorageStateFile}`, import.meta.url));
 const baseURL = `http://localhost:${String(port)}`;
 const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
 
 /**
  * Runs `e2e/stack` against the composed Keycloak and the running API. Start
@@ -31,6 +48,7 @@ export default defineConfig({
       testMatch: unauthenticatedSpecs,
       use: {
         ...devices['Desktop Chrome'],
+        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
         storageState: { cookies: [], origins: [] },
       },
     },
@@ -40,6 +58,7 @@ export default defineConfig({
       testIgnore: unauthenticatedSpecs,
       use: {
         ...devices['Desktop Chrome'],
+        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
         storageState: storageStatePath,
       },
     },
@@ -48,7 +67,7 @@ export default defineConfig({
     command: `node scripts/serve-dist.mjs --host localhost --port ${String(port)} --dir dist`,
     cwd: webRoot,
     url: baseURL,
-    reuseExistingServer: true,
+    reuseExistingServer: process.env['E2E_REUSE_SERVER'] === '1',
     timeout: 120_000,
   },
 });

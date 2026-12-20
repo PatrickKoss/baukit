@@ -41,7 +41,11 @@ spec:
               release=trace-failover
               traces=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces/postgres-failover
 
-              ../../trace-fixture.sh database "$ns" "$name"
+              if kubectl -n "$ns" get cluster "$name" >/dev/null 2>&1; then
+                kubectl -n "$ns" wait cluster/"$name" --for=condition=Ready --timeout=8m
+              else
+                ../../trace-fixture.sh database "$ns" "$name"
+              fi
               kubectl -n "$ns" --as="$as" apply -f - <<YAML
               apiVersion: networking.k8s.io/v1
               kind: NetworkPolicy

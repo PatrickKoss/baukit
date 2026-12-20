@@ -11,6 +11,9 @@ mod consent_postgres;
 mod consent_routes;
 #[cfg(feature = "server")]
 mod metrics_registration;
+mod portable_export;
+mod receipts;
 #[cfg(feature = "server")]
 mod server;
 mod validation;
+mod wire;

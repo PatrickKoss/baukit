@@ -131,6 +131,21 @@ class FormatTableTests(unittest.TestCase):
                 path = ROOT / "typescript/packages" / check.package / check.test_file
                 self.assertTrue(path.is_file(), path)
 
+    def test_consolidated_rust_test_targets_route_through_integration_binary(self):
+        side = release_diff.Side("current", ROOT, ROOT / "rust/target", ROOT / "log", {})
+        check = release_diff.rust_test("baukit-suite", "compose")
+        self.assertEqual(side.rust_args(check), ("--test", "integration", "--", "compose::"))
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory)
+            crate_dir = legacy / "rust/crates/baukit-suite"
+            (crate_dir / "tests").mkdir(parents=True)
+            (crate_dir / "Cargo.toml").write_text('[package]\nname = "baukit-suite"\n')
+            (crate_dir / "tests/compose.rs").write_text("")
+            legacy_side = release_diff.Side(
+                "previous", legacy, legacy / "target", legacy / "log", {}
+            )
+            self.assertEqual(legacy_side.rust_args(check), ("--test", "compose"))
+
 
 if __name__ == "__main__":
     unittest.main()

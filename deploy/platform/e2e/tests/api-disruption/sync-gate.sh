@@ -141,15 +141,17 @@ restore() {
   data=$(kubectl -n "$NAMESPACE" get configmap "$state" -o json 2>/dev/null) || exit 0
   set_ingress "$(jq -r '.data.ingress' <<<"$data")"
   set_suspend "$(jq -r '.data.kustomization' <<<"$data")" "$(jq -r '.data.kustomizationNamespace' <<<"$data")" false
-  original=$(jq -r '.data.restartedAt' <<<"$data")
-  if [ -z "$original" ]; then
-    kubectl -n traefik patch deployment traefik --type=json \
-      -p '[{"op":"remove","path":"/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt"}]' || true
-  else
-    kubectl -n traefik patch deployment traefik --type=merge \
-      -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/restartedAt\":\"$original\"}}}}}"
+  if ! kubectl -n "$NAMESPACE" get configmap traefik-original >/dev/null 2>&1; then
+    original=$(jq -r '.data.restartedAt' <<<"$data")
+    if [ -z "$original" ]; then
+      kubectl -n traefik patch deployment traefik --type=json \
+        -p '[{"op":"remove","path":"/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt"}]' || true
+    else
+      kubectl -n traefik patch deployment traefik --type=merge \
+        -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/restartedAt\":\"$original\"}}}}}"
+    fi
+    kubectl -n traefik rollout status deployment/traefik --timeout="$rollout_timeout"
   fi
-  kubectl -n traefik rollout status deployment/traefik --timeout="$rollout_timeout"
   kubectl -n "$NAMESPACE" delete configmap "$state"
 }
 

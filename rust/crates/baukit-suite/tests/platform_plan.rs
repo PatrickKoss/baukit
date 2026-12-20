@@ -1,5 +1,3 @@
-#![cfg(test)]
-#![cfg(feature = "platform")]
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
 use axum::{
     Extension,

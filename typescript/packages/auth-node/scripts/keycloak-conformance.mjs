@@ -17,6 +17,19 @@ const REALM = 'baukit-auth-node-conformance';
 const CLIENT_ID = 'baukit-auth-node-conformance';
 const USERNAME = 'conformance-user';
 const PASSWORD = 'conformance-password';
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
 const run = promisify(execFile);
 const externalBaseUrl = process.env['BAUKIT_KEYCLOAK_URL']?.trim().replace(/\/$/u, '');
 const adminUsername = process.env['BAUKIT_KEYCLOAK_ADMIN'] ?? 'admin';
@@ -28,16 +41,31 @@ let browser;
 let activeBaseUrl;
 let adminAccessToken;
 
+function finalizeSignalExit(status) {
+  if (ownsContainer) {
+    spawnSync('docker', ['rm', '--force', containerName]);
+  }
+  rmSync(temporaryDirectory, { recursive: true, force: true });
+  process.exit(status);
+}
+
 for (const [signal, status] of [
   ['SIGINT', 130],
   ['SIGTERM', 143],
 ]) {
   process.once(signal, () => {
-    if (ownsContainer) {
-      spawnSync('docker', ['rm', '--force', containerName]);
+    if (browser === undefined) {
+      finalizeSignalExit(status);
+      return;
     }
-    rmSync(temporaryDirectory, { recursive: true, force: true });
-    process.exit(status);
+    const activeBrowser = browser;
+    browser = undefined;
+    void Promise.race([
+      activeBrowser.close().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 3_000)),
+    ]).finally(() => {
+      finalizeSignalExit(status);
+    });
   });
 }
 
@@ -50,12 +78,20 @@ try {
       '--rm',
       '--name',
       containerName,
+      '--cpus',
+      '2',
+      '--memory',
+      '1g',
       '--publish',
       '127.0.0.1::8080',
       '--env',
       `KC_BOOTSTRAP_ADMIN_USERNAME=${adminUsername}`,
       '--env',
       `KC_BOOTSTRAP_ADMIN_PASSWORD=${adminPassword}`,
+      '--env',
+      'JAVA_OPTS_KC_HEAP=-Xms128m -Xmx512m',
+      '--env',
+      'JAVA_OPTS_APPEND=-XX:ActiveProcessorCount=2',
       KEYCLOAK_IMAGE,
       'start-dev',
     ]);
@@ -68,7 +104,7 @@ try {
   await waitUntilReady(baseUrl);
   adminAccessToken = await configureRealm(baseUrl);
 
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, args: CHROMIUM_LAUNCH_ARGS });
   const page = await browser.newPage();
   const statuses = [];
   const auth = new DeviceFlowClient({

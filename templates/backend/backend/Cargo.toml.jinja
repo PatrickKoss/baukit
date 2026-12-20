@@ -31,7 +31,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.53.2", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
-utoipa = { version = "6.0.0", features = ["uuid"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time", "uuid"] }
 uuid = { version = "1.27.0", features = ["v4", "v5", "v7", "serde"] }
 
 {{ context.app_crate }}-domain = { path = "crates/{{ context.app_name }}-domain" }
@@ -87,13 +87,16 @@ rc_buffer = "warn"
 rc_mutex = "warn"
 
 [profile.dev]
-debug = "line-tables-only"
+debug = false
 
 [profile.dev.package."*"]
 debug = false
 
 [profile.test]
 debug = false
+
+[profile.release]
+strip = "debuginfo"
 
 [profile.debugger]
 inherits = "dev"

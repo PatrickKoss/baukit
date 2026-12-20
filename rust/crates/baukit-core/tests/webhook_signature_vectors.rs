@@ -1,4 +1,3 @@
-#![cfg(test)]
 //! Runs the shared vectors in `fixtures/webhooks/signature-v1.json`.
 
 use baukit_core::webhook_signature::{

@@ -33,6 +33,48 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        # kc.sh build rewrites lib/quarkus, so it gets a writable copy of the image's files.
+        - name: seed
+          image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -c, cp -R /opt/keycloak/lib/quarkus/. /seed/]
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 64Mi}
+          securityContext: &container-security
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: quarkus
+              mountPath: /seed
+        - name: build
+          image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+          imagePullPolicy: IfNotPresent
+          args: [build]
+          env:
+            - name: KC_DB
+              value: postgres
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_METRICS_ENABLED
+              value: "true"
+            - name: KC_EVENT_METRICS_USER_ENABLED
+              value: "true"
+            - name: KC_CACHE
+              value: local
+          resources:
+            requests: {cpu: 100m, memory: 768Mi}
+            limits: {memory: 768Mi}
+          securityContext: *container-security
+          volumeMounts: &keycloak-mounts
+            - name: quarkus
+              mountPath: /opt/keycloak/lib/quarkus
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: tmp
+              mountPath: /tmp
         # The Database and DatabaseRole apply with this StatefulSet, so CNPG may not have created them yet.
         # It also writes the credentials from the mounted Secrets into keycloak.conf on a memory
         # volume, so no credential sits in a container's environment (disallow-secrets-in-env).
@@ -77,49 +119,7 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 64Mi}
             limits: {memory: 64Mi}
-          securityContext: &container-security
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            readOnlyRootFilesystem: true
-        # kc.sh build rewrites lib/quarkus, so it gets a writable copy of the image's files.
-        - name: seed
-          image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
-          imagePullPolicy: IfNotPresent
-          command: [/bin/sh, -c, cp -R /opt/keycloak/lib/quarkus/. /seed/]
-          resources:
-            requests: {cpu: 10m, memory: 64Mi}
-            limits: {memory: 64Mi}
           securityContext: *container-security
-          volumeMounts:
-            - name: quarkus
-              mountPath: /seed
-        - name: build
-          image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
-          imagePullPolicy: IfNotPresent
-          args: [build]
-          env:
-            - name: KC_DB
-              value: postgres
-            - name: KC_HEALTH_ENABLED
-              value: "true"
-            - name: KC_METRICS_ENABLED
-              value: "true"
-            - name: KC_EVENT_METRICS_USER_ENABLED
-              value: "true"
-            - name: KC_CACHE
-              value: local
-          resources:
-            requests: {cpu: 100m, memory: 768Mi}
-            limits: {memory: 768Mi}
-          securityContext: *container-security
-          volumeMounts: &keycloak-mounts
-            - name: quarkus
-              mountPath: /opt/keycloak/lib/quarkus
-            - name: data
-              mountPath: /opt/keycloak/data
-            - name: tmp
-              mountPath: /tmp
       containers:
         - name: keycloak
           image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3

@@ -15,6 +15,7 @@ mod api_providers;
 mod audit;
 mod cassette_erasure;
 mod configuration;
+mod fenced_writes;
 mod further_subjects;
 mod key_rotation;
 #[cfg(feature = "keycloak")]

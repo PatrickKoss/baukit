@@ -52,7 +52,3 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
-
-[[test]]
-name = "vectors"
-path = "tests/vectors.rs"

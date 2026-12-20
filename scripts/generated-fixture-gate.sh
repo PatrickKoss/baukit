@@ -17,7 +17,51 @@ cd "$repo_root"
 # shellcheck source=scripts/fixture-branches.sh
 . scripts/fixture-branches.sh
 fixture_parent="$repo_root/.generated-fixture/flavors"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
+case "$PLAYWRIGHT_BROWSERS_PATH" in
+    /*) ;;
+    *) PLAYWRIGHT_BROWSERS_PATH="$repo_root/$PLAYWRIGHT_BROWSERS_PATH" ;;
+esac
+export PLAYWRIGHT_BROWSERS_PATH
+
+playwright_chromium_present() {
+    node -e '
+const { existsSync } = require("node:fs");
+const { createRequire } = require("node:module");
+const { basename, dirname, join } = require("node:path");
+const pkg = join(process.argv[1], "package.json");
+const pw = createRequire(pkg)("@playwright/test");
+const chromium = pw.chromium.executablePath();
+let dir = dirname(chromium);
+while (dir !== dirname(dir) && !basename(dir).startsWith("chromium-")) {
+  dir = dirname(dir);
+}
+const hasChromeDir = basename(dir).startsWith("chromium-");
+const headlessDir = hasChromeDir
+  ? join(dirname(dir), basename(dir).replace(/^chromium-/, "chromium_headless_shell-"))
+  : null;
+const complete = (root) => existsSync(join(root, "INSTALLATION_COMPLETE"));
+const present =
+  existsSync(chromium) &&
+  (!hasChromeDir || complete(dir)) &&
+  (headlessDir === null || (existsSync(headlessDir) && complete(headlessDir)));
+process.exit(present ? 0 : 1);
+' "$1"
+}
+
+ensure_playwright_chromium() {
+    local web_dir=$1
+    if playwright_chromium_present "$web_dir"; then
+        return 0
+    fi
+    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+    (
+        flock 9
+        if ! playwright_chromium_present "$web_dir"; then
+            corepack pnpm --dir "$web_dir" exec playwright install chromium
+        fi
+    ) 9>"$PLAYWRIGHT_BROWSERS_PATH/.install.lock"
+}
 
 # The fixture step is granted few cores and shares the host, so the flavor's branches split the grant.
 fixture_workers=${BAUKIT_GATE_WORKERS:-$CARGO_BUILD_JOBS}
@@ -367,7 +411,7 @@ web_checks() {
         corepack pnpm --dir "$fixture/web" run test:coverage
         corepack pnpm --dir "$fixture/web" run test:scripts
         scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
-        corepack pnpm --dir "$fixture/web" exec playwright install chromium
+        ensure_playwright_chromium "$fixture/web"
         scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
         sh "$fixture/web/scripts/screenshots.sh"
     elif [[ "$web_tests_mode" == targeted ]]; then
@@ -380,10 +424,11 @@ web_checks() {
             scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
         fi
         if "$diff_web_e2e"; then
-            corepack pnpm --dir "$fixture/web" exec playwright install chromium
+            ensure_playwright_chromium "$fixture/web"
             scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
         fi
         if "$diff_web_screenshots"; then
+            ensure_playwright_chromium "$fixture/web"
             sh "$fixture/web/scripts/screenshots.sh"
         fi
     fi

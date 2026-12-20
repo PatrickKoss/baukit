@@ -38,7 +38,3 @@ tokio = { version = "1.53.2", features = ["macros", "rt", "rt-multi-thread", "ti
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
-
-[[test]]
-name = "vectors"
-path = "tests/vectors.rs"

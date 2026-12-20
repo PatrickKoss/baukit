@@ -144,7 +144,10 @@ echo "ran $suite"
         result = run_process(
             ["bash", str(self.root / "scripts/ts-browser.sh"), "--log-dir", str(self.log_dir)],
             cwd=self.root,
-            env=self._env(BAUKIT_GATE_COUNTS=str(counts_file)),
+            env=self._env(
+                BAUKIT_GATE_COUNTS=str(counts_file),
+                BAUKIT_TS_BROWSER_MAX_SUITES="3",
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -237,6 +240,59 @@ exec sleep 60
         else:
             self.fail(f"child process {child_pid} survived SIGTERM")
         self.assertEqual(list(self.tmp_dir.iterdir()), [])
+
+    def test_bounds_concurrency_to_two_by_default_and_honors_gate_workers(self) -> None:
+        self._create_fake_browsers()
+        active_dir = self.root / "active"
+        active_dir.mkdir()
+        max_file = self.root / "max-active"
+        self._write_executable(
+            self.bin_dir / "corepack",
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+suite=""
+report=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --filter) suite="${{2#@baukit/}}"; shift 2 ;;
+        --outputFile.junit=*) report="${{1#--outputFile.junit=}}"; shift ;;
+        *) shift ;;
+    esac
+done
+touch "{active_dir}/$suite"
+count=$(ls -1 "{active_dir}" | wc -l)
+echo "$count" >> "{max_file}"
+sleep 0.2
+rm -f "{active_dir}/$suite"
+cat >"$report" <<EOF
+{JUNIT_TEMPLATE.format(suite="$suite")}
+EOF
+""",
+        )
+        result = run_process(
+            ["bash", str(self.root / "scripts/ts-browser.sh"), "--log-dir", str(self.log_dir)],
+            cwd=self.root,
+            env=self._env(BAUKIT_GATE_WORKERS="8"),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        counts = [int(line) for line in max_file.read_text(encoding="utf-8").splitlines()]
+        self.assertLessEqual(max(counts), 2)
+
+        max_file.unlink()
+        result_one = run_process(
+            ["bash", str(self.root / "scripts/ts-browser.sh"), "--log-dir", str(self.log_dir)],
+            cwd=self.root,
+            env=self._env(BAUKIT_GATE_WORKERS="1"),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result_one.returncode, 0, result_one.stdout + result_one.stderr)
+        counts_one = [int(line) for line in max_file.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(max(counts_one), 1)
 
 
 if __name__ == "__main__":

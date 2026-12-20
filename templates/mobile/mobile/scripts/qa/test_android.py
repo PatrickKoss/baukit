@@ -469,7 +469,10 @@ touch "$apk"
                 "node scripts/check-data-protection.mjs android",
                 f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
                 f"--init-script {self.scripts}/build-cache.init.gradle "
-                "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleRelease",
+                "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+                "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
+                "--max-workers 2 -PreactNativeDevServerIp=127.0.0.1 "
+                "-PreactNativeArchitectures=x86_64 assembleRelease",
                 "java-options -Dqa.test=1 --enable-native-access=ALL-UNNAMED",
             ],
         )
@@ -562,13 +565,14 @@ touch "$apk"
         common = (
             f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
             f"--init-script {self.scripts}/build-cache.init.gradle "
-            "-PreactNativeDevServerIp=127.0.0.1 --max-workers 3"
+            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-XX:ActiveProcessorCount=3 -Pkotlin.compiler.execution.strategy=in-process "
+            "--max-workers 3 -PreactNativeDevServerIp=127.0.0.1"
         )
         self.assertEqual(
             [event for event in events if event.startswith("gradle")],
             [
-                f"{common} --stacktrace -PreactNativeArchitectures=x86_64 assembleDebug",
-                f"{common} -PreactNativeArchitectures=x86_64 assembleRelease",
+                f"{common} --stacktrace -PreactNativeArchitectures=x86_64 assembleDebug assembleRelease",
             ],
         )
 
@@ -1215,6 +1219,16 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                 "-no-snapshot-save",
                 "-no-audio",
                 "-no-boot-anim",
+                "-no-metrics",
+                "-camera-back",
+                "none",
+                "-camera-front",
+                "none",
+                "-skip-adb-auth",
+                "-memory",
+                "2048",
+                "-cores",
+                "2",
                 "-gpu",
                 "swiftshader_indirect",
                 "-feature",
@@ -1300,7 +1314,10 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("--device udid-1 test --platform ios --env", self.events.read_text())
+        self.assertRegex(
+            self.events.read_text(),
+            r"--device udid-1 --driver-host-port \d+ test --platform ios --env",
+        )
         self.assertIn("--exclude-tags kompass .maestro/one.yaml", self.events.read_text())
 
     def prepare_maestro_run(self, devices: list[str], local_hooks: str = "") -> None:

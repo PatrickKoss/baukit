@@ -1,4 +1,3 @@
-#![cfg(test)]
 use std::{fs, path::PathBuf};
 
 use aws_lc_rs::{

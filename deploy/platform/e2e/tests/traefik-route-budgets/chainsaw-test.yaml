@@ -248,36 +248,6 @@ spec:
               status() { curl -ks -o /dev/null -w '%{http_code}' --resolve "$1:$port:127.0.0.1" "https://$1:$port${2:-/}"; }
               # Prints the pod that answered, so a namespace's whoami can be told apart from the other's.
               served_by() { curl -ks --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" | tr -d '\r' | sed -n 's/^Hostname: //p'; }
-              # Diagnostics only: the routers' TLS options, Traefik's errors and the handshake for an IngressRoute host.
-              kubectl -n traefik apply -f - <<YAML >/dev/null
-              apiVersion: traefik.io/v1alpha1
-              kind: IngressRoute
-              metadata:
-                name: diag-rawdata-$NAMESPACE
-              spec:
-                entryPoints: [traefik]
-                routes:
-                  - kind: Rule
-                    match: PathPrefix(\`/api\`)
-                    services:
-                      - name: api@internal
-                        kind: TraefikService
-              YAML
-              api_port=$(kubectl -n traefik get deploy traefik -o json | jq -r '[.spec.template.spec.containers[].ports[]? | select(.name == "traefik") | .containerPort] | first')
-              kubectl -n traefik port-forward deploy/traefik ":$api_port" >"$dir/api-pf.log" 2>&1 &
-              api_pf=$!
-              sleep 8
-              api_local=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/api-pf.log" | head -n 1)
-              echo "=== diag: routers with tls on websecure"
-              curl -sS "http://127.0.0.1:$api_local/api/rawdata" |
-                jq -c '.routers | to_entries[] | select(.value.tls != null) | {name: .key, rule: .value.rule, options: .value.tls.options, middlewares: .value.middlewares, status: .value.status, err: .value.error}' || true
-              echo "=== diag: tls options"
-              curl -sS "http://127.0.0.1:$api_local/api/rawdata" | jq -c '.tls.options // {} | keys' || true
-              curl -sS "http://127.0.0.1:$api_local/api/rawdata" | jq -c '.tlsOptions // empty' 2>/dev/null || true
-              kill "$api_pf" 2>/dev/null || true
-              kubectl -n traefik delete ingressroute "diag-rawdata-$NAMESPACE" --wait=false >/dev/null
-              echo "=== diag: traefik errors"
-              kubectl -n traefik logs deploy/traefik --since=10m | grep -i -E 'conflict|tls option|misdirect' | tail -n 20 || true
               for target in "budget-$NAMESPACE.localhost/" "budget-$other.localhost/" "platform.localhost/budget-$NAMESPACE" \
                 "budget-old-$NAMESPACE.localhost/" "budget-old-$other.localhost/"; do
                 host=${target%%/*}
@@ -306,9 +276,9 @@ spec:
               # Holds the 100 requests one client may have open on route $1, then asks $1 and $2 for one more.
               measure() {
                 curl -ks --parallel --parallel-max 100 --resolve "$1:$port:127.0.0.1" -o /dev/null \
-                  -w '%{http_code} %{http_version} %{time_total}\n' "https://$1:$port/?wait=15s&n=[1-100]" >"$dir/held" &
+                  -w '%{http_code} %{http_version} %{time_total}\n' "https://$1:$port/?wait=6s&n=[1-100]" >"$dir/held" &
                 held=$!
-                sleep 6
+                sleep 2
                 same=$(status "$1")
                 sibling=$(status "$2")
                 platform=$(status platform.localhost "/budget-$NAMESPACE")

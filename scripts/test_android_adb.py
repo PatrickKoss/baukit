@@ -373,7 +373,7 @@ class AndroidMaestroDeviceTests(unittest.TestCase):
 
         stderr = io.StringIO()
         serials = ("emulator-5662", "emulator-5664")
-        targets = android_adb.MaestroTargets(serials, grace, foreign_limit)
+        targets = android_adb.MaestroTargets(serials, grace, foreign_limit, own_only=False)
         with (
             patch.object(android_adb, "run_command", side_effect=run),
             patch.dict(os.environ, {"BAUKIT_QA_POLL_SECONDS": "2"}),
@@ -423,6 +423,23 @@ class AndroidMaestroDeviceTests(unittest.TestCase):
         status, stderr, _ = self.await_devices(["timeout"], grace=30)
         self.assertEqual(status, 1)
         self.assertIn("qa: adb devices did not answer after 30 s", stderr)
+
+    def test_own_only_ignores_foreign_offline_transports_but_still_checks_own_serials(self):
+        clock = FakeClock()
+        stderr = io.StringIO()
+        targets = android_adb.MaestroTargets(
+            ("emulator-5662", "emulator-5664"), grace=10, foreign_limit=60, own_only=True
+        )
+        listing = subprocess.CompletedProcess(["adb", "devices"], 0, stdout=FOREIGN_OFFLINE)
+        with (
+            patch.object(android_adb, "run_command", return_value=listing),
+            patch.dict(os.environ, {"BAUKIT_QA_POLL_SECONDS": "2"}),
+            contextlib.redirect_stderr(stderr),
+        ):
+            status = android_adb.await_maestro_devices(
+                "adb", targets, 10, timing=android_adb.Timing(clock=clock, sleep=clock.sleep)
+            )
+        self.assertEqual((status, stderr.getvalue(), clock.now), (0, "", 0))
 
     def test_report_names_every_transport_that_is_not_ready(self):
         stderr = io.StringIO()
