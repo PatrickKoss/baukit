@@ -100,7 +100,7 @@ run_tlc() {
     # /tmp lets parallel runs read each other's TraceData.
     (
         cd "$dir"
-        timeout "$budget" java -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
+        timeout "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
             tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
     ) >"$log" 2>&1 || status=$?
     verdict_of "$status" "$log" >"$work/verdict"
@@ -462,7 +462,7 @@ PY
             --jar "$jar" \
             --classes "$classes_dir" \
             --worker-tmp-root "$scratch/workers"
-        worker_jvm_opts=${TRACE_CHECK_WORKER_JVM_OPTS--XX:TieredStopAtLevel=1}
+        worker_jvm_opts=${TRACE_CHECK_WORKER_JVM_OPTS--Xmx1g -XX:TieredStopAtLevel=1}
         if [ -n "$worker_jvm_opts" ]; then
             printf '%s\n' "$worker_jvm_opts" | tr ' \t' '\n' >"$scratch/worker-jvm-opts"
             while IFS= read -r opt; do

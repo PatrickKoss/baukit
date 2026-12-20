@@ -103,7 +103,7 @@ run_job() {
     if [ "$expect" = violation ] && [ "$heavy" = no ]; then
         tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers" -Xmx1g -XX:TieredStopAtLevel=1
     else
-        tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers"
+        tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers" -Xmx2g
     fi
     if [ "$expect" = pass ]; then
         if grep -q 'No error has been found' "$log"; then
@@ -205,7 +205,7 @@ done
 queue_ids="$pass_heavy_ids $viol_heavy_ids $standard_ids"
 
 if [ "$total_jobs" -gt 0 ]; then
-    max_jvms=8
+    max_jvms=4
     if [ "$total_jobs" -eq 1 ] || [ "$budget" -eq 1 ]; then
         for idx in $queue_ids; do
             run_job "$idx" "$tlc_cap"

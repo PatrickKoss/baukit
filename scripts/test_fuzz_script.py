@@ -320,6 +320,30 @@ echo "log of $name"
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn(message, result.stderr)
 
+    def test_comma_separated_targets_run_selected_targets_and_reject_unknown(self):
+        result, args_dir = self.run_script_with(
+            2,
+            ScriptOptions(
+                partners="alpha gamma",
+                extra_args=("alpha,gamma", "15"),
+                extra_env={"FUZZ_TARGETS": "alpha beta gamma"},
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((args_dir / "alpha").exists())
+        self.assertTrue((args_dir / "gamma").exists())
+        self.assertFalse((args_dir / "beta").exists())
+
+        bad, _ = self.run_script_with(
+            1,
+            ScriptOptions(
+                extra_args=("alpha,missing", "15"),
+                extra_env={"FUZZ_TARGETS": "alpha beta gamma"},
+            ),
+        )
+        self.assertEqual(bad.returncode, 2, bad.stdout + bad.stderr)
+        self.assertIn("unknown target 'missing'", bad.stderr)
+
 
 class TemplateParallelFuzzTests(ParallelFuzzCase):
     def run_step(self, jobs, partners="", fail="", log_dir=None, budget=STEP_BUDGET):

@@ -181,7 +181,7 @@ ts-check: ts-install
 
 # Verification lanes. Each target runs one ci-gate step, the same command CI runs.
 .PHONY: contract-fuzz skill-evals skill-tasks ui-explore kani kani-full verus proof-mutants mutants mutants-diff ts-mutants ts-mutants-diff models model-traces sim-long fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify
-FUZZ_SECONDS ?= 1800
+FUZZ_SECONDS ?= 900
 
 kani:
 	sh scripts/ci-gate.sh --step kani

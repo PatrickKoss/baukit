@@ -1,6 +1,9 @@
 #![cfg(all(feature = "platform", feature = "postgres"))]
 
-use baukit_suite::platform::{PLATFORM_MIGRATION_SQL, PlatformError, PostgresPlatformInbox};
+use baukit_suite::platform::{
+    EntitlementCache, EntitlementSnapshot, PLATFORM_MIGRATION_SQL, PlatformError,
+    PostgresEntitlementCache, PostgresPlatformInbox, purges,
+};
 use baukit_telemetry::testing::TraceCapture;
 use baukit_test::PostgresTestOptions;
 use jiff::Timestamp;
@@ -93,5 +96,71 @@ async fn the_purge_keeps_its_limit_under_a_nested_loop() -> Result<(), Box<dyn s
             Ok(expected)
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn purges_deletes_only_receipts_older_than_thirty_days()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = PostgresTestOptions::new().start().await?;
+    let pool = PgPoolOptions::new()
+        .connect(database.connection_url())
+        .await?;
+    sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO platform_inbound_receipts(event_id, body_hash, received_at) VALUES
+         ('expired', decode(repeat('00', 32), 'hex'), now() - interval '31 days'),
+         ('recent', decode(repeat('11', 32), 'hex'), now() - interval '29 days');",
+    )
+    .execute(&pool)
+    .await?;
+
+    let list = purges(&pool);
+    assert_eq!(
+        list.tables().collect::<Vec<_>>(),
+        ["platform_inbound_receipts"]
+    );
+    let batch = list.as_slice()[0]
+        .batch(Timestamp::now())
+        .await
+        .map_err(|error| error.to_string())?;
+    assert_eq!(batch.deleted, 1);
+
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT event_id FROM platform_inbound_receipts")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(remaining, ["recent"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn postgres_entitlement_cache_retained_returns_expired_snapshots()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = PostgresTestOptions::new().start().await?;
+    let pool = PgPoolOptions::new()
+        .connect(database.connection_url())
+        .await?;
+    sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
+
+    let cache = PostgresEntitlementCache::new(pool);
+    let snapshot = EntitlementSnapshot {
+        subject: "suite|alice".to_owned(),
+        product_id: "hebkit".to_owned(),
+        tier: "pro".to_owned(),
+        features: vec!["export".to_owned()],
+        revision: 4,
+        valid_until: 100,
+        grace_until: Some(500),
+    };
+    cache.store(&snapshot).await?;
+
+    assert_eq!(cache.get("suite|alice", "hebkit", 200).await?, None);
+    assert_eq!(
+        cache.retained("suite|alice", "hebkit").await?,
+        Some(snapshot)
+    );
     Ok(())
 }

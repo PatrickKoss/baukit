@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: sh scripts/fuzz.sh [--corpus-only] [target|all] [seconds]
+# Usage: sh scripts/fuzz.sh [--corpus-only] [target[,target...]|all] [seconds]
 # Runs each cargo-fuzz target in rust/fuzz and fails on any crash.
 # A target runs for its `<target> <seconds>` line in rust/fuzz/budgets.txt, else DEFAULT_SECONDS.
 # An explicit seconds argument applies to every target instead.
@@ -128,7 +128,13 @@ check_budgets
 if [ "$target" = all ]; then
   targets=$known
 else
-  targets=$target
+  targets=$(printf '%s\n' "$target" | tr ',' ' ')
+  for name in $targets; do
+    if ! printf '%s\n' "$known" | grep -qx -- "$name"; then
+      echo "fuzz.sh: unknown target '$name'" >&2
+      exit 2
+    fi
+  done
 fi
 
 # cargo-fuzz has no --locked, so a stale Cargo.lock fails here instead of being rewritten.

@@ -99,22 +99,17 @@ impl ApiTokenFormat {
     /// remainder directly would make the first eight characters slightly more
     /// common.
     fn generate(&self, random: &SystemRandom) -> Result<String, ApiTokenError> {
-        const LIMIT: u8 = u8::MAX / BASE62_LEN * BASE62_LEN;
-
-        let mut secret = String::with_capacity(self.marker.len() + SECRET_LENGTH);
+        let target_len = self.marker.len() + SECRET_LENGTH;
+        let mut secret = String::with_capacity(target_len);
         secret.push_str(&self.marker);
         let mut buffer = [0_u8; SECRET_LENGTH];
-        while secret.len() < self.marker.len() + SECRET_LENGTH {
+        while secret.len() < target_len {
             random.fill(&mut buffer).map_err(|_| {
                 ApiTokenError::Storage(ApiTokenStoreError::internal(
                     "system randomness is unavailable",
                 ))
             })?;
-            for byte in buffer {
-                if byte < LIMIT && secret.len() < self.marker.len() + SECRET_LENGTH {
-                    secret.push(base62_char(byte % BASE62_LEN)?);
-                }
-            }
+            push_unbiased_base62(&mut secret, &buffer, target_len)?;
         }
         Ok(secret)
     }
@@ -158,12 +153,41 @@ pub fn hash_api_token(presented: &str) -> Vec<u8> {
         .to_vec()
 }
 
+const BASE62_REJECTION_LIMIT: u8 = u8::MAX / BASE62_LEN * BASE62_LEN;
+
+fn push_unbiased_base62(
+    secret: &mut String,
+    bytes: &[u8],
+    target_len: usize,
+) -> Result<(), ApiTokenError> {
+    for &byte in bytes {
+        if byte < BASE62_REJECTION_LIMIT && secret.len() < target_len {
+            secret.push(base62_char(byte % BASE62_LEN)?);
+        }
+    }
+    Ok(())
+}
+
 fn well_formed_bytes(marker: &[u8], bytes: &[u8], secret_length: usize) -> bool {
     bytes.len() == marker.len() + secret_length
         && bytes.starts_with(marker)
         && bytes
             .get(marker.len()..)
             .is_some_and(|body| body.iter().all(u8::is_ascii_alphanumeric))
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn rejection_limit_and_sampling_skip_biased_bytes_and_stop_at_target_len() {
+        assert_eq!(BASE62_REJECTION_LIMIT, 248);
+        let mut secret = String::from("bk_");
+        push_unbiased_base62(&mut secret, &[BASE62_REJECTION_LIMIT, 255, 0, 1, 2], 5)
+            .expect("sampling");
+        assert_eq!(secret, "bk_01");
+    }
 }
 
 #[cfg(kani)]

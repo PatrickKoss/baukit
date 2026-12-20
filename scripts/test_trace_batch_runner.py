@@ -686,6 +686,58 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 f"scratch directories were not cleaned: {list(scratch_parent.iterdir())}",
             )
 
+    def test_default_worker_and_fallback_jvms_cap_heap_at_1g(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            log_file = root / "java-args.log"
+            real_java = JAVA_BIN
+            assert real_java is not None
+            wrapper = bin_dir / "java"
+            wrapper.write_text(
+                f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log_file}"\nexec "{real_java}" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+
+            trace = MODELS / "smoke/Counter/traces/counts_after_reset.ndjson"
+            base_env = self._trace_check_env(self._classes_dir, TRACE_CHECK_JOBS="1")
+            base_env["PATH"] = f"{bin_dir}:{base_env['PATH']}"
+            base_env.pop("TRACE_CHECK_WORKER_JVM_OPTS", None)
+
+            batch = run_process(
+                ["sh", str(TRACE_CHECK), str(trace)],
+                capture_output=True,
+                text=True,
+                env={**base_env, "TRACE_CHECK_BATCH": "1"},
+                timeout=60,
+            )
+            self.assertEqual(batch.returncode, 0, batch.stdout + batch.stderr)
+
+            fallback = run_process(
+                ["sh", str(TRACE_CHECK), str(trace)],
+                capture_output=True,
+                text=True,
+                env={**base_env, "TRACE_CHECK_BATCH": "0"},
+                timeout=60,
+            )
+            self.assertEqual(fallback.returncode, 0, fallback.stdout + fallback.stderr)
+
+            invocations = log_file.read_text(encoding="utf-8").splitlines()
+            batch_calls = [line for line in invocations if "TraceBatchRunner" in line]
+            fallback_calls = [line for line in invocations if "tlc2.TLC" in line]
+            self.assertTrue(batch_calls, invocations)
+            self.assertTrue(fallback_calls, invocations)
+            self.assertTrue(
+                any("--worker-jvm-opt -Xmx1g" in line for line in batch_calls),
+                batch_calls,
+            )
+            self.assertTrue(
+                all("-Xmx1g" in line for line in fallback_calls),
+                fallback_calls,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

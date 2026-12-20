@@ -20,14 +20,15 @@ generate_product() {
     shift
     cli/target/debug/baukit new "$name" "$@" --dir "$fixture_parent" --baukit-path rust
     corepack pnpm --dir "$fixture_parent/$name/web" install --frozen-lockfile
-    corepack pnpm --dir "$fixture_parent/$name/web" exec playwright install chromium
 }
 
 explore_product() {
-    local product=$fixture_parent/$1 status=0
-    make -C "$product" -f make/baukit.mk ui-explore UI_EXPLORE_TIME="$time_limit" || status=$?
+    local name=$1
+    local port=$2
+    local product=$fixture_parent/$name status=0
+    E2E_WEB_PORT="$port" make -C "$product" -f make/baukit.mk ui-explore UI_EXPLORE_TIME="$time_limit" || status=$?
     if [[ -d "$product/web/reports/ui-explore" ]]; then
-        cp -R "$product/web/reports/ui-explore" "$reports/$1"
+        cp -R "$product/web/reports/ui-explore" "$reports/$name"
     fi
     return "$status"
 }
@@ -39,11 +40,25 @@ rm -rf "$fixture_parent" "$reports"
 mkdir -p "$fixture_parent" "$reports"
 generate_product public-fixture --web
 generate_product sign-in-fixture --backend --web --auth oidc
+corepack pnpm --dir "$fixture_parent/public-fixture/web" exec playwright install chromium
+
+pid_public=
+pid_sign_in=
+cleanup_explorers() {
+    [[ -z "$pid_public" ]] || kill "$pid_public" 2>/dev/null || true
+    [[ -z "$pid_sign_in" ]] || kill "$pid_sign_in" 2>/dev/null || true
+}
+trap cleanup_explorers INT TERM
+
+explore_product public-fixture 4173 &
+pid_public=$!
+explore_product sign-in-fixture 4174 &
+pid_sign_in=$!
 
 failed=()
-for name in public-fixture sign-in-fixture; do
-    explore_product "$name" || failed+=("$name")
-done
+wait "$pid_public" || failed+=(public-fixture)
+wait "$pid_sign_in" || failed+=(sign-in-fixture)
+trap - INT TERM
 if ((${#failed[@]})); then
     echo "ui-explore-nightly: failed in ${failed[*]}; the traces are in $reports" >&2
     exit 1

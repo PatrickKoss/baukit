@@ -830,6 +830,7 @@ jobs:
           java-version: "25.0.4+101.0.LTS"
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+          BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET: "1"
         run: scripts/ci-gate.sh --step proof-mutants
 
   mutants:
@@ -866,6 +867,7 @@ jobs:
           restore-keys: mutants-timing-rust-main-
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+          BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"
         run: scripts/ci-gate.sh --step mutants
       - run: rm -f .ci-gate/mutants/timing.json
       - name: Install Corepack

@@ -28,6 +28,9 @@ case $jobs in
         exit 2
         ;;
 esac
+if [ -z "${APALACHE_JOBS:-}" ] && [ "$jobs" -gt 4 ]; then
+    jobs=4
+fi
 
 tab=$(printf '\t')
 scratch=$(mktemp -d)

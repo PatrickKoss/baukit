@@ -226,6 +226,30 @@ async fn credits<P: AccountPlan>(
     Ok(Json(plan.credits(&subject).await?))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_subject_allows_matching_header_and_rejects_mismatch_for_token_org() {
+        let owner = Uuid::from_u128(1);
+        let other = Uuid::from_u128(2);
+
+        assert_eq!(
+            resolve_subject(Some(PlanOrganization(owner)), Some(owner), None),
+            Ok(FeatureSubject::Organization(owner))
+        );
+        assert_eq!(
+            resolve_subject(Some(PlanOrganization(owner)), None, None),
+            Ok(FeatureSubject::Organization(owner))
+        );
+        assert_eq!(
+            resolve_subject(Some(PlanOrganization(owner)), Some(other), None),
+            Err(PlanError::OrganizationNotAccessible)
+        );
+    }
+}
+
 #[cfg(kani)]
 mod proofs {
     use super::*;

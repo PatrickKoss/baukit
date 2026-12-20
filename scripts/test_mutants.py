@@ -124,6 +124,20 @@ class RustDiffBudgetTest(unittest.TestCase):
         self.assertNotIn("deferred", output)
         self.assertEqual(self.ran, [])
 
+    def test_no_defer_runs_budgeted_when_estimate_is_over_budget(self) -> None:
+        self.store(7.0)
+        budgeted = mock.Mock(return_value=0)
+        with (
+            mock.patch.object(mutants, "rust_candidates", return_value=[]),
+            mock.patch.object(mutants, "shared_postgres"),
+            mock.patch.object(mutants.BudgetedRun, "run", budgeted),
+        ):
+            status, output = self.run_step("--no-defer", "--budget", "50")
+        self.assertEqual(status, 0)
+        self.assertNotIn("deferred", output)
+        budgeted.assert_called_once()
+        self.assertEqual(budgeted.call_args[0][1], 50.0)
+
 
 class BudgetedStepTest(unittest.TestCase):
     """Without the timing of a full run, the diff steps test changed lines within a budget."""
@@ -484,6 +498,62 @@ class NodeModulesTest(unittest.TestCase):
                 mutants.sync_copy(tree)
             self.assertEqual((tree / "web/node_modules/tool/index.js").read_text(), "ok")
             self.assertTrue((root / "web/node_modules/tool/index.js").exists())
+
+
+class WorkspaceTargetAndTsFullTest(unittest.TestCase):
+    def test_workspace_target_flag_reuses_target_for_single_shard_and_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            diff_run = mutants.CargoRun("rust", "demo", "diff", root / "out", [])
+            shard1 = mutants.CargoRun("rust", "demo", "shard-1", root / "out", [])
+            shard2 = mutants.CargoRun("rust", "demo", "shard-2", root / "out", [])
+            with (
+                mock.patch.object(mutants, "ROOT", root),
+                mock.patch.dict(os.environ, {mutants.WORKSPACE_TARGET_VARIABLE: "1"}, clear=False),
+            ):
+                self.assertEqual(mutants.cargo_target_dir(diff_run), root / "rust/target")
+                self.assertEqual(mutants.cargo_target_dir(shard1), root / "rust/target")
+                self.assertEqual(mutants.cargo_target_dir(shard2), shard2.copy.with_name("build"))
+
+    def test_ts_full_is_incremental_by_default_supports_sharding_and_preserves_timing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packages = ["a-pkg", "b-pkg", "c-pkg", "d-pkg"]
+            for pkg in packages:
+                pkg_dir = root / mutants.PACKAGES / pkg
+                (pkg_dir / "src").mkdir(parents=True)
+                (pkg_dir / "src/index.ts").write_text("export const x = 1;\n")
+                (pkg_dir / "reports/mutation").mkdir(parents=True)
+                (pkg_dir / "reports/mutation/mutation.json").write_text(
+                    json.dumps({"files": {"src/index.ts": {"mutants": [{"status": "Killed"}]}}})
+                )
+            calls: list[tuple[list[str], list[str]]] = []
+
+            def fake_turbo(pkgs: list[str], args: list[str]) -> int:
+                calls.append((pkgs, args))
+                return 0
+
+            with (
+                mock.patch.object(mutants, "ROOT", root),
+                mock.patch.object(mutants, "mutated_packages", lambda: packages),
+                mock.patch.object(mutants, "run_turbo_mutate", fake_turbo),
+                mock.patch.object(mutants, "survivors", return_value=0),
+            ):
+                self.assertEqual(mutants.main(["ts-full", "--shard", "1/2"]), 0)
+                self.assertEqual(calls[-1], (["a-pkg", "c-pkg"], []))
+                self.assertIn("ts", mutants.load_timing(root / mutants.STATE))
+
+                (root / mutants.STATE / mutants.TIMING).unlink()
+                (root / mutants.PACKAGES / "a-pkg/reports/stryker-incremental.json").write_text(
+                    "{}"
+                )
+                self.assertEqual(mutants.main(["ts-full", "--shard", "1/2"]), 0)
+                self.assertEqual(calls[-1], (["a-pkg", "c-pkg"], []))
+                self.assertNotIn("ts", mutants.load_timing(root / mutants.STATE))
+
+                self.assertEqual(mutants.main(["ts-full", "--shard", "2/2", "--force"]), 0)
+                self.assertEqual(calls[-1], (["b-pkg", "d-pkg"], ["--force"]))
+                self.assertIn("ts", mutants.load_timing(root / mutants.STATE))
 
 
 if __name__ == "__main__":

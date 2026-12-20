@@ -231,3 +231,170 @@ async fn a_ttl_shorter_than_the_cooldown_still_refreshes_on_expiry() {
     cache.key_for(&source, KNOWN, at(2)).await.expect("stale");
     assert_eq!(source.fetches(), 2);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn fresh_cache_hit_after_cooldown_skips_fetch_records_metrics_and_tracks_time() {
+    use metrics_util::debugging::DebuggingRecorder;
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+
+    let source = FakeSource::new();
+    let cache = cache();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert!(cache.now() > Duration::ZERO);
+
+    cache.key_for(&source, KNOWN, at(0)).await.expect("prime");
+    cache
+        .key_for(&source, KNOWN, COOLDOWN + at(1))
+        .await
+        .expect("fresh hit past cooldown");
+    assert_eq!(source.fetches(), 1);
+
+    let metrics = snapshotter.snapshot().into_vec();
+    let results: std::collections::BTreeSet<String> = metrics
+        .iter()
+        .filter(|(key, _, _, _)| key.key().name() == AUTH_KEY_CACHE_REQUESTS_TOTAL)
+        .filter_map(|(key, _, _, _)| {
+            key.key()
+                .labels()
+                .find(|label| label.key() == "result")
+                .map(|label| label.value().to_owned())
+        })
+        .collect();
+    assert!(results.contains(LOOKUP_FETCHED));
+    assert!(results.contains(LOOKUP_FRESH));
+}
+
+#[test]
+fn key_source_debug_renders_static_and_http_uri() {
+    let static_source = KeySource::Static(Arc::new(key_set(&[KNOWN])));
+    assert_eq!(format!("{static_source:?}"), "static");
+
+    let client = baukit_egress::GuardedClient::new("oidc", baukit_egress::EgressOptions::default())
+        .expect("client");
+    let uri = Url::parse("https://issuer.example/.well-known/jwks.json").expect("uri");
+    let http_source = KeySource::Http(Arc::new(HttpKeySource {
+        client,
+        jwks_uri: uri.clone(),
+    }));
+    assert_eq!(format!("{http_source:?}"), format!("{uri:?}"));
+}
+
+fn make_jwk(
+    kty: &str,
+    crv: &str,
+    x: &str,
+    y: &str,
+    key_use: Option<&str>,
+    key_ops: Option<&[&str]>,
+    alg: Option<&str>,
+) -> Jwk {
+    serde_json::from_value(serde_json::json!({
+        "kty": kty, "crv": crv, "x": x, "y": y,
+        "use": key_use, "key_ops": key_ops, "alg": alg,
+    }))
+    .expect("jwk")
+}
+
+#[test]
+fn jwk_verify_validates_ecdsa_signatures_and_rejects_mismatched_key_types() {
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _},
+    };
+
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).expect("key");
+    let pair =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref()).expect("pair");
+    let uncompressed = pair.public_key().as_ref();
+    let x = URL_SAFE_NO_PAD.encode(&uncompressed[1..33]);
+    let y = URL_SAFE_NO_PAD.encode(&uncompressed[33..65]);
+    let message = b"header.payload";
+    let valid_sig = pair.sign(&rng, message).expect("sign");
+
+    let good = make_jwk(
+        "EC",
+        "P-256",
+        &x,
+        &y,
+        Some("sig"),
+        Some(&["verify"]),
+        Some("ES256"),
+    );
+    assert!(
+        good.verify(SigningAlgorithm::Es256, message, valid_sig.as_ref())
+            .is_ok()
+    );
+
+    let mut bad_sig = valid_sig.as_ref().to_vec();
+    bad_sig[0] ^= 0xff;
+    assert!(matches!(
+        good.verify(SigningAlgorithm::Es256, message, &bad_sig),
+        Err(VerificationError::InvalidSignature)
+    ));
+
+    for mismatched in [
+        make_jwk("RSA", "P-256", &x, &y, None, None, None),
+        make_jwk("EC", "P-384", &x, &y, None, None, None),
+    ] {
+        assert!(matches!(
+            mismatched.verify(SigningAlgorithm::Es256, message, valid_sig.as_ref()),
+            Err(VerificationError::KeyAlgorithmMismatch)
+        ));
+    }
+}
+
+#[test]
+fn jwk_verify_rejects_unusable_key_metadata_and_wrong_eddsa_curves() {
+    let x = URL_SAFE_NO_PAD.encode([1_u8; 32]);
+    let y = URL_SAFE_NO_PAD.encode([2_u8; 32]);
+    let sig = [0_u8; 64];
+
+    for unusable in [
+        make_jwk(
+            "EC",
+            "P-256",
+            &x,
+            &y,
+            Some("enc"),
+            Some(&["verify"]),
+            Some("ES256"),
+        ),
+        make_jwk(
+            "EC",
+            "P-256",
+            &x,
+            &y,
+            Some("sig"),
+            Some(&["sign"]),
+            Some("ES256"),
+        ),
+        make_jwk(
+            "EC",
+            "P-256",
+            &x,
+            &y,
+            Some("sig"),
+            Some(&["verify"]),
+            Some("ES384"),
+        ),
+    ] {
+        assert!(matches!(
+            unusable.verify(SigningAlgorithm::Es256, b"msg", &sig),
+            Err(VerificationError::KeyNotUsable)
+        ));
+    }
+
+    for bad_eddsa in [
+        make_jwk("OKP", "Ed448", &x, &y, None, None, None),
+        make_jwk("RSA", "Ed25519", &x, &y, None, None, None),
+    ] {
+        assert!(matches!(
+            bad_eddsa.verify(SigningAlgorithm::EdDsa, b"msg", &sig),
+            Err(VerificationError::KeyAlgorithmMismatch)
+        ));
+    }
+}

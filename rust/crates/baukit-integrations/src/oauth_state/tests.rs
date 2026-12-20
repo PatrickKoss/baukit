@@ -191,13 +191,27 @@ fn cookie_header_lookup_finds_only_the_binding() {
 }
 
 #[test]
+fn pkce_verifier_exposes_its_value_and_matches_rfc_7636_s256_vector() {
+    let raw = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let verifier = PkceVerifier::from_stored(raw.into());
+    assert_eq!(verifier.expose(), raw);
+    assert_eq!(
+        verifier.challenge(),
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    );
+}
+
+#[test]
 fn debug_output_redacts_secrets() {
     let flow = block_on(service().start(input(Pkce::S256))).expect("start");
     let printed = format!("{flow:?}");
     assert!(!printed.contains(flow.state.expose()));
     assert!(!printed.contains(flow.binding.expose()));
+    assert_eq!(format!("{:?}", flow.state.hash()), "TokenHash(..)");
     let verifier = PkceVerifier::from_stored("verifier-secret".into());
-    assert!(!format!("{verifier:?}").contains("verifier-secret"));
+    let rendered_verifier = format!("{verifier:?}");
+    assert_eq!(rendered_verifier, "PkceVerifier(..)");
+    assert!(!rendered_verifier.contains("verifier-secret"));
     let completed = CompletedOAuthFlow {
         user: "u".into(),
         provider: "p".into(),

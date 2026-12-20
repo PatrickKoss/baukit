@@ -465,6 +465,137 @@ mod tests {
         assert!(state.amount_entries.contains_key("new-window"));
     }
 
+    #[test]
+    fn periodic_pruning_runs_only_at_prune_interval_for_tokens() {
+        let store = InMemoryRateLimitStore::new(16).expect("store");
+        let quota = Quota::new(1, Duration::from_millis(10), 0).expect("quota");
+        let start = store.epoch;
+        store.check_at("stale", quota, start).expect("seed");
+        let after_refill = start + Duration::from_millis(100);
+        store
+            .check_at("active", quota, after_refill)
+            .expect("second");
+        assert_eq!(
+            store.inner.lock().expect("state").entries.len(),
+            2,
+            "stale full bucket must stay until PRUNE_INTERVAL"
+        );
+        for step in 3..=PRUNE_INTERVAL {
+            let at = after_refill + Duration::from_millis(step);
+            store.check_at("active", quota, at).expect("step");
+        }
+        assert_eq!(store.inner.lock().expect("state").entries.len(), 1);
+    }
+
+    #[test]
+    fn periodic_pruning_runs_only_at_prune_interval_for_amounts() {
+        let store = InMemoryRateLimitStore::new(16).expect("store");
+        let base = UNIX_EPOCH + Duration::from_secs(1_000);
+        store
+            .check_amount_at("expired", 1, 10, base, base + Duration::from_secs(5))
+            .expect("seed amount");
+        let at_expiry = base + Duration::from_secs(5);
+        store
+            .check_amount_at(
+                "live",
+                1,
+                10,
+                at_expiry,
+                at_expiry + Duration::from_secs(60),
+            )
+            .expect("second amount");
+        assert_eq!(
+            store.inner.lock().expect("state").amount_entries.len(),
+            2,
+            "expired amount entry must stay until PRUNE_INTERVAL"
+        );
+        for _ in 3..=PRUNE_INTERVAL {
+            store
+                .check_amount_at(
+                    "live",
+                    0,
+                    10,
+                    at_expiry,
+                    at_expiry + Duration::from_secs(60),
+                )
+                .expect("step amount");
+        }
+        assert_eq!(store.inner.lock().expect("state").amount_entries.len(), 1);
+
+        store
+            .check_amount_at(
+                "expired-release",
+                1,
+                10,
+                at_expiry,
+                at_expiry + Duration::from_secs(5),
+            )
+            .expect("seed release");
+        let after_second_expiry = at_expiry + Duration::from_secs(5);
+        store
+            .release_amount_at(
+                "live",
+                0,
+                10,
+                after_second_expiry,
+                after_second_expiry + Duration::from_secs(60),
+            )
+            .expect("first release");
+        assert_eq!(
+            store.inner.lock().expect("state").amount_entries.len(),
+            2,
+            "release must not prune on every call"
+        );
+        for _ in 3..=PRUNE_INTERVAL {
+            store
+                .release_amount_at(
+                    "live",
+                    0,
+                    10,
+                    after_second_expiry,
+                    after_second_expiry + Duration::from_secs(60),
+                )
+                .expect("step release");
+        }
+        assert_eq!(store.inner.lock().expect("state").amount_entries.len(), 1);
+    }
+
+    #[test]
+    fn amount_store_evicts_earliest_active_entry_and_prunes_on_release_capacity() {
+        let store = InMemoryRateLimitStore::new(2).expect("store");
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        store
+            .check_amount_at("later", 4, 10, now, now + Duration::from_secs(100))
+            .expect("later");
+        store
+            .check_amount_at("earlier", 4, 10, now, now + Duration::from_secs(20))
+            .expect("earlier");
+        store
+            .check_amount_at("later", 2, 10, now, now + Duration::from_secs(100))
+            .expect("updating existing key must not evict");
+        assert_eq!(store.inner.lock().expect("state").amount_entries.len(), 2);
+
+        store
+            .check_amount_at("third", 1, 10, now, now + Duration::from_secs(50))
+            .expect("third evicts earliest");
+        {
+            let state = store.inner.lock().expect("state");
+            assert_eq!(state.amount_entries.len(), 2);
+            assert!(!state.amount_entries.contains_key("earlier"));
+            assert!(state.amount_entries.contains_key("later"));
+            assert!(state.amount_entries.contains_key("third"));
+        }
+
+        let boundary = now + Duration::from_secs(50);
+        store
+            .release_amount_at("later", 1, 10, boundary, now + Duration::from_secs(100))
+            .expect("release at capacity prunes entry expired at now == reset_at");
+        let state = store.inner.lock().expect("state");
+        assert_eq!(state.amount_entries.len(), 1);
+        assert!(state.amount_entries.contains_key("later"));
+        assert!(!state.amount_entries.contains_key("third"));
+    }
+
     mod properties {
         use proptest::prelude::*;
 

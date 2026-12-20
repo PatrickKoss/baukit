@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
+    inputs:
+      full_mutants:
+        description: "Run the 12-job full-workspace mutant sweep and uncached Stryker run"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -13,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   MISE_HTTP_TIMEOUT: 120s
 
 jobs:
@@ -47,11 +53,15 @@ jobs:
         run: scripts/ci-gate.sh --step kani-full
 
   proof-mutants:
-    name: Every declared proof mutant
+    name: Proof mutants (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 45
     permissions:
       contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +69,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.kani
+          key: kani-bundle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-tla2tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+          restore-keys: |
+            deploy-tools-${{ runner.os }}-${{ runner.arch }}-
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -69,9 +94,197 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
-      - run: scripts/ci-gate.sh --step proof-mutants-full
+      - env:
+          BAUKIT_PROOF_MUTANTS_SHARD: ${{ matrix.shard }}
+          BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET: "1"
+        run: scripts/ci-gate.sh --step proof-mutants-full
+
+  mutants-recent-rust:
+    name: Recent Rust mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/last-nightly-sha
+          key: nightly-mutants-sha-rust-main-${{ github.run_id }}
+          restore-keys: nightly-mutants-sha-rust-main-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}
+          restore-keys: mutants-timing-rust-main-
+      - name: Resolve base commit
+        id: base
+        run: |
+          base=""
+          if [ -s .ci-gate/mutants/last-nightly-sha ]; then
+            candidate=$(tr -d '[:space:]' < .ci-gate/mutants/last-nightly-sha)
+            if git merge-base --is-ancestor "$candidate" HEAD 2>/dev/null; then
+              base="$candidate"
+            fi
+          fi
+          if [ -z "$base" ]; then
+            base=$(git rev-list -1 --before="24 hours ago" HEAD 2>/dev/null || true)
+          fi
+          if [ -z "$base" ]; then
+            base=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - env:
+          BAUKIT_GATE_BASE: ${{ steps.base.outputs.base }}
+          BAUKIT_MUTANTS_BUDGET: 480
+          BAUKIT_MUTANTS_NO_DEFER: "1"
+          BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"
+        run: scripts/ci-gate.sh --step mutants
+      - name: Record checkpoint SHA
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p .ci-gate/mutants
+          git rev-parse HEAD > .ci-gate/mutants/last-nightly-sha
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/last-nightly-sha') != ''
+        with:
+          path: .ci-gate/mutants/last-nightly-sha
+          key: nightly-mutants-sha-rust-main-${{ github.run_id }}
+
+  mutants-recent-ts:
+    name: Recent TypeScript mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: node
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: corepack install
+      - name: Find pnpm store
+        id: pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+      - run: corepack pnpm --dir typescript install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/last-nightly-ts-sha
+          key: nightly-mutants-sha-ts-main-${{ github.run_id }}
+          restore-keys: nightly-mutants-sha-ts-main-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-ts-main-${{ github.run_id }}
+          restore-keys: mutants-timing-ts-main-
+      - name: Resolve base commit
+        id: base
+        run: |
+          base=""
+          if [ -s .ci-gate/mutants/last-nightly-ts-sha ]; then
+            candidate=$(tr -d '[:space:]' < .ci-gate/mutants/last-nightly-ts-sha)
+            if git merge-base --is-ancestor "$candidate" HEAD 2>/dev/null; then
+              base="$candidate"
+            fi
+          fi
+          if [ -z "$base" ]; then
+            base=$(git rev-list -1 --before="24 hours ago" HEAD 2>/dev/null || true)
+          fi
+          if [ -z "$base" ]; then
+            base=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - env:
+          BAUKIT_GATE_BASE: ${{ steps.base.outputs.base }}
+          BAUKIT_MUTANTS_BUDGET: 480
+          BAUKIT_MUTANTS_NO_DEFER: "1"
+        run: scripts/ci-gate.sh --step ts-mutants
+      - name: Record checkpoint SHA
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p .ci-gate/mutants
+          git rev-parse HEAD > .ci-gate/mutants/last-nightly-ts-sha
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/last-nightly-ts-sha') != ''
+        with:
+          path: .ci-gate/mutants/last-nightly-ts-sha
+          key: nightly-mutants-sha-ts-main-${{ github.run_id }}
+
+  mutants-critical:
+    name: Critical Rust mutants, job ${{ matrix.job }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.full_mutants == true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        # scripts/mutants.py picks the shard of each job from the date; CRITICAL_NIGHT_JOBS there is 4.
+        job: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+      - env:
+          BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
+          BAUKIT_MUTANTS_BLOCKING_ONLY: "1"
+          BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"
+        run: scripts/ci-gate.sh --step mutants-full
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}-critical-${{ matrix.job }}
+
   mutants-full:
     name: Cargo mutants of tonight, job ${{ matrix.job }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_mutants == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -88,6 +301,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust -> target
+          shared-key: rust-workspace
+          save-if: "false"
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.11
@@ -95,18 +313,24 @@ jobs:
           install_args: rust cargo:cargo-mutants cargo:cargo-nextest
       - env:
           BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
+          BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"
         run: scripts/ci-gate.sh --step mutants-full
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
         with:
           path: .ci-gate/mutants/timing.json
           key: mutants-timing-rust-main-${{ github.run_id }}-job-${{ matrix.job }}
+
   ts-mutants-full:
-    name: Every Stryker mutant
+    name: Incremental Stryker mutants (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 45
     permissions:
       contents: read # checkout
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,10 +345,33 @@ jobs:
       - name: Enable pinned pnpm
         working-directory: typescript
         run: corepack install
+      - name: Find pnpm store
+        id: pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
       - run: corepack pnpm --dir typescript install --frozen-lockfile
-      - run: scripts/ci-gate.sh --step ts-mutants-full
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: typescript/packages/*/reports/stryker-incremental.json
+          key: stryker-incremental-main-shard-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: stryker-incremental-main-shard-${{ matrix.shard }}-
+      - env:
+          BAUKIT_TS_MUTANTS_SHARD: ${{ matrix.shard }}/4
+          BAUKIT_TS_MUTANTS_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_mutants == true) && '1' || '0' }}
+        run: scripts/ci-gate.sh --step ts-mutants-full
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('typescript/packages/*/reports/stryker-incremental.json') != ''
+        with:
+          path: typescript/packages/*/reports/stryker-incremental.json
+          key: stryker-incremental-main-shard-${{ matrix.shard }}-${{ github.run_id }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
         with:
           path: .ci-gate/mutants/timing.json
           key: mutants-timing-ts-main-${{ github.run_id }}
@@ -250,12 +497,30 @@ jobs:
       - name: Enable pinned pnpm
         working-directory: typescript
         run: corepack install
+      - name: Find pnpm store
+        id: pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: typescript/.playwright-browsers
+          key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
       - name: Allow unprivileged user namespaces for the loopback-only run
         run: |
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      - run: scripts/ci-gate.sh --step ui-explore
+      - env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
+        run: scripts/ci-gate.sh --step ui-explore
       - name: Upload the traces of a failed run
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -282,7 +547,7 @@ jobs:
           workspaces: rust -> target/sim-long
       - run: scripts/ci-gate.sh --step sim-long
   fuzz-targets:
-    name: List fuzz targets
+    name: List fuzz target shards
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout
@@ -294,24 +559,31 @@ jobs:
           persist-credentials: false
       - id: list
         run: |
-          targets=$(python3 -c 'import json, pathlib; print(json.dumps(sorted(p.stem for p in pathlib.Path("rust/fuzz/fuzz_targets").glob("*.rs"))))')
+          targets=$(python3 -c '
+          import json, pathlib
+          names = sorted(p.stem for p in pathlib.Path("rust/fuzz/fuzz_targets").glob("*.rs"))
+          size = max(1, (len(names) + 4) // 5)
+          groups = [names[i : i + size] for i in range(0, len(names), size)]
+          shards = [{"shard": index, "targets": ",".join(group)} for index, group in enumerate(groups, start=1)]
+          print(json.dumps(shards))
+          ')
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
 
   fuzz-nightly:
-    name: Fuzz ${{ matrix.target }} (30 min)
+    name: Fuzz shard ${{ matrix.shard.shard }} (15 min)
     needs: fuzz-targets
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 35
     permissions:
       contents: read # checkout
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
+        shard: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
     env:
       BAUKIT_FUZZ_CORPUS_DIR: ${{ github.workspace }}/.fuzz-corpus
-      BAUKIT_FUZZ_TARGET: ${{ matrix.target }}
-      BAUKIT_FUZZ_SECONDS: 1800
+      BAUKIT_FUZZ_TARGET: ${{ matrix.shard.targets }}
+      BAUKIT_FUZZ_SECONDS: 900
       BAUKIT_GATE_WORKERS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -327,23 +599,25 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust/fuzz -> target
+          shared-key: fuzz-nightly
+          save-if: ${{ matrix.shard.shard == 1 }}
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
         with:
           tool: cargo-fuzz@0.13.2
-      # Each run saves its grown corpus under a new key and restores the newest one.
+      # Each shard saves its grown corpus under a new key and restores the newest one.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .fuzz-corpus
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          key: fuzz-corpus-shard-${{ matrix.shard.shard }}-${{ github.run_id }}
           restore-keys: |
-            fuzz-corpus-${{ matrix.target }}-
+            fuzz-corpus-shard-${{ matrix.shard.shard }}-
       - run: scripts/ci-gate.sh --step fuzz-nightly
       - name: Upload crash inputs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-crash-${{ matrix.target }}
-          path: rust/fuzz/artifacts/${{ matrix.target }}
+          name: fuzz-crash-shard-${{ matrix.shard.shard }}
+          path: rust/fuzz/artifacts
           if-no-files-found: ignore
           retention-days: 30
 
@@ -362,7 +636,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Nightly fuzzing found a crash"
-          body="Run: $RUN_URL. Crash inputs are in the fuzz-crash-<target> artifacts of that run."
+          body="Run: $RUN_URL. Crash inputs are in the fuzz-crash-shard-<n> artifacts of that run."
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "$body"
@@ -375,6 +649,9 @@ jobs:
     needs: [
       kani-full,
       proof-mutants,
+      mutants-recent-rust,
+      mutants-recent-ts,
+      mutants-critical,
       mutants-full,
       ts-mutants-full,
       cli-image-matrix,

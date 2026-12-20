@@ -36,6 +36,7 @@ from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT_SECONDS = 1800
+WORKSPACE_TARGET_VARIABLE = "BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET"
 # Relative to the Cargo workspace.
 TWINS = Path("verus/src")
 EQUIVALENCE = Path("verus/equivalence")
@@ -141,10 +142,13 @@ class Runner:
         self.copy = copy
         self.traces = work / "traces"
         self.timeout = timeout
+        target_dir = (
+            work.parent if os.environ.get(WORKSPACE_TARGET_VARIABLE) == "1" else work / "build"
+        )
         self.environment = {
             **environment_without_counts(),
             "BAUKIT_TRACE_DIR": str(self.traces),
-            "CARGO_TARGET_DIR": str(work / "build"),
+            "CARGO_TARGET_DIR": str(target_dir),
             "CARGO_TERM_COLOR": "never",
             "MISE_TRUSTED_CONFIG_PATHS": str(self.copy.path),
             "TLA2TOOLS_JAR": os.environ.get(
@@ -304,6 +308,16 @@ def proof_labels(workspace: Path) -> set[str]:
     }
 
 
+def parse_shard(spec: str) -> tuple[int, int]:
+    index_str, separator, total_str = spec.partition("/")
+    if not separator or "/" in total_str or not index_str.isdigit() or not total_str.isdigit():
+        raise SystemExit(f"proof-mutants: invalid --shard {spec!r}; expected K/N with 1 <= K <= N")
+    index, total = int(index_str), int(total_str)
+    if total < 1 or index < 1 or index > total:
+        raise SystemExit(f"proof-mutants: invalid --shard {spec!r}; expected 1 <= K <= N")
+    return index, total
+
+
 def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy) -> list[Proof]:
     if arguments.changed_since:
         changed = changed_files(repository(arguments.root), arguments.changed_since)
@@ -312,7 +326,12 @@ def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy
     unknown = wanted - {proof.name for proof in proofs} - {proof.plan_id for proof in proofs}
     if unknown:
         raise SystemExit(f"proof-mutants: no proof is called {', '.join(sorted(unknown))}")
-    return [proof for proof in proofs if not wanted or wanted & {proof.name, proof.plan_id}]
+    selected = [proof for proof in proofs if not wanted or wanted & {proof.name, proof.plan_id}]
+    if arguments.shard:
+        index, total = parse_shard(arguments.shard)
+        ordered = sorted(selected, key=lambda proof: (proof.plan_id, proof.name))
+        selected = ordered[index - 1 :: total]
+    return selected
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -323,6 +342,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="BASE",
         help="only proofs whose file or guarded files differ from the merge base with BASE",
     )
+    parser.add_argument(
+        "--shard",
+        metavar="K/N",
+        help="run only shard K of N (1-indexed) of the selected proofs",
+    )
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS, help="per run")
     parser.add_argument(
         "--root", type=Path, default=ROOT / "rust", help="the Cargo workspace directory"
@@ -330,6 +354,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.proofs and arguments.changed_since:
         parser.error("name proofs or pass --changed-since, not both")
+    if arguments.shard and arguments.changed_since:
+        parser.error("pass --shard or --changed-since, not both")
     arguments.root = arguments.root.resolve()
     work = create_target_dir(arguments.root / "target") / "proof-mutants"
     work.mkdir(parents=True, exist_ok=True)

@@ -96,7 +96,10 @@ impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
         let service = Arc::get_mut(&mut self.inner)
             .and_then(|inner| Arc::get_mut(&mut inner.service))
             .ok_or(BrowserSessionError::SharedState)?;
+        #[cfg(feature = "trace-validation")]
         service.set_trace(trace);
+        #[cfg(not(feature = "trace-validation"))]
+        let _ = (service, trace);
         Ok(self)
     }
 }

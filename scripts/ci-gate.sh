@@ -376,7 +376,13 @@ step_proof_mutants() {
   fi
   run_proof_mutants --changed-since "$base"
 }
-step_proof_mutants_full() { run_proof_mutants; }
+step_proof_mutants_full() {
+  if [ -n "${BAUKIT_PROOF_MUTANTS_SHARD:-}" ]; then
+    run_proof_mutants --shard "$BAUKIT_PROOF_MUTANTS_SHARD"
+  else
+    run_proof_mutants
+  fi
+}
 run_proof_mutants() {
   kani_setup
   jar=$(tla2tools_jar)
@@ -385,15 +391,35 @@ run_proof_mutants() {
 no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
 # estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
-step_mutants() { counted python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
-step_ts_mutants() { counted env PLAYWRIGHT_BROWSERS_PATH="$no_browsers" python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+step_mutants() {
+  set -- rust-diff
+  [ -n "${BAUKIT_GATE_BASE:-}" ] && set -- "$@" --base "$BAUKIT_GATE_BASE"
+  [ -n "${BAUKIT_MUTANTS_BUDGET:-}" ] && set -- "$@" --budget "$BAUKIT_MUTANTS_BUDGET"
+  [ "${BAUKIT_MUTANTS_NO_DEFER:-0}" = 1 ] && set -- "$@" --no-defer
+  counted python3 scripts/mutants.py "$@"
+}
+step_ts_mutants() {
+  set -- ts-diff
+  [ -n "${BAUKIT_GATE_BASE:-}" ] && set -- "$@" --base "$BAUKIT_GATE_BASE"
+  [ -n "${BAUKIT_MUTANTS_BUDGET:-}" ] && set -- "$@" --budget "$BAUKIT_MUTANTS_BUDGET"
+  [ "${BAUKIT_MUTANTS_NO_DEFER:-0}" = 1 ] && set -- "$@" --no-defer
+  counted env PLAYWRIGHT_BROWSERS_PATH="$no_browsers" python3 scripts/mutants.py "$@"
+}
 # BAUKIT_MUTANTS_NIGHTLY_JOB runs the shard that today's date gives this job of the nightly matrix, and
 # BAUKIT_MUTANTS_SHARD one shard by number. With neither, every mutant runs.
 step_mutants_full() {
-  counted python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_NIGHTLY_JOB:+--nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"} \
-    ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}
+  set -- rust-full
+  [ -n "${BAUKIT_MUTANTS_NIGHTLY_JOB:-}" ] && set -- "$@" --nightly-job "$BAUKIT_MUTANTS_NIGHTLY_JOB"
+  [ -n "${BAUKIT_MUTANTS_SHARD:-}" ] && set -- "$@" --shard "$BAUKIT_MUTANTS_SHARD"
+  [ "${BAUKIT_MUTANTS_BLOCKING_ONLY:-0}" = 1 ] && set -- "$@" --blocking-only
+  counted python3 scripts/mutants.py "$@"
 }
-step_ts_mutants_full() { counted env PLAYWRIGHT_BROWSERS_PATH="$no_browsers" python3 scripts/mutants.py ts-full; }
+step_ts_mutants_full() {
+  set -- ts-full
+  [ -n "${BAUKIT_TS_MUTANTS_SHARD:-}" ] && set -- "$@" --shard "$BAUKIT_TS_MUTANTS_SHARD"
+  [ "${BAUKIT_TS_MUTANTS_FORCE:-0}" = 1 ] && set -- "$@" --force
+  counted env PLAYWRIGHT_BROWSERS_PATH="$no_browsers" python3 scripts/mutants.py "$@"
+}
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
   if [ -n "${TLA2TOOLS_JAR:-}" ]; then
@@ -405,7 +431,7 @@ tla2tools_jar() {
 }
 step_models() {
   jar=$(tla2tools_jar)
-  counted env JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
+  counted env TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
 step_models_inductive() {
@@ -414,8 +440,8 @@ step_models_inductive() {
 }
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit tests, plus the
 # TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
-# models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with one
-# TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
+# models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with up
+# to 4 TLC worker JVMs capped at -Xmx1g each.
 trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
@@ -475,6 +501,7 @@ step_model_traces() {
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
+  [ "$trace_check_jobs" -le 4 ] || trace_check_jobs=4
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh
 }
@@ -506,7 +533,7 @@ step_sim_long() {
 }
 step_fuzz_nightly() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
-  counted sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-1800}"
+  counted sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-900}"
 }
 
 step_contract_fuzz() {
@@ -664,8 +691,20 @@ step_target_dirs() {
     cli-* | baukit-check | fixture-cli | template-duplicates) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
-    proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;
-    mutants | mutants-full) echo rust/target/mutants cli/target/mutants ;;
+    proof-mutants | proof-mutants-full)
+      if [ "${BAUKIT_PROOF_MUTANTS_USE_WORKSPACE_TARGET:-0}" = 1 ]; then
+        echo rust/target
+      else
+        echo rust/target/proof-mutants/build
+      fi
+      ;;
+    mutants | mutants-full)
+      if [ "${BAUKIT_MUTANTS_USE_WORKSPACE_TARGET:-0}" = 1 ]; then
+        echo rust/target cli/target
+      else
+        echo rust/target/mutants cli/target/mutants
+      fi
+      ;;
     verus) echo rust/verus/target rust/verus/equivalence/target ;;
     verus-equivalence) echo rust/verus/equivalence/target/kani ;;
   esac

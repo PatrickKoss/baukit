@@ -40,6 +40,17 @@ class RotationTest(unittest.TestCase):
             shards = sorted(mutants.night_shard(day, job) for day, job in product(days, JOBS))
             self.assertEqual(shards, list(range(1, mutants.NIGHT_SHARDS + 1)))
 
+    def test_critical_cycle_runs_every_critical_shard_once(self) -> None:
+        critical_days = [
+            ANY_DAY + timedelta(days=night) for night in range(mutants.CRITICAL_NIGHTS)
+        ]
+        critical_jobs = range(1, mutants.CRITICAL_NIGHT_JOBS + 1)
+        shards = sorted(
+            mutants.night_shard(day, job, mutants.CRITICAL_NIGHT_JOBS, mutants.CRITICAL_NIGHTS)
+            for day, job in product(critical_days, critical_jobs)
+        )
+        self.assertEqual(shards, list(range(1, mutants.CRITICAL_NIGHT_SHARDS + 1)))
+
 
 class NightlyRunTest(MutationRun):
     def setUp(self) -> None:
@@ -114,6 +125,18 @@ class NightlyRunTest(MutationRun):
         self.assertNotEqual(process.returncode, 0)
         self.assertEqual((len(self.runs()), self.servers()), (1, []))
         self.assertIn("was cut off and does not count as covered", output)
+
+    def test_blocking_only_selects_only_blocking_files_on_the_critical_cycle(self) -> None:
+        kernel = {**mutant("store", 1), "file": KERNEL}
+        non_blocking = {**mutant("api", 1), "file": "src/api.rs"}
+        self.write(f"rust/{KERNEL}", "fn f() {}\n")
+        self.write("rust/src/api.rs", "fn g() {}\n")
+        self.list_mutants(rust=[kernel, non_blocking])
+        status, output = self.nightly(ANY_DAY, "--blocking-only", job=1)
+        self.assertEqual(status, 0, output)
+        self.assertIn(f"of {mutants.CRITICAL_NIGHT_SHARDS}", output)
+        self.assertIn(f"A full cycle takes {mutants.CRITICAL_NIGHTS} nights", output)
+        self.assertEqual([run["package"] for run in self.runs()], ["store"])
 
 
 class StoppedShardTest(unittest.TestCase):

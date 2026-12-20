@@ -152,8 +152,29 @@ mod tests {
         let (_, parts) = split(categories.clone(), 33).expect("empty category");
         assert_eq!(parts[0].bytes, br#"{"category":"empty","records":[]}"#);
         assert!(matches!(
-            split(categories, 1),
+            split(categories, 32),
             Err(DataSubjectError::ExportRecordTooLarge)
         ));
+    }
+
+    #[test]
+    fn comma_separator_triggers_a_new_part_at_the_exact_byte_limit() {
+        let records = vec![json!({"a": 1}), json!({"b": 2})];
+        let combined =
+            serde_json::to_vec(&json!({"category": "items", "records": records})).expect("JSON");
+        let categories = BTreeMap::from([("items".into(), records)]);
+        let (_, one_part) =
+            split(categories.clone(), combined.len() as u64).expect("fits in one part");
+        assert_eq!(one_part.len(), 1);
+        assert_eq!(one_part[0].bytes, combined);
+
+        let limit = combined.len() as u64 - 1;
+        let (_, two_parts) = split(categories, limit).expect("splits on comma");
+        assert_eq!(two_parts.len(), 2);
+        assert!(
+            two_parts
+                .iter()
+                .all(|part| part.bytes.len() as u64 <= limit)
+        );
     }
 }

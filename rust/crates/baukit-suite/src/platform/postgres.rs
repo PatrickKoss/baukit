@@ -10,6 +10,7 @@ pub const PLATFORM_MIGRATION_SQL: &str = include_str!("../../migrations/004_plat
 
 const RECEIPT_HASH_SQL: &str = "SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1";
 const PURGE_SQL: &str = "WITH batch AS MATERIALIZED (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM batch)";
+#[cfg(feature = "trace-validation")]
 const PURGE_RETURNING_SQL: &str = "WITH batch AS MATERIALIZED (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM batch) RETURNING event_id";
 
 /// The sender may redeliver an event for up to 30 days.
@@ -69,6 +70,7 @@ impl PostgresPlatformInbox {
         if batch == 0 {
             return Err(PlatformError::Invalid);
         }
+        #[cfg(feature = "trace-validation")]
         if self.trace.0.active() {
             return self.purge_traced(cutoff, batch).await;
         }
@@ -81,6 +83,7 @@ impl PostgresPlatformInbox {
             .rows_affected())
     }
     /// The purge with one `Purge` line per deleted receipt, in its transaction.
+    #[cfg(feature = "trace-validation")]
     async fn purge_traced(
         &self,
         cutoff: jiff::Timestamp,
@@ -286,4 +289,26 @@ fn storage(error: &sqlx::Error) -> PlatformError {
         "platform storage failed"
     );
     PlatformError::Unavailable
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::postgres::PgPoolOptions;
+
+    #[test]
+    fn receipt_retention_is_thirty_days() {
+        assert_eq!(RECEIPT_RETENTION, jiff::SignedDuration::from_hours(720));
+    }
+
+    #[tokio::test]
+    async fn purges_registers_platform_inbound_receipts() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/unused")
+            .expect("lazy pool");
+        assert_eq!(
+            purges(&pool).tables().collect::<Vec<_>>(),
+            ["platform_inbound_receipts"]
+        );
+    }
 }

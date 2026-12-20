@@ -29,6 +29,13 @@ done
 label="${{spec}}:${{init}}:${{inv}}"
 printf '%s\\t%s\\t%s\\n' "$label" "$out_dir" "$tmp_dir" >> "$FAKE_LOG"
 : > "$FAKE_DIR/$label.started"
+if [ -n "${{HOLD_FILE:-}}" ]; then
+  waited=0
+  while [ -e "$HOLD_FILE" ] && [ "$waited" -lt 100 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+fi
 case " ${{PARTNERS:-}} " in
   *" $label "*)
     for partner in ${{PARTNERS:-}}; do
@@ -60,6 +67,7 @@ meta_dir=""
 workers=""
 cfg=""
 tiered="no"
+xmx=""
 prev=""
 for arg in "$@"; do
   case $prev in
@@ -71,10 +79,19 @@ for arg in "$@"; do
     -workers | -metadir | -config) prev=$arg ;;
     -Djava.io.tmpdir=*) tmp_dir=${{arg#-Djava.io.tmpdir=}} ;;
     -XX:TieredStopAtLevel=1) tiered="yes" ;;
+    -Xmx*) xmx=$arg ;;
   esac
 done
-printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$cfg" "$workers" "$meta_dir" "$tmp_dir" "$tiered" >> "$FAKE_LOG"
+printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \\
+  "$cfg" "$workers" "$meta_dir" "$tmp_dir" "$tiered" "$xmx" >> "$FAKE_LOG"
 : > "$FAKE_DIR/$cfg.started"
+if [ -n "${{HOLD_FILE:-}}" ]; then
+  waited=0
+  while [ -e "$HOLD_FILE" ] && [ "$waited" -lt 100 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+fi
 case " ${{PARTNERS:-}} " in
   *" $cfg "*)
     for partner in ${{PARTNERS:-}}; do
@@ -266,6 +283,39 @@ class ParallelApalacheTests(unittest.TestCase):
         proc.wait(timeout=RENDEZVOUS_SECONDS)
         self.assertEqual(list(tmp_parent.iterdir()), [])
 
+    def test_gate_workers_is_capped_at_four_concurrent_jvms(self):
+        spec = "IndInv == TRUE\nIndInvWeakened == TRUE\n"
+        root, jar, fake_dir = self.make_workspace({"Alpha": spec, "Beta": spec})
+        hold_file = fake_dir / "hold"
+        hold_file.write_text("", encoding="utf-8")
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "APALACHE_JAR": str(jar),
+            "FAKE_LOG": str(fake_dir / "calls.tsv"),
+            "FAKE_DIR": str(fake_dir),
+            "BAUKIT_GATE_WORKERS": "24",
+            "HOLD_FILE": str(hold_file),
+        }
+        proc = start_process(
+            ["sh", str(root / "models/apalache.sh")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        max_jvms = 4
+        try:
+            deadline = time.monotonic() + RENDEZVOUS_SECONDS
+            while len(list(fake_dir.glob("*.started"))) < max_jvms and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            started = list(fake_dir.glob("*.started"))
+            self.assertEqual(len(started), max_jvms, started)
+        finally:
+            hold_file.unlink(missing_ok=True)
+            stdout, stderr = proc.communicate(timeout=RENDEZVOUS_SECONDS)
+        self.assertEqual(proc.returncode, 0, stdout + stderr)
+
 
 class ParallelTlcCheckTests(unittest.TestCase):
     def make_workspace(self, models: dict[str, dict[str, str]]) -> tuple[Path, Path, Path]:
@@ -361,7 +411,10 @@ class ParallelTlcCheckTests(unittest.TestCase):
 
         by_cfg = {row[0]: row for row in calls}
         self.assertEqual(by_cfg["Alpha_current.cfg"][4], "yes")
+        self.assertEqual(by_cfg["Alpha_current.cfg"][5], "-Xmx1g")
         self.assertEqual(by_cfg["Zeta_resync_current.cfg"][4], "no")
+        self.assertEqual(by_cfg["Zeta_resync_current.cfg"][5], "-Xmx2g")
+        self.assertEqual(by_cfg["Alpha.cfg"][5], "-Xmx2g")
         for row in calls:
             self.assertLessEqual(int(row[1]), 3, calls)
 
@@ -433,6 +486,46 @@ class ParallelTlcCheckTests(unittest.TestCase):
         usage_exit = 2
         self.assertEqual(bad_workers.returncode, usage_exit)
         self.assertIn("TLC_WORKERS must be a positive integer", bad_workers.stderr)
+
+    def test_gate_workers_is_capped_at_four_concurrent_tlc_jvms(self):
+        models = {
+            f"Spec{i}": {
+                f"Spec{i}.tla": f"MODULE Spec{i}\n",
+                f"Spec{i}.cfg": "INVARIANTS Safety\n",
+            }
+            for i in range(6)
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        hold_file = fake_dir / "hold"
+        hold_file.write_text("", encoding="utf-8")
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "TLA2TOOLS_JAR": str(jar),
+            "FAKE_LOG": str(fake_dir / "calls.tsv"),
+            "FAKE_DIR": str(fake_dir),
+            "BAUKIT_GATE_WORKERS": "24",
+            "TLC_WORKERS": "4",
+            "HOLD_FILE": str(hold_file),
+        }
+        proc = start_process(
+            ["sh", str(root / "models/check.sh")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        max_jvms = 4
+        try:
+            deadline = time.monotonic() + RENDEZVOUS_SECONDS
+            while len(list(fake_dir.glob("*.started"))) < max_jvms and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            started = list(fake_dir.glob("*.started"))
+            self.assertEqual(len(started), max_jvms, started)
+        finally:
+            hold_file.unlink(missing_ok=True)
+            stdout, stderr = proc.communicate(timeout=RENDEZVOUS_SECONDS)
+        self.assertEqual(proc.returncode, 0, stdout + stderr)
 
 
 if __name__ == "__main__":

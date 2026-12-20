@@ -148,8 +148,10 @@ platform-e2e-nodes = 2
 # platform-e2e-nodes: the same memory limit, split over three nodes.
 # The Android steps: emulator_cores already charges the two emulators' cores, so only
 # memory: two emulators at about 3 GiB plus the Gradle daemon at about 4 GiB.
-# models and model-traces: TLC runs in a JVM with -Xmx4g and TLC_WORKERS=4 outside cargo's
-# jobs, so 4 cores and 5 GiB (heap plus JVM overhead).
+# models: up to 4 concurrent TLC JVMs capped at -Xmx2g (heavy/pass) or -Xmx1g (fast violation),
+# charged 4 cores and 5 GiB typical footprint.
+# model-traces: up to 4 TraceBatchRunner worker JVMs capped at -Xmx1g (4 GiB heap max), charged
+# 4 cores and 5 GiB (heap plus JVM overhead).
 # kani: CBMC solves each harness outside cargo's jobs, one solver per harness at up to
 # about 2 GiB; charged 2 cores, 4 GiB. verus: the Z3 solver runs beside the verifier,
 # charged 2 cores, 4 GiB.

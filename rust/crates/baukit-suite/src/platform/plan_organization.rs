@@ -549,3 +549,7 @@ impl<P: AccountPlan, N: PlatformEventHandler> PlatformEventHandler
         self.next.handle(event, context).await
     }
 }
+
+#[cfg(test)]
+#[path = "plan_organization_tests.rs"]
+mod tests;

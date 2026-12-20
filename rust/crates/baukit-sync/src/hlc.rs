@@ -326,7 +326,10 @@ mod proofs {
     use super::*;
 
     const SPAN: u8 = 4;
-    const MAX_WALL: i64 = MAX_ENCODED_TIMESTAMP / COUNTERS_PER_MILLISECOND;
+
+    const fn max_wall() -> i64 {
+        MAX_ENCODED_TIMESTAMP / COUNTERS_PER_MILLISECOND
+    }
 
     /// A value within `SPAN` of either `low` or `high`, keeping the solver on
     /// the boundaries instead of the full `i64` range.
@@ -340,13 +343,13 @@ mod proofs {
     }
 
     fn any_valid_step() -> HlcStep {
-        let step: HlcStep = (near(0, MAX_WALL), near(0, COUNTERS_PER_MILLISECOND - 1));
+        let step: HlcStep = (near(0, max_wall()), near(0, COUNTERS_PER_MILLISECOND - 1));
         kani::assume(encode(step.0, step.1).is_ok());
         step
     }
 
     fn any_physical() -> i64 {
-        near(0, MAX_WALL)
+        near(0, max_wall())
     }
 
     fn encoded(step: HlcStep) -> i64 {
@@ -569,6 +572,21 @@ mod tests {
                 .with_max_drift_ms(-1),
             Err(HlcError::InvalidMaxDrift)
         ));
+        let mut zero_drift = HybridLogicalClock::open("device-a", || 100, None)
+            .expect("clock")
+            .with_max_drift_ms(0)
+            .expect("zero drift bound must be accepted");
+        assert!(zero_drift.observe(encode(100, 0).expect("encode")).is_ok());
+        assert_eq!(
+            zero_drift.observe(encode(101, 0).expect("encode")),
+            Err(HlcError::RemoteTooFarAhead)
+        );
+        assert_eq!(encode(-1, 0), Err(HlcError::InvalidComponent));
+        assert_eq!(encode(0, -1), Err(HlcError::InvalidComponent));
+        assert_eq!(
+            encode(0, super::COUNTERS_PER_MILLISECOND),
+            Err(HlcError::InvalidComponent)
+        );
     }
 
     #[test]
