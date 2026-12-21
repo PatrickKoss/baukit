@@ -557,3 +557,7 @@ fn jwk_verify_rejects_unusable_key_metadata_and_wrong_eddsa_curves() {
         ));
     }
 }
+
+#[cfg(feature = "trace-validation")]
+#[path = "trace_tests.rs"]
+mod trace_tests;

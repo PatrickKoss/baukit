@@ -426,6 +426,7 @@ report it:
 | ClientSync | an answer settles a newer edit of the same row, a page or a late refusal replaces an edit, and a pulled row that the device skips while an edit is pending never shows up |
 | EntitlementReconcile | an event deletes the cached entitlement, so the row falls behind the event |
 | CreditSpend | a retry under a shared key gets a released hold back, and a worker runs the job although the settle failed |
+| JwksFlight | a client that hangs up during the first key fetch blocks sign-in for a cooldown, and a new key is called unknown while its fetch runs. Two rejected fixes: a fetch in its own task alone, and a cooldown stamped at the end alone |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |
 
 Each model checks small constants, such as three tabs or two replicas. A model is an abstraction,
