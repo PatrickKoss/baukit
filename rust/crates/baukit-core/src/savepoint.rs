@@ -22,6 +22,10 @@ const NO_SAVEPOINT: &str = "3B001";
 /// a new `BEGIN` followed. End every lending with [`take_back_transaction`]. Then code that was lent
 /// a transaction can lend it on.
 ///
+/// The code that got the transaction runs inside that savepoint. PostgreSQL refuses
+/// `pg_export_snapshot()` there, and `SET TRANSACTION READ ONLY` ends with the savepoint. A
+/// `RELEASE SAVEPOINT baukit_lent` without an own savepoint of that name makes the check fail.
+///
 /// # Errors
 ///
 /// The database error, also when the connection has no open transaction or an aborted one.
