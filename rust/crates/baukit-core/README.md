@@ -287,10 +287,19 @@ writes in the transaction of its caller. `Transaction::begin` of sqlx 0.9.1 ends
 when its `SAVEPOINT` fails or its future is dropped, and later writes of the caller commit one by
 one. `Savepoint` sends the statements itself:
 
-```rust
-let mut savepoint = Savepoint::open(&mut *connection).await?;
-let stored = write_row(savepoint.connection()).await;
-savepoint.close(stored, Into::into).await
+```rust,no_run
+use baukit_core::savepoint::Savepoint;
+use sqlx::PgConnection;
+
+async fn store_note(connection: &mut PgConnection, note: &str) -> Result<(), sqlx::Error> {
+    let mut savepoint = Savepoint::open(connection).await?;
+    let stored = sqlx::query("INSERT INTO notes (body) VALUES ($1)")
+        .bind(note)
+        .execute(savepoint.connection())
+        .await
+        .map(|_| ());
+    savepoint.close(stored, |error| error).await
+}
 ```
 
 `close` keeps the writes on `Ok` and undoes them on `Err`. The connection needs an open transaction.
