@@ -13,18 +13,44 @@ const mocks = vi.hoisted(() => ({
   workosSignIn: vi.fn<() => Promise<void>>(),
   workosSignOut: vi.fn<() => Promise<void>>(),
   refreshFailure: undefined as (() => void) | undefined,
+  refreshed: undefined as ((response: { user: { id: string } }) => void) | undefined,
+  clerkUser: undefined as { id: string } | null | undefined,
+  clerkListener: undefined as
+    ((state: { user: { id: string } | null | undefined }) => void) | undefined,
 }));
+
+/** What the SDK does when it learns that `user` is the one signed in. */
+function clerkReports(user: { id: string } | null | undefined): void {
+  mocks.clerkUser = user;
+  mocks.clerkListener?.({ user });
+}
+interface WorkOsHooks {
+  readonly onRefreshFailure: () => void;
+  readonly onRefresh?: (response: { user: { id: string } }) => void;
+}
 vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
-    session = { getToken: mocks.getToken };
+    get session() {
+      return mocks.clerkUser === undefined
+        ? undefined
+        : mocks.clerkUser && { getToken: mocks.getToken };
+    }
+    get user() {
+      return mocks.clerkUser;
+    }
+    addListener(listener: (state: { user: { id: string } | null | undefined }) => void) {
+      mocks.clerkListener = listener;
+      return () => undefined;
+    }
     load = mocks.clerkLoad;
     redirectToSignIn = mocks.clerkSignIn;
     signOut = mocks.clerkSignOut;
   },
 }));
 vi.mock('@workos-inc/authkit-js', () => ({
-  createClient: vi.fn((_id: string, options: { onRefreshFailure: () => void }) => {
+  createClient: vi.fn((_id: string, options: WorkOsHooks) => {
     mocks.refreshFailure = options.onRefreshFailure;
+    mocks.refreshed = options.onRefresh;
     return Promise.resolve({
       getUser: mocks.getUser,
       getAccessToken: mocks.getAccessToken,
@@ -44,7 +70,12 @@ import { LoginRequiredError } from '@workos-inc/authkit-js';
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getToken.mockResolvedValue('clerk-token');
-  mocks.clerkLoad.mockResolvedValue();
+  mocks.clerkListener = undefined;
+  mocks.clerkUser = undefined;
+  mocks.clerkLoad.mockImplementation(() => {
+    clerkReports({ id: 'alice' });
+    return Promise.resolve();
+  });
   mocks.clerkSignIn.mockResolvedValue();
   mocks.clerkSignOut.mockResolvedValue();
   mocks.getUser.mockReturnValue({ id: 'user_123' });
@@ -176,5 +207,82 @@ describe.each([
     expect(throwing).toHaveBeenCalledTimes(1);
     expect(expired).toHaveBeenCalledTimes(1);
     expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+  });
+});
+
+describe('another account in the vendor session', () => {
+  async function clerkAsAlice() {
+    const client = new ClerkWebClient({
+      publishableKey: 'pk_test',
+      redirectUri: 'https://app.test',
+    });
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    await client.handleCallback();
+    return { client, reasons };
+  }
+
+  it('is reported by Clerk in the tick in which its SDK changes the user', async () => {
+    const { client, reasons } = await clerkAsAlice();
+    clerkReports({ id: 'alice' });
+    expect(reasons).toEqual([]);
+
+    clerkReports(undefined);
+    clerkReports({ id: 'bob' });
+
+    expect(reasons).toEqual(['account_changed']);
+    await expect(client.accessToken()).resolves.toBe('clerk-token');
+  });
+
+  it('is reported by Clerk as signed out when nobody follows', async () => {
+    const { client, reasons } = await clerkAsAlice();
+
+    clerkReports(null);
+
+    expect(reasons).toEqual(['signed_out']);
+    await expect(client.accessToken()).resolves.toBeUndefined();
+  });
+
+  it('is not reported by Clerk after the own sign-out', async () => {
+    const { client, reasons } = await clerkAsAlice();
+    await client.logout();
+    clerkReports(null);
+    expect(reasons).toEqual([]);
+  });
+
+  it.each(['clerk-token', null])(
+    'gets nothing from a Clerk token call of the account before (%s)',
+    async (token) => {
+      const { client, reasons } = await clerkAsAlice();
+      mocks.getToken.mockImplementationOnce(() => {
+        clerkReports({ id: 'bob' });
+        return Promise.resolve(token);
+      });
+
+      await expect(client.accessToken()).resolves.toBeUndefined();
+
+      expect(client.hasSession()).toBe(true);
+      expect(reasons).toEqual(['account_changed']);
+    },
+  );
+
+  it('is reported by WorkOS when its refresh returns another user', async () => {
+    const client = new WorkOsWebClient({ clientId: 'client_app', redirectUri: 'https://app.test' });
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    await client.handleCallback();
+    mocks.refreshed?.({ user: { id: 'user_123' } });
+    expect(reasons).toEqual([]);
+    mocks.getAccessToken.mockImplementationOnce(() => {
+      mocks.getUser.mockReturnValue({ id: 'bob' });
+      mocks.refreshed?.({ user: { id: 'bob' } });
+      return Promise.resolve('bob-token');
+    });
+
+    await expect(client.accessToken()).resolves.toBeUndefined();
+
+    expect(reasons).toEqual(['account_changed']);
+    mocks.getAccessToken.mockResolvedValue('bob-token');
+    await expect(client.accessToken()).resolves.toBe('bob-token');
   });
 });

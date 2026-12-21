@@ -17,6 +17,7 @@ const sdk = vi.hoisted(() => ({
       this.session = { getToken: sdk.token };
       return Promise.resolve();
     }
+    public addListener = () => () => undefined;
     public redirectToSignIn = sdk.signIn;
     public signOut = sdk.signOut;
   },

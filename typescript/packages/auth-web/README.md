@@ -123,6 +123,13 @@ same session-expired event as `BrowserSessionClient`. Both adapters implement `h
 `handleCallback`, `login`, `accessToken`, `clearSession`, `logout` and
 `subscribeSessionExpired`.
 
+A sign-in in another tab can move the SDK session of this tab to another user. Both adapters then emit
+`account_changed` in the same tick, and an `accessToken()` call that began under the old user resolves
+`undefined`. Clerk's SDK learns of the change when it reads its client again, for example when the
+window gets the focus, and AuthKit's SDK when it refreshes the token. `ClerkWebClient` emits
+`signed_out` when its SDK reports that nobody is signed in any more. A test that mocks `Clerk` needs its
+`addListener` method.
+
 Clerk and browser WorkOS emit `profile_erased` and block local token access, but
 do not persist a force-login marker or force fresh provider authentication. Their
 SDK adapters do not expose that control through the current sign-in contract.

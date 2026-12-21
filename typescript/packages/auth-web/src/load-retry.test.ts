@@ -14,6 +14,7 @@ vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
     session = {};
     load = sdk.clerkLoad;
+    addListener = () => () => undefined;
   },
 }));
 vi.mock('@workos-inc/authkit-js', () => ({ createClient: sdk.workosCreate }));
