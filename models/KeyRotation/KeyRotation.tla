@@ -5,7 +5,7 @@
 \* Guards: rust/crates/baukit-credential-vault/src/managed/postgres.rs
 \* Guards: rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql
 \* Mutant: models/KeyRotation/KeyRotation.tla: `![Active] = "retiring", ![plan.key] = "active"` -> `![plan.key] = "active"`
-\* Synced: 4b9e4b02d5a2d367dd77eed90af50af48a36094f
+\* Synced: c8a96107ee359656e2319bec2859a55d06140a74
 (* One key ring, instances that cache its keys, a rotation loop that any
    instance runs under the ring's row lock, writers that pause between
    choosing a key and storing a row. See README.md for the transactions an
@@ -124,8 +124,8 @@ ScheduleRotation ==
     /\ requested' = TRUE
     /\ UNCHANGED <<keyState, waited, rowKey, cache, chosen, loop>>
 
-\* POST /admin/keys/rotate: also while a scheduled rotation runs, and then it
-\* asks for a key newer than the one already prepared.
+\* POST /admin/keys/rotate. The code refuses it while a key is prepared. The model
+\* allows it then too, and it asks for a key newer than the prepared one.
 RequestRotation ==
     /\ lockedBy = NoInstance
     /\ ~requested

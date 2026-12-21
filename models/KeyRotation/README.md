@@ -55,6 +55,10 @@ The code refuses a request while the flag is set or a key is prepared, and says 
 An accepted request always leads to a key that did not exist at the request. The model also allows a request
 while a key is prepared and keeps it, so the code takes a subset of the model's steps.
 
+A step can also end without a commit and without a crash: a database error, or a `KeyChangeLog` or `SealedRows`
+that ended the transaction. PostgreSQL releases the ring's row and the next pass reads the ring again. The key
+table and the rows are as before the step, so this leads to no state that the model does not reach.
+
 ## Transactions the code must use
 
 Every transaction runs at `READ COMMITTED`. `baukit_key_rings` and `baukit_data_keys` come
