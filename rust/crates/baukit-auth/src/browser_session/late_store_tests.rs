@@ -168,17 +168,21 @@ async fn a_connection_that_never_answers_leaves_the_pool() -> TestResult {
     let gate = stall_commits(postgres.connection_url()).await?;
 
     let refreshing = site.start_refresh(&cookie);
-    eventually("the commit waits", || async {
-        let waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted AND objid = 4711";
-        let waiting: i64 = sqlx::query_scalar(waiting).fetch_one(&pool).await?;
-        Ok(waiting == 1)
-    })
-    .await?;
+    let waiting = async || -> Result<i64, TestError> {
+        let waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted";
+        Ok(sqlx::query_scalar(waiting).fetch_one(&pool).await?)
+    };
+    eventually("the commit waits", || async { Ok(waiting().await? == 1) }).await?;
     eventually("no connection is in use", || async {
         Ok(in_use(&pool) == 0)
     })
     .await?;
     assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
+    let waiting = waiting().await?;
+    assert_eq!(
+        waiting, 1,
+        "later attempts wait for no lock in the database"
+    );
 
     drop(gate);
     eventually("the session goes on", || async {
