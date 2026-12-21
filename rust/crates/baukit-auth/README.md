@@ -185,6 +185,11 @@ as failed since it started, another fetch may replace it, and its late answer
 never overwrites a newer set. When the runtime that ran a fetch shuts down,
 requests on other runtimes start a new one without a cooldown.
 
+A browser session survives a refresh while the key set cannot be fetched, answers
+with an error status or is invalid. The refresh keeps the previous ID token until a
+later refresh brings one that can be verified. A refreshed ID token with a wrong
+signature or another subject still fails.
+
 Once the grace has passed and the issuer is still down, verification fails with
 an error where `is_unavailable()` is true, which the extractor answers with
 `503 unavailable`. `auth_key_cache_requests_total{source="oidc",result}`
@@ -419,12 +424,21 @@ timeouts, connection and body-read failures, and 408, 429, or 5xx responses also
 get this response through `VerificationError::is_unavailable()`. Fully received
 but invalid provider metadata and JWKS documents, other 4xx responses, and server
 configuration errors return HTTP 500 with code `internal` and no `Retry-After`.
-`is_misconfigured()` identifies these failures. Both kinds are logged at error
-level with a safe cause.
+`is_misconfigured()` identifies these failures.
+
+The cause of a failed JWKS fetch is logged once per fetch, at warn level. A fetch
+that runs past its limit or has too many waiting requests gets one warning too.
+The extractor and `baukit-mcp` log every other cause of a 503 or 500, and
+`ApiTokenVerifier` logs store failures, at error level at most once per minute
+and cause. The single request is logged at debug, so a flood of tokens during an
+outage does not flood the logs. Use the 5xx rate for alerts, not the number of
+log lines.
 
 Custom verifiers should return `VerificationError::Unavailable` for temporary
 database, network, or provider failures. Use `AuthRejection::from(error)` to preserve
-this behavior in a product transport. The conversion does not log.
+this behavior in a product transport. The conversion does not log. Keep one
+`VerificationFailureLog` per transport and call `record(&error)` for the log lines
+above.
 `VerificationError` and `AuthRejection` are non-exhaustive; include a wildcard
 arm in downstream matches.
 
