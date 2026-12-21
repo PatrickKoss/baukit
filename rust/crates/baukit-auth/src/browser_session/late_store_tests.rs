@@ -74,6 +74,54 @@ async fn a_commit_that_goes_through_after_the_answer_counts() -> TestResult {
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn attempts_that_hang_one_after_another_do_not_end_the_session() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    site.store.hanging_commits.store(3, Ordering::SeqCst);
+
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    sleep(Duration::from_secs(30)).await;
+
+    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    assert!(site.idp.is_live(0));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn locks_that_others_hold_for_a_moment_do_not_use_up_the_attempts() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    let refreshing = site.start_rotation(&cookie).await;
+    site.fail_commits(1);
+    let others = tokio::spawn(Arc::clone(&site.store.rows).lock_owned());
+    site.idp.released.notify_one();
+    let others = others.await?;
+    sleep(Duration::from_millis(700)).await;
+    drop(others);
+
+    assert_eq!(refreshing.await??.0, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_owner_stores_its_token_although_another_request_took_over() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    unstored(&site, &cookie).await?;
+    let mut rows = site.store.rows.lock().await;
+    let reservation = rows.values_mut().find(|row| row.rotated_to.is_some());
+    reservation.ok_or("the reservation")?.secret_hash = vec![7; 32];
+    drop(rows);
+
+    sleep(Duration::from_secs(3)).await;
+
+    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn stalled_commits_leave_connections_to_others() -> TestResult {

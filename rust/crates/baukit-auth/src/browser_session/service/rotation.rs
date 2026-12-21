@@ -42,10 +42,11 @@ const STORE_ANSWER_TIMEOUT: Duration = Duration::from_millis(7_500);
 /// How long one attempt may take. Its connection is closed then, because the database may never
 /// answer on it. The outcome of its commit is unknown, and the next attempt finds out.
 const STORE_ATTEMPT_LIMIT: Duration = Duration::from_secs(5);
-/// How many times an attempt looks for the family's locks, [`RESERVATION_POLL`] apart. The database
-/// may still hold them for the closed connection of an earlier attempt.
-const LOCK_LOOKS: u32 = 4;
-/// One late attempt on a database that answers.
+/// How many times an attempt looks for the family's locks, [`RESERVATION_POLL`] apart. Requests that
+/// wait for the reservation take them for a moment each time, until they give up. The database may
+/// also hold them for the closed connection of an earlier attempt.
+const LOCK_LOOKS: u32 = RESERVATION_POLLS;
+/// How much one late attempt adds to the queue, on a nearby database that answers.
 const LATE_STORE_TIME: Duration = Duration::from_millis(10);
 /// How often, and how many times, a request looks again while another one's reservation stands.
 const RESERVATION_POLL: Duration = Duration::from_millis(25);

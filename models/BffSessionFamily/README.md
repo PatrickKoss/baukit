@@ -109,7 +109,8 @@ An owner that is alive but cannot reach the database for the 10 seconds after a 
 the same way (`Lapse`), but keeps token 2. If nobody rotated the head by the time it comes back, it stores the
 token.
 
-Not modelled: an IdP call of the second owner that fails without reaching the IdP, a sign-in on another device
+Not modelled: an IdP call of the second owner that fails without reaching the IdP. `release` puts the first
+owner's reservation back then, so the state is the one before `Lapse`. Not modelled either: a sign-in on another device
 before this family ended, and a sign-in whose commit comes after `StoreAbandoned` although its IdP login came
 before. In the last case the revocation can end the new session. The model has no clock and no `503`: a tab that
 backed off is `idle` and may begin again.
