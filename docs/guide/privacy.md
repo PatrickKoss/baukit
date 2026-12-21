@@ -118,7 +118,9 @@ hooks, then `eraseServerProfile`, then `eraseLocalPartition` and finally `signOu
 confirmed server failure stops before local deletion. A timeout does not count as a
 failure, because the server may have committed. The client supplies the idempotency key.
 After a `profile_erased` response, shared SSO clients force a fresh login. The auth-web and
-auth-native adapters do that with `clearSession({ reason: 'profile_erased' })`.
+auth-native adapters do that with `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
+refused profile and account, so the device erases only that partition, also after an app restart. See
+[local data ownership](../platform/local-data-ownership-contract.md).
 
 ## Mount the data subject API
 

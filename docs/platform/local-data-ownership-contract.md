@@ -73,11 +73,39 @@ If closing or erasing fails, or no erase hook is configured, it becomes
 `cleanup === 'failed'`. Selecting the erased subject again preserves the cleanup
 outcome and error. Other expiry reasons only close and block.
 
-`useSessionPersistence` erases the last profile that was confirmed while the app runs. Pass
-`accountKey`, such as the subject of the token, so a new account forgets the profile of the one
-before. Without it, `profile_erased` for an account whose profile was never confirmed erases the
-partition of the account before. An erased account without a confirmed profile keeps its partition,
-because its profile ID is unknown.
+`useSessionPersistence` calls these methods. Pass it two more values so that it erases the right partition:
+
+- `account` is the account of the token that confirmed `profileId`. Read it with
+  `unverifiedTokenAccount(token)` from `@baukit/api-runtime`. The registry entry then keeps a digest of
+  the issuer and the subject, the token's `iat`, the end of its signature and the end of its `sid`.
+- `erased` is what the session event says about the refused request: the `profileId` it started with
+  and the `account` of the refused token.
+
+With `erased`, the hook erases the named profile, also when the app was restarted and has no confirmed
+profile. `handleAccountErased(erased)` on the lifecycle decides which partition that is:
+
+- It never touches the partition that is selected, and never one whose owner is unknown or another
+  account. An older refused token never erases the partition of a newer confirmation.
+- When the request started with a confirmed profile, it looks only at the partition of that profile.
+- When no profile was confirmed, the refused token must be newer than the confirming one, or be the same
+  token. `iat` counts whole seconds, so another token of the same second erases nothing. When both tokens
+  have a `sid`, they must name the same session, because an older session can still renew its token after
+  a new profile was confirmed.
+- A token without `iss`, `sub` or `iat`, and an opaque token, name no account. The partition stays.
+
+Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
+the refused request belonged to. That is the behaviour of products that don't pass it yet.
+
+**Accounts that were erased before the product passed `account` keep their partition**, because their
+registry entry has no owner. So does an entry whose digest could not be computed. The next confirmed
+profile request adds the owner. `purgeSignedOutPartitions` is the way to remove the others.
+
+An entry has one owner, the login that confirmed the profile last. Leave `account` out in these cases, and
+rely on the purge:
+
+- The product lets one profile have several linked logins, or moves a login from one profile to another.
+- The access token has no `sid` and the provider lets an old session renew after a newer sign-in. Clerk
+  does that in its multi-session mode, and a Clerk JWT template has no `sid` unless you add it.
 
 A device that never receives `profile_erased` retains the old partition on disk.
 A new profile ID prevents that partition's data and outbox from being adopted,
@@ -175,7 +203,8 @@ Other production exports used by this contract include
 `pending`, `complete`, or `failed`. The lifecycle hides an old handle immediately,
 waits for close and user-memory reset, and publishes the new partition only after
 the injected open/migrate/hydrate hook finishes. Product auth integration calls
-`handleProfileErased(subject)` for `profile_erased`. Other terminal expiry reasons call
+`handleProfileErased(subject)` for `profile_erased` of a known profile, and
+`handleAccountErased(erased)` when only the refused token is known. Other terminal expiry reasons call
 `handleSessionExpired(subject)` directly. That method closes and blocks; it does not
 erase retained data.
 

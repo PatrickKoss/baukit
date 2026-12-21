@@ -447,6 +447,27 @@ before the erasure event. Cleanup failures retain the registry entry. Selecting
 the erased subject again preserves its cleanup outcome and error. Concurrent
 selection cannot reopen the erased profile; a new profile ID opens a fresh
 partition after cleanup.
+
+After a restart no profile is confirmed, so a `profile_erased` answer names only the account of its token.
+Pass `account` and `erased` to `useSessionPersistence`, or `selectSubject(profileId, account)` and
+`handleAccountErased(erased)` to the lifecycle:
+
+```ts
+useSessionPersistence(lifecycle, {
+  profileId,
+  sessionExpiredReason,
+  account: unverifiedTokenAccount(accessToken),
+  erased: sessionExpiredEvent?.erased,
+});
+```
+
+`unverifiedTokenAccount` comes from `@baukit/api-runtime`, `erased` from the session event of the auth
+packages. The registry entry then records which account and token confirmed the profile, as a digest of the
+issuer and the subject. A partition without such an owner is never erased this way, so accounts erased
+before the product passed `account` stay until `purgeSignedOutPartitions` removes them. Leave `account` out
+when a profile has several linked logins or a login can move to another profile. The rules are in the
+[local data contract](https://github.com/PatrickKoss/baukit/blob/main/docs/platform/local-data-ownership-contract.md).
+
 Products that keep an identity account after erasure must key partitions by the
 server profile ID, rather than the identity provider's subject.
 

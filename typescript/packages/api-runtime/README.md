@@ -377,8 +377,10 @@ The runtime reads it when a request starts, before each send and after each 401.
   subject changed or was unset before the 401 arrived, because another account or a new profile can have
   been confirmed since then. The next request of the current profile decides. A request that started with
   an unset subject, such as the first profile request, runs the hook with `subject: undefined`, and only
-  while `tokenProvider` still answers with the refused token. Then end the session, and don't erase the
-  data of the profile before it.
+  while `tokenProvider` still answers with the refused token, or with none when the request had none.
+  `context.refusedAccount` holds the account of the refused token, unless the token is opaque. Pass both on
+  as `erased` of `clearSession()`, and the local data of another profile stays:
+  `{ profileId: subject, account: refusedAccount }`.
 - **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
   `onUnauthorizedExhausted` runs under the same rule.
 
