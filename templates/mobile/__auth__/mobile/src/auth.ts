@@ -18,6 +18,7 @@ import {
   appearanceStateDecoration,
   safeAuthErrorMessage,
   scheduleTokenRenewal,
+  type ErasedProfile,
   type OidcSession,
   type SessionExpiredReason,
   type SignOutResult,
@@ -126,6 +127,8 @@ export interface ProductAuth {
   readonly announcement?: string;
   readonly sessionExpired: boolean;
   readonly sessionExpiredReason?: SessionExpiredReason;
+  /** What the server said about the profile when the reason is `profile_erased`. */
+  readonly erased?: ErasedProfile | undefined;
   readonly providerLabel: string;
   /** User and organization read from the access token's claims. */
   readonly session?: SignInSession;
@@ -152,7 +155,7 @@ export function useAuth(): ProductAuth {
   return auth;
 }
 
-type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'sessionExpiredReason'>;
+type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'erased' | 'sessionExpiredReason'>;
 
 interface ClientSessionState {
   readonly session: OidcSession | undefined;
@@ -183,6 +186,7 @@ function useClientSession(): ClientSessionState {
         setNotice((previous) => ({
           ...previous,
           sessionExpiredReason: event.reason,
+          erased: event.erased,
           announcement: 'Your session expired. Sign in again to continue.',
         }));
       }
@@ -258,9 +262,10 @@ function useAuthState(): ProductAuth {
 
   const subject = session?.subject;
   const signOut = useCallback(async (): Promise<SignOutResult | undefined> => {
-    setNotice(({ sessionExpiredReason: reason }) =>
-      reason === undefined ? {} : { sessionExpiredReason: reason },
-    );
+    setNotice(({ erased, sessionExpiredReason }) => ({
+      erased,
+      ...(sessionExpiredReason === undefined ? {} : { sessionExpiredReason }),
+    }));
     try {
       return await (subject === undefined
         ? authClient.signOut()

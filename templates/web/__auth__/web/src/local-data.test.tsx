@@ -2,22 +2,15 @@
 
 import { QueryClient } from '@tanstack/react-query';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
-import type { SessionExpiredReason } from '@baukit/auth-web';
+import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAuthenticatedLocalData } from './local-data';
 
-interface HookProps {
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-  readonly accountKey?: string;
-}
-
-function renderLocalData(initialProps: HookProps, queryClient = new QueryClient()) {
+function renderLocalData(initialProps: PersistenceSession, queryClient = new QueryClient()) {
   return renderHook(
-    ({ profileId, sessionExpiredReason, accountKey = 'first account' }: HookProps) =>
-      useAuthenticatedLocalData(profileId, sessionExpiredReason, queryClient, accountKey),
+    (session: PersistenceSession) => useAuthenticatedLocalData(session, queryClient),
     { initialProps },
   );
 }
@@ -164,10 +157,9 @@ describe('useAuthenticatedLocalData', () => {
     await waitFor(() => {
       expect(result.current.state.status).toBe('ready');
     });
-    const accountKey = 'next account';
-    rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey });
+    rerender({ profileId: undefined, sessionExpiredReason: undefined });
 
-    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', accountKey });
+    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', erased: {} });
 
     await waitFor(() => {
       expect(result.current.state.status).toBe('signed-out');

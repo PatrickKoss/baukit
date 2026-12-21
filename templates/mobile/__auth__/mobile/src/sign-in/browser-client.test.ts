@@ -204,6 +204,7 @@ describe('browserSignInClient', () => {
         'an expiry',
         (_client: SignInClient, expire: (reason: string) => void) => {
           expire('signed_out');
+          return Promise.resolve();
         },
       ],
     ])('publishes no token that arrives after %s', async (_what, end) => {
@@ -231,8 +232,24 @@ describe('browserSignInClient', () => {
     provider.logout.mockRejectedValueOnce(new Error('offline'));
     await expect(client.signOut()).resolves.toEqual({ providerLogout: 'failed' });
 
-    await client.clearSession({ reason: 'profile_erased' });
-    expect(provider.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased' });
+    const erased = { profileId: 'profile-a' };
+    await client.clearSession({ reason: 'profile_erased', erased });
+    expect(provider.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased', erased });
+  });
+
+  it('names the erased profile of the provider event', () => {
+    const { provider } = fakeProvider();
+    const listener = jest.fn();
+    browserSignInClient(() => provider).subscribeSessionExpired(listener);
+    const event = {
+      type: 'session-expired',
+      reason: 'profile_erased',
+      erased: { profileId: 'profile-a' },
+    } as const;
+
+    provider.subscribeSessionExpired.mock.lastCall?.[0](event);
+
+    expect(listener).toHaveBeenCalledWith(event);
   });
 
   it('clears the published session when the provider no longer has a token', async () => {

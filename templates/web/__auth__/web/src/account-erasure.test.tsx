@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+
+import { QueryClient } from '@tanstack/react-query';
+import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+type ExpiredListener = (event: SessionExpiredEvent) => void;
+
+const mocks = vi.hoisted(() => ({
+  token: undefined as string | undefined,
+  listeners: new Set<ExpiredListener>(),
+  fetch: vi.fn<() => Promise<Response>>(),
+}));
+
+vi.mock('./auth', () => ({
+  authClient: {
+    providerLabel: 'local Keycloak',
+    hasSession: () => mocks.token !== undefined,
+    handleCallback: () => Promise.resolve(false),
+    accessToken: () => Promise.resolve(mocks.token),
+    session: () => Promise.resolve(undefined),
+    signIn: () => Promise.resolve(),
+    signOut: () => {
+      mocks.token = undefined;
+      return Promise.resolve(true);
+    },
+    subscribeSessionExpired: (listener: ExpiredListener) => {
+      mocks.listeners.add(listener);
+      return () => mocks.listeners.delete(listener);
+    },
+    clearSession: ({ erased }: ClearSessionOptions) => {
+      mocks.token = undefined;
+      const event = { type: 'session-expired', reason: 'profile_erased' } as const;
+      for (const listener of mocks.listeners) {
+        listener(erased === undefined ? event : { ...event, erased });
+      }
+    },
+  },
+}));
+vi.mock('./authenticated-api', async (importActual) => {
+  const actual = await importActual<typeof import('./authenticated-api')>();
+  return {
+    ...actual,
+    createAuthenticatedApiRuntime: (
+      options: Parameters<typeof actual.createAuthenticatedApiRuntime>[0],
+    ) => actual.createAuthenticatedApiRuntime({ ...options, fetch: () => mocks.fetch() }),
+  };
+});
+
+import { useAuthSession } from './auth-session';
+
+const FIRST_LOGIN = 1_000;
+const LATER_LOGIN = 2_000;
+
+function tokenOf(subject: string, iat: number): string {
+  const claims = btoa(JSON.stringify({ iss: 'https://id.example.test', sub: subject, iat }));
+  return `header.${claims.replace(/=+$/u, '')}.signature-of-${subject}-${String(iat)}`;
+}
+
+function storedRegistry(): string {
+  const key = Object.keys(localStorage).find((name) => name.endsWith(':local-data-registry:v1'));
+  return localStorage.getItem(key ?? '') ?? '';
+}
+
+function startApp() {
+  const queryClient = new QueryClient();
+  return renderHook(() => useAuthSession(queryClient));
+}
+
+/** Signs in, confirms the profile, signs out and closes the app. */
+async function visitOnce(subject: string, profileId: string) {
+  mocks.token = tokenOf(subject, FIRST_LOGIN);
+  mocks.fetch.mockResolvedValueOnce(Response.json({ id: profileId, subject }));
+  const app = startApp();
+  await waitFor(() => {
+    expect(app.result.current.partition?.subject).toBe(profileId);
+  });
+  await act(() => app.result.current.signOut());
+  app.unmount();
+}
+
+async function startWithErasedProfile(subject: string) {
+  mocks.token = tokenOf(subject, LATER_LOGIN);
+  const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
+  mocks.fetch.mockResolvedValueOnce(Response.json({ error }, { status: 401 }));
+  const app = startApp();
+  await waitFor(() => {
+    expect(app.result.current.sessionExpiredReason).toBe('profile_erased');
+    expect(app.result.current.localData.state.status).toBe('signed-out');
+  });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+afterEach(cleanup);
+
+it('erases the data of an account whose profile is gone when the app starts again', async () => {
+  await visitOnce('account-a', 'profile-a');
+  await visitOnce('account-b', 'profile-b');
+
+  await startWithErasedProfile('account-a');
+
+  await waitFor(() => {
+    expect(storedRegistry()).not.toContain('profile-a');
+  });
+  expect(storedRegistry()).toContain('profile-b');
+});
+
+it('keeps all data when the erased account never used this browser', async () => {
+  await visitOnce('account-a', 'profile-a');
+  await visitOnce('account-b', 'profile-b');
+
+  await startWithErasedProfile('account-c');
+
+  expect(storedRegistry()).toContain('profile-a');
+  expect(storedRegistry()).toContain('profile-b');
+});

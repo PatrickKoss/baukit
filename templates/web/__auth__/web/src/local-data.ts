@@ -4,8 +4,11 @@ import {
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
-import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
-import type { SessionExpiredReason } from '@baukit/auth-web';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
@@ -27,10 +30,8 @@ export type AuthenticatedLocalData = SessionPersistence<CachePartition>;
 
 /** Retain is the generated default; add Dexie opening inside `open` when persistence is added. */
 export function useAuthenticatedLocalData(
-  profileId: string | undefined,
-  sessionExpiredReason: SessionExpiredReason | undefined,
+  session: PersistenceSession,
   queryClient: QueryClient,
-  accountKey: string,
 ): AuthenticatedLocalData {
   const lifecycle = useMemo(
     () =>
@@ -50,5 +51,5 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  return useSessionPersistence(lifecycle, { accountKey, profileId, sessionExpiredReason });
+  return useSessionPersistence(lifecycle, session);
 }

@@ -38,6 +38,7 @@ beforeEach(() => {
   server = new MockFetch();
   mockSession.accessToken = token('account-a', 1);
   mockClearSession.mockClear();
+  mockRefresh.mockReset();
   mockRenewInWindow.mockReset();
   confirm('profile-a');
 });
@@ -61,7 +62,7 @@ it('repeats a write after a token refresh, before the profile is confirmed again
   ]);
 });
 
-it('repeats a write when the token enters its renewal window before the 401', async () => {
+it('repeats a write with the token that was renewed before the 401 arrived', async () => {
   server
     .enqueue(() => {
       mockRenewInWindow.mockImplementationOnce(() => {
@@ -70,15 +71,13 @@ it('repeats a write when the token enters its renewal window before the 401', as
       return new Response(null, { status: UNAUTHORIZED });
     })
     .enqueueJson({});
-  mockRefresh.mockImplementation(() => {
-    mockSession.accessToken = token('account-a', 3);
-  });
 
   await expect(create()).resolves.toHaveProperty('ok', true);
   expect(sentTokens()).toEqual([
     `Bearer ${token('account-a', 1)}`,
-    `Bearer ${token('account-a', 3)}`,
+    `Bearer ${token('account-a', 2)}`,
   ]);
+  expect(mockRefresh).not.toHaveBeenCalled();
 });
 
 it('repeats no write after a switch, before the new profile is confirmed', async () => {
@@ -105,6 +104,9 @@ it.each([
 
   await expect(api.listItems()).rejects.toMatchObject({ code: 'profile_erased' });
   expect(mockClearSession).toHaveBeenCalledTimes(times);
+  for (const [options] of mockClearSession.mock.calls) {
+    expect(options).toMatchObject({ erased: { profileId: 'profile-a' } });
+  }
 });
 
 it('keeps the session of a new profile when the answer for the erased one arrives late', async () => {

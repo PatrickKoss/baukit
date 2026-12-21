@@ -1,17 +1,10 @@
 import type { PropsWithChildren } from 'react';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ProductAuth } from './auth';
 
 let mockAuth: ProductAuth;
-const mockProvider = jest.fn(
-  ({
-    children,
-  }: PropsWithChildren<{
-    readonly profileId: string | undefined;
-    readonly sessionExpiredReason: SessionExpiredReason | undefined;
-  }>) => children,
-);
+const mockProvider = jest.fn(({ children }: PropsWithChildren<PersistenceSession>) => children);
 const mockAppShell = jest.fn(
   ({
     children,
@@ -127,12 +120,20 @@ it('selects a new profile after re-onboarding with the same auth subject', async
   });
 });
 
-it('names the signed-in account to local data before its profile is confirmed', async () => {
-  jest.mocked(currentUser).mockReturnValueOnce(new Promise(() => undefined));
-  await render(<RootLayout />);
-  expect(mockProvider).toHaveBeenLastCalledWith(
-    expect.objectContaining({ profileId: undefined, accountKey: 'same-subject' }),
+it('names the account of the token next to the confirmed profile', async () => {
+  const claims = btoa(
+    JSON.stringify({ iss: 'https://id.example.test', sub: 'same-subject', iat: 1_000 }),
   );
+  const accessToken = `header.${claims.replace(/=+$/u, '')}.signature-of-the-token`;
+  mockAuth = { ...mockAuth, accessToken };
+  jest.mocked(currentUser).mockResolvedValueOnce({ id: 'profile', subject: 'same-subject' });
+  await render(<RootLayout />);
+  await waitFor(() => {
+    expect(mockProvider.mock.lastCall?.[0]).toMatchObject({
+      profileId: 'profile',
+      account: { subject: 'same-subject', tokenIssuedAt: 1_000 },
+    });
+  });
 });
 
 it('passes profile_erased through the auth layout after the tokens are cleared', async () => {
@@ -143,6 +144,7 @@ it('passes profile_erased through the auth layout after the tokens are cleared',
     ready: true,
     sessionExpired: true,
     sessionExpiredReason: 'profile_erased',
+    erased: { profileId: 'profile' },
     signIn: mockAuth.signIn,
     signOut: mockAuth.signOut,
   };
@@ -151,6 +153,7 @@ it('passes profile_erased through the auth layout after the tokens are cleared',
     expect.objectContaining({
       profileId: undefined,
       sessionExpiredReason: 'profile_erased',
+      erased: { profileId: 'profile' },
     }),
   );
 });

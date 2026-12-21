@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { safeAuthErrorMessage, type SessionExpiredReason } from '@baukit/auth-web';
+import { unverifiedTokenAccount, type TokenAccount } from '@baukit/api-runtime';
+import { ignoreFailure } from '@baukit/async';
+import {
+  safeAuthErrorMessage,
+  type SessionExpiredEvent,
+  type SessionExpiredReason,
+} from '@baukit/auth-web';
 import {
   isPersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
@@ -45,14 +51,12 @@ function reportedMessage(cause: unknown, message: string): string {
 }
 
 function useSessionEvents(
-  endSession: (reason: SessionExpiredReason) => void,
+  endSession: (event: SessionExpiredEvent) => void,
   startSession: () => void,
   setAuthError: (message: string) => void,
 ): void {
   useEffect(() => {
-    const unsubscribe = authClient.subscribeSessionExpired((event) => {
-      endSession(event.reason);
-    });
+    const unsubscribe = authClient.subscribeSessionExpired(endSession);
     void authClient
       .handleCallback()
       .then((handled) => {
@@ -105,11 +109,31 @@ function useSignInSession(
   return { signInSession, sessionUnavailable };
 }
 
+interface ConfirmedUser {
+  readonly user: CurrentUser;
+  readonly account: TokenAccount | undefined;
+}
+
+/** Lets a later start of the app find the local data of this user when the server erased the profile. */
+async function accountOf(user: CurrentUser): Promise<TokenAccount | undefined> {
+  const token = await ignoreFailure(
+    authClient.accessToken(),
+    'the user is confirmed, only the note about the account is missing',
+  );
+  const account = token === undefined ? undefined : unverifiedTokenAccount(token);
+  return account?.subject === user.subject ? account : undefined;
+}
+
+async function confirmedUser(): Promise<ConfirmedUser> {
+  const user = await currentUser();
+  return { user, account: await accountOf(user) };
+}
+
 /** Loads the user and returns whether that failed. */
 function useCurrentUser(
   authenticated: boolean,
   attempt: number,
-  setUser: (user: CurrentUser) => void,
+  setConfirmed: (confirmed: ConfirmedUser) => void,
 ): boolean {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -118,11 +142,11 @@ function useCurrentUser(
     }
     let active = true;
     const confirm = confirmApiSession();
-    void currentUser()
-      .then((nextUser) => {
-        if (!active || !confirm(nextUser.id)) return;
+    void confirmedUser()
+      .then((next) => {
+        if (!active || !confirm(next.user.id)) return;
         setFailed(false);
-        setUser(nextUser);
+        setConfirmed(next);
       })
       .catch((cause: unknown) => {
         if (!active) return;
@@ -132,27 +156,22 @@ function useCurrentUser(
     return () => {
       active = false;
     };
-  }, [attempt, authenticated, setUser]);
+  }, [attempt, authenticated, setConfirmed]);
   return failed;
 }
 
-/**
- * Counts the loads of the account, so a retry or another account starts a new one, and the accounts,
- * so an erasure before the next user is confirmed keeps the local data of the one before.
- */
-function useAccountLoads(setUser: (user: undefined) => void) {
+/** Counts the loads of the account, so a retry or another account starts a new one. */
+function useAccountLoads(setConfirmed: (confirmed: undefined) => void) {
   const [attempt, setAttempt] = useState(0);
-  const [accounts, setAccounts] = useState(0);
   const retrySession = useCallback((): void => {
     setAttempt((current) => current + 1);
   }, []);
   const loadNextAccount = useCallback((): void => {
     endApiSession();
-    setUser(undefined);
-    setAccounts((current) => current + 1);
+    setConfirmed(undefined);
     retrySession();
-  }, [retrySession, setUser]);
-  return { attempt, accountKey: String(accounts), retrySession, loadNextAccount };
+  }, [retrySession, setConfirmed]);
+  return { attempt, retrySession, loadNextAccount };
 }
 
 /** Identifies the user for analytics once the server confirms the partition's subject. */
@@ -181,37 +200,51 @@ function useSyncAdoption(
   }, [blockIdentityMismatch, partition, setAuthError, user]);
 }
 
+function partitionOf(
+  { state }: AuthenticatedLocalData,
+  user: CurrentUser | undefined,
+): CachePartition | undefined {
+  return state.status === 'ready' && state.partition.subject === user?.id
+    ? state.partition
+    : undefined;
+}
+
 /** Sign-in state, the confirmed user and their local data partition. */
 export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [authenticated, setAuthenticated] = useState(authClient.hasSession());
-  const [sessionExpiredReason, setSessionExpiredReason] = useState<SessionExpiredReason>();
+  const [expired, setExpired] = useState<SessionExpiredEvent>();
+  const sessionExpiredReason = expired?.reason;
   const [authError, setAuthError] = useState<string>();
-  const [user, setUser] = useState<CurrentUser>();
-  const { attempt, accountKey, retrySession, loadNextAccount } = useAccountLoads(setUser);
+  const [confirmed, setConfirmed] = useState<ConfirmedUser>();
+  const user = confirmed?.user;
+  const { attempt, retrySession, loadNextAccount } = useAccountLoads(setConfirmed);
   const localData = useAuthenticatedLocalData(
-    user?.id,
-    sessionExpiredReason,
+    {
+      profileId: user?.id,
+      sessionExpiredReason,
+      account: confirmed?.account,
+      erased: expired?.erased,
+    },
     queryClient,
-    accountKey,
   );
   const markSignedOut = useCallback((): void => {
     endApiSession();
     setAuthenticated(false);
-    setUser(undefined);
+    setConfirmed(undefined);
   }, []);
   const endSession = useCallback(
-    (reason: SessionExpiredReason): void => {
-      if (reason === 'account_changed') {
+    (event: SessionExpiredEvent): void => {
+      if (event.reason === 'account_changed') {
         loadNextAccount();
         return;
       }
-      setSessionExpiredReason(reason);
+      setExpired(event);
       markSignedOut();
     },
     [loadNextAccount, markSignedOut],
   );
   const startSession = useCallback((): void => {
-    setSessionExpiredReason(undefined);
+    setExpired(undefined);
     setAuthenticated(true);
     loadNextAccount();
   }, [loadNextAccount]);
@@ -221,13 +254,8 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     attempt,
     setAuthError,
   );
-  const userUnavailable = useCurrentUser(authenticated, attempt, setUser);
-  const partition =
-    localData.state.status === 'ready' &&
-    localData.state.partition.subject === user?.id &&
-    sessionExpiredReason === undefined
-      ? localData.state.partition
-      : undefined;
+  const userUnavailable = useCurrentUser(authenticated, attempt, setConfirmed);
+  const partition = expired === undefined ? partitionOf(localData, user) : undefined;
   useSyncAdoption(partition, user, localData.blockIdentityMismatch, setAuthError);
   return {
     authenticated,

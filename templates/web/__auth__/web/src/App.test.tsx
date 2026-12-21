@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   identify: vi.fn(),
   subscribeSessionExpired: vi.fn(),
   session: vi.fn(),
+  accessToken: vi.fn(() => Promise.resolve(undefined)),
   clearSession: vi.fn(),
   deleteProfile: vi.fn(),
   handleCallback: vi.fn<() => Promise<boolean>>(),
@@ -35,6 +36,7 @@ vi.mock('./auth', () => ({
     subscribeSessionExpired: mocks.subscribeSessionExpired,
     providerLabel: 'local Keycloak',
     session: mocks.session,
+    accessToken: mocks.accessToken,
     clearSession: mocks.clearSession,
     signIn: mocks.signIn,
     signOut: mocks.signOut,
@@ -138,7 +140,7 @@ it('keeps the data of the account before when the next account turns out to be e
     await flush();
   });
   await act(async () => {
-    expired?.({ type: 'session-expired', reason: 'profile_erased' });
+    expired?.({ type: 'session-expired', reason: 'profile_erased', erased: {} });
     await flush();
   });
 

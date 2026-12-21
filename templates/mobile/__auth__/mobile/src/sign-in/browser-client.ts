@@ -1,23 +1,24 @@
-{% if context.pwa and not context.web %}import type { OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
+{% if context.pwa and not context.web %}import type { ClearSessionOptions, OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
 
 import type { SignInClient } from './port';
+
+type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
 
 /** The calls shared by the `@baukit/auth-web` browser clients (OIDC session, Clerk, WorkOS). */
 export interface BrowserProviderClient {
   login(): Promise<void>;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
-  subscribeSessionExpired(
-    listener: (event: { readonly type: 'session-expired'; readonly reason: string }) => void,
-  ): () => void;
+  subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
   logout(): Promise<boolean>;
-  clearSession(options?: { readonly reason?: 'profile_erased' }): void;
+  clearSession(options?: ClearSessionOptions): void;
 }
 
-function expiredEvent(reason: string): SessionExpiredEvent | undefined {
+function expiredEvent(event: BrowserSessionEvent): SessionExpiredEvent | undefined {
+  const { reason } = event;
   if (reason === 'refresh_rejected' || reason === 'profile_erased') {
-    return { type: 'session-expired', reason };
+    return { ...event, reason };
   }
   return undefined;
 }
@@ -106,7 +107,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
           return;
         }
         endSession();
-        const mapped = expiredEvent(event.reason);
+        const mapped = expiredEvent(event);
         if (mapped !== undefined) listener(mapped);
       }),
     accessToken,
