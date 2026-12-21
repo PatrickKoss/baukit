@@ -851,19 +851,54 @@ await_warm_pool_boot() {
   return "$status"
 }
 
+warm_pool_snapshot_name() {
+  python3 "${root:?}/mobile/scripts/qa/android-adb.py" --snapshot-name "${avd_home:?}/$(warm_pool_slot_avd "$1").avd/config.ini" "${sdk_root:?}" "${gpu_mode:?}" "$emulator_features" "${snapshot_schema:?}"
+}
+
+warm_pool_slot_has_snapshot() {
+  local name
+  name="$(warm_pool_snapshot_name "$1")" || exit 1
+  [[ -f "$avd_home/$(warm_pool_slot_avd "$1").avd/$name.ready" ]]
+}
+
+# Only a stopped AVD can be copied, so this runs before the claimed slots boot.
+seed_warm_pool_slots() {
+  local slot slot_serial base_serial="" snapshot_name base_dir
+  local -a unseeded=()
+  base_dir="${avd_home:?}/$(warm_pool_slot_avd 0).avd"
+  while read -r slot slot_serial _; do
+    ensure_warm_pool_avd "$slot"
+    if [[ "$slot" == 0 ]]; then
+      base_serial="$slot_serial"
+    elif ! warm_pool_slot_has_snapshot "$slot"; then
+      unseeded+=("$slot")
+      warm_pool_stop_slot_emulator "$slot" "$slot_serial"
+    fi
+  done <"$warm_pool_leases"
+  [[ -n "${unseeded[*]:-}" ]] || return 0
+  if [[ -n "$base_serial" ]]; then
+    if ! warm_pool_slot_has_snapshot 0; then
+      warm_pool_stop_slot_emulator 0 "$base_serial"
+      boot_warm_pool_slot 0 "$base_serial"
+    fi
+    warm_pool_stop_slot_emulator 0 "$base_serial"
+  fi
+  for slot in "${unseeded[@]}"; do
+    snapshot_name="$(warm_pool_snapshot_name "$slot")"
+    python3 "${root:?}/mobile/scripts/qa/android-adb.py" --seed-clone "$base_dir" "$avd_home/$(warm_pool_slot_avd "$slot").avd" "$snapshot_name" ||
+      echo "qa: slot $slot cold-boots because slot 0 has no stopped $snapshot_name snapshot to copy"
+  done
+}
+
 boot_warm_pool_slot() {
-  local slot="$1" serial="$2" port pool_avd pool_avd_dir snapshot_name snapshot_dir snapshot_ready base_pool_dir
+  local slot="$1" serial="$2" port pool_avd pool_avd_dir snapshot_name snapshot_dir snapshot_ready
   port="$(warm_pool_slot_port "$slot")"
   pool_avd="$(warm_pool_slot_avd "$slot")"
   ensure_warm_pool_avd "$slot"
   pool_avd_dir="${avd_home:?}/$pool_avd.avd"
-  snapshot_name="$(python3 "${root:?}/mobile/scripts/qa/android-adb.py" --snapshot-name "$pool_avd_dir/config.ini" "${sdk_root:?}" "${gpu_mode:?}" "$emulator_features" "${snapshot_schema:?}")"
+  snapshot_name="$(warm_pool_snapshot_name "$slot")"
   snapshot_dir="$pool_avd_dir/snapshots/$snapshot_name"
   snapshot_ready="$pool_avd_dir/$snapshot_name.ready"
-  if [[ ! -f "$snapshot_ready" && "$slot" != 0 ]]; then
-    base_pool_dir="$avd_home/$(warm_pool_slot_avd 0).avd"
-    python3 "$root/mobile/scripts/qa/android-adb.py" --seed-clone "$base_pool_dir" "$pool_avd_dir" "$snapshot_name" || true
-  fi
   if [[ -f "$snapshot_ready" ]]; then
     echo "qa: booting warm pool emulator $serial (slot $slot) from snapshot $snapshot_name"
     launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
@@ -992,6 +1027,7 @@ acquire_warm_pool_devices() {
     exit 1
   }
   serial="${serials[0]}"
+  seed_warm_pool_slots
   while read -r slot claimed_serial _ _; do
     [[ -n "$slot" && -n "$claimed_serial" ]] || continue
     local reusable=0

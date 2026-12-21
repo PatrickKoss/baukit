@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import unittest
@@ -372,6 +373,29 @@ class AndroidWarmPoolTests(unittest.TestCase):
             self.assertEqual(stop.returncode, 0, stop.stderr)
             self.assertIn(f"released warm pool emulator(s) {' '.join(serials)}", stop.stdout)
             self.assertEqual(list(self.pool_dir.glob("slot-*.lease")), [])
+
+    def test_extra_slots_copy_the_snapshot_of_the_first_slot(self):
+        for prepared in (False, True):
+            with self.subTest(first_slot_has_a_snapshot=prepared):
+                shutil.rmtree(self.pool_dir, ignore_errors=True)
+                for avd in (self.root / "avd").glob("baukit-pool-*.avd"):
+                    shutil.rmtree(avd)
+                for emulator in self.pool_state.iterdir():
+                    emulator.unlink()
+                if prepared:
+                    self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+                    self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+                self.events.unlink(missing_ok=True)
+                start = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="2")
+                self.assertEqual(start.returncode, 0, start.stderr)
+                launches = [e for e in self.events_list() if e.startswith("emulator ")]
+                cold = [launch for launch in launches if launch.endswith("snapshot=")]
+                self.assertEqual(len(cold), 0 if prepared else 1, launches)
+                self.assertEqual(
+                    [launch.partition("port=")[2].split()[0] for launch in launches[len(cold) :]],
+                    ["5700", "5702"],
+                )
+                self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
 
     def test_a_released_emulator_that_is_offline_is_stopped(self):
         self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
