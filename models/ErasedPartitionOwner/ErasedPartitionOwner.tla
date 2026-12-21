@@ -6,7 +6,7 @@
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `t.iat > owner[p].iat` -> `t.iat # owner[p].iat`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `Matches(p, t) == ~ComparesTime \/` -> `Matches(p, t) == FALSE /\`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `TokensNameSession => t.sid = owner[p].sid` -> `TRUE`
-\* Synced: 0bc835ef7b8cacfc8907677fb0b0b85974f4b4a9
+\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
 (* One account on one device. It signs in several times, the server erases its
    profile and a later sign-in gets a new one. The registry keeps, per local
    partition, the token that confirmed its profile. The app starts again, so it

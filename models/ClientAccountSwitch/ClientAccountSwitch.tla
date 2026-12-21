@@ -10,7 +10,7 @@
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `ELSE t = req[r].carries` -> `ELSE TRUE`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `TokensDecide /\ token \in {None, req[r].carries}` -> `TokensDecide /\ token \in {None}`
-\* Synced: 7c6fe2f2190a324c9d0c8f50fc4b5e365a4aa174
+\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
    Next to it the services that follow the signed-in account: the store user,

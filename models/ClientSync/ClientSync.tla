@@ -4,7 +4,7 @@
 \* Guards: typescript/packages/sync-client/src/conformance-convergence-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
-\* Synced: c16513ae68bb5e7d306c016a7186bebdc481e550
+\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
