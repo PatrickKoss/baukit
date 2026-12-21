@@ -243,10 +243,12 @@ export class NativeOidcClient {
     await this.initialize();
     const session = this.currentSession;
     const idToken = session?.idToken;
+    const clearing = this.clearSession();
+    const changes = this.sessionChanges;
     try {
-      await this.clearSession();
+      await clearing;
     } catch (error) {
-      this.setCurrentSession(session);
+      if (this.sessionChanges === changes) this.setCurrentSession(session);
       throw error;
     }
     await this.setForceLogin();
@@ -487,6 +489,7 @@ export class NativeOidcClient {
   private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
     await this.clearSession();
     if (reason === 'profile_erased') await this.setForceLogin();
+    else if (this.currentSession !== undefined) return;
     const event = sessionExpiredEvent(reason, erased);
     for (const listener of this.sessionExpiredListeners) {
       try {
