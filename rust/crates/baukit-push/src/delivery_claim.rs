@@ -103,7 +103,8 @@ impl Default for ClaimToken {
 /// port. Claims grow by one row per owner, kind, and day, so schedule
 /// [`DeliveryClaimStore::purge`].
 pub trait DeliveryClaimStore: Send + Sync + 'static {
-    /// Records the claim; returns `None` when someone already holds it.
+    /// Records the claim; returns `None` when someone already holds it or the owner
+    /// has no registered device, as after an erasure.
     fn claim(
         &self,
         claim: DeliveryClaim,

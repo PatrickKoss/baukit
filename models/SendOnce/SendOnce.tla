@@ -8,25 +8,31 @@
 (* Several workers evaluate the same owner, date and kind. A worker claims the
    key, sends, and releases the claim only when the provider certainly did not
    take the message, so a later run may try again. A release whose answer got
-   lost is sent again. See README.md for the mapping to baukit-push. *)
+   lost is sent again. After an accepted message the worker records its ticket.
+   The owner's account may be erased at any point of this.
+   See README.md for the mapping to baukit-push. *)
 EXTENDS Naturals
 
 CONSTANTS
     Workers,
     MaxClaims,  \* bound on won claims
-    Design      \* "current": release deletes whatever claim the key has
+    Design,     \* "current": release deletes whatever claim the key has
+    Erasure     \* "current": a claim or ticket is stored whether or not the owner is erased
 
 ASSUME Design \in {"current", "fixed"}
+ASSUME Erasure \in {"current", "fixed"}
 
 VARIABLES
     held,       \* token of the stored claim, 0 when the key is free
     claims,     \* claims won so far; the next token is claims + 1
-    pc,         \* worker -> "idle", "claimed", "releasing"
+    pc,         \* worker -> "idle", "claimed", "recording", "releasing"
     tok,        \* worker -> token of its last won claim
     accepted,   \* messages the provider took for this key
-    dayOver     \* the local date has passed in every time zone
+    dayOver,    \* the local date has passed in every time zone
+    erased,     \* the owner's devices, claims and tickets were deleted
+    ticket      \* a pending ticket of the owner is stored
 
-vars == <<held, claims, pc, tok, accepted, dayOver>>
+vars == <<held, claims, pc, tok, accepted, dayOver, erased, ticket>>
 
 Init ==
     /\ held = 0
@@ -35,63 +41,84 @@ Init ==
     /\ tok = [w \in Workers |-> 0]
     /\ accepted = 0
     /\ dayOver = FALSE
+    /\ erased = FALSE
+    /\ ticket = FALSE
+
+\* The insert finds a registered device of the owner, under the lock the erasure takes.
+MayStore == Erasure = "current" \/ ~erased
 
 \* INSERT ... ON CONFLICT DO NOTHING. Only the day's own date is evaluated.
 Claim(w) ==
     /\ pc[w] = "idle"
     /\ ~dayOver
     /\ claims < MaxClaims
-    /\ IF held = 0
+    /\ IF held = 0 /\ MayStore
        THEN /\ held' = claims + 1
             /\ claims' = claims + 1
             /\ tok' = [tok EXCEPT ![w] = claims + 1]
             /\ pc' = [pc EXCEPT ![w] = "claimed"]
        ELSE UNCHANGED <<held, claims, tok, pc>>
-    /\ UNCHANGED <<accepted, dayOver>>
+    /\ UNCHANGED <<accepted, dayOver, erased, ticket>>
 
 \* The provider took the message. The worker cannot tell a lost answer from a
 \* lost request, so it keeps the claim in both cases.
 SendAccepted(w) ==
     /\ pc[w] = "claimed"
     /\ accepted' = accepted + 1
+    /\ pc' = [pc EXCEPT ![w] = "recording"]
+    /\ UNCHANGED <<held, claims, tok, dayOver, erased, ticket>>
+
+\* The worker stores the ticket of the accepted message for the later receipt poll.
+Record(w) ==
+    /\ pc[w] = "recording"
+    /\ ticket' = (ticket \/ MayStore)
     /\ pc' = [pc EXCEPT ![w] = "idle"]
-    /\ UNCHANGED <<held, claims, tok, dayOver>>
+    /\ UNCHANGED <<held, claims, tok, accepted, dayOver, erased>>
 
 \* The provider certainly did not take the message, so the claim goes back.
 SendRefused(w) ==
     /\ pc[w] = "claimed"
     /\ pc' = [pc EXCEPT ![w] = "releasing"]
-    /\ UNCHANGED <<held, claims, tok, accepted, dayOver>>
+    /\ UNCHANGED <<held, claims, tok, accepted, dayOver, erased, ticket>>
 
 \* DELETE ... WHERE claim_id = token. Without an answer the worker repeats it.
 Release(w, answered) ==
     /\ pc[w] = "releasing"
     /\ held' = IF Design = "current" \/ held = tok[w] THEN 0 ELSE held
     /\ pc' = [pc EXCEPT ![w] = IF answered THEN "idle" ELSE "releasing"]
-    /\ UNCHANGED <<claims, tok, accepted, dayOver>>
+    /\ UNCHANGED <<claims, tok, accepted, dayOver, erased, ticket>>
 
 \* A crashed worker keeps the claim: at most once, never twice.
 Crash(w) ==
     /\ pc[w] # "idle"
     /\ pc' = [pc EXCEPT ![w] = "idle"]
-    /\ UNCHANGED <<held, claims, tok, accepted, dayOver>>
+    /\ UNCHANGED <<held, claims, tok, accepted, dayOver, erased, ticket>>
 
 EndDay ==
     /\ ~dayOver
     /\ dayOver' = TRUE
-    /\ UNCHANGED <<held, claims, pc, tok, accepted>>
+    /\ UNCHANGED <<held, claims, pc, tok, accepted, erased, ticket>>
+
+\* The account's erasure deletes the devices, claims and tickets of the owner.
+Erase ==
+    /\ ~erased
+    /\ erased' = TRUE
+    /\ held' = 0
+    /\ ticket' = FALSE
+    /\ UNCHANGED <<claims, pc, tok, accepted, dayOver>>
 
 Purge ==
     /\ dayOver
     /\ held' = 0
-    /\ UNCHANGED <<claims, pc, tok, accepted, dayOver>>
+    /\ UNCHANGED <<claims, pc, tok, accepted, dayOver, erased, ticket>>
 
 Next ==
     \/ \E w \in Workers :
-        \/ Claim(w) \/ SendAccepted(w) \/ SendRefused(w) \/ Crash(w)
+        \/ Claim(w) \/ SendAccepted(w) \/ Record(w) \/ SendRefused(w) \/ Crash(w)
         \/ \E answered \in BOOLEAN : Release(w, answered)
     \/ EndDay
     \/ Purge
+    \/ Erase
 
 Spec == Init /\ [][Next]_vars
 
@@ -100,8 +127,11 @@ Spec == Init /\ [][Next]_vars
 \* The owner never gets the same notification twice.
 AtMostOnce == accepted <= 1
 
-\* While the day runs, a worker that may send holds the stored claim.
+\* While the day runs, a worker that may send holds the stored claim, unless the owner was erased.
 SenderHoldsClaim ==
-    \A w \in Workers : (pc[w] = "claimed" /\ ~dayOver) => held = tok[w]
+    \A w \in Workers : (pc[w] = "claimed" /\ ~dayOver /\ ~erased) => held = tok[w]
+
+\* Whatever a worker still finishes, an erased owner has no claim and no ticket.
+NoRowAfterErase == erased => (held = 0 /\ ~ticket)
 
 =============================================================================

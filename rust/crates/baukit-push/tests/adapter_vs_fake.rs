@@ -455,10 +455,11 @@ async fn memory_stores_match_postgres_on_generated_streams() -> Result<(), TestE
             }))
         },
         async || {
+            let registry = MemoryDeviceRegistry::new().with_devices_per_owner(CAP);
             Ok::<_, String>(Driver::new(Stores {
-                registry: MemoryDeviceRegistry::new().with_devices_per_owner(CAP),
-                claims: MemoryDeliveryClaimStore::new(),
-                receipts: MemoryPendingReceiptStore::new(),
+                claims: MemoryDeliveryClaimStore::new().with_registry(registry.clone()),
+                receipts: MemoryPendingReceiptStore::new().with_registry(registry.clone()),
+                registry,
             }))
         },
     )
