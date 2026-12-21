@@ -304,7 +304,7 @@ class ExpoAndroidSnapshotTest(unittest.TestCase):
     ADB = """#!/usr/bin/env bash
 printf 'adb %s\\n' "$*" >> "$EVENTS"
 case "$*" in
-  *'get-state') echo device ;;
+  *'get-state') [[ -e "$EVENTS.broken" ]] || echo device ;;
   *'getprop sys.boot_completed') echo 1 ;;
   *'pidof com.android.systemui') echo 321 ;;
   *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 launcher}' ;;
@@ -314,6 +314,7 @@ esac
 """
     EMULATOR = """#!/usr/bin/env bash
 printf 'emulator %s\\n' "$*" >> "$EVENTS"
+[[ ! -e "$EVENTS.broken" ]] || exit 134
 while [[ -f "$EVENTS" ]]; do sleep 0.1; done
 """
 
@@ -375,6 +376,17 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
         self.assertNotEqual(boot.returncode, 0)
         self.assertIn("KO: Device does not support snapshots", boot.stderr)
         self.assertEqual(list(self.avd.glob("*.ready")), [])
+
+    def test_a_snapshot_that_kills_the_emulator_is_saved_anew_by_the_next_run(self) -> None:
+        self.assertEqual(self.boot("OK").returncode, 0)
+        broken = Path(f"{self.events}.broken")
+        broken.touch()
+
+        self.assertNotEqual(self.boot("OK").returncode, 0)
+        broken.unlink()
+
+        self.assertEqual(self.boot("OK").returncode, 0)
+        self.assertEqual(self.saves(), 1)
 
     def test_the_boot_waits_for_the_host_lock_and_holds_it(self) -> None:
         lock = self.root / "cache/baukit/android-emulators.lock"

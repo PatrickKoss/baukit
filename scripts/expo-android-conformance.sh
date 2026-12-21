@@ -113,6 +113,10 @@ expo_android_wait_boot() {
     [[ "$(expo_adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null; then
       echo "Android emulator exited before boot completed" >&2
+      if (( loads_snapshot == 1 )); then
+        rm -f "$snapshot_ready"
+        echo "Removed the ready mark of snapshot $snapshot_name; the next run saves a new one" >&2
+      fi
       exit 1
     fi
     if (( SECONDS >= boot_deadline )); then
@@ -145,6 +149,7 @@ expo_android_boot() {
   local snapshot_ready="$avd_dir/$snapshot_name.ready"
   local snapshot_lock="$avd_dir/$snapshot_name.lock"
   local seed_snapshot=0
+  local loads_snapshot=0
   local snapshot_lock_fd=""
   mkdir -p "$renderer_dir"
   printf '[Processor]\nThreadCount=2\n[Testing]\nDisableServer=1\n' > "$renderer_dir/SwiftShader.ini"
@@ -216,7 +221,7 @@ expo_android_boot() {
         -e ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
         -e ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
         -e ANDROID_ADB_SERVER_PORT \
-        ubuntu:24.04 \
+        ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
         "$ANDROID_SDK_ROOT/emulator/emulator" \
         "${emulator_args[@]}"
     ) >"$artifacts/emulator.log" 2>&1 &
@@ -225,6 +230,7 @@ expo_android_boot() {
     exit 1
   fi
   emulator_pid=$!
+  [[ " ${emulator_args[*]} " != *" -snapshot "* ]] || loads_snapshot=1
 
   expo_android_wait_boot
   if (( seed_snapshot == 1 )); then
