@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { eraseProductProfile, type ProfileErasureMarkerStore } from './erasure.js';
 import {
@@ -6,10 +6,19 @@ import {
   listScopedPersistenceRegistryEntries,
   type ScopedPersistenceRegistryStore,
 } from './identity.js';
-import { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
+import {
+  ScopedPersistenceLifecycle,
+  type ClosableScopedPersistence,
+  type ScopedPersistenceLifecycleOptions,
+} from './scoped-lifecycle.js';
 
 const NAMESPACE = 'example';
 const STORAGE_FAILURE = 'storage failure';
+const NO_MARKERS: ProfileErasureMarkerStore = {
+  mark: () => Promise.resolve(),
+  isMarked: () => Promise.resolve(false),
+  clear: () => Promise.resolve(),
+};
 
 /** What stays on the device when the app stops. `storageCalls` counts every write and delete. */
 class Device {
@@ -52,7 +61,9 @@ function markersOf(device: Device): ProfileErasureMarkerStore {
   };
 }
 
-function startApp(device: Device) {
+type Options = Partial<ScopedPersistenceLifecycleOptions<ClosableScopedPersistence>>;
+
+function startApp(device: Device, options: Options = {}) {
   const registry: ScopedPersistenceRegistryStore = {
     read: () => device.registry.read(),
     write: (serialized) => device.change(() => device.registry.write(serialized)),
@@ -69,6 +80,7 @@ function startApp(device: Device) {
     },
     erase: ({ storeName }) => device.change(() => void device.partitions.delete(storeName)),
     resetUserScopedState: () => undefined,
+    ...options,
   });
 }
 
@@ -168,5 +180,64 @@ describe('an account deletion that stopped halfway', () => {
 
     expect([...device.partitions.values()]).toContain('account-a');
     expect([...device.marked]).toEqual(['account-a']);
+  });
+});
+
+describe('a profile the server erased while it was open', () => {
+  it.each<[string, () => Promise<void>]>([
+    ['fails', () => Promise.reject(new Error(STORAGE_FAILURE))],
+    ['is cut off by the end of the app', () => new Promise(() => undefined)],
+  ])('is deleted on the next start when its deletion %s', async (_name, erase) => {
+    const { device } = await deviceWithTwoAccounts();
+    const erasing = vi.fn(erase);
+    const app = startApp(device, { erase: erasing, erasureMarker: NO_MARKERS });
+    await app.selectSubject('account-a');
+    app.handleProfileErased('account-a').catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(erasing).toHaveBeenCalledOnce();
+    });
+    await startApp(device, { erasureMarker: NO_MARKERS }).selectSubject('account-b');
+
+    await expectOnlyAccountBLeft(device);
+  });
+
+  it.each([
+    ['read', false],
+    ['write', false],
+    ['read', true],
+    ['write', true],
+  ] as const)(
+    'is deleted and reported when the registry cannot %s, with a marker: %s',
+    async (broken, isMarked) => {
+      const { device } = await deviceWithTwoAccounts();
+      let isBroken = false;
+      const fail = () => Promise.reject(new Error(STORAGE_FAILURE));
+      const registry: ScopedPersistenceRegistryStore = {
+        read: () => (isBroken && broken === 'read' ? fail() : device.registry.read()),
+        write: (serialized) =>
+          isBroken && broken === 'write' ? fail() : device.registry.write(serialized),
+      };
+      const app = startApp(device, { registry });
+      await app.selectSubject('account-a');
+      if (isMarked) device.marked.add('account-a');
+      isBroken = true;
+
+      await expect(app.handleProfileErased('account-a')).rejects.toThrow(STORAGE_FAILURE);
+
+      expect([...device.partitions.values()]).toEqual(['account-b']);
+      expect(app.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
+    },
+  );
+
+  it('reports a mark that failed although the deletion worked', async () => {
+    const { device } = await deviceWithTwoAccounts();
+    const app = startApp(device);
+    await app.selectSubject('account-a');
+    vi.spyOn(device.registry, 'write').mockRejectedValueOnce(new Error(STORAGE_FAILURE));
+
+    await expect(app.handleProfileErased('account-a')).rejects.toThrow(STORAGE_FAILURE);
+
+    await expectOnlyAccountBLeft(device);
+    expect(app.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
   });
 });

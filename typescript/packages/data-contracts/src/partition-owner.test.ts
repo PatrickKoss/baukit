@@ -177,7 +177,11 @@ describe('an account that was erased while the app was closed', () => {
   it('finishes the deletion on the next start when it failed', async () => {
     const { start, left } = await deviceWithTwoAccounts();
     const erase = vi.fn(() => Promise.reject(new Error('disk')));
-    await start({ erase }).handleAccountErased({ account: account('a', DAY + 1) });
+    const failing = start({ erase });
+    await expect(failing.handleAccountErased({ account: account('a', DAY + 1) })).rejects.toThrow(
+      'disk',
+    );
+    expect(failing.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
     expect(erase).toHaveBeenCalledOnce();
     expect(await left()).toEqual(['profile-a', 'profile-b']);
 
@@ -185,6 +189,33 @@ describe('an account that was erased while the app was closed', () => {
     await restarted.clear();
 
     expect(await left()).toEqual(['profile-b']);
+  });
+});
+
+describe('a failed erasure of an account', () => {
+  it('leaves the open profile of another account usable', async () => {
+    const { start } = await deviceWithTwoAccounts();
+    const app = start({ erase: () => Promise.reject(new Error('disk')) });
+    await app.selectSubject('profile-b', account('b', DAY));
+
+    const erasure = app.handleAccountErased({ account: account('a', DAY + 1) });
+
+    await expect(erasure).rejects.toThrow('disk');
+    expect(app.current()?.subject).toBe('profile-b');
+  });
+
+  it('is reported when the registry cannot be read', async () => {
+    const { start } = await deviceWithTwoAccounts();
+    const registry = {
+      read: () => Promise.reject(new Error('unreadable')),
+      write: () => Promise.resolve(),
+    };
+    const app = start({ registry });
+
+    const erasure = app.handleAccountErased({ account: account('a', DAY + 1) });
+
+    await expect(erasure).rejects.toThrow('unreadable');
+    expect(app.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
   });
 });
 
