@@ -45,6 +45,7 @@ function AuthGate() {
         signedIn={signedIn}
         authReady={auth.ready}
         sessionExpiredReason={auth.sessionExpiredReason}
+        accountKey={auth.subject}
         profileId={profile?.id}
         profileError={error}
         onRetryProfile={retry}
@@ -57,6 +58,7 @@ function AppNavigator({
   signedIn,
   authReady,
   sessionExpiredReason,
+  accountKey,
   profileId,
   profileError,
   onRetryProfile,
@@ -64,6 +66,7 @@ function AppNavigator({
   readonly signedIn: boolean;
   readonly authReady: boolean;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
+  readonly accountKey: string | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
   readonly onRetryProfile: () => void;
@@ -79,6 +82,7 @@ function AppNavigator({
   return (
     <AuthenticatedLocalDataProvider
       sessionExpiredReason={sessionExpiredReason}
+      accountKey={accountKey}
       profileId={profileId}
     >
       {profileError === undefined ? null : (

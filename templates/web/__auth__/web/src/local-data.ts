@@ -30,6 +30,7 @@ export function useAuthenticatedLocalData(
   profileId: string | undefined,
   sessionExpiredReason: SessionExpiredReason | undefined,
   queryClient: QueryClient,
+  accountKey: string,
 ): AuthenticatedLocalData {
   const lifecycle = useMemo(
     () =>
@@ -49,5 +50,5 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  return useSessionPersistence(lifecycle, { profileId, sessionExpiredReason });
+  return useSessionPersistence(lifecycle, { accountKey, profileId, sessionExpiredReason });
 }

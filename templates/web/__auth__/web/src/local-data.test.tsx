@@ -11,12 +11,13 @@ import { useAuthenticatedLocalData } from './local-data';
 interface HookProps {
   readonly profileId: string | undefined;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
+  readonly accountKey?: string;
 }
 
 function renderLocalData(initialProps: HookProps, queryClient = new QueryClient()) {
   return renderHook(
-    ({ profileId, sessionExpiredReason }: HookProps) =>
-      useAuthenticatedLocalData(profileId, sessionExpiredReason, queryClient),
+    ({ profileId, sessionExpiredReason, accountKey = 'first account' }: HookProps) =>
+      useAuthenticatedLocalData(profileId, sessionExpiredReason, queryClient, accountKey),
     { initialProps },
   );
 }
@@ -154,6 +155,28 @@ describe('useAuthenticatedLocalData', () => {
       expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
     },
   );
+
+  it('keeps the partition of the account before when the next one is erased', async () => {
+    const { result, rerender } = renderLocalData({
+      profileId: 'account-before',
+      sessionExpiredReason: undefined,
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
+    const accountKey = 'next account';
+    rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey });
+
+    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', accountKey });
+
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('signed-out');
+    });
+    const registry = Object.keys(localStorage).find((key) =>
+      key.endsWith(':local-data-registry:v1'),
+    );
+    expect(localStorage.getItem(registry ?? '')).toContain('account-before');
+  });
 
   it('keeps expiry cleanup stable when profile confirmation clears, then opens a fresh profile', async () => {
     const queryClient = new QueryClient();

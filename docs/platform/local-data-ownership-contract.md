@@ -73,6 +73,12 @@ If closing or erasing fails, or no erase hook is configured, it becomes
 `cleanup === 'failed'`. Selecting the erased subject again preserves the cleanup
 outcome and error. Other expiry reasons only close and block.
 
+`useSessionPersistence` erases the last profile that was confirmed while the app runs. Pass
+`accountKey`, such as the subject of the token, so a new account forgets the profile of the one
+before. Without it, `profile_erased` for an account whose profile was never confirmed erases the
+partition of the account before. An erased account without a confirmed profile keeps its partition,
+because its profile ID is unknown.
+
 A device that never receives `profile_erased` retains the old partition on disk.
 A new profile ID prevents that partition's data and outbox from being adopted,
 but physical removal needs a product cleanup policy.

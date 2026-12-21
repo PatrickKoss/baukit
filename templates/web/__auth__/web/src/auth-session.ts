@@ -136,18 +136,23 @@ function useCurrentUser(
   return failed;
 }
 
-/** Counts the loads of the account, so a retry or another account starts a new one. */
+/**
+ * Counts the loads of the account, so a retry or another account starts a new one, and the accounts,
+ * so an erasure before the next user is confirmed keeps the local data of the one before.
+ */
 function useAccountLoads(setUser: (user: undefined) => void) {
   const [attempt, setAttempt] = useState(0);
+  const [accounts, setAccounts] = useState(0);
   const retrySession = useCallback((): void => {
     setAttempt((current) => current + 1);
   }, []);
   const loadNextAccount = useCallback((): void => {
     endApiSession();
     setUser(undefined);
+    setAccounts((current) => current + 1);
     retrySession();
   }, [retrySession, setUser]);
-  return { attempt, retrySession, loadNextAccount };
+  return { attempt, accountKey: String(accounts), retrySession, loadNextAccount };
 }
 
 /** Identifies the user for analytics once the server confirms the partition's subject. */
@@ -182,13 +187,18 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [sessionExpiredReason, setSessionExpiredReason] = useState<SessionExpiredReason>();
   const [authError, setAuthError] = useState<string>();
   const [user, setUser] = useState<CurrentUser>();
-  const localData = useAuthenticatedLocalData(user?.id, sessionExpiredReason, queryClient);
+  const { attempt, accountKey, retrySession, loadNextAccount } = useAccountLoads(setUser);
+  const localData = useAuthenticatedLocalData(
+    user?.id,
+    sessionExpiredReason,
+    queryClient,
+    accountKey,
+  );
   const markSignedOut = useCallback((): void => {
     endApiSession();
     setAuthenticated(false);
     setUser(undefined);
   }, []);
-  const { attempt, retrySession, loadNextAccount } = useAccountLoads(setUser);
   const endSession = useCallback(
     (reason: SessionExpiredReason): void => {
       if (reason === 'account_changed') {

@@ -16,6 +16,12 @@ export interface PersistenceSession {
   /** The server profile that owns the data, once the server confirmed it. */
   readonly profileId: string | undefined;
   readonly sessionExpiredReason: SessionEndReason | undefined;
+  /**
+   * Names the signed-in account before its profile is confirmed, such as the subject of the token.
+   * `profile_erased` erases the last confirmed profile. A new key forgets that profile, so the erasure
+   * of the next account keeps the data of the one before. Leave it unset while nobody is signed in.
+   */
+  readonly accountKey?: string | undefined;
 }
 
 export interface SessionPersistence<TPersistence extends ClosableScopedPersistence> {
@@ -53,7 +59,7 @@ function followSession(
 /** Opens, closes and erases the profile's partition as the session changes. */
 export function useSessionPersistence<TPersistence extends ClosableScopedPersistence>(
   lifecycle: ScopedPersistenceLifecycle<TPersistence>,
-  { profileId, sessionExpiredReason }: PersistenceSession,
+  { profileId, sessionExpiredReason, accountKey }: PersistenceSession,
 ): SessionPersistence<TPersistence> {
   const subscribe = useCallback(
     (listener: () => void) => lifecycle.subscribe(listener),
@@ -63,9 +69,14 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
   const state = useSyncExternalStore(subscribe, readState, readState);
   const selectedProfileId = sessionExpiredReason === undefined ? profileId : undefined;
   const lastProfileId = useRef<string | undefined>(undefined);
+  const lastAccountKey = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (accountKey !== undefined && accountKey !== lastAccountKey.current) {
+      lastAccountKey.current = accountKey;
+      lastProfileId.current = undefined;
+    }
     if (profileId !== undefined) lastProfileId.current = profileId;
-  }, [profileId]);
+  }, [accountKey, profileId]);
 
   useEffect(() => {
     const session = { profileId: selectedProfileId, sessionExpiredReason };

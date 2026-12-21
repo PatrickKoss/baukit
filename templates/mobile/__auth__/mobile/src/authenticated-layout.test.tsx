@@ -127,6 +127,14 @@ it('selects a new profile after re-onboarding with the same auth subject', async
   });
 });
 
+it('names the signed-in account to local data before its profile is confirmed', async () => {
+  jest.mocked(currentUser).mockReturnValueOnce(new Promise(() => undefined));
+  await render(<RootLayout />);
+  expect(mockProvider).toHaveBeenLastCalledWith(
+    expect.objectContaining({ profileId: undefined, accountKey: 'same-subject' }),
+  );
+});
+
 it('passes profile_erased through the auth layout after the tokens are cleared', async () => {
   jest.mocked(currentUser).mockResolvedValueOnce({ id: 'profile', subject: 'same-subject' });
   const rendered = await render(<RootLayout />);

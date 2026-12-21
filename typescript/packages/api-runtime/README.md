@@ -347,19 +347,29 @@ The runtime reads it when a request starts, before each send and after each 401.
   `CodedError` with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a
   translated text and load the data again for the new account. When a 401 led to it, that 401 is the
   error's `cause`.
-- **A 401 arrives.** The runtime asks `tokenProvider` for the current token and compares its unverified
-  `sub` with the one of the refused token. When they differ, no hook runs and the caller gets
-  `account_changed`. When the subject was set or unset since the start, no hook runs either and the
-  caller gets the 401.
+- **A 401 arrives.** The runtime calls `tokenProvider` again, a second time when it answers none, and
+  compares the unverified `sub` of its token with the one of the refused token. When they differ, no hook
+  runs and the caller gets `account_changed`. When they are equal, `onUnauthorized` runs, also while the
+  subject is unset. So a renewal that unsets the subject until the profile is confirmed again doesn't cost
+  the recovery. When a token is opaque, the subject must be what it was at the start. Otherwise no hook
+  runs and the caller gets the 401.
 - **A replay after a 401.** The runtime compares the `sub` of the old and the new token again, whatever
   `sessionSubject` says. When a token is opaque or there is no new token, both subjects must be set and
   equal. Otherwise the caller gets the 401. A request that went out without a token is not repeated with
-  one. If your access tokens are opaque, keep the subject set over a refresh.
+  one. If your access tokens are opaque, keep the subject set over a refresh. With session cookies and no
+  `tokenProvider` there is no token to compare, so a 401 is replayed only while the subject is set and the
+  same as at the start.
 - **A hook that ends the session.** `onProfileErased` and `onUnauthorizedExhausted` run only when the
   401 is about the current session, or nobody is signed in. The current session counts as the same when
   its token is the refused one or names the same `sub`. With opaque tokens both subjects must be set and
   equal. With renewed opaque tokens and an unset subject neither hook runs, because it could sign out
   another account. The caller still gets the 401, and the next request with the current token decides.
+- **Which account was erased.** `onProfileErased` gets the subject the request started with. It also runs
+  when that subject is unset by now, because the token was renewed or its refresh was rejected. It doesn't
+  run when a subject is set that wasn't set at the start, because the same sign-in can have a new profile.
+  The next request of that profile decides. A request that started with an unset subject, such as the first
+  profile request, runs the hook with `subject: undefined`. Then end the session, and don't erase the
+  data of the profile before it.
 - **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
   `onUnauthorizedExhausted` runs under the same rule.
 

@@ -160,8 +160,9 @@ export interface ApiRuntimeOptions extends ApiEnvironmentConfig {
    * runtime reads it when a request starts, before each send and after each 401. Once it names another
    * account, the request fails with the code `account_changed` and is not sent again.
    * After a 401 the runtime also asks `tokenProvider` for the current token. When it names another
-   * `sub` than the refused one, no hook runs and nothing is replayed. When a token names none, both
-   * values must be set and equal. Change the value in the same tick as the token. Without this option
+   * `sub` than the refused one, no hook runs and nothing is replayed. When it names the same one, the
+   * 401 is recovered, also while this value is unset. When a token names none, both values must be set
+   * and equal. Change the value in the same tick as the token. Without this option
    * a request can be repeated with the token of another account.
    */
   readonly sessionSubject?: () => string | undefined;

@@ -9,9 +9,9 @@ import {
 } from './index.js';
 import { useSessionPersistence, type PersistenceSession } from './react.js';
 
-function setUp(profileId: string | undefined) {
+function setUp(profileId: string | undefined, accountKey?: string) {
   const close = vi.fn(() => Promise.resolve());
-  const erase = vi.fn(() => Promise.resolve());
+  const erase = vi.fn((_partition: unknown) => Promise.resolve());
   const lifecycle = new ScopedPersistenceLifecycle({
     namespace: 'demo',
     registry: new InMemoryScopedPersistenceRegistryStore(),
@@ -19,7 +19,11 @@ function setUp(profileId: string | undefined) {
     erase,
     resetUserScopedState: () => undefined,
   });
-  const initialProps: PersistenceSession = { profileId, sessionExpiredReason: undefined };
+  const initialProps: PersistenceSession = {
+    profileId,
+    sessionExpiredReason: undefined,
+    accountKey,
+  };
   const hook = renderHook(
     (session: PersistenceSession) => useSessionPersistence(lifecycle, session),
     { initialProps },
@@ -63,6 +67,46 @@ describe('useSessionPersistence', () => {
       expect(result.current.state).toMatchObject(expected);
     });
     expect(erase).toHaveBeenCalledTimes(sessionExpiredReason === 'profile_erased' ? 1 : 0);
+  });
+
+  it.each([undefined, 'signed_out', 'refresh_rejected'] as const)(
+    'keeps the data of the account before when the next one is erased, after %s',
+    async (sessionExpiredReason) => {
+      const { result, rerender, erase } = setUp('profile-b', 'account-b');
+      await waitFor(() => {
+        expect(result.current.state.status).toBe('ready');
+      });
+      rerender({ profileId: undefined, sessionExpiredReason, accountKey: undefined });
+      rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey: 'account-a' });
+
+      rerender({
+        profileId: undefined,
+        sessionExpiredReason: 'profile_erased',
+        accountKey: undefined,
+      });
+
+      await waitFor(() => {
+        expect(result.current.state.status).toBe('signed-out');
+      });
+      expect(erase).not.toHaveBeenCalled();
+    },
+  );
+
+  it('erases the last profile when its own account signs in again and is erased', async () => {
+    const { result, rerender, erase } = setUp('profile-a', 'account-a');
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
+    rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey: undefined });
+    rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey: 'account-a' });
+    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
+
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({ reason: 'profile-erased', cleanup: 'complete' });
+    });
+    expect(erase).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ subject: 'profile-a' }),
+    );
   });
 
   it('never shows the partition of the previous profile', async () => {

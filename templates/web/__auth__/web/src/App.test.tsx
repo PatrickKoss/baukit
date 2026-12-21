@@ -129,6 +129,23 @@ it('passes the expiry reason through and erases the active profile', async () =>
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
 });
 
+it('keeps the data of the account before when the next account turns out to be erased', async () => {
+  await renderProfile('alice-profile');
+  mocks.currentUser.mockRejectedValue(new Error('profile_erased'));
+
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+    await flush();
+  });
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'profile_erased' });
+    await flush();
+  });
+
+  const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
+  expect(localStorage.getItem(registry ?? '')).toContain('alice-profile');
+});
+
 it('closes the old account and loads the new one when another tab signs in as someone else', async () => {
   const { queryClient } = await renderProfile('alice-profile');
   queryClient.setQueryData(['private'], 'content of alice');

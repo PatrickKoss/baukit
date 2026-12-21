@@ -79,6 +79,8 @@ export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
 const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
 
 interface AuthenticatedLocalDataProviderProps extends PropsWithChildren {
+  /** The auth subject, known before the server confirms the profile. */
+  readonly accountKey: string | undefined;
   readonly profileId: string | undefined;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
 }
@@ -86,10 +88,15 @@ interface AuthenticatedLocalDataProviderProps extends PropsWithChildren {
 /** Retain is the generated default; see docs/local-data-retention.md. */
 export function AuthenticatedLocalDataProvider({
   children,
+  accountKey,
   profileId,
   sessionExpiredReason,
 }: AuthenticatedLocalDataProviderProps): ReactElement {
-  const localData = useSessionPersistence(localDataLifecycle, { profileId, sessionExpiredReason });
+  const localData = useSessionPersistence(localDataLifecycle, {
+    accountKey,
+    profileId,
+    sessionExpiredReason,
+  });
   return createElement(AuthenticatedLocalDataContext.Provider, { value: localData }, children);
 }
 

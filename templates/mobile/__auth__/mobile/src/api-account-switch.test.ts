@@ -4,6 +4,7 @@ const token = (account: string, issued: number) =>
   `header.${btoa(JSON.stringify({ sub: account, issued })).replace(/=+$/u, '')}.signature`;
 const mockSession = { accessToken: '' };
 const mockRefresh = jest.fn();
+const mockRenewInWindow = jest.fn();
 const mockClearSession = jest.fn();
 
 jest.mock('./auth', () => ({
@@ -11,6 +12,7 @@ jest.mock('./auth', () => ({
     session: () => mockSession,
     accessToken: (options?: { readonly forceRefresh?: boolean }) => {
       if (options?.forceRefresh === true) mockRefresh();
+      else mockRenewInWindow();
       return Promise.resolve(mockSession.accessToken);
     },
     clearSession: (options: unknown) => Promise.resolve(void mockClearSession(options)),
@@ -36,6 +38,7 @@ beforeEach(() => {
   server = new MockFetch();
   mockSession.accessToken = token('account-a', 1);
   mockClearSession.mockClear();
+  mockRenewInWindow.mockReset();
   confirm('profile-a');
 });
 afterAll(() => {
@@ -58,6 +61,26 @@ it('repeats a write after a token refresh, before the profile is confirmed again
   ]);
 });
 
+it('repeats a write when the token enters its renewal window before the 401', async () => {
+  server
+    .enqueue(() => {
+      mockRenewInWindow.mockImplementationOnce(() => {
+        mockSession.accessToken = token('account-a', 2);
+      });
+      return new Response(null, { status: UNAUTHORIZED });
+    })
+    .enqueueJson({});
+  mockRefresh.mockImplementation(() => {
+    mockSession.accessToken = token('account-a', 3);
+  });
+
+  await expect(create()).resolves.toHaveProperty('ok', true);
+  expect(sentTokens()).toEqual([
+    `Bearer ${token('account-a', 1)}`,
+    `Bearer ${token('account-a', 3)}`,
+  ]);
+});
+
 it('repeats no write after a switch, before the new profile is confirmed', async () => {
   server.enqueue(new Response(null, { status: UNAUTHORIZED })).enqueueJson({});
   mockRefresh.mockImplementation(() => {
@@ -66,6 +89,22 @@ it('repeats no write after a switch, before the new profile is confirmed', async
 
   await expect(create()).rejects.toMatchObject({ code: 'account_changed' });
   expect(sentTokens()).toEqual([`Bearer ${token('account-a', 1)}`]);
+});
+
+it.each([
+  ['renewed', token('account-a', 2), 1],
+  ['replaced by the one of another account', token('account-b', 1), 0],
+])('ends an erased session once when the token was %s meanwhile', async (_, next, times) => {
+  const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
+  server.enqueue(() => {
+    mockRenewInWindow.mockImplementationOnce(() => {
+      mockSession.accessToken = next;
+    });
+    return Response.json({ error }, { status: UNAUTHORIZED });
+  });
+
+  await expect(api.listItems()).rejects.toMatchObject({ code: 'profile_erased' });
+  expect(mockClearSession).toHaveBeenCalledTimes(times);
 });
 
 it('keeps the session of a new profile when the answer for the erased one arrives late', async () => {

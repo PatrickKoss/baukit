@@ -107,6 +107,7 @@ import {
 } from './local-data';
 
 interface Session {
+  readonly accountKey?: string;
   readonly profileId: string | undefined;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
 }
@@ -126,7 +127,7 @@ async function renderLocalData(initial: Session) {
     latest = localData;
   };
   const tree = (session: Session) => (
-    <AuthenticatedLocalDataProvider {...session}>
+    <AuthenticatedLocalDataProvider accountKey={undefined} {...session}>
       <LocalDataProbe onRender={record} />
     </AuthenticatedLocalDataProvider>
   );
@@ -143,8 +144,12 @@ async function renderLocalData(initial: Session) {
   };
 }
 
-async function renderReady(subject: string) {
-  const rendered = await renderLocalData({ profileId: subject, sessionExpiredReason: undefined });
+async function renderReady(subject: string, accountKey = subject) {
+  const rendered = await renderLocalData({
+    accountKey,
+    profileId: subject,
+    sessionExpiredReason: undefined,
+  });
   await waitFor(() => {
     expect(rendered.result.current.state.status).toBe('ready');
   });
@@ -263,6 +268,24 @@ describe('authenticated local data', () => {
       expect(registry).not.toContain(state.partition.subject);
     },
   );
+
+  it('keeps the database of the account before when the next one is erased', async () => {
+    const { result, rerender } = await renderReady('profile-before', 'account-before');
+    await rerender({ profileId: undefined, sessionExpiredReason: undefined });
+    await rerender({
+      accountKey: 'account-erased',
+      profileId: undefined,
+      sessionExpiredReason: undefined,
+    });
+
+    await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
+
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('signed-out');
+    });
+    expect(mockDeleteDatabase).not.toHaveBeenCalled();
+    expect(storedRegistry()).toContain('profile-before');
+  });
 
   it('preserves ownership and reports a failed expiry deletion', async () => {
     const { result, rerender } = await renderReady('profile-delete-failed');
