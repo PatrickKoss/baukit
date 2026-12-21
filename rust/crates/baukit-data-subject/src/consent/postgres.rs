@@ -137,10 +137,10 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
                 .record_in(&mut transaction, action, at)
                 .await
                 .map_err(store_error)?;
+            require_open_transaction(&mut transaction)
+                .await
+                .map_err(store_error)?;
         }
-        require_open_transaction(&mut transaction)
-            .await
-            .map_err(store_error)?;
         transaction.commit().await.map_err(store_error)?;
         Ok(appended)
     }

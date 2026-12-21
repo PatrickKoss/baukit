@@ -7,6 +7,11 @@ All notable changes to `baukit-test` are documented here.
 ### Fixed
 
 - The Redis Sentinel fixture publishes every node on the host and announces it on `127.0.0.1`, so it works with a rootless Docker daemon.
+- Fixtures with stable host ports, among them Redis Sentinel, take other ports when the Docker daemon refuses one as already in use. A rootless daemon can hold a port that looks free on the host.
+
+### Added
+
+- `start_with_stable_ports` starts a container on host ports that the Docker daemon accepted.
 
 ## [0.51.3] - 2026-12-20
 

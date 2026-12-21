@@ -45,7 +45,7 @@
     "react-native-purchases": "10.14.0",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
-    "react-native-screens": "4.26.2",
+    "react-native-screens": "4.31.0",
 {% if context.pwa and not context.web %}    "react-native-web": "0.21.2",
 {% endif %}    "react-native-worklets": "0.10.1"
   },
@@ -76,7 +76,9 @@
       }
     },
     "install": {
-      "exclude": []
+      "exclude": [
+        "react-native-screens"
+      ]
     }
   },
   "packageManager": "pnpm@12.9.1"

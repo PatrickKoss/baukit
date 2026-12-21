@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::future::{Future, ready};
 
 use baukit_core::clock::Timestamp;
 
@@ -142,6 +142,17 @@ pub trait KeyRingStep: Send {
         &mut self,
         version: i32,
     ) -> impl Future<Output = Result<DeleteOutcome, ManagedKeyError>> + Send;
+
+    /// Fails when the step can no longer commit what was written in it. [`KeyRotation`] calls it
+    /// after every product call that received the step, before the next change of its own.
+    ///
+    /// The default accepts every step. A store whose transaction can end early or hide a failed
+    /// statement overrides it.
+    ///
+    /// [`KeyRotation`]: super::KeyRotation
+    fn require_open(&mut self) -> impl Future<Output = Result<(), ManagedKeyError>> + Send {
+        ready(Ok(()))
+    }
 
     /// Commits the step and releases the ring. It fails when the store has lost the changes of the
     /// step, for example because a [`KeyChangeLog`](super::KeyChangeLog) hid a database error.

@@ -1,10 +1,11 @@
 //! Erase a subject's captured cassettes in the same run as its product data.
 
-use std::io;
+use std::{any::Any, io};
 
+use baukit_core::savepoint::require_open_transaction;
 use baukit_http::capture::CaptureLayer;
 
-use crate::ProductErasure;
+use crate::{PgUnitOfWork, ProductErasure};
 
 /// Wraps a [`ProductErasure`] so erasing a subject also deletes the cassettes
 /// that `baukit_http::capture` recorded for it and for the product's
@@ -38,14 +39,24 @@ impl<E> CassetteErasure<E> {
     }
 }
 
+/// The erasure service checks a unit of work only after the whole wrapped call.
+async fn require_open<U: Send + 'static>(work: &mut U) -> Result<(), sqlx::Error> {
+    match (work as &mut (dyn Any + Send)).downcast_mut::<PgUnitOfWork>() {
+        Some(work) => require_open_transaction(work.connection()).await,
+        None => Ok(()),
+    }
+}
+
 impl<U: Send + 'static, E: ProductErasure<U>> ProductErasure<U> for CassetteErasure<E> {
     async fn erase(&self, work: &mut U, subject: &str) -> Result<(), sqlx::Error> {
         let Some(capture) = self.capture.clone() else {
             return self.product.erase(work, subject).await;
         };
         let mut subjects = self.product.further_subjects(work, subject).await?;
+        require_open(work).await?;
         subjects.push(subject.to_owned());
         self.product.erase(work, subject).await?;
+        require_open(work).await?;
         tokio::task::spawn_blocking(move || {
             subjects
                 .iter()

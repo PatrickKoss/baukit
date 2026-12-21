@@ -6,6 +6,7 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ### Fixed
 
+- A rotation pass stops right after a `KeyChangeLog` or `SealedRows::count_by_version` that ended the step. Before, it could log a change that did not happen, or delete a data key without the lock of the ring. A custom `KeyRingStep` whose transaction can end early overrides the new method `KeyRingStep::require_open`.
 - A rotation pass fails when the `KeyChangeLog` or `SealedRows` of the product returned `Ok` after a failed database statement. Before, PostgreSQL rolled the step back unnoticed, so a hidden error in the log made the pass repeat the same key change forever, and one in `reseal` made it count rows that it had not resealed.
 
 ### Added

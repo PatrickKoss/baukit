@@ -8512,7 +8512,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
 export default config;
 
-=== 3630 mobile/package.json
+=== 3668 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -8577,7 +8577,7 @@ export default config;
     "react-native-purchases": "10.14.0",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
-    "react-native-screens": "4.26.2",
+    "react-native-screens": "4.31.0",
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
@@ -8608,7 +8608,9 @@ export default config;
       }
     },
     "install": {
-      "exclude": []
+      "exclude": [
+        "react-native-screens"
+      ]
     }
   },
   "packageManager": "pnpm@12.9.1"
@@ -9514,7 +9516,7 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 2662 mobile/scripts/qa/android-session.py
+=== 2692 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
 Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
@@ -9551,13 +9553,12 @@ class Session:
     terminal_shell: int | None
 
 
-def alive(pid: int) -> bool:
-    command = ["ps", "-o", "stat=", "-p", str(pid)]
-    listing = subprocess.run(  # noqa: S603 -- fixed ps command, no shell
-        command, capture_output=True, text=True, check=False
+def running_processes() -> set[int]:
+    listing = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,stat="], capture_output=True, text=True, check=True
     )
-    state = listing.stdout.strip()
-    return bool(state) and not state.startswith("Z")
+    processes = (line.split() for line in listing.stdout.splitlines())
+    return {int(pid) for pid, state, *_ in processes if not state.startswith("Z")}
 
 
 def terminal_shell() -> int | None:
@@ -9571,10 +9572,11 @@ def terminal_shell() -> int | None:
 
 def user_gone(session: Session) -> bool:
     pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
-    if pids and not any(alive(pid) for pid in pids):
+    running = running_processes()
+    if pids and running.isdisjoint(pids):
         return True
     if session.terminal_shell is not None:
-        return not alive(session.terminal_shell)
+        return session.terminal_shell not in running
     return time.time() - session.file.stat().st_mtime > session.idle_seconds
 
 
@@ -12324,6 +12326,20 @@ describe('OIDC native callback routing', () => {
   });
 });
 
+=== 539 mobile/src/next-account.ts
+import { useEffect, useRef } from 'react';
+
+/** Calls `onNextAccount` when another account follows the last one, also with nobody signed in between. */
+export function useNextAccount(subject: string | undefined, onNextAccount: () => void): void {
+  const lastSubject = useRef<string>(undefined);
+  useEffect(() => {
+    if (subject === undefined) return;
+    const previous = lastSubject.current;
+    lastSubject.current = subject;
+    if (previous !== undefined && previous !== subject) onNextAccount();
+  }, [onNextAccount, subject]);
+}
+
 === 1962 mobile/src/persistence-lifecycle.test.ts
 import { describe, expect, it, jest } from '@jest/globals';
 import { InMemoryScopedPersistenceRegistryStore } from '@baukit/data-contracts';
@@ -12600,13 +12616,14 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1839 mobile/src/profile-menu.tsx
+=== 1934 mobile/src/profile-menu.tsx
 import { useAsyncAction } from '@baukit/async/react';
 import type { NavigationProfile } from '@baukit/navigation';
 import { useTranslation } from 'react-i18next';
 
 import { useAppPreferences } from './app-shell';
 import { useAuth } from './auth';
+import { useNextAccount } from './next-account';
 import { signOutWithPreferenceReset } from './preference-sign-out';
 import type { AppRoute } from './routes';
 
@@ -12618,9 +12635,10 @@ export function useSignOut(): {
 } {
   const auth = useAuth();
   const { resetPreferenceIdentity } = useAppPreferences();
-  const { run, state } = useAsyncAction(() =>
+  const { run, state, reset } = useAsyncAction(() =>
     signOutWithPreferenceReset({ resetPreferenceIdentity, signOut: auth.signOut }),
   );
+  useNextAccount(auth.subject, reset);
   const signingOut = auth.signingOut === true || state.status === 'running';
   return {
     signOut: () => {

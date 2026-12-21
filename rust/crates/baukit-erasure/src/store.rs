@@ -216,6 +216,7 @@ where
                 .await?;
             self.emit(&mut work, subject, Event::erase_lock()).await?;
             product.erase(&mut work, subject).await?;
+            self.store.require_open(&mut work).await?;
             self.emit(&mut work, subject, Event::erase_product())
                 .await?;
             let outcome = ErasureOutcome {
@@ -266,9 +267,11 @@ where
         product: &P,
     ) -> Result<BTreeSet<String>, ErasureError> {
         let named = further_subjects(work, subject, product).await?;
+        self.store.require_open(work).await?;
         let subjects: Vec<&str> = named.iter().map(String::as_str).chain([subject]).collect();
         self.store.lock_subjects(work, &subjects).await?;
         let further = further_subjects(work, subject, product).await?;
+        self.store.require_open(work).await?;
         if further.is_subset(&named) {
             Ok(further)
         } else {
@@ -286,10 +289,10 @@ where
             request_id: operation_id,
             by_subject: true,
         };
-        Ok(self
-            .audit
+        self.audit
             .record_erased(work, action, self.store.clock().now())
-            .await?)
+            .await?;
+        self.store.require_open(work).await
     }
 }
 impl<D, A, S: ErasureStore> ErasureService<D, A, S> {

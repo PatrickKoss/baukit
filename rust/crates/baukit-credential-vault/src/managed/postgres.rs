@@ -319,8 +319,12 @@ impl KeyRingStep for PostgresKeyRingStep {
         }
     }
 
+    async fn require_open(&mut self) -> Result<(), ManagedKeyError> {
+        Ok(require_open_transaction(&mut self.transaction).await?)
+    }
+
     async fn commit(mut self) -> Result<(), ManagedKeyError> {
-        require_open_transaction(&mut self.transaction).await?;
+        self.require_open().await?;
         Ok(self.transaction.commit().await?)
     }
 }

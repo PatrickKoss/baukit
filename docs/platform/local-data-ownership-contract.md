@@ -73,7 +73,8 @@ If closing or erasing fails, or no erase hook is configured, it becomes
 `cleanup === 'failed'`. Selecting the erased subject again preserves the cleanup
 outcome and error. The registry entry is marked before the deletion, so the next start
 finishes one that failed or was cut off. When the registry cannot be read or written, or does not
-answer within 5 seconds, the deletion still runs and `cleanup` is `failed`. Other expiry reasons only close and block.
+answer within 5 seconds, the deletion still runs and `cleanup` is `failed`. The same limit holds for the
+erasure marker. An unreadable marker stops no deletion, but no partition opens until it can be read. Other expiry reasons only close and block.
 
 `useSessionPersistence` calls these methods. Pass it two more values so that it erases the right partition:
 

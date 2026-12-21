@@ -56,7 +56,10 @@ export interface SignedOutMessage {
   readonly erased?: ErasedProfile;
 }
 
-export type SessionMessage = ({ readonly type: 'session' } & IssuedSession) | SignedOutMessage;
+export type SessionMessage = (({ readonly type: 'session' } & IssuedSession) | SignedOutMessage) & {
+  /** The session the message is about. Tabs of an older version do not send it. */
+  readonly generation?: number;
+};
 
 const SIGNED_OUT_CAUSES: readonly string[] = [
   'refresh_rejected',
@@ -97,22 +100,28 @@ export function readSessionMessage(value: unknown): SessionMessage | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
+  const generation = readGeneration(value['generation']);
   if (value['type'] === 'session' && isIssuedSession(value)) {
     return {
       type: 'session',
       accessToken: value.accessToken,
       expiresAt: value.expiresAt,
       subject: value.subject,
+      ...generation,
     };
   }
   const cause = value['cause'];
   if (value['type'] === 'signed-out' && typeof cause === 'string') {
     const erased = readErasedProfile(value['erased']);
     return isSignedOutCause(cause)
-      ? { type: 'signed-out', cause, ...(erased === undefined ? {} : { erased }) }
+      ? { type: 'signed-out', cause, ...(erased === undefined ? {} : { erased }), ...generation }
       : undefined;
   }
   return undefined;
+}
+
+function readGeneration(value: unknown): Pick<SessionMessage, 'generation'> {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? { generation: value } : {};
 }
 
 /**

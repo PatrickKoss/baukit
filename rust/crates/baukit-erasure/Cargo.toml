@@ -38,7 +38,7 @@ axum.workspace = true
 baukit-audit = { workspace = true, features = ["postgres"] }
 baukit-auth = { workspace = true, features = ["client-auth"], optional = true }
 baukit-config.workspace = true
-baukit-core.workspace = true
+baukit-core = { workspace = true, features = ["sqlx-postgres"] }
 baukit-credential-vault = { workspace = true, features = ["managed-keys"] }
 baukit-egress = { workspace = true, optional = true }
 baukit-http.workspace = true

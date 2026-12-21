@@ -5,6 +5,7 @@ use crate::fixture;
 
 mod exports;
 mod identity;
+mod lent_transaction;
 
 use jiff::Timestamp;
 use std::{

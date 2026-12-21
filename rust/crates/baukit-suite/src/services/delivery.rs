@@ -1,6 +1,7 @@
 use baukit_events::EventEnvelope;
 
 use super::*;
+use crate::adapters::postgres::require_open;
 
 pub struct SuiteDeliveryService<P: SuitePorts> {
     context: Arc<SuiteContext<P>>,
@@ -201,6 +202,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             .replay
             .replay_since(&mut tx, owner, since)
             .await?;
+        require_open(&mut tx).await?;
         let count = self
             .context
             .outbox

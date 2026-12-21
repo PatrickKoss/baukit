@@ -13,7 +13,7 @@ use sqlx::{Connection as _, PgPool, postgres::PgPoolOptions};
 use std::{
     future::Future as _,
     pin::pin,
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
 };
 
 const FAILURE: &str = "platform storage failed";
@@ -197,7 +197,9 @@ impl PlatformEventHandler for Swallows {
         }
         if matches!(self, Self::DroppedSavepoint) {
             let mut context = Context::from_waker(Waker::noop());
-            assert!(pin!(connection.begin()).poll(&mut context).is_pending());
+            while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
+                assert!(answered.is_ok());
+            }
         }
         Ok(())
     }

@@ -279,7 +279,7 @@ describe('BrowserSessionClient logout at a busy or unreachable backend', () => {
 
     const logout = client.logout({ onSignedOut });
     await vi.advanceTimersByTimeAsync(500);
-    const next = await signIn(browser.tab());
+    const next = await signIn(browser.tab({ waits: false }));
     await vi.advanceTimersByTimeAsync(500);
 
     await expect(logout).resolves.toBe(false);
@@ -306,7 +306,7 @@ describe('BrowserSessionClient logout at a busy or unreachable backend', () => {
     const onSignedOut = vi.fn();
     const logout = client.logout({ onSignedOut });
     await vi.advanceTimersByTimeAsync(500);
-    await signIn(browser.tab());
+    await signIn(browser.tab({ waits: false }));
     await vi.advanceTimersByTimeAsync(500);
 
     await expect(logout).resolves.toBe(false);
@@ -330,7 +330,7 @@ describe('BrowserSessionClient logout at a busy or unreachable backend', () => {
       const onSignedOut = vi.fn();
       const logout = client.logout({ onSignedOut });
       await vi.advanceTimersByTimeAsync(1000);
-      await signIn(browser.tab());
+      await signIn(browser.tab({ waits: false }));
       await vi.advanceTimersByTimeAsync(1000);
 
       await expect(logout).resolves.toBe(false);

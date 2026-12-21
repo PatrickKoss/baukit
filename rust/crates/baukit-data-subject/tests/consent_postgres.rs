@@ -5,6 +5,8 @@ use baukit_audit::{
 };
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
 use baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL;
 use baukit_data_subject::consent::{
@@ -17,7 +19,7 @@ use baukit_erasure::{
     with_write_fence,
 };
 use jiff::{SignedDuration, Timestamp};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection as _, PgConnection, PgPool};
 
 async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
@@ -359,5 +361,50 @@ async fn a_withdrawal_lost_to_a_hidden_audit_error_is_not_reported_as_saved()
         "{recorded:?}"
     );
     assert_eq!(store.record("alice", &withdrawal, at(2)?).await?, 1);
+    Ok(())
+}
+
+/// Ends the transaction through a nested `begin` that a timeout dropped, and reports success.
+struct EndingAudit;
+
+impl AuditEvents for EndingAudit {
+    async fn record(&self, _: AuditAction<'_>, _: Timestamp) -> Result<(), AuditError> {
+        Ok(())
+    }
+}
+
+impl TransactionalAuditEvents for EndingAudit {
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        _: AuditAction<'_>,
+        _: Timestamp,
+    ) -> Result<(), AuditError> {
+        let mut context = Context::from_waker(Waker::noop());
+        while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
+            assert!(answered.is_ok());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn no_change_is_stored_when_the_audit_sink_ended_the_transaction()
+-> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let changes = [
+        change("analytics", ConsentDecision::Granted)?,
+        change("health", ConsentDecision::Granted)?,
+    ];
+    let store = PostgresConsentStore::new(pool);
+    let ending = store.clone().with_audit_events(EndingAudit);
+    let recorded = ending.record("alice", &changes, at(1)?).await;
+    assert!(
+        matches!(recorded, Err(ConsentError::Store(_))),
+        "{recorded:?}"
+    );
+    assert_eq!(store.history("alice").await?.len(), 0);
+    assert_eq!(store.record("alice", &changes, at(2)?).await?, 2);
     Ok(())
 }

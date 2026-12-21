@@ -31,6 +31,7 @@ import { Platform } from 'react-native';
 {% endif %}
 import type { ThemePreference } from './app-preferences';
 import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
+import { useNextAccount } from './next-account';
 {% if context.auth_oidc and context.pwa and not context.web %}import { apiBaseUrl } from './api-base-url';
 {% endif %}{% if context.auth_oidc %}import { appScheme } from './app-scheme';
 import { authStorage } from './auth-storage';
@@ -280,9 +281,12 @@ function useAuthState(): ProductAuth {
   );
 
   const subject = session?.subject;
-  const { runAsync: runSignOut, state: signOutState } = useAsyncAction(
-    useCallback(() => signOutSubject(subject), [subject]),
-  );
+  const {
+    runAsync: runSignOut,
+    state: signOutState,
+    reset: forgetSignOut,
+  } = useAsyncAction(useCallback(() => signOutSubject(subject), [subject]));
+  useNextAccount(subject, forgetSignOut);
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
     setNotice(({ erased, sessionExpiredReason }) => ({
       erased,

@@ -1,7 +1,7 @@
 //! The erasure store port: receipts, fences, subject locks and the identity job outbox behind
 //! one unit of work.
 
-use std::future::Future;
+use std::future::{Future, ready};
 
 use baukit_audit::{AuditAction, AuditError};
 use baukit_core::clock::Clock;
@@ -53,6 +53,22 @@ pub trait ErasureStore: Send + Sync + 'static {
         &self,
         work: Self::UnitOfWork,
     ) -> impl Future<Output = Result<(), ErasureError>> + Send;
+
+    /// Fails when `work` can no longer commit what was written in it. The service calls it after
+    /// every product or audit call that received `work`, before the next statement of its own.
+    ///
+    /// The default accepts every unit of work. A store whose unit of work can end early or hide a
+    /// failed statement overrides it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErasureError::Database`] when the unit of work has ended or was aborted.
+    fn require_open(
+        &self,
+        _work: &mut Self::UnitOfWork,
+    ) -> impl Future<Output = Result<(), ErasureError>> + Send {
+        ready(Ok(()))
+    }
 
     /// Locks the idempotency `key` until `work` ends.
     fn lock_key(

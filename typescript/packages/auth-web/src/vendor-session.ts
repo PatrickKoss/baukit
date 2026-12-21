@@ -26,7 +26,9 @@ export class VendorSession {
   /** The user of the SDK session. `undefined` while nobody is signed in or after a local clear. */
   public user: string | undefined;
   public cleared = false;
-  private ending = false;
+  /** Counts the changes to another account. A sign-out belongs to the account before the change. */
+  private changes = 0;
+  private endingFor: number | undefined;
   private running: Promise<boolean> | undefined;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
@@ -38,31 +40,47 @@ export class VendorSession {
 
   /** Takes the user the SDK reports and tells listeners when the one before is no longer signed in. */
   public follow(user: string | undefined): void {
-    if (this.cleared || this.ending) return;
+    const isOwnSignOut = user === undefined && this.endingFor === this.changes;
+    if (this.cleared || isOwnSignOut) return;
     const previous = this.user;
     this.user = user;
     if (previous === undefined || previous === user) return;
-    this.notify(user === undefined ? 'signed_out' : 'account_changed');
+    if (user === undefined) {
+      this.notify('signed_out');
+      return;
+    }
+    this.changes += 1;
+    this.running = undefined;
+    this.notify('account_changed');
   }
 
-  /** Signs out as the steps say. A call during a running sign-out gets the result of that one. */
+  /**
+   * Signs out as the steps say. A call during a running sign-out of the same account gets the result of
+   * that one. Resolves `false` when another account signed in meanwhile, which then stays signed in.
+   */
   public signOut(steps: VendorSignOut): Promise<boolean> {
-    this.running ??= this.runSignOut(steps).finally(() => {
-      this.running = undefined;
+    if (this.running !== undefined) return this.running;
+    const running = this.runSignOut(steps).finally(() => {
+      if (this.running === running) this.running = undefined;
     });
-    return this.running;
+    this.running = running;
+    return running;
   }
 
   private async runSignOut({ load, end, ended, leave }: VendorSignOut): Promise<boolean> {
+    const { changes } = this;
+    const isReplaced = () => this.changes !== changes;
     try {
       await withTimeLimit(load(), VENDOR_TIMEOUT_MS);
-      this.ending = true;
+      if (isReplaced()) return false;
+      this.endingFor = changes;
       await withTimeLimit(end(), VENDOR_TIMEOUT_MS);
     } catch {
-      if (!ended()) throw new OidcError('logout_failed', { retryable: true });
+      if (!isReplaced() && !ended()) throw new OidcError('logout_failed', { retryable: true });
     } finally {
-      this.ending = false;
+      if (this.endingFor === changes) this.endingFor = undefined;
     }
+    if (isReplaced()) return false;
     this.clear();
     await leave();
     return true;

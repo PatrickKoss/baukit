@@ -523,7 +523,8 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
 - The selected account is never listed or deleted. Another browser tab can still use an account that
   this tab signed out of, so keep `unusedForMs` at days, not minutes.
 - With an `erasureMarker`, the first transition after a start deletes the partitions of accounts whose
-  deletion stopped halfway. This is the only deletion that does not ask about unsent changes.
+  deletion stopped halfway. This is the only deletion that does not ask about unsent changes. When the marker
+  cannot be read, or the store does not answer within 5 seconds, `selectSubject` rejects and opens nothing.
 - Partitions named by a custom `resolveStore` are not in the registry. The product cleans them up.
 
 `RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages.

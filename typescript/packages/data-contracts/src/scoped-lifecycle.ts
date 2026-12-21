@@ -414,7 +414,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     await closeAndResetState(active?.persistence, resetUserScopedState);
     await marked;
     const marker = this.registry.isMarkedErased(partition.subject);
-    if ((await ignoreFailure(marker, 'the registry also names the erasure')) === true) {
+    if ((await ignoreFailure(marker, 'an unreadable marker counts as set')) !== false) {
       this.unfinishedErasures?.set(partition.subject, partition);
     }
     const entryError =
@@ -458,12 +458,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     erase: ScopedPartitionStorage['erase'],
   ): Promise<Error | undefined> {
     const { subject } = context;
-    if (await this.registry.isMarkedErased(subject)) {
+    if ((await this.registry.copyMarker(subject)) === true) {
       this.unfinishedErasures?.set(subject, context);
-      await ignoreFailure(
-        this.registry.markErased(subject),
-        'the erasure marker already names this partition',
-      );
     }
     return this.deletePartition(context, erase);
   }
