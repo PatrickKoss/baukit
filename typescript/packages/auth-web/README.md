@@ -66,9 +66,9 @@ carries the new account's token. A refresh for the same account emits nothing. T
 sign-in emits nothing either, because `handleCallback()` resolves `true`.
 
 A 401 can still arrive for a request that used the old token. Give `@baukit/api-runtime` a
-`sessionSubject` and clear it in the listener. The runtime then ends that request with the code
-`account_changed`. Without it, the runtime refreshes the new session and repeats the old request
-with the new account's token.
+`sessionSubject` and clear it in the listener. The runtime then runs no hook for that
+request and gives the caller the 401, or `account_changed` once the new subject is set. Without it, the
+runtime refreshes the new session and repeats the old request with the new account's token.
 
 ### Failures and offline
 

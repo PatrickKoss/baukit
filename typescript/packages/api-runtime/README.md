@@ -338,22 +338,35 @@ go out without the token and their 401s fire no hook.
 
 ## A request stays with its account
 
-Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for. The runtime
-reads it when a request starts and before every token use: before the first send, before a retry and
-before the replay that follows a 401. When another subject is signed in by then, the runtime sends
-nothing more and rejects with a `CodedError` with the code `account_changed`. Check it with
-`isAccountChangedError(error)`, show a translated text and load the data again for the new account.
-A 401 that caused it is the error's `cause`. Its hooks don't run, and a hook that does run gets the
-subject the request started with. A 401 with the code `profile_erased` stays an `ApiError`.
+Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for, or `undefined`
+while you don't know it. A confirmed profile ID works as well as the subject of the sign-in session.
+The runtime reads it when a request starts, before each send and after each 401. An unset subject means
+unknown, not another account.
+
+- **Two subjects are set and differ.** The runtime sends nothing more and rejects with a `CodedError`
+  with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a translated text
+  and load the data again for the new account. When a 401 led to it, that 401 is the error's `cause`.
+- **A 401 arrives and the subject is not what it was at the start.** No hook runs. The caller gets
+  `account_changed` when both subjects are set, otherwise the 401. A 401 with the code
+  `profile_erased` stays an `ApiError` in both cases.
+- **A replay after a 401, while the subject is or was unset.** The runtime compares the unverified
+  `sub` of the old and the new token. When they differ, the caller gets `account_changed`. When one of
+  them is missing or is not a JWT with a `sub`, the caller gets the 401. The runtime replays only when
+  both name the same account. Opaque tokens therefore need a subject that stays set over a refresh.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the
 token of B, and a `POST` writes A's body into B's account.
 
-`sessionSubject` must change in the same tick as the token. A value that React state or an effect
-sets later leaves a gap in which the old subject goes with the new token. It must also stay the same
-over a token refresh, or the runtime rejects the replay of the same account.
+`sessionSubject` must change or become unset in the same tick as the token. A value that React state or
+an effect sets later leaves a gap in which the old subject goes with the new token.
 
-The runtime compares subjects, not sessions. A request that waits while A signs out and in again
-goes out with A's new token. A request that starts after the switch belongs to the new account,
-whatever screen started it.
+What stays open:
+
+- A request that starts after the switch belongs to the new account, whatever screen started it. A
+  component of A that is still mounted and saves then writes into B's account. Give each account its own
+  session with `createAccountSession` from `@baukit/auth-native`, and unmount the screens of the old one.
+- While the subject is unset the runtime cannot check the first token of a request. `tokenProvider` must
+  answer for the session it was asked in, or with `null`. `NativeOidcClient` and `BrowserSessionClient` do.
+- The runtime compares subjects, not sessions. A request that waits while A signs out and in again goes
+  out with A's new token.

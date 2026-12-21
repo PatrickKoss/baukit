@@ -206,7 +206,7 @@ function subject(claims: unknown): string | undefined {
 
 Throw `CodedError` for a failure that callers tell apart, test for it with `hasErrorCode` and map the code to a translated text. Do not compare `error.message` or show it to users.
 
-`@baukit/api-runtime` throws `CodedError('account_changed')` when another account signs in while a request runs. The runtime then doesn't send or repeat the request, so it never leaves with the token of the other account. This needs the option `sessionSubject`, which the generated web and mobile apps pass. Test for it with `isAccountChangedError`, show the translated `status.accountChanged` text and load the data again.
+`@baukit/api-runtime` throws `CodedError('account_changed')` when another account signs in while a request runs. The runtime then doesn't send or repeat the request. This needs the option `sessionSubject`, which the generated web and mobile apps pass. While that subject is unset, a request is repeated after a 401 only when the old and the new token name the same `sub`. A component of the old account that starts a new request after the switch still gets the new account's token. `createAccountSession` from `@baukit/auth-native` refuses that token. Test for it with `isAccountChangedError`, show the translated `status.accountChanged` text and load the data again.
 
 ## Handle promises with `@baukit/async`
 
