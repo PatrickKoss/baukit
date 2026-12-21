@@ -196,6 +196,27 @@ class AlertmanagerConfigTest(unittest.TestCase):
         case.overlays["local"] = secret(CONFIG.replace("        max_alerts: 50\n", "", 1))
         self.assert_one_problem(case, "receiver 'heartbeat' webhook has no positive max_alerts")
 
+    def test_falco_route_without_the_falco_namespace_labels_fails(self) -> None:
+        falco_route = """    - receiver: tickets
+      matchers:
+        - component =~ "falco|kyverno"
+      group_by: [{labels}]
+inhibit_rules:"""
+        cases = (
+            ("namespace, alertname", False),
+            ("namespace, alertname, k8s_ns_name", False),
+            ("namespace, alertname, k8s_ns_name, ka_target_namespace", True),
+            ("'...'", True),
+        )
+        for labels, passes in cases:
+            with self.subTest(labels=labels):
+                route = falco_route.format(labels=labels)
+                config = CONFIG.replace("inhibit_rules:", route)
+                problems = cac.config_problems(cac.parse_config(config), "config")
+                self.assertEqual(not problems, passes, problems)
+                if not passes:
+                    self.assertIn("groups Falco alerts without", problems[0])
+
     def test_root_route_to_null_fails(self) -> None:
         case = Case(self)
         case.overlays["local"] = secret(

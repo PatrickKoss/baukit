@@ -127,7 +127,10 @@ install_pip() {
 install_download() {
   local name=$1 url=$2 expected=$3 member=$4
   local download=$work_dir/$name.download actual
-  curl --fail --silent --show-error --location --retry 3 --output "$download" "$url"
+  if ! curl --fail --silent --show-error --location --retry 3 --output "$download" "$url"; then
+    printf 'ERROR: cannot download %s from %s\n' "$name" "$url" >&2
+    exit 1
+  fi
   actual=$(sha256_of "$download")
   if [[ "$actual" != "$expected" ]]; then
     printf 'ERROR: checksum mismatch for %s from %s\n  expected %s\n  actual   %s\n' \

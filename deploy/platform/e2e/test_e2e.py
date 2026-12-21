@@ -1136,8 +1136,20 @@ class RegistryMirrorTests(unittest.TestCase):
         pairs = zip(args[::2], args[1::2], strict=True)
         used = {f"http://{arg}" for flag, arg in pairs if flag == "--registry-use"}
         lines = [line.strip() for line in config.splitlines()]
-        endpoints = {line[2:] for line in lines if line.startswith("- ")}
+        endpoints = {line[2:] for line in lines if line.startswith("- http://")}
         self.assertEqual(used, endpoints)
+
+    def test_docker_hub_images_have_a_second_source_behind_the_mirror(self):
+        mirrors = yaml.safe_load(self.source("registry_mirrors_k3s_config"))["mirrors"]
+        self.assertEqual(
+            mirrors["docker.io"]["endpoint"],
+            ["http://k3d-baukit-mirror-docker-io:5000", "https://mirror.gcr.io"],
+        )
+        self.assertEqual(mirrors["ghcr.io"]["endpoint"], ["http://k3d-baukit-mirror-ghcr-io:5000"])
+        trivy = yaml.safe_load(self.source("registry_mirrors_trivy_config"))
+        self.assertEqual(
+            trivy["registry"]["mirrors"]["index.docker.io"], ["localhost:5701", "mirror.gcr.io"]
+        )
 
     def test_detach_disconnects_every_mirror_from_the_cluster_network(self):
         stub = 'docker() { printf "%s\\n" "$*" >&3; }'

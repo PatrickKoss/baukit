@@ -14,7 +14,13 @@ if [ "$(wc -l < "$CALLS")" -le "$FAILURES" ]; then
 fi
 echo BUILD SUCCESSFUL
 """
-PLUGIN_FAILURE = "Plugin Repositories (could not resolve plugin artifact 'x.gradle.plugin:1.0.0')"
+FAKE_CURL = """#!/bin/sh
+for url; do :; done
+echo "answer for $url"
+"""
+PLUGIN_FAILURE = (
+    "Plugin Repositories (could not resolve plugin artifact 'dev.x:dev.x.gradle.plugin:1.0.0')"
+)
 RATE_LIMITED = "Could not GET 'https://repo.example/x.pom'. Received status code 429 from server"
 
 
@@ -26,11 +32,17 @@ class GradleRetryTest(unittest.TestCase):
         self.gradlew = self.root / "gradlew"
         self.gradlew.write_text(FAKE_GRADLEW)
         self.gradlew.chmod(0o755)
+        curl = self.root / "bin/curl"
+        curl.parent.mkdir()
+        curl.write_text(FAKE_CURL)
+        curl.chmod(0o755)
         self.log = self.root / "assemble.log"
+        self.errors = ""
 
     def assemble(self, failures: int, text: str) -> tuple[int, int]:
         environment = {
             **os.environ,
+            "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
             "CALLS": str(self.root / "calls"),
             "FAILURES": str(failures),
             "FAILURE_TEXT": text,
@@ -42,12 +54,19 @@ class GradleRetryTest(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+        self.errors = result.stderr
         calls = len((self.root / "calls").read_text().splitlines())
         return result.returncode, calls
 
     def test_a_failed_plugin_download_is_retried_and_the_log_holds_the_last_run(self) -> None:
         self.assertEqual(self.assemble(1, PLUGIN_FAILURE), (0, 2))
         self.assertIn("BUILD SUCCESSFUL", self.log.read_text())
+
+    def test_a_failed_plugin_download_prints_the_answer_of_each_repository(self) -> None:
+        self.assemble(1, PLUGIN_FAILURE)
+        plugin = "dev/x/dev.x.gradle.plugin/1.0.0/dev.x.gradle.plugin-1.0.0.pom"
+        self.assertIn(f"answer for https://plugins.gradle.org/m2/{plugin}", self.errors)
+        self.assertIn(f"answer for https://repo.maven.apache.org/maven2/{plugin}", self.errors)
 
     def test_a_download_the_repository_refused_is_retried(self) -> None:
         self.assertEqual(self.assemble(1, RATE_LIMITED), (0, 2))
