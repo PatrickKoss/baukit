@@ -267,6 +267,8 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         link_id: Uuid,
         now: Timestamp,
     ) -> impl Future<Output = Result<SuiteLink, SuiteStoreError>> + Send;
+    /// Stores the link state of [`crate::domain::after_delivery`]. For a deferred probe, `now` is the
+    /// time of its claim, and the probe is due again.
     fn record_delivery(
         &self,
         owner_id: Uuid,

@@ -1,6 +1,5 @@
 use crate::domain::*;
 use crate::ports::SuiteStoreError;
-use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -188,12 +187,6 @@ impl TryFrom<CodeRow> for LinkCode {
             created_at: r.created_at.to_jiff(),
         })
     }
-}
-
-/// PostgreSQL keeps microseconds, so a stored time differs from the original by under one.
-pub(super) fn same_microsecond(stored: Timestamp, original: Timestamp) -> bool {
-    const NANOS_PER_MICRO: i128 = 1_000;
-    (stored.as_nanosecond() - original.as_nanosecond()).abs() < NANOS_PER_MICRO
 }
 
 #[derive(sqlx::FromRow)]

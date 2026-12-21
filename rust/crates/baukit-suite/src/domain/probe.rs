@@ -32,7 +32,8 @@ impl From<&SuiteLink> for DeliveryState {
 /// The link state after a finished delivery attempt at `now`. A delivery,
 /// including a probe, makes the link healthy. Each failed attempt counts toward
 /// [`SUITE_CIRCUIT_FAILURES`]; reaching it disables the link and schedules the
-/// first probe. Deferred attempts never reached the peer and change nothing.
+/// first probe. A deferred attempt never reached the peer, so it changes
+/// nothing, except that a probe claimed at `now` is due again.
 pub fn after_delivery(
     state: DeliveryState,
     action: DeliveryAction,
@@ -59,10 +60,10 @@ pub fn after_delivery(
             now,
         ),
         DeliveryAction::Retry { .. } | DeliveryAction::Rejected => failed(state, now),
+        DeliveryAction::Deferred { .. } => release_probe(state, now),
         DeliveryAction::LinkMissing
         | DeliveryAction::LinkRevoked
         | DeliveryAction::Disabled
-        | DeliveryAction::Deferred { .. }
         | DeliveryAction::Withheld => state,
     }
 }
@@ -115,6 +116,30 @@ pub fn claim_probe(state: DeliveryState, now: Timestamp) -> DeliveryState {
     }
 }
 
+/// Undoes [`claim_probe`] at `now`. A state that another claim or a delivery
+/// has changed since then stays as it is.
+fn release_probe(state: DeliveryState, now: Timestamp) -> DeliveryState {
+    let claimed_until = later(now, probe_delay(state.failed_probes));
+    let is_claimed_now = state.health == DeliveryHealth::Disabled
+        && state
+            .next_probe_at
+            .is_some_and(|at| same_microsecond(at, claimed_until));
+    match state.failed_probes.checked_sub(1) {
+        Some(failed_probes) if is_claimed_now => DeliveryState {
+            next_probe_at: Some(now),
+            failed_probes,
+            ..state
+        },
+        _ => state,
+    }
+}
+
+/// PostgreSQL keeps microseconds, so a stored time differs from the original by under one.
+pub(crate) fn same_microsecond(stored: Timestamp, original: Timestamp) -> bool {
+    const NANOS_PER_MICRO: i128 = 1_000;
+    (stored.as_nanosecond() - original.as_nanosecond()).abs() < NANOS_PER_MICRO
+}
+
 fn later(now: Timestamp, delay: Duration) -> Timestamp {
     jiff::SignedDuration::try_from(delay)
         .ok()
@@ -130,5 +155,74 @@ impl DeliveryAction {
             Self::Retry { .. } => Some(SuiteErrorCode::SuitePeerUnreachable.as_str()),
             _ => self.permanent_code(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEFERRED: DeliveryAction = DeliveryAction::Deferred {
+        after: Duration::from_secs(30),
+    };
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().expect("valid fixture")
+    }
+
+    fn disabled(failed_probes: u32, next_probe_at: &str) -> DeliveryState {
+        DeliveryState {
+            status: LinkStatus::Active,
+            health: DeliveryHealth::Disabled,
+            consecutive_failures: SUITE_CIRCUIT_FAILURES,
+            next_probe_at: Some(at(next_probe_at)),
+            failed_probes,
+        }
+    }
+
+    #[test]
+    fn a_deferred_probe_is_due_again_and_the_next_failure_waits_as_long_as_before() {
+        let now = at("2026-10-06T10:00:00.123456789Z");
+        for failed_probes in [0, 1, 4, 5, 9] {
+            let due = disabled(failed_probes, "2026-10-06T10:00:00Z");
+            let claimed = claim_probe(due, now);
+            let deferred = after_delivery(claimed, DEFERRED, now);
+            assert_eq!(
+                (deferred.failed_probes, deferred.next_probe_at),
+                (failed_probes, Some(now))
+            );
+            assert_eq!(claim_probe(deferred, now), claimed);
+        }
+    }
+
+    #[test]
+    fn a_deferral_leaves_a_claim_of_another_attempt_alone() {
+        let first = at("2026-10-06T10:00:00Z");
+        let second = at("2026-10-06T12:00:00Z");
+        let claimed = claim_probe(disabled(0, "2026-10-06T10:00:00Z"), first);
+        let claimed_again = claim_probe(claimed, second);
+        assert_eq!(
+            after_delivery(claimed_again, DEFERRED, first),
+            claimed_again
+        );
+
+        let never_probed = disabled(0, "2026-10-06T10:00:00Z");
+        assert_eq!(
+            after_delivery(never_probed, DEFERRED, at("2026-10-06T09:00:00Z")),
+            never_probed
+        );
+
+        let healed = after_delivery(claimed, DeliveryAction::Delivered, first);
+        assert_eq!(after_delivery(healed, DEFERRED, first), healed);
+    }
+
+    #[test]
+    fn a_stored_claim_without_nanoseconds_is_still_this_claim() {
+        let now = at("2026-10-06T10:00:00.123456789Z");
+        let claimed = DeliveryState {
+            next_probe_at: Some(at("2026-10-06T12:00:00.123456Z")),
+            ..claim_probe(disabled(0, "2026-10-06T10:00:00Z"), now)
+        };
+        assert_eq!(after_delivery(claimed, DEFERRED, now).failed_probes, 0);
     }
 }

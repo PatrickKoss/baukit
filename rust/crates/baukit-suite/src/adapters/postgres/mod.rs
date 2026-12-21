@@ -26,7 +26,7 @@ pub use erasure::{PostgresSuiteErasure, SuiteErasureOwnerLookup};
 pub use secret_rows::{SUITE_SECRET_RING, SuiteSecretKind, SuiteSecretRows};
 mod rows;
 pub use outbox::PostgresSuiteEventOutbox;
-use rows::{CodeRow, DeliveryRow, InboxRow, LinkRow, RequestRow, same_microsecond};
+use rows::{CodeRow, DeliveryRow, InboxRow, LinkRow, RequestRow};
 
 const DATA_KEY_CONSTRAINTS: [&str; 3] = [
     "suite_links_secret_data_key",
