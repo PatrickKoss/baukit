@@ -316,6 +316,10 @@ async fn lock_and_count_active(
 /// This function does not take a lock or enforce the store's active token limit.
 /// The caller must check its policy in the same transaction before inserting.
 ///
+/// A request that ends after the erasure of its owner can still insert a token.
+/// Add the owner foreign key from the migration header, or pass the connection
+/// of a `baukit_erasure::begin_fenced_write` transaction.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
