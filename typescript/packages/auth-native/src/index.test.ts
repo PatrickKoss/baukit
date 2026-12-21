@@ -289,19 +289,12 @@ describe('NativeOidcClient', () => {
     test.client.subscribeSessionExpired(throwing);
     test.client.subscribeSessionExpired(expired);
 
-    const erased = { profileId: 'profile' };
-    await expect(
-      test.client.clearSession({ reason: 'profile_erased', erased }),
-    ).resolves.toBeUndefined();
+    await expect(test.client.clearSession({ reason: 'profile_erased' })).resolves.toBeUndefined();
 
     expect(test.storage.values.has(sessionKey)).toBe(false);
     expect(throwing).toHaveBeenCalledTimes(1);
     expect(expired).toHaveBeenCalledTimes(1);
-    expect(expired).toHaveBeenCalledWith({
-      type: 'session-expired',
-      reason: 'profile_erased',
-      erased,
-    });
+    expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
     expect(observed).toEqual([{ session: undefined, marker: '1' }]);
     await test.client.clearSession();
     expect(expired).toHaveBeenCalledTimes(1);

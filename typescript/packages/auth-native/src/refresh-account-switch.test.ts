@@ -133,4 +133,19 @@ describe('NativeOidcClient refresh during an account switch', () => {
     });
     expect([...refreshes.keys()]).toEqual(['refresh-a', 'refresh-b']);
   });
+
+  it('names the erased profile in the session event', async () => {
+    const { client } = await signedInAsA();
+    const expired = vi.fn();
+    client.subscribeSessionExpired(expired);
+    const erased = { profileId: 'profile-a' };
+
+    await client.clearSession({ reason: 'profile_erased', erased });
+
+    expect(expired).toHaveBeenCalledWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+      erased,
+    });
+  });
 });
