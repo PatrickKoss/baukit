@@ -2,7 +2,17 @@
 //! A push send may still run while its owner's account is erased. Whatever finishes last, no claim
 //! and no pending ticket of the owner may stay behind, because a ticket holds a device token.
 
-use std::{error::Error, path::PathBuf, time::Duration};
+use std::{
+    error::Error,
+    future::poll_fn,
+    io,
+    path::PathBuf,
+    pin::pin,
+    str::FromStr as _,
+    sync::{Arc, Mutex},
+    task::Poll,
+    time::Duration,
+};
 
 use baukit_push::{
     DeliveryClaim, DeliveryClaimStore, DeliveryKind, DevicePlatform, DeviceRegistration,
@@ -12,7 +22,7 @@ use baukit_push::{
 };
 use baukit_test::PostgresTestContainer;
 use jiff::{Timestamp, civil::Date};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{ConnectOptions as _, PgConnection, PgPool, postgres::PgConnectOptions};
 use uuid::Uuid;
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -22,7 +32,7 @@ const LOCK_POLL: Duration = Duration::from_millis(10);
 const LOCK_POLLS: u32 = 1_000;
 
 struct Stores {
-    _container: PostgresTestContainer,
+    container: PostgresTestContainer,
     pool: PgPool,
     registry: PostgresDeviceRegistry,
     claims: PostgresDeliveryClaimStore,
@@ -38,7 +48,7 @@ impl Stores {
             registry: PostgresDeviceRegistry::new(pool.clone()),
             claims: PostgresDeliveryClaimStore::new(pool.clone()).with_device_check(),
             receipts: PostgresPendingReceiptStore::new(pool.clone()),
-            _container: container,
+            container,
             pool,
         })
     }
@@ -303,6 +313,17 @@ async fn a_row_written_during_the_erasure_goes_with_it() -> Result<(), TestError
     Ok(())
 }
 
+async fn insert_claim(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
+         VALUES ($1, DATE '2026-09-27', 'daily_reminder', now())",
+    )
+    .bind(owner_id)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// Opens a transaction that makes a claim of `owner_id`'s reminder wait, so that the claim holds the
 /// owner's lock until the transaction ends.
 async fn hold_claim(
@@ -310,13 +331,7 @@ async fn hold_claim(
     owner_id: Uuid,
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, TestError> {
     let mut same_claim = pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
-         VALUES ($1, DATE '2026-09-27', 'daily_reminder', now())",
-    )
-    .bind(owner_id)
-    .execute(&mut *same_claim)
-    .await?;
+    insert_claim(&mut same_claim, owner_id).await?;
     Ok(same_claim)
 }
 
@@ -513,5 +528,103 @@ async fn an_erasure_that_ends_with_the_owner_row_does_not_deadlock_with_running_
     assert!(late_registration.await?.is_err(), "the owner is gone");
     assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
     assert_eq!(stores.registry.list_for_owner(owner_id).await?.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erase_call_that_fails_or_is_dropped_leaves_the_transaction_open()
+-> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    let owner_id = Uuid::now_v7();
+
+    let mut aborted = stores.pool.begin().await?;
+    assert!(
+        sqlx::query("SELECT 1 / 0")
+            .execute(&mut *aborted)
+            .await
+            .is_err()
+    );
+    assert!(
+        erase_owner_push_devices(&mut *aborted, owner_id)
+            .await
+            .is_err()
+    );
+    assert!(insert_claim(&mut aborted, owner_id).await.is_err());
+    aborted.rollback().await?;
+    assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
+
+    let mut healthy = stores.pool.begin().await?;
+    {
+        let mut erasure = pin!(erase_owner_push_devices(&mut *healthy, owner_id));
+        let first_poll = poll_fn(|context| Poll::Ready(erasure.as_mut().poll(context))).await;
+        assert!(first_poll.is_pending());
+    }
+    insert_claim(&mut healthy, owner_id).await?;
+    healthy.rollback().await?;
+    assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_idle_connection_commits_the_erasure() -> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    let owner_id = stores.owner_with_device().await?;
+    let erased = tokio::spawn({
+        let pool = stores.pool.clone();
+        async move {
+            let mut connection = pool.acquire().await?;
+            erase_owner_push_devices(&mut *connection, owner_id).await
+        }
+    });
+    assert_eq!(erased.await??, 1);
+    assert_eq!(stores.registry.list_for_owner(owner_id).await?.len(), 0);
+    Ok(())
+}
+
+#[derive(Clone, Default)]
+struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for CapturedLogs {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().expect("logs").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_slow_erasure_does_not_log_whose_data_it_deletes() -> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    let owner_id = stores.owner_with_device().await?;
+    let every_statement_is_slow = PgConnectOptions::from_str(stores.container.connection_url())?
+        .log_slow_statements("warn".parse()?, Duration::ZERO);
+    let pool = PgPool::connect_with(every_statement_is_slow).await?;
+    let logs = CapturedLogs::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = baukit_test::capture_default(subscriber);
+    assert_eq!(erase(&pool, owner_id).await?, (0, 0, 1));
+    drop(guard);
+
+    let logged = String::from_utf8(logs.0.lock().expect("logs").clone())?;
+    for table in [
+        "push_devices",
+        "push_delivery_claims",
+        "push_pending_receipts",
+    ] {
+        assert!(logged.contains(&format!("DELETE FROM {table}")), "{logged}");
+    }
+    for owner in [owner_id.to_string(), owner_id.simple().to_string()] {
+        assert!(!logged.contains(&owner), "{logged}");
+    }
     Ok(())
 }

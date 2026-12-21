@@ -93,6 +93,8 @@ mod install_secret;
 #[cfg(feature = "test-support")]
 mod memory;
 mod metrics;
+#[cfg(feature = "sqlx-postgres")]
+mod owner_erasure;
 mod pending_receipt;
 mod port;
 #[cfg(feature = "sqlx-postgres")]

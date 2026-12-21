@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
-use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, QueryBuilder, Row as _, postgres::PgRow};
+use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     DevicePlatform, DeviceRegistration, DeviceRegistry, DeviceTimeZone, DeviceToken,
     PendingReceipt, PendingReceiptStore, PushStoreError, PushTicketId, RECEIPT_RETENTION,
     RegisteredDevice, RegistrationOutcome, TakeoverDecision, install_secret::digests_match,
-    takeover_decision,
+    owner_erasure::ErasureDatabase, takeover_decision,
 };
 
 /// A claim only has to outlive the local day it guards in every time zone.
@@ -236,26 +236,26 @@ impl DeviceRegistry for PostgresDeviceRegistry {
 /// A ticket recorded later finds no device and is skipped. A later claim is refused by the foreign
 /// key to the owner, or by [`PostgresDeliveryClaimStore::with_device_check`].
 ///
+/// Delete the owner row after these calls, not before. A claim, ticket or registration that is
+/// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
+/// would end one of the two with a deadlock error.
+///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_owner_push_devices<'e, E>(
-    executor: E,
-    owner_id: Uuid,
-) -> Result<u64, sqlx::Error>
+pub async fn erase_owner_push_devices<D>(database: D, owner_id: Uuid) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    D: ErasureDatabase,
 {
-    erase_rows(
-        executor,
-        "DELETE FROM push_devices WHERE owner_id = ",
-        owner_id,
-    )
-    .await
+    database
+        .erase_rows("DELETE FROM push_devices WHERE owner_id = $1", owner_id)
+        .await
 }
 
 /// PostgreSQL [`DeliveryClaimStore`] over the table in
@@ -394,22 +394,25 @@ impl DeliveryClaimStore for PostgresDeliveryClaimStore {
 /// A claim that starts after the erasure is refused by the foreign key to the owner, or by
 /// [`PostgresDeliveryClaimStore::with_device_check`]. Without both, its row stays.
 ///
+/// Delete the owner row after these calls, not before. A claim, ticket or registration that is
+/// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
+/// would end one of the two with a deadlock error.
+///
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_owner_delivery_claims<'e, E>(
-    executor: E,
-    owner_id: Uuid,
-) -> Result<u64, sqlx::Error>
+pub async fn erase_owner_delivery_claims<D>(database: D, owner_id: Uuid) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    D: ErasureDatabase,
 {
-    erase_rows(
-        executor,
-        "DELETE FROM push_delivery_claims WHERE owner_id = ",
-        owner_id,
-    )
-    .await
+    database
+        .erase_rows(
+            "DELETE FROM push_delivery_claims WHERE owner_id = $1",
+            owner_id,
+        )
+        .await
 }
 
 /// Deletes one batch of claims for local dates before `before`.
@@ -673,29 +676,38 @@ impl PendingReceiptStore for PostgresPendingReceiptStore {
 /// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction, so that a
 /// running send cannot store another one.
 ///
+/// Delete the owner row after these calls, not before. A claim, ticket or registration that is
+/// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
+/// would end one of the two with a deadlock error.
+///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_owner_pending_receipts<'e, E>(
-    executor: E,
+pub async fn erase_owner_pending_receipts<D>(
+    database: D,
     owner_id: Uuid,
 ) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    D: ErasureDatabase,
 {
-    erase_rows(
-        executor,
-        "DELETE FROM push_pending_receipts WHERE owner_id = ",
-        owner_id,
-    )
-    .await
+    database
+        .erase_rows(
+            "DELETE FROM push_pending_receipts WHERE owner_id = $1",
+            owner_id,
+        )
+        .await
 }
 
-async fn lock_owner(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock_owner(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))")
         .bind(OWNER_LOCK_NAMESPACE)
         .bind(owner_id)
@@ -710,37 +722,6 @@ fn unless_owner_is_gone(stored: Result<u64, sqlx::Error>) -> Result<u64, PushSto
         Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Ok(0),
         stored => stored.map_err(PushStoreError::internal),
     }
-}
-
-/// Takes the lock of [`lock_owner`] and then runs the delete, which ends in `owner_id = `.
-///
-/// The two are statements of their own in one simple query. A delete that waited for the lock
-/// itself would miss the rows committed during the wait, because `READ COMMITTED` takes its
-/// snapshot when a statement starts. A simple query has no bind parameters, so the statements
-/// carry the owner as a literal; a `Uuid` prints as hexadecimal digits and hyphens only. The
-/// lock statement returns no row, so the count is that of the delete.
-async fn erase_rows<'e, E>(
-    executor: E,
-    delete: &'static str,
-    owner_id: Uuid,
-) -> Result<u64, sqlx::Error>
-where
-    E: PgExecutor<'e>,
-{
-    let mut statements =
-        QueryBuilder::<Postgres>::new("SELECT WHERE pg_advisory_xact_lock(hashtextextended('");
-    statements
-        .push(OWNER_LOCK_NAMESPACE)
-        .push(owner_id)
-        .push("', 0)) IS NULL; ")
-        .push(delete)
-        .push("'")
-        .push(owner_id)
-        .push("'");
-    Ok(sqlx::raw_sql(statements.into_sql())
-        .execute(executor)
-        .await?
-        .rows_affected())
 }
 
 async fn delete_owned<'e, E>(
