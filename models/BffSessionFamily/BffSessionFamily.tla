@@ -11,7 +11,7 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
-\* Synced: fd5393588d0f378a36a5df2562703f6553b81ee0
+\* Synced: 7a3a960279f16561ef01b0b59b29eea36a69b0de
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
    See README.md for the mapping to baukit-auth browser_session. *)
