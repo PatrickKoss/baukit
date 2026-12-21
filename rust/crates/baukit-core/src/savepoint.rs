@@ -1,26 +1,93 @@
 //! Transactions that one part of a program lends to another.
 
-use sqlx::{Connection as _, Executor as _, PgConnection};
+use sqlx::{Connection as _, Executor as _, PgConnection, error::DatabaseError};
 
-/// Fails when the transaction on `connection` can no longer commit what was written in it.
+/// The text of the [`sqlx::Error::Protocol`] that reports a transaction ended by code it was lent to.
 ///
-/// Call it before the commit when other code, such as a product's port, wrote on the connection.
-/// That code may have hidden a database error or ended the transaction. PostgreSQL answers the
-/// `COMMIT` of an aborted transaction with a rollback, and sqlx 0.9.1 reports success for it.
+/// It holds no value of a row, so a log may show it.
+pub const TRANSACTION_ENDED: &str = "the transaction ended before its commit";
+
+/// Begins a transaction and lends it, in one round trip. Pass it to [`sqlx::Pool::begin_with`].
 ///
-/// A `COMMIT` or `ROLLBACK` that was sent as SQL text stays unnoticed, because sqlx does not see it.
+/// [`lend_transaction`] does the same for a transaction that is open already.
+pub const BEGIN_LENT: &str = "BEGIN; SAVEPOINT baukit_lent";
+
+const NO_TRANSACTION: &str = "25P01";
+const NO_SAVEPOINT: &str = "3B001";
+
+/// Marks the open transaction on `connection` before other code, such as a product's port, gets it.
+///
+/// The marker is a savepoint. It disappears with its transaction, so [`take_back_transaction`] and
+/// [`require_lent_transaction`] notice a `COMMIT` or `ROLLBACK` that was sent as SQL text, also when
+/// a new `BEGIN` followed. End every lending with [`take_back_transaction`]. Then code that was lent
+/// a transaction can lend it on.
 ///
 /// # Errors
 ///
-/// [`sqlx::Error::Protocol`] when sqlx has ended the transaction, else the database error of an
-/// aborted transaction or a lost connection.
+/// The database error, also when the connection has no open transaction or an aborted one.
+pub async fn lend_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    connection.execute("SAVEPOINT baukit_lent").await.map(drop)
+}
+
+/// Fails when the transaction that was lent is gone, was replaced by another one or is aborted.
+///
+/// Call it after the code that got the transaction and before the next write or the commit.
+/// PostgreSQL answers the `COMMIT` of an aborted transaction with a rollback, and sqlx 0.9.1 reports
+/// success for it. The error does not name the code, so log its name where you call this.
+///
+/// It undoes nothing. What that code committed, or wrote after its transaction ended, stays stored.
+///
+/// # Errors
+///
+/// [`sqlx::Error::Protocol`] with [`TRANSACTION_ENDED`] when the transaction is gone or replaced,
+/// else the database error of an aborted transaction or a lost connection.
+pub async fn take_back_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let released = connection.execute("RELEASE SAVEPOINT baukit_lent").await;
+    checked(released.map(drop))
+}
+
+/// [`take_back_transaction`] that lends the transaction again, for the next call, in the same round
+/// trip.
+///
+/// # Errors
+///
+/// As [`take_back_transaction`].
+pub async fn require_lent_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let renewed = connection
+        .execute("RELEASE SAVEPOINT baukit_lent; SAVEPOINT baukit_lent")
+        .await;
+    checked(renewed.map(drop))
+}
+
+/// Fails when the transaction on `connection` can no longer commit what other code wrote in it.
+///
+/// It is for a transaction that nobody marked with [`lend_transaction`] before that code ran. It
+/// notices a hidden database error and an end through sqlx. A `COMMIT` or `ROLLBACK` that was sent as
+/// SQL text stays unnoticed, because sqlx does not see it.
+///
+/// # Errors
+///
+/// As [`take_back_transaction`].
 pub async fn require_open_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    if !connection.is_in_transaction() {
-        return Err(sqlx::Error::Protocol(
-            "the transaction ended before its commit".to_owned(),
-        ));
+    if connection.is_in_transaction() {
+        connection.execute("SELECT 1").await.map(drop)
+    } else {
+        Err(ended())
     }
-    connection.execute("SELECT 1").await.map(drop)
+}
+
+fn checked(answer: Result<(), sqlx::Error>) -> Result<(), sqlx::Error> {
+    answer.map_err(|error| {
+        let code = error.as_database_error().and_then(DatabaseError::code);
+        match code.as_deref() {
+            Some(NO_TRANSACTION | NO_SAVEPOINT) => ended(),
+            _ => error,
+        }
+    })
+}
+
+fn ended() -> sqlx::Error {
+    sqlx::Error::Protocol(TRANSACTION_ENDED.to_owned())
 }
 
 /// A savepoint in the transaction of a connection.

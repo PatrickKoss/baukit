@@ -7,9 +7,9 @@ use baukit_core::savepoint::{Savepoint, require_open_transaction};
 use baukit_test::{PostgresTestContainer, PostgresTestOptions};
 use sqlx::{Connection as _, PgConnection, PgPool};
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-async fn notes() -> TestResult<(PostgresTestContainer, PgPool)> {
+pub async fn notes() -> TestResult<(PostgresTestContainer, PgPool)> {
     let database = PostgresTestOptions::new().start().await?;
     let pool = PgPool::connect(database.connection_url()).await?;
     sqlx::raw_sql("CREATE TABLE notes (body text NOT NULL)")
@@ -18,7 +18,7 @@ async fn notes() -> TestResult<(PostgresTestContainer, PgPool)> {
     Ok((database, pool))
 }
 
-async fn write(connection: &mut PgConnection, body: &str) -> Result<(), sqlx::Error> {
+pub async fn write(connection: &mut PgConnection, body: &str) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO notes (body) VALUES ($1)")
         .bind(body)
         .execute(connection)
@@ -26,7 +26,7 @@ async fn write(connection: &mut PgConnection, body: &str) -> Result<(), sqlx::Er
         .map(drop)
 }
 
-async fn stored(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+pub async fn stored(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT body FROM notes ORDER BY body")
         .fetch_all(pool)
         .await

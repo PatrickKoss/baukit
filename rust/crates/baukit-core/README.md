@@ -305,10 +305,44 @@ async fn store_note(connection: &mut PgConnection, note: &str) -> Result<(), sql
 `close` keeps the writes on `Ok` and undoes them on `Err`. The connection needs an open transaction.
 A savepoint that is dropped undoes nothing.
 
-`require_open_transaction(&mut tx)` belongs before the commit of a transaction that you lent to
-other code. When that code hid a database error, PostgreSQL rolls back at `COMMIT` and sqlx 0.9.1
-reports success. The function returns the error instead. It does not notice a `COMMIT` or `ROLLBACK`
-that was sent as SQL text.
+### Lend a transaction to other code
+
+A product port that gets your transaction can hide a database error, drop a nested `begin`, or send
+`ROLLBACK` itself. PostgreSQL then rolls back, and sqlx 0.9.1 still reports a successful commit. Mark
+the transaction before the call and check the mark after it:
+
+```rust,no_run
+use baukit_core::savepoint::{BEGIN_LENT, take_back_transaction};
+use sqlx::{PgConnection, PgPool};
+
+async fn product_hook(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM notes").execute(connection).await.map(drop)
+}
+
+async fn run(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin_with(BEGIN_LENT).await?;
+    product_hook(&mut tx).await?;
+    take_back_transaction(&mut tx).await?;
+    tx.commit().await
+}
+```
+
+- `BEGIN_LENT` begins and marks in one round trip. `lend_transaction(&mut tx)` marks a transaction
+  that is open already.
+- `take_back_transaction` checks and removes the mark. `require_lent_transaction` checks it and marks
+  again for the next hook. Each is one round trip.
+- `require_open_transaction` checks a transaction that nobody marked before the hook ran. It does not
+  notice a `COMMIT` or `ROLLBACK` that the hook sent as SQL text.
+
+The mark is a savepoint named `baukit_lent`, which the transaction takes with it when it ends. The
+check returns `sqlx::Error::Protocol` with `TRANSACTION_ENDED`, or the database error of an aborted
+transaction. It does not know the name of the hook, so log that where you call it.
+
+The check undoes nothing. When a hook sent `COMMIT`, everything written before it is stored, and the
+check only keeps you from reporting success. What a hook writes after it ended the transaction can be
+stored too. A hook that lends the transaction on and returns without taking it back hides a later
+end from you, because its own mark has the same name. Open the transaction through sqlx: a hook that
+calls sqlx's `begin` on one that was opened as SQL text ends it, and the check then fails.
 
 ## Time and randomness ports
 
