@@ -15,6 +15,7 @@ account it still has. Settles F-40 and F-42.
 | `Inline` | `inline`: the provider call, then `complete_reserved` completes the operation and deletes the job, only while no worker claimed it. A timeout, or a completion transaction that fails, leaves both pending although the account can be gone |
 | `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer (a `5xx`, a `429`, or a `401` that refuses the deletion credential) or a completion transaction that fails requeues the job while attempts are left; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry`, before or after the provider deleted the account |
 | `OperatorRequeue` | `PostgresJobStore::requeue_failed` puts the failed job back to pending with zero attempts, and the `erasure_job_failed` trigger (migration 0004) returns the operation to pending in the same transaction |
+| `OperatorCancel` | any `request_cancellation*` of `PostgresJobStore`. The `erasure_job_cancelled` trigger (migration 0007) ends a pending job as `failed` instead of `cancelled`, and `erasure_job_failed` fails the operation in the same transaction. A running job only gets the mark: `finishes_despite_cancellation` lets the attempt go on, and `complete_lease` records a deleted account. Any other end of the attempt fails the job |
 | `Accepts` | `kernel::deletion_status_outcome`, which every deleter reaches through `deletion_outcome` in `egress.rs`: `2xx`, or a 404 whose body names a missing user |
 | `AccountAfter` | what the DELETE did at the provider. The provider can delete the account and the caller gets no answer |
 | `RequestCheck`, `RequestWrite` | the request path before F-42: `reject_fenced_subject` then a separate insert (lock-free) |
@@ -35,9 +36,7 @@ and `Requests = "guarded"` (product writes run `guard_subject` in their own tran
   the design before F-42.
 - An attempt that gives its claim back: a deferral, or a retryable failure while the worker shuts down. The job
   is pending again with the attempts it had before the claim. `max_deferrals` bounds the deferrals.
-- Cancelling or purging the identity job. baukit never cancels it. A product that cancels it through
-  baukit-jobs leaves the operation pending with no job, and the subject stays fenced. After a purge of the failed job there is
-  nothing left to requeue.
+- Purging the failed identity job. The operation stays `failed` and there is nothing left to requeue.
 - Clock skew. The model compares `auth_time` and `erased_at` on one clock. In production the first comes from the
   IdP and the second from the api process. An IdP clock that runs ahead can date a login from just before the
   erasure after it.
@@ -49,9 +48,13 @@ and `Requests = "guarded"` (product writes run `guard_subject` in their own tran
 - `NoStaleAdmission`: no product write commits for a session the fence rejects.
 - `FailedMeansNoRetry`: the operation is `failed` exactly while its job is `failed`. Without the 0004 trigger a
   requeued job runs while its operation stays `failed`, and nothing can complete the erasure.
+- `PendingHasJob`: a `pending` operation has a pending or running job. Without the 0007 trigger a cancelled job
+  left its operation `pending` for good.
+- `CancelEndsJob`: once a running job has a cancellation request, its attempt ends the job as done or failed. It
+  never goes back to pending, because `record_failure` refuses the retry and the runner cancels the job.
 - `OperationEnds` (liveness): `op = pending ~> op \in {completed, failed}`, under weak fairness on claim and
   worker deletion. The inline attempt is unfair, because its process can die right after the commit.
-  Lease expiry, crashes and operator requeues are unfair; the bounded attempt count
+  Lease expiry, crashes, cancellations and operator requeues are unfair; the bounded attempt count
   makes a persistent failure end in `failed`, and a requeue starts the count again.
 
 ## Configs
@@ -118,6 +121,7 @@ at or before the fence and no IdP account. `model-traces` runs it with 12 seeds.
 | `Claim` | `Claim` | `Saga::log_claim` when the worker calls the IdP | | `attempts` |
 | `WorkerDelete` | `WorkerDelete(answer)` | `Saga::worker_step` once the runner recorded the result | `answer` | `op`, `job`, `account` |
 | `OperatorRequeue` | `OperatorRequeue` | `Saga::requeue` after `PostgresJobStore::requeue_failed`, only for a failed job | | `op`, `job` |
+| `OperatorCancel` | `OperatorCancel` | `Saga::cancel` after `PostgresJobStore::request_cancellation`, only for a pending or running job | | `op`, `job`, `cancelReq` |
 | `RequestGuarded` | `RequestGuarded` | `Saga::answer_request` after the write committed | | `rows` |
 | `RequestRejected` | stutter, `Fenced(authAt)` | `Saga::answer_request` after `ProfileErased` | | |
 
@@ -149,6 +153,9 @@ admitted after the commit, which line 7 rejects (the test's own assertion fails 
 `requeue_then_complete.ndjson` is written by hand: the provider is down for every attempt, the operator requeues
 the job, the next attempt deletes the account and a login after the fence writes. In
 `requeue_keeps_failed_rejected_at_12.ndjson` the requeue leaves the operation `failed`, as without the 0004 trigger.
+`cancel_then_requeue_completes.ndjson` is written by hand too: an operator cancels the job while it is pending, while an
+attempt runs that then fails, and while an attempt runs that deletes the account. In
+`cancel_leaves_pending_rejected_at_4.ndjson` the cancelled job leaves its operation `pending`, as without the 0007 trigger.
 
 ## Simulation
 
@@ -166,6 +173,8 @@ is the same trace with that worker's answer turned into a 503 while the operatio
 
 The simulation also runs seeds that write no traces, because the model has no step for what most of them do:
 
+- A cancelled identity job. The model has that step and `tests/saga_trace.rs` checks it. The model-scope seeds leave
+  it out, because one more random choice would change the golden seeds.
 - A second erasure. `EraseLock` requires `op = "none"`, so the model has one erasure per run.
 - More than one rolled-back erase per run. `EraseCrash` sets `crashed` for good.
 - A worker that dies after the provider rejected the request and before it recorded the failure.
@@ -199,6 +208,8 @@ Not emitted, by design:
 - `EraseCrash`. A rolled-back erase takes its lines with it, so the trace shows an erase that never started.
 - `OperatorRequeue`. baukit-jobs requeues the job and the trigger reopens the operation, and neither writes this
   trace. A production trace that holds a requeue is rejected at the next `Claim`.
+- `OperatorCancel`, for the same reason. A production trace is rejected at the next line of a job that was cancelled
+  while it was pending.
 - `Tick`, and the `authAt`, `rows`, `deleted` and `account` state, which the code cannot see.
 - A deferred worker attempt (`Unavailable`), which consumes no attempt and is no model step. Its `Claim` is
   dropped with it.

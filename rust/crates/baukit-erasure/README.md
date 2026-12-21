@@ -158,6 +158,13 @@ is already pending or running.
 stays pending after its job failed. Copy `POSTGRES_JOB_TRIGGER_MIGRATION_SQL` (0006) after 0005. It
 creates the trigger when a product dropped it, and changes nothing otherwise.
 
+Copy `POSTGRES_CANCELLED_JOB_MIGRATION_SQL` (0007) after 0006. It adds the trigger
+`erasure_job_cancelled`: a cancelled identity job ends as `failed` with the error
+`identity deletion job cancelled`, so its operation ends as `failed` too and
+`requeue_failed` repairs both. The migration also repairs operations that a cancelled job
+left pending. If the cancelled job was already purged, the operation ends as `failed` and there
+is no job to requeue.
+
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in
 addition to its existing fence privileges, or the second erasure of a subject

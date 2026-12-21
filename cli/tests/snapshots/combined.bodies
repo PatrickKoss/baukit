@@ -4312,7 +4312,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 2764 backend/tests/support/outbound_job.rs
+=== 2900 backend/tests/support/outbound_job.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_egress::{AddressPolicy, EgressOptions, EgressRequest, GuardedClient};
@@ -4350,6 +4350,10 @@ impl<H: JobHandler> OutboundJob<H> {
 impl<H: JobHandler> JobHandler for OutboundJob<H> {
     fn job_types(&self) -> &'static [&'static str] {
         self.inner.job_types()
+    }
+
+    fn finishes_despite_cancellation(&self, job_type: &str) -> bool {
+        self.inner.finishes_despite_cancellation(job_type)
     }
 
     async fn handle(

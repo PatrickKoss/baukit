@@ -146,6 +146,9 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> JobHandler for IdentityDeletion
     fn job_types(&self) -> &'static [&'static str] {
         &[IDENTITY_DELETE_JOB_TYPE]
     }
+    fn finishes_despite_cancellation(&self, _job_type: &str) -> bool {
+        true
+    }
     #[tracing::instrument(name = "erasure step", skip_all, fields(step = Step::IdentityJob.as_str()), err(level = "debug"))]
     async fn handle(
         &self,

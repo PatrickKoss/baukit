@@ -3667,7 +3667,7 @@ CREATE TABLE platform_erasures (
 CREATE INDEX platform_erasures_subject_digest ON platform_erasures (subject_digest);
 CREATE INDEX platform_erasures_unreported ON platform_erasures (erased_at) WHERE reported_at IS NULL;
 
-=== 828 backend/migrations/0027_platform.sql
+=== 828 backend/migrations/0028_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -4599,7 +4599,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 2764 backend/tests/support/outbound_job.rs
+=== 2900 backend/tests/support/outbound_job.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_egress::{AddressPolicy, EgressOptions, EgressRequest, GuardedClient};
@@ -4637,6 +4637,10 @@ impl<H: JobHandler> OutboundJob<H> {
 impl<H: JobHandler> JobHandler for OutboundJob<H> {
     fn job_types(&self) -> &'static [&'static str] {
         self.inner.job_types()
+    }
+
+    fn finishes_despite_cancellation(&self, job_type: &str) -> bool {
+        self.inner.finishes_despite_cancellation(job_type)
     }
 
     async fn handle(
@@ -4888,7 +4892,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0027_platform.sql"
+migration = "backend/migrations/0028_platform.sql"
 
 [gitops]
 domain = "lab.example.com"

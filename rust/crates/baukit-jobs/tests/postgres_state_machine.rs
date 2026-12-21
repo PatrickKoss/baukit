@@ -254,6 +254,9 @@ impl Model {
         if !job.owned_by(worker, lease.attempt, now) {
             return Expected::Released(None);
         }
+        if retryable && job.cancel_requested {
+            return Expected::Released(None);
+        }
         if retryable && job.attempts < MAX_ATTEMPTS {
             job.release(Status::Pending);
             job.run_after = now;

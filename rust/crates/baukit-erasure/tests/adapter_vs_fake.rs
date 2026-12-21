@@ -571,7 +571,7 @@ impl ProductErasure for PostgresProfiles {
     }
 }
 
-const MIGRATIONS: [&str; 17] = [
+const MIGRATIONS: [&str; 18] = [
     baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
@@ -589,6 +589,7 @@ const MIGRATIONS: [&str; 17] = [
     baukit_erasure::POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL,
     baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
     baukit_erasure::POSTGRES_JOB_TRIGGER_MIGRATION_SQL,
+    baukit_erasure::POSTGRES_CANCELLED_JOB_MIGRATION_SQL,
 ];
 
 impl Postgres {

@@ -228,6 +228,13 @@ async fn cancellation_stops_pending_and_flags_running_jobs(
     ensure(released.is_none(), SCENARIO, || {
         "released a job with a cancellation request".to_owned()
     })?;
+    let retried = store
+        .record_failure(&lease, true, now, "attempt failed", now)
+        .await
+        .map_err(|error| failure(SCENARIO, &error))?;
+    ensure(retried.is_none(), SCENARIO, || {
+        "a retryable failure dropped the cancellation request".to_owned()
+    })?;
     let cancelled = store
         .cancel(&lease, now)
         .await
