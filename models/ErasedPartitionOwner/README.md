@@ -1,4 +1,4 @@
-# M-14 ErasedPartitionOwner
+# M-15 ErasedPartitionOwner
 
 One account uses one device. The server erases its profile, and a later sign-in gets a new one. After an app
 restart no profile is confirmed, so a refused token can name only the account. The registry then decides which

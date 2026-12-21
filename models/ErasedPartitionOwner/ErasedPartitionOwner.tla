@@ -1,5 +1,5 @@
 ------------------------- MODULE ErasedPartitionOwner -------------------------
-\* M-14: which local partition a refused token erases when no profile is confirmed.
+\* M-15: which local partition a refused token erases when no profile is confirmed.
 \* Guards: typescript/packages/data-contracts/src/partition-owner.ts
 \* Guards: typescript/packages/api-runtime/src/token-account.ts
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `t = owner[p]` -> `t.iat = owner[p].iat`

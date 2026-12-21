@@ -5931,10 +5931,11 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 901 web/src/app-panels.test.tsx
+=== 1231 web/src/app-panels.test.tsx
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { CodedError } from '@baukit/type-guards';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ItemsFailure } from './app-panels';
@@ -5952,14 +5953,22 @@ it('shows a translated text and a retry instead of the error of the API', () => 
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
+it('says that the account changed when a request was stopped for it', () => {
+  render(
+    <ItemsFailure error={new CodedError('account_changed')} onRetry={() => Promise.resolve()} />,
+  );
+  expect(screen.getByRole('alert').textContent).toContain('Your account changed.');
+});
+
 it('shows nothing while the items are fine', () => {
   render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-=== 3597 web/src/app-panels.tsx
+=== 3749 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
@@ -6041,13 +6050,14 @@ export function ItemsFailure({
   readonly onRetry: () => Promise<unknown>;
 }): ReactElement | null {
   if (error === null) return null;
+  const { accountChanged, itemsFailed } = statusCopy();
   return (
     <LoadFailure
       onRetry={() => {
         void onRetry();
       }}
     >
-      {statusCopy().itemsFailed}
+      {isAccountChangedError(error) ? accountChanged : itemsFailed}
     </LoadFailure>
   );
 }
@@ -6398,7 +6408,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 892 web/src/localization/de.ts
+=== 959 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -6414,6 +6424,7 @@ export const germanCatalog = {
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
     itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    accountChanged: 'Dein Konto hat gewechselt. Lade das erneut.',
     retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
@@ -6425,7 +6436,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 761 web/src/localization/en.ts
+=== 823 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -6441,6 +6452,7 @@ export const englishCatalog = {
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
     itemsFailed: 'Could not load the items.',
+    accountChanged: 'Your account changed. Load this again.',
     retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
@@ -7091,7 +7103,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1711 web/src/settings/copy.ts
+=== 1783 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -7100,6 +7112,7 @@ import { COLOR_NAMES } from './accent-presets';
 const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
+  signingOut: 'Signing out…',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -7122,6 +7135,7 @@ const english = {
 const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
+  signingOut: 'Du wirst abgemeldet…',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

@@ -142,8 +142,9 @@ step_cli_fmt() {
 }
 step_cargo_deny() {
   cargo deny --manifest-path rust/Cargo.toml --config rust/deny.toml check
+  cargo deny --manifest-path rust/fuzz/Cargo.toml --config rust/deny.toml check
   cargo deny --manifest-path cli/Cargo.toml --config cli/deny.toml check
-  count checked 2 workspaces
+  count checked 3 workspaces
 }
 step_workflow_lint() {
   actionlint
@@ -487,18 +488,21 @@ step_model_traces() {
     --target-dir rust/target/model-traces --features "$features" "$@" \
     --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile model-traces
   count junit rust/target/nextest/model-traces/junit.xml
-  # C-02 in data-contracts and the account switch test in auth-native write ClientAccountSwitch traces, and
-  # the conformance kit in sync-client writes ClientSync traces, all through @baukit/trace-validation. They
-  # run against the built packages.
+  # C-02 in data-contracts and the account switch tests in auth-native and api-runtime write
+  # ClientAccountSwitch traces, and the conformance kit in sync-client writes ClientSync traces, all
+  # through @baukit/trace-validation. They run against the built packages.
   corepack pnpm --dir typescript install --frozen-lockfile
   (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
     --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
+    --filter '@baukit/api-runtime^...' \
     --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
+    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
+  BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/api-runtime exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   [ "$trace_check_jobs" -le 4 ] || trace_check_jobs=4

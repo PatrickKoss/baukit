@@ -7879,7 +7879,7 @@ export default function SignInScreen(): ReactElement {
   );
 }
 
-=== 1930 mobile/app/(tabs)/_layout.tsx
+=== 2089 mobile/app/(tabs)/_layout.tsx
 import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
@@ -7895,22 +7895,23 @@ import { useTheme } from '../../src/theme';
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
   const { t } = useTranslation('settings');
-  const { profile, signOutFailed } = useProfileMenu();
+  const { profile, signOutFailed, signingOut } = useProfileMenu();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
     <>
-      {signOutFailed ? (
+      {signingOut || signOutFailed ? (
         <Text
-          accessibilityRole="alert"
+          accessibilityRole={signingOut ? undefined : 'alert'}
+          accessibilityLiveRegion="polite"
           style={{
             backgroundColor: theme.color.background,
-            color: theme.color.error,
+            color: signingOut ? theme.color.text : theme.color.error,
             padding: theme.space.medium,
             paddingTop: insets.top + theme.space.medium,
           }}
         >
-          {t('signOutFailed')}
+          {signingOut ? t('signingOut') : t('signOutFailed')}
         </Text>
       ) : null}
       <Tabs
@@ -7932,7 +7933,7 @@ export default function TabLayout(): ReactElement {
   );
 }
 
-=== 1765 mobile/app/(tabs)/profile.tsx
+=== 1868 mobile/app/(tabs)/profile.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { Link } from 'expo-router';
@@ -7949,7 +7950,7 @@ export default function ProfileScreen(): ReactElement {
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const styles = createStyles(theme);
-  const { signOut, signOutFailed } = useSignOut();
+  const { signOut, signOutFailed, signingOut } = useSignOut();
   return (
     <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
       <Text accessibilityRole="header" style={styles.title}>
@@ -7969,7 +7970,12 @@ export default function ProfileScreen(): ReactElement {
           {t('signOutFailed')}
         </Text>
       ) : null}
-      <ActionButton label={t('menu.signOut')} onPress={signOut} secondary />
+      <ActionButton
+        label={signingOut ? t('signingOut') : t('menu.signOut')}
+        onPress={signOut}
+        disabled={signingOut}
+        secondary
+      />
     </ScrollView>
   );
 }
@@ -8061,10 +8067,11 @@ export function redirectSystemPath({
     : path;
 }
 
-=== 2993 mobile/app/_layout.tsx
+=== 3089 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import { unverifiedTokenAccount } from '@baukit/api-runtime';
+import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
@@ -8094,6 +8101,12 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
+  const persistence = {
+    profileId: profile?.id,
+    account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
+    sessionExpiredReason: auth.sessionExpiredReason,
+    erased: auth.erased,
+  };
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,
     profile?.id,
@@ -8108,8 +8121,7 @@ function AuthGate() {
       <AppNavigator
         signedIn={signedIn}
         authReady={auth.ready}
-        sessionExpiredReason={auth.sessionExpiredReason}
-        profileId={profile?.id}
+        persistence={persistence}
         profileError={error}
         onRetryProfile={retry}
       />
@@ -8120,15 +8132,13 @@ function AuthGate() {
 function AppNavigator({
   signedIn,
   authReady,
-  sessionExpiredReason,
-  profileId,
+  persistence,
   profileError,
   onRetryProfile,
 }: {
   readonly signedIn: boolean;
   readonly authReady: boolean;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-  readonly profileId: string | undefined;
+  readonly persistence: PersistenceSession;
   readonly profileError: Error | undefined;
   readonly onRetryProfile: () => void;
 }) {
@@ -8141,10 +8151,7 @@ function AppNavigator({
     headerTintColor: theme.color.text,
   };
   return (
-    <AuthenticatedLocalDataProvider
-      sessionExpiredReason={sessionExpiredReason}
-      profileId={profileId}
-    >
+    <AuthenticatedLocalDataProvider {...persistence}>
       {profileError === undefined ? null : (
         <ProfileFailure error={profileError} onRetry={onRetryProfile} />
       )}
@@ -8318,27 +8325,6 @@ export default (context: ConfigContext): ExpoConfig =>
   buildVariant === undefined
     ? baseConfig(context)
     : withBuildVariant(baseConfig(context), buildVariant, labSignIn(buildVariant));
-
-=== 3947 mobile/docs/local-data-retention.md
-# Local data retention
-
-This generated product uses **retain** as its logout policy. Logout unmounts user-scoped work, closes SQLite, resets in-memory state and analytics identity, then keeps the partition for the same server profile to reopen later.
-
-The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so even a device that missed the erasure opens a fresh database without restoring old data or an old outbox. The template confirms the profile before opening SQLite and rejects a `/me` response for another auth subject. Identity-scoped preference records also use the server profile ID.
-
-The profile-to-database registry is versioned and stored in Expo SecureStore, outside the domain database. A corrupt registry blocks initialization; it never falls back to a shared database. Database filenames contain a SHA-256 digest, not the profile ID. Expo Crypto supplies SHA-256 because React Native does not expose Web Crypto by default.
-
-Before sync adoption or pushing an outbox, compare the server profile ID with the partition's key through `recheckServerSubjectBeforeSyncAdoption`. The helper calls that key `subject`; pass the profile ID on both sides.
-
-A `session-expired` event with reason `profile_erased` closes and deletes the active database, removes its registry entry, and blocks local data. Other expiry reasons only close and block. `ScopedPersistenceLifecycle.handleProfileErased(subject)` keeps the last selected partition context after token clearing closes storage. It serializes erasure with other transitions and blocks with reason `profile-erased`. The `cleanup` field is `pending` while queued or running, `complete` after erasure or when there is no partition to erase, and `failed` if closing or erasing fails or no erase hook is configured. Only `cleanup === 'failed'` warrants a cleanup-failure alert. Failed cleanup preserves the registry entry and puts the cause in `error`; otherwise `error` holds a sign-in reminder. Selecting the erased profile again preserves the cleanup outcome and error.
-
-A device that never receives `profile_erased` keeps the old database on disk. It cannot reopen it under the new profile ID. To remove it, add a `countUnsentChanges` hook to the lifecycle in `src/local-data.ts` and call `purgeSignedOutPartitions({ unusedForMs })` with an age you choose. The generated lifecycle has no such hook, because only the product knows its outbox and drafts. Until you add it, the purge keeps every partition. `listSignedOutPartitions` and `deleteSignedOutPartition` let a person delete one account's data, and refuse to drop unsent changes without `discardUnsentChanges: true`. `LocalDataRetention` names logout policies; it does not implement cleanup.
-
-If logout changes to `delete`, close first, delete the database and active registry entry, and report deletion failures. For `quarantine`, keep the partition out of normal mounting until an explicit recovery or deletion flow exists. Add product tests for the selected policy.
-
-`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.
-
-`src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 
 === 1397 mobile/docs/store-checklist.md
 # Store checklist
@@ -10801,22 +10787,48 @@ const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
 export const apiBaseUrl: string =
   typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
-=== 1274 mobile/src/api-session.test.ts
+=== 2190 mobile/src/api-session.test.ts
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import {
   PersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
 
-import { apiSessionSubject, setApiSessionSubject } from './api-session';
+let mockSession: { readonly accessToken: string } | undefined;
+jest.mock('./auth', () => ({ authClient: { session: () => mockSession } }));
+
+import { apiSessionSubject, confirmApiSession } from './api-session';
+
+function confirm(profileId: string) {
+  mockSession = { accessToken: 'token' };
+  confirmApiSession({ accessToken: 'token', profileId });
+}
 
 afterEach(() => {
-  setApiSessionSubject(undefined);
+  mockSession = undefined;
+});
+
+describe('the profile of the API session', () => {
+  it.each([
+    ['another account signs in', { accessToken: 'token-of-another-account' }],
+    ['the session ends', undefined],
+  ])('is unset in the tick in which %s', (_change, next) => {
+    confirm('profile-a');
+    expect(apiSessionSubject()).toBe('profile-a');
+    mockSession = next;
+    expect(apiSessionSubject()).toBeUndefined();
+  });
+
+  it('ignores a confirmation for a token the session no longer has', () => {
+    mockSession = { accessToken: 'token-of-another-account' };
+    confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
+    expect(apiSessionSubject()).toBeUndefined();
+  });
 });
 
 describe('sync adoption token fence', () => {
   it('refuses adoption when the API session belongs to another profile', async () => {
-    setApiSessionSubject('profile-b');
+    confirm('profile-b');
     const adopt = jest.fn();
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
@@ -10830,7 +10842,7 @@ describe('sync adoption token fence', () => {
   });
 
   it('adopts when the API session matches the partition', async () => {
-    setApiSessionSubject('profile-a');
+    confirm('profile-a');
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
         partitionSubject: 'profile-a',
@@ -10842,16 +10854,30 @@ describe('sync adoption token fence', () => {
   });
 });
 
-=== 344 mobile/src/api-session.ts
-let confirmedProfileId: string | undefined;
+=== 770 mobile/src/api-session.ts
+import { authClient } from './auth';
 
-/** Stamps API requests with the confirmed profile so stale 401s cannot sign out a newer one. */
-export function setApiSessionSubject(profileId: string | undefined): void {
-  confirmedProfileId = profileId;
+interface ConfirmedSession {
+  readonly accessToken: string;
+  readonly profileId: string;
 }
 
+let confirmed: ConfirmedSession | undefined;
+
+/** Binds API requests to the profile the server confirmed for this access token. */
+export function confirmApiSession(session: ConfirmedSession): void {
+  confirmed = session;
+}
+
+/**
+ * The confirmed profile of the current session. It reads the session on every call, so it is unset
+ * from the tick in which the token changes until the server confirms the new one.
+ */
 export function apiSessionSubject(): string | undefined {
-  return confirmedProfileId;
+  if (confirmed === undefined) return undefined;
+  return authClient.session()?.accessToken === confirmed.accessToken
+    ? confirmed.profileId
+    : undefined;
 }
 
 === 515 mobile/src/api-status.ts
@@ -11414,17 +11440,27 @@ export const authStorage: SecureStoragePort = {
   },
 };
 
-=== 2002 mobile/src/authenticated-api.ts
+=== 2372 mobile/src/authenticated-api.ts
 import { createApiRuntime } from '@baukit/api-runtime';
 import type {
   ApiEnvironmentConfig,
   ApiRuntime,
   ApiRuntimeOptions,
   FetchImplementation,
+  TokenAccount,
 } from '@baukit/api-runtime';
 
+/** The profile the server erased, as the refused request knew it. */
+export interface ErasedProfile {
+  readonly profileId?: string | undefined;
+  readonly account?: TokenAccount | undefined;
+}
+
 export interface AuthTokenClient {
-  clearSession(options?: { readonly reason?: 'profile_erased' }): void | Promise<void>;
+  clearSession(options?: {
+    readonly reason?: 'profile_erased';
+    readonly erased?: ErasedProfile;
+  }): void | Promise<void>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
 }
 
@@ -11433,7 +11469,7 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
-  /** Confirmed profile ID; a 401 from an earlier profile's request fires no signal. */
+  /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject?: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }
@@ -11450,8 +11486,11 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
       ? {}
       : { traceparentProvider: options.traceparentProvider }),
     tokenProvider: async () => (await options.auth.accessToken()) ?? null,
-    onProfileErased: async () => {
-      await options.auth.clearSession({ reason: 'profile_erased' });
+    onProfileErased: async ({ subject, refusedAccount }) => {
+      await options.auth.clearSession({
+        reason: 'profile_erased',
+        erased: { profileId: subject, account: refusedAccount },
+      });
       await options.onProfileErased?.();
     },
     onUnauthorized: async ({ canRetry }) => {
@@ -11883,13 +11922,12 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3782 mobile/src/local-data.ts
+=== 3368 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
   type PropsWithChildren,
   useContext,
-  useEffect,
   type ReactElement,
 } from 'react';
 import * as Crypto from 'expo-crypto';
@@ -11900,12 +11938,14 @@ import {
   type OpenScopedPersistenceContext,
   SecureStoreScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
-import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
 import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { Item } from './api';
-import { setApiSessionSubject } from './api-session';
 import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
@@ -11966,22 +12006,14 @@ export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
 
 const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
 
-interface AuthenticatedLocalDataProviderProps extends PropsWithChildren {
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-}
+type AuthenticatedLocalDataProviderProps = PropsWithChildren<PersistenceSession>;
 
 /** Retain is the generated default; see docs/local-data-retention.md. */
 export function AuthenticatedLocalDataProvider({
   children,
-  profileId,
-  sessionExpiredReason,
+  ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
-  const apiSubject = sessionExpiredReason === undefined ? profileId : undefined;
-  useEffect(() => {
-    setApiSessionSubject(apiSubject);
-  }, [apiSubject]);
-  const localData = useSessionPersistence(localDataLifecycle, { profileId, sessionExpiredReason });
+  const localData = useSessionPersistence(localDataLifecycle, session);
   return createElement(AuthenticatedLocalDataContext.Provider, { value: localData }, children);
 }
 
@@ -12015,7 +12047,7 @@ it('has the same settings texts in German as in English', () => {
   expect(compareCatalogKeys(englishSettings, germanSettings)).toEqual({ missing: [], extra: [] });
 });
 
-=== 1060 mobile/src/localization/de.ts
+=== 1127 mobile/src/localization/de.ts
 import { germanErasureCopy } from '../delete-profile-copy';
 
 export const germanCatalog = {
@@ -12045,12 +12077,13 @@ export const germanCatalog = {
       'Die App hatte einen unerwarteten Fehler. Versuche es erneut, um diese Ansicht neu zu laden.',
     retry: 'Erneut versuchen',
     profileFailed: 'Dein Konto wurde nicht geladen. Du bist weiterhin angemeldet.',
+    accountChanged: 'Dein Konto hat gewechselt. Lade das erneut.',
     accountMismatch:
       'Der Server hat für ein anderes Konto geantwortet. Melde dich ab und wieder an.',
   },
 } as const;
 
-=== 923 mobile/src/localization/en.ts
+=== 985 mobile/src/localization/en.ts
 import { englishErasureCopy } from '../delete-profile-copy';
 
 export const englishCatalog = {
@@ -12079,6 +12112,7 @@ export const englishCatalog = {
     crashedDetail: 'The app hit an unexpected error. Try again to reload this screen.',
     retry: 'Try again',
     profileFailed: 'Could not load your account. You are still signed in.',
+    accountChanged: 'Your account changed. Load this again.',
     accountMismatch: 'The server answered for another account. Sign out and sign in again.',
   },
 } as const;
@@ -12263,13 +12297,13 @@ export function createProductPersistenceLifecycle<TPersistence extends ClosableS
   });
 }
 
-=== 785 mobile/src/preference-sign-out.test.ts
+=== 1606 mobile/src/preference-sign-out.test.ts
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { signOutWithPreferenceReset } from './preference-sign-out';
 
 describe('preference sign-out', () => {
-  it('resets the preference identity before signing out', async () => {
+  it('resets the preference identity after signing out', async () => {
     const events: string[] = [];
     const resetPreferenceIdentity = jest.fn(() => {
       events.push('preferences:reset');
@@ -12283,19 +12317,49 @@ describe('preference sign-out', () => {
     await expect(signOutWithPreferenceReset({ resetPreferenceIdentity, signOut })).resolves.toEqual(
       { providerLogout: 'completed' },
     );
-    expect(events).toEqual(['preferences:reset', 'auth:sign-out']);
+    expect(events).toEqual(['auth:sign-out', 'preferences:reset']);
+  });
+
+  it('keeps the preferences of an account that is still signed in', async () => {
+    const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
+
+    await expect(
+      signOutWithPreferenceReset({
+        resetPreferenceIdentity,
+        signOut: () => Promise.resolve(undefined),
+      }),
+    ).rejects.toThrow('The account is still signed in.');
+
+    expect(resetPreferenceIdentity).not.toHaveBeenCalled();
+  });
+
+  it('keeps the preferences of an account that signed in meanwhile', async () => {
+    const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
+
+    await signOutWithPreferenceReset({
+      resetPreferenceIdentity,
+      signOut: () => Promise.resolve({ providerLogout: 'unavailable', anotherSignedIn: true }),
+    });
+
+    expect(resetPreferenceIdentity).not.toHaveBeenCalled();
   });
 });
 
-=== 352 mobile/src/preference-sign-out.ts
-import type { SignOutResult } from '@baukit/auth-native';
+=== 634 mobile/src/preference-sign-out.ts
+import type { SignOutOutcome } from './auth';
 
+/**
+ * Rejects and keeps the preferences of the account when it is still signed in. The preferences of an
+ * account that signed in meanwhile stay too.
+ */
 export async function signOutWithPreferenceReset(options: {
   readonly resetPreferenceIdentity: () => Promise<void>;
-  readonly signOut: () => Promise<SignOutResult | undefined>;
-}): Promise<SignOutResult | undefined> {
-  await options.resetPreferenceIdentity();
-  return options.signOut();
+  readonly signOut: () => Promise<SignOutOutcome | undefined>;
+}): Promise<SignOutOutcome> {
+  const result = await options.signOut();
+  if (result === undefined) throw new Error('The account is still signed in.');
+  if (result.anotherSignedIn !== true) await options.resetPreferenceIdentity();
+  return result;
 }
 
 === 2114 mobile/src/privacy-manifest.test.ts
@@ -12375,14 +12439,20 @@ export const VARIANT_PUBLIC_INPUTS = [
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
 
-=== 1365 mobile/src/profile-failure.tsx
+=== 1618 mobile/src/profile-failure.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { isPersistenceIdentityMismatchError } from '@baukit/data-contracts';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from './action-button';
 import { useTheme, type AppTheme } from './theme';
+
+function failureMessage(error: Error): 'accountChanged' | 'accountMismatch' | 'profileFailed' {
+  if (isAccountChangedError(error)) return 'accountChanged';
+  return isPersistenceIdentityMismatchError(error) ? 'accountMismatch' : 'profileFailed';
+}
 
 /** Says that the profile of the signed-in account did not load, and loads it again. */
 export function ProfileFailure({
@@ -12395,7 +12465,7 @@ export function ProfileFailure({
   const { t } = useTranslation('status');
   const { theme } = useTheme();
   const styles = createStyles(theme);
-  const message = isPersistenceIdentityMismatchError(error) ? 'accountMismatch' : 'profileFailed';
+  const message = failureMessage(error);
   return (
     <View accessibilityRole="alert" style={styles.banner}>
       <Text accessibilityLiveRegion="assertive" style={styles.message}>
@@ -12419,7 +12489,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1531 mobile/src/profile-menu.tsx
+=== 1801 mobile/src/profile-menu.tsx
 import { useAsyncAction } from '@baukit/async/react';
 import type { NavigationProfile } from '@baukit/navigation';
 import { useTranslation } from 'react-i18next';
@@ -12429,8 +12499,12 @@ import { useAuth } from './auth';
 import { signOutWithPreferenceReset } from './preference-sign-out';
 import type { AppRoute } from './routes';
 
-/** Signs out and clears the preferences of the account from the screen first. */
-export function useSignOut(): { readonly signOut: () => void; readonly signOutFailed: boolean } {
+/** Signs out and then clears the preferences of the account from the screen. */
+export function useSignOut(): {
+  readonly signOut: () => void;
+  readonly signOutFailed: boolean;
+  readonly signingOut: boolean;
+} {
   const auth = useAuth();
   const { resetPreferenceIdentity } = useAppPreferences();
   const { run, state } = useAsyncAction(() =>
@@ -12441,6 +12515,7 @@ export function useSignOut(): { readonly signOut: () => void; readonly signOutFa
       run();
     },
     signOutFailed: state.status === 'failed',
+    signingOut: auth.signingOut === true || state.status === 'running',
   };
 }
 
@@ -12448,115 +12523,29 @@ export function useSignOut(): { readonly signOut: () => void; readonly signOutFa
 export function useProfileMenu(): {
   readonly profile: NavigationProfile<AppRoute>;
   readonly signOutFailed: boolean;
+  readonly signingOut: boolean;
 } {
   const { t } = useTranslation('settings');
-  const { signOut, signOutFailed } = useSignOut();
+  const { signOut, signOutFailed, signingOut } = useSignOut();
   return {
     signOutFailed,
+    signingOut,
     profile: {
       label: t('menu.profile'),
       initials: 'A',
       menu: [
         { id: 'profile', label: t('menu.profile'), href: '/profile' },
         { id: 'settings', label: t('menu.settings'), href: '/settings' },
-        { id: 'sign-out', label: t('menu.signOut'), onSelect: signOut },
+        {
+          id: 'sign-out',
+          label: signingOut ? t('signingOut') : t('menu.signOut'),
+          disabled: signingOut,
+          onSelect: signOut,
+        },
       ],
     },
   };
 }
-
-=== 3473 mobile/src/profile-navigation.test.tsx
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
-import ProfileScreen from '../app/(tabs)/profile';
-import { useAuth } from './auth';
-import { defaultAppPreferences } from './app-preferences';
-import { useProfileMenu } from './profile-menu';
-import { initializeI18n } from './localization/i18n';
-
-jest.mock('./auth', () => ({ useAuth: jest.fn() }));
-jest.mock('./app-shell', () => ({ useAppPreferences: jest.fn() }));
-jest.mock('./theme', () => {
-  const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
-});
-
-import { useAppPreferences } from './app-shell';
-
-const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
-const signOut = jest.fn(() => Promise.resolve({ providerLogout: 'completed' } as const));
-beforeEach(async () => {
-  await initializeI18n('en');
-  jest.clearAllMocks();
-  jest.mocked(useAuth).mockReturnValue({
-    providerLabel: 'local Keycloak',
-    subject: 'subject-123',
-    ready: true,
-    sessionExpired: false,
-    signIn: jest.fn(() => Promise.resolve(undefined)),
-    signOut,
-  });
-  jest.mocked(useAppPreferences).mockReturnValue({
-    analytics: undefined,
-    consent: defaultAppPreferences.analyticsConsent,
-    preferences: defaultAppPreferences,
-    setConsent: jest.fn(() => Promise.resolve()),
-    updatePreferences: jest.fn(() => Promise.resolve(defaultAppPreferences)),
-    resetPreferenceIdentity,
-  });
-});
-
-it('shows the profile identity and resets preferences before signing out', async () => {
-  await render(<ProfileScreen />);
-  expect(screen.getByText('Signed in as subject-123')).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
-  await waitFor(() => {
-    expect(signOut).toHaveBeenCalledTimes(1);
-  });
-  expect(resetPreferenceIdentity).toHaveBeenCalledTimes(1);
-  expect(resetPreferenceIdentity.mock.invocationCallOrder[0]).toBeLessThan(
-    signOut.mock.invocationCallOrder[0] ?? 0,
-  );
-});
-
-it('shows a preference reset failure and keeps the user signed in', async () => {
-  resetPreferenceIdentity.mockRejectedValueOnce(new Error('disk I/O error'));
-  await render(<ProfileScreen />);
-  await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
-  expect(await screen.findByText('Could not sign out. Try again.')).toBeOnTheScreen();
-  expect(screen.queryByText('disk I/O error')).toBeNull();
-  expect(signOut).not.toHaveBeenCalled();
-});
-
-it('lists the profile and the settings before sign out', async () => {
-  const { result } = await renderHook(() => useProfileMenu());
-  expect(result.current.profile.menu?.map(({ label }) => label)).toEqual([
-    'Profile',
-    'App settings',
-    'Sign out',
-  ]);
-  await act(() => {
-    result.current.profile.menu?.at(-1)?.onSelect?.();
-  });
-  await waitFor(() => {
-    expect(signOut).toHaveBeenCalledTimes(1);
-  });
-});
-
-it('reports a failed sign-out from the menu', async () => {
-  resetPreferenceIdentity.mockRejectedValueOnce(new Error('disk I/O error'));
-  const { result } = await renderHook(() => useProfileMenu());
-  await act(() => {
-    result.current.profile.menu?.at(-1)?.onSelect?.();
-  });
-  await waitFor(() => {
-    expect(result.current.signOutFailed).toBe(true);
-  });
-});
-
-it('links to profile deletion', async () => {
-  await render(<ProfileScreen />);
-  expect(screen.getByRole('link', { name: 'Delete profile' })).toBeOnTheScreen();
-});
 
 === 918 mobile/src/purchases.ts
 import Constants from 'expo-constants';
@@ -12875,7 +12864,7 @@ export function titledScreenStyles(theme: AppTheme): TitledScreenStyles {
   });
 }
 
-=== 3166 mobile/src/server-profile.ts
+=== 3297 mobile/src/server-profile.ts
 import { useCallback, useEffect, useState } from 'react';
 import {
   isApiError,
@@ -12887,6 +12876,7 @@ import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 import { currentUser, type CurrentUser } from './api';
+import { confirmApiSession } from './api-session';
 
 const TEMPORARY_STATUSES = new Set([429, 502, 503, 504]);
 /** Half of the wait is fixed and half is random, so the waits grow from 1 s to 30 s. */
@@ -12935,11 +12925,12 @@ export function useServerProfile(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const accept = (profile: CurrentUser) => {
       if (!active) return;
-      setState(
-        profile.subject === subject
-          ? { accessToken, subject, profile }
-          : { accessToken, subject, error: new PersistenceIdentityMismatchError() },
-      );
+      if (profile.subject !== subject) {
+        setState({ accessToken, subject, error: new PersistenceIdentityMismatchError() });
+        return;
+      }
+      confirmApiSession({ accessToken, profileId: profile.id });
+      setState({ accessToken, subject, profile });
     };
     const reject = (cause: unknown) => {
       if (!active) return;
@@ -13294,7 +13285,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2069 mobile/src/settings/copy.ts
+=== 2141 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -13305,6 +13296,7 @@ export const englishSettings = {
   choiceHint: 'The app saves your choice at once',
   saveFailed: 'Could not save your choice. Try again.',
   signedInAs: 'Signed in as {{subject}}',
+  signingOut: 'Signing out…',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -13332,6 +13324,7 @@ export const germanSettings = {
   choiceHint: 'Die App speichert deine Auswahl sofort',
   saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
   signedInAs: 'Angemeldet als {{subject}}',
+  signingOut: 'Du wirst abgemeldet…',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
@@ -13735,8 +13728,8 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   }, [authReady, pathname, returnTo, router, signedIn]);
 }
 
-=== 1219 mobile/src/tab-layout.test.tsx
-import { render } from '@testing-library/react-native';
+=== 1837 mobile/src/tab-layout.test.tsx
+import { render, screen } from '@testing-library/react-native';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13759,8 +13752,9 @@ jest.mock('./theme', () => ({
   }),
 }));
 
+const mockSignOut = { signOutFailed: false, signingOut: false };
 jest.mock('./profile-menu', () => ({
-  useProfileMenu: () => ({ profile: { label: 'Profile', initials: 'A' }, signOutFailed: false }),
+  useProfileMenu: () => ({ profile: { label: 'Profile', initials: 'A' }, ...mockSignOut }),
 }));
 
 beforeEach(async () => {
@@ -13773,6 +13767,18 @@ it.each([0, 36])('places tab scenes below the %s dp top inset', async (top) => {
   expect(jest.mocked(Tabs).mock.calls[0]?.[0]).toMatchObject({
     screenOptions: { sceneStyle: { paddingTop: top } },
   });
+});
+
+it('says on every tab that the sign-out runs or failed', async () => {
+  jest.mocked(useSafeAreaInsets).mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
+  mockSignOut.signingOut = true;
+  const { rerender } = await render(<TabLayout />);
+  expect(screen.getByText('Signing out…')).toBeOnTheScreen();
+
+  Object.assign(mockSignOut, { signOutFailed: true, signingOut: false });
+  await rerender(<TabLayout />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not sign out. Try again.');
+  mockSignOut.signOutFailed = false;
 });
 
 === 3921 mobile/src/telemetry.test.tsx
@@ -16373,25 +16379,6 @@ describe('module preloads', () => {
     expect(scripts).not.toContain('__vite__mapDeps');
   });
 });
-
-=== 3756 web/docs/local-data-retention.md
-# Local data retention
-
-This generated product uses **retain** as its logout policy. Logout disables user-scoped queries, resets the query cache and analytics identity, and keeps the partition for the same server profile to reopen later.
-
-The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so this device opens a fresh partition without restoring the erased profile's data or outbox. Confirm the profile on the server before opening local data.
-
-The versioned profile-to-store registry lives in localStorage, outside any future Dexie/domain database. Corrupt metadata blocks initialization; it never falls back to a shared cache. Store names use Web Crypto SHA-256 and do not disclose the profile ID. Older browsers need a standards-compatible `crypto.subtle` polyfill before authenticated local data can initialize.
-
-The starter has only an in-memory TanStack Query cache. If you add Dexie, open the derived `storeName` inside `src/local-data.ts`, close it from the returned partition, and delete it in the lifecycle's `erase` hook. Before sync adoption or an outbox push, compare the server profile ID with the partition's key through `recheckServerSubjectBeforeSyncAdoption`. The helper calls that key `subject`; pass the profile ID on both sides.
-
-A `session-expired` event with reason `profile_erased` blocks local access, erases the active partition, and removes its registry entry. Other expiry reasons only close and block. `ScopedPersistenceLifecycle.handleProfileErased(subject)` keeps the last selected partition context after token clearing closes storage. It serializes erasure with other transitions and blocks with reason `profile-erased`. The `cleanup` field is `pending` while queued or running, `complete` after erasure or when there is no partition to erase, and `failed` if closing or erasing fails or no erase hook is configured. Only `cleanup === 'failed'` warrants a cleanup-failure alert. Failed cleanup preserves the registry entry and puts the cause in `error`; otherwise `error` holds a sign-in reminder. Selecting the erased profile again preserves the cleanup outcome and error.
-
-A device that never receives `profile_erased` keeps the old partition on disk. It cannot reopen it under the new profile ID. To remove it, add a `countUnsentChanges` hook to the lifecycle in `src/local-data.ts` and call `purgeSignedOutPartitions({ unusedForMs })` with an age you choose. The generated lifecycle has no such hook, because only the product knows its outbox and drafts. Until you add it, the purge keeps every partition. `listSignedOutPartitions` and `deleteSignedOutPartition` let a person delete one account's data, and refuse to drop unsent changes without `discardUnsentChanges: true`. `LocalDataRetention` names logout policies; it does not implement cleanup.
-
-`src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle finishes the wipe on the next start, whoever signs in or nobody. It wipes unsent changes too, because the person deleted the account. A crash after the marker but before the server call has the same effect on this device, while the account still exists on the server. Pass `profileId` to `deleteProfile` so the marker is set.
-
-`src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.
 
 === 454 web/e2e/explore/spec.ts
 import { englishCatalog } from '../../src/localization/en.ts';
@@ -19143,22 +19130,22 @@ import { runtimeConfig } from './runtime-config';
 /** The backend origin that serves the API and `/auth/session/*`. */
 export const apiBaseUrl: string = runtimeConfig().apiUrl;
 
-=== 1263 web/src/api-session.test.ts
+=== 1257 web/src/api-session.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
 
-import { apiSessionSubject, setApiSessionSubject } from './api-session';
+import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
 
 afterEach(() => {
-  setApiSessionSubject(undefined);
+  endApiSession();
 });
 
 describe('sync adoption token fence', () => {
   it('refuses adoption when the API session belongs to another profile', async () => {
-    setApiSessionSubject('profile-b');
+    confirmApiSession()('profile-b');
     const adopt = vi.fn();
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
@@ -19172,7 +19159,7 @@ describe('sync adoption token fence', () => {
   });
 
   it('adopts when the API session matches the partition', async () => {
-    setApiSessionSubject('profile-a');
+    confirmApiSession()('profile-a');
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
         partitionSubject: 'profile-a',
@@ -19184,14 +19171,33 @@ describe('sync adoption token fence', () => {
   });
 });
 
-=== 344 web/src/api-session.ts
+=== 901 web/src/api-session.ts
+let session = 0;
 let confirmedProfileId: string | undefined;
 
-/** Stamps API requests with the confirmed profile so stale 401s cannot sign out a newer one. */
-export function setApiSessionSubject(profileId: string | undefined): void {
-  confirmedProfileId = profileId;
+/**
+ * Unbinds API requests from the profile. Call it in the tick in which the session changes or ends,
+ * because the next request already gets the new token.
+ */
+export function endApiSession(): void {
+  session += 1;
+  confirmedProfileId = undefined;
 }
 
+/**
+ * Starts to confirm the profile of the current session. The returned function binds API requests to
+ * it, or returns `false` when the session changed in the meantime.
+ */
+export function confirmApiSession(): (profileId: string) => boolean {
+  const confirmedIn = session;
+  return (profileId) => {
+    if (confirmedIn !== session) return false;
+    confirmedProfileId = profileId;
+    return true;
+  };
+}
+
+/** The confirmed profile. It is unset until the server confirms the session. */
 export function apiSessionSubject(): string | undefined {
   return confirmedProfileId;
 }
@@ -19232,7 +19238,7 @@ export function useApiAvailability(store: ApiAvailabilityStore = apiAvailability
   return useSyncExternalStore(store.subscribe, store.retryAt, store.retryAt);
 }
 
-=== 3837 web/src/api.test.ts
+=== 3908 web/src/api.test.ts
 import { createApiRuntime, MockFetch } from '@baukit/api-runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -19346,7 +19352,10 @@ describe('currentUser', () => {
 
     await expect(api.currentUser()).rejects.toMatchObject({ code: 'profile_erased' });
 
-    expect(clear).toHaveBeenCalledWith({ reason: 'profile_erased' });
+    expect(clear).toHaveBeenCalledWith({
+      reason: 'profile_erased',
+      erased: { profileId: undefined, account: undefined },
+    });
     expect(replace).not.toHaveBeenCalled();
   });
 });
@@ -19516,10 +19525,11 @@ export function AppLink({
   );
 }
 
-=== 901 web/src/app-panels.test.tsx
+=== 1231 web/src/app-panels.test.tsx
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { CodedError } from '@baukit/type-guards';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ItemsFailure } from './app-panels';
@@ -19537,14 +19547,22 @@ it('shows a translated text and a retry instead of the error of the API', () => 
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
+it('says that the account changed when a request was stopped for it', () => {
+  render(
+    <ItemsFailure error={new CodedError('account_changed')} onRetry={() => Promise.resolve()} />,
+  );
+  expect(screen.getByRole('alert').textContent).toContain('Your account changed.');
+});
+
 it('shows nothing while the items are fine', () => {
   render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-=== 3597 web/src/app-panels.tsx
+=== 3749 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
@@ -19626,13 +19644,14 @@ export function ItemsFailure({
   readonly onRetry: () => Promise<unknown>;
 }): ReactElement | null {
   if (error === null) return null;
+  const { accountChanged, itemsFailed } = statusCopy();
   return (
     <LoadFailure
       onRetry={() => {
         void onRetry();
       }}
     >
-      {statusCopy().itemsFailed}
+      {isAccountChangedError(error) ? accountChanged : itemsFailed}
     </LoadFailure>
   );
 }
@@ -19850,17 +19869,27 @@ import { createProductionSignIn } from './sign-in/production';
 export const authClient: SignInPort =
   runtimeConfig().localOidcIssuer === undefined ? createProductionSignIn() : createLocalSignIn();
 
-=== 2002 web/src/authenticated-api.ts
+=== 2372 web/src/authenticated-api.ts
 import { createApiRuntime } from '@baukit/api-runtime';
 import type {
   ApiEnvironmentConfig,
   ApiRuntime,
   ApiRuntimeOptions,
   FetchImplementation,
+  TokenAccount,
 } from '@baukit/api-runtime';
 
+/** The profile the server erased, as the refused request knew it. */
+export interface ErasedProfile {
+  readonly profileId?: string | undefined;
+  readonly account?: TokenAccount | undefined;
+}
+
 export interface AuthTokenClient {
-  clearSession(options?: { readonly reason?: 'profile_erased' }): void | Promise<void>;
+  clearSession(options?: {
+    readonly reason?: 'profile_erased';
+    readonly erased?: ErasedProfile;
+  }): void | Promise<void>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
 }
 
@@ -19869,7 +19898,7 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
-  /** Confirmed profile ID; a 401 from an earlier profile's request fires no signal. */
+  /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject?: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }
@@ -19886,8 +19915,11 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
       ? {}
       : { traceparentProvider: options.traceparentProvider }),
     tokenProvider: async () => (await options.auth.accessToken()) ?? null,
-    onProfileErased: async () => {
-      await options.auth.clearSession({ reason: 'profile_erased' });
+    onProfileErased: async ({ subject, refusedAccount }) => {
+      await options.auth.clearSession({
+        reason: 'profile_erased',
+        erased: { profileId: subject, account: refusedAccount },
+      });
       await options.onProfileErased?.();
     },
     onUnauthorized: async ({ canRetry }) => {
@@ -19959,7 +19991,7 @@ export function ConsentNoticeText({
   );
 }
 
-=== 2646 web/src/consent-startup.test.tsx
+=== 2697 web/src/consent-startup.test.tsx
 // @vitest-environment jsdom
 
 import { QueryClient } from '@tanstack/react-query';
@@ -19983,6 +20015,7 @@ vi.mock('./auth', () => ({
     handleCallback: mocks.handleCallback,
     hasSession: mocks.hasSession,
     session: () => Promise.resolve(undefined),
+    accessToken: () => Promise.resolve(undefined),
     subscribeSessionExpired: () => () => undefined,
   },
 }));
@@ -20461,18 +20494,20 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 2103 web/src/local-data.ts
-import { useEffect, useMemo } from 'react';
+=== 1761 web/src/local-data.ts
+import { useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import {
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
-import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
-import type { SessionExpiredReason } from '@baukit/auth-web';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
-import { setApiSessionSubject } from './api-session';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -20492,8 +20527,7 @@ export type AuthenticatedLocalData = SessionPersistence<CachePartition>;
 
 /** Retain is the generated default; add Dexie opening inside `open` when persistence is added. */
 export function useAuthenticatedLocalData(
-  profileId: string | undefined,
-  sessionExpiredReason: SessionExpiredReason | undefined,
+  session: PersistenceSession,
   queryClient: QueryClient,
 ): AuthenticatedLocalData {
   const lifecycle = useMemo(
@@ -20514,14 +20548,10 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  const apiSubject = sessionExpiredReason === undefined ? profileId : undefined;
-  useEffect(() => {
-    setApiSessionSubject(apiSubject);
-  }, [apiSubject]);
-  return useSessionPersistence(lifecycle, { profileId, sessionExpiredReason });
+  return useSessionPersistence(lifecycle, session);
 }
 
-=== 892 web/src/localization/de.ts
+=== 959 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -20537,6 +20567,7 @@ export const germanCatalog = {
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
     itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    accountChanged: 'Dein Konto hat gewechselt. Lade das erneut.',
     retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
@@ -20548,7 +20579,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 761 web/src/localization/en.ts
+=== 823 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -20564,6 +20595,7 @@ export const englishCatalog = {
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
     itemsFailed: 'Could not load the items.',
+    accountChanged: 'Your account changed. Load this again.',
     retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
@@ -20742,23 +20774,34 @@ export function createProductPersistenceLifecycle<TPersistence extends ClosableS
 === 44 web/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 
-=== 1144 web/src/profile-menu.test.ts
+=== 1513 web/src/profile-menu.test.ts
 import { resolveActiveMenuEntry } from '@baukit/navigation';
 import { expect, it, vi } from 'vitest';
 
 import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
 
+const SIGNED_IN = { authenticated: true, signingOut: false, signOut: vi.fn() };
+
 it('puts sign out last and leaves it out while signed out', () => {
   const signOut = vi.fn(() => Promise.resolve());
-  const { menu } = profileMenu(settingsCopy.de.menu, { authenticated: true, signOut });
+  const { menu } = profileMenu(settingsCopy.de, { ...SIGNED_IN, signOut });
 
   expect(menu?.map(({ label }) => label)).toEqual(['Profil', 'App-Einstellungen', 'Abmelden']);
   menu?.at(-1)?.onSelect?.();
   expect(signOut).toHaveBeenCalledOnce();
 
-  const signedOut = profileMenu(settingsCopy.en.menu, { authenticated: false, signOut });
+  const signedOut = profileMenu(settingsCopy.en, { ...SIGNED_IN, authenticated: false, signOut });
   expect(signedOut.menu?.map(({ id }) => id)).toEqual(['profile', 'settings']);
+});
+
+it.each([
+  ['en', 'Signing out…'],
+  ['de', 'Du wirst abgemeldet…'],
+] as const)('disables sign out while it runs (%s)', (language, label) => {
+  const { menu } = profileMenu(settingsCopy[language], { ...SIGNED_IN, signingOut: true });
+
+  expect(menu?.at(-1)).toMatchObject({ id: 'sign-out', label, disabled: true });
 });
 
 it.each([
@@ -20767,12 +20810,12 @@ it.each([
   ['/?page=settings', 'settings'],
   ['/?page=settings#settings-about-title', 'settings'],
 ])('marks the entry of the page at %s', (address, current) => {
-  const { menu } = profileMenu(settingsCopy.en.menu, { authenticated: true, signOut: vi.fn() });
+  const { menu } = profileMenu(settingsCopy.en, SIGNED_IN);
 
   expect(resolveActiveMenuEntry(menu ?? [], address)?.id).toBe(current);
 });
 
-=== 1147 web/src/profile-menu.ts
+=== 1292 web/src/profile-menu.ts
 import type { NavigationProfile } from '@baukit/navigation';
 import type { SettingsLabels } from '@baukit/preferences-core/settings';
 
@@ -20784,12 +20827,13 @@ const PROFILE_HREF = '/#identity-title';
 
 /** The menu behind the avatar. The app's own entries go before sign out, which stays last. */
 export function profileMenu(
-  labels: SettingsLabels['menu'],
-  session: Pick<AuthSession, 'authenticated' | 'signOut'>,
+  { menu: labels, signingOut }: Pick<SettingsLabels, 'menu'> & { readonly signingOut: string },
+  session: Pick<AuthSession, 'authenticated' | 'signOut' | 'signingOut'>,
 ): NavigationProfile<AppRoute> {
   const signOut = {
     id: 'sign-out',
-    label: labels.signOut,
+    label: session.signingOut ? signingOut : labels.signOut,
+    disabled: session.signingOut,
     onSelect: () => {
       void session.signOut();
     },
@@ -21348,7 +21392,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1711 web/src/settings/copy.ts
+=== 1783 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -21357,6 +21401,7 @@ import { COLOR_NAMES } from './accent-presets';
 const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
+  signingOut: 'Signing out…',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -21379,6 +21424,7 @@ const english = {
 const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
+  signingOut: 'Du wirst abgemeldet…',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',
@@ -21581,9 +21627,9 @@ export function createLocalSignIn(environment?: BrowserSessionEnvironment): Sign
   });
 }
 
-=== 867 web/src/sign-in/port.ts
+=== 1032 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
-import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
 export type { SignInSession } from '@baukit/api-runtime';
 
@@ -21593,7 +21639,8 @@ export interface SignInPort {
   readonly hasSession: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
   readonly signIn: () => Promise<void>;
-  readonly signOut: () => Promise<boolean>;
+  /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
+  readonly signOut: (options?: Pick<LogoutOptions, 'onSignedOut'>) => Promise<boolean>;
   readonly accessToken: (options?: {
     readonly forceRefresh?: boolean;
   }) => Promise<string | undefined>;
@@ -21715,9 +21762,9 @@ export function createProductionSignIn(): SignInPort {
   );
 }
 
-=== 1847 web/src/sign-in/provider-client.ts
+=== 1920 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
 import type { SignInPort } from './port';
 
@@ -21728,7 +21775,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
-  logout(): Promise<boolean>;
+  logout(options?: Pick<LogoutOptions, 'onSignedOut'>): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
 
@@ -21745,7 +21792,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
     signIn: () => client().login(),
-    signOut: () => (inBrowser() ? client().logout() : Promise.resolve(false)),
+    signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
     accessToken,
     session: async () => {
       const token = await accessToken();
