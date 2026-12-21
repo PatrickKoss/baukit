@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import re
@@ -753,6 +754,7 @@ class TemplateBuildIosTest(unittest.TestCase):
         self.events = self.root / "events"
         self.events.touch()
         self.render_script()
+        shutil.copy(TEMPLATES / "scripts/qa/default-build-variant.py", self.scripts)
         self.tool("uname", '[[ "$1" == -m ]] && echo arm64 || echo Darwin')
         self.tool("corepack", "exit 0")
         self.tool("node", 'printf "node %s\\n" "$*" >> "$EVENTS"')
@@ -917,6 +919,25 @@ touch "$app/main.jsbundle"
             app_path,
             f"{self.mobile}/ios-build/Build/Products/Release-iphonesimulator/SampleApp.app",
         )
+
+    def built_configuration(self, **extra: str) -> str:
+        result = self.run_build(BAUKIT_NO_CCACHE="1", **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        app = Path((self.mobile / ".qa/ios-app").read_text(encoding="utf-8").strip())
+        self.assertTrue((app / "main.jsbundle").is_file())
+        return app.parent.name.removesuffix("-iphonesimulator")
+
+    def test_an_app_with_expo_dev_client_builds_release_unless_told_otherwise(self) -> None:
+        manifest = self.mobile / "package.json"
+        for field in ("dependencies", "devDependencies"):
+            with self.subTest(field=field):
+                manifest.write_text(
+                    json.dumps({field: {"expo-dev-client": "57.0.0"}}), encoding="utf-8"
+                )
+                self.assertEqual(self.built_configuration(), "Release")
+        self.assertEqual(self.built_configuration(BAUKIT_QA_IOS_CONFIGURATION="Debug"), "Debug")
+        manifest.write_text('{"dependencies": {"expo": "57.0.0"}}', encoding="utf-8")
+        self.assertEqual(self.built_configuration(), "Debug")
 
     def test_invalid_configuration_fails_with_exit_2(self) -> None:
         result = self.run_build(BAUKIT_QA_IOS_CONFIGURATION="Staging")

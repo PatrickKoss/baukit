@@ -3309,7 +3309,7 @@ pub enum ServiceError {
     Random(#[from] SecretRngError),
 }
 
-=== 711 backend/deny.toml
+=== 747 backend/deny.toml
 [advisories]
 ignore = [
   { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained with no patched release; reached only through testcontainers 0.28.0, used by baukit-test as test support; remove when testcontainers ships testcontainers-rs#1006" },
@@ -3321,6 +3321,7 @@ private = { ignore = true }
 unused-allowed-license = "allow"
 allow = [
   "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "BSL-1.0",
@@ -7565,6 +7566,28 @@ if (useCcache) {
   }
 }
 
+=== 685 mobile/scripts/qa/default-build-variant.py
+"""Print the default variant of Android and iOS QA builds, release or debug, for a package.json.
+
+A debug build with expo-dev-client opens its launcher and waits for Metro, so an app that has the
+package tests the release build.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+
+def default_variant(package_json: Path) -> str:
+    manifest = json.loads(package_json.read_text()) if package_json.is_file() else {}
+    fields = ("dependencies", "devDependencies")
+    has_dev_client = any("expo-dev-client" in manifest.get(field, {}) for field in fields)
+    return "release" if has_dev_client else "debug"
+
+
+if __name__ == "__main__":
+    print(default_variant(Path(sys.argv[1])))
+
 === 404 mobile/scripts/qa/docker-compose.qa.yml
 services:
   postgres:
@@ -7848,7 +7871,7 @@ case "$action" in
     ;;
 esac
 
-=== 2367 mobile/scripts/qa/local.sh.example
+=== 2821 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -7866,7 +7889,9 @@ esac
 # stop_pid_file "$state_dir/worker.pid" worker "$qa_backend_bin_dir/worker". run-maestro.sh also sets mobile_dir,
 # platform, devices and debug_dir.
 #
-# Variables: qa_app_id, qa_ios_bundle_id, qa_apk_path, qa_apk_variant (release or debug),
+# Variables: qa_app_id, qa_ios_bundle_id, qa_apk_path, qa_apk_variant (release or debug, default BAUKIT_QA_APK_VARIANT, else
+# release for an app with expo-dev-client and debug for others; BAUKIT_QA_IOS_CONFIGURATION, Release or Debug, has the
+# same default on iOS),
 # qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
 # qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
 # Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
@@ -7879,6 +7904,10 @@ esac
 # qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
 # qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
+#
+# Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
+# for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
+# device gets its own maestro process.
 
 qa_app_id=com.example.app
 

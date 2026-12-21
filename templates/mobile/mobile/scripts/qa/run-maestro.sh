@@ -387,6 +387,12 @@ maestro_target() {
   fi
 }
 
+# Maestro sets MAESTRO_SHARD_ID to 1 and drops a value from --env unless it shards the run itself:
+# https://github.com/mobile-dev-inc/Maestro/blob/cli-2.13.0/maestro-orchestra-models/src/main/java/maestro/orchestra/util/Env.kt
+set_shard_env() {
+  shard_env=(--env "BAUKIT_QA_SHARD_ID=$(($1 + 1))" --env "BAUKIT_QA_SHARD_INDEX=$1")
+}
+
 count() { echo "$#"; }
 
 # Tells the gate how many flows ran. Outside a gate step it does nothing.
@@ -486,7 +492,7 @@ def main() -> int:
     port, realm, client_id, redirect_uri, scope = sys.argv[1:6]
     username = os.environ.get("BAUKIT_QA_USERNAME", "test")
     password = os.environ.get("BAUKIT_QA_PASSWORD", "development-password")
-    issuer = f"http://127.0.0.1:{port}/realms/{realm}"
+    issuer = f"http://localhost:{port}/realms/{realm}"
     client = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy=LocalCookiePolicy())),
         CallbackRedirectHandler(redirect_uri),
@@ -596,6 +602,7 @@ PY
 {% endif %}
 run_declared_shard() {
   local index="$1" debug_dir="$2/shard-$1" maestro_log window
+  set_shard_env "$index"
   qa_maestro_env "$index"
   mkdir -p "$debug_dir"
   maestro_log="$debug_dir/maestro-output.log"
@@ -606,6 +613,7 @@ run_declared_shard() {
   run_maestro "${qa_maestro_shards[index]}" "" "$window" "${devices[index]}" "${target[@]}" test \
     --platform "$platform" \
     --env "APP_ID=$app_id" \
+    "${shard_env[@]}" \
     "${qa_bootstrap_args[@]}" \
     --debug-output "$debug_dir" \
     "${qa_maestro_args[@]}" \
@@ -653,6 +661,7 @@ run_device_flows() {
     ((status == 0)) || fail_device "${devices[index]}" "$status"
     mapfile -t device_flows <<<"$selected"
   fi
+  set_shard_env "$index"
   qa_maestro_env "$index"
   mkdir -p "$debug_dir"
   maestro_log="$debug_dir/maestro-output.log"
@@ -663,6 +672,7 @@ run_device_flows() {
     run_maestro "$flow" "" "$window" "${devices[index]}" "${target[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
+      "${shard_env[@]}" \
       "${qa_bootstrap_args[@]}" \
       --debug-output "$debug_dir" \
       "${qa_maestro_args[@]}" \
@@ -706,6 +716,7 @@ if [[ -n "${qa_maestro_shards[*]:-}" ]]; then
   run_declared_shards
   exit $?
 fi
+set_shard_env 0
 qa_maestro_env 0
 mkdir -p "$debug_dir"
 maestro_log="$debug_dir/maestro-output.log"
@@ -731,6 +742,7 @@ if ((shards < 2)); then
     run_maestro "${flow#.maestro/}" "" "$window" "${devices[0]}" "${target[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
+      "${shard_env[@]}" \
       "${qa_bootstrap_args[@]}" \
       --debug-output "$debug_dir" \
       "${qa_maestro_args[@]}" \
@@ -754,6 +766,7 @@ run_round_robin_shard() {
   for ((flow_index = index; flow_index < flow_count; flow_index += shards)); do
     shard_flows+=("${flows[flow_index]}")
   done
+  set_shard_env "$index"
   qa_maestro_env "$index"
   mkdir -p "$shard_debug_dir"
   window="$(stall_window "shard-$index" "${shard_flows[@]}")" || fail_device "$device" "$?"
@@ -762,6 +775,7 @@ run_round_robin_shard() {
   run_maestro "shard-$index" "during the sharded run" "$window" "$device" "${target[@]}" test \
     --platform "$platform" \
     --env "APP_ID=$app_id" \
+    "${shard_env[@]}" \
     "${qa_bootstrap_args[@]}" \
     --debug-output "$shard_debug_dir" \
     "${qa_maestro_args[@]}" \

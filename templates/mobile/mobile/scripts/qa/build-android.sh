@@ -5,7 +5,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 cd "$root/mobile"
 qa_gradle_args=()
-qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-debug}"
+default_apk_variant="$(python3 "$root/mobile/scripts/qa/default-build-variant.py" "$root/mobile/package.json")"
+qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-$default_apk_variant}"
 qa_bundle_entry="${BAUKIT_QA_BUNDLE_ENTRY:-node_modules/expo-router/entry.js}"
 qa_build_env() { :; }
 qa_install_dependencies() {
@@ -34,10 +35,10 @@ if [[ -z "$architecture" && -f "$state_dir/android-architecture" ]]; then
   architecture="$(<"$state_dir/android-architecture")"
 fi
 if [[ -z "$architecture" ]]; then
-  if [[ "$qa_apk_variant" == debug ]]; then
-    architecture="x86_64"
-  else
+  if [[ "$qa_apk_variant" == release && ( -n "${BAUKIT_QA_APK_VARIANT:-}" || "$default_apk_variant" == debug ) ]]; then
     architecture="arm64-v8a"
+  else
+    architecture="x86_64"
   fi
 fi
 
@@ -207,7 +208,7 @@ fi
 
 gradle=(bash "$root/mobile/scripts/android-java.sh" "$root/mobile/android/gradlew" -p "$root/mobile/android"
   --no-daemon --build-cache --init-script "$root/mobile/scripts/qa/build-cache.init.gradle"
-  "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
+  "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
   -Pkotlin.compiler.execution.strategy=in-process
   --max-workers "$gradle_workers"
   -PreactNativeDevServerIp=127.0.0.1 "${extra_gradle_args[@]}" "${qa_gradle_args[@]}")
