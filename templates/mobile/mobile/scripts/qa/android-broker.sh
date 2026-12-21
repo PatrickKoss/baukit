@@ -55,6 +55,19 @@ process_alive() {
   [[ "$state" != Z* ]]
 }
 
+report_emulator_exit() {
+  local device="$1" pid="$2" log="$3" status=0
+  process_alive "$pid" && return 0
+  wait "$pid" 2>/dev/null || status=$?
+  ((status <= 128)) || status="$status (SIG$(kill -l "$status" 2>/dev/null || echo unknown))"
+  echo "qa: emulator for $device exited with status $status; the end of $log:" >&2
+  tail -n 40 "$log" >&2
+}
+
+require_free_emulator_ports() {
+  python3 "${root:?}/mobile/scripts/qa/android-adb.py" --require-free-ports "$1" "$2"
+}
+
 duration_seconds() {
   [[ "$1" =~ ^([0-9]+)([smh]?)$ ]] || { echo "qa: cannot read the duration $1" >&2; return 2; }
   local count="${BASH_REMATCH[1]}"
@@ -682,6 +695,7 @@ warm_pool_stop_slot_emulator() {
   if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && process_alive "$pid"; then
     kill -TERM "$pid" 2>/dev/null || true
     kill -KILL "$pid" 2>/dev/null || true
+    python3 "${root:?}/mobile/scripts/qa/android-adb.py" --wait-for-stop "${adb:?}" "$serial" "$pid" || true
   fi
   rm -f "$warm_pool_dir/slot-$slot.pid"
 }
@@ -726,6 +740,7 @@ lock_warm_pool_snapshot() {
 launch_warm_pool_emulator() {
   local slot="$1" port="$2" pool_avd="$3" snapshot_name="$4" snapshot_ready="$5"
   local log="$warm_pool_dir/slot-$slot.log"
+  require_free_emulator_ports "$port" BAUKIT_QA_ANDROID_POOL_BASE_PORT || exit 1
   local emulator_args=(
     -avd "$pool_avd"
     -port "$port"
@@ -767,6 +782,14 @@ launch_warm_pool_emulator() {
   printf '%s\n' "$!" > "$warm_pool_dir/slot-$slot.pid"
 }
 
+await_warm_pool_boot() {
+  local slot="$1" serial="$2" pid status=0
+  pid="$(warm_pool_slot_pid "$slot")"
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "${adb:?}" "$serial" "$pid" || status=$?
+  ((status == 0)) || report_emulator_exit "$serial" "$pid" "$warm_pool_dir/slot-$slot.log"
+  return "$status"
+}
+
 boot_warm_pool_slot() {
   local slot="$1" serial="$2" port pool_avd pool_avd_dir snapshot_name snapshot_dir snapshot_ready base_pool_dir
   port="$(warm_pool_slot_port "$slot")"
@@ -783,7 +806,7 @@ boot_warm_pool_slot() {
   if [[ -f "$snapshot_ready" ]]; then
     echo "qa: booting warm pool emulator $serial (slot $slot) from snapshot $snapshot_name"
     launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "${adb:?}" "$serial" "$(warm_pool_slot_pid "$slot")" || return 1
+    await_warm_pool_boot "$slot" "$serial" || return 1
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || return 1
     python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || return 1
     if ((${android_wifi:?})); then
@@ -798,7 +821,7 @@ boot_warm_pool_slot() {
   lock_warm_pool_snapshot "$pool_avd_dir" "$pool_avd"
   if [[ ! -f "$snapshot_ready" ]]; then
     launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "${adb:?}" "$serial" "$(warm_pool_slot_pid "$slot")" || { exec 9>&-; return 1; }
+    await_warm_pool_boot "$slot" "$serial" || { exec 9>&-; return 1; }
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || { exec 9>&-; return 1; }
     python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
     if ((${android_wifi:?})); then
@@ -821,7 +844,7 @@ boot_warm_pool_slot() {
     delete_stale_snapshot_tags "$serial"
   else
     launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "${adb:?}" "$serial" "$(warm_pool_slot_pid "$slot")" || { exec 9>&-; return 1; }
+    await_warm_pool_boot "$slot" "$serial" || { exec 9>&-; return 1; }
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || { exec 9>&-; return 1; }
     python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
     if ((${android_wifi:?})); then

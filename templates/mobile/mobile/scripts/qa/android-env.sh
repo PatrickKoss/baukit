@@ -346,6 +346,7 @@ ensure_avd_clone() {
 
 launch_emulator() {
   local index="$1" relaunch="${2:-}" port=$((emulator_port + 2 * $1)) log="$state_dir/android-emulator.log"
+  require_free_emulator_ports "$port" BAUKIT_QA_ANDROID_PORT || exit 1
   local emulator_args=(
     -avd "$index_avd"
     -port "$port"
@@ -393,9 +394,19 @@ launch_emulator() {
 
 declare -A relaunched_emulators=()
 
+report_failed_boot() {
+  local device="$1" pid log="$state_dir/android-emulator.log"
+  [[ "$2" == 1 && "$device" == emulator-* ]] || return 0
+  pid="$(emulator_pid "$device")"
+  [[ -n "$pid" ]] || return 0
+  [[ "$device" == "${serials[0]}" ]] || log="$state_dir/android-$device.log"
+  report_emulator_exit "$device" "$pid" "$log"
+}
+
 wait_for_emulator_boot() {
   local device="$1" status=0
   python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
+  report_failed_boot "$device" "$status"
   if ((status == 1)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]]; then
     relaunched_emulators[$device]=1
     echo "qa: emulator for $device exited before boot; relaunching it once" >&2
@@ -403,6 +414,7 @@ wait_for_emulator_boot() {
     launch_emulator "$(((${device#emulator-} - emulator_port) / 2))" relaunch
     status=0
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
+    report_failed_boot "$device" "$status"
   fi
   return "$status"
 }

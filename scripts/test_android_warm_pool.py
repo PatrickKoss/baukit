@@ -124,6 +124,22 @@ class AndroidWarmPoolTests(unittest.TestCase):
     def events_list(self):
         return self.events.read_text().splitlines() if self.events.exists() else []
 
+    def test_an_occupied_adb_port_stops_the_start_before_the_emulator_launches(self):
+        qa.listen_on(self.root / "proc", 5701)
+        start = self.run_script("android-env.sh", "start")
+        self.assertEqual(start.returncode, 1, start.stderr)
+        self.assertIn("127.0.0.1:5701, the adb port of emulator-5700", start.stderr)
+        self.assertIn("BAUKIT_QA_ANDROID_POOL_BASE_PORT", start.stderr)
+        self.assertFalse([event for event in self.events_list() if event.startswith("emulator ")])
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+    def test_an_emulator_that_dies_before_boot_reports_its_signal_and_log(self):
+        self.executable(self.sdk / "emulator/emulator", 'echo "loading snapshot"\nexit 139\n')
+        start = self.run_script("android-env.sh", "start")
+        self.assertEqual(start.returncode, 1, start.stderr)
+        self.assertIn("emulator-5700 exited with status 139 (SIGSEGV)", start.stderr)
+        self.assertIn("\nloading snapshot\n", start.stderr)
+
     def test_warm_pool_is_default_locally_and_disabled_in_ci(self):
         env_no_port = {
             k: v for k, v in self.environment.items() if k != "BAUKIT_QA_ANDROID_POOL_BASE_PORT"

@@ -26,6 +26,14 @@ def port_in_use(port: int) -> bool:
         return False
 
 
+def listen_on(proc: Path, port: int) -> None:
+    """Lists a listener on 127.0.0.1:`port` in a fake /proc."""
+    (proc / "net").mkdir()
+    (proc / "net/tcp").write_text(
+        f"  sl  local_address rem_address   st\n   0: 0100007F:{port:04X} 00000000:0000 0A\n"
+    )
+
+
 def free_console_ports(count: int, start: int = FIRST_TEST_CONSOLE_PORT) -> int:
     """First even console port of `count` emulators whose ports no real emulator holds."""
     span = count * PORTS_PER_EMULATOR
@@ -503,7 +511,19 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.assertEqual(Path(f"{self.events}.launches").read_text().strip(), "2")
         self.assertEqual((self.state / "android-serial").read_text(), "emulator-5556\n")
         self.assertIn("segfault 0", (self.state / "android-emulator.log.crashed").read_text())
+        self.assertIn("emulator-5556 exited with status 139 (SIGSEGV)", result.stderr)
+        self.assertIn("\nsegfault 0\n", result.stderr)
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+    def test_an_occupied_console_port_stops_the_start_before_the_emulator_launches(self):
+        self.prepare_start()
+        self.crashing_emulator(0)
+        listen_on(self.root / "proc", 5556)
+        result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("127.0.0.1:5556, the console port of emulator-5556", result.stderr)
+        self.assertIn("BAUKIT_QA_ANDROID_PORT", result.stderr)
+        self.assertFalse(Path(f"{self.events}.launches").exists())
 
     def test_an_emulator_that_exits_twice_before_boot_fails_the_start(self):
         self.prepare_start()

@@ -25,6 +25,13 @@ DEFAULT_MAX_LOAD_PER_CORE = 2.0
 LOAD_POLL_INTERVAL = 15
 HOST_ALIAS = "10.0.2.2"
 LOOPBACK = "127.0.0.1"
+TCP_LISTEN = "0A"
+LOOPBACK_LISTENERS = {
+    "00000000",
+    "0100007F",
+    "00000000000000000000000000000000",
+    "0000000000000000FFFF00000100007F",
+}
 CONSOLE_CONNECT_TIMEOUT = 1.0
 SERIAL_PATTERN = re.compile(r"^emulator-(\d+)$")
 WIFI_STATUS_LINES = 4
@@ -109,6 +116,46 @@ def wait_for_boot(
             return 1
         time.sleep(min(poll_interval(), max(0, deadline - time.monotonic())))
     return 124
+
+
+def proc_root() -> Path:
+    return Path(os.environ.get("BAUKIT_QA_PROC_ROOT") or "/proc")
+
+
+def listening_ports(proc: Path) -> set[int]:
+    ports = set()
+    for table in ("tcp", "tcp6"):
+        for line in (read_optional(proc / "net" / table) or "").splitlines()[1:]:
+            _, local, _, state = line.split()[:4]
+            address, port = local.split(":")
+            if state == TCP_LISTEN and address in LOOPBACK_LISTENERS:
+                ports.add(int(port, 16))
+    return ports
+
+
+def bindable(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((LOOPBACK, port))
+        except OSError:
+            return False
+    return True
+
+
+def require_free_ports_mode(_probe_timeout: float) -> int:
+    console, setting = int(sys.argv[2]), sys.argv[3]
+    proc = proc_root()
+    listening = listening_ports(proc) if proc.is_dir() else None
+    for name, port in (("console", console), ("adb", console + 1)):
+        if (port in listening) if listening is not None else not bindable(port):
+            print(
+                f"qa: another program listens on {LOOPBACK}:{port}, the {name} port of "
+                f"emulator-{console}; stop it or set {setting} to a free range",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
 
 
 def shell(adb: str, serial: str, timeout: float, *command: str) -> str | None:
@@ -911,9 +958,8 @@ def pressure_reasons(proc: Path, cores: int, limits: SpareLimits = SPARE_LIMITS)
 
 
 def spare_capacity_mode(_probe_timeout: float) -> int:
-    proc = Path(os.environ.get("BAUKIT_QA_PROC_ROOT") or "/proc")
     try:
-        reasons = pressure_reasons(proc, os.cpu_count() or 1)
+        reasons = pressure_reasons(proc_root(), os.cpu_count() or 1)
     except (OSError, ValueError, IndexError) as error:
         print(f"host pressure unreadable ({error})")
         return 1
@@ -953,6 +999,7 @@ MODES = dict(
         ("--wait-for-load", wait_for_load_mode),
         ("--spare-capacity", spare_capacity_mode),
         ("--seed-clone", seed_clone_mode),
+        ("--require-free-ports", require_free_ports_mode),
     ]
 )
 

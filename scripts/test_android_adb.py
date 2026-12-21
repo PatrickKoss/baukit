@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -42,6 +43,30 @@ class AndroidAdbTimeoutTest(unittest.TestCase):
         ):
             self.assertEqual(android_adb.main(), 7)
         run.assert_called_once_with(command, timeout=10, check=False)
+
+
+class EmulatorPortTests(unittest.TestCase):
+    def require_free(self, console: int, environment: dict[str, str]) -> tuple[int, str]:
+        stderr = io.StringIO()
+        arguments = [str(SOURCE), "--require-free-ports", str(console), "PORT_SETTING"]
+        with (
+            patch.dict(android_adb.os.environ, environment),
+            patch.object(android_adb.sys, "argv", arguments),
+            contextlib.redirect_stderr(stderr),
+        ):
+            return android_adb.main(), stderr.getvalue()
+
+    def test_a_listening_socket_occupies_its_port_with_and_without_proc(self):
+        for proc in ("", "/nonexistent-proc"):
+            with self.subTest(proc=proc), socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                port = listener.getsockname()[1]
+                environment = {"BAUKIT_QA_PROC_ROOT": proc}
+                listener.listen()
+                status, stderr = self.require_free(port, environment)
+                self.assertEqual(status, 1)
+                self.assertIn(f"127.0.0.1:{port}, the console port of emulator-{port}", stderr)
+                self.assertIn("PORT_SETTING", stderr)
 
 
 @dataclass(frozen=True)
