@@ -39,9 +39,7 @@ it.each([0, 36])('places tab scenes below the %s dp top inset', async (top) => {
 });
 {% if context.auth_enabled %}
 it('says on every tab that the sign-out runs or failed', async () => {
-  jest
-    .mocked(useSafeAreaInsets)
-    .mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
+  jest.mocked(useSafeAreaInsets).mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
   mockSignOut.signingOut = true;
   const { rerender } = await render(<TabLayout />);
   expect(screen.getByText('Signing out…')).toBeOnTheScreen();

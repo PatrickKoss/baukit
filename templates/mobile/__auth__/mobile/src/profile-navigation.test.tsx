@@ -63,28 +63,31 @@ it('says that the sign-out failed and keeps the preferences of the account', asy
 it.each([
   ['en', 'Sign out', 'Signing out…'],
   ['de', 'Abmelden', 'Du wirst abgemeldet…'],
-] as const)('shows a running sign-out and starts no second one (%s)', async (language, name, running) => {
-  await initializeI18n(language);
-  let finish: (value: { providerLogout: 'completed' }) => void = () => undefined;
-  signOut.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await render(<ProfileScreen />);
+] as const)(
+  'shows a running sign-out and starts no second one (%s)',
+  async (language, name, running) => {
+    await initializeI18n(language);
+    let finish: (value: { providerLogout: 'completed' }) => void = () => undefined;
+    signOut.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await render(<ProfileScreen />);
 
-  await fireEvent.press(screen.getByRole('button', { name }));
-  const button = screen.getByRole('button', { name: running });
-  expect(button).toBeDisabled();
-  await fireEvent.press(button);
-  expect(signOut).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name }));
+    const button = screen.getByRole('button', { name: running });
+    expect(button).toBeDisabled();
+    await fireEvent.press(button);
+    expect(signOut).toHaveBeenCalledTimes(1);
 
-  await act(() => {
-    finish({ providerLogout: 'completed' });
-  });
-  expect(screen.getByRole('button', { name })).toBeEnabled();
-});
+    await act(() => {
+      finish({ providerLogout: 'completed' });
+    });
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+  },
+);
 
 it('disables the menu entry while another screen signs out', async () => {
   jest.mocked(useAuth).mockReturnValue({ ...useAuth(), signingOut: true });

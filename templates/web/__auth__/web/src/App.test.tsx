@@ -264,8 +264,7 @@ it('shows a running sign-out and offers no second one', async () => {
     await options?.onSignedOut?.();
     return true;
   });
-  const entry = () =>
-    mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
+  const entry = () => mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
 
   await pressSignOut();
   expect(screen.getByText('Signing out…').getAttribute('role')).toBe('status');
