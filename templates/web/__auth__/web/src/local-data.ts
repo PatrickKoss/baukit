@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import {
   type ScopedPersistenceLifecycleState,
@@ -8,7 +8,6 @@ import { type SessionPersistence, useSessionPersistence } from '@baukit/data-con
 import type { SessionExpiredReason } from '@baukit/auth-web';
 
 import { analytics } from './analytics';
-import { setApiSessionSubject } from './api-session';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -50,9 +49,5 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  const apiSubject = sessionExpiredReason === undefined ? profileId : undefined;
-  useEffect(() => {
-    setApiSessionSubject(apiSubject);
-  }, [apiSubject]);
   return useSessionPersistence(lifecycle, { profileId, sessionExpiredReason });
 }

@@ -4,15 +4,15 @@ import {
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
 
-import { apiSessionSubject, setApiSessionSubject } from './api-session';
+import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
 
 afterEach(() => {
-  setApiSessionSubject(undefined);
+  endApiSession();
 });
 
 describe('sync adoption token fence', () => {
   it('refuses adoption when the API session belongs to another profile', async () => {
-    setApiSessionSubject('profile-b');
+    confirmApiSession()('profile-b');
     const adopt = vi.fn();
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
@@ -26,7 +26,7 @@ describe('sync adoption token fence', () => {
   });
 
   it('adopts when the API session matches the partition', async () => {
-    setApiSessionSubject('profile-a');
+    confirmApiSession()('profile-a');
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
         partitionSubject: 'profile-a',

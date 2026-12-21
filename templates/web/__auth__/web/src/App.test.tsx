@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   clearSession: vi.fn(),
   deleteProfile: vi.fn(),
+  handleCallback: vi.fn<() => Promise<boolean>>(),
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
   signOut: vi.fn(() => Promise.resolve()),
@@ -30,7 +31,7 @@ vi.mock('./api', () => ({
 vi.mock('./auth', () => ({
   authClient: {
     hasSession: mocks.hasSession,
-    handleCallback: () => Promise.resolve(false),
+    handleCallback: mocks.handleCallback,
     subscribeSessionExpired: mocks.subscribeSessionExpired,
     providerLabel: 'local Keycloak',
     session: mocks.session,
@@ -71,6 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.session.mockResolvedValue(undefined);
   mocks.apiFetch.mockRejectedValue(new Error('offline'));
+  mocks.handleCallback.mockResolvedValue(false);
   mocks.hasSession.mockReturnValue(true);
   mocks.subscribeSessionExpired.mockImplementation(
     (listener: (event: SessionExpiredEvent) => void) => {
@@ -144,6 +146,82 @@ it('closes the old account and loads the new one when another tab signs in as so
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
   expect(apiSessionSubject()).toBe('bob-profile');
   expect(mocks.clearSession).not.toHaveBeenCalled();
+});
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+async function flush() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function renderApp() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+}
+
+it('binds no request to a profile that arrives after its session ended', async () => {
+  const alice = deferred<{ id: string; subject: string }>();
+  const bob = deferred<{ id: string; subject: string }>();
+  mocks.currentUser.mockReturnValueOnce(alice.promise).mockReturnValue(bob.promise);
+  renderApp();
+
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+    alice.resolve({ id: 'alice-profile', subject: 'alice' });
+    await flush();
+  });
+  expect(apiSessionSubject()).toBeUndefined();
+
+  bob.resolve({ id: 'bob-profile', subject: 'bob' });
+  await screen.findByText(/Signed in as bob/u);
+  expect(apiSessionSubject()).toBe('bob-profile');
+});
+
+it('loads the account that a sign-in on this page brings', async () => {
+  const alice = deferred<{ id: string; subject: string }>();
+  const callback = deferred<boolean>();
+  mocks.handleCallback.mockReturnValue(callback.promise);
+  mocks.currentUser
+    .mockReturnValueOnce(alice.promise)
+    .mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+  renderApp();
+
+  await act(async () => {
+    callback.resolve(true);
+    await flush();
+    alice.resolve({ id: 'alice-profile', subject: 'alice' });
+    await flush();
+  });
+
+  await screen.findByText(/Signed in as bob/u);
+  expect(apiSessionSubject()).toBe('bob-profile');
+});
+
+it('unbinds the requests before the session ends at sign-out', async () => {
+  await renderProfile('alice-profile');
+  expect(apiSessionSubject()).toBe('alice-profile');
+  let atSignOut: string | undefined = 'sign-out was not called';
+  mocks.signOut.mockImplementation(() => {
+    atSignOut = apiSessionSubject();
+    return Promise.resolve();
+  });
+  const signOut = mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
+
+  await act(async () => {
+    if (signOut !== undefined && 'onSelect' in signOut) signOut.onSelect();
+    await flush();
+  });
+
+  expect(atSignOut).toBeUndefined();
 });
 
 it('keeps the account and offers a retry when the session is temporarily unreachable', async () => {

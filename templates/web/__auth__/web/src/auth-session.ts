@@ -9,7 +9,7 @@ import {
 import { analytics } from './analytics';
 import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
-import { apiSessionSubject, setApiSessionSubject } from './api-session';
+import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
 import { sessionFailure } from './session-failure';
 import {
   useAuthenticatedLocalData,
@@ -46,8 +46,7 @@ function reportedMessage(cause: unknown, message: string): string {
 
 function useSessionEvents(
   endSession: (reason: SessionExpiredReason) => void,
-  clearReason: () => void,
-  setAuthenticated: (authenticated: boolean) => void,
+  startSession: () => void,
   setAuthError: (message: string) => void,
 ): void {
   useEffect(() => {
@@ -57,16 +56,13 @@ function useSessionEvents(
     void authClient
       .handleCallback()
       .then((handled) => {
-        if (handled) {
-          clearReason();
-          setAuthenticated(true);
-        }
+        if (handled) startSession();
       })
       .catch((cause: unknown) => {
         setAuthError(safeAuthErrorMessage(cause));
       });
     return unsubscribe;
-  }, [clearReason, endSession, setAuthError, setAuthenticated]);
+  }, [endSession, setAuthError, startSession]);
 }
 
 interface SignedInIdentity {
@@ -121,9 +117,10 @@ function useCurrentUser(
       return;
     }
     let active = true;
+    const confirm = confirmApiSession();
     void currentUser()
       .then((nextUser) => {
-        if (!active) return;
+        if (!active || !confirm(nextUser.id)) return;
         setFailed(false);
         setUser(nextUser);
       })
@@ -137,6 +134,20 @@ function useCurrentUser(
     };
   }, [attempt, authenticated, setUser]);
   return failed;
+}
+
+/** Counts the loads of the account, so a retry or another account starts a new one. */
+function useAccountLoads(setUser: (user: undefined) => void) {
+  const [attempt, setAttempt] = useState(0);
+  const retrySession = useCallback((): void => {
+    setAttempt((current) => current + 1);
+  }, []);
+  const loadNextAccount = useCallback((): void => {
+    endApiSession();
+    setUser(undefined);
+    retrySession();
+  }, [retrySession, setUser]);
+  return { attempt, retrySession, loadNextAccount };
 }
 
 /** Identifies the user for analytics once the server confirms the partition's subject. */
@@ -173,30 +184,28 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [user, setUser] = useState<CurrentUser>();
   const localData = useAuthenticatedLocalData(user?.id, sessionExpiredReason, queryClient);
   const markSignedOut = useCallback((): void => {
+    endApiSession();
     setAuthenticated(false);
     setUser(undefined);
   }, []);
-  const [attempt, setAttempt] = useState(0);
-  const retrySession = useCallback((): void => {
-    setAttempt((current) => current + 1);
-  }, []);
+  const { attempt, retrySession, loadNextAccount } = useAccountLoads(setUser);
   const endSession = useCallback(
     (reason: SessionExpiredReason): void => {
-      setApiSessionSubject(undefined);
       if (reason === 'account_changed') {
-        setUser(undefined);
-        retrySession();
+        loadNextAccount();
         return;
       }
       setSessionExpiredReason(reason);
       markSignedOut();
     },
-    [markSignedOut, retrySession],
+    [loadNextAccount, markSignedOut],
   );
-  const clearReason = useCallback((): void => {
+  const startSession = useCallback((): void => {
     setSessionExpiredReason(undefined);
-  }, []);
-  useSessionEvents(endSession, clearReason, setAuthenticated, setAuthError);
+    setAuthenticated(true);
+    loadNextAccount();
+  }, [loadNextAccount]);
+  useSessionEvents(endSession, startSession, setAuthError);
   const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
     attempt,
