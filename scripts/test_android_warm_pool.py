@@ -73,7 +73,10 @@ case "$*" in
       printf 'ANR in com.android.systemui\nPID: 123\nReason: timeout\n'
     fi ;;
   *'emu avd snapshot save '*)
-    [[ "${FAILURE:-}" != snapshot-save ]] || { echo 'KO: Device does not support snapshots'; exit 0; }
+    if [[ "${FAILURE:-}" == snapshot-save ]]; then
+      echo 'KO: Device does not support snapshots'
+      exit 0
+    fi
     serial="$2"
     mkdir -p "$ANDROID_AVD_HOME/$(<"$(slot_file "running-$serial")").avd/snapshots/${@: -1}"
     echo OK ;;
