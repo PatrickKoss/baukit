@@ -21,8 +21,8 @@ use baukit_audit::{
     TransactionalAuditEvents,
 };
 use baukit_erasure::{
-    CassetteErasure, ErasureService, ErasureState, ErasureStore as _, IdentityRetention, NoAccountDeleter,
-    PgUnitOfWork, PostgresErasureStore, ProductErasure,
+    CassetteErasure, ErasureService, ErasureState, ErasureStore as _, IdentityRetention,
+    NoAccountDeleter, PgUnitOfWork, PostgresErasureStore, ProductErasure,
 };
 use baukit_telemetry::testing::TraceCapture;
 use baukit_test::FakeIdentityAccountDeleter;
@@ -417,7 +417,9 @@ async fn a_transaction_the_caller_began_is_checked_from_the_first_call_on() -> T
 
     let mut replaced = PgUnitOfWork::new(pool.begin().await?);
     store.require_open(&mut replaced, HOOK).await?;
-    End::Sql("ROLLBACK; BEGIN").run(replaced.connection()).await?;
+    End::Sql("ROLLBACK; BEGIN")
+        .run(replaced.connection())
+        .await?;
     assert!(store.require_open(&mut replaced, HOOK).await.is_err());
     assert_eq!(blamed(&capture), [HOOK, HOOK]);
     Ok(())
