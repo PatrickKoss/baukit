@@ -3,11 +3,14 @@
 
 use std::{
     collections::BTreeMap,
+    future::poll_fn,
     path::PathBuf,
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    task::Poll,
     time::Duration,
 };
 
@@ -484,5 +487,65 @@ async fn an_erasure_deletes_the_credentials_of_one_owner() -> Result<(), TestErr
         .fetch_all(&pool)
         .await?;
     assert_eq!(left, [other]);
+    Ok(())
+}
+
+/// Polls `write` at most `polls` times and then drops it. `true` when it ended before that.
+async fn ends_within<F: Future>(polls: usize, write: F) -> bool {
+    let mut write = pin!(write);
+    let mut done = 0;
+    poll_fn(|context| {
+        done += 1;
+        match write.as_mut().poll(context) {
+            Poll::Ready(_) => Poll::Ready(true),
+            Poll::Pending if done >= polls => Poll::Ready(false),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_failed_or_dropped_store_leaves_the_transaction_to_its_caller() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    one.rotation(one.vault.clone())
+        .start(PassTime::At(at(0)))
+        .await?;
+    sqlx::query("CREATE TABLE caller_writes (made_by text NOT NULL)")
+        .execute(&pool)
+        .await?;
+    let caller_write = "INSERT INTO caller_writes VALUES ('caller')";
+    let (owner, scope, secret) = (Uuid::from_u128(1), Uuid::from_u128(2), token("lost")?);
+
+    let mut aborted = pool.begin().await?;
+    let broken = sqlx::query("SELECT 1 / 0").execute(&mut *aborted).await;
+    assert!(broken.is_err());
+    let stored = one.vault.store_in(&mut aborted, owner, scope, &secret);
+    assert!(stored.await.is_err());
+    let late = sqlx::query(caller_write).execute(&mut *aborted).await;
+    assert!(late.is_err());
+    aborted.rollback().await?;
+
+    let mut polls = 1;
+    loop {
+        let mut transaction = pool.begin().await?;
+        let store = one.vault.store_in(&mut transaction, owner, scope, &secret);
+        let ended = ends_within(polls, store).await;
+        sqlx::query(caller_write).execute(&mut *transaction).await?;
+        transaction.rollback().await?;
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM caller_writes) + (SELECT count(*) FROM baukit_credentials)",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(left, 0, "a store dropped after {polls} polls");
+        if ended {
+            break;
+        }
+        polls += 1;
+    }
+    assert!(polls > 3, "the store ended after {polls} polls");
     Ok(())
 }

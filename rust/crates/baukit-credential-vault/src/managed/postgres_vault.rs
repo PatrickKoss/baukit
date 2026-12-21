@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use sqlx::{Connection as _, PgConnection, PgExecutor, PgPool};
+use baukit_core::savepoint::Savepoint;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -151,10 +152,9 @@ impl<K: KeyRingStore + 'static> PostgresCredentialVault<K> {
                     Err(error) => return Ok(Err(error)),
                 };
                 let mut connection = connection.lock().await;
-                let mut attempt = connection.begin().await.map_err(other)?;
-                let stored = self.write(&mut *attempt, owner_id, &sealed).await?;
-                attempt.commit().await.map_err(other)?;
-                Ok(Ok(stored))
+                let mut attempt = Savepoint::open(&mut connection).await.map_err(other)?;
+                let stored = self.write(attempt.connection(), owner_id, &sealed).await;
+                attempt.close(stored, other).await.map(Ok)
             })
             .await
             .map_err(storage)??;

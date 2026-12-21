@@ -138,8 +138,9 @@ pub(crate) mod imp {
 pub(crate) mod imp {
     use std::sync::Arc;
 
+    use baukit_core::savepoint::Savepoint;
     use baukit_trace::{SelectedTraceSink, TraceRecord, TraceRun, database::DatabaseTrace};
-    use sqlx::{Acquire as _, PgConnection, PgPool};
+    use sqlx::{PgConnection, PgPool};
     use tracing::Instrument as _;
 
     use super::super::{PlatformError, PlatformEvent};
@@ -356,9 +357,8 @@ pub(crate) mod imp {
         conn: &mut PgConnection,
         record: &TraceRecord,
     ) -> Result<(), baukit_trace::TraceError> {
-        let mut savepoint = conn.begin().await?;
-        trace.record_next(&mut savepoint, record).await?;
-        savepoint.commit().await?;
-        Ok(())
+        let mut savepoint = Savepoint::open(conn).await?;
+        let recorded = trace.record_next(savepoint.connection(), record).await;
+        savepoint.close(recorded, Into::into).await
     }
 }

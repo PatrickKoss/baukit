@@ -15,6 +15,7 @@
 //! feature adds HMAC-SHA256 signed media grants that an edge verifier checks.
 //! The optional `webhook-signature` feature adds the `baukit-webhook-v1`
 //! signature that webhook senders apply and receivers verify.
+//! The optional `sqlx-postgres` feature adds `savepoint::Savepoint`.
 
 #![deny(missing_docs)]
 
@@ -29,6 +30,8 @@ pub mod media_grant;
 #[cfg(feature = "pagination")]
 pub mod pagination;
 pub mod rng;
+#[cfg(feature = "sqlx-postgres")]
+pub mod savepoint;
 #[cfg(feature = "webhook-signature")]
 pub mod webhook_signature;
 

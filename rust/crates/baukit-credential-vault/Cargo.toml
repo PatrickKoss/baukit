@@ -20,6 +20,7 @@ default = []
 # Data keys in PostgreSQL, wrapped by a root key, and the loop that rotates them.
 managed-keys = [
     "dep:baukit-core",
+    "baukit-core/sqlx-postgres",
     "dep:baukit-runtime",
     "dep:baukit-telemetry",
     "dep:baukit-trace",

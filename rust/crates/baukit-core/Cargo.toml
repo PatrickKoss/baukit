@@ -20,6 +20,8 @@ workspace = true
 capture = ["dep:tokio"]
 media-grants = ["dep:base64", "dep:aws-lc-rs", "dep:zeroize"]
 pagination = ["dep:base64", "dep:aws-lc-rs", "dep:uuid"]
+# `Savepoint` for adapters that write in a transaction of their caller.
+sqlx-postgres = ["dep:sqlx"]
 webhook-signature = ["dep:base64", "dep:aws-lc-rs"]
 
 [dependencies]
@@ -29,6 +31,7 @@ getrandom = "0.4.4"
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }

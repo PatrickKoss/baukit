@@ -8,9 +8,10 @@ pub use crate::{
     SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
     SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
 };
+use baukit_core::savepoint::Savepoint;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{Connection as _, PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 mod cleanup;
@@ -201,8 +202,8 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-        let mut savepoint = tx.begin().await.map_err(storage)?;
-        sqlx::query(
+        let mut savepoint = Savepoint::open(tx).await.map_err(storage)?;
+        let inserted = sqlx::query(
             r#"INSERT INTO suite_link_requests(id,
             user_id,
             peer_app,
@@ -231,10 +232,11 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .bind(&r.return_url)
         .bind(r.expires_at.to_sqlx())
         .bind(r.created_at.to_sqlx())
-        .execute(&mut *savepoint)
+        .execute(savepoint.connection())
         .await
-        .map_err(storage)?;
-        savepoint.commit().await.map_err(storage)
+        .map(drop)
+        .map_err(storage);
+        savepoint.close(inserted, storage).await
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn find_request_by_state_hash(
@@ -278,8 +280,8 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         owner: Uuid,
         exchange: &PreparedExchange,
     ) -> Result<(), SuiteStoreError> {
-        let mut savepoint = tx.begin().await.map_err(storage)?;
-        let count = sqlx::query(r#"UPDATE suite_link_requests SET initiator_link_id=$3, secret_ciphertext=$4, secret_nonce=$5, secret_ring=$8, secret_key_version=$6, secret_record_id=$7 WHERE id=$1 AND user_id=$2 AND consumed_at IS NULL AND initiator_link_id IS NULL"#)
+        let mut savepoint = Savepoint::open(tx).await.map_err(storage)?;
+        let prepared = sqlx::query(r#"UPDATE suite_link_requests SET initiator_link_id=$3, secret_ciphertext=$4, secret_nonce=$5, secret_ring=$8, secret_key_version=$6, secret_record_id=$7 WHERE id=$1 AND user_id=$2 AND consumed_at IS NULL AND initiator_link_id IS NULL"#)
 .bind(id)
 .bind(owner)
 .bind(exchange.link_id)
@@ -288,11 +290,14 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
 .bind(exchange.secret.key_version)
 .bind(exchange.secret.record_id)
 .bind(&exchange.secret.ring)
-            .execute(&mut *savepoint).await.map_err(storage)?.rows_affected();
-        if count != 1 {
-            return Err(SuiteStoreError::CodeInvalid);
-        }
-        savepoint.commit().await.map_err(storage)
+            .execute(savepoint.connection())
+            .await
+            .map_err(storage)
+            .and_then(|updated| match updated.rows_affected() {
+                1 => Ok(()),
+                _ => Err(SuiteStoreError::CodeInvalid),
+            });
+        savepoint.close(prepared, storage).await
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn replay_retry_after(
@@ -508,8 +513,8 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         l: &SuiteLink,
     ) -> Result<(), SuiteStoreError> {
         lock_owner(tx, l.user_id).await?;
-        let mut savepoint = tx.begin().await.map_err(storage)?;
-        sqlx::query(
+        let mut savepoint = Savepoint::open(tx).await.map_err(storage)?;
+        let inserted = sqlx::query(
             r#"INSERT INTO suite_links(id,
             user_id,
             peer_app,
@@ -554,10 +559,11 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .bind(l.delivery_health.as_str())
         .bind(l.created_at.to_sqlx())
         .bind(l.updated_at.to_sqlx())
-        .execute(&mut *savepoint)
+        .execute(savepoint.connection())
         .await
-        .map_err(storage)?;
-        savepoint.commit().await.map_err(storage)
+        .map(drop)
+        .map_err(storage);
+        savepoint.close(inserted, storage).await
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke_in_transaction(
