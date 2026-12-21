@@ -6,12 +6,12 @@ use baukit_credential_vault::managed::{
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{Acquire, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
     crypto::SealedTokens,
-    session_locks::{erase_subject, lock_sessions, try_lock_sessions},
+    session_locks::{SessionErasureTarget, lock_sessions, try_lock_sessions},
 };
 
 /// The foreign key of the sealed tokens to their data key.
@@ -452,7 +452,8 @@ impl SessionTransaction for PostgresSessionTransaction {
 /// A family goes when any of its rows was revoked before `cutoff`, or when its
 /// absolute or idle lifetime ended before `cutoff`. Whole families are deleted so a rotated row never
 /// outlives the row that detects its reuse. At most `limit` families go per call.
-/// It waits for no row lock: a family with a row that a request holds stays for the next call.
+/// It waits for no row lock: a family with a row that a request holds stays for a later call and
+/// does not count towards `limit`.
 ///
 /// # Errors
 ///
@@ -479,17 +480,17 @@ struct PurgedFamilies {
 }
 
 impl PurgedFamilies {
-    /// The next batch selects a locked family again, so a full batch that deleted nothing ends the
-    /// run.
     fn batch(&self, limit: NonZeroU32) -> PurgeBatch {
         PurgeBatch {
             deleted: self.deleted,
-            more: self.deleted > 0 && self.families >= u64::from(limit.get()),
+            more: self.families >= u64::from(limit.get()),
             findings: 0,
         }
     }
 }
 
+/// Locks ended families until it has `limit` whole ones, and deletes those. It steps over a family
+/// with a locked row without counting it, so such families neither fill a batch nor end a run.
 async fn purge_families<'e, E>(
     executor: E,
     cutoff: Timestamp,
@@ -505,21 +506,23 @@ where
              HAVING min(revoked_at) < $1
                  OR max(absolute_expires_at) < $1
                  OR max(idle_expires_at) < $1
-             ORDER BY family_id
-             LIMIT $2
          ), locked AS MATERIALIZED (
-             SELECT session.family_id FROM baukit_auth_browser_sessions session
-             JOIN ended USING (family_id)
-             FOR UPDATE OF session SKIP LOCKED
+             SELECT ended.family_id
+             FROM ended CROSS JOIN LATERAL (
+                 SELECT count(*) AS size FROM (
+                     SELECT 1 FROM baukit_auth_browser_sessions session
+                     WHERE session.family_id = ended.family_id
+                     FOR UPDATE SKIP LOCKED
+                 ) AS unlocked
+             ) AS held
+             WHERE held.size = ended.size
+             LIMIT $2
          ), deleted AS (
-             DELETE FROM baukit_auth_browser_sessions WHERE family_id IN (
-                 SELECT family_id FROM locked JOIN ended USING (family_id)
-                 GROUP BY family_id, size
-                 HAVING count(*) = size
-             )
+             DELETE FROM baukit_auth_browser_sessions
+             WHERE family_id IN (SELECT family_id FROM locked)
              RETURNING 1
          )
-         SELECT (SELECT count(*) FROM ended) AS families,
+         SELECT (SELECT count(*) FROM locked) AS families,
                 (SELECT count(*) FROM deleted) AS deleted",
     )
     .bind(cutoff.to_sqlx())
@@ -551,21 +554,25 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
 /// transaction to end and then find their session gone. Each waiting call holds a connection, for
 /// as long as one IdP request.
 ///
-/// Pass a pool, or a connection or transaction that is `READ COMMITTED`. Erase one subject per
-/// transaction: two in one transaction can deadlock with a login that replaces a session of the
-/// one with a session of the other.
+/// `target` is a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction`. In a transaction that
+/// sqlx opened the erasure is a part of it, and after an error the caller rolls it back. Otherwise
+/// the erasure commits by itself.
+///
+/// The transaction has to be `READ COMMITTED`, also when it is the default of the pool. A
+/// `REPEATABLE READ` or `SERIALIZABLE` one misses a login that commits after its snapshot, and
+/// fails with SQLSTATE 40001 when a refresh or sign-out changed a session since.
+///
+/// Erase one subject per transaction: two in one transaction can deadlock with a login that
+/// replaces a session of the one with a session of the other.
 ///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_subject_browser_sessions<'c, A>(
-    database: A,
+pub async fn erase_subject_browser_sessions(
+    target: impl SessionErasureTarget,
     subject: &str,
-) -> Result<u64, sqlx::Error>
-where
-    A: Acquire<'c, Database = Postgres>,
-{
-    erase_subject(database, subject).await
+) -> Result<u64, sqlx::Error> {
+    target.erase_subject(subject).await
 }
 
 #[cfg(test)]

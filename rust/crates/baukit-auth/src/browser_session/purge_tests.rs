@@ -78,7 +78,7 @@ async fn run_purge(pool: &PgPool) -> Result<Vec<PurgeBatch>, TestError> {
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_locked_row_does_not_end_a_purge_run_early() -> TestResult {
+async fn a_purge_run_steps_over_locked_families_in_full_batches() -> TestResult {
     const LOCK_FIRST: &str = "SELECT 1 FROM baukit_auth_browser_sessions
          WHERE id IN (SELECT id FROM baukit_auth_browser_sessions ORDER BY id LIMIT $1)
          FOR UPDATE";
@@ -86,13 +86,17 @@ async fn a_locked_row_does_not_end_a_purge_run_early() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let sessions = Sessions::on(postgres.connection_url()).await?;
-    store_ended(&sessions.pool, 5 * batch).await?;
+    store_ended(&sessions.pool, 11 * batch).await?;
 
     let mut request = sessions.pool.begin().await?;
-    let lock = sqlx::query(LOCK_FIRST).bind(1);
+    let lock = sqlx::query(LOCK_FIRST).bind(batch - 1);
     lock.execute(&mut *request).await?;
-    run_purge(&sessions.pool).await?;
-    assert_eq!(sessions.rows_of(QUOTED_SUBJECT).await?, 1);
+    let batches = run_purge(&sessions.pool).await?;
+    assert_eq!(batches.len(), 11, "{batches:?}");
+    assert_eq!(
+        sessions.rows_of(QUOTED_SUBJECT).await?,
+        i64::from(batch - 1)
+    );
     request.rollback().await?;
     run_purge(&sessions.pool).await?;
     assert_eq!(sessions.rows_of(QUOTED_SUBJECT).await?, 0);

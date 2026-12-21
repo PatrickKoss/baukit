@@ -155,7 +155,6 @@ async fn a_refused_logout_keeps_the_cookie_for_a_retry() -> TestResult {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn waits_in_another_database_do_not_count() -> TestResult {
-    const LOCK: &str = "SELECT pg_advisory_xact_lock(1)";
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let mine = PgPool::connect(postgres.connection_url()).await?;
@@ -163,7 +162,20 @@ async fn waits_in_another_database_do_not_count() -> TestResult {
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mine)
         .await?;
-    let options = mine.connect_options().as_ref().clone().database(&name);
+    let counted = count_beside_a_waiter_in(&mine, &name).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE {name} WITH (FORCE)"
+    )))
+    .execute(&mine)
+    .await?;
+    assert_eq!(counted?, 0);
+    Ok(())
+}
+
+/// The waiters that a test in the database of `mine` sees while a session of `database` waits.
+async fn count_beside_a_waiter_in(mine: &PgPool, database: &str) -> Result<i64, TestError> {
+    const LOCK: &str = "SELECT pg_advisory_xact_lock(1)";
+    let options = mine.connect_options().as_ref().clone().database(database);
     let foreign = PgPoolOptions::new().connect_with(options).await?;
     let mut holder = foreign.begin().await?;
     sqlx::query(LOCK).execute(&mut *holder).await?;
@@ -177,14 +189,10 @@ async fn waits_in_another_database_do_not_count() -> TestResult {
     })
     .await??;
 
-    let counted = waiting_in(&mine).await?;
+    let counted = waiting_in(mine).await?;
 
     holder.rollback().await?;
     waiter.await??;
     foreign.close().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
-        .execute(&mine)
-        .await?;
-    assert_eq!(counted, 0);
-    Ok(())
+    Ok(counted)
 }

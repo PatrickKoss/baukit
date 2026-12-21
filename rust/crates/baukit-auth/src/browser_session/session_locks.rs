@@ -1,5 +1,5 @@
 use aws_lc_rs::digest;
-use sqlx::{Acquire, PgConnection, Postgres};
+use sqlx::{Connection as _, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::store::SessionAccess;
@@ -103,30 +103,71 @@ async fn stored_session(
         .await
 }
 
-/// Waits for every open session transaction of the subject and then deletes its rows.
+mod sealed {
+    pub trait Erase {
+        /// Waits for the open session transactions of the subject and then deletes its rows.
+        fn erase_subject(
+            self,
+            subject: &str,
+        ) -> impl Future<Output = Result<u64, sqlx::Error>> + Send;
+    }
+}
+
+/// Where [`erase_subject_browser_sessions`](super::erase_subject_browser_sessions) runs: a
+/// `&PgPool` or a `&mut PgConnection`, which `&mut *transaction` also gives.
 ///
-/// The lock and the delete are two statements. A delete that waits itself keeps the snapshot from
-/// before the wait and misses the successor that a refresh inserted meanwhile. Inside a caller's
-/// transaction this one is a savepoint, whose lock lasts until the caller's transaction ends.
-pub(super) async fn erase_subject<'c, A>(database: A, subject: &str) -> Result<u64, sqlx::Error>
-where
-    A: Acquire<'c, Database = Postgres>,
-{
-    let mut transaction = database.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(subject_key(subject))
-        .execute(&mut *transaction)
-        .await?;
-    let erased = sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1")
-        .bind(subject)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
+/// On a connection with an open sqlx transaction the erasure is part of that transaction. On a
+/// pool or any other connection it begins and commits its own.
+pub trait SessionErasureTarget: sealed::Erase {}
+
+impl SessionErasureTarget for &PgPool {}
+
+impl SessionErasureTarget for &mut PgConnection {}
+
+impl sealed::Erase for &PgPool {
+    async fn erase_subject(self, subject: &str) -> Result<u64, sqlx::Error> {
+        erase_and_commit(self.begin().await?, subject).await
+    }
+}
+
+impl sealed::Erase for &mut PgConnection {
+    /// Opens no savepoint in the caller's transaction. When one fails or is cancelled while it
+    /// opens, sqlx rolls back twice and ends the caller's transaction:
+    /// <https://github.com/launchbadge/sqlx/blob/v0.9.1/sqlx-postgres/src/transaction.rs>
+    async fn erase_subject(self, subject: &str) -> Result<u64, sqlx::Error> {
+        if self.is_in_transaction() {
+            return lock_and_erase(self, subject).await;
+        }
+        erase_and_commit(self.begin().await?, subject).await
+    }
+}
+
+async fn erase_and_commit(
+    mut transaction: Transaction<'_, Postgres>,
+    subject: &str,
+) -> Result<u64, sqlx::Error> {
+    let erased = lock_and_erase(&mut transaction, subject).await?;
     transaction.commit().await?;
     Ok(erased)
 }
 
-fn subject_key(subject: &str) -> i64 {
+/// The lock and the delete are two statements. A delete that waits itself keeps the snapshot from
+/// before the wait and misses the successor that a refresh inserted meanwhile.
+async fn lock_and_erase(connection: &mut PgConnection, subject: &str) -> Result<u64, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(subject_key(subject))
+        .execute(&mut *connection)
+        .await?;
+    Ok(
+        sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1")
+            .bind(subject)
+            .execute(connection)
+            .await?
+            .rows_affected(),
+    )
+}
+
+pub(super) fn subject_key(subject: &str) -> i64 {
     lock_key(SUBJECT_NAMESPACE, subject.as_bytes())
 }
 
