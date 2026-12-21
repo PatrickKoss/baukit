@@ -122,7 +122,7 @@ impl SessionStore for StubStore {
         4
     }
 
-    async fn begin(&self) -> Result<Self::Transaction, sqlx::Error> {
+    async fn begin(&self, _: SessionAccess<'_>) -> Result<Self::Transaction, sqlx::Error> {
         Ok(StubTx {
             locked: self.locked.clone(),
         })

@@ -713,7 +713,12 @@ the store refuses a session while its ring has no key.
 families that were revoked or expired before `cutoff`. Run it from a daily job.
 `erase_subject_browser_sessions(executor, subject)` deletes every session of one
 subject, for erasure or "sign out everywhere". It does not revoke the tokens
-at the IdP.
+at the IdP. It waits for every login, refresh and sign-out of the subject that is
+already running and deletes what they stored, so it can take as long as one IdP
+request. A refresh that comes later waits for the erasure to commit, finds its
+session gone and answers `401`. Run it on a pool or in a `READ COMMITTED`
+transaction. The wait uses transaction-level advisory locks, so an instance of a
+release without them still races during a rolling update.
 
 ### Refresh rules
 

@@ -24,7 +24,7 @@ use super::{
     },
     idp::{IdentityProvider, IdpError, TokenSet},
     refresh_limit::RefreshLimit,
-    store::{SessionRow, SessionStore, SessionTransaction},
+    store::{SessionAccess, SessionRow, SessionStore, SessionTransaction},
     trace::{Left, Revoke, SessionTrace, Turn},
 };
 use crate::VerificationError;
@@ -264,7 +264,11 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         };
         self.load_keys().await?;
         let turn = self.trace.turn().await;
-        let mut transaction = self.store.begin().await?;
+        let access = SessionAccess::SignIn {
+            subject: &subject,
+            previous: previous.map(|previous| previous.id),
+        };
+        let mut transaction = self.store.begin(access).await?;
         let mut ended = None;
         if let Some(previous) = previous
             && let Ok(previous) = locked_match(&mut transaction, previous).await
@@ -314,7 +318,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     ) -> Result<Issued, SessionError> {
         self.load_keys().await?;
         let turn = self.trace.turn().await;
-        let mut transaction = self.store.begin().await?;
+        let mut transaction = self
+            .store
+            .begin(SessionAccess::Presented(credential.id))
+            .await?;
         let row = locked_match(&mut transaction, credential).await?;
         let now = self.clock.now();
         if let Some(successor) = row.rotated_to {
@@ -391,7 +398,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let mut last_error = SessionError::Interrupted;
         for attempt in 1..STORE_ATTEMPTS {
             tokio::time::sleep(STORE_RETRY_DELAY * attempt).await;
-            let mut transaction = match self.store.begin().await {
+            let mut transaction = match self.store.begin(SessionAccess::Presented(row.id)).await {
                 Ok(transaction) => transaction,
                 Err(error) => {
                     last_error = SessionError::Store(error);
@@ -636,7 +643,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             return Ok(None);
         };
         let turn = self.trace.turn().await;
-        let mut transaction = self.store.begin().await?;
+        let mut transaction = self
+            .store
+            .begin(SessionAccess::Presented(credential.id))
+            .await?;
         let row = match locked_match(&mut transaction, credential).await {
             Ok(row) => row,
             Err(SessionError::SessionExpired) => return Ok(None),

@@ -9,7 +9,10 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::crypto::SealedTokens;
+use super::{
+    crypto::SealedTokens,
+    session_locks::{erase_subject, lock_sessions},
+};
 
 /// The foreign key of the sealed tokens to their data key.
 const FOREIGN_KEY: &str = "baukit_auth_browser_sessions_data_key";
@@ -58,6 +61,34 @@ impl fmt::Debug for SessionRow {
     }
 }
 
+/// Which sessions a transaction works on.
+#[derive(Clone, Copy, Debug)]
+pub enum SessionAccess<'a> {
+    /// The family of the row whose cookie the browser presented.
+    Presented(Uuid),
+    /// A new family of `subject`, and the family of the `previous` cookie, which ends.
+    SignIn {
+        subject: &'a str,
+        previous: Option<Uuid>,
+    },
+}
+
+impl<'a> SessionAccess<'a> {
+    pub(crate) const fn presented(self) -> Option<Uuid> {
+        match self {
+            Self::Presented(id) => Some(id),
+            Self::SignIn { previous, .. } => previous,
+        }
+    }
+
+    pub(crate) const fn signs_in(self) -> Option<&'a str> {
+        match self {
+            Self::Presented(_) => None,
+            Self::SignIn { subject, .. } => Some(subject),
+        }
+    }
+}
+
 /// Session persistence port. Every operation runs inside one transaction.
 pub trait SessionStore: Send + Sync + 'static {
     /// The store of the ring that seals the rows.
@@ -71,8 +102,12 @@ pub trait SessionStore: Send + Sync + 'static {
     /// The most transactions that can be open at the same time.
     fn connections(&self) -> u32;
 
-    /// Opens a transaction.
-    fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
+    /// Opens a transaction. Until it ends, an erasure of its subjects waits for it, and so does
+    /// every other transaction on the presented family.
+    fn begin(
+        &self,
+        access: SessionAccess<'_>,
+    ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 }
 
 impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
@@ -87,8 +122,11 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
         S::connections(self)
     }
 
-    fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
-        S::begin(self)
+    fn begin(
+        &self,
+        access: SessionAccess<'_>,
+    ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
+        S::begin(self, access)
     }
 }
 
@@ -170,8 +208,12 @@ impl SessionStore for PostgresSessionStore {
         self.pool.options().get_max_connections()
     }
 
-    async fn begin(&self) -> Result<PostgresSessionTransaction, sqlx::Error> {
-        let transaction = self.pool.begin().await?;
+    async fn begin(
+        &self,
+        access: SessionAccess<'_>,
+    ) -> Result<PostgresSessionTransaction, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        lock_sessions(&mut transaction, access).await?;
         Ok(PostgresSessionTransaction {
             transaction,
             ring: self.keys.ring().clone(),
@@ -430,6 +472,10 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
 /// Use it for data-subject erasure and for "sign out everywhere". The refresh
 /// tokens stay valid at the IdP until it expires or revokes them.
 ///
+/// It waits for each login, refresh and sign-out of the subject that is already running, and
+/// deletes the session that one stored. Later ones wait for the executor's transaction to end and
+/// then find their session gone. Run it on a pool or in a `READ COMMITTED` transaction.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
@@ -440,12 +486,7 @@ pub async fn erase_subject_browser_sessions<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    let deleted = sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1")
-        .bind(subject)
-        .execute(executor)
-        .await?
-        .rows_affected();
-    Ok(deleted)
+    erase_subject(executor, subject).await
 }
 
 #[cfg(test)]

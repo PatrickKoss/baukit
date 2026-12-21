@@ -58,6 +58,7 @@ mod redirect_tests;
 mod refresh_limit;
 mod router;
 mod service;
+mod session_locks;
 mod store;
 mod trace;
 

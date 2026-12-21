@@ -3,7 +3,7 @@ use std::{
     error::Error,
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -44,7 +44,7 @@ use super::{
     ring_tests::{memory_keys, opened},
     router,
     service::Clock,
-    store::{SessionRow, SessionStore, SessionTransaction},
+    store::{SessionAccess, SessionRow, SessionStore, SessionTransaction},
 };
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -108,7 +108,7 @@ impl SessionStore for MemoryStore {
         CONNECTIONS
     }
 
-    async fn begin(&self) -> Result<MemoryTransaction, sqlx::Error> {
+    async fn begin(&self, _: SessionAccess<'_>) -> Result<MemoryTransaction, sqlx::Error> {
         let connection = Arc::clone(&self.connections)
             .acquire_owned()
             .await
@@ -1368,6 +1368,9 @@ fn forge_signature(token: &str) -> Result<String, TestError> {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
     ))
 }
+
+#[path = "erasure_tests.rs"]
+mod erasure;
 
 #[path = "refresh_tests.rs"]
 mod refresh;
