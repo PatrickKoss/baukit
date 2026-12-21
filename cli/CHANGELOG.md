@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit doctor` rejects a `quality.android_emulator_port` above 5698. The QA scripts let ADB scan up to 5699, so ADB lost an emulator above that when its server restarted.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

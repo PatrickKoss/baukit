@@ -31,8 +31,8 @@ memory-gib = 12
 prepare = []
 
 [quality]
-# Emulator block 5780 to 5787 for native-android, outside every product block.
-android_emulator_port = 5780
+# Emulator block 5684 to 5691 for native-android, outside every product block.
+android_emulator_port = 5684
 android_emulators = 2
 # native-android compiles Gradle and boots both emulators: on 2 or 3 cores it took
 # 1477 to 2029 s and hit a SystemUI ANR, on 10 cores 947 s.

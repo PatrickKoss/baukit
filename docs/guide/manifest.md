@@ -146,7 +146,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `full_stack_e2e` | bool | `false` | Runs `scripts/full-stack-e2e.sh`, which must exist. |
 | `openapi_compatibility` | `"off"`, `"report"` or `"enforce"` | `"off"` | Compares the schema with the base revision. Needs strict and a backend. |
 | `docs_policy` | `"off"` or `"enforce"` | `"off"`; `baukit new` writes `"enforce"` | Adds `baukit check docs` to the gate and to CI. |
-| `android_emulator_port` | even integer 5556 to 5810 | picked from the name | First emulator console port. Mobile only. |
+| `android_emulator_port` | even integer 5556 to 5698 | picked from the name | First emulator console port. Mobile only. |
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |

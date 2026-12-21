@@ -11,7 +11,9 @@ use crate::{AuthProvider, Capabilities, QualityManifest};
 const FIRST_EMULATOR_PORT: u16 = 5556;
 const EMULATOR_BLOCK_PORTS: u16 = 8;
 const PRODUCT_EMULATOR_BLOCKS: u32 = 16;
-const LAST_EMULATOR_PORT: u16 = 5810;
+// The QA scripts set ADB_LOCAL_TRANSPORT_MAX_PORT to 5699, and adb finds no emulator above it:
+// https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md
+const LAST_EMULATOR_PORT: u16 = 5698;
 const DEFAULT_ANDROID_EMULATORS: u8 = 2;
 const MAX_ANDROID_EMULATORS: u8 = 4;
 
@@ -621,7 +623,7 @@ mod tests {
                 "android_emulator_port = 5646\nandroid_emulators = 3\n",
                 None,
             ),
-            ("android_emulator_port = 5790\n", None),
+            ("android_emulator_port = 5686\n", None),
             (
                 "android_emulator_port = 5594\n",
                 Some(
@@ -645,11 +647,11 @@ mod tests {
             assert_eq!(failures, expected.into_iter().collect::<Vec<_>>(), "{text}");
         }
         let quality: QualityManifest =
-            toml::from_str("android_emulator_port = 5790\n").expect("parses");
+            toml::from_str("android_emulator_port = 5686\n").expect("parses");
         assert_eq!(
             emulator_summary(&quality, &caps).as_deref(),
             Some(
-                "quality.android_emulator_port 5790 with 2 emulators takes ports 5790 to 5793 in block 5788 to 5795"
+                "quality.android_emulator_port 5686 with 2 emulators takes ports 5686 to 5689 in block 5684 to 5691"
             )
         );
         assert_eq!(
@@ -740,8 +742,8 @@ mod tests {
             ("android_emulators = 2\n", 0),
             ("android_emulators = 0\n", 1),
             ("android_emulators = 5\n", 1),
-            ("android_emulator_port = 5810\nandroid_emulators = 2\n", 1),
-            ("android_emulator_port = 5804\nandroid_emulators = 4\n", 0),
+            ("android_emulator_port = 5698\nandroid_emulators = 2\n", 1),
+            ("android_emulator_port = 5692\nandroid_emulators = 4\n", 0),
         ] {
             let quality: QualityManifest = toml::from_str(text).expect("parses");
             let mut failures = Vec::new();
@@ -788,7 +790,7 @@ mod tests {
     #[test]
     fn odd_or_out_of_range_ports_fail() {
         let caps = capabilities(false, false, true);
-        for port in [5557_u16, 5554, 5812] {
+        for port in [5557_u16, 5554, 5700] {
             let quality: QualityManifest =
                 toml::from_str(&format!("android_emulator_port = {port}\n")).expect("parses");
             let mut failures = Vec::new();
