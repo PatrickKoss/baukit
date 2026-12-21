@@ -391,6 +391,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "baukit-core",
+ "baukit-test",
  "getrandom 0.4.4",
  "jiff 1.0.0",
  "proptest",

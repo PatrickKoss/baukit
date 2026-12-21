@@ -39,7 +39,9 @@ zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 baukit-core = { path = ".", features = ["capture", "media-grants", "sqlx-postgres", "webhook-signature"] }
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 proptest = "1.12.0"
+sqlx.workspace = true
 tokio.workspace = true
 
 [[test]]

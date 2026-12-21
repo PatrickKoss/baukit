@@ -305,6 +305,11 @@ async fn store_note(connection: &mut PgConnection, note: &str) -> Result<(), sql
 `close` keeps the writes on `Ok` and undoes them on `Err`. The connection needs an open transaction.
 A savepoint that is dropped undoes nothing.
 
+`require_open_transaction(&mut tx)` belongs before the commit of a transaction that you lent to
+other code. When that code hid a database error, PostgreSQL rolls back at `COMMIT` and sqlx 0.9.1
+reports success. The function returns the error instead. It does not notice a `COMMIT` or `ROLLBACK`
+that was sent as SQL text.
+
 ## Time and randomness ports
 
 Code that reads the time or draws random numbers takes a port, so a test can drive it.

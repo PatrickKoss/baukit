@@ -1,6 +1,27 @@
-//! A savepoint that cannot end the transaction around it.
+//! Transactions that one part of a program lends to another.
 
-use sqlx::{Executor as _, PgConnection};
+use sqlx::{Connection as _, Executor as _, PgConnection};
+
+/// Fails when the transaction on `connection` can no longer commit what was written in it.
+///
+/// Call it before the commit when other code, such as a product's port, wrote on the connection.
+/// That code may have hidden a database error or ended the transaction. PostgreSQL answers the
+/// `COMMIT` of an aborted transaction with a rollback, and sqlx 0.9.1 reports success for it.
+///
+/// A `COMMIT` or `ROLLBACK` that was sent as SQL text stays unnoticed, because sqlx does not see it.
+///
+/// # Errors
+///
+/// [`sqlx::Error::Protocol`] when sqlx has ended the transaction, else the database error of an
+/// aborted transaction or a lost connection.
+pub async fn require_open_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    if !connection.is_in_transaction() {
+        return Err(sqlx::Error::Protocol(
+            "the transaction ended before its commit".to_owned(),
+        ));
+    }
+    connection.execute("SELECT 1").await.map(drop)
+}
 
 /// A savepoint in the transaction of a connection.
 ///
