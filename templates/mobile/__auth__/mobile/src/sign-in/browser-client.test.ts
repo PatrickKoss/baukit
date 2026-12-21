@@ -1,7 +1,7 @@
 {% if context.pwa and not context.web %}import { describe, expect, it } from '@jest/globals';
 
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
-import type { SignInClient } from './port';
+import { SignInStoppedError, type SignInClient } from './port';
 
 function unsignedJwt(payload: unknown): string {
   const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
@@ -65,6 +65,25 @@ describe('browserSignInClient', () => {
     expect(client.session()?.subject).toBe('user_1');
   });
 
+  it.each([
+    ['keeps the account from before', () => Promise.resolve(token), 'user_1'],
+    ['stays signed out', () => Promise.resolve(undefined), undefined],
+    ['stays signed out offline', () => Promise.reject(new Error('offline')), undefined],
+  ])('%s when a sign-in stopped, and says so', async (_what, answer, subject) => {
+    const { provider } = fakeProvider();
+    const cause = new Error('token_exchange_failed');
+    provider.handleCallback.mockRejectedValueOnce(cause);
+    provider.accessToken.mockImplementation(answer);
+    const client = browserSignInClient(() => provider);
+    const sessions: unknown[] = [];
+    client.subscribe((session) => sessions.push(session?.subject));
+
+    await expect(client.initialize()).rejects.toEqual(new SignInStoppedError({ cause }));
+
+    expect(client.session()?.subject).toBe(subject);
+    expect(sessions).toEqual(subject === undefined ? [] : [subject]);
+  });
+
   it('knows a returning sign-in only from a client that can tell', () => {
     const { provider } = fakeProvider();
 
@@ -119,16 +138,14 @@ describe('browserSignInClient', () => {
 
     it('drops the session at once and publishes the next account without an expiry', async () => {
       const { provider, client, sessions, reasons, expire } = await signedIn();
-      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+      const next = tokenOf('user_2');
+      provider.accessToken.mockResolvedValue(next);
 
       expire('account_changed');
       expect(client.session()).toBeUndefined();
       await flush();
 
-      expect(client.session()).toMatchObject({
-        subject: 'user_2',
-        accessToken: tokenOf('user_2'),
-      });
+      expect(client.session()).toMatchObject({ subject: 'user_2', accessToken: next });
       expect(sessions).toEqual(['user_1', undefined, 'user_2']);
       expect(reasons).toEqual([]);
     });

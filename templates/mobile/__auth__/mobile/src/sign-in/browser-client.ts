@@ -1,7 +1,8 @@
 {% if context.pwa and not context.web %}import type { ClearSessionOptions, OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
+import { ignoreFailure } from '@baukit/async';
 
-import type { SignInClient } from './port';
+import { SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
 
@@ -91,7 +92,12 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
     initialize: async () => {
-      await provider().handleCallback();
+      try {
+        await provider().handleCallback();
+      } catch (cause) {
+        await ignoreFailure(accessToken(), 'the stopped sign-in is the failure to report');
+        throw new SignInStoppedError({ cause });
+      }
       await accessToken();
       return current();
     },

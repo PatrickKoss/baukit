@@ -37,8 +37,15 @@ import { useNextAccount } from './next-account';
 import { authStorage } from './auth-storage';
 import { decorateSignInClient } from './sign-in/client-hook';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { browserSignInClient } from './sign-in/browser-client';
-{% endif %}import type { {% if context.auth_oidc %}SignInAdapter, SignInClient, {% endif %}SignInOutcome, SignInSession } from './sign-in/port';
-{% if context.auth_oidc %}
+{% endif %}{% if context.auth_oidc %}import {
+  SignInStoppedError,
+  type SignInAdapter,
+  type SignInClient,
+  type SignInOutcome,
+  type SignInSession,
+} from './sign-in/port';
+{% else %}import { SignInStoppedError, type SignInOutcome, type SignInSession } from './sign-in/port';
+{% endif %}{% if context.auth_oidc %}
 import { {% if context.auth_oidc %}MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, {% endif %}PRODUCT_NAME } from './product';
 
 completeExpoAuthSession();
@@ -130,6 +137,8 @@ export interface ProductAuth {
   readonly ready: boolean;
   /** True while the web build finishes a sign-in, which can take over a minute. */
   readonly finishingSignIn?: boolean;
+  /** True after a sign-in of the web build stopped. The account from before stays signed in. */
+  readonly signInStopped?: boolean;
   readonly error?: string;
   readonly announcement?: string;
   readonly sessionExpired: boolean;
@@ -165,7 +174,10 @@ export function useAuth(): ProductAuth {
   return auth;
 }
 
-type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'erased' | 'sessionExpiredReason'>;
+type Notice = Pick<
+  ProductAuth,
+  'announcement' | 'error' | 'erased' | 'sessionExpiredReason' | 'signInStopped'
+>;
 
 interface ClientSessionState {
   readonly session: OidcSession | undefined;
@@ -176,6 +188,7 @@ interface ClientSessionState {
 }
 
 function withError(cause: unknown): (notice: Notice) => Notice {
+  if (cause instanceof SignInStoppedError) return (notice) => ({ ...notice, signInStopped: true });
   const error = safeAuthErrorMessage(cause);
   return (notice) => ({ ...notice, error });
 }
@@ -197,6 +210,7 @@ function useClientSession(): ClientSessionState {
       if (active) {
         setNotice((previous) => ({
           ...previous,
+          signInStopped: false,
           sessionExpiredReason: event.reason,
           erased: event.erased,
           announcement: 'Your session expired. Sign in again to continue.',
@@ -290,7 +304,13 @@ function useAuthState(): ProductAuth {
     state: signOutState,
     reset: forgetSignOut,
   } = useAsyncAction(useCallback(() => signOutSubject(subject), [subject]));
-  useNextAccount(subject, forgetSignOut);
+  useNextAccount(
+    subject,
+    useCallback(() => {
+      forgetSignOut();
+      setNotice((previous) => ({ ...previous, signInStopped: false }));
+    }, [forgetSignOut, setNotice]),
+  );
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
     setNotice(({ erased, sessionExpiredReason }) => ({
       erased,

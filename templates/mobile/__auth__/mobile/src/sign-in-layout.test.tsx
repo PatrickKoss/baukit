@@ -39,3 +39,12 @@ it('shows and announces that a sign-in finishes', async () => {
 
   expect(screen.getByText('Finishing sign-in…')).toHaveProp('accessibilityLiveRegion', 'polite');
 });
+
+it('says that a sign-in did not finish', async () => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  mockAuth = { ready: true, signInStopped: true };
+  await render(<SignInScreen />);
+
+  expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
+});

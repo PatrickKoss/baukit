@@ -52,6 +52,7 @@ jest.mock('@baukit/auth-native/expo', () => {
 }));
 {% endif %}
 import { authClient, AuthProvider, useAuth } from './auth';
+import { SignInStoppedError } from './sign-in/port';
 {% if context.auth_oidc %}import { authStorage } from './auth-storage';
 {% endif %}
 const client = jest.mocked(authClient);
@@ -325,6 +326,43 @@ describe('useAuth', () => {
     });
     expect(result.current).toMatchObject({ ready: true, finishingSignIn: false });
     hasCallback.mockReturnValue(false);
+  });
+
+  it('keeps the account from before when a sign-in stopped, until the next step', async () => {
+    const restore = () => {
+      sessionListener?.(session());
+      return Promise.reject(new SignInStoppedError());
+    };
+    client.initialize.mockImplementation(restore);
+    client.signIn.mockResolvedValue({ status: 'cancelled', reason: 'cancel' });
+
+    const { result } = await renderAuth();
+    expect(result.current).toMatchObject({ subject: 'subject-123', signInStopped: true });
+    expect(result.current.error).toBeUndefined();
+
+    await act(() => result.current.signIn());
+    expect(result.current.signInStopped).not.toBe(true);
+  });
+
+  it.each([
+    [
+      'the session expires',
+      () => expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' }),
+    ],
+    ['another account signs in', () => sessionListener?.(session({ subject: 'subject-456' }))],
+  ])('forgets that a sign-in stopped when %s', async (_when, happen) => {
+    client.initialize.mockImplementation(() => {
+      sessionListener?.(session());
+      return Promise.reject(new SignInStoppedError());
+    });
+    const { result } = await renderAuth();
+    expect(result.current.signInStopped).toBe(true);
+
+    await act(() => {
+      happen();
+    });
+
+    expect(result.current.signInStopped).not.toBe(true);
   });
 
   it('shows a single running sign-out and an account that signed in meanwhile', async () => {

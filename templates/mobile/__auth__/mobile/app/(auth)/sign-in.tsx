@@ -28,6 +28,11 @@ export default function SignInScreen(): ReactElement {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Sign in</Text>
+          {auth.signInStopped === true ? (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+              {t('signInStopped')}
+            </Text>
+          ) : null}
           {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
           {auth.announcement === undefined ? null : (
             <Text accessibilityLiveRegion="polite" style={styles.muted}>
