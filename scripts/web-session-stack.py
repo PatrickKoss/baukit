@@ -117,12 +117,12 @@ def env_prefix(fixture: Path) -> str:
 def deletes_identities(fixture: Path) -> bool:
     """Whether the stack's Keycloak is the fixture's identity admin API.
 
-    Only the Keycloak flavor wires an identity admin URL into compose, and its default admin
-    secret matches the bundled realm. Clerk and WorkOS fixtures delete through their hosted API,
-    which refuses the placeholder secret.
+    Clerk and WorkOS fixtures delete through their hosted API, which refuses a placeholder secret,
+    so their image smoke test has to set one. The default secret of a Keycloak fixture matches the
+    bundled realm. Compose names the admin URL only for a fixture with a backend service.
     """
-    compose = (fixture / "compose.yaml").read_text()
-    return f"{env_prefix(fixture)}__AUTH__IDENTITY_ADMIN_BASE_URL" in compose
+    smoke_environment = (fixture / "backend" / "image-smoke.env").read_text()
+    return f"{env_prefix(fixture)}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET=" not in smoke_environment
 
 
 def erasure_state(fixture: Path) -> str:
