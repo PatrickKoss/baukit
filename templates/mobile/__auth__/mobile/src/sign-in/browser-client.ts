@@ -33,12 +33,18 @@ function publishedSession(provider: () => BrowserProviderClient) {
     for (const listener of listeners) listener(session);
   };
 
+  const endSession = (): void => {
+    accountChanges += 1;
+    publish(undefined);
+  };
+
   const accessToken = async (options: { readonly forceRefresh?: boolean } = {}) => {
     const issuedAt = Date.now();
     const startedAt = accountChanges;
     const token = await provider().accessToken(options);
+    if (startedAt !== accountChanges) return undefined;
     if (token === undefined) {
-      if (current !== undefined && startedAt === accountChanges) publish(undefined);
+      if (current !== undefined) publish(undefined);
       return undefined;
     }
     const timing = tokenTiming(token);
@@ -55,9 +61,8 @@ function publishedSession(provider: () => BrowserProviderClient) {
 
   /** Publishes the account another tab signed in, without a sign-out in between. */
   const loadNextAccount = async (unavailable: () => void): Promise<void> => {
-    accountChanges += 1;
+    endSession();
     const change = accountChanges;
-    publish(undefined);
     try {
       await accessToken();
     } catch {
@@ -65,7 +70,7 @@ function publishedSession(provider: () => BrowserProviderClient) {
     }
   };
 
-  return { current: () => current, listeners, publish, accessToken, loadNextAccount };
+  return { current: () => current, listeners, endSession, accessToken, loadNextAccount };
 }
 
 /**
@@ -76,7 +81,8 @@ function publishedSession(provider: () => BrowserProviderClient) {
 export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
   let instance: BrowserProviderClient | undefined;
   const provider = (): BrowserProviderClient => (instance ??= create());
-  const { current, listeners, publish, accessToken, loadNextAccount } = publishedSession(provider);
+  const { current, listeners, endSession, accessToken, loadNextAccount } =
+    publishedSession(provider);
 
   return {
     session: current,
@@ -99,7 +105,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
           });
           return;
         }
-        publish(undefined);
+        endSession();
         const mapped = expiredEvent(event.reason);
         if (mapped !== undefined) listener(mapped);
       }),
@@ -114,7 +120,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
       return { status: 'success', subject: session.subject };
     },
     signOut: async () => {
-      publish(undefined);
+      endSession();
       try {
         return { providerLogout: (await provider().logout()) ? 'completed' : 'unavailable' };
       } catch {
@@ -123,7 +129,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     },
     clearSession: (options = {}) => {
       provider().clearSession(options);
-      publish(undefined);
+      endSession();
       return Promise.resolve();
     },
   };

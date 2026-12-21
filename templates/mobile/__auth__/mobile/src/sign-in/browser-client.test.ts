@@ -1,6 +1,7 @@
 {% if context.pwa and not context.web %}import { describe, expect, it } from '@jest/globals';
 
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
+import type { SignInClient } from './port';
 
 function unsignedJwt(payload: unknown): string {
   const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
@@ -147,6 +148,75 @@ describe('browserSignInClient', () => {
 
       expect(client.session()).toBeUndefined();
       expect(reasons).toEqual(['refresh_unavailable']);
+    });
+  });
+
+  describe('while a token is on its way', () => {
+    function pendingToken() {
+      const { provider, expire } = fakeProvider();
+      const client = browserSignInClient(() => provider);
+      const reasons: string[] = [];
+      client.subscribeSessionExpired((event) => reasons.push(event.reason));
+      const settle: { resolve?: (token: string) => void; reject?: (error: Error) => void } = {};
+      const hold = () =>
+        provider.accessToken.mockReturnValueOnce(
+          new Promise((resolve, reject) => {
+            Object.assign(settle, { resolve, reject });
+          }),
+        );
+      return { client, reasons, expire, settle, hold };
+    }
+
+    it.each([
+      ['a sign-out', (client: SignInClient) => client.signOut()],
+      ['a clear', (client: SignInClient) => client.clearSession()],
+    ])('reports no expiry of the next account after %s', async (_what, end) => {
+      const { client, reasons, expire, settle, hold } = pendingToken();
+      await client.initialize();
+      hold();
+      expire('account_changed');
+      await end(client);
+
+      settle.reject?.(new Error('offline'));
+      await flush();
+
+      expect(reasons).toEqual([]);
+      expect(client.session()).toBeUndefined();
+    });
+
+    it('reports the expiry of the next account once', async () => {
+      const { client, reasons, expire, settle, hold } = pendingToken();
+      await client.initialize();
+      hold();
+      expire('account_changed');
+      expire('refresh_rejected');
+
+      settle.reject?.(new Error('offline'));
+      await flush();
+
+      expect(reasons).toEqual(['refresh_rejected']);
+    });
+
+    it.each([
+      ['a sign-out', (client: SignInClient) => client.signOut()],
+      ['a clear', (client: SignInClient) => client.clearSession()],
+      [
+        'an expiry',
+        (_client: SignInClient, expire: (reason: string) => void) => {
+          expire('signed_out');
+        },
+      ],
+    ])('publishes no token that arrives after %s', async (_what, end) => {
+      const { client, expire, settle, hold } = pendingToken();
+      await client.initialize();
+      hold();
+      const request = client.accessToken({ forceRefresh: true });
+      await end(client, expire);
+
+      settle.resolve?.(token);
+
+      await expect(request).resolves.toBeUndefined();
+      expect(client.session()).toBeUndefined();
     });
   });
 
