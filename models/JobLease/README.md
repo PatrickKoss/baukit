@@ -5,17 +5,17 @@ cancellation. Settles F-05.
 
 ## What maps to what
 
-| Model | Code (`rust/crates/baukit-jobs/src/store.rs`) |
+| Model | Code (`rust/crates/baukit-jobs/src`) |
 |---|---|
-| `Claim` | `claim`: the candidate CTE and `attempts = attempts + 1`, `locked_by`, `locked_until` |
+| `Claim` | `store/claim.rs` `claim_on`: the candidate and `attempts = attempts + 1`, `locked_by`, `locked_until` |
 | `StopWaiting` | `runner.rs` `claim_one`: `store_call_timeout` passes while the claim is in flight, and `ClaimInFlight` keeps it |
 | `LateClaim`, `LateClaimEmpty` | that claim commits after the timeout, or finds no job or fails |
-| `Sweep` | the two sweeps at the top of `claim` (expired and cancel requested, expired and exhausted) |
+| `Sweep` | the two sweeps at the top of `claim_on` (expired and cancel requested, expired and exhausted) |
 | `Expire` | time passing `locked_until` while a handler stalls |
-| `Owns` | `owned_lease_predicate`: `status = 'running' AND locked_by = $2 AND locked_until > $3` |
+| `Owns` | `owned_lease_predicate!` in `store/lease.rs`: `status = 'running' AND locked_by = $2 AND locked_until > $3` and the attempt; `lease_predicate_holds` in `lease.rs` mirrors it |
 | `CompleteOwns` | `Owns` plus `cancel_requested_at IS NULL`, the extra condition `finish_on` adds for a success |
 | `Complete`, `Fail`, `Cancel` | `complete`/`finish_on`, `record_failure`, `cancel`; a failed predicate is `LeaseLost` in `runner.rs` |
-| `RequestCancel` | `request_cancellation` (`cancellation_assignments`) |
+| `RequestCancel` | `request_cancellation` (`cancellation_assignments!` in `store.rs`) |
 
 Fixed design: `Owns` also requires `attempts = <the slot's attempt>`, the attempt number in every terminal
 write predicate. A slot also keeps a claim that outlived its timeout as its only one, so it receives the job
