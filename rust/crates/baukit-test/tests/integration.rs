@@ -23,5 +23,6 @@ mod principal_claims;
 mod provider_auth_adapters;
 mod replay;
 mod security_helpers;
+mod stable_ports;
 mod tls_provider;
 mod verified_client_identity;

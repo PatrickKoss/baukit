@@ -53,12 +53,16 @@ pub enum FaultError {
     NotReady(Duration),
 }
 
-/// Reserves a free host port for a container that must keep its address across restarts.
+/// Picks a host port that is free on this host for a container that must keep its address across restarts.
 ///
 /// Docker assigns a new ephemeral port when a container with a dynamic mapping restarts, so
-/// a client holding the old URL could never reconnect. The port stays outside the ephemeral
-/// range, so no dynamic mapping or outgoing connection takes it before the container binds it
-/// or while the container is stopped.
+/// a client holding the old URL could never reconnect. The port stays outside the default
+/// ephemeral range, so no dynamic mapping or outgoing connection takes it before the container
+/// binds it or while the container is stopped.
+///
+/// The Docker daemon can still refuse the port, because a rootless daemon binds it in a network
+/// namespace that this check cannot see. [`start_with_stable_ports`](crate::start_with_stable_ports)
+/// starts the container on ports that the daemon accepted.
 ///
 /// # Errors
 ///

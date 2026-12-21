@@ -1,9 +1,9 @@
-use std::{fmt, io, net::Ipv4Addr, time::Duration};
+use std::{fmt, net::Ipv4Addr, time::Duration};
 
-use crate::fault::{FaultError, RedisFault, reserve_host_port};
-use crate::{InspectContainer as _, StartContainer as _};
+use crate::fault::{FaultError, RedisFault};
+use crate::{InspectContainer as _, StartContainer as _, start_with_stable_ports};
 use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt as _,
+    ContainerAsync, ContainerRequest, GenericImage, ImageExt as _,
     bollard::models::HostConfig,
     core::{ExecCommand, IntoContainerPort as _, WaitFor},
 };
@@ -158,8 +158,8 @@ impl RedisTestOptions {
     /// # Errors
     ///
     /// Returns [`RedisTestError::Container`] when Docker cannot start the image or
-    /// report its host and port, [`RedisTestError::Io`] when a stable host port cannot
-    /// be reserved, [`RedisTestError::InvalidConnectionUrl`] when [`SHARED_REDIS_URL_VAR`]
+    /// report its host and port, or accepts no stable host port,
+    /// [`RedisTestError::InvalidConnectionUrl`] when [`SHARED_REDIS_URL_VAR`]
     /// cannot be parsed as a `redis://` URL, and [`RedisTestError::SharedServer`] when
     /// the shared server is unreachable or out of free database slots.
     pub async fn start(self) -> Result<RedisTestContainer, RedisTestError> {
@@ -168,12 +168,7 @@ impl RedisTestOptions {
         {
             return Self::start_shared(&server_url).await;
         }
-        let host_port = if self.stable_host_port {
-            Some(reserve_host_port()?)
-        } else {
-            None
-        };
-        start_redis_on(host_port).await
+        start_redis_container(self.stable_host_port).await
     }
 
     const fn may_share(&self) -> bool {
@@ -218,28 +213,6 @@ struct SentinelPorts {
     master: u16,
     replica: u16,
     sentinel: u16,
-}
-
-impl SentinelPorts {
-    fn reserve() -> io::Result<Self> {
-        let master = reserve_host_port()?;
-        let replica = reserve_port_except(&[master])?;
-        let sentinel = reserve_port_except(&[master, replica])?;
-        Ok(Self {
-            master,
-            replica,
-            sentinel,
-        })
-    }
-}
-
-fn reserve_port_except(taken: &[u16]) -> io::Result<u16> {
-    loop {
-        let port = reserve_host_port()?;
-        if !taken.contains(&port) {
-            return Ok(port);
-        }
-    }
 }
 
 impl RedisSentinelTestContainer {
@@ -571,8 +544,7 @@ pub async fn start_redis() -> Result<RedisTestContainer, RedisTestError> {
 ///
 /// # Errors
 ///
-/// Returns [`RedisTestError::Io`] when no host port can be reserved, otherwise fails like
-/// [`start_redis`].
+/// Fails like [`start_redis`].
 pub async fn start_redis_with_stable_port() -> Result<RedisTestContainer, RedisTestError> {
     RedisTestOptions::new()
         .with_stable_host_port()
@@ -580,16 +552,25 @@ pub async fn start_redis_with_stable_port() -> Result<RedisTestContainer, RedisT
         .await
 }
 
-async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, RedisTestError> {
-    let request = redis_server_image()
+fn redis_server_request() -> ContainerRequest<GenericImage> {
+    redis_server_image()
         .with_exposed_port(REDIS_PORT.tcp())
         .with_tag(REDIS_IMAGE_TAG)
-        .with_labels(crate::container_labels());
-    let request = match host_port {
-        Some(host_port) => request.with_mapped_port(host_port, REDIS_PORT.tcp()),
-        None => request,
+        .with_labels(crate::container_labels())
+}
+
+async fn start_redis_container(
+    stable_host_port: bool,
+) -> Result<RedisTestContainer, RedisTestError> {
+    let container = if stable_host_port {
+        let ([_], container) = start_with_stable_ports(|[port]| {
+            redis_server_request().with_mapped_port(port, REDIS_PORT.tcp())
+        })
+        .await?;
+        container
+    } else {
+        redis_server_request().start_container().await?
     };
-    let container = request.start_container().await?;
     let host = container.inspect_host().await?;
     let port = container.inspect_host_port_ipv4(REDIS_PORT).await?;
     let connection_url = format!("redis://{host}:{port}/");
@@ -611,20 +592,25 @@ async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, Re
 ///
 /// # Errors
 ///
-/// Returns [`RedisTestError::Io`] when no host ports can be reserved,
-/// [`RedisTestError::Container`] when Docker cannot start a node, and
+/// Returns [`RedisTestError::Container`] when Docker cannot start a node or accepts no host
+/// ports, and
 /// [`RedisTestError::Topology`] when Sentinel does not see a
 /// healthy master with its replica before the readiness timeout.
 pub async fn start_redis_sentinel() -> Result<RedisSentinelTestContainer, RedisTestError> {
-    let ports = SentinelPorts::reserve()?;
-    let network = GenericImage::new("redis", REDIS_IMAGE_TAG)
-        .with_cmd(["sleep", "infinity"])
-        .with_mapped_port(ports.master, ports.master.tcp())
-        .with_mapped_port(ports.replica, ports.replica.tcp())
-        .with_mapped_port(ports.sentinel, ports.sentinel.tcp())
-        .with_labels(crate::container_labels())
-        .start_container()
-        .await?;
+    let ([master, replica, sentinel], network) = start_with_stable_ports(|ports: [u16; 3]| {
+        ports.iter().fold(
+            GenericImage::new("redis", REDIS_IMAGE_TAG)
+                .with_cmd(["sleep", "infinity"])
+                .with_labels(crate::container_labels()),
+            |request, port| request.with_mapped_port(*port, port.tcp()),
+        )
+    })
+    .await?;
+    let ports = SentinelPorts {
+        master,
+        replica,
+        sentinel,
+    };
 
     let master = redis_server_image()
         .with_tag(REDIS_IMAGE_TAG)

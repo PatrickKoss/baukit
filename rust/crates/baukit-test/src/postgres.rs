@@ -5,18 +5,18 @@ use sqlx::Row as _;
 #[cfg(feature = "sqlx-postgres")]
 use std::path::{Path, PathBuf};
 use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt as _,
+    ContainerAsync, ContainerRequest, GenericImage, ImageExt as _, TestcontainersError,
     core::{IntoContainerPort as _, WaitFor},
 };
 
-use crate::fault::{FaultError, PostgresFault, reserve_host_port};
+use crate::fault::{FaultError, PostgresFault};
 #[cfg(feature = "sqlx-postgres")]
 use crate::postgres_database::{
     PostgresAppRole, PostgresMigrationOwner, PostgresTestDatabase, PostgresTestDatabases,
 };
 #[cfg(feature = "sqlx-postgres")]
 use crate::{CleanupKind, OwnedResourceCheck};
-use crate::{InspectContainer as _, StartContainer as _};
+use crate::{InspectContainer as _, StartContainer as _, start_with_stable_ports};
 
 const POSTGRES_IMAGE_NAME: &str = "postgres";
 const POSTGRES_IMAGE_TAG: &str =
@@ -320,10 +320,8 @@ impl PostgresTestOptions {
         self.prepare(connection_url, container, host_port).await
     }
 
-    async fn start_container(
-        &self,
-    ) -> Result<(String, ContainerAsync<GenericImage>, u16), PostgresTestError> {
-        let request = GenericImage::new(self.image_name.clone(), self.image_tag.clone())
+    fn server_request(&self) -> ContainerRequest<GenericImage> {
+        GenericImage::new(self.image_name.clone(), self.image_tag.clone())
             .with_exposed_port(POSTGRES_PORT.tcp())
             .with_wait_for(WaitFor::message_on_stderr(
                 "database system is ready to accept connections",
@@ -334,13 +332,29 @@ impl PostgresTestOptions {
             .with_env_var("POSTGRES_USER", "postgres")
             .with_env_var("POSTGRES_PASSWORD", "postgres")
             .with_env_var("POSTGRES_DB", "postgres")
-            .with_labels(crate::container_labels());
-        let request = if self.stable_host_port {
-            request.with_mapped_port(reserve_host_port()?, POSTGRES_PORT.tcp())
-        } else {
-            request
-        };
-        let container = request.start_container().await?;
+            .with_labels(crate::container_labels())
+    }
+
+    async fn start_server(&self) -> Result<ContainerAsync<GenericImage>, PostgresTestError> {
+        if !self.stable_host_port {
+            return Ok(self.server_request().start_container().await?);
+        }
+        let started = start_with_stable_ports(|[port]| {
+            self.server_request()
+                .with_mapped_port(port, POSTGRES_PORT.tcp())
+        })
+        .await;
+        match started {
+            Ok(([_], container)) => Ok(container),
+            Err(TestcontainersError::Io(error)) => Err(PostgresTestError::HostPort(error)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn start_container(
+        &self,
+    ) -> Result<(String, ContainerAsync<GenericImage>, u16), PostgresTestError> {
+        let container = self.start_server().await?;
         let host = container.inspect_host().await?;
         let port = container.inspect_host_port_ipv4(POSTGRES_PORT).await?;
         Ok((
