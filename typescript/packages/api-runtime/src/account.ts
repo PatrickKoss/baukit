@@ -43,12 +43,20 @@ export class RequestAccount {
   }
 
   /**
-   * Whether a subject is set that was not set at the start. One sign-in can get a new profile, so an
-   * answer about the profile before must not end the session of this one.
+   * Whether a refusal of `authorization` can only be about the profile that is current now. With an
+   * unset subject at the start only the refused token itself tells, because other accounts can have
+   * been confirmed and signed out since then.
    */
-  hasNewSubject(): boolean {
-    const current = this.#currentSubject?.();
-    return current !== undefined && current !== this.subject;
+  async isRefusalOfCurrentProfile(
+    authorization: string | null,
+    tokenProvider: TokenProvider | undefined,
+  ): Promise<boolean> {
+    if (this.#currentSubject === undefined) return true;
+    if (!this.isUnchanged()) return false;
+    const token = await currentToken(tokenProvider);
+    if (this.#hasNewSubject()) return false;
+    if (this.subject !== undefined) return this.#match(authorization, token) === 'same';
+    return typeof token === 'string' && authorization === bearer(token);
   }
 
   /** Throws `account_changed` when another account is signed in. */
@@ -82,6 +90,12 @@ export class RequestAccount {
       token === null ? this.#matchBySubject() : this.#match(refused.authorization, token);
     if (match === 'other') throw accountChangedError(refused.error);
     if (match === 'unknown') throw refused.error;
+  }
+
+  /** One sign-in can get a new profile, so a set subject counts even when the token stays the same. */
+  #hasNewSubject(): boolean {
+    const current = this.#currentSubject?.();
+    return current !== undefined && current !== this.subject;
   }
 
   /** Two tokens that name accounts decide, because a subject can lag behind its token. */

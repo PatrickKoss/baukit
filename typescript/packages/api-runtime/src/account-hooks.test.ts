@@ -130,10 +130,10 @@ describe('a late 401 of the account that was signed in before', () => {
 describe('a profile_erased answer for the account that is signed in', () => {
   it.each([
     ['the same token', jwt('a'), jwt('a'), undefined],
-    ['a renewed token', jwt('a'), jwt('a', 2), undefined],
+    ['a renewed token and a subject', jwt('a'), jwt('a', 2), 'profile-a'],
     ['the same opaque token', 'opaque-1', 'opaque-1', undefined],
     ['a renewed opaque token and a subject', 'opaque-1', 'opaque-2', 'profile-a'],
-    ['no token any more', jwt('a'), null, undefined],
+    ['no token any more', jwt('a'), null, 'profile-a'],
   ])('runs its hook with %s', async (_reason, before, after, profile) => {
     const { session, transport, fetch, hooks } = device({ token: before, profile }, () => ({}));
     transport.enqueue(() => {

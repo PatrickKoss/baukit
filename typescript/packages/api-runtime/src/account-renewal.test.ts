@@ -60,7 +60,7 @@ function device(options: { readonly rejected?: boolean } & Partial<ApiRuntimeOpt
     enterRenewalWindow: () => {
       inWindow = true;
     },
-    session: (next: { readonly token: string; readonly profile: string | undefined }) => {
+    session: (next: { readonly token: string | null; readonly profile: string | undefined }) => {
       ({ token, profile } = next);
     },
     tokens: () => transport.requests.map((request) => request.headers.get('authorization')),
@@ -137,6 +137,51 @@ describe('a profile_erased answer', () => {
     expect(hooks.onProfileErased).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ subject: 'profile-a' }),
     );
+  });
+
+  it('is left to the next request when a check renewed the token of an unset subject', async () => {
+    const { fetch, transport, hooks, session, enterRenewalWindow } = device();
+    session({ token: jwt('a', 1), profile: undefined });
+    transport
+      .enqueue(() => {
+        enterRenewalWindow();
+        return answer('profile_erased');
+      })
+      .enqueue(() => answer('profile_erased'));
+
+    await expect(fetch('/me')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).not.toHaveBeenCalled();
+    await expect(fetch('/me')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['another account was confirmed and signed out', 'profile-a', null],
+    ['the sign-in has a new profile and renewed its token', 'profile-a', jwt('a', 2)],
+    ['another account was confirmed and signed out before it', undefined, null],
+    ['the account signed in again after another one', undefined, jwt('a', 2)],
+  ])('runs no hook when %s (subject at the start %s)', async (_what, profile, token) => {
+    const { fetch, transport, hooks, session } = device();
+    session({ token: jwt('a', 1), profile });
+    transport.enqueue(() => {
+      session({ token, profile: undefined });
+      return answer('profile_erased');
+    });
+
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).not.toHaveBeenCalled();
+  });
+
+  it('runs no hook when the check finds the refresh of the next account rejected', async () => {
+    const { fetch, transport, hooks, session, enterRenewalWindow } = device({ rejected: true });
+    transport.enqueue(() => {
+      session({ token: jwt('b', 1), profile: 'profile-b' });
+      enterRenewalWindow();
+      return answer('profile_erased');
+    });
+
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).not.toHaveBeenCalled();
   });
 
   it.each([

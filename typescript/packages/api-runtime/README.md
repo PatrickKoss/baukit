@@ -364,11 +364,13 @@ The runtime reads it when a request starts, before each send and after each 401.
   its token is the refused one or names the same `sub`. With opaque tokens both subjects must be set and
   equal. With renewed opaque tokens and an unset subject neither hook runs, because it could sign out
   another account. The caller still gets the 401, and the next request with the current token decides.
-- **Which account was erased.** `onProfileErased` gets the subject the request started with. It also runs
-  when that subject is unset by now, because the token was renewed or its refresh was rejected. It doesn't
-  run when a subject is set that wasn't set at the start, because the same sign-in can have a new profile.
-  The next request of that profile decides. A request that started with an unset subject, such as the first
-  profile request, runs the hook with `subject: undefined`. Then end the session, and don't erase the
+- **Which account was erased.** `onProfileErased` gets the subject the request started with. It runs only
+  when that subject was still set when the 401 arrived. The check after the 401 can then renew the token
+  or find its refresh rejected, which unsets the subject, and the hook still runs. It doesn't run when the
+  subject changed or was unset before the 401 arrived, because another account or a new profile can have
+  been confirmed since then. The next request of the current profile decides. A request that started with
+  an unset subject, such as the first profile request, runs the hook with `subject: undefined`, and only
+  while `tokenProvider` still answers with the refused token. Then end the session, and don't erase the
   data of the profile before it.
 - **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
   `onUnauthorizedExhausted` runs under the same rule.

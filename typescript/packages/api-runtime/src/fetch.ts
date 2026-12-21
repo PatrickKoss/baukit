@@ -282,7 +282,12 @@ async function failErased(
   failure: UnauthorizedResponse,
 ): Promise<never> {
   const { account, options } = context;
-  if ((await refusedSession(context, state)) === 'same' && !account.hasNewSubject()) {
+  const isCurrent = await account.isRefusalOfCurrentProfile(
+    state.request.headers.get('authorization'),
+    options.tokenProvider,
+  );
+  throwIfAborted(state.request.signal, context.requestId);
+  if (isCurrent) {
     await runEndingHook(context, state, failure, options.onProfileErased);
   }
   throw failure.error;
