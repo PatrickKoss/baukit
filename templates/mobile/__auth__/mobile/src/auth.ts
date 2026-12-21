@@ -272,7 +272,7 @@ function useAuthState(): ProductAuth {
         ? authClient.signOut()
         : createAccountSession(authClient, subject).signOut());
       const stillSignedIn =
-        result.providerLogout === 'failed' && authClient.session() !== undefined;
+        result?.providerLogout === 'failed' && authClient.session() !== undefined;
       return stillSignedIn ? undefined : result;
     } catch (cause) {
       setNotice(withError(cause));

@@ -209,6 +209,30 @@ function partitionOf(
     : undefined;
 }
 
+function signInActions(
+  setAuthError: (message: string | undefined) => void,
+  onSignedOut: () => Promise<void>,
+): Pick<AuthSession, 'signIn' | 'signOut'> {
+  return {
+    signIn: async () => {
+      setAuthError(undefined);
+      try {
+        await authClient.signIn();
+      } catch (cause) {
+        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
+      }
+    },
+    signOut: async () => {
+      setAuthError(undefined);
+      try {
+        await authClient.signOut({ onSignedOut });
+      } catch (cause) {
+        setAuthError(reportedMessage(cause, 'Could not sign out. You are still signed in.'));
+      }
+    },
+  };
+}
+
 /** Sign-in state, the confirmed user and their local data partition. */
 export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [authenticated, setAuthenticated] = useState(authClient.hasSession());
@@ -277,21 +301,6 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     localData,
     partition,
     markSignedOut,
-    signIn: async () => {
-      setAuthError(undefined);
-      try {
-        await authClient.signIn();
-      } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
-      }
-    },
-    signOut: async () => {
-      setAuthError(undefined);
-      try {
-        await authClient.signOut({ onSignedOut: closeAccount });
-      } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not sign out. You are still signed in.'));
-      }
-    },
+    ...signInActions(setAuthError, closeAccount),
   };
 }

@@ -5,7 +5,8 @@ const sdk = vi.hoisted(() => ({
   token: vi.fn<() => Promise<string | null>>(),
   signIn: vi.fn(() => Promise.resolve()),
   signOut: vi.fn(() => Promise.resolve()),
-}));
+{% if context.auth_clerk %}  navigate: vi.fn(() => Promise.resolve()),
+{% endif %}}));
 
 {% if context.auth_clerk %}vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
@@ -20,6 +21,8 @@ const sdk = vi.hoisted(() => ({
     public addListener = () => () => undefined;
     public redirectToSignIn = sdk.signIn;
     public signOut = sdk.signOut;
+    public navigate = sdk.navigate;
+    public client = { signedInSessions: [] };
   },
 }));
 {% else %}vi.mock('@workos-inc/authkit-js', () => ({
