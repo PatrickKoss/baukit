@@ -3053,10 +3053,11 @@ pub fn purges(pool: &PgPool) -> Purges {
         ))
 }
 
-=== 3419 backend/crates/snapshot-app-bin/src/platform.rs
+=== 3966 backend/crates/snapshot-app-bin/src/platform.rs
 use std::sync::Arc;
 
 use axum::Router;
+use baukit_erasure::PostgresErasureStore;
 use baukit_suite::platform::{
     EitherHandler, EntitlementEventHandler, EntitlementSource, Entitlements,
     PostgresEntitlementCache, PostgresPlatformInbox,
@@ -3069,6 +3070,7 @@ use snapshot_app_api::OrganizationApi;
 use snapshot_app_api::organization_membership_router;
 use snapshot_app_api::organization_plan;
 use snapshot_app_ports::PlatformEvents;
+use snapshot_app_postgres::PostgresProfileErasure;
 use snapshot_app_postgres::ProductPlatformHandler;
 use snapshot_app_services::LoggingPlatformEvents;
 
@@ -3086,6 +3088,7 @@ pub struct PlatformServices<S = HubTicketSource> {
 pub fn compose(
     pool: PgPool,
     config: &ProductConfig,
+    erasures: PostgresErasureStore,
 ) -> Result<PlatformServices, Box<dyn std::error::Error>> {
     let source = if config.platform.standalone() {
         None
@@ -3095,17 +3098,26 @@ pub fn compose(
             &config.platform_hub,
         )?))
     };
-    compose_with(pool, config, source, LoggingPlatformEvents)
+    compose_with(pool, config, erasures, source, LoggingPlatformEvents)
+}
+
+/// The product erasure of this configuration. With a hub it also erases and fences the suite
+/// subject, the key of the entitlement rows.
+#[must_use]
+pub fn product_erasure(config: &ProductConfig) -> PostgresProfileErasure {
+    PostgresProfileErasure::default()
+        .with_identity_domain(config.platform_hub.identity_domain.clone())
 }
 
 /// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
 pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
     pool: PgPool,
     config: &ProductConfig,
+    erasures: PostgresErasureStore,
     source: Option<Arc<S>>,
     events: E,
 ) -> Result<PlatformServices<S>, Box<dyn std::error::Error>> {
-    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
+    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()).with_erasure_fence(erasures));
     let inbox = Arc::new(PostgresPlatformInbox::new(pool));
     let entitlements = config.platform.entitlements(
         Arc::<PostgresEntitlementCache>::clone(&cache),
@@ -5123,6 +5135,68 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
   }
 }
 
+=== 2191 backend/tests/hub_erasure.rs
+use std::{error::Error, sync::Arc, time::Duration};
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use baukit_suite::platform::{
+    EntitlementCache as _, EntitlementSnapshot, PostgresEntitlementCache,
+};
+use tower::ServiceExt as _;
+
+use snapshot_app_bin::platform::product_erasure;
+
+use crate::{
+    conformance::{AUDIENCE, composed_router},
+    support::{erasure::erasure_fixture, organization_hub},
+};
+
+const HUB: &str = "http://127.0.0.1:1";
+const LOGIN: &str = "hub-erasure-login";
+const SUITE_SUBJECT: &str = "suite|hub-erasure-login";
+const PRODUCT: &str = "snapshot_app";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn deleting_the_account_erases_the_entitlements_of_its_suite_subject()
+-> Result<(), Box<dyn Error>> {
+    let mut fixture = erasure_fixture().await?;
+    let config = organization_hub::settings(HUB);
+    fixture.erasure.product = Arc::new(product_erasure(&config));
+    let pool = fixture.erasure.service.store().pool().clone();
+    let cache = PostgresEntitlementCache::new(pool.clone());
+    let entitlement = EntitlementSnapshot {
+        subject: SUITE_SUBJECT.to_owned(),
+        product_id: PRODUCT.to_owned(),
+        tier: "paid".to_owned(),
+        features: vec!["export".to_owned()],
+        revision: 1,
+        valid_until: jiff::Timestamp::now().as_second() + 3600,
+        grace_until: None,
+    };
+    PostgresEntitlementCache::store_in_transaction(&entitlement, &mut *pool.acquire().await?)
+        .await?;
+    assert_eq!(cache.revision(SUITE_SUBJECT, PRODUCT).await?, 1);
+
+    let issuer = baukit_test::MockOidcServer::start().await?;
+    let api = composed_router(&issuer, fixture.erasure.clone(), config).await?;
+    let token = issuer.mint(&issuer.claims(LOGIN, AUDIENCE, Duration::from_secs(60))?)?;
+    let request = Request::delete("/me")
+        .header(
+            header::AUTHORIZATION,
+            baukit_test::authorization_header(&token)?,
+        )
+        .header("idempotency-key", "hub-erasure-key-01")
+        .body(Body::empty())?;
+    assert_eq!(api.oneshot(request).await?.status(), StatusCode::OK);
+
+    assert_eq!(cache.revision(SUITE_SUBJECT, PRODUCT).await?, 0);
+    Ok(())
+}
+
 === 3376 backend/tests/local_realm.rs
 use std::{error::Error, path::PathBuf};
 
@@ -5218,7 +5292,7 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 685 backend/tests/main.rs
+=== 702 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod adapter_vs_fake;
@@ -5230,6 +5304,7 @@ mod conformance;
 mod consent_conformance;
 mod data_keys;
 mod database_credentials;
+mod hub_erasure;
 mod identity_erasure_conformance;
 mod identity_readiness;
 mod local_realm;
