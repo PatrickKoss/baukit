@@ -56,9 +56,13 @@ function nameOf(request: Request): string {
  */
 class Device {
   readonly foreignTokens: string[] = [];
+  /** Requests with a token that failed with a 401, unrecovered, while their account was signed in. */
+  readonly lostRecoveries: string[] = [];
   readonly sends = new Map<string, number>();
   readonly #owners = new Map<string, string>();
   readonly #unavailable = new Set<string>();
+  readonly #recoveries = new Set<string>();
+  readonly #withoutToken = new Set<string>();
   readonly #waiting: ((answer: Answer) => void)[] = [];
   readonly #running: Promise<void>[] = [];
   readonly #sink: TraceSink;
@@ -72,6 +76,7 @@ class Device {
     sessionSubject: () => this.#shown,
     tokenProvider: () => this.#accessToken(),
     onUnauthorized: async ({ request }) => {
+      this.#recoveries.add(nameOf(request));
       this.#emit('RecoveryAsked', { request: nameOf(request) });
       return (await this.#refresh()) ? 'retry-once' : 'handled';
     },
@@ -90,6 +95,13 @@ class Device {
     this.#session = { subject, version: 1 };
     this.#emit('SignedIn', { subject });
     if (!subjectLags) this.#hideSubject();
+  }
+
+  /** The token enters its renewal window and is replaced in the background. */
+  renew(): void {
+    if (this.#session === undefined) return;
+    this.#session.version += 1;
+    this.#hideSubject();
   }
 
   signOut(subjectLags: boolean): void {
@@ -140,8 +152,18 @@ class Device {
     try {
       await this.#fetch(`/${request}`);
     } catch (error) {
-      this.#emit(isAccountChangedError(error) ? 'RequestRefused' : 'RequestFailed', { request });
+      const refused = isAccountChangedError(error);
+      this.#emit(refused ? 'RequestRefused' : 'RequestFailed', { request });
+      if (!refused && this.#couldRecover(request)) this.lostRecoveries.push(request);
     }
+  }
+
+  #couldRecover(request: string): boolean {
+    return (
+      this.#session?.subject === this.#owners.get(request) &&
+      !this.#withoutToken.has(request) &&
+      !this.#recoveries.has(request)
+    );
   }
 
   #wait(): Promise<Answer> {
@@ -174,6 +196,7 @@ class Device {
 
   async #serve(request: string, headers: Headers): Promise<Response> {
     const token = accountOf(headers.get('authorization'));
+    if (token === NOBODY) this.#withoutToken.add(request);
     if (token !== NOBODY && token !== this.#owners.get(request)) {
       this.foreignTokens.push(`${request} sent ${token}`);
     }
@@ -212,6 +235,12 @@ const step = fc.oneof(
     weight: 1,
     arbitrary: fc.boolean().map((subjectLags): Step => (device) => {
       device.signOut(subjectLags);
+    }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.constant<Step>((device) => {
+      device.renew();
     }),
   },
   {
@@ -257,9 +286,25 @@ const LAGGING_SUBJECT_AT_REPLAY: Step[] = [
   },
 ];
 
+/** The token is renewed while the server answers 401. */
+const RENEWAL_BEFORE_THE_401: Step[] = [
+  (device) => {
+    device.signIn('account-a', false);
+    device.showSubject();
+    device.start();
+  },
+  (device) => {
+    device.finish(0, 200);
+  },
+  (device) => {
+    device.renew();
+    device.finish(0, 401);
+  },
+];
+
 describe('API requests under account switches', () => {
   it(
-    'only ever carry the token of the account that started them',
+    'carry only the token of their account and are recovered while it is signed in',
     async () => {
       let run = 0;
       await fc.assert(
@@ -275,10 +320,11 @@ describe('API requests under account switches', () => {
             await device.finishAll();
 
             expect(device.foreignTokens).toEqual([]);
+            expect(device.lostRecoveries).toEqual([]);
             expect(Math.max(0, ...device.sends.values())).toBeLessThanOrEqual(MAX_SENDS);
           },
         ),
-        { numRuns: RUNS, examples: [[LAGGING_SUBJECT_AT_REPLAY]] },
+        { numRuns: RUNS, examples: [[LAGGING_SUBJECT_AT_REPLAY], [RENEWAL_BEFORE_THE_401]] },
       );
     },
     TIMEOUT_MS,

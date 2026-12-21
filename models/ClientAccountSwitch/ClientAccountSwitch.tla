@@ -9,7 +9,8 @@
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Another(r) == BindRequests /\ Told(r)` -> `Another(r) == FALSE`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `ELSE t = req[r].carries` -> `ELSE TRUE`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)`
-\* Synced: 12c853a3fbb49e9803ee6f2bb6e69d71e9f096f0
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `TokensDecide /\ token \in {None, req[r].carries}` -> `TokensDecide /\ token \in {None}`
+\* Synced: 7c6fe2f2190a324c9d0c8f50fc4b5e365a4aa174
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
    Next to it the services that follow the signed-in account: the store user,
@@ -25,16 +26,17 @@ CONSTANTS
     MaxCalls,    \* bound on open starts and calls of one service
     Design,      \* "current" or "fixed"
     Requests,    \* the API requests checked
-    BindRequests \* api-runtime compares sessionSubject before every token use
+    BindRequests, \* api-runtime compares sessionSubject before every token use
+    TokensDecide  \* after a 401 matching tokens win over an unset subject
 
 ASSUME Design \in {"current", "fixed"}
 ASSUME Services \subseteq {"store", "push", "analytics"}
-ASSUME BindRequests \in BOOLEAN
+ASSUME BindRequests \in BOOLEAN /\ TokensDecide \in BOOLEAN
 
 None == "none"
 NoReq == [subj |-> None, gen |-> 0]
 Idle == [owner |-> None, seen |-> None, phase |-> "idle", carries |-> None,
-         retried |-> FALSE, replayed |-> FALSE]
+         retried |-> FALSE, replayed |-> FALSE, asked |-> 0]
 
 VARIABLES
     token,        \* the shared session: subject or None (other tabs replace it)
@@ -453,16 +455,28 @@ RetryRequest(r) ==
     /\ req' = [req EXCEPT ![r].phase = "ready", ![r].retried = TRUE]
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The server answers 401, because the token has expired.
+\* The server answers 401, because the token has expired. The runtime asks the
+\* token provider for the current token, twice when the first answer is none.
 DenyRequest(r) ==
     /\ req[r].phase = "sent"
-    /\ Move(r, "denied")
+    /\ req' = [req EXCEPT ![r].phase = "denied",
+                           ![r].asked = IF token = None THEN gen - 1 ELSE gen]
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The runtime calls onUnauthorized, only while the subject is what it was.
+\* A session change interrupts a call of the token provider, which then answers
+\* none. After two of them the runtime takes nobody to be signed in.
+Interrupted(r) == gen >= req[r].asked + 2
+
+\* A first 401 is about the session that is current now, or nobody is signed in.
+AboutCurrent(r) ==
+    \/ ~BindRequests
+    \/ shown = req[r].seen
+    \/ TokensDecide /\ token \in {None, req[r].carries}
+
+\* The runtime calls onUnauthorized, which every app in this model passes.
 RecoverRequest(r) ==
     /\ req[r].phase = "denied" /\ ~req[r].replayed
-    /\ BindRequests => shown = req[r].seen
+    /\ ~Another(r) /\ (AboutCurrent(r) \/ (TokensDecide /\ Interrupted(r)))
     /\ Move(r, "recovering")
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
@@ -473,11 +487,14 @@ ReplayRequest(r) ==
     /\ req' = [req EXCEPT ![r].phase = "asking", ![r].replayed = TRUE, ![r].retried = FALSE]
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The caller gets the 401: no recovery, a second 401, or a replay whose old or
-\* new token names no account.
+\* The caller gets the 401: one that nothing assigns to the current session, a
+\* second one, no replay, or a replay whose old or new token names no account.
 FailRequest(r) ==
     /\ ~Another(r)
-    /\ \/ req[r].phase \in {"denied", "recovering"}
+    /\ \/ req[r].phase = "recovering"
+       \/ req[r].phase = "denied" /\ req[r].replayed
+       \/ /\ req[r].phase = "denied" /\ ~AboutCurrent(r)
+          /\ TokensDecide => ~OtherToken(r)
        \/ req[r].phase = "asking" /\ AskTokens(r)
     /\ Move(r, "failed")
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
@@ -541,6 +558,12 @@ RequestCarriesOwnToken == ~badRequest
 RequestSettles ==
     \A r \in Requests :
         req[r].phase = "asking" ~> req[r].phase \in {"served", "failed", "refused"}
+
+\* No caller gets a first 401 while the token still names the request's account.
+RecoversOwnAccount ==
+    [][\A r \in Requests :
+           req[r].phase = "denied" /\ ~req[r].replayed /\ req'[r].phase = "failed"
+           => token \notin {None, req[r].carries}]_vars
 
 \* A sign-out ends only the session of the account that asked for it.
 SignOutEndsOwnSession == ~badSignOut
