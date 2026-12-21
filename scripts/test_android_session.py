@@ -126,7 +126,6 @@ class AndroidSessionTests(unittest.TestCase):
         os.utime(self.session, (LONG_AGO, LONG_AGO))
         self.assert_stays_up()
         shell.send_signal(signal.SIGKILL)
-        shell.wait()
         self.assert_emulators_stop_and_lock_frees()
 
     def test_a_killed_start_frees_the_lock(self):

@@ -101,6 +101,7 @@ class HostLockCommandTests(unittest.TestCase):
         command, options = self.command(
             "acquire", str(self.lock), str(owner), str(self.state), wait, **options
         )
+        options.setdefault("timeout", RELEASE_TIMEOUT_SECONDS)
         return run_process(command, capture_output=True, text=True, check=False, **options)
 
     def release(self):
