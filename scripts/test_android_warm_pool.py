@@ -1,3 +1,4 @@
+import base64
 import http.server
 import json
 import os
@@ -328,15 +329,19 @@ class AndroidWarmPoolTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
 
 
-class _FakeOidcHandler(http.server.BaseHTTPRequestHandler):
-    token = "qa.header.payload.signature"
+def fake_token(issuer):
+    """Names the address the caller used as issuer, as Keycloak does without KC_HOSTNAME."""
+    claims = base64.urlsafe_b64encode(json.dumps({"iss": issuer}).encode()).decode().rstrip("=")
+    return f"qa.{claims}.signature"
 
+
+class _FakeOidcHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
-        host = f"http://127.0.0.1:{self.server.server_port}"
+        host = f"http://{self.headers['Host']}"
         if parsed.path == "/realms/test/.well-known/openid-configuration":
             body = json.dumps(
                 {
@@ -378,7 +383,8 @@ class _FakeOidcHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         if self.path == "/realms/test/token":
-            body = json.dumps({"access_token": self.token, "expires_in": 240}).encode()
+            token = fake_token(f"http://{self.headers['Host']}/realms/test")
+            body = json.dumps({"access_token": token, "expires_in": 240}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -413,7 +419,7 @@ class MaestroSessionBootstrapTests(unittest.TestCase):
     owned = qa.AndroidQaTests.owned
     run_script = qa.AndroidQaTests.run_script
 
-    def test_mints_pkce_token_for_maestro_without_logging_it(self):
+    def test_mints_pkce_token_for_the_issuer_of_the_backend_without_logging_it(self):
         server = http.server.HTTPServer(("127.0.0.1", 0), _FakeOidcHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -427,11 +433,12 @@ class MaestroSessionBootstrapTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         args = self.maestro_args.read_text()
+        token = fake_token(f"http://localhost:{server.server_port}/realms/test")
         self.assertIn("--env QA_SESSION_BOOTSTRAP=1", args)
-        self.assertIn(f"--env QA_SESSION_ACCESS_TOKEN={_FakeOidcHandler.token}", args)
+        self.assertIn(f"--env QA_SESSION_ACCESS_TOKEN={token}", args)
         self.assertIn("--env QA_SESSION_EXPIRES_IN=240", args)
-        self.assertNotIn(_FakeOidcHandler.token, result.stdout)
-        self.assertNotIn(_FakeOidcHandler.token, result.stderr)
+        self.assertNotIn(token, result.stdout)
+        self.assertNotIn(token, result.stderr)
 
     def test_falls_back_to_ui_sign_in_when_keycloak_is_unreachable_or_disabled(self):
         fallback = self.run_script("run-maestro.sh", "android", BAUKIT_QA_KEYCLOAK_PORT="1")

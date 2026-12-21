@@ -486,7 +486,7 @@ def main() -> int:
     port, realm, client_id, redirect_uri, scope = sys.argv[1:6]
     username = os.environ.get("BAUKIT_QA_USERNAME", "test")
     password = os.environ.get("BAUKIT_QA_PASSWORD", "development-password")
-    issuer = f"http://127.0.0.1:{port}/realms/{realm}"
+    issuer = f"http://localhost:{port}/realms/{realm}"
     client = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy=LocalCookiePolicy())),
         CallbackRedirectHandler(redirect_uri),
