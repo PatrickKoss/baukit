@@ -1,4 +1,9 @@
-use std::error::Error;
+use std::{
+    error::Error,
+    future::Future as _,
+    pin::pin,
+    task::{Context, Waker},
+};
 
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -90,5 +95,31 @@ async fn sealed_rows_reject_tampering() -> TestResult {
     let refused = sqlx::query(half_sealed).bind(donor.id).execute(&pool).await;
     assert!(refused.is_err(), "a row names its whole record or none");
     assert!(opens(&store, donor.id).await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_abandoned_insert_leaves_later_writes_in_the_transaction() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = PgPool::connect(postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let (abandoned, later) = (
+        sealed_row(&store, "abandoned").await?,
+        sealed_row(&store, "later").await?,
+    );
+    let mut transaction = store.begin(&SessionAccess::Presented(later.id)).await?;
+    {
+        let mut context = Context::from_waker(Waker::noop());
+        let insert = pin!(transaction.insert(&abandoned));
+        assert!(insert.poll(&mut context).is_pending());
+    }
+    transaction.insert(&later).await?;
+    drop(transaction);
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM baukit_auth_browser_sessions")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(stored, 0);
     Ok(())
 }

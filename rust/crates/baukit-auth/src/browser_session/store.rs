@@ -1,12 +1,15 @@
 use std::{fmt, num::NonZeroU32};
 
-use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
+use baukit_core::{
+    maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
+    savepoint::Savepoint,
+};
 use baukit_credential_vault::managed::{
     KeyRingStore, ManagedKeys, PostgresKeyRingStore, RingName, RowWriteError,
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::crypto::SealedTokens;
@@ -348,8 +351,10 @@ impl SessionTransaction for PostgresSessionTransaction {
     async fn insert(&mut self, row: &SessionRow) -> Result<(), RowWriteError> {
         let refused = |error| RowWriteError::from_database(error, FOREIGN_KEY);
         let tokens = row.tokens.as_ref();
-        let mut savepoint = self.transaction.begin().await.map_err(refused)?;
-        sqlx::query(concat!(
+        let mut savepoint = Savepoint::open(&mut self.transaction)
+            .await
+            .map_err(refused)?;
+        let inserted = sqlx::query(concat!(
             "INSERT INTO baukit_auth_browser_sessions (",
             columns!(),
             ", ring) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
@@ -373,10 +378,11 @@ impl SessionTransaction for PostgresSessionTransaction {
         .bind(row.grace_expires_at.map(ToSqlx::to_sqlx))
         .bind(row.grace_until.map(ToSqlx::to_sqlx))
         .bind(tokens.map(|_| self.ring.as_str()))
-        .execute(&mut *savepoint)
+        .execute(savepoint.connection())
         .await
-        .map_err(refused)?;
-        savepoint.commit().await.map_err(refused)
+        .map(drop)
+        .map_err(refused);
+        savepoint.close(inserted, refused).await
     }
 
     async fn mark_rotated(&mut self, id: Uuid, successor: Uuid) -> Result<(), sqlx::Error> {

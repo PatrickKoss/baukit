@@ -16,6 +16,7 @@ All notable changes to `baukit-auth` are documented here.
 - A client that disconnects no longer cancels the JWKS fetch that other requests wait for. Every request that waits for one fetch gets the same answer, and a fetch that takes too long no longer holds them.
 - At most 256 lookups per key cache wait for a key fetch, for at most the request timeout plus 5 seconds (`OidcVerifier`) or 15 seconds (`KeySetCache`). The others get an unavailable error, so a provider that hangs cannot use up the server's concurrency. Tokens with a known key keep working.
 - A failed JWKS fetch gives every request that needed it the same error, also during the cooldown. An unknown key ID gets that failure instead of `UnknownKeyId`.
+- A login or refresh whose session insert is abandoned halfway leaves the transaction open. Before, sqlx ended it, and later writes on the same transaction were stored one by one. No caller in this crate reuses a transaction after that.
 
 ### Changed
 
