@@ -18,6 +18,7 @@ import {
 } from './errors.js';
 import { REQUEST_ID_HEADER, UNAVAILABLE_SCOPE_HEADER } from './headers.js';
 import type { ApiRuntimeOptions, FetchImplementation, UnauthorizedContext } from './index.js';
+import { cloneRequest, createRequest, createUuid, isApiRequest } from './request.js';
 import {
   isAbortError,
   networkError,
@@ -247,21 +248,20 @@ async function handleUnauthorized(
 ): Promise<AttemptOutcome> {
   const { options, requestId, account } = context;
   const { error } = failure;
-  const erased = isApiError(error, 'profile_erased');
-  const match = account.isUnchanged() ? await refusedSession(context, state) : 'unknown';
-  if (!erased) {
-    account.requireSame(error);
-    if (match === 'other') throw accountChangedError(error);
+  if (isApiError(error, 'profile_erased')) {
+    return failErased(context, state, failure);
   }
-  if (!account.isUnchanged()) throw error;
-  if (erased || state.unauthorizedReplayUsed) {
-    if (match === 'same') {
-      const hook = erased ? options.onProfileErased : options.onUnauthorizedExhausted;
-      await notifyObserver(() => hook?.(unauthorizedContext(context, state, failure, false)));
-      throwIfAborted(state.request.signal, requestId);
-    }
+  if (state.unauthorizedReplayUsed) {
+    return failExhausted(context, state, failure);
+  }
+  if (!account.isUnchanged()) {
+    account.requireSame(error);
     throw error;
   }
+  const match = await refusedSession(context, state);
+  account.requireSame(error);
+  if (match === 'other') throw accountChangedError(error);
+  if (!account.isUnchanged()) throw error;
   if (options.onUnauthorized === undefined) {
     throw error;
   }
@@ -274,8 +274,50 @@ async function handleUnauthorized(
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
-  await replayWithFreshCredentials(context, state, state.replaySource, error);
+  await replayWithFreshCredentials(context, state, state.replaySource, failure);
   return RETRY;
+}
+
+/** Reports an erased profile, unless the 401 can be about another session than the current one. */
+async function failErased(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+): Promise<never> {
+  const { account, options } = context;
+  if (
+    account.isUnchanged() &&
+    (await refusedSession(context, state)) === 'same' &&
+    account.isUnchanged()
+  ) {
+    await runEndingHook(context, state, failure, options.onProfileErased);
+  }
+  throw failure.error;
+}
+
+/** Reports that no credentials are left, unless another account can be signed in. */
+async function failExhausted(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+): Promise<never> {
+  const match = await refusedSession(context, state);
+  context.account.requireSame(failure.error);
+  if (match === 'other') throw accountChangedError(failure.error);
+  if (match === 'same') {
+    await runEndingHook(context, state, failure, context.options.onUnauthorizedExhausted);
+  }
+  throw failure.error;
+}
+
+async function runEndingHook(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+  hook: ApiRuntimeOptions['onProfileErased'],
+): Promise<void> {
+  await notifyObserver(() => hook?.(unauthorizedContext(context, state, failure, false)));
+  throwIfAborted(state.request.signal, context.requestId);
 }
 
 async function refusedSession(context: FetchContext, state: AttemptState): Promise<SessionMatch> {
@@ -306,8 +348,9 @@ async function replayWithFreshCredentials(
   context: FetchContext,
   state: AttemptState,
   replaySource: Request,
-  error: ApiError | HttpError,
+  failure: UnauthorizedResponse,
 ): Promise<void> {
+  const { error } = failure;
   state.unauthorizedReplayUsed = true;
   try {
     const authorization = state.request.headers.get('authorization');
@@ -316,6 +359,9 @@ async function replayWithFreshCredentials(
     throwIfAborted(state.request.signal, context.requestId);
     if (cause instanceof NetworkError || isAccountChangedError(cause)) {
       throw cause;
+    }
+    if (cause === error) {
+      return failExhausted(context, state, failure);
     }
     throw error;
   }
@@ -397,6 +443,8 @@ async function decorateRequest(
     if (token !== null) {
       headers.set('authorization', bearer(token));
     }
+  } else if (refused?.authorization === null) {
+    context.account.requireSameForReplay(null, refused);
   }
 
   if (options.traceparentProvider !== undefined) {
@@ -408,71 +456,4 @@ async function decorateRequest(
   }
 
   return new context.requestConstructor(request, { headers });
-}
-
-function cloneRequest(request: Request): Request | undefined {
-  try {
-    return request.clone();
-  } catch {
-    return undefined;
-  }
-}
-
-function createRequest(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-  baseUrl: string,
-  requestConstructor: typeof Request,
-): Request {
-  if (typeof input === 'string' || input instanceof URL) {
-    return new requestConstructor(resolveApiUrl(input, baseUrl), init);
-  }
-  return new requestConstructor(input, init);
-}
-
-const BASE_RELATIVE_PATH = /^\/(?![/\\])/u;
-
-/** Paths starting with a single `/` stay under the base path; `//host` and `/\host` do not. */
-export function resolveApiUrl(input: string | URL, baseUrl: string): URL {
-  if (input instanceof URL) return input;
-  if (BASE_RELATIVE_PATH.test(input)) return new URL(`${baseUrl}${input}`);
-  return new URL(input, `${baseUrl}/`);
-}
-
-/** True when `url` has the base origin and sits at or under the base path. */
-export function isApiRequest(url: string, baseUrl: string): boolean {
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return false;
-  }
-  const base = new URL(baseUrl);
-  if (target.origin !== base.origin) return false;
-  const basePath = base.pathname.replace(/\/$/u, '');
-  return (
-    basePath === '' || target.pathname === basePath || target.pathname.startsWith(`${basePath}/`)
-  );
-}
-
-function createUuid(): string {
-  // Runtime probe: React Native and older runtimes may lack `crypto` despite the DOM lib typing.
-  const runtime: { readonly crypto?: Crypto } = globalThis;
-  const cryptoApi = runtime.crypto;
-  if (typeof cryptoApi?.randomUUID === 'function') {
-    return cryptoApi.randomUUID();
-  }
-
-  const bytes = new Uint8Array(16);
-  if (typeof cryptoApi?.getRandomValues === 'function') {
-    cryptoApi.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

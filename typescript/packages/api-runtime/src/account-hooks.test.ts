@@ -145,3 +145,87 @@ describe('a profile_erased answer for the account that is signed in', () => {
     expect(hooks.onProfileErased).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the hook for exhausted credentials', () => {
+  const renewed = (session: Session, token: string | null) => () => {
+    Object.assign(session, { token, profile: undefined });
+    return 'retry-once' as const;
+  };
+
+  it.each([undefined, 'profile-a'])(
+    'runs when the recovery leaves no token (subject %s)',
+    async (profile) => {
+      const { transport, fetch, hooks } = device({ token: jwt('a'), profile }, (session) => ({
+        onUnauthorized: renewed(session, null),
+      }));
+      transport.enqueue(unauthorized());
+
+      await expect(outcome(fetch('/items', create))).resolves.toBe('unauthorized');
+      expect(hooks.onUnauthorizedExhausted).toHaveBeenCalledTimes(1);
+      expect(transport.requests).toHaveLength(1);
+    },
+  );
+
+  it('runs when the renewed token is refused before the subject is known again', async () => {
+    const { transport, fetch, hooks } = device(
+      { token: jwt('a'), profile: 'profile-a' },
+      (session) => ({ onUnauthorized: renewed(session, jwt('a', 2)) }),
+    );
+    transport.enqueue(unauthorized()).enqueue(unauthorized());
+
+    await expect(outcome(fetch('/items', create))).resolves.toBe('unauthorized');
+    expect(hooks.onUnauthorizedExhausted).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not run when another account signs in while the replay token is fetched', async () => {
+    let interrupted = false;
+    const { transport, fetch, hooks } = device(
+      { token: jwt('a'), profile: undefined },
+      (session) => ({
+        onUnauthorized: () => {
+          session.token = jwt('b');
+          interrupted = true;
+          return 'retry-once';
+        },
+        tokenProvider: () => {
+          const token = interrupted ? null : session.token;
+          interrupted = false;
+          return Promise.resolve(token);
+        },
+      }),
+    );
+    transport.enqueue(unauthorized());
+
+    await expect(outcome(fetch('/items', create))).resolves.toBe('account_changed');
+    expect(hooks.onUnauthorizedExhausted).not.toHaveBeenCalled();
+  });
+
+  it('does not run when an opaque token could belong to another account', async () => {
+    const { transport, fetch, hooks } = device(
+      { token: 'opaque-1', profile: undefined },
+      (session) => ({
+        onUnauthorized: renewed(session, 'opaque-2'),
+      }),
+    );
+    transport.enqueue(unauthorized());
+
+    await expect(outcome(fetch('/items', create))).resolves.toBe('unauthorized');
+    expect(hooks.onUnauthorizedExhausted).not.toHaveBeenCalled();
+    expect(transport.requests).toHaveLength(1);
+  });
+});
+
+it('repeats no request without a token provider while the subject is unset', async () => {
+  const transport = new MockFetch();
+  const fetch = createApiFetch({
+    baseUrl: 'https://api.example.test',
+    environment: 'test',
+    fetch: transport.fetch,
+    sessionSubject: () => undefined,
+    onUnauthorized: () => 'retry-once',
+  });
+  transport.enqueue(unauthorized()).enqueue(new Response('{}'));
+
+  await expect(outcome(fetch('/items', create))).resolves.toBe('unauthorized');
+  expect(transport.requests).toHaveLength(1);
+});
