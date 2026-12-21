@@ -4213,7 +4213,7 @@ case "$action" in
     ;;
 esac
 
-=== 2367 mobile/scripts/qa/local.sh.example
+=== 2643 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -4244,6 +4244,10 @@ esac
 # qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
 # qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
+#
+# Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
+# for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
+# device gets its own maestro process.
 
 qa_app_id=com.example.app
 

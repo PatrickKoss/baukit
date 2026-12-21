@@ -1322,6 +1322,54 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         )
         self.assertIn("--exclude-tags kompass .maestro/one.yaml", self.events.read_text())
 
+    def shard_values_of_flows(self, devices: list[str], local_hooks: str = "") -> dict[str, str]:
+        """The BAUKIT_QA_SHARD_ID and BAUKIT_QA_SHARD_INDEX each flow gets, by flow file."""
+        self.prepare_maestro_run(devices, local_hooks)
+        (self.root / "mobile/.maestro/two.yaml").write_text("appId: x\n")
+        self.executable(
+            self.root / "bin/maestro",
+            r"""
+values=""
+for argument in "$@"; do
+  case "$argument" in
+    BAUKIT_QA_SHARD_ID=* | BAUKIT_QA_SHARD_INDEX=*) values+="${argument#BAUKIT_QA_SHARD_} " ;;
+  esac
+done
+printf '%s %s\n' "${*: -1}" "$values" >> "$EVENTS"
+""",
+        )
+        result = self.run_maestro_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = self.events.read_text().splitlines()
+        return {flow: values.strip() for flow, _, values in (line.partition(" ") for line in lines)}
+
+    def test_round_robin_shards_tell_their_flows_which_shard_they_are(self) -> None:
+        self.assertEqual(
+            self.shard_values_of_flows(["emulator-5556", "emulator-5558"]),
+            {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=2 INDEX=1"},
+        )
+
+    def test_an_unsharded_run_is_shard_one(self) -> None:
+        self.assertEqual(
+            self.shard_values_of_flows(["emulator-5556"]),
+            {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=1 INDEX=0"},
+        )
+
+    def test_declared_shards_and_hooked_flows_tell_their_flows_which_shard_they_are(self) -> None:
+        devices = ["emulator-5556", "emulator-5558"]
+        for hooks in (
+            "qa_maestro_shards=(.maestro/one.yaml .maestro/two.yaml)\n",
+            'qa_maestro_flows() { flows=(one two); echo ".maestro/${flows[$1]}.yaml"; }\n',
+        ):
+            with self.subTest(hooks=hooks):
+                self.assertEqual(
+                    self.shard_values_of_flows(devices, hooks),
+                    {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=2 INDEX=1"},
+                )
+                shutil.rmtree(self.root / "mobile/.maestro")
+                shutil.rmtree(self.root / "mobile/.qa")
+                self.events.unlink()
+
     def prepare_maestro_run(self, devices: list[str], local_hooks: str = "") -> None:
         self.executable(
             self.sdk / "platform-tools/adb",
