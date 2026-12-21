@@ -22,16 +22,11 @@ function expiredEvent(reason: string): SessionExpiredEvent | undefined {
   return undefined;
 }
 
-/**
- * Maps a browser client onto the app's sign-in client for the Expo web build.
- * The browser client keeps the access token in memory and leaves refresh to an
- * HttpOnly cookie or the vendor SDK, so nothing token-shaped reaches web storage.
- */
-export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
-  let instance: BrowserProviderClient | undefined;
-  const provider = (): BrowserProviderClient => (instance ??= create());
+/** The session the app sees, which follows the account the browser client holds. */
+function publishedSession(provider: () => BrowserProviderClient) {
   const listeners = new Set<(session: OidcSession | undefined) => void>();
   let current: OidcSession | undefined;
+  let accountChanges = 0;
 
   const publish = (session: OidcSession | undefined): void => {
     current = session;
@@ -40,9 +35,10 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
 
   const accessToken = async (options: { readonly forceRefresh?: boolean } = {}) => {
     const issuedAt = Date.now();
+    const startedAt = accountChanges;
     const token = await provider().accessToken(options);
     if (token === undefined) {
-      if (current !== undefined) publish(undefined);
+      if (current !== undefined && startedAt === accountChanges) publish(undefined);
       return undefined;
     }
     const timing = tokenTiming(token);
@@ -57,12 +53,37 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     return token;
   };
 
+  /** Publishes the account another tab signed in, without a sign-out in between. */
+  const loadNextAccount = async (unavailable: () => void): Promise<void> => {
+    accountChanges += 1;
+    const change = accountChanges;
+    publish(undefined);
+    try {
+      await accessToken();
+    } catch {
+      if (change === accountChanges) unavailable();
+    }
+  };
+
+  return { current: () => current, listeners, publish, accessToken, loadNextAccount };
+}
+
+/**
+ * Maps a browser client onto the app's sign-in client for the Expo web build.
+ * The browser client keeps the access token in memory and leaves refresh to an
+ * HttpOnly cookie or the vendor SDK, so nothing token-shaped reaches web storage.
+ */
+export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
+  let instance: BrowserProviderClient | undefined;
+  const provider = (): BrowserProviderClient => (instance ??= create());
+  const { current, listeners, publish, accessToken, loadNextAccount } = publishedSession(provider);
+
   return {
-    session: () => current,
+    session: current,
     initialize: async () => {
       await provider().handleCallback();
       await accessToken();
-      return current;
+      return current();
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -72,6 +93,12 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     },
     subscribeSessionExpired: (listener) =>
       provider().subscribeSessionExpired((event) => {
+        if (event.reason === 'account_changed') {
+          void loadNextAccount(() => {
+            listener({ type: 'session-expired', reason: 'refresh_unavailable' });
+          });
+          return;
+        }
         publish(undefined);
         const mapped = expiredEvent(event.reason);
         if (mapped !== undefined) listener(mapped);
@@ -80,10 +107,11 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     signIn: async () => {
       await provider().login();
       const token = await accessToken();
-      if (token === undefined || current === undefined) {
+      const session = current();
+      if (token === undefined || session === undefined) {
         return { status: 'redirecting' };
       }
-      return { status: 'success', subject: current.subject };
+      return { status: 'success', subject: session.subject };
     },
     signOut: async () => {
       publish(undefined);

@@ -7,7 +7,13 @@ function unsignedJwt(payload: unknown): string {
   return `header.${encoded.replace(/=+$/u, '')}.signature`;
 }
 
-const token = unsignedJwt({ sub: 'user_1', exp: Math.floor(Date.now() / 1000) + 300 });
+const tokenOf = (sub: string) => unsignedJwt({ sub, exp: Math.floor(Date.now() / 1000) + 300 });
+const token = tokenOf('user_1');
+
+const flush = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
 
 type ExpiredListener = Parameters<BrowserProviderClient['subscribeSessionExpired']>[0];
 
@@ -84,6 +90,64 @@ describe('browserSignInClient', () => {
 
     expect(reasons).toEqual(['refresh_rejected', 'profile_erased']);
     expect(sessions).toEqual(['user_1', undefined, undefined, undefined]);
+  });
+
+  describe('when another tab signs in another account', () => {
+    async function signedIn() {
+      const { provider, expire } = fakeProvider();
+      const client = browserSignInClient(() => provider);
+      const sessions: unknown[] = [];
+      const reasons: string[] = [];
+      client.subscribe((session) => sessions.push(session?.subject));
+      client.subscribeSessionExpired((event) => reasons.push(event.reason));
+      await client.initialize();
+      return { provider, client, sessions, reasons, expire };
+    }
+
+    it('drops the session at once and publishes the next account without an expiry', async () => {
+      const { provider, client, sessions, reasons, expire } = await signedIn();
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+
+      expire('account_changed');
+      expect(client.session()).toBeUndefined();
+      await flush();
+
+      expect(client.session()).toMatchObject({
+        subject: 'user_2',
+        accessToken: tokenOf('user_2'),
+      });
+      expect(sessions).toEqual(['user_1', undefined, 'user_2']);
+      expect(reasons).toEqual([]);
+    });
+
+    it('keeps the next account when an older token request ends without a token', async () => {
+      const { provider, client, expire } = await signedIn();
+      let finish: (token: undefined) => void = () => undefined;
+      provider.accessToken.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const older = client.accessToken();
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+      expire('account_changed');
+      await flush();
+
+      finish(undefined);
+      await expect(older).resolves.toBeUndefined();
+      expect(client.session()?.subject).toBe('user_2');
+    });
+
+    it('reports an unavailable session when the next account has no token yet', async () => {
+      const { provider, client, reasons, expire } = await signedIn();
+      provider.accessToken.mockRejectedValueOnce(new Error('offline'));
+
+      expire('account_changed');
+      await flush();
+
+      expect(client.session()).toBeUndefined();
+      expect(reasons).toEqual(['refresh_unavailable']);
+    });
   });
 
   it('maps sign-out and clearing onto the provider', async () => {
