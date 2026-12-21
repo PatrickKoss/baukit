@@ -58,6 +58,12 @@ class WarmPoolIdentityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
+    def test_a_failed_start_on_the_pool_frees_the_lock_at_once(self):
+        failed = self.run_script("android-env.sh", "start", FAILURE="snapshot-save")
+        self.assertNotEqual(failed.returncode, 0)
+        lock = next(self.root.rglob("android-emulators.lock"))
+        self.assertTrue(lock_is_free(lock))
+
     def test_a_reused_reaper_pid_gets_no_signal(self):
         self.pool_dir.mkdir()
         for recorded in ("{}\n", "{} 1\n"):
@@ -89,6 +95,18 @@ class WarmPoolIdentityTests(unittest.TestCase):
         self.android("boot", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
         self.assertEqual(self.running(5584).read_text(), FOREIGN_AVD)
         self.assertFalse([event for event in self.events_list() if "-s emulator-5584" in event])
+
+    def test_an_emulator_with_the_same_avd_name_on_the_recorded_port_survives(self):
+        self.android("start")
+        self.android("stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+        emulator = int((self.pool_dir / "slot-0.pid").read_text().split()[0])
+        name = self.running().read_text()
+        (self.pool_dir / "slot-0.port").write_text("5710\n")
+        (self.pool_dir / "slot-0.idle").write_text(IDLE_LONG_AGO)
+        self.running(5710).write_text(name)
+        self.android("boot", **REAPED_SOON)
+        self.assertFalse(qa.process_running(emulator))
+        self.assertEqual(self.running(5710).read_text(), name)
 
     def test_a_process_with_the_recorded_pid_but_another_avd_survives(self):
         self.pool_dir.mkdir()
@@ -129,7 +147,9 @@ class WarmPoolIdentityTests(unittest.TestCase):
         self.android("start", **project_b)
         leases.write_text(stale)
         lease = (self.pool_dir / "slot-0.lease").read_text()
+        self.events.unlink()
         self.android("stop", **project_a)
+        self.assertFalse([event for event in self.events_list() if "-s emulator-5700" in event])
         self.assertEqual((self.pool_dir / "slot-0.lease").read_text(), lease)
         self.assertTrue(self.running().exists())
 

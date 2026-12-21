@@ -302,14 +302,16 @@ class SlotOrderTests(KeeperTestCase):
     def test_a_step_apart_from_the_emulators_never_borrows_their_slot(self):
         gate = self.gate(
             "first",
-            f"{BOOT_AND_E2E}\napart web android-boot selected -",
+            "android-boot mobile - selected -\n"
+            "until-ready mobile android-boot selected -\n"
+            "android-e2e mobile until-ready selected -\n"
+            "apart web android-boot selected -",
             '[quality.resources]\nemulator-browser = ["apart"]\n',
-            WAITS="android-e2e",
             BAUKIT_GATE_RESOURCE_CAPACITY=self.ONE_EACH,
             **self.slots,
         )
         self.await_text("Waiting for a free emulator-browser", lambda: self.output("first"))
-        self.finish("first", "until-android-e2e")
+        self.finish("first", "until-ready")
         self.assert_passes(gate, "first")
         lines = self.lines()
         self.assertLess(lines.index("first stops"), lines.index("first begins apart"))
@@ -332,6 +334,18 @@ class SlotOrderTests(KeeperTestCase):
         self.assertEqual(browser.wait(qa.HANG_WATCHDOG_SECONDS), 0)
         self.finish("first", "until-android-e2e")
         self.assert_passes(gate, "first")
+
+    def test_a_terminated_gate_stops_waiting_for_the_emulators(self):
+        holder = self.gate("first", WAITS="android-e2e")
+        self.await_trace("first begins android-e2e")
+        waiter = self.await_waiter()
+        waiter.send_signal(signal.SIGTERM)
+        self.assertNotEqual(waiter.wait(GATE_SECONDS), 0)
+        steps = json.loads((self.root / "second/logs/timings.json").read_text())["steps"]
+        self.assertIn(("android-boot", "interrupted"), [(s["name"], s["status"]) for s in steps])
+        self.assertIsNone(holder.poll())
+        self.finish("first", "until-android-e2e")
+        self.assert_passes(holder, "first")
 
     def test_a_terminated_gate_stops_waiting_for_a_slot(self):
         shared = {**self.slots, "BAUKIT_GATE_RESOURCE_CAPACITY": self.ONE_EACH}

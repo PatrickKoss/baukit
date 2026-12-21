@@ -1707,7 +1707,8 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         for probe in ("exit 7", "exec sleep 60"):
             with self.subTest(probe=probe):
                 emulator = subprocess.Popen(
-                    ["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", "test-qa"]
+                    ["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", "test-qa"],
+                    env=self.environment,
                 )
                 self.addCleanup(emulator.wait)
                 self.addCleanup(emulator.kill)
