@@ -5,7 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 cd "$root/mobile"
 qa_gradle_args=()
-default_apk_variant="$(python3 "$root/mobile/scripts/qa/default-apk-variant.py" "$root/mobile/package.json")"
+default_apk_variant="$(python3 "$root/mobile/scripts/qa/default-build-variant.py" "$root/mobile/package.json")"
 qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-$default_apk_variant}"
 qa_bundle_entry="${BAUKIT_QA_BUNDLE_ENTRY:-node_modules/expo-router/entry.js}"
 qa_build_env() { :; }

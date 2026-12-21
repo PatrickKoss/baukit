@@ -1,4 +1,4 @@
-"""Print the APK variant the QA scripts use without BAUKIT_QA_APK_VARIANT, for one package.json.
+"""Print the default variant of Android and iOS QA builds, release or debug, for a package.json.
 
 A debug build with expo-dev-client opens its launcher and waits for Metro, so an app that has the
 package tests the release build.

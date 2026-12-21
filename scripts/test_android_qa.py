@@ -94,7 +94,7 @@ class AndroidQaTests(unittest.TestCase):
             "services.sh",
             "android-adb.py",
             "android-app-log.py",
-            "default-apk-variant.py",
+            "default-build-variant.py",
             "ios-app-crashes.py",
             "maestro-tags.py",
             "maestro-waits.py",
