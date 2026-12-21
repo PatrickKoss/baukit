@@ -488,20 +488,17 @@ jobs:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Cache pull-through registry mirrors (full shard writes)
-        if: matrix.shard == '1/4'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/registry-mirrors
-          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/base/**/*.yaml', 'deploy/platform/base/**/*.yml', 'deploy/platform/registry-mirrors.sh') }}
-          restore-keys: |
-            platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-
+      - name: Hash the image pins of the platform
+        id: platform-images
+        run: |
+          pins=$(git grep -hoE '[^ "=]+@sha256:[0-9a-f]{64}' -- deploy/platform | sort -u | sha256sum | cut -d' ' -f1)
+          echo "pins=$pins" >> "$GITHUB_OUTPUT"
       - name: Restore pull-through registry mirrors
-        if: matrix.shard != '1/4'
+        id: registry-mirrors
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/registry-mirrors
-          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/platform/base/**/*.yaml', 'deploy/platform/base/**/*.yml', 'deploy/platform/registry-mirrors.sh') }}
+          key: platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-${{ steps.platform-images.outputs.pins }}
           restore-keys: |
             platform-registry-mirrors-${{ runner.os }}-${{ runner.arch }}-
       - name: Host sysctls for local k3s
@@ -513,6 +510,13 @@ jobs:
           BAUKIT_BUILDKIT_CACHE_FROM: type=gha,scope=platform-e2e
           BAUKIT_BUILDKIT_CACHE_TO: type=gha,mode=max,scope=platform-e2e
         run: scripts/ci-gate.sh --step platform-e2e
+      - name: Save pull-through registry mirrors
+        # The entry is several GB, so only main writes it. A failed run may miss images.
+        if: ${{ success() && matrix.shard == '1/4' && github.ref == 'refs/heads/main' && steps.registry-mirrors.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/registry-mirrors
+          key: ${{ steps.registry-mirrors.outputs.cache-primary-key }}
       - name: Upload platform e2e diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1493,6 +1497,8 @@ jobs:
           printf '%s\n' \
             'systemProp.org.gradle.internal.repository.max.retries=6' \
             'systemProp.org.gradle.internal.repository.initial.backoff=2000' >> ~/.gradle/gradle.properties
+      - name: Ask the Maven Central mirror first
+        run: install -D -m 0644 scripts/maven-central-mirror.init.gradle ~/.gradle/init.d/maven-central-mirror.init.gradle
       - name: Compile Android debug binary
         working-directory: .generated-native-fixture/fixture/mobile
         run: >-
@@ -1800,6 +1806,8 @@ jobs:
           printf '%s\n' \
             'systemProp.org.gradle.internal.repository.max.retries=6' \
             'systemProp.org.gradle.internal.repository.initial.backoff=2000' >> ~/.gradle/gradle.properties
+      - name: Ask the Maven Central mirror first
+        run: install -D -m 0644 scripts/maven-central-mirror.init.gradle ~/.gradle/init.d/maven-central-mirror.init.gradle
       - name: Run Expo SQLite, Hermes vectors, and notifications conformance
         env:
           BAUKIT_ANDROID_PHASE: run

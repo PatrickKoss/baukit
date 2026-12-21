@@ -204,6 +204,7 @@ class FixtureQueueTests(unittest.TestCase):
 
     def lanes(self, count, queue, fail="", bin_dir=None):
         environment = {**os.environ, "RAN": str(self.ran), "FAIL": fail}
+        environment.pop("BAUKIT_FIXTURE_QUEUE", None)
         if bin_dir:
             environment["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         if queue:

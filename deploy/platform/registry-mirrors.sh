@@ -17,6 +17,12 @@ registry_mirror_upstreams=(
   quay.io=https://quay.io=5703
   registry.k8s.io=https://registry.k8s.io=5705
 )
+# host=second endpoint that clients ask when the mirror gets no answer or an error from upstream.
+# Docker Hub limits pulls per address, and hosted runners share theirs.
+# https://cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images
+registry_mirror_fallbacks=(
+  docker.io=https://mirror.gcr.io
+)
 # host=mirrored host whose mirror serves it. reg.kyverno.io fronts ghcr.io/kyverno with the same
 # digests, and the registry proxy cannot authenticate against it because its /v2/ answers 405.
 registry_mirror_aliases=(
@@ -34,6 +40,14 @@ registry_mirror_fields() {
   mirror_port=${entry##*=}
   mirror_url=${entry#*=}
   mirror_url=${mirror_url%=*}
+}
+
+# Usage: registry_mirror_fallback <registry host>. Prints its second endpoint, or nothing.
+registry_mirror_fallback() {
+  local entry
+  for entry in "${registry_mirror_fallbacks[@]}"; do
+    [[ ${entry%%=*} != "$1" ]] || printf '%s\n' "${entry#*=}"
+  done
 }
 
 registry_mirror_prune_script=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/registry-mirror-prune.sh
@@ -138,11 +152,13 @@ registry_mirrors_extra_k3s_config() {
 # Usage: registry_mirrors_k3s_config [host=endpoint ...]. Prints the k3s registries.yaml that routes
 # each upstream to its mirror on the cluster network, plus the extra mirrors.
 registry_mirrors_k3s_config() {
-  local entry mirror_host mirror_port mirror_url
+  local entry fallback mirror_host mirror_port mirror_url
   printf 'mirrors:\n'
   for entry in "${registry_mirror_upstreams[@]}"; do
     registry_mirror_fields "$entry"
     printf '  %s:\n    endpoint:\n      - http://k3d-%s:5000\n' "$mirror_host" "$(registry_mirror_name "$mirror_host")"
+    fallback=$(registry_mirror_fallback "$mirror_host")
+    [[ -z $fallback ]] || printf '      - %s\n' "$fallback"
   done
   for entry in "${registry_mirror_aliases[@]}"; do
     printf '  %s:\n    endpoint:\n      - http://k3d-%s:5000\n' "${entry%%=*}" "$(registry_mirror_name "${entry#*=}")"
@@ -192,13 +208,15 @@ registry_mirrors_extra_k3d_args() {
 
 # Prints the trivy config that routes each upstream to its mirror on 127.0.0.1.
 registry_mirrors_trivy_config() {
-  local entry mirror_host mirror_port mirror_url
+  local entry fallback mirror_host mirror_port mirror_url
   printf 'registry:\n  mirrors:\n'
   for entry in "${registry_mirror_upstreams[@]}"; do
     registry_mirror_fields "$entry"
+    fallback=$(registry_mirror_fallback "$mirror_host")
     # trivy names Docker Hub index.docker.io, k3s names it docker.io.
     [[ $mirror_host == docker.io ]] && mirror_host=index.docker.io
     printf '    %s:\n      - localhost:%s\n' "$mirror_host" "$mirror_port"
+    [[ -z $fallback ]] || printf '      - %s\n' "${fallback#https://}"
   done
   local alias_entry alias_target
   for alias_entry in "${registry_mirror_aliases[@]}"; do

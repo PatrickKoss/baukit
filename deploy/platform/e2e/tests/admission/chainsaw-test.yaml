@@ -36,16 +36,8 @@ spec:
                 }
               done
         - script:
-            content: |
-              set -eu
-              tries=60
-              until kubectl get clusterpolicyreports.wgpolicyk8s.io -o json | jq -e '
-                any(.items[]; .scope.kind == "ClusterRole" and
-                  any(.results[]?; .policy == "restrict-rbac-escalation"))' >/dev/null; do
-                tries=$((tries - 1))
-                [ "$tries" -gt 0 ] || { echo "no background report on any ClusterRole"; exit 1; }
-                sleep 2
-              done
+            timeout: 10m
+            content: bash ./background-report.sh restrict-rbac-escalation
     - name: no-heap-profile-table
       try:
         - script:

@@ -1,6 +1,6 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 
-import { type Browser, chromium, type Page, webkit } from 'playwright';
+import { type Browser, chromium, errors, type Page, webkit } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { SECURITY_HEADERS, securityHeaders } from './index.js';
@@ -19,6 +19,7 @@ const APP_PAGE = `<!doctype html><title>app</title><button>Sign in</button><scri
 
 const START_PATH = '/sign-in-popup.html';
 const OTHER_START_PATH = '/sign-in-start';
+const STEP_TIMEOUT_MS = 5_000;
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -75,9 +76,10 @@ afterAll(() => {
 });
 
 /** Opens `popupUrl` from the app and follows the provider's link back to the callback. */
-async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }> {
+async function signInOnce(popupUrl: string): Promise<{ page: Page; popup: Page }> {
   const page = await browser.newPage();
   openedPages.push(page);
+  page.context().setDefaultTimeout(STEP_TIMEOUT_MS);
   await page.goto(app);
   await page.evaluate((url) => {
     document.querySelector('button')?.addEventListener('click', () => window.open(url));
@@ -90,6 +92,21 @@ async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }>
   await popup.waitForURL(`${app}/callback?code=x&state=y`);
   await popup.waitForFunction(() => document.title !== 'callback');
   return { page, popup };
+}
+
+/**
+ * Signs in, in WebKit a second time when a page stopped loading. A response with another opener policy
+ * moves the page to a new process, and a busy WebKit cancels the load during that move: the protocol log
+ * then ends with `provisionalLoadFailed`, "Load request cancelled". Playwright reports only a timeout.
+ */
+async function signIn(popupUrl = provider): Promise<{ page: Page; popup: Page }> {
+  try {
+    return await signInOnce(popupUrl);
+  } catch (error) {
+    const loadLost = error instanceof errors.TimeoutError && browser.browserType() === webkit;
+    if (!loadLost) throw error;
+    return await signInOnce(popupUrl);
+  }
 }
 
 describe.each([

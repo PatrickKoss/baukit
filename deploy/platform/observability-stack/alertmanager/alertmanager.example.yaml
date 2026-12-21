@@ -22,16 +22,28 @@ route:
     - receiver: blackhole
       matchers:
         - alertname = "InfoInhibitor"
+    # Falco names the namespace in k8s_ns_name or ka_target_namespace, not in namespace. Without them
+    # one group holds the alerts of all namespaces, and max_alerts drops those past the limit.
     - receiver: security-pager
       matchers:
         - severity = "critical"
         - component =~ "falco|kyverno"
+      group_by:
+        - namespace
+        - alertname
+        - k8s_ns_name
+        - ka_target_namespace
     - receiver: platform-pager
       matchers:
         - severity = "critical"
     - receiver: security-tickets
       matchers:
         - component =~ "falco|kyverno"
+      group_by:
+        - namespace
+        - alertname
+        - k8s_ns_name
+        - ka_target_namespace
     # Flux notification-controller sends severity="error" with component="flux".
     - receiver: platform-tickets
       matchers:
