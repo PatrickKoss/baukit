@@ -52,7 +52,8 @@ export class RequestAccount {
   /**
    * Whether a refusal of `authorization` can only be about the profile that is current now. With an
    * unset subject at the start only the refused token itself tells, because other accounts can have
-   * been confirmed and signed out since then.
+   * been confirmed and signed out since then. A request without a token, as with a session
+   * cookie, counts while there still is none.
    */
   async isRefusalOfCurrentProfile(
     authorization: string | null,
@@ -63,7 +64,8 @@ export class RequestAccount {
     const token = await currentToken(tokenProvider);
     if (this.#hasNewSubject()) return false;
     if (this.subject !== undefined) return this.#match(authorization, token) === 'same';
-    return typeof token === 'string' && authorization === bearer(token);
+    if (token === undefined) return false;
+    return authorization === (token === null ? null : bearer(token));
   }
 
   /** Throws `account_changed` when another account is signed in. */

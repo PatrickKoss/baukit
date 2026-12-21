@@ -229,3 +229,11 @@ it('repeats no request without a token provider while the subject is unset', asy
   await expect(outcome(fetch('/items', create))).resolves.toBe('unauthorized');
   expect(transport.requests).toHaveLength(1);
 });
+
+it('ends the session of an erased profile that signs in with a cookie instead of a token', async () => {
+  const { transport, fetch, hooks } = device({ token: null, profile: undefined }, () => ({}));
+  transport.enqueue(unauthorized('profile_erased'));
+
+  await expect(outcome(fetch('/me'))).resolves.toBe('profile_erased');
+  expect(hooks.onProfileErased).toHaveBeenCalledTimes(1);
+});
