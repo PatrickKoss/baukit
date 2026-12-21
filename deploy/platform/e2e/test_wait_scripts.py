@@ -9,7 +9,29 @@ E2E = Path(__file__).resolve().parent
 sys.path.insert(0, str(E2E.parents[2] / "scripts"))
 import process_runner
 
+BACKGROUND_REPORT = E2E / "tests/admission/background-report.sh"
 SYNC_GATE = E2E / "tests/api-disruption/sync-gate.sh"
+POLICY = "restrict-rbac-escalation"
+
+# Each listing by kind stands for one poll. The scan adds a report per poll until REPORTS exist, and
+# the ClusterRole report comes last.
+SCANNING_KUBECTL = """#!/usr/bin/env bash
+set -eu
+count=$(cat "$STATE")
+case "$*" in
+  *jsonpath*)
+    [ "$count" -ge "$REPORTS" ] || count=$((count + 1))
+    echo "$count" >"$STATE"
+    for _ in $(seq "$count"); do echo Pod; done ;;
+  "get clusterpolicyreports"*)
+    if [ "$count" -ge "${CLUSTER_ROLE_AT:-1000}" ]; then
+      echo '{"items":[{"scope":{"kind":"ClusterRole"},"results":[{"policy":"restrict-rbac-escalation"}]}]}'
+    else
+      echo '{"items":[{"scope":{"kind":"Pod"}}]}'
+    fi ;;
+  *logs*) echo "scan log line" ;;
+esac
+"""
 
 # Flux applies the Git ingress right after every patch, as a reconcile does that already ran when
 # the patch arrived. It leaves objects alone that carry reconcile=disabled.
@@ -73,6 +95,30 @@ class ScriptCase(unittest.TestCase):
             }
             | env,
         )
+
+
+class BackgroundReportTests(ScriptCase):
+    def wait(self, stall_seconds, **env):
+        return self.run_script(
+            BACKGROUND_REPORT,
+            POLICY,
+            stall_seconds,
+            "0.5",
+            kubectl=SCANNING_KUBECTL,
+            state="0",
+            **env,
+        )
+
+    def test_waits_longer_than_the_stall_limit_while_the_scan_reports(self):
+        result = self.wait("2", REPORTS="8", CLUSTER_ROLE_AT="8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fails_when_the_scan_stops_before_the_cluster_roles(self):
+        result = self.wait("1", REPORTS="3")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"no {POLICY} report on any ClusterRole", result.stderr)
+        self.assertIn("3 Pod", result.stderr)
+        self.assertIn("scan log line", result.stderr)
 
 
 class SyncGateTests(ScriptCase):
