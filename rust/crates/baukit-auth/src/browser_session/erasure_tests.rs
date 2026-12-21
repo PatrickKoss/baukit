@@ -3,7 +3,7 @@ use tokio::task::JoinHandle;
 
 use super::{
     super::{
-        erase_subject_browser_sessions,
+        erase_subject_browser_sessions, purge_browser_sessions,
         ring_tests::{migrations, postgres_store},
     },
     *,
@@ -340,5 +340,42 @@ async fn concurrent_session_requests_and_erasures_never_deadlock() -> TestResult
         sessions.start_erasure(subject, Eraser::Pool).await??;
         assert_eq!(sessions.rows_of(subject).await?, 0);
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_purge_leaves_a_family_with_a_locked_row_to_the_next_run() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let sessions = Sessions::on(postgres.connection_url()).await?;
+    for subject in [QUOTED_SUBJECT, OTHER_SUBJECT] {
+        let first = sessions.sign_in(subject).await?;
+        let (_, second) = sessions.refresh(&first).await?;
+        let second = second.ok_or("the refresh rotates")?;
+        sessions.idp.refuses.store(true, Ordering::SeqCst);
+        let refused = sessions.refresh(&second).await?;
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
+        sessions.idp.refuses.store(false, Ordering::SeqCst);
+    }
+    let purge = async || -> Result<u64, TestError> {
+        let after_the_end = FakeClock::new().now() + SignedDuration::from_secs(1);
+        let families = std::num::NonZeroU32::new(10).ok_or("no families")?;
+        let purge = purge_browser_sessions(&sessions.pool, after_the_end, families);
+        Ok(tokio::time::timeout(WAIT_LIMIT, purge).await??)
+    };
+    let mut request = sessions.pool.begin().await?;
+    sqlx::query(
+        "SELECT 1 FROM baukit_auth_browser_sessions
+         WHERE subject = $1 AND rotated_to IS NOT NULL FOR UPDATE",
+    )
+    .bind(QUOTED_SUBJECT)
+    .execute(&mut *request)
+    .await?;
+
+    assert_eq!(purge().await?, 2);
+    assert_eq!(sessions.rows_of(QUOTED_SUBJECT).await?, 2);
+    request.rollback().await?;
+    assert_eq!(purge().await?, 2);
     Ok(())
 }

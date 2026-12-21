@@ -423,6 +423,7 @@ impl SessionTransaction for PostgresSessionTransaction {
 /// A family goes when any of its rows was revoked before `cutoff`, or when its
 /// absolute or idle lifetime ended before `cutoff`. Whole families are deleted so a rotated row never
 /// outlives the row that detects its reuse. At most `limit` families go per call.
+/// It waits for no row lock: a family with a row that a request holds stays for the next call.
 ///
 /// # Errors
 ///
@@ -436,14 +437,23 @@ where
     E: PgExecutor<'e>,
 {
     let deleted = sqlx::query(
-        "DELETE FROM baukit_auth_browser_sessions WHERE family_id IN (
-             SELECT family_id FROM baukit_auth_browser_sessions
+        "WITH ended AS MATERIALIZED (
+             SELECT family_id, count(*) AS size FROM baukit_auth_browser_sessions
              GROUP BY family_id
              HAVING min(revoked_at) < $1
                  OR max(absolute_expires_at) < $1
                  OR max(idle_expires_at) < $1
              ORDER BY family_id
              LIMIT $2
+         ), locked AS MATERIALIZED (
+             SELECT session.family_id FROM baukit_auth_browser_sessions session
+             JOIN ended USING (family_id)
+             FOR UPDATE OF session SKIP LOCKED
+         )
+         DELETE FROM baukit_auth_browser_sessions WHERE family_id IN (
+             SELECT family_id FROM locked JOIN ended USING (family_id)
+             GROUP BY family_id, size
+             HAVING count(*) = size
          )",
     )
     .bind(cutoff.to_sqlx())

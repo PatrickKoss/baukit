@@ -711,6 +711,7 @@ the store refuses a session while its ring has no key.
 
 `purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole
 families that were revoked or expired before `cutoff`. Run it from a daily job.
+A family with a row that a request holds stays for the next run.
 `erase_subject_browser_sessions(executor, subject)` deletes every session of one
 subject, for erasure or "sign out everywhere". It does not revoke the tokens
 at the IdP. It waits for every login, refresh and sign-out of the subject that is
