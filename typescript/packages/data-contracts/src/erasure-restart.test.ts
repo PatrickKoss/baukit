@@ -13,6 +13,7 @@ import {
 } from './scoped-lifecycle.js';
 
 const NAMESPACE = 'example';
+const REGISTRY_LIMIT_MS = 5000;
 const STORAGE_FAILURE = 'storage failure';
 const NO_MARKERS: ProfileErasureMarkerStore = {
   mark: () => Promise.resolve(),
@@ -226,6 +227,48 @@ describe('a profile the server erased while it was open', () => {
 
       expect([...device.partitions.values()]).toEqual(['account-b']);
       expect(app.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
+    },
+  );
+
+  it.each([
+    ['read', false],
+    ['write', false],
+    ['read', true],
+    ['write', true],
+  ] as const)(
+    'is closed, deleted and reported when a registry %s never returns, with a marker: %s',
+    async (hanging, isMarked) => {
+      const { device } = await deviceWithTwoAccounts();
+      let isHanging = false;
+      const never = () => new Promise<never>(() => undefined);
+      const registry: ScopedPersistenceRegistryStore = {
+        read: () => (isHanging && hanging === 'read' ? never() : device.registry.read()),
+        write: (serialized) =>
+          isHanging && hanging === 'write' ? never() : device.registry.write(serialized),
+      };
+      const close = vi.fn(() => Promise.resolve());
+      const app = startApp(device, { registry, open: () => Promise.resolve({ close }) });
+      await app.selectSubject('account-a');
+      if (isMarked) device.marked.add('account-a');
+      isHanging = true;
+      vi.useFakeTimers();
+      try {
+        const failed = expect(app.handleProfileErased('account-a')).rejects.toThrow();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(close).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(REGISTRY_LIMIT_MS);
+        expect([...device.partitions.values()]).toEqual(['account-b']);
+        await vi.advanceTimersByTimeAsync(REGISTRY_LIMIT_MS);
+        await failed;
+        expect(app.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
+
+        const signedOut = app.clear();
+        await vi.advanceTimersByTimeAsync(4 * REGISTRY_LIMIT_MS);
+        await signedOut;
+        expect(app.state).toEqual({ status: 'signed-out' });
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 

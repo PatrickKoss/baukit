@@ -468,7 +468,9 @@ packages. The registry entry then records which account and token confirmed the 
 issuer and the subject. A partition without such an owner is never erased this way, so accounts erased
 before the product passed `account` stay until `purgeSignedOutPartitions` removes them. When the deletion
 fails, `handleAccountErased` rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless
-another profile is selected by then. The next transition tries again. Leave `account` out
+another profile is selected by then. The next transition tries again. A partition of another account that
+can't be deleted does not reject this call. `failedErasures` lists it with its `subject` and `error`, and
+the listeners of `subscribe` hear when an entry comes or goes. Leave `account` out
 when a profile has several linked logins or a login can move to another profile. The rules are in the
 [local data contract](https://github.com/PatrickKoss/baukit/blob/main/docs/platform/local-data-ownership-contract.md).
 

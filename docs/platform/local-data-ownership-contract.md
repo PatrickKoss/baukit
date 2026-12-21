@@ -72,8 +72,8 @@ If closing or erasing fails, or no erase hook is configured, it becomes
 `error` holds the generic sign-in reminder. Show cleanup-failure alerts only for
 `cleanup === 'failed'`. Selecting the erased subject again preserves the cleanup
 outcome and error. The registry entry is marked before the deletion, so the next start
-finishes one that failed or was cut off. When the registry cannot be read or written, the
-deletion still runs and `cleanup` is `failed`. Other expiry reasons only close and block.
+finishes one that failed or was cut off. When the registry cannot be read or written, or does not
+answer within 5 seconds, the deletion still runs and `cleanup` is `failed`. Other expiry reasons only close and block.
 
 `useSessionPersistence` calls these methods. Pass it two more values so that it erases the right partition:
 
@@ -97,6 +97,10 @@ profile. `handleAccountErased(erased)` on the lifecycle decides which partition 
 
 When this deletion fails, the method rejects and the state is `profile-erased` with `cleanup: 'failed'`,
 unless another profile is selected by then. The next transition or start tries again.
+
+A partition of another account that can't be deleted does not make the call reject. The lifecycle lists
+it in `failedErasures`, each entry with the `subject` and the `error`, and tells the listeners of
+`subscribe` when an entry comes or goes.
 
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
 the refused request belonged to. That is the behaviour of products that don't pass it yet.

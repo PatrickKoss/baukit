@@ -204,6 +204,40 @@ describe('a failed erasure of an account', () => {
     expect(app.current()?.subject).toBe('profile-b');
   });
 
+  it('is not reported as the failure of the next erased account', async () => {
+    const disk = await deviceWithTwoAccounts();
+    let isStuck = true;
+    const erase = ({ storeName }: { readonly storeName: string }) => {
+      if (isStuck && disk.partitions.get(storeName) === 'profile-a') {
+        return Promise.reject(new Error('stuck partition'));
+      }
+      disk.partitions.delete(storeName);
+      return Promise.resolve();
+    };
+    const app = disk.start({ erase });
+    const notified = vi.fn();
+    app.subscribe(notified);
+    await expect(app.handleAccountErased({ account: account('a', DAY + 1) })).rejects.toThrow(
+      'stuck partition',
+    );
+    await app.clear();
+    notified.mockClear();
+
+    await app.handleAccountErased({ account: account('b', DAY + 1) });
+
+    expect(await disk.left()).toEqual(['profile-a']);
+    expect(app.state).toEqual({ status: 'signed-out' });
+    expect(app.failedErasures).toMatchObject([
+      { subject: 'profile-a', error: { message: 'stuck partition' } },
+    ]);
+
+    isStuck = false;
+    await app.clear();
+    expect(await disk.left()).toEqual([]);
+    expect(app.failedErasures).toEqual([]);
+    expect(notified).toHaveBeenCalled();
+  });
+
   it('is reported when the registry cannot be read', async () => {
     const { start } = await deviceWithTwoAccounts();
     const registry = {

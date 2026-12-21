@@ -25,6 +25,12 @@ export interface ErasedProfileOutcome {
   readonly error: Error;
 }
 
+/** A partition of an erased account that is still on this device. */
+export interface FailedErasure {
+  readonly subject: string;
+  readonly error: Error;
+}
+
 export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedPersistence> =
   | { readonly status: 'signed-out' }
   | { readonly status: 'initializing'; readonly subject: string }
