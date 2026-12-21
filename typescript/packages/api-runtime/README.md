@@ -336,6 +336,24 @@ The runtime adds `Authorization` and runs `onUnauthorized`, the 401 replay and
 whose path is at or under the base path. Other URLs, `Request` inputs included,
 go out without the token and their 401s fire no hook.
 
-Pass `sessionSubject` to stamp each request with the signed-in subject at send
-time. A 401 whose subject changed before it arrived fires no hook, and the hook
-context carries the stamped `subject`.
+## A request stays with its account
+
+Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for. The runtime
+reads it when a request starts and before every token use: before the first send, before a retry and
+before the replay that follows a 401. When another subject is signed in by then, the runtime sends
+nothing more and rejects with a `CodedError` with the code `account_changed`. Check it with
+`isAccountChangedError(error)`, show a translated text and load the data again for the new account.
+A 401 that caused it is the error's `cause`. Its hooks don't run, and a hook that does run gets the
+subject the request started with. A 401 with the code `profile_erased` stays an `ApiError`.
+
+**This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
+apart. A request of account A that gets a 401 while account B signs in is then sent again with the
+token of B, and a `POST` writes A's body into B's account.
+
+`sessionSubject` must change in the same tick as the token. A value that React state or an effect
+sets later leaves a gap in which the old subject goes with the new token. It must also stay the same
+over a token refresh, or the runtime rejects the replay of the same account.
+
+The runtime compares subjects, not sessions. A request that waits while A signs out and in again
+goes out with A's new token. A request that starts after the switch belongs to the new account,
+whatever screen started it.

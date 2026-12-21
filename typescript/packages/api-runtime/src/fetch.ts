@@ -1,4 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
+import { accountChangedError, isAccountChangedError } from './account.js';
 import { OriginCooldown } from './cooldown.js';
 import {
   ApiError,
@@ -50,7 +51,7 @@ export interface FetchSettings {
 
 interface FetchContext extends FetchSettings {
   readonly requestId: string;
-  /** Session subject at send time; 401 signals from an older session are dropped. */
+  /** Session subject when the request started. It gets no token of another subject. */
   readonly sessionSubject: string | undefined;
 }
 
@@ -125,7 +126,7 @@ async function prepareRequest(
     const request = createRequest(input, init, context.baseUrl, context.requestConstructor);
     return await decorateRequest(context, request);
   } catch (cause) {
-    if (cause instanceof NetworkError) {
+    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
       throw cause;
     }
     throw networkError(cause, context.requestId, init?.signal ?? null);
@@ -180,6 +181,7 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
   if (attempt === undefined) {
     throw new TypeError('API request body cannot be replayed');
   }
+  requireSameAccount(context, attempt);
   state.useOriginalRequest = false;
   state.timedOut = false;
   const scope = attemptSignal(state.request.signal, context.requestTimeoutMs);
@@ -223,8 +225,14 @@ async function handleResponse(
     return response;
   }
   const error = await normalizeResponseError(response);
-  if (response.status !== UNAUTHORIZED_STATUS || !acceptsSessionSignals(context, state.request)) {
+  if (
+    response.status !== UNAUTHORIZED_STATUS ||
+    !isApiRequest(state.request.url, context.baseUrl)
+  ) {
     throw error;
+  }
+  if (accountChanged(context)) {
+    throw isApiError(error, 'profile_erased') ? error : accountChangedError(error);
   }
   return handleUnauthorized(context, state, { response, error });
 }
@@ -268,6 +276,7 @@ async function handleUnauthorized(
     unauthorizedContext(state.replaySource !== undefined),
   );
   throwIfAborted(state.request.signal, requestId);
+  requireSameAccount(context, state.request, error);
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
@@ -307,7 +316,7 @@ async function replayWithFreshCredentials(
     state.request = await decorateRequest(context, replaySource.clone());
   } catch (cause) {
     throwIfAborted(state.request.signal, context.requestId);
-    if (cause instanceof NetworkError) {
+    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
       throw cause;
     }
     throw error;
@@ -328,7 +337,8 @@ async function handleFailure(
   if (
     cause instanceof ApiError ||
     cause instanceof HttpError ||
-    cause instanceof ApiUnavailableError
+    cause instanceof ApiUnavailableError ||
+    isAccountChangedError(cause)
   ) {
     throw cause;
   }
@@ -378,8 +388,10 @@ async function decorateRequest(context: FetchContext, request: Request): Promise
   headers.set(REQUEST_ID_HEADER, requestId);
 
   if (options.tokenProvider !== undefined && isApiRequest(request.url, context.baseUrl)) {
+    requireSameAccount(context, request);
     const token = await options.tokenProvider();
     throwIfAborted(request.signal, requestId);
+    requireSameAccount(context, request);
     headers.delete('authorization');
     if (token !== null) {
       headers.set('authorization', `Bearer ${token}`);
@@ -442,10 +454,15 @@ export function isApiRequest(url: string, baseUrl: string): boolean {
   );
 }
 
-function acceptsSessionSignals(context: FetchContext, request: Request): boolean {
-  if (!isApiRequest(request.url, context.baseUrl)) return false;
+function accountChanged(context: FetchContext): boolean {
   const currentSubject = context.options.sessionSubject;
-  return currentSubject === undefined || currentSubject() === context.sessionSubject;
+  return currentSubject !== undefined && currentSubject() !== context.sessionSubject;
+}
+
+function requireSameAccount(context: FetchContext, request: Request, cause?: unknown): void {
+  if (isApiRequest(request.url, context.baseUrl) && accountChanged(context)) {
+    throw accountChangedError(cause);
+  }
 }
 
 function createUuid(): string {

@@ -27,6 +27,7 @@ export {
   type DeviceNetworkState,
   type NetworkConnectivity,
 } from './network-connectivity.js';
+export { isAccountChangedError, type AccountChangedError } from './account.js';
 export {
   ApiError,
   ApiUnavailableError,
@@ -155,8 +156,10 @@ export interface ApiRuntimeOptions extends ApiEnvironmentConfig {
   readonly onUnauthorizedExhausted?: UnauthorizedExhaustedHandler;
   readonly onProfileErased?: ProfileErasedHandler;
   /**
-   * Current session subject, read at send time and again on a 401. A 401 whose
-   * subject changed in between fires no signal, so it cannot affect a newer session.
+   * Subject of the session that `tokenProvider` answers for. The runtime reads it when a request
+   * starts and before every token use. When it differs, the request fails with the code
+   * `account_changed` and is not sent again, and a 401 fires no signal. Without this option a
+   * request can be repeated with the token of another account.
    */
   readonly sessionSubject?: () => string | undefined;
   readonly retry?: RetryOptions | false;
