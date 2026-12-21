@@ -3,11 +3,15 @@
 #[cfg(feature = "server")]
 #[path = "support/server_fixture.rs"]
 mod fixture;
+#[cfg(feature = "consent")]
 #[path = "consent/memory.rs"]
 mod memory;
 
+#[cfg(feature = "consent")]
 mod consent_domain;
+#[cfg(feature = "consent")]
 mod consent_postgres;
+#[cfg(feature = "consent")]
 mod consent_routes;
 #[cfg(feature = "server")]
 mod metrics_registration;
