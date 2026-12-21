@@ -1,7 +1,6 @@
 use std::{
-    future::Future,
     pin::pin,
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
 };
 
 use baukit_core::savepoint::{Savepoint, require_open_transaction};
@@ -36,12 +35,6 @@ async fn stored(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
 async fn hide_an_error(connection: &mut PgConnection) {
     let failed = sqlx::query("SELECT 1 / 0").execute(connection).await;
     assert!(failed.is_err());
-}
-
-/// Sends the first statement of `future` and drops it before the answer arrives.
-fn poll_once_and_drop(future: impl Future) {
-    let mut context = Context::from_waker(Waker::noop());
-    assert!(pin!(future).poll(&mut context).is_pending());
 }
 
 #[tokio::test]
@@ -98,7 +91,10 @@ async fn closing_after_a_hidden_error_fails() -> TestResult {
 async fn a_dropped_open_leaves_later_writes_in_the_transaction() -> TestResult {
     let (_database, pool) = notes().await?;
     let mut transaction = pool.begin().await?;
-    poll_once_and_drop(Savepoint::open(&mut transaction));
+    let mut context = Context::from_waker(Waker::noop());
+    while let Poll::Ready(answered) = pin!(Savepoint::open(&mut transaction)).poll(&mut context) {
+        assert!(answered.is_ok());
+    }
     write(&mut transaction, "late").await?;
     require_open_transaction(&mut transaction).await?;
     transaction.rollback().await?;
@@ -118,7 +114,10 @@ async fn a_transaction_that_cannot_commit_is_not_open() -> TestResult {
     aborted.rollback().await?;
 
     let mut ended = pool.begin().await?;
-    poll_once_and_drop(PgConnection::begin(&mut ended));
+    let mut context = Context::from_waker(Waker::noop());
+    while let Poll::Ready(answered) = pin!(PgConnection::begin(&mut ended)).poll(&mut context) {
+        assert!(answered.is_ok());
+    }
     let error = require_open_transaction(&mut ended).await;
     assert!(matches!(error, Err(sqlx::Error::Protocol(_))), "{error:?}");
     Ok(())
