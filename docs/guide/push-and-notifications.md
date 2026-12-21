@@ -55,7 +55,9 @@ are dropped.
 
 baukit does not know your owner table. Each file header shows the foreign key to add in a
 product migration, with `ON DELETE CASCADE`, for `push_devices`, `push_delivery_claims` and
-`push_pending_receipts`. With those keys, deleting an owner deletes their tokens. In
+`push_pending_receipts`. With those keys, deleting an owner deletes their tokens, and a
+registration that ends after the erasure fails because the owner is gone. Without them, that late
+registration stores the device token again, and nothing deletes it. In
 `rust/migrations.toml`, `baukit-push` has no `after` entry, so its files do not depend on
 another crate's tables. [Order SQL migrations](../migrations/authoring-sql-migrations.md)
 covers the rules for writing your own.
@@ -185,7 +187,8 @@ one row per owner, kind and day, and `baukit_push::purges` deletes them after 30
 
 ## Erase an owner's push data
 
-With the foreign keys from the migrations, erasing the owner row cascades. Without them,
+With the foreign keys from the migrations, erasing the owner row cascades. Keep them also when you delete by hand: a request that is still
+running can write after the erasure, and only the key stops it. Without them,
 call these inside the product's `READ COMMITTED` erasure transaction:
 
 - `erase_owner_push_devices`

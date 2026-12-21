@@ -10,6 +10,9 @@
 --         ADD CONSTRAINT push_devices_owner_fk
 --         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE;
 --
+-- Without this key, a registration that ends after the erasure stores the device token again,
+-- and nothing deletes it for the erased owner.
+--
 -- The token is the primary key, so one device token belongs to at most one
 -- owner. The registry enforces the per-owner cap in code, not here.
 

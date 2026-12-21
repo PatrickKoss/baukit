@@ -15,6 +15,9 @@
 --     ALTER TABLE push_pending_receipts
 --         ADD CONSTRAINT push_pending_receipts_owner_fk
 --         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE;
+--
+-- Without this key, a send that ends after the erasure stores the device token again,
+-- and nothing deletes it for the erased owner.
 
 DELETE FROM push_pending_receipts;
 

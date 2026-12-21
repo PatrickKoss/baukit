@@ -10,6 +10,9 @@
 --     ALTER TABLE push_delivery_claims
 --         ADD CONSTRAINT push_delivery_claims_owner_fk
 --         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE;
+--
+-- Without this key, a claim that ends after the erasure stores a row with the owner id again,
+-- and nothing deletes it for the erased owner.
 
 CREATE TABLE push_delivery_claims (
     owner_id UUID NOT NULL,
