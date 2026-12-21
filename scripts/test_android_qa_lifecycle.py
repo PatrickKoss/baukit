@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -102,6 +103,46 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         result = self.run_script("android-env.sh", "boot", RELAYED=str(relayed))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(relayed.read_text().strip(), str(self.sdk / "emulator/emulator"))
+
+    def long_lived_emulator(self, avd):
+        emulator = start_process(["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", avd])
+        self.addCleanup(emulator.wait)
+        self.addCleanup(emulator.kill)
+        (self.state / "android-emulator-5556.pid").write_text(f"{emulator.pid}\n")
+        return emulator
+
+    def test_stop_ends_an_emulator_that_adb_lost(self):
+        for failure, attached in (("", False), ("avd", True), ("kill", True)):
+            with self.subTest(failure=failure, attached=attached):
+                self.owned()
+                emulator = self.long_lived_emulator("test-qa")
+                if not attached:
+                    self.attached.unlink()
+                stop = self.run_script(
+                    "android-env.sh",
+                    "stop",
+                    FAILURE=failure,
+                    GONE="emulator-5556",
+                    BAUKIT_QA_STOP_TIMEOUT_SECONDS="5",
+                )
+                self.assertEqual(emulator.poll(), -signal.SIGTERM, stop.stdout + stop.stderr)
+
+    def test_stop_leaves_a_process_that_reused_the_pid_alone(self):
+        self.owned()
+        self.attached.unlink()
+        other = self.long_lived_emulator("other-product")
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        self.assertIsNone(other.poll())
+
+    def test_an_occupied_port_stops_the_start_before_the_emulator_launches(self):
+        self.prepare_start()
+        test_android_qa.listen_on(self.root / "proc", 5557)
+        start = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_PORT="5556")
+        self.assertEqual(start.returncode, 1, start.stderr)
+        self.assertIn("127.0.0.1:5557, the adb port of emulator-5556", start.stderr)
+        self.assertIn("BAUKIT_QA_ANDROID_PORT", start.stderr)
+        self.assertNotIn("SwiftShader", self.events.read_text())
+        self.assertNotIn("configuration", self.events.read_text())
 
     def test_a_successful_boot_leaves_the_emulator_running(self):
         self.prepare_start()

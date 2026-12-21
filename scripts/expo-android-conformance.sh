@@ -125,6 +125,7 @@ expo_android_wait_boot() {
 
 # Generated projects take the same lock, because every emulator on a host shares one adb server.
 expo_android_acquire_host() {
+  [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" != held ]] || return 0
   python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" "$$" "$example_dir" \
     "${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
 }

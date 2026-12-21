@@ -18,6 +18,7 @@ lease_pending="${state_dir:?}/android-lease.pending"
 lease_output="${state_dir:?}/android-lease.out"
 lease_client_pid=""
 lease_stop_seconds=5
+emulator_term_seconds=30
 forward_poll_seconds=1
 forward_watchdog_seconds=2
 forward_release_seconds=60
@@ -86,6 +87,20 @@ process_alive() {
   local state
   state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 1
   [[ "$state" != Z* ]]
+}
+
+# Arguments: a pid from a state file, which another program may have by now, and a regular
+# expression for the AVD the emulator with that pid runs.
+process_runs_avd() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] && process_alive "$1" || return 1
+  [[ " $(ps -ww -o args= -p "$1") " =~ [[:space:]]-avd[[:space:]]$2[[:space:]] ]]
+}
+
+kill_emulator_process() {
+  kill -TERM "$1" 2>/dev/null || return 0
+  await_process_exit "$1" "$emulator_term_seconds" && return 0
+  kill -KILL "$1" 2>/dev/null || return 0
+  await_process_exit "$1" "$emulator_term_seconds"
 }
 
 report_emulator_exit() {
@@ -334,6 +349,7 @@ lease_devices() {
 }
 
 emulator_host_lock="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
+needs_host_lock_exit=75
 emulator_host_lock_wait="${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
 [[ "$emulator_host_lock_wait" =~ ^[0-9]+$ ]] || {
   echo "qa: BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS must be a non-negative integer" >&2
@@ -351,7 +367,19 @@ release_emulator_host_on_failure() {
   ((status == 0)) || release_emulator_host || true
 }
 
+# Inside the gate, the gate takes the host lock before its per-step locks. A step that waited for it
+# in here would hold those locks against the gate that has it. BAUKIT_GATE_ANDROID_HOST_LOCK is
+# `held`, `fallback` when the broker failed and the gate took the lock then, or the file this
+# writes to ask for that.
 acquire_emulator_host() {
+  case "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" in
+    held | fallback) return 0 ;;
+    /*)
+      echo "qa: the gate has to take the emulator host lock first" >&2
+      : >"$BAUKIT_GATE_ANDROID_HOST_LOCK"
+      exit "$needs_host_lock_exit"
+      ;;
+  esac
   trap release_emulator_host_on_failure EXIT
   python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" \
     "${BAUKIT_QA_DEVICE_OWNER_PID:?}" "$state_dir" "$emulator_host_lock_wait" || exit 1
@@ -528,12 +556,14 @@ PYIDLE
 
 warm_pool_schedule_idle_reaper() {
   local slot="$1" serial="$2" released_at="$3" reaper_pid_file="$warm_pool_dir/slot-$1.reaper.pid"
+  local lock_name="$warm_pool_dir/slot-$slot"
   ((warm_pool_idle_ttl > 0)) || return 0
   kill_pid_file "$reaper_pid_file"
   (
     close_inherited_fds
     sleep "$warm_pool_idle_ttl"
     [[ -d "$warm_pool_dir" ]] || exit 0
+    python3 "$root/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" "$BASHPID" "$lock_name" inf || exit
     should_reap="$(
       python3 - "$warm_pool_dir" "$slot" "$released_at" "$warm_pool_idle_ttl" <<'PYCHECK'
 import fcntl
@@ -564,6 +594,7 @@ PYCHECK
       warm_pool_stop_slot_emulator "$slot" "$serial"
       rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta" "$reaper_pid_file"
     fi
+    python3 "$root/mobile/scripts/qa/android-host-lock.py" release "$emulator_host_lock" "$lock_name"
   ) </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!" >"$reaper_pid_file"
 }
@@ -691,13 +722,15 @@ while True:
                             lease.get("chrome", "0"),
                         )
                     )
-                    lease_path.unlink(missing_ok=True)
                     free_slots.append(slot)
             else:
                 free_slots.append(slot)
         if len(free_slots) >= requested:
-            for slot in free_slots[:requested]:
-                serial = f"emulator-{assign_port(slot)}"
+            ports = {slot: assign_port(slot) for slot in free_slots[:requested]}
+            for slot, *_ in recovered:
+                (pool_dir / f"slot-{slot}.lease").unlink(missing_ok=True)
+            for slot, port in ports.items():
+                serial = f"emulator-{port}"
                 lease_path = pool_dir / f"slot-{slot}.lease"
                 tmp_path = pool_dir / f".slot-{slot}.lease.{os.getpid()}.tmp"
                 tmp_path.write_text(
@@ -800,9 +833,8 @@ warm_pool_stop_slot_emulator() {
     python3 "${root:?}/mobile/scripts/qa/android-adb.py" --wait-for-stop "${adb:?}" "$serial" "$(warm_pool_slot_pid "$slot")" || true
   fi
   pid="$(warm_pool_slot_pid "$slot")"
-  if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && process_alive "$pid"; then
-    kill -TERM "$pid" 2>/dev/null || true
-    kill -KILL "$pid" 2>/dev/null || true
+  if process_runs_avd "$pid" "baukit-pool-$slot-[^[:space:]]+"; then
+    kill_emulator_process "$pid" || true
     python3 "${root:?}/mobile/scripts/qa/android-adb.py" --wait-for-stop "${adb:?}" "$serial" "$pid" || true
   fi
   rm -f "$warm_pool_dir/slot-$slot.pid"

@@ -356,6 +356,16 @@ class AndroidHealthTests(unittest.TestCase):
         self.assertEqual(status, 124)
         self.assertIn("qemu process 4242 still running", stderr)
 
+    def test_stop_waits_for_a_relay_that_outlives_its_emulator(self):
+        gone = "List of devices attached\n"
+        for port in (5557, 15557):
+            with self.subTest(port=port), socket.create_server(("127.0.0.1", port)):
+                status, stderr, _ = self.stop([gone], [False], stop_timeout=30)
+                self.assertEqual(status, 124)
+                self.assertIn(f"its adb relay still holds {port}", stderr)
+        status, _, _ = self.stop([gone], [False], stop_timeout=30)
+        self.assertEqual(status, 0)
+
     def test_stop_retries_a_probe_that_timed_out_under_load(self):
         status, _, _ = self.stop(["timeout", "timeout", "List of devices attached\n"], [False])
         self.assertEqual(status, 0)

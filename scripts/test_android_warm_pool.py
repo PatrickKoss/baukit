@@ -1,5 +1,6 @@
 import base64
 import concurrent.futures
+import fcntl
 import http.server
 import json
 import os
@@ -186,6 +187,18 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(start.returncode, 1, start.stderr)
         self.assertIn("no free emulator port pair from 5554 to 5585", start.stderr)
         self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+    def test_a_missing_second_port_pair_leaves_the_leases_as_they_were(self):
+        self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT")
+        qa.listen_on(self.root / "proc", *range(5554, 5584))
+        self.pool_dir.mkdir()
+        stale = "owner_pid=999999999\nserial=emulator-5580\nstate_dir=/dead/.qa\n"
+        (self.pool_dir / "slot-0.lease").write_text(stale)
+        start = self.start_in_project("project-a", BAUKIT_QA_ANDROID_EMULATORS="2")
+        self.assertEqual(start.returncode, 1, start.stderr)
+        self.assertIn("no free emulator port pair", start.stderr)
+        self.assertEqual((self.pool_dir / "slot-0.lease").read_text(), stale)
+        self.assertFalse((self.pool_dir / "slot-1.lease").exists())
 
     def test_two_starts_at_the_same_time_pick_different_port_pairs(self):
         self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT")
@@ -478,6 +491,29 @@ class AndroidWarmPoolTests(unittest.TestCase):
             time.sleep(0.1)
         self.assertFalse((self.pool_state / "running-emulator-5700").exists())
         self.assertTrue(list((self.root / "avd").glob("baukit-pool-0-*.avd/baukit-clean-*.ready")))
+
+    def test_the_idle_reaper_waits_for_the_emulators_of_another_project(self):
+        running = self.pool_state / "running-emulator-5700"
+        idle = {"BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS": "1"}
+        self.assertEqual(self.run_script("android-env.sh", "start", **idle).returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop", **idle).returncode, 0)
+        host_lock = self.root / "xdg-cache/baukit/android-emulators.lock"
+        with host_lock.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            time.sleep(3)
+            self.assertTrue(running.exists())
+        deadline = time.monotonic() + 10
+        while running.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.1)
+        with host_lock.open("a") as lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline + 10)
+                    time.sleep(0.1)
 
     def test_invalid_warm_pool_settings_exit_2(self):
         for variable, value in (

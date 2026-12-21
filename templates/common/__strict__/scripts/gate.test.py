@@ -22,6 +22,7 @@ gate_results = sys.modules["gate_results"]
 gate_admission = sys.modules["gate_admission"]
 gate_sched = sys.modules["gate_sched"]
 GIB_KIB = 1024 * 1024
+MAX_PID_ORDER_ATTEMPTS = 50
 
 STEPS = gate.parse_steps(
     textwrap.dedent("""
@@ -1173,6 +1174,7 @@ class TeardownTests(unittest.TestCase):
             text=True,
             env={
                 "PATH": "/usr/bin:/bin",
+                "XDG_CACHE_HOME": str(root / "cache"),
                 "BAUKIT_GATE_CORES": "4",
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                 "BAUKIT_GATE_CACHE": "off",
@@ -1323,7 +1325,7 @@ class TeardownTests(unittest.TestCase):
                     "android-e2e mobile android-boot selected -",
                     "long other - selected -",
                 ],
-                {"LONG_SECONDS": "60"},
+                {"LONG_SECONDS": "60", "BAUKIT_GATE_EMULATOR_CORES": "1"},
                 '[quality.waits_for]\nandroid-e2e = ["long"]\n',
             )
             lines = []
@@ -1420,7 +1422,7 @@ class ProcessTreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
             script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
-            while True:
+            for _ in range(MAX_PID_ORDER_ATTEMPTS):
                 shell = subprocess.Popen(["sh", "-c", script])
                 deadline = time.monotonic() + 10
                 child = None
@@ -1434,6 +1436,8 @@ class ProcessTreeTests(unittest.TestCase):
                 shell.wait(timeout=5)
                 os_kill(child, signal.SIGKILL)
                 ready.unlink()
+            else:
+                self.fail("the set of both pids always starts with the shell")
             with unittest.mock.patch.object(gate.os, "kill", kill_and_let_the_process_react):
                 gate.end_process_trees([shell.pid], 5)
             shell.wait(timeout=5)
@@ -1529,6 +1533,7 @@ class RunnerTests(unittest.TestCase):
                 check=False,
                 env={
                     "PATH": "/usr/bin:/bin",
+                    "XDG_CACHE_HOME": str(root / "cache"),
                     "BAUKIT_GATE_CORES": "4",
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                     "BAUKIT_GATE_CACHE": "off",

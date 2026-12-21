@@ -27,6 +27,8 @@ HOST_ALIAS = "10.0.2.2"
 LOOPBACK = "127.0.0.1"
 FIRST_ADB_CONSOLE_PORT = 5554
 LAST_ADB_CONSOLE_PORT = 5584
+RELAY_SERVER_PORT_OFFSET = 10000
+LAST_PORT = 65535
 TCP_LISTEN = "0A"
 LOOPBACK_LISTENERS = {
     "00000000",
@@ -146,18 +148,27 @@ def bindable(port: int) -> bool:
     return True
 
 
-def occupied_ports(ports: range) -> set[int]:
+def relay_server_port(adb_port: int) -> int:
+    port = adb_port + RELAY_SERVER_PORT_OFFSET
+    return port if port <= LAST_PORT else adb_port - RELAY_SERVER_PORT_OFFSET
+
+
+def emulator_ports(console: int) -> dict[str, int]:
+    adb_port = console + 1
+    return {"console": console, "adb": adb_port, "adb relay": relay_server_port(adb_port)}
+
+
+def occupied_ports(ports: set[int]) -> set[int]:
     proc = proc_root()
     if proc.is_dir():
-        return listening_ports(proc) & set(ports)
+        return listening_ports(proc) & ports
     return {port for port in ports if not bindable(port)}
 
 
 def free_console_port_mode(_probe_timeout: float) -> int:
     reserved = {int(port) for port in sys.argv[2:]}
-    occupied = occupied_ports(range(FIRST_ADB_CONSOLE_PORT, LAST_ADB_CONSOLE_PORT + 2))
     for console in range(LAST_ADB_CONSOLE_PORT, FIRST_ADB_CONSOLE_PORT - 1, -2):
-        if console not in reserved and not occupied & {console, console + 1}:
+        if console not in reserved and not occupied_ports(set(emulator_ports(console).values())):
             print(console)
             return 0
     print(
@@ -170,8 +181,9 @@ def free_console_port_mode(_probe_timeout: float) -> int:
 
 def require_free_ports_mode(_probe_timeout: float) -> int:
     console, setting = int(sys.argv[2]), sys.argv[3]
-    occupied = occupied_ports(range(console, console + 2))
-    for name, port in (("console", console), ("adb", console + 1)):
+    ports = emulator_ports(console)
+    occupied = occupied_ports(set(ports.values()))
+    for name, port in ports.items():
         if port in occupied:
             print(
                 f"qa: another program listens on {LOOPBACK}:{port}, the {name} port of "
@@ -721,6 +733,14 @@ def adb_lists(adb: str, serial: str, timeout: float) -> bool | None:
     return any(line.split()[:1] == [serial] for line in result.stdout.splitlines())
 
 
+def open_relay_ports(serial: str) -> set[int]:
+    match = SERIAL_PATTERN.match(serial)
+    if match is None:
+        return set()
+    ports = emulator_ports(int(match.group(1)))
+    return occupied_ports({ports["adb"], ports["adb relay"]})
+
+
 def wait_for_stop(
     adb: str,
     emulator: Emulator,
@@ -729,17 +749,19 @@ def wait_for_stop(
     *,
     timing: Timing = SYSTEM_TIMING,
 ) -> int:
-    """Waits until adb forgot the serial, its console port closed and the qemu process exited.
+    """Waits until adb forgot the serial, its ports closed and the qemu process exited.
 
     qemu closes its console about a second before it exits and may take up to 20 s to
     shut down, still holding the AVD's files, so the next emulator waits for `pid` to
-    exit. A probe that times out under load is retried until the stop deadline.
+    exit. Where the kernel does not end android-adb-relay.py with the emulator, it holds the adb
+    port a moment longer. A probe that times out under load is retried until the stop deadline.
     """
     serial, pid = emulator.serial, emulator.pid
     started = timing.clock()
     deadline = started + stop_timeout
     listed: bool | None = None
     console = running = False
+    relay_ports: set[int] = set()
     while (remaining := deadline - timing.clock()) > 0:
         try:
             listed = adb_lists(adb, serial, min(probe_timeout, remaining))
@@ -748,6 +770,8 @@ def wait_for_stop(
         console = listed is False and console_port_open(serial)
         running = listed is False and not console and pid is not None and process_running(pid)
         if listed is False and not console and not running:
+            relay_ports = open_relay_ports(serial)
+        if listed is False and not console and not running and not relay_ports:
             print(f"qa: {serial} stopped after {timing.clock() - started:.1f} s", file=sys.stderr)
             return 0
         timing.sleep(min(poll_interval(), max(0, deadline - timing.clock())))
@@ -756,6 +780,8 @@ def wait_for_stop(
         state = "still holding its console port"
     elif running:
         state = f"qemu process {pid} still running"
+    elif relay_ports:
+        state = f"its adb relay still holds {', '.join(map(str, sorted(relay_ports)))}"
     print(f"qa: {serial} did not stop within {stop_timeout:g} s ({state})", file=sys.stderr)
     return 124
 

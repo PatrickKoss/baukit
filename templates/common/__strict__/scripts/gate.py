@@ -46,9 +46,14 @@ from gate_disk import disk_error
 from gate_host import HostSampler
 from gate_locks import (
     CAPACITY_ENV,
+    EMULATOR_HOST,
+    EMULATOR_HOST_ENV,
+    EMULATOR_RESOURCE,
     POOL_POLL_SECONDS,
     CorePool,
     CountedRule,
+    EmulatorHostLock,
+    EmulatorSpan,
     Lease,
     LockWait,
     Need,
@@ -139,6 +144,10 @@ CORES_PER_EMULATOR = 2
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 # android-broker.sh keeps device leases while this PID lives, so they outlast the boot step.
 DEVICE_OWNER_VARIABLE = "BAUKIT_QA_DEVICE_OWNER_PID"
+DEVICE_BROKER_VARIABLE = "BAUKIT_QA_DEVICE_BROKER"
+HOST_LOCK_HELD = "held"
+HOST_LOCK_FALLBACK = "fallback"
+HOST_LOCK_REQUEST_SUFFIX = ".needs-host-lock"
 RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("rust-clippy", "rust-tests", "fuzz", "kani", "playwright", "webkit-repeats")
@@ -231,6 +240,7 @@ class HostSharing:
     leases: SlotLeases | None = None
     counted: list[CountedRule] = field(default_factory=list)
     admission: Admission | None = None
+    emulator_span: EmulatorSpan | None = None
 
 
 @dataclass
@@ -924,9 +934,28 @@ def max_cores_error(settings: dict, steps: list[Step]) -> str | None:
 
 
 def emulator_steps(settings: dict, environment: dict[str, str]) -> frozenset[str]:
-    if environment.get("BAUKIT_QA_DEVICE_BROKER"):
+    if environment.get(DEVICE_BROKER_VARIABLE):
         return frozenset()
+    return local_emulator_steps(settings)
+
+
+def local_emulator_steps(settings: dict) -> frozenset[str]:
     return EMULATOR_STEPS | frozenset(settings.get("quality", {}).get("emulator_steps", []))
+
+
+def emulator_span(
+    steps: list[Step], settings: dict, environment: dict[str, str]
+) -> EmulatorSpan | None:
+    """The hold on the emulator host lock for the steps that may use local emulators."""
+    lock = EmulatorHostLock.from_environment(environment)
+    if lock is None:
+        return None
+    members = set(local_emulator_steps(settings))
+    for rule in resource_map(settings):
+        if rule.name == EMULATOR_RESOURCE:
+            members |= rule.members
+    needed = frozenset(step.name for step in steps if {step.name, step.lane} & members)
+    return EmulatorSpan(lock, needed)
 
 
 def waits_for_settings(settings: dict) -> dict[str, tuple[str, ...]]:
@@ -1031,6 +1060,7 @@ class Runner:
         self.leases = sharing.leases
         self.counted = sharing.counted
         self.admission = sharing.admission
+        self.span = sharing.emulator_span
         self.queued: dict[str, int] = {}
         self.records = {
             item.step.name: StepRecord(item.step.name, item.step.lane) for item in planned
@@ -1048,7 +1078,6 @@ class Runner:
         self.command = context.command
         self.log_directory = context.log_directory
         self.environment = context.environment
-        self.worker_caps = context.worker_caps
         self.names = {item.step.name for item in planned}
         self.done = {item.step.name: threading.Event() for item in planned}
         self.status: dict[str, str] = {}
@@ -1407,12 +1436,101 @@ class Runner:
         passed = self.run_elsewhere(lane, step, log)
         if passed is not None:
             return passed
+        if self.span is None or step.name not in self.span.steps:
+            return bool(self.run_admitted(lane, step, log, []))
+        if self.leases_devices(step):
+            request = self.log_directory / f"{step.name}{HOST_LOCK_REQUEST_SUFFIX}"
+            request.unlink(missing_ok=True)
+            self.span.modes[step.name] = str(request.resolve())
+            passed = self.run_admitted(lane, step, log, [])
+            if passed is not None:
+                return passed
+            print(f"gate: [{lane}] {step.name} runs again on local emulators", flush=True)
+            return self.run_with_emulators(lane, step, log, HOST_LOCK_FALLBACK)
+        return self.run_with_emulators(lane, step, log, HOST_LOCK_HELD)
+
+    def leases_devices(self, step: Step) -> bool:
+        """Whether the step gets devices from a broker, unless an earlier one fell back."""
+        broker = bool(self.environment.get(DEVICE_BROKER_VARIABLE))
+        return broker and step.name in EMULATOR_STEPS and not self.span.is_open()
+
+    def run_with_emulators(self, lane: str, step: Step, log: Path, mode: str) -> bool:
+        wait = self.enter_span(lane, step)
+        if wait is None:
+            return False
+        self.span.modes[step.name] = mode
+        try:
+            return bool(self.run_admitted(lane, step, log, [wait]))
+        finally:
+            self.leave_span(step)
+
+    def enter_span(self, lane: str, step: Step) -> LockWait | None:
+        """Wait for the emulator host lock while holding nothing; None when that ended without."""
+
+        def joins(starter: str, last: str) -> bool:
+            return runs_after(last, step.name, self.before) or runs_after(
+                step.name, starter, self.before
+            )
+
+        last, _ = TEARDOWNS.get(step.name, (step.name, ""))
+        started = time.monotonic()
+        announced = False
+        while not self.span.enter(step.name, last, joins):
+            waited = time.monotonic() - started
+            if self.cancelled.is_set():
+                self.record(step.name, round(waited), INTERRUPTED)
+                return None
+            holder = self.span.lock.holder().get("state_dir", "another project")
+            if waited >= self.span.lock.wait_seconds:
+                print(
+                    f"gate: [{lane}] {step.name} failed: the Android emulators of {holder} still "
+                    f"hold {self.span.lock.path} after {waited:.0f} s",
+                    flush=True,
+                )
+                self.record(step.name, round(waited), "failed waiting for the emulator host lock")
+                return None
+            if not announced:
+                announced = True
+                print(
+                    f"gate: [{lane}] {step.name} waits for the Android emulators of {holder}",
+                    flush=True,
+                )
+                self.stop_own_session(step)
+            self.end_unused_span()
+            time.sleep(CANCEL_POLL_SECONDS)
+        return LockWait(EMULATOR_HOST, round(time.monotonic() - started))
+
+    def stop_own_session(self, step: Step) -> None:
+        """Stop emulators that this project keeps from a run outside the gate."""
+        if step.name in TEARDOWNS and self.span.lock.held_by_own_session():
+            self.run_teardown(step.name, TEARDOWNS[step.name][1], "found emulators of this project")
+
+    def end_unused_span(self) -> None:
+        """Stop the emulators of a span whose last step will not run in this gate anymore."""
+        last = self.span.last
+        if last in self.names and last not in self.cached and not self.done[last].is_set():
+            return
+        if self.span.seal():
+            self.tear_down()
+            self.span.close()
+
+    def leave_span(self, step: Step) -> None:
+        with self.lock:
+            ended = step.name in self.completed
+            passed = self.status.get(step.name) == "passed"
+        starts = step.name in TEARDOWNS
+        is_last = step.name == self.span.last
+        self.span.leave(step.name, ends=ended and (is_last or (starts and not passed)))
+
+    def run_admitted(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
+        """Run the step under its slot, locks and cores; None when it asked for the emulator
+        host lock instead."""
         self.records[step.name].admission_wait_s = round(self.admit(lane, step))
         counted = self.step_counted(step)
         if self.leases is None or not counted:
-            return self.run_locked_step(lane, step, log, [])
+            return self.run_locked_step(lane, step, log, waits)
         with self.leases.hold(counted) as leases:
-            return self.run_locked_step(lane, step, log, leases)
+            return self.run_locked_step(lane, step, log, [*waits, *leases])
 
     def run_elsewhere(self, lane: str, step: Step, log: Path) -> bool | None:
         """Run the step on other hosts when preferred or while this one is busy."""
@@ -1452,21 +1570,24 @@ class Runner:
         record.started_at, record.ended_at = round(started_at, 3), round(time.time(), 3)
         return self.finish_step(lane, step, log, returncode, seconds)
 
-    def run_locked_step(self, lane: str, step: Step, log: Path, leases: list) -> bool:
+    def run_locked_step(self, lane: str, step: Step, log: Path, leases: list) -> bool | None:
         resources = self.step_resources(step)
         if self.locks is None or not resources:
             return self.run_held_step(lane, step, log, leases)
         with self.locks.hold(resources) as waits:
             return self.run_held_step(lane, step, log, [*leases, *waits])
 
-    def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool:
+    def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
+        mode = self.span.modes.get(step.name) if self.span else None
+        if mode is not None:
+            environment[EMULATOR_HOST_ENV] = mode
         worker_environment(
             environment,
             self.workers(step, cores),
-            self.worker_caps,
+            self.context.worker_caps,
             self.context.nextest_threads,
         )
         if self.context.jobserver_jobs:
@@ -1497,6 +1618,8 @@ class Runner:
             if drawn:
                 self.release_cores(step, cores)
             self.records[step.name].ended_at = round(time.time(), 3)
+        if mode is not None and Path(mode).is_absolute() and Path(mode).exists():
+            return None
         seconds = round(time.monotonic() - started)
         return self.finish_step(lane, step, log, returncode, seconds)
 
@@ -1613,23 +1736,26 @@ class Runner:
             ]
 
     def tear_down(self) -> None:
-        log = self.log_directory / "teardown.log"
         for starter, teardown in self.pending_teardowns():
-            print(f"gate: {starter} ran without its follow-up; running {teardown}", flush=True)
-            with log.open("a") as output:
-                output.write(f"\n==> {teardown}\n")
-                output.flush()
-                result = run_process(
-                    [*self.command, teardown],
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                    env=self.environment,
-                    check=False,
-                )
-            if result.returncode != 0:
-                print(
-                    f"gate: {teardown} failed with exit {result.returncode}; log {log}", flush=True
-                )
+            self.run_teardown(starter, teardown, "ran without its follow-up")
+            with self.lock:
+                self.launched.discard(starter)
+
+    def run_teardown(self, starter: str, teardown: str, reason: str) -> None:
+        log = self.log_directory / "teardown.log"
+        print(f"gate: {starter} {reason}; running {teardown}", flush=True)
+        with log.open("a") as output:
+            output.write(f"\n==> {teardown}\n")
+            output.flush()
+            result = run_process(
+                [*self.command, teardown],
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                env=self.environment,
+                check=False,
+            )
+        if result.returncode != 0:
+            print(f"gate: {teardown} failed with exit {result.returncode}; log {log}", flush=True)
 
     def host_detail(self, step: Step, started_at: float) -> str:
         if self.sampler is None or is_light(step, self.light):
@@ -1660,6 +1786,8 @@ class Runner:
             raise
         finally:
             self.tear_down()
+            if self.span is not None:
+                self.span.close()
         failures = []
         for lane, steps in self.lanes().items():
             broken = [
@@ -2095,6 +2223,7 @@ def host_sharing(
         SlotLeases.from_environment(environment),
         counted_map(settings, environment),
         Admission.from_environment(environment, admission_limits(settings), log_directory),
+        emulator_span([item.step for item in planned], settings, environment),
     )
     extras.extend(admission_lines(sharing.admission))
     extras.extend(lock_lines(planned, sharing))

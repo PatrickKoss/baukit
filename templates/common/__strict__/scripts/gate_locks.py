@@ -10,12 +10,18 @@ Counted resources admit `capacity` holders machine-wide: `BAUKIT_HEAVY_SLOT_DIR`
 `<resource>.slot-<n>.lock` files, and a heavy step leases one slot of each counted resource it
 maps to for as long as it runs. `python3 gate_locks.py lease RESOURCE -- COMMAND` does the same
 for a command run outside the gate.
+
+`${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock` is held by whoever runs local
+Android emulators, in a gate or outside one. A gate takes it before every lock above and keeps it
+from the step that boots the emulators to the step that stops them. So no step holds a per-step
+lock while it waits for the emulators of another project.
 """
 
 from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 import re
 import signal
@@ -23,7 +29,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -42,6 +48,11 @@ HEAVY_SLOT_DIR_ENV = "BAUKIT_HEAVY_SLOT_DIR"
 HEAVY_SLOT_HELD_ENV = "BAUKIT_HEAVY_SLOT_HELD"
 CAPACITY_ENV = "BAUKIT_GATE_RESOURCE_CAPACITY"
 LEASE_POLL_SECONDS = 0.5
+EMULATOR_RESOURCE = "android"
+EMULATOR_HOST = "android-emulators"
+EMULATOR_HOST_ENV = "BAUKIT_GATE_ANDROID_HOST_LOCK"
+EMULATOR_HOST_WAIT_ENV = "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS"
+QA_STATE_DIR_ENV = "BAUKIT_QA_STATE_DIR"
 SLOT_NAME = re.compile(r"(.+)\.slot-\d+\.lock")
 DEFAULT_CAPACITY = {"docker-heavy": 2, "emulator-browser": 2}
 DEFAULT_COUNTED = {
@@ -518,6 +529,109 @@ class SlotLeases:
         started = time.monotonic()
         with ExitStack() as stack:
             yield [self.take(rule, stack, started) for rule in rules]
+
+
+class EmulatorHostLock:
+    """The lock file that android-host-lock.py takes for emulators outside a gate."""
+
+    def __init__(self, path: Path, project: Path, state_dir: Path, wait_seconds: float):
+        self.path = path
+        self.project = project
+        self.state_dir = state_dir
+        self.wait_seconds = wait_seconds
+
+    @classmethod
+    def from_environment(cls, environment: Mapping[str, str]) -> EmulatorHostLock | None:
+        """None inside a step of another gate, which already decided about the lock."""
+        if environment.get(EMULATOR_HOST_ENV):
+            return None
+        cache = environment.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+        project = Path.cwd()
+        return cls(
+            Path(cache, "baukit", f"{EMULATOR_HOST}.lock"),
+            project,
+            Path(environment.get(QA_STATE_DIR_ENV) or project / "mobile/.qa"),
+            float(environment.get(EMULATOR_HOST_WAIT_ENV) or "inf"),
+        )
+
+    def try_take(self) -> int | None:
+        descriptor = open_locked(self.path)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(descriptor)
+            return None
+        os.ftruncate(descriptor, 0)
+        os.write(descriptor, json.dumps({"state_dir": str(self.project)}).encode())
+        return descriptor
+
+    def holder(self) -> dict[str, str]:
+        try:
+            holder = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return holder if isinstance(holder, dict) else {}
+
+    def held_by_own_session(self) -> bool:
+        """Whether emulators that this project started outside a gate hold the lock."""
+        holder = self.holder()
+        return "pid" in holder and holder.get("state_dir") == str(self.state_dir)
+
+
+class EmulatorSpan:
+    """The gate's hold on the emulator host lock, from the step that starts emulators to the
+    step that stops them. Steps between the two join it, and no other step does."""
+
+    def __init__(self, lock: EmulatorHostLock, steps: frozenset[str]):
+        self.lock = lock
+        self.steps = steps
+        self.modes: dict[str, str] = {}
+        self.guard = threading.Lock()
+        self.descriptor: int | None = None
+        self.starter = ""
+        self.last = ""
+        self.ended = False
+        self.users: set[str] = set()
+
+    def enter(self, step: str, last: str, joins: Callable[[str, str], bool]) -> bool:
+        with self.guard:
+            if self.descriptor is None:
+                self.descriptor = self.lock.try_take()
+                if self.descriptor is None:
+                    return False
+                self.starter, self.last, self.ended = step, last, False
+            elif self.ended or not joins(self.starter, self.last):
+                return False
+            self.users.add(step)
+            return True
+
+    def leave(self, step: str, *, ends: bool) -> None:
+        with self.guard:
+            self.users.discard(step)
+            self.ended = self.ended or ends
+            if self.ended and not self.users:
+                self.free()
+
+    def seal(self) -> bool:
+        """End a span that is open while none of its steps runs. The caller then closes it."""
+        with self.guard:
+            if self.descriptor is None or self.ended or self.users:
+                return False
+            self.ended = True
+            return True
+
+    def is_open(self) -> bool:
+        with self.guard:
+            return self.descriptor is not None
+
+    def close(self) -> None:
+        with self.guard:
+            self.free()
+
+    def free(self) -> None:
+        if self.descriptor is not None:
+            os.close(self.descriptor)
+            self.descriptor = None
 
 
 def held_environment(environment: Mapping[str, str], waits: list) -> dict[str, str]:

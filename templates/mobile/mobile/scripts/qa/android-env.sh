@@ -93,24 +93,33 @@ emulator_pid() {
 }
 
 stop_emulator() {
-  local owned_serial="$1" devices owned_avd expected_avd
+  local owned_serial="$1" devices listed owned_avd expected_avd pid status=0
   [[ "$owned_serial" =~ ^emulator-[0-9]+$ ]] || return 1
-  devices="$(adb_bounded devices)" || return
-  if ! printf '%s\n' "$devices" | awk -v serial="$owned_serial" '$1 == serial { found = 1 } END { exit !found }'; then
-    return 0
-  fi
   expected_avd="$avd_name"
   if [[ -f "$state_dir/android-avd-name" ]]; then
     expected_avd="$(<"$state_dir/android-avd-name")"
   fi
-  owned_avd="$(adb_bounded -s "$owned_serial" emu avd name)" || return
-  owned_avd="$(printf '%s\n' "$owned_avd" | tr -d '\r' | sed -n '1p')"
-  [[ "$owned_avd" == "$expected_avd" || "$owned_avd" =~ ^"$expected_avd"-[1-9][0-9]*$ ]] || {
-    echo "qa: refusing to stop $owned_serial because it belongs to '$owned_avd'" >&2
-    return 1
-  }
-  adb_bounded -s "$owned_serial" emu kill || return
-  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-stop "$adb" "$owned_serial" "$(emulator_pid "$owned_serial")"
+  devices="$(adb_bounded devices)" || status=$?
+  listed="$(awk -v serial="$owned_serial" '$1 == serial { print 1 }' <<<"$devices")"
+  if [[ -n "$listed" ]]; then
+    owned_avd="$(adb_bounded -s "$owned_serial" emu avd name)" || status=$?
+  fi
+  if [[ -n "$listed" && "$status" == 0 ]]; then
+    owned_avd="$(printf '%s\n' "$owned_avd" | tr -d '\r' | sed -n '1p')"
+    [[ "$owned_avd" == "$expected_avd" || "$owned_avd" =~ ^"$expected_avd"-[1-9][0-9]*$ ]] || {
+      echo "qa: refusing to stop $owned_serial because it belongs to '$owned_avd'" >&2
+      return 1
+    }
+    adb_bounded -s "$owned_serial" emu kill || status=$?
+    if [[ "$status" == 0 ]]; then
+      python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-stop "$adb" "$owned_serial" "$(emulator_pid "$owned_serial")" || status=$?
+    fi
+  fi
+  pid="$(emulator_pid "$owned_serial")"
+  process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || return "$status"
+  echo "qa: adb did not stop $owned_serial; stopping its emulator process $pid"
+  kill_emulator_process "$pid" || return
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-stop "$adb" "$owned_serial" "$pid"
 }
 
 clear_ownership() {
@@ -616,7 +625,9 @@ lease_in_child() {
 acquire_devices() {
   rm -f "$local_fallback"
   start_session
-  if broker_enabled; then
+  if broker_enabled && [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" == fallback ]]; then
+    : >"$local_fallback"
+  elif broker_enabled; then
     local status=0
     lease_in_child || status=$?
     if ((status == 0)); then

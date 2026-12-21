@@ -1,3 +1,5 @@
+import fcntl
+import json
 import os
 import signal
 import sys
@@ -5,7 +7,7 @@ import time
 import unittest
 
 import test_android_qa as qa
-from process_runner import start_process
+from process_runner import run_process, start_process
 
 RELEASE_TIMEOUT_SECONDS = 10
 
@@ -82,6 +84,77 @@ class AndroidHostLockTests(unittest.TestCase):
         self.attached.unlink(missing_ok=True)
         boot = self.android("project-b", "boot")
         self.assertEqual(boot.returncode, 0, boot.stderr)
+
+
+class HostLockCommandTests(unittest.TestCase):
+    def setUp(self):
+        qa.AndroidQaTests.setUp(self)
+        self.lock = self.root / "android-emulators.lock"
+
+    executable = qa.AndroidQaTests.executable
+
+    def command(self, *arguments, **options):
+        script = str(qa.TEMPLATES / "scripts/qa/android-host-lock.py")
+        return [sys.executable, script, *arguments], options
+
+    def acquire(self, owner, wait="0", **options):
+        command, options = self.command(
+            "acquire", str(self.lock), str(owner), str(self.state), wait, **options
+        )
+        return run_process(command, capture_output=True, text=True, check=False, **options)
+
+    def release(self):
+        command, _ = self.command("release", str(self.lock), str(self.state))
+        return run_process(command, capture_output=True, text=True, check=False)
+
+    def child(self, seconds=600):
+        process = start_process([sys.executable, "-c", f"import time; time.sleep({seconds})"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def await_free(self, path):
+        with path.open("a") as lock:
+            deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline, f"{path} stays locked")
+                    time.sleep(0.1)
+
+    def test_the_holder_keeps_no_open_file_of_its_caller(self):
+        callers = self.root / "caller.lock"
+        with callers.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            acquired = self.acquire(self.child().pid, pass_fds=(lock.fileno(),))
+        self.assertEqual(acquired.returncode, 0, acquired.stderr)
+        self.await_free(callers)
+        self.assertEqual(self.release().returncode, 0)
+
+    def test_a_zombie_owner_frees_the_lock(self):
+        owner = self.child()
+        self.assertEqual(self.acquire(owner.pid).returncode, 0)
+        os.kill(owner.pid, signal.SIGKILL)
+        self.await_free(self.lock)
+
+    def test_a_waiter_ends_with_its_owner(self):
+        self.assertEqual(self.acquire(self.child().pid).returncode, 0)
+        waiter = self.acquire(self.child(1).pid, wait="60", timeout=RELEASE_TIMEOUT_SECONDS)
+        self.assertEqual(waiter.returncode, 1)
+        self.assertIn("ended before it got", waiter.stderr)
+
+    def test_release_leaves_a_process_that_reused_the_pid_alone(self):
+        stranger = self.child()
+        with self.lock.open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            holder = {"pid": str(stranger.pid), "started": "1", "state_dir": str(self.state)}
+            lock.write(json.dumps(holder))
+            lock.flush()
+            released = self.release()
+        self.assertEqual(released.returncode, 1)
+        self.assertIsNone(stranger.poll())
 
 
 if __name__ == "__main__":

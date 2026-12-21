@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import signal
 import socket
 import struct
@@ -18,19 +19,25 @@ LAUNCHER = (
 HEADER = struct.Struct("<4s5I")
 OFFER = 1024 * 1024
 TIMEOUT = 10
+CONSOLE_PORTS = range(10000, 12700, 2)
 FAKE_EMULATOR = r"""
-import json, os, socket, sys
+import json, os, socket, sys, time
 from pathlib import Path
 
 state = Path(os.environ["STATE"])
+port = int(sys.argv[sys.argv.index("-ports") + 1].split(",")[1])
 adbd = socket.socket()
-adbd.bind(("127.0.0.1", int(sys.argv[sys.argv.index("-ports") + 1].split(",")[1])))
+adbd.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+adbd.bind(("127.0.0.1", port))
 (state / "launch.json").write_text(json.dumps({"pid": os.getpid(), "args": sys.argv[1:]}))
 if "crash" in sys.argv:
     sys.exit(139)
+while "boots-later" in sys.argv and not (state / "booted").exists():
+    time.sleep(0.05)
 adbd.listen()
 report = socket.create_connection(("127.0.0.1", int(os.environ["ANDROID_ADB_SERVER_PORT"])))
-report.sendall(b"ignored")
+service = f"host:emulator:{port}"
+report.sendall(f"{len(service):04x}{service}".encode())
 report.close()
 while True:
     client, _ = adbd.accept()
@@ -40,14 +47,17 @@ while True:
 """
 
 
+def unused(port: int) -> bool:
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) != 0
+
+
 def free_console_port() -> int:
-    while True:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            adb_port = probe.getsockname()[1]
-        with socket.socket() as probe:
-            if adb_port % 2 and probe.connect_ex(("127.0.0.1", adb_port - 1)):
-                return adb_port - 1
+    """A console port whose relay ports all lie below the ports the kernel hands out."""
+    for console in random.sample(CONSOLE_PORTS, len(CONSOLE_PORTS)):
+        if all(map(unused, (console, console + 1, console + 10001, console + 20001))):
+            return console
+    raise AssertionError("no free console port")
 
 
 def receive(source: socket.socket, size: int) -> bytes:
@@ -78,10 +88,31 @@ class AndroidAdbRelayTests(unittest.TestCase):
         emulator = [sys.executable, str(self.emulator), "-avd", "test", "-port", str(self.console)]
         return ["bash", str(LAUNCHER), *emulator, *extra]
 
-    def start(self):
-        process = start_process(self.command("-no-window"), env=self.environment)
+    def launch(self, *extra: str):
+        with (self.state / "emulator.log").open("w") as log:
+            process = start_process(self.command(*extra), env=self.environment, stderr=log)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
+        return process
+
+    def launch_before_boot(self):
+        process = self.launch("boots-later")
+        deadline = time.monotonic() + TIMEOUT
+        while not (self.state / "launch.json").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        return process
+
+    def adb_script(self, *arguments: str):
+        return run_process(
+            [sys.executable, str(LAUNCHER.with_name("android-adb.py")), *arguments],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+        )
+
+    def start(self):
+        process = self.launch("-no-window")
         server, _ = self.adb_server.accept()
         with server:
             server.settimeout(TIMEOUT)
@@ -135,11 +166,8 @@ class AndroidAdbRelayTests(unittest.TestCase):
         process.wait()
         self.assertEqual(client.recv(1), b"")
         deadline = time.monotonic() + TIMEOUT
-        while True:
-            with socket.socket() as probe:
-                if probe.connect_ex(("127.0.0.1", self.console + 1)):
-                    break
-            self.assertLess(time.monotonic(), deadline)
+        while (free := self.adb_script("--require-free-ports", str(self.console), "X")).returncode:
+            self.assertLess(time.monotonic(), deadline, free.stderr)
 
     def test_the_exit_status_of_the_emulator_is_kept(self):
         result = run_process(
@@ -156,6 +184,66 @@ class AndroidAdbRelayTests(unittest.TestCase):
         self.assertIn(f"of emulator-{self.console} must be free", result.stderr)
         self.assertIn(str(self.console + 1), result.stderr)
         self.assertFalse((self.state / "launch.json").exists())
+
+    def test_adb_commands_of_the_emulator_reach_the_real_server_with_the_public_serial(self):
+        self.start()
+        ports = json.loads((self.state / "launch.json").read_text())["args"]
+        private = int(ports[ports.index("-ports") + 1].split(",")[1])
+        client = socket.create_connection(("127.0.0.1", self.console + 1 + 10000), TIMEOUT)
+        self.addCleanup(client.close)
+        request = f"host:tport:serial:emulator-{private - 1}"
+        client.sendall(f"{len(request):04x}{request}".encode())
+        server, _ = self.adb_server.accept()
+        self.addCleanup(server.close)
+        server.settimeout(TIMEOUT)
+        public = f"host:tport:serial:emulator-{self.console}"
+        expected = f"{len(public):04x}{public}".encode()
+        self.assertEqual(receive(server, len(expected)), expected)
+        server.sendall(b"OKAY")
+        self.assertEqual(receive(client, 4), b"OKAY")
+        client.sendall(b"0009shell:pwd")
+        self.assertEqual(receive(server, 13), b"0009shell:pwd")
+        server.sendall(b"/\n")
+        server.close()
+        self.assertEqual(receive(client, 3), b"/\n")
+
+    def test_a_second_relay_fails_before_the_first_emulator_booted(self):
+        first = self.launch_before_boot()
+        second = run_process(
+            self.command(), env=self.environment, capture_output=True, text=True, timeout=TIMEOUT
+        )
+        self.assertEqual(second.returncode, 1)
+        self.assertIn(f"of emulator-{self.console} must be free", second.stderr)
+        self.assertIsNone(first.poll())
+
+    def test_the_port_check_sees_a_relay_before_its_emulator_booted(self):
+        self.launch_before_boot()
+        check = self.adb_script("--require-free-ports", str(self.console), "SETTING")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn(f"port of emulator-{self.console}", check.stderr)
+
+    def test_a_relay_that_cannot_serve_ends_the_emulator_and_says_why(self):
+        process = self.launch_before_boot()
+        with socket.socket() as thief:
+            thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            thief.bind(("127.0.0.1", self.console + 1))
+            thief.listen()
+            (self.state / "booted").touch()
+            self.assertEqual(process.wait(TIMEOUT), -signal.SIGTERM)
+        log = (self.state / "emulator.log").read_text()
+        self.assertIn("the adb relay failed, stopping the emulator", log)
+
+    def test_clients_that_come_and_go_leave_no_traceback_in_the_emulator_log(self):
+        process = self.start()
+        for sent in (b"", b"CN", HEADER.pack(b"CNXN", 1, OFFER, 0, 0, 9)):
+            client = self.connect()
+            client.sendall(sent)
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            client.close()
+        self.connect().sendall(HEADER.pack(b"CNXN", 1, OFFER, 0, 0, 9))
+        process.kill()
+        process.wait()
+        self.assertEqual((self.state / "emulator.log").read_text(), "")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import os
 import subprocess
 import tempfile
@@ -374,6 +375,27 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
         self.assertNotEqual(boot.returncode, 0)
         self.assertIn("KO: Device does not support snapshots", boot.stderr)
         self.assertEqual(list(self.avd.glob("*.ready")), [])
+
+    def test_the_boot_waits_for_the_host_lock_and_holds_it(self) -> None:
+        lock = self.root / "cache/baukit/android-emulators.lock"
+        lock.parent.mkdir(parents=True)
+        with lock.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            blocked = self.boot("OK", BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS="0")
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("still hold", blocked.stderr)
+            self.assertFalse(self.events.exists())
+
+            in_gate = self.boot("OK", BAUKIT_GATE_ANDROID_HOST_LOCK="held")
+            self.assertEqual(in_gate.returncode, 0, in_gate.stderr)
+
+    def test_the_emulator_starts_behind_the_adb_relay(self) -> None:
+        boot = self.boot("OK")
+
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        launch = next(line for line in self.events.read_text().splitlines() if "-avd" in line)
+        self.assertRegex(launch, r" -ports 5554,\d+ ")
+        self.assertNotIn(" -port ", launch)
 
     def test_each_memory_size_gets_its_own_snapshot(self) -> None:
         for memory, saves in (("3072", 1), ("3072", 0), ("4096", 1)):

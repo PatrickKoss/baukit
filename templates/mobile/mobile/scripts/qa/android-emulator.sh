@@ -11,10 +11,10 @@ while [[ "${command[index]:?a -port argument is required}" != -port ]]; do
 done
 console_port="${command[index + 1]}"
 
-read -r emulator_adb_port announcement_port < <(
+read -r emulator_adb_port server_port < <(
   exec python3 "$(dirname "$0")/android-adb-relay.py" "$console_port" "$$"
 ) || exit 1
 command[index]=-ports
 command[index + 1]="$console_port,$emulator_adb_port"
-export ANDROID_ADB_SERVER_PORT="$announcement_port"
+export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"

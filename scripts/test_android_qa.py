@@ -265,6 +265,7 @@ RENDERER
         return run_process(
             ["bash", str(self.scripts / name), action],
             env={**self.environment, **environment},
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=HANG_WATCHDOG_SECONDS,

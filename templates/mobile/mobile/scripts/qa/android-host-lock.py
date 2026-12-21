@@ -15,8 +15,10 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
@@ -24,6 +26,10 @@ USAGE_ERROR = 2
 ACQUIRE_ARGUMENTS = 4
 RELEASE_ARGUMENTS = 2
 POLL_SECONDS = 0.5
+STANDARD_STREAMS = (0, 1, 2)
+STAT_STATE = 0
+STAT_START_TICKS = 19
+ENDED_STATES = ("Z", "X")
 RELEASE_TIMEOUT_SECONDS = 10
 
 
@@ -55,34 +61,58 @@ def write_holder(lock: TextIO, holder: dict[str, str]) -> None:
     lock.flush()
 
 
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def start_of(pid: int) -> str | None:
+    """When the process started, or None once it ended. A reused pid has another start."""
+    stat = Path(f"/proc/{pid}/stat")
+    if Path("/proc/self/stat").exists():
+        try:
+            fields = stat.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
+        except OSError:
+            return None
+        state, started = fields[STAT_STATE], fields[STAT_START_TICKS]
+    else:
+        command = ["ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)]
+        listing = subprocess.run(  # noqa: S603 -- fixed ps command, no shell
+            command, capture_output=True, text=True, check=False
+        )
+        state, _, started = listing.stdout.strip().partition(" ")
+    return None if not state or state.startswith(ENDED_STATES) else started.strip()
 
 
-def detach() -> None:
+@dataclass(frozen=True)
+class Owner:
+    pid: int
+    started: str | None
+
+    def alive(self) -> bool:
+        return self.started is not None and start_of(self.pid) == self.started
+
+
+def detach(*kept: int) -> None:
     os.setsid()
     os.chdir("/")
     null = os.open(os.devnull, os.O_RDWR)
-    for descriptor in (0, 1, 2):
+    for descriptor in STANDARD_STREAMS:
         os.dup2(null, descriptor)
+    for descriptor in map(int, os.listdir("/dev/fd")):
+        if descriptor not in (*STANDARD_STREAMS, *kept):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
 
 
-def hold_in_background(lock: TextIO, owner_pid: int, state_dir: str) -> None:
+def hold_in_background(lock: TextIO, owner: Owner, state_dir: str) -> bool:
+    """Returns whether the background process took over the lock."""
     ready, started = os.pipe()
     if os.fork():
         os.close(started)
-        os.read(ready, 1)
-        return
-    detach()
-    write_holder(lock, {"pid": str(os.getpid()), "state_dir": state_dir})
+        return bool(os.read(ready, 1))
+    detach(lock.fileno(), started)
+    pid = os.getpid()
+    holder = {"pid": str(pid), "started": start_of(pid) or "", "state_dir": state_dir}
+    write_holder(lock, holder)
+    os.write(started, b"1")
     os.close(started)
-    while alive(owner_pid):
+    while owner.alive():
         time.sleep(POLL_SECONDS)
     os._exit(0)
 
@@ -90,8 +120,12 @@ def hold_in_background(lock: TextIO, owner_pid: int, state_dir: str) -> None:
 def acquire(path: Path, owner_pid: int, state_dir: str, wait_seconds: float) -> int:
     deadline = time.monotonic() + wait_seconds
     announced = False
+    owner = Owner(owner_pid, start_of(owner_pid))
     with open_lock(path) as lock:
-        while not try_lock(lock):
+        while not (owner.alive() and try_lock(lock)):
+            if not owner.alive():
+                print(f"qa: process {owner_pid} ended before it got {path}", file=sys.stderr)
+                return 1
             holder = read_holder(path).get("state_dir", "another project")
             if time.monotonic() >= deadline:
                 print(
@@ -105,8 +139,14 @@ def acquire(path: Path, owner_pid: int, state_dir: str, wait_seconds: float) -> 
                 print(f"qa: waiting for the Android emulators of {holder}", file=sys.stderr)
                 announced = True
             time.sleep(POLL_SECONDS)
-        hold_in_background(lock, owner_pid, state_dir)
-    return 0
+        return 0 if hold_in_background(lock, owner, state_dir) else 1
+
+
+def stop_holder(holder: dict[str, str]) -> None:
+    pid = int(holder.get("pid", 0))
+    if pid and start_of(pid) == holder.get("started"):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
 
 
 def release(path: Path, state_dir: str) -> int:
@@ -119,10 +159,9 @@ def release(path: Path, state_dir: str) -> int:
             if holder.get("state_dir") != state_dir:
                 return 0
             if time.monotonic() >= deadline:
-                print(f"qa: process {holder['pid']} did not release {path}", file=sys.stderr)
+                print(f"qa: process {holder.get('pid')} did not release {path}", file=sys.stderr)
                 return 1
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(int(holder["pid"]), signal.SIGTERM)
+            stop_holder(holder)
             time.sleep(POLL_SECONDS / 10)
     return 0
 

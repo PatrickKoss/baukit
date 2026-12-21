@@ -920,6 +920,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
             "BAUKIT_GATE_CORES": "4",
             "BAUKIT_GATE_DISK_FLOOR_GB": "0",
             "BAUKIT_GATE_LOCK_DIR": str(root / "locks"),
+            "XDG_CACHE_HOME": str(root / "cache"),
             **(extra_env or {}),
         }
         result = subprocess.run(
@@ -1052,6 +1053,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                     "BAUKIT_GATE_CACHE": "off",
                     "BAUKIT_HEAVY_SLOT_DIR": str(slots),
+                    "XDG_CACHE_HOME": str(Path(directory) / "cache"),
                 },
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1163,6 +1165,39 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertGreaterEqual(time.monotonic() - started, 1.5)
             self.assertRegex(result.stdout, r"waited [1-9]\d* s for docker-network.lock")
+
+
+class EmulatorSpanTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.environment = {"XDG_CACHE_HOME": directory.name}
+
+    def span(self):
+        lock = locks.EmulatorHostLock.from_environment(self.environment)
+        return locks.EmulatorSpan(lock, frozenset({"android-boot", "android-e2e"}))
+
+    def test_the_lock_stays_held_between_the_first_and_the_last_step(self):
+        first, second = self.span(), self.span()
+        self.assertTrue(first.enter("android-boot", "android-e2e", lambda *_: False))
+        first.leave("android-boot", ends=False)
+        self.assertFalse(second.enter("android-boot", "android-e2e", lambda *_: True))
+        self.assertTrue(first.enter("android-e2e", "android-e2e", lambda *_: True))
+        first.leave("android-e2e", ends=True)
+        self.assertTrue(second.enter("android-boot", "android-e2e", lambda *_: False))
+        second.close()
+
+    def test_a_step_that_does_not_belong_to_the_span_waits_for_its_end(self):
+        span = self.span()
+        self.assertTrue(span.enter("android-boot", "android-e2e", lambda *_: False))
+        self.assertFalse(span.enter("conformance", "conformance", lambda *_: False))
+        span.leave("android-boot", ends=True)
+        self.assertTrue(span.enter("conformance", "conformance", lambda *_: False))
+        span.close()
+
+    def test_a_gate_inside_a_step_leaves_the_lock_to_the_outer_gate(self):
+        environment = {**self.environment, locks.EMULATOR_HOST_ENV: "held"}
+        self.assertIsNone(locks.EmulatorHostLock.from_environment(environment))
 
 
 if __name__ == "__main__":

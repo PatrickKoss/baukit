@@ -14,6 +14,7 @@ Exits 1 once SESSION_FILE is gone or holds another pid, because a stop or a new 
 """
 
 import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -34,13 +35,12 @@ class Session:
 
 
 def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    command = ["ps", "-o", "stat=", "-p", str(pid)]
+    listing = subprocess.run(  # noqa: S603 -- fixed ps command, no shell
+        command, capture_output=True, text=True, check=False
+    )
+    state = listing.stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 def terminal_shell() -> int | None:
