@@ -1,5 +1,8 @@
 //! `PostgresConsentStore` against PostgreSQL, with the audit chain in the same transaction.
-use baukit_audit::{AuditLog as _, PostgresAuditEvents, PostgresAuditLog, TenantId};
+use baukit_audit::{
+    AuditAction, AuditError, AuditEvents, AuditLog as _, PostgresAuditEvents, PostgresAuditLog,
+    TenantId, TransactionalAuditEvents,
+};
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -14,7 +17,7 @@ use baukit_erasure::{
     with_write_fence,
 };
 use jiff::{SignedDuration, Timestamp};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
@@ -316,5 +319,45 @@ async fn a_decision_after_the_erasure_stores_nothing() -> Result<(), Box<dyn Err
         Some(ErasureError::ProfileErased)
     ));
     assert!(store.history("alice").await?.is_empty());
+    Ok(())
+}
+
+/// Loses its entry to a database error and reports success.
+struct SilentAudit;
+
+impl AuditEvents for SilentAudit {
+    async fn record(&self, _: AuditAction<'_>, _: Timestamp) -> Result<(), AuditError> {
+        Ok(())
+    }
+}
+
+impl TransactionalAuditEvents for SilentAudit {
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        _: AuditAction<'_>,
+        _: Timestamp,
+    ) -> Result<(), AuditError> {
+        let failed = sqlx::query("SELECT 1 / 0").execute(connection).await;
+        assert!(failed.is_err());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_withdrawal_lost_to_a_hidden_audit_error_is_not_reported_as_saved()
+-> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let withdrawal = [change("analytics", ConsentDecision::Withdrawn)?];
+    let store = PostgresConsentStore::new(pool);
+    let silent = store.clone().with_audit_events(SilentAudit);
+    let recorded = silent.record("alice", &withdrawal, at(1)?).await;
+    assert!(store.history("alice").await?.is_empty());
+    assert!(
+        matches!(recorded, Err(ConsentError::Store(_))),
+        "{recorded:?}"
+    );
+    assert_eq!(store.record("alice", &withdrawal, at(2)?).await?, 1);
     Ok(())
 }

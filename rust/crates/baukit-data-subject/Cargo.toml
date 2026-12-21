@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = ["server", "consent"]
-consent = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-erasure", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
+consent = ["baukit-core/sqlx-postgres", "dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-erasure", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
 server = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx", "dep:metrics", "dep:tracing"]
 
 [dependencies]

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use baukit_audit::{
     AuditAction, Code, ConsentChange as AuditConsentChange, NoAuditEvents, TransactionalAuditEvents,
 };
+use baukit_core::savepoint::require_open_transaction;
 use baukit_erasure::begin_fenced_write;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx};
@@ -137,6 +138,9 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
                 .await
                 .map_err(store_error)?;
         }
+        require_open_transaction(&mut transaction)
+            .await
+            .map_err(store_error)?;
         transaction.commit().await.map_err(store_error)?;
         Ok(appended)
     }
