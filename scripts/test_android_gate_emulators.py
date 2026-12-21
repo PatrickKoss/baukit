@@ -24,9 +24,17 @@ export root="$MOBILE" state_dir="$PWD/mobile/.qa"
 mkdir -p "$state_dir"
 source "$root/mobile/scripts/qa/android-broker.sh"
 note() { printf '%s %s %s\n' "$PROJECT" "$1" "$2" >> "$TRACE"; }
+stop_emulators() {
+  if [[ -e "$state_dir/up" ]]; then
+    rm "$state_dir/up"
+    note stops emulators
+  fi
+  release_emulator_host
+}
 case "$2" in
   android-boot)
     acquire_emulator_host
+    touch "$state_dir/up"
     note boots emulators
     [[ -z "${BOOT_STATUS:-}" ]] || exit "$BOOT_STATUS"
     ;;
@@ -34,13 +42,9 @@ case "$2" in
     [[ -z "${E2E_STATUS:-}" ]] || exit "$E2E_STATUS"
     note uses emulators
     sleep "${E2E_SECONDS:-0.3}"
-    note stops emulators
-    release_emulator_host
+    stop_emulators
     ;;
-  android-stop)
-    note stops emulators
-    release_emulator_host
-    ;;
+  android-stop) stop_emulators ;;
   between) sleep "${BETWEEN_SECONDS:-0}" ;;
   until-*)
     note runs "$2"
@@ -197,7 +201,7 @@ class ConcurrentGateTests(GateTestCase):
         second = self.gate("second", BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS="1")
         self.assertEqual(second.wait(GATE_SECONDS), 1)
         self.assertIn(
-            f"the Android emulators of {self.root / 'first'} still hold", self.output("second")
+            f"{self.host_lock} after 1 s; run 'make qa-android-down' there", self.output("second")
         )
         self.assert_passes(first, "first")
 

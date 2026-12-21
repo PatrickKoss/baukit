@@ -43,7 +43,7 @@ class AndroidHostLockTests(unittest.TestCase):
     def assert_blocked(self, project, holder):
         boot = self.android(project, "boot")
         self.assertEqual(boot.returncode, 1, boot.stderr)
-        self.assertIn(f"the Android emulators of {self.root / holder} still hold", boot.stderr)
+        self.assertIn(f"the Android emulators of {self.root / holder} (pid ", boot.stderr)
 
     def assert_boots(self, project):
         deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS

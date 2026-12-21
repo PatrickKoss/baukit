@@ -20,6 +20,7 @@ sys.modules["gate"] = gate
 spec.loader.exec_module(gate)
 gate_results = sys.modules["gate_results"]
 gate_admission = sys.modules["gate_admission"]
+gate_processes = sys.modules["gate_processes"]
 gate_sched = sys.modules["gate_sched"]
 GIB_KIB = 1024 * 1024
 MAX_PID_ORDER_ATTEMPTS = 50
@@ -1118,6 +1119,7 @@ case "$2" in
   android-e2e) pause "${E2E_SECONDS:-0}" ;;
   long) pause "${LONG_SECONDS:-0}" ;;
   broken) exit 3 ;;
+  android-stop) exit "${STOP_STATUS:-0}" ;;
 esac
 """
 
@@ -1217,13 +1219,12 @@ class TeardownTests(unittest.TestCase):
         self.assertIn("ran android-boot", ran)
         self.assertNotIn("ran android-e2e", ran)
         self.assertEqual(ran.count("ran android-stop"), 1, output)
-        self.assertIn("android-boot ran without its follow-up; running android-stop", output)
 
     def test_boot_without_e2e_planned_runs_the_stop(self):
         _, ran = self.run_gate(["android-boot mobile - selected -"])
         self.assertEqual(ran, ["ran android-boot", "ran android-stop"])
 
-    def test_e2e_that_ran_stops_itself_and_the_gate_never_stops_again(self):
+    def test_the_stop_proves_once_that_the_emulators_of_e2e_are_gone(self):
         for failing in (False, True):
             with self.subTest(failing=failing):
                 e2e = "android-e2e mobile android-boot selected -"
@@ -1236,36 +1237,49 @@ class TeardownTests(unittest.TestCase):
                     ]
                 _, ran = self.run_gate(steps)
                 self.assertIn("ran android-e2e", ran)
-                self.assertEqual(ran.count("ran android-stop"), 0)
+                self.assertEqual(ran.count("ran android-stop"), 1)
+                self.assertLess(ran.index("ran android-e2e"), ran.index("ran android-stop"))
 
     def owners(self, root):
         return dict(line.split() for line in (root / "ran.owner").read_text().splitlines())
 
-    def test_every_step_and_teardown_gets_the_gate_pid_as_device_owner(self):
+    def test_the_process_that_outlives_the_gate_owns_the_devices(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(root, ["android-boot mobile - selected -"])
             output, _ = process.communicate(timeout=60)
-            self.assertEqual(
-                self.owners(root),
-                {"android-boot": str(process.pid), "android-stop": str(process.pid)},
-                output,
-            )
+            owners = self.owners(root)
+            self.assertEqual(owners["android-boot"], owners["android-stop"], output)
+            self.assertNotIn(owners["android-boot"], ("unset", str(process.pid)))
 
-    def test_a_caller_device_owner_wins(self):
+    def test_the_device_owner_of_an_outer_gate_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(
-                root, ["android-boot mobile - selected -"], {"BAUKIT_QA_DEVICE_OWNER_PID": "4242"}
+                root,
+                ["android-boot mobile - selected -"],
+                {"BAUKIT_QA_DEVICE_OWNER_PID": "4242", "BAUKIT_GATE_ANDROID_HOST_LOCK": "held"},
             )
             output, _ = process.communicate(timeout=60)
             self.assertEqual(
                 self.owners(root), {"android-boot": "4242", "android-stop": "4242"}, output
             )
 
-    def test_no_stop_when_boot_is_not_planned(self):
+    def test_e2e_without_boot_is_stopped_too(self):
         _, ran = self.run_gate(["android-e2e mobile - selected -"])
-        self.assertEqual(ran, ["ran android-e2e"])
+        self.assertEqual(ran, ["ran android-e2e", "ran android-stop"])
+
+    def test_a_failed_stop_of_an_inner_gate_fails_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                ["android-boot mobile - selected -"],
+                {"STOP_STATUS": "5", "BAUKIT_GATE_ANDROID_HOST_LOCK": "held"},
+            )
+            output, _ = process.communicate(timeout=60)
+            self.assertEqual(process.returncode, 1, output)
+            self.assertIn("gate: failed lanes: android-stop failed", output)
 
     def test_boot_with_e2e_cached_runs_the_stop(self):
         step = gate.Step("android-boot", "mobile", (), "selected", frozenset({"android-boot"}))
@@ -1383,7 +1397,7 @@ def running(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return pid in gate.live_parents()
+    return pid in gate_processes.live_parents()
 
 
 class ProcessTreeTests(unittest.TestCase):
@@ -1396,7 +1410,7 @@ class ProcessTreeTests(unittest.TestCase):
             while time.monotonic() < deadline and not (pids.exists() and pids.read_text()):
                 time.sleep(0.05)
             started = time.monotonic()
-            gate.end_process_trees([shell.pid], 1)
+            gate_processes.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             self.assertLess(time.monotonic() - started, 5)
             assert_all_gone(self, [shell.pid, *(int(pid) for pid in pids.read_text().split())])
@@ -1409,7 +1423,7 @@ class ProcessTreeTests(unittest.TestCase):
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
                 time.sleep(0.05)
-            gate.end_process_trees([shell.pid], 10)
+            gate_processes.end_process_trees([shell.pid], 10)
             self.assertEqual(shell.wait(timeout=5), 143)
             self.assertTrue(cleaned.exists())
 
@@ -1428,7 +1442,9 @@ class ProcessTreeTests(unittest.TestCase):
                 child = None
                 while time.monotonic() < deadline and not (ready.exists() and child):
                     time.sleep(0.05)
-                    children = gate.tree_of([shell.pid], gate.live_parents()) - {shell.pid}
+                    children = gate_processes.tree_of(
+                        [shell.pid], gate_processes.live_parents()
+                    ) - {shell.pid}
                     child = next(iter(children), None)
                 if next(iter({shell.pid, child})) == child:
                     break
@@ -1438,8 +1454,10 @@ class ProcessTreeTests(unittest.TestCase):
                 ready.unlink()
             else:
                 self.fail("the set of both pids always starts with the shell")
-            with unittest.mock.patch.object(gate.os, "kill", kill_and_let_the_process_react):
-                gate.end_process_trees([shell.pid], 5)
+            with unittest.mock.patch.object(
+                gate_processes.os, "kill", kill_and_let_the_process_react
+            ):
+                gate_processes.end_process_trees([shell.pid], 5)
             shell.wait(timeout=5)
             self.assertTrue(cleaned.exists())
 
@@ -1462,10 +1480,10 @@ class ProcessTreeTests(unittest.TestCase):
             while time.monotonic() < deadline and not ready.exists():
                 time.sleep(0.05)
             with (
-                unittest.mock.patch.object(gate.os, "kill", react_after(os.kill)),
-                unittest.mock.patch.object(gate.os, "killpg", react_after(os.killpg)),
+                unittest.mock.patch.object(gate_processes.os, "kill", react_after(os.kill)),
+                unittest.mock.patch.object(gate_processes.os, "killpg", react_after(os.killpg)),
             ):
-                gate.end_process_trees([shell.pid], 10)
+                gate_processes.end_process_trees([shell.pid], 10)
             self.assertEqual(shell.wait(timeout=5), 143)
             self.assertTrue(cleaned.exists())
 
@@ -1477,7 +1495,7 @@ class ProcessTreeTests(unittest.TestCase):
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
                 time.sleep(0.05)
-            gate.end_process_trees([shell.pid], 1)
+            gate_processes.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             assert_all_gone(self, [shell.pid, int(pid.read_text())])
 
@@ -1492,7 +1510,7 @@ class ProcessTreeTests(unittest.TestCase):
             ):
                 time.sleep(0.05)
             orphan_pid = int(orphan_pid_file.read_text().strip())
-            gate.end_process_trees([shell.pid], 1)
+            gate_processes.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             assert_all_gone(self, [shell.pid, orphan_pid])
 

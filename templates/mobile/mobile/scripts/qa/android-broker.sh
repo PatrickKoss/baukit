@@ -76,9 +76,25 @@ broker_lease_ids() {
 
 broker_port_forward() { [[ -n "${BAUKIT_QA_DEVICE_PORT_FORWARD:-}" ]]; }
 
+host_lock() { python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" "$@"; }
+
+# Arguments: a pid file and the pid. The file keeps when the process started as well, because
+# another program may have the pid by the time somebody reads it, above all after a reboot.
+record_process() { printf '%s %s\n' "$2" "$(host_lock started "$2" || true)" >"$1"; }
+
+# Prints the pid while the recorded process runs.
+recorded_process() {
+  local pid started
+  read -r pid started 2>/dev/null <"$1" || return 1
+  [[ -n "$started" && "$(host_lock started "$pid")" == "$started" ]] || return 1
+  printf '%s\n' "$pid"
+}
+
 kill_pid_file() {
-  [[ -f "$1" ]] || return 0
-  kill "$(<"$1")" 2>/dev/null || true
+  local pid
+  if pid="$(recorded_process "$1")"; then
+    kill "$pid" 2>/dev/null || true
+  fi
   rm -f "$1"
 }
 
@@ -97,11 +113,26 @@ process_runs_avd() {
   [[ " $(ps -ww -o args= -p "$1") " =~ [[:space:]]-avd[[:space:]]$2[[:space:]] ]]
 }
 
-kill_emulator_process() {
-  kill -TERM "$1" 2>/dev/null || return 0
-  await_process_exit "$1" "$emulator_term_seconds" && return 0
-  kill -KILL "$1" 2>/dev/null || return 0
-  await_process_exit "$1" "$emulator_term_seconds"
+# Arguments: a serial, the pid of its emulator and the regular expression for the AVD, both proven
+# with process_runs_avd. The serial alone proves nothing: another project's emulator may have it.
+stop_emulator_process() {
+  local device="$1" pid="$2" avd="$3" name status=0
+  if process_runs_avd "$pid" "$avd[[:space:]]+-ports?[[:space:]]${device#emulator-}(,[0-9]+)?" &&
+    name="$(adb_bounded -s "$device" emu avd name | tr -d '\r' | sed -n '1p')" && [[ "$name" =~ ^$avd$ ]] &&
+    adb_bounded -s "$device" emu kill >/dev/null; then
+    await_emulator_stop "$device" "$pid" || status=$?
+  fi
+  process_runs_avd "$pid" "$avd" || return "$status"
+  echo "qa: adb did not stop $device; stopping its emulator process $pid"
+  kill -TERM "$pid" 2>/dev/null || true
+  if ! await_process_exit "$pid" "$emulator_term_seconds" && process_runs_avd "$pid" "$avd"; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  await_emulator_stop "$device" "$pid"
+}
+
+await_emulator_stop() {
+  python3 "${root:?}/mobile/scripts/qa/android-adb.py" --wait-for-stop "${adb:?}" "$1" "$2"
 }
 
 report_emulator_exit() {
@@ -138,8 +169,7 @@ await_process_exit() {
 stop_forwarding_lease() {
   local pid
   [[ -f "$forward_pid" ]] || return 0
-  pid="$(<"$forward_pid")"
-  if ! process_alive "$pid"; then
+  if ! pid="$(recorded_process "$forward_pid")"; then
     echo "qa: the forwarding pruefstand lease had already exited; its leases are released or expire after their TTL"
   else
     kill -TERM "$pid" 2>/dev/null || true
@@ -245,7 +275,7 @@ start_broker_heartbeat() {
       broker_cli heartbeat "${ids[@]}" >/dev/null || exit
     done
   ) </dev/null >>"$state_dir/android-heartbeat.log" 2>&1 &
-  printf '%s\n' "$!" >"$broker_heartbeat_pid"
+  record_process "$broker_heartbeat_pid" "$!"
 }
 
 start_lease_watchdog() {
@@ -261,7 +291,7 @@ start_lease_watchdog() {
       sleep "$forward_watchdog_seconds"
     done
   ) </dev/null >>"$state_dir/android-heartbeat.log" 2>&1 &
-  printf '%s\n' "$!" >"$lease_watchdog_pid"
+  record_process "$lease_watchdog_pid" "$!"
 }
 
 start_forwarding_lease() {
@@ -270,14 +300,14 @@ start_forwarding_lease() {
     close_inherited_fds
     PRUEFSTAND_URL="$BAUKIT_QA_DEVICE_BROKER" exec pruefstand lease "$@" --port-forward "$BAUKIT_QA_DEVICE_PORT_FORWARD"
   ) </dev/null >"$forward_output" 2>"$forward_log" &
-  printf '%s\n' "$!" >"$forward_pid"
+  record_process "$forward_pid" "$!"
 }
 
 forwarded_serial_count() { grep -c 'ANDROID_SERIAL=' "$forward_output" || true; }
 
 await_forwarded_serials() {
   local pid status=0 limit start="${BAUKIT_QA_DEVICE_PORT_FORWARD_START_SECONDS:-120}"
-  pid="$(<"$forward_pid")"
+  read -r pid _ <"$forward_pid"
   limit="$(duration_seconds "${BAUKIT_QA_DEVICE_LEASE_WAIT:-10m}")" || exit
   local deadline=$((SECONDS + limit + start))
   while (($(forwarded_serial_count) < ${emulator_count:?})); do
@@ -312,7 +342,7 @@ lease_devices() {
   trap 'exit 143' TERM
   if broker_port_forward; then
     start_forwarding_lease "${flags[@]}"
-    start_lease_watchdog "$(<"$forward_pid")"
+    start_lease_watchdog "$(cut -d ' ' -f 1 "$forward_pid")"
     await_forwarded_serials || status=$?
   else
     start_lease_client "${flags[@]}"
@@ -357,8 +387,12 @@ emulator_host_lock_wait="${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
   exit 2
 }
 
+lock_holder_runs_this_stop() {
+  [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" =~ ^(held|fallback)$ ]]
+}
+
 release_emulator_host() {
-  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" release "$emulator_host_lock" "$state_dir" || return
+  lock_holder_runs_this_stop || host_lock release "$emulator_host_lock" "$state_dir" || return
   end_session
 }
 
@@ -382,8 +416,8 @@ acquire_emulator_host() {
       ;;
   esac
   trap release_emulator_host_on_failure EXIT
-  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" \
-    "${BAUKIT_QA_DEVICE_OWNER_PID:?}" "$state_dir" "$emulator_host_lock_wait" || exit 1
+  host_lock acquire "$emulator_host_lock" "${BAUKIT_QA_DEVICE_OWNER_PID:?}" "$state_dir" \
+    "$emulator_host_lock_wait" bash "$root/mobile/scripts/qa/android-env.sh" stop || exit 1
 }
 
 warm_pool_leases="${state_dir:?}/android-pool-leases"
@@ -520,7 +554,7 @@ warm_pool_reap_idle_slots() {
   while read -r slot serial; do
     [[ -n "$slot" && -n "$serial" ]] || continue
     echo "qa: stopping idle warm pool emulator $serial (slot $slot) after ${warm_pool_idle_ttl}s idle"
-    warm_pool_stop_slot_emulator "$slot" "$serial"
+    warm_pool_stop_slot_emulator "$slot" "$serial" || continue
     rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta"
   done < <(
     python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_idle_ttl" <<'PYIDLE'
@@ -564,7 +598,7 @@ warm_pool_schedule_idle_reaper() {
     close_inherited_fds
     sleep "$warm_pool_idle_ttl"
     [[ -d "$warm_pool_dir" ]] || exit 0
-    python3 "$root/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" "$BASHPID" "$lock_name" inf || exit
+    host_lock acquire "$emulator_host_lock" "$BASHPID" "$lock_name" inf || exit
     should_reap="$(
       python3 - "$warm_pool_dir" "$slot" "$released_at" "$warm_pool_idle_ttl" <<'PYCHECK'
 import fcntl
@@ -591,13 +625,12 @@ with lock_path.open("a+", encoding="utf-8") as lock_file:
         print("REAP")
 PYCHECK
     )"
-    if [[ "$should_reap" == REAP ]]; then
-      warm_pool_stop_slot_emulator "$slot" "$serial"
+    if [[ "$should_reap" == REAP ]] && warm_pool_stop_slot_emulator "$slot" "$serial"; then
       rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta" "$reaper_pid_file"
     fi
-    python3 "$root/mobile/scripts/qa/android-host-lock.py" release "$emulator_host_lock" "$lock_name"
+    host_lock release "$emulator_host_lock" "$lock_name"
   ) </dev/null >/dev/null 2>&1 &
-  printf '%s\n' "$!" >"$reaper_pid_file"
+  record_process "$reaper_pid_file" "$!"
 }
 
 warm_pool_claim_slots() {
@@ -608,7 +641,7 @@ warm_pool_claim_slots() {
   mkdir -p "$warm_pool_dir"
   python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_base_port" "$requested" \
     "$owner_pid" "$warm_pool_ttl" "$warm_pool_wait" "$poll" "${qa_app_id:?}" "$state_dir" \
-    "$warm_pool_fingerprint" "$uses_chrome" "${root:?}/mobile/scripts/qa/android-adb.py" <<'PYPOOL'
+    "$warm_pool_fingerprint" "$uses_chrome" "${root:?}/mobile/scripts/qa" <<'PYPOOL'
 import fcntl
 import os
 import subprocess
@@ -628,7 +661,8 @@ app_id = sys.argv[9]
 state_dir = sys.argv[10]
 fingerprint = sys.argv[11]
 uses_chrome = sys.argv[12]
-port_probe = sys.argv[13]
+port_probe = f"{sys.argv[13]}/android-adb.py"
+host_lock = f"{sys.argv[13]}/android-host-lock.py"
 
 
 def read_number(path: Path) -> int | None:
@@ -644,7 +678,7 @@ def assign_port(slot: int) -> int:
         port = base_port + 2 * slot
     else:
         recorded = read_number(port_path)
-        if recorded is not None and process_alive(read_number(pool_dir / f"slot-{slot}.pid") or 0):
+        if recorded is not None and slot_emulator_runs(slot):
             return recorded
         others = (read_number(path) for path in pool_dir.glob("slot-*.port") if path != port_path)
         reserved = [str(port) for port in others if port is not None]
@@ -663,14 +697,20 @@ def assign_port(slot: int) -> int:
     return port
 
 
-def process_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    result = subprocess.run(
-        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+def slot_emulator_runs(slot: int) -> bool:
+    pid = read_number(pool_dir / f"slot-{slot}.pid")
+    command = subprocess.run(
+        ["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, check=False
     )
-    state = result.stdout.strip()
-    return result.returncode == 0 and bool(state) and not state.startswith("Z")
+    return f" -avd baukit-pool-{slot}-" in command.stdout
+
+
+def start_of(pid: str) -> str:
+    """When the process started, empty once it ended."""
+    result = subprocess.run(
+        [sys.executable, host_lock, "started", pid], capture_output=True, text=True, check=False
+    )
+    return result.stdout.strip()
 
 
 def read_lease(path: Path) -> dict[str, str]:
@@ -687,19 +727,20 @@ def read_lease(path: Path) -> dict[str, str]:
 
 def is_stale(lease: dict[str, str], now: float) -> bool:
     try:
-        pid = int(lease.get("owner_pid", "0"))
         claimed_at = float(lease.get("claimed_at", "0"))
         lease_ttl = float(lease.get("ttl", str(ttl)))
     except ValueError:
         return True
     if lease.get("state_dir") == state_dir:
         return True
-    if not process_alive(pid):
+    started = start_of(lease.get("owner_pid", ""))
+    if not started or lease.get("owner_started", started) != started:
         return True
     return now - claimed_at > lease_ttl
 
 
 lock_path = pool_dir / "pool.lock"
+owner_started = start_of(str(owner_pid))
 deadline = time.monotonic() + wait_seconds
 
 while True:
@@ -736,6 +777,7 @@ while True:
                 tmp_path = pool_dir / f".slot-{slot}.lease.{os.getpid()}.tmp"
                 tmp_path.write_text(
                     f"owner_pid={owner_pid}\n"
+                    f"owner_started={owner_started}\n"
                     f"claimed_at={int(now)}\n"
                     f"ttl={ttl}\n"
                     f"serial={serial}\n"
@@ -826,17 +868,16 @@ warm_pool_emulator_healthy() {
   python3 "${root:?}/mobile/scripts/qa/android-adb.py" --check-health "${adb:?}" "$serial" "$state_dir/android-health.log" >/dev/null 2>&1
 }
 
+# Whether the emulator with the serial is the one this pool started for the slot.
+warm_pool_slot_has_emulator() {
+  process_runs_avd "$(warm_pool_slot_pid "$1")" "baukit-pool-$1-[^[:space:]]+[[:space:]]+-ports?[[:space:]]${2#emulator-}(,[0-9]+)?"
+}
+
 warm_pool_stop_slot_emulator() {
-  local slot="$1" serial="$2" devices pid
-  devices="$(adb_bounded devices 2>/dev/null || true)"
-  if printf '%s\n' "$devices" | awk -v serial="$serial" '$1 == serial { found = 1 } END { exit !found }'; then
-    adb_bounded -s "$serial" emu kill >/dev/null 2>&1 || true
-    python3 "${root:?}/mobile/scripts/qa/android-adb.py" --wait-for-stop "${adb:?}" "$serial" "$(warm_pool_slot_pid "$slot")" || true
-  fi
+  local slot="$1" serial="$2" pid avd="baukit-pool-$1-[^[:space:]]+"
   pid="$(warm_pool_slot_pid "$slot")"
-  if process_runs_avd "$pid" "baukit-pool-$slot-[^[:space:]]+"; then
-    kill_emulator_process "$pid" || true
-    python3 "${root:?}/mobile/scripts/qa/android-adb.py" --wait-for-stop "${adb:?}" "$serial" "$pid" || true
+  if process_runs_avd "$pid" "$avd"; then
+    stop_emulator_process "$serial" "$pid" "$avd" || return
   fi
   rm -f "$warm_pool_dir/slot-$slot.pid"
 }
@@ -989,17 +1030,16 @@ prepare_warm_pool_emulator() {
 }
 
 load_warm_pool_snapshot() {
-  local slot="$1" serial="$2" port="$3" pool_avd="$4" snapshot_name="$5" snapshot_ready="$6" status=0
+  local slot="$1" serial="$2" port="$3" pool_avd="$4" snapshot_name="$5" snapshot_ready="$6"
   echo "qa: booting warm pool emulator $serial (slot $slot) from snapshot $snapshot_name"
   launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-  await_warm_pool_boot "$slot" "$serial" || status=$?
-  if ((status == emulator_exited_status)); then
-    echo "qa: $serial died while it loaded snapshot $snapshot_name; replacing the snapshot" >&2
-    rm -f "$snapshot_ready"
-    return "$status"
+  if await_warm_pool_boot "$slot" "$serial" && prepare_warm_pool_emulator "$serial"; then
+    return 0
   fi
-  ((status == 0)) || exit "$status"
-  prepare_warm_pool_emulator "$serial" || exit 1
+  echo "qa: $serial did not get ready from snapshot $snapshot_name; replacing the snapshot" >&2
+  rm -f "$snapshot_ready"
+  warm_pool_stop_slot_emulator "$slot" "$serial" || exit
+  return 1
 }
 
 save_warm_pool_snapshot() {
@@ -1048,11 +1088,12 @@ release_warm_pool_devices() {
   local slot leased_serial leased_app leased_chrome released_at released=()
   while read -r slot leased_serial leased_app leased_chrome; do
     [[ -n "$slot" && -n "$leased_serial" ]] || continue
+    grep -Fxq "state_dir=$state_dir" "$warm_pool_dir/slot-$slot.lease" 2>/dev/null || continue
     if [[ -n "$sdk_root" && -x "$adb" ]]; then
-      if warm_pool_emulator_online "$leased_serial"; then
+      if warm_pool_slot_has_emulator "$slot" "$leased_serial" && warm_pool_emulator_online "$leased_serial"; then
         warm_pool_clean_app "$leased_serial" "$leased_app" "${leased_chrome:-0}"
       else
-        warm_pool_stop_slot_emulator "$slot" "$leased_serial"
+        warm_pool_stop_slot_emulator "$slot" "$leased_serial" || return
       fi
     fi
     released_at="$(warm_pool_release_slot_file "$slot")"
@@ -1071,8 +1112,9 @@ release_warm_pool_on_failure() {
   local status=$?
   trap - EXIT INT TERM
   ((status == 0)) && return 0
-  release_warm_pool_devices || true
-  release_emulator_host || true
+  if release_warm_pool_devices; then
+    release_emulator_host || true
+  fi
   exit "$status"
 }
 
@@ -1105,7 +1147,9 @@ acquire_warm_pool_devices() {
     read -r kind slot claimed_serial old_pid old_chrome old_app <<<"$line"
     if [[ "$kind" == RECOVER ]]; then
       echo "qa: recovering stale warm-pool lease on slot $slot ($claimed_serial, owner_pid=$old_pid)" >&2
-      warm_pool_clean_app "$claimed_serial" "$old_app" "${old_chrome:-0}"
+      if warm_pool_slot_has_emulator "$slot" "$claimed_serial"; then
+        warm_pool_clean_app "$claimed_serial" "$old_app" "${old_chrome:-0}"
+      fi
     elif [[ "$kind" == CLAIM ]]; then
       kill_pid_file "$warm_pool_dir/slot-$slot.reaper.pid"
       printf '%s %s %s %s\n' "$slot" "$claimed_serial" "$qa_app_id" "$uses_chrome" >>"$warm_pool_leases"
@@ -1122,7 +1166,7 @@ acquire_warm_pool_devices() {
   while read -r slot claimed_serial _ _; do
     [[ -n "$slot" && -n "$claimed_serial" ]] || continue
     local reusable=0
-    if warm_pool_slot_meta_matches "$slot" && warm_pool_emulator_healthy "$claimed_serial"; then
+    if warm_pool_slot_meta_matches "$slot" && warm_pool_slot_has_emulator "$slot" "$claimed_serial" && warm_pool_emulator_healthy "$claimed_serial"; then
       reusable=1
       adb_bounded -s "$claimed_serial" reverse --remove-all >/dev/null 2>&1 || true
       adb_bounded -s "$claimed_serial" logcat -b all -c >/dev/null 2>&1 || true

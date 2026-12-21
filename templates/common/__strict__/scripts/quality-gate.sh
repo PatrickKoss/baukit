@@ -273,6 +273,7 @@ step_scripts_tests() {
     scripts/gate_sched.test.py \
     scripts/gate_host.test.py \
     scripts/gate_main_branch.test.py \
+    scripts/gate_keeper.test.py \
     scripts/gate_locks.test.py \
     scripts/gate_results.test.py \
     scripts/gate_remote.test.py \

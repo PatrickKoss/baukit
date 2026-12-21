@@ -1,13 +1,19 @@
 """Hold the host lock that lets one project at a time run Android emulators.
 
-Usage: android-host-lock.py acquire LOCK OWNER_PID STATE_DIR WAIT_SECONDS
+Usage: android-host-lock.py acquire LOCK OWNER_PID STATE_DIR WAIT_SECONDS [STOP_COMMAND...]
        android-host-lock.py release LOCK STATE_DIR
+       android-host-lock.py started PID
 
 Every project on a host shares one adb server, and Maestro always talks to the server on port
 5037. While any emulator on it is offline, Maestro reports every device as not connected.
 
-`acquire` leaves a background process that holds the lock until `release` stops it or OWNER_PID
-exits. The kernel frees the lock when that process dies.
+`acquire` leaves a background process that holds the lock until `release` stops it. When OWNER_PID
+exits first, that process runs STOP_COMMAND and frees the lock only after the command succeeded.
+When repeated runs fail, it keeps the lock until `release`, and the lock file names the command to
+run.
+
+`started` prints when a process started and fails once it ended. A pid file keeps that next to the
+pid, because another process may have the pid later.
 """
 
 import contextlib
@@ -31,6 +37,10 @@ STAT_STATE = 0
 STAT_START_TICKS = 19
 ENDED_STATES = ("Z", "X")
 RELEASE_TIMEOUT_SECONDS = 10
+STOP_ATTEMPTS = 3
+STOP_TIMEOUT_SECONDS = 300
+STOP_LOG = "android-host-lock.log"
+MANUAL_STOP = "make qa-android-down"
 
 
 def open_lock(path: Path) -> TextIO:
@@ -46,12 +56,32 @@ def try_lock(lock: TextIO) -> bool:
     return True
 
 
-def read_holder(path: Path) -> dict[str, str]:
+def read_lock_file(path: Path) -> dict[str, str]:
     try:
         holder = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return holder if isinstance(holder, dict) else {}
+
+
+def read_holder(path: Path) -> dict[str, str]:
+    """What the lock file says about its holder, or nothing when that process ended."""
+    holder = read_lock_file(path)
+    return holder if holder_pid(holder) else {}
+
+
+def holder_pid(holder: dict[str, str]) -> int | None:
+    """A gate that holds the lock names its process `keeper`, so that no `release` signals it."""
+    pid = str(holder.get("keeper") or holder.get("pid") or "")
+    running = pid.isdigit() and start_of(int(pid)) == holder.get("started")
+    return int(pid) if running else None
+
+
+def describe(holder: dict[str, str]) -> str:
+    if not holder:
+        return "another project"
+    command = holder.get("command", MANUAL_STOP)
+    return f"{holder.get('state_dir')} (pid {holder_pid(holder)}, stop them with '{command}' there)"
 
 
 def write_holder(lock: TextIO, holder: dict[str, str]) -> None:
@@ -107,7 +137,35 @@ def detach(*kept: int) -> None:
                 os.close(descriptor)
 
 
-def hold_in_background(lock: TextIO, owner: Owner, state_dir: str) -> bool:
+def stop_once(command: list[str], state_dir: str) -> bool:
+    environment = {
+        **os.environ,
+        "BAUKIT_GATE_ANDROID_HOST_LOCK": "held",
+        "BAUKIT_QA_STATE_DIR": state_dir,
+    }
+    with Path(state_dir, STOP_LOG).open("a", encoding="utf-8") as log:
+        process = subprocess.Popen(
+            command, env=environment, stdout=log, stderr=log, start_new_session=True
+        )
+    try:
+        return process.wait(STOP_TIMEOUT_SECONDS) == 0
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+def stop_emulators(command: list[str], state_dir: str) -> bool:
+    for _ in range(STOP_ATTEMPTS):
+        if not command or stop_once(command, state_dir):
+            return True
+        time.sleep(POLL_SECONDS)
+    return False
+
+
+def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop: list[str]) -> bool:
     """Returns whether the background process took over the lock."""
     ready, started = os.pipe()
     if os.fork():
@@ -119,12 +177,20 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str) -> bool:
     write_holder(lock, holder)
     os.write(started, b"1")
     os.close(started)
-    while owner.alive():
-        time.sleep(POLL_SECONDS)
-    os._exit(0)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        while owner.alive():
+            time.sleep(POLL_SECONDS)
+        if not stop_emulators(stop, state_dir):
+            write_holder(lock, {**holder, "command": MANUAL_STOP})
+            signal.pause()
+    finally:
+        os._exit(0)
 
 
-def acquire(path: Path, owner_pid: int, state_dir: str, wait_seconds: float) -> int:
+def acquire(
+    path: Path, owner_pid: int, state_dir: str, wait_seconds: float, stop: list[str]
+) -> int:
     deadline = time.monotonic() + wait_seconds
     announced = False
     owner = Owner(owner_pid, start_of(owner_pid))
@@ -133,11 +199,11 @@ def acquire(path: Path, owner_pid: int, state_dir: str, wait_seconds: float) -> 
             if not owner.alive():
                 print(f"qa: process {owner_pid} ended before it got {path}", file=sys.stderr)
                 return 1
-            holder = read_holder(path).get("state_dir", "another project")
+            holder = describe(read_holder(path))
             if time.monotonic() >= deadline:
                 print(
                     f"qa: the Android emulators of {holder} still hold {path}"
-                    f" after {wait_seconds:g} s; stop them or raise"
+                    f" after {wait_seconds:g} s; wait longer with"
                     " BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS",
                     file=sys.stderr,
                 )
@@ -146,12 +212,12 @@ def acquire(path: Path, owner_pid: int, state_dir: str, wait_seconds: float) -> 
                 print(f"qa: waiting for the Android emulators of {holder}", file=sys.stderr)
                 announced = True
             time.sleep(POLL_SECONDS)
-        return 0 if hold_in_background(lock, owner, state_dir) else 1
+        return 0 if hold_in_background(lock, owner, state_dir, stop) else 1
 
 
 def stop_holder(holder: dict[str, str]) -> None:
-    pid = int(holder.get("pid", 0))
-    if pid and start_of(pid) == holder.get("started"):
+    pid = holder_pid(holder)
+    if pid and "keeper" not in holder:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
 
@@ -162,25 +228,34 @@ def release(path: Path, state_dir: str) -> int:
     deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
     with open_lock(path) as lock:
         while not try_lock(lock):
-            holder = read_holder(path)
-            if holder.get("state_dir") != state_dir:
+            if read_lock_file(path).get("state_dir", state_dir) != state_dir:
                 return 0
             if time.monotonic() >= deadline:
-                print(f"qa: process {holder.get('pid')} did not release {path}", file=sys.stderr)
+                print(f"qa: {path} is still held by {describe(read_holder(path))}", file=sys.stderr)
                 return 1
-            stop_holder(holder)
+            stop_holder(read_holder(path))
             time.sleep(POLL_SECONDS / 10)
+    return 0
+
+
+def print_start(pid: str) -> int:
+    started = start_of(int(pid)) if pid.isdigit() else None
+    if started is None:
+        return 1
+    print(started)
     return 0
 
 
 def main() -> int:
     arguments = sys.argv[2:]
     match sys.argv[1:2]:
-        case ["acquire"] if len(arguments) == ACQUIRE_ARGUMENTS:
-            lock, owner_pid, state_dir, wait_seconds = arguments
-            return acquire(Path(lock), int(owner_pid), state_dir, float(wait_seconds))
+        case ["acquire"] if len(arguments) >= ACQUIRE_ARGUMENTS:
+            lock, owner_pid, state_dir, wait_seconds, *stop = arguments
+            return acquire(Path(lock), int(owner_pid), state_dir, float(wait_seconds), stop)
         case ["release"] if len(arguments) == RELEASE_ARGUMENTS:
             return release(Path(arguments[0]), arguments[1])
+        case ["started"] if len(arguments) == 1:
+            return print_start(arguments[0])
     print(__doc__, file=sys.stderr)
     return USAGE_ERROR
 

@@ -52,6 +52,8 @@ case "$*" in
     if [[ -f "$(slot_file "running-$serial")" && ! -f "$(slot_file "not-booted-$serial")" ]]; then
       echo 1
     fi ;;
+  *'emu avd name')
+    cat "$(slot_file "running-$2")" ;;
   *'emu kill')
     serial="$2"
     rm -f "$(slot_file "running-$serial")" \
@@ -107,7 +109,11 @@ rm -f \
   "$POOL_STATE/unhealthy-emulator-$port" \
   "$POOL_STATE/anr-emulator-$port" \
   "$POOL_STATE/not-booted-emulator-$port"
-printf '%s' "$avd" > "$POOL_STATE/running-emulator-$port"
+running="$POOL_STATE/running-emulator-$port"
+printf '%s' "$avd" > "$running"
+trap 'rm -f "$running"' EXIT
+trap 'exit 143' TERM
+while [[ -e "$running" ]]; do sleep 0.05; done
 """
 
 
@@ -240,7 +246,9 @@ class AndroidWarmPoolTests(unittest.TestCase):
         repaired = self.run_script("android-env.sh", "start")
 
         self.assertEqual(repaired.returncode, 0, repaired.stderr)
-        self.assertIn("emulator-5700 died while it loaded snapshot baukit-clean-", repaired.stderr)
+        self.assertIn(
+            "emulator-5700 did not get ready from snapshot baukit-clean-", repaired.stderr
+        )
         self.assertIn("exited with status 134 (SIGABRT)", repaired.stderr)
         launches = [event for event in self.events_list() if event.startswith("emulator ")]
         self.assertEqual([event.endswith("snapshot=") for event in launches], [False, True])
@@ -259,6 +267,8 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(stop.returncode, 0, stop.stderr)
         self.assertFalse((self.pool_dir / "slot-0.lease").exists())
 
+        (self.pool_state / "running-emulator-5700").unlink()
+        shutil.rmtree(self.pool_dir)
         self.events.unlink()
         self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT", None)
         default_port = self.run_script("android-env.sh", "start")
@@ -354,8 +364,9 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertIn("snapshot=baukit-clean-", launches[0])
 
     def test_stale_lease_from_dead_pid_or_expired_ttl_is_recovered(self):
-        self.pool_dir.mkdir(parents=True, exist_ok=True)
-        (self.pool_state / "running-emulator-5700").touch()
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        self.events.unlink()
         lease_path = self.pool_dir / "slot-0.lease"
 
         lease_path.write_text(

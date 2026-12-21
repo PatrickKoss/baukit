@@ -91,6 +91,24 @@ def render(
     return source
 
 
+def process_running(pid):
+    state = run_process(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def fake_emulator(test, avd, port):
+    """A process with the command line of an emulator, until the fake adb gets `emu kill`."""
+    alive = Path(f"{test.events}.alive-{port}")
+    alive.touch()
+    loop = 'while [ -e "$0" ]; do sleep 0.05; done'
+    emulator = start_process(["sh", "-c", loop, str(alive), "-avd", avd, "-port", str(port), "-x"])
+    test.addCleanup(emulator.wait)
+    test.addCleanup(emulator.kill)
+    return emulator
+
+
 class AndroidQaTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -180,6 +198,7 @@ case "$*" in
     if [[ "$FAILURE" == foreign ]]; then echo other-product; else echo test-qa; fi ;;
   *'emu kill')
     [[ "$FAILURE" != kill ]] || exit 9
+    rm -f "$EVENTS.alive-${2#emulator-}"
     if [[ "$FAILURE" != disconnect ]]; then rm -f "$ATTACHED"; fi ;;
   *'shell am start '*)
     [[ "$FAILURE" != launch ]] || { echo 'Error: Activity class does not exist.'; exit 17; }
@@ -248,6 +267,9 @@ with Path(os.environ['EVENTS']).open('a') as output:
     threads = os.environ['LP_NUM_THREADS']
     output.write(json.dumps({'configuration': configuration, 'threads': threads}) + '\\n')
 RENDERER
+while [[ "$1" != -port ]]; do shift; done
+touch "$EVENTS.alive-$2"
+while [[ -e "$EVENTS.alive-$2" ]]; do sleep 0.05; done
 """,
         )
 
@@ -260,6 +282,8 @@ RENDERER
         (self.state / "android-owned").touch()
         (self.state / "android-serial").write_text("emulator-5556\n")
         self.attached.touch()
+        self.emulator = fake_emulator(self, "test-qa", 5556)
+        (self.state / "android-emulator-5556.pid").write_text(f"{self.emulator.pid}\n")
 
     def run_script(self, name, action, **environment):
         return run_process(
@@ -275,9 +299,9 @@ RENDERER
     def test_failed_cleanup_retains_ownership_and_reports_failure(self):
         for failure, code in (
             ("devices", 7),
-            ("avd", 8),
-            ("foreign", 1),
-            ("kill", 9),
+            ("avd", 124),
+            ("foreign", 124),
+            ("kill", 124),
             ("disconnect", 124),
             ("compose", 10),
         ):
@@ -294,7 +318,7 @@ RENDERER
                     "disposable services stopped", result.stdout if failure == "compose" else ""
                 )
                 self.assertIn("down --volumes", self.events.read_text())
-                if failure in ("devices", "avd", "foreign"):
+                if failure in ("avd", "foreign"):
                     self.assertNotIn("emu kill", self.events.read_text())
 
     def test_missing_sdk_preserves_ownership(self):
@@ -307,6 +331,8 @@ RENDERER
     def test_stale_ownership_is_cleared_without_killing_a_device(self):
         self.owned()
         self.attached.unlink()
+        self.emulator.kill()
+        self.emulator.wait()
         result = self.run_script("android-env.sh", "stop")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.state / "android-owned").exists())
@@ -514,7 +540,7 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.crashing_emulator(1)
         result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
         self.assertEqual(result.returncode, 0, result.stderr)
-        relaunch = "emulator for emulator-5556 exited before boot; relaunching it once"
+        relaunch = "relaunching emulator-5556 once"
         self.assertIn(relaunch, result.stderr)
         self.assertEqual(Path(f"{self.events}.launches").read_text().strip(), "2")
         self.assertEqual((self.state / "android-serial").read_text(), "emulator-5556\n")
@@ -564,7 +590,7 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
         self.crashing_emulator(2)
         result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stderr.count("relaunching it once"), 1)
+        self.assertEqual(result.stderr.count("relaunching emulator-5556 once"), 1)
         self.assertIn("Android emulator emulator-5556 did not boot", result.stderr)
         self.assertEqual(Path(f"{self.events}.launches").read_text().strip(), "2")
 

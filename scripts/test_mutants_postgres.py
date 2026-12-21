@@ -35,9 +35,9 @@ from pathlib import Path
 
 gate_scripts = Path(sys.argv[1])
 sys.path[:0] = [str(gate_scripts), str(gate_scripts.parents[1] / "scripts")]
-import gate
+import gate_processes
 
-gate.end_process_trees([int(sys.argv[2])], 15)
+gate_processes.end_process_trees([int(sys.argv[2])], 15)
 """
 FAKE_DOCKER = f"""#!/bin/sh
 cd "$FAKE_STATE"

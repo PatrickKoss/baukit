@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import fcntl
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from process_runner import run_process
-from test_android_qa import listen_on
+from process_runner import run_process, start_process
+from test_android_host_lock import RELEASE_TIMEOUT_SECONDS
+from test_android_qa import listen_on, process_running
 
 SCRIPT = Path(__file__).resolve().parent / "expo-android-conformance.sh"
 
@@ -269,7 +272,7 @@ class ExpoAndroidSerialTest(unittest.TestCase):
             extra_env={"BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "0"},
         )
         self.assertNotEqual(blocked.returncode, 0)
-        self.assertIn("the Android emulators of /other still hold", blocked.stderr)
+        self.assertIn("the Android emulators of /other (pid ", blocked.stderr)
 
         released = self.run_driver("expo_android_acquire_host\nexpo_android_cleanup\n" + other)
         self.assertEqual(released.returncode, 0, released.stderr)
@@ -304,7 +307,7 @@ class ExpoAndroidSnapshotTest(unittest.TestCase):
     ADB = """#!/usr/bin/env bash
 printf 'adb %s\\n' "$*" >> "$EVENTS"
 case "$*" in
-  *'get-state') [[ -e "$EVENTS.broken" ]] || echo device ;;
+  *'get-state') [[ -e "$EVENTS.broken" || -e "$EVENTS.hangs" ]] || echo device ;;
   *'getprop sys.boot_completed') echo 1 ;;
   *'pidof com.android.systemui') echo 321 ;;
   *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 launcher}' ;;
@@ -336,11 +339,13 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
             path.write_text(body)
             path.chmod(0o755)
 
-    def boot(self, save_reply: str, **settings: str) -> subprocess.CompletedProcess[str]:
+    def boot(
+        self, save_reply: str, before: str = "", after: str = "", **settings: str
+    ) -> subprocess.CompletedProcess[str]:
         self.events.unlink(missing_ok=True)
         driver = (
             'set -euo pipefail\nsource "$1"\nexpo_android_init "$2" dev.baukit.conformance\n'
-            "trap - EXIT\nexpo_android_boot\n"
+            f"trap - EXIT\n{before}expo_android_boot\n{after}"
         )
         return run_process(
             [
@@ -387,6 +392,46 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
 
         self.assertEqual(self.boot("OK").returncode, 0)
         self.assertEqual(self.saves(), 1)
+
+    def test_a_snapshot_that_hangs_is_saved_anew_by_the_next_run(self) -> None:
+        self.assertEqual(self.boot("OK").returncode, 0)
+        hangs = Path(f"{self.events}.hangs")
+        hangs.touch()
+
+        hanging = self.boot("OK", "BOOT_SECONDS=1\n")
+        self.assertNotEqual(hanging.returncode, 0)
+        self.assertIn("Removed the ready mark of snapshot ", hanging.stderr)
+        hangs.unlink()
+
+        self.assertEqual(self.boot("OK").returncode, 0)
+        self.assertEqual(self.saves(), 1)
+
+    def test_a_killed_run_frees_the_host_lock_after_its_emulator_stopped(self) -> None:
+        killed = self.boot("OK", after="kill -KILL $$\n")
+        self.assertEqual(killed.returncode, -signal.SIGKILL)
+        emulator = int((self.root / "examples/conformance/artifacts/emulator.pid").read_text())
+
+        with (self.root / "cache/baukit/android-emulators.lock").open("a") as lock:
+            deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline, "the lock stays held")
+                    time.sleep(0.05)
+            self.assertFalse(process_running(emulator))
+
+    def test_the_stop_command_spares_a_process_that_reused_the_pid(self) -> None:
+        stranger = start_process(["sleep", "60"])
+        self.addCleanup(stranger.wait)
+        self.addCleanup(stranger.kill)
+        pid_file = self.root / "emulator.pid"
+        pid_file.write_text(f"{stranger.pid}\n")
+        stop = SCRIPT.with_name("expo-android-stop.sh")
+        result = run_process(["bash", str(stop), str(pid_file), "test-api-36"], check=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertIsNone(stranger.poll())
 
     def test_the_boot_waits_for_the_host_lock_and_holds_it(self) -> None:
         lock = self.root / "cache/baukit/android-emulators.lock"

@@ -2,6 +2,7 @@
 # Source it from a run script, then call expo_android_init first.
 # shellcheck shell=bash
 
+BOOT_SECONDS=240
 EMULATOR_EXIT_SECONDS=30
 RESULT_SECONDS=240
 # Bump when the saved quick-boot state changes; it keys the snapshot name.
@@ -36,6 +37,7 @@ expo_android_init() {
   artifacts="$example_dir/artifacts"
   mkdir -p "$artifacts"
   : > "$artifacts/emulator.log"
+  : > "$artifacts/emulator.pid"
   : > "$artifacts/metro.log"
   : > "$artifacts/logcat.txt"
   : > "$artifacts/result.txt"
@@ -107,20 +109,25 @@ expo_android_prepare() {
   if [[ "${BAUKIT_ANDROID_PHASE:-all}" == "prepare" ]]; then exit 0; fi
 }
 
+expo_android_drop_loaded_snapshot() {
+  if (( loads_snapshot == 1 )); then
+    rm -f "$snapshot_ready"
+    echo "Removed the ready mark of snapshot $snapshot_name; the next run saves a new one" >&2
+  fi
+}
+
 expo_android_wait_boot() {
-  local boot_deadline=$((SECONDS + 240))
+  local boot_deadline=$((SECONDS + BOOT_SECONDS))
   until [[ "$(expo_adb get-state 2>/dev/null || true)" == "device" ]] && \
     [[ "$(expo_adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null; then
       echo "Android emulator exited before boot completed" >&2
-      if (( loads_snapshot == 1 )); then
-        rm -f "$snapshot_ready"
-        echo "Removed the ready mark of snapshot $snapshot_name; the next run saves a new one" >&2
-      fi
+      expo_android_drop_loaded_snapshot
       exit 1
     fi
     if (( SECONDS >= boot_deadline )); then
       echo "Android emulator did not finish booting" >&2
+      expo_android_drop_loaded_snapshot
       exit 1
     fi
     sleep 2
@@ -131,7 +138,8 @@ expo_android_wait_boot() {
 expo_android_acquire_host() {
   [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" != held ]] || return 0
   python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" "$$" "$example_dir" \
-    "${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
+    "${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}" \
+    bash "$EXPO_ANDROID_SCRIPTS/expo-android-stop.sh" "$artifacts/emulator.pid" "$avd_name"
 }
 
 expo_android_boot() {
@@ -230,6 +238,7 @@ expo_android_boot() {
     exit 1
   fi
   emulator_pid=$!
+  echo "$emulator_pid" > "$artifacts/emulator.pid"
   [[ " ${emulator_args[*]} " != *" -snapshot "* ]] || loads_snapshot=1
 
   expo_android_wait_boot

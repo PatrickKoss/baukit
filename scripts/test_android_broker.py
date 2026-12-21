@@ -38,7 +38,8 @@ case "$2" in
     [ -z "${OWNER_EXIT:-}" ] || touch "$OWNER_EXIT"
     sleep "$OWNER_CHECK_SECONDS"
     for pid_file in android-forward.pid android-heartbeat.pid; do
-      [ ! -f "$QA_STATE/$pid_file" ] || ! kill -0 "$(cat "$QA_STATE/$pid_file")" 2>/dev/null ||
+      pid="$(cut -d " " -f 1 "$QA_STATE/$pid_file" 2>/dev/null)"
+      [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null ||
         echo "e2e found $pid_file alive" >> "$EVENTS"
     done
     bash "$QA_SCRIPTS/android-env.sh" stop
@@ -205,7 +206,7 @@ class ForwardingBrokerTests(BrokerTestCase):
         pid_file = self.state / "android-forward.pid"
         if pid_file.exists():
             with contextlib.suppress(ProcessLookupError):
-                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                os.kill(int(pid_file.read_text().split()[0]), signal.SIGKILL)
 
     def await_sigterm(self):
         deadline = time.monotonic() + SIGTERM_WAIT_SECONDS
@@ -257,7 +258,7 @@ class ForwardingBrokerTests(BrokerTestCase):
 
     def test_stop_after_the_lease_exited_still_succeeds(self):
         self.assertEqual(self.start().returncode, 0)
-        os.kill(int((self.state / "android-forward.pid").read_text()), signal.SIGKILL)
+        os.kill(int((self.state / "android-forward.pid").read_text().split()[0]), signal.SIGKILL)
         stopped = self.stop()
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.assertIn("released or expire after their TTL", stopped.stdout)

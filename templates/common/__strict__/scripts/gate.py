@@ -45,10 +45,10 @@ from gate_compiler import (
 from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
 from gate_host import HostSampler
+from gate_keeper import DEVICE_OWNER_ENV, EMULATOR_HOST_ENV, MANUAL_STOP, Keeper, Teardown
 from gate_locks import (
     CAPACITY_ENV,
     EMULATOR_HOST,
-    EMULATOR_HOST_ENV,
     EMULATOR_HOST_WAIT_ENV,
     EMULATOR_RESOURCE,
     POOL_POLL_SECONDS,
@@ -64,9 +64,11 @@ from gate_locks import (
     ResourceLocks,
     ResourceRule,
     SlotLeases,
+    SlotWaitError,
     SpanEntry,
     counted_for,
     counted_map,
+    describe_holder,
     describe_waits,
     held_environment,
     parse_capacities,
@@ -75,6 +77,7 @@ from gate_locks import (
     unknown_resource_members,
 )
 from gate_main_branch import MainState, check_main
+from gate_processes import end_process_trees
 from gate_remote import (
     NO_HOST_EXIT,
     REMOTE_DIRECTORY,
@@ -147,8 +150,6 @@ DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
 # Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
-# android-broker.sh keeps device leases while this PID lives, so they outlast the boot step.
-DEVICE_OWNER_VARIABLE = "BAUKIT_QA_DEVICE_OWNER_PID"
 DEVICE_BROKER_VARIABLE = "BAUKIT_QA_DEVICE_BROKER"
 HOST_LOCK_HELD = "held"
 HOST_LOCK_FALLBACK = "fallback"
@@ -164,7 +165,9 @@ REMOTE_RUNNER = Path(__file__).with_name("gate_remote.py")
 # the pipe open leaves it running instead.
 PREFIX_DRAIN_SECONDS = 5
 # Starting step -> (step that stops the resource itself, unlisted step that stops it otherwise).
-TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
+STOP_STEP = "android-stop"
+TEARDOWNS = {"android-boot": ("android-e2e", STOP_STEP)}
+TEARDOWN_LOG = "teardown.log"
 FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
 CACHE_STATS = "cache-stats.json"
@@ -949,7 +952,11 @@ def local_emulator_steps(settings: dict) -> frozenset[str]:
 
 
 def emulator_span(
-    steps: list[Step], settings: dict, environment: dict[str, str]
+    steps: list[Step],
+    settings: dict,
+    environment: dict[str, str],
+    command: list[str],
+    log_directory: Path,
 ) -> EmulatorSpan | None:
     """The hold on the emulator host lock for the steps that may use local emulators."""
     lock = EmulatorHostLock.from_environment(environment)
@@ -960,7 +967,13 @@ def emulator_span(
         if rule.name == EMULATOR_RESOURCE:
             members |= rule.members
     needed = frozenset(step.name for step in steps if {step.name, step.lane} & members)
-    return EmulatorSpan(lock, needed)
+    stop = (*command, STOP_STEP) if EMULATOR_STEPS & {step.name for step in steps} else ()
+    teardown = Teardown(lock.project, log_directory / TEARDOWN_LOG, stop)
+
+    def start_keeper(descriptor: int, slots: list[int]) -> Keeper:
+        return Keeper((descriptor, *slots), teardown, environment)
+
+    return EmulatorSpan(lock, needed, start_keeper)
 
 
 def waits_for_settings(settings: dict) -> dict[str, tuple[str, ...]]:
@@ -1054,7 +1067,6 @@ class Runner:
     ):
         self.planned = planned
         self.context = context
-        self.result_cache = context.cached.cache
         self.cached = context.cached.passes
         running = [item for item in planned if item.step.name not in self.cached]
         sharing = sharing or HostSharing()
@@ -1087,7 +1099,8 @@ class Runner:
         self.done = {item.step.name: threading.Event() for item in planned}
         self.status: dict[str, str] = {}
         self.launched: set[str] = set()
-        self.completed: set[str] = set()
+        self.boots_outside_span: set[str] = set()
+        self.failed_teardowns: list[str] = []
         self.cancelled = threading.Event()
         self.processes: dict[str, subprocess.Popen] = {}
         self.killed: set[str] = set()
@@ -1286,7 +1299,7 @@ class Runner:
             print(f"gate: {step.name} pass not stored, the step asked for that", flush=True)
             return
         record = self.records[step.name]
-        if self.result_cache is not None and self.result_cache.store(
+        if self.context.cached.cache is not None and self.context.cached.cache.store(
             step.name, seconds, log, record.counts, tuple(record.hosts)
         ):
             print(f"gate: {step.name} pass stored in the result cache", flush=True)
@@ -1443,8 +1456,10 @@ class Runner:
         if passed is not None:
             return passed
         if self.span is None or step.name not in self.span.steps:
+            self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
             return bool(self.run_admitted(lane, step, log, []))
         if self.leases_devices(step):
+            self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
             request = self.log_directory / f"{step.name}{HOST_LOCK_REQUEST_SUFFIX}"
             request.unlink(missing_ok=True)
             self.span.modes[step.name] = str(request.resolve())
@@ -1464,14 +1479,16 @@ class Runner:
         wait = self.enter_span(lane, step)
         if wait is None:
             return False
-        if not self.span.is_user(step.name):
+        if self.span.keeper_of(step.name) is None:
             self.span.modes.pop(step.name, None)
             return bool(self.run_admitted(lane, step, log, [wait]))
+        self.boots_outside_span.discard(step.name)
         self.span.modes[step.name] = mode
         try:
             return bool(self.run_admitted(lane, step, log, [wait]))
         finally:
-            self.leave_span(step)
+            self.span.leave(step.name)
+            self.end_unused_span()
 
     def joins_span(self, name: str, starter: str, last: str) -> bool:
         """Whether the step runs on the emulators between the span's first and last step."""
@@ -1492,6 +1509,9 @@ class Runner:
         try:
             while (entry := self.try_span(step, last)) is not SpanEntry.ENTERED:
                 waited = round(time.monotonic() - started)
+                if self.span.failure:
+                    self.record(step.name, waited, "failed: earlier emulators did not stop")
+                    return None
                 if self.cancelled.is_set():
                     self.record(step.name, waited, INTERRUPTED)
                     return None
@@ -1540,18 +1560,24 @@ class Runner:
                 self.update_reserve()
 
     def span_rules(self, step: Step, last: str) -> list[CountedRule]:
-        """The counted resources that steps still need before the span can end. A step that runs
-        already has its own slot."""
+        """The counted resources of every step that can still run before the span ends: the ones
+        its last step waits for, and the ones that can join it. A step that runs already has its
+        own slot."""
         rules = {
             rule.name: rule
             for item in self.planned
             if item.step.name == step.name
             or (
-                not self.has_begun(item.step.name) and runs_after(last, item.step.name, self.before)
+                not self.has_begun(item.step.name)
+                and self.runs_in_span(item.step.name, step.name, last)
             )
             for rule in self.step_counted(item.step)
         }
         return [rules[name] for name in sorted(rules)]
+
+    def runs_in_span(self, name: str, starter: str, last: str) -> bool:
+        joins = name in self.span.steps and self.joins_span(name, starter, last)
+        return joins or runs_after(last, name, self.before)
 
     def has_begun(self, name: str) -> bool:
         return name in self.launched or name in self.status or name in self.cached
@@ -1564,14 +1590,14 @@ class Runner:
         if entry is SpanEntry.SLOTS:
             needed = ", ".join(rule.name for rule in self.span_rules(step, last))
             return f"a free slot of {needed}"
-        return f"the Android emulators of {holder.get('state_dir', 'another project')}"
+        return f"the Android emulators of {describe_holder(holder)}"
 
     def fail_span_wait(self, lane: str, step: Step, holder: dict[str, str], waited: int) -> None:
         limit = self.span.lock.wait_seconds
         print(
             f"gate: [{lane}] {step.name} failed: the Android emulators of "
-            f"{holder.get('state_dir', 'another project')} still hold {self.span.lock.path} after "
-            f"{limit:g} s; run 'make qa-android-down' there or raise {EMULATOR_HOST_WAIT_ENV}",
+            f"{describe_holder(holder)} still hold {self.span.lock.path} after "
+            f"{limit:g} s; run '{MANUAL_STOP}' there or raise {EMULATOR_HOST_WAIT_ENV}",
             flush=True,
         )
         self.record(step.name, waited, "failed waiting for the emulator host lock")
@@ -1623,24 +1649,15 @@ class Runner:
         return True
 
     def end_unused_span(self) -> None:
-        """Stop the emulators of a span that no step of this gate is going to use anymore."""
+        """Close the span that no step of this gate is going to use anymore."""
         if self.span is None or not self.span.is_open():
             return
         starter, last = self.span.starter, self.span.last
-        used = any(
+        over = last in self.status or self.status.get(starter, "passed") != "passed"
+        if over or not any(
             self.can_run(name) and self.joins_span(name, starter, last) for name in self.span.steps
-        )
-        if not used and self.span.seal(starter):
-            self.tear_down()
-            self.span.close()
-
-    def leave_span(self, step: Step) -> None:
-        with self.lock:
-            ended = step.name in self.completed
-            passed = self.status.get(step.name) == "passed"
-        starts = step.name in TEARDOWNS
-        is_last = step.name == self.span.last
-        self.span.leave(step.name, ends=ended and (is_last or (starts and not passed)))
+        ):
+            self.span.close(self.span.end(starter))
 
     def run_admitted(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         """Run the step under its slot, locks and cores; None when it asked for the emulator
@@ -1649,15 +1666,22 @@ class Runner:
         counted = self.step_counted(step)
         if self.leases is None or not counted:
             return self.run_locked_step(lane, step, log, waits)
-        with self.leases.hold(counted, self.span_loans(step)) as leases:
-            return self.run_locked_step(lane, step, log, [*waits, *leases])
+        try:
+            with self.leases.hold(counted, self.span_loans(step), self.cancelled.is_set) as leases:
+                return self.run_locked_step(lane, step, log, [*waits, *leases])
+        except SlotWaitError as error:
+            print(f"gate: [{lane}] {step.name} failed: {error}", flush=True)
+            waited = round(time.monotonic() - self.asked[step.name])
+            interrupted = self.cancelled.is_set()
+            self.record(step.name, waited, INTERRUPTED if interrupted else "failed without a slot")
+            return False
 
     def span_loans(self, step: Step) -> Loans | None:
         """Let the span's steps use its slot. A step that the end of the span waits for borrows it
         when no other slot is free, because holders of the others may wait for that end."""
         if self.span is None:
             return None
-        joined = self.span.is_user(step.name)
+        joined = self.span.keeper_of(step.name) is not None
 
         def borrow(resource: str, stack: contextlib.ExitStack) -> Path | None:
             if not joined and not runs_after(self.span.last, step.name, self.before):
@@ -1828,8 +1852,13 @@ class Runner:
             del self.processes[step.name]
             if step.name in self.killed:
                 return None
-            self.completed.add(step.name)
+        keeper = self.keeper_of(step)
+        if keeper is not None and returncode >= 0:
+            keeper.step_ended(process.pid)
         return returncode
+
+    def keeper_of(self, step: Step) -> Keeper | None:
+        return self.span.keeper_of(step.name) if self.span else None
 
     def start_step_process(
         self, step: Step, environment: dict[str, str], output: int, command: list[str]
@@ -1841,11 +1870,13 @@ class Runner:
                 time.monotonic() - self.asked.get(step.name, time.monotonic())
             )
             self.records[step.name].queue_s = self.queued[step.name]
+            keeper = self.keeper_of(step)
             process = start_process(
-                command,
+                keeper.step_command(command) if keeper else command,
+                stdin=keeper.inbox if keeper else None,
                 stdout=output,
                 stderr=subprocess.STDOUT,
-                env=environment,
+                env={**environment, **(keeper.step_environment() if keeper else {})},
                 start_new_session=True,
             )
             self.processes[step.name] = process
@@ -1861,22 +1892,16 @@ class Runner:
         self.budget.cancel()
         end_process_trees([process.pid for process in running.values()], grace)
 
-    def pending_teardowns(self) -> list[tuple[str, str]]:
-        with self.lock:
-            return [
-                (starter, teardown)
-                for starter, (owner, teardown) in TEARDOWNS.items()
-                if starter in self.launched and owner not in self.completed
-            ]
-
     def tear_down(self) -> None:
-        for starter, teardown in self.pending_teardowns():
-            self.run_teardown(starter, teardown, "ran without its follow-up")
-            with self.lock:
-                self.launched.discard(starter)
+        """Stop the emulators that no span covers: leased ones, or those of a gate in a gate."""
+        while self.boots_outside_span:
+            starter = self.boots_outside_span.pop()
+            teardown = TEARDOWNS[starter][1]
+            if starter in self.launched and not self.run_teardown(starter, teardown, "ran"):
+                self.failed_teardowns.append(f"{teardown} failed")
 
-    def run_teardown(self, starter: str, teardown: str, reason: str) -> None:
-        log = self.log_directory / "teardown.log"
+    def run_teardown(self, starter: str, teardown: str, reason: str) -> bool:
+        log = self.log_directory / TEARDOWN_LOG
         print(f"gate: {starter} {reason}; running {teardown}", flush=True)
         with log.open("a") as output:
             output.write(f"\n==> {teardown}\n")
@@ -1890,6 +1915,7 @@ class Runner:
             )
         if result.returncode != 0:
             print(f"gate: {teardown} failed with exit {result.returncode}; log {log}", flush=True)
+        return result.returncode == 0
 
     def host_detail(self, step: Step, started_at: float) -> str:
         if self.sampler is None or is_light(step, self.light):
@@ -1922,8 +1948,11 @@ class Runner:
         finally:
             self.tear_down()
             if self.span is not None:
-                self.span.close()
-        failures = []
+                self.span.close(self.span.keeper)
+        failures = list(self.failed_teardowns)
+        if self.span is not None and self.span.failure:
+            log = self.log_directory / TEARDOWN_LOG
+            failures.append(f"Android emulators ({self.span.failure}; log {log})")
         for lane, steps in self.lanes().items():
             broken = [
                 f"{step.name} {self.status.get(step.name, NOT_RUN)}"
@@ -1943,98 +1972,6 @@ def interrupt_grace(environment: dict[str, str]) -> float:
         return max(0.0, float(environment[INTERRUPT_GRACE_VARIABLE]))
     except (KeyError, ValueError):
         return INTERRUPT_GRACE_SECONDS
-
-
-def live_processes() -> tuple[dict[int, int], dict[int, int]]:
-    """Map each live, non-zombie pid to its parent pid and process group id."""
-    listing = run_process(
-        ["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True
-    ).stdout
-    parents = {}
-    pgids = {}
-    for line in listing.splitlines():
-        pid, parent, pgid, state, *_ = [*line.split(), "", "", "", ""]
-        if state and not state.startswith("Z"):
-            pid_int = int(pid)
-            parents[pid_int] = int(parent)
-            pgids[pid_int] = int(pgid)
-    return parents, pgids
-
-
-def live_parents() -> dict[int, int]:
-    """Map each live, non-zombie pid to its parent pid."""
-    return live_processes()[0]
-
-
-def tree_of(roots: list[int], parents: dict[int, int]) -> set[int]:
-    tree = {root for root in roots if root in parents}
-    grown = True
-    while grown:
-        children = {pid for pid, parent in parents.items() if parent in tree} - tree
-        tree |= children
-        grown = bool(children)
-    return tree
-
-
-def group_members(groups: set[int], pgids: dict[int, int]) -> set[int]:
-    return {pid for pid, pgid in pgids.items() if pgid in groups}
-
-
-def signal_groups(groups: set[int], signum: int) -> None:
-    for pgid in groups:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(pgid, signum)
-
-
-def parents_first(pids: set[int], parents: dict[int, int]) -> list[int]:
-    ordered: list[int] = []
-    level = {pid for pid in pids if parents.get(pid) not in pids}
-    while level:
-        ordered.extend(sorted(level))
-        level = {pid for pid in pids if parents.get(pid) in level}
-    return ordered
-
-
-def signal_all(pids: list[int], signum: int) -> None:
-    for pid in pids:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signum)
-
-
-@contextlib.contextmanager
-def stopped(groups: set[int]) -> Iterator[None]:
-    """Stop the process groups, so that no process forks away or reacts between two signals."""
-    signal_groups(groups, signal.SIGSTOP)
-    try:
-        yield
-    finally:
-        signal_groups(groups, signal.SIGCONT)
-
-
-def end_process_trees(roots: list[int], grace: float) -> None:
-    """SIGTERM every process under the roots and their process groups, then SIGKILL stragglers.
-
-    A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
-    trap, so it gets the whole grace. A shell gets its signal before its child: once the child is
-    gone, the shell may exit without having run its trap. Each process gets one SIGTERM, because a
-    second one kills a trap that put the default action back before it cleans up.
-    """
-    own_pgrp = os.getpgrp()
-    _, pgids = live_processes()
-    groups = {root for root in roots if pgids.get(root) == root and root != own_pgrp}
-    with stopped(groups):
-        parents, pgids = live_processes()
-        tree = tree_of(roots, parents) | group_members(groups, pgids)
-        signal_all(parents_first(tree, parents), signal.SIGTERM)
-    deadline = time.monotonic() + grace
-    parents, pgids = live_processes()
-    tree = tree_of(list(tree), parents) | group_members(groups, pgids)
-    while tree and time.monotonic() < deadline:
-        time.sleep(CANCEL_POLL_SECONDS)
-        parents, pgids = live_processes()
-        tree = tree_of(list(tree), parents) | group_members(groups, pgids)
-    signal_groups(groups, signal.SIGKILL)
-    signal_all(parents_first(tree, parents), signal.SIGKILL)
 
 
 def raise_interrupt(_signum: int, _frame: object) -> None:
@@ -2347,10 +2284,10 @@ def host_sharing(
     planned: list[PlannedStep],
     settings: dict,
     environment: dict[str, str],
-    extras: list[str],
+    command: list[str],
     log_directory: Path,
 ) -> HostSharing:
-    sharing = HostSharing(
+    return HostSharing(
         ResourceLocks.from_environment(environment),
         resource_map(settings),
         step_waits([item.step for item in planned], waits_for_settings(settings)),
@@ -2358,13 +2295,19 @@ def host_sharing(
         SlotLeases.from_environment(environment),
         counted_map(settings, environment),
         Admission.from_environment(environment, admission_limits(settings), log_directory),
-        emulator_span([item.step for item in planned], settings, environment),
+        emulator_span(
+            [item.step for item in planned], settings, environment, command, log_directory
+        ),
     )
-    extras.extend(admission_lines(sharing.admission))
-    extras.extend(lock_lines(planned, sharing))
-    extras.extend(lease_lines(planned, sharing, light_settings(settings)))
-    extras.extend(wait_lines(sharing.waits))
-    return sharing
+
+
+def sharing_lines(planned: list[PlannedStep], sharing: HostSharing, settings: dict) -> list[str]:
+    return [
+        *admission_lines(sharing.admission),
+        *lock_lines(planned, sharing),
+        *lease_lines(planned, sharing, light_settings(settings)),
+        *wait_lines(sharing.waits),
+    ]
 
 
 def gate_machinery(arguments: argparse.Namespace) -> Machinery:
@@ -2480,7 +2423,7 @@ def plan_or_disk_exit(
 def run_environment(mode: str, base: str | None, selection: Selection) -> dict[str, str]:
     environment = dict(os.environ)
     environment.pop(SHARD_VARIABLE, None)
-    environment.setdefault(DEVICE_OWNER_VARIABLE, str(os.getpid()))
+    environment.setdefault(DEVICE_OWNER_ENV, str(os.getpid()))
     environment[RUN_ID_VARIABLE] = uuid.uuid4().hex
     environment["BAUKIT_GATE_MODE"] = mode
     environment["BAUKIT_GATE_BASE"] = base or ""
@@ -2760,7 +2703,10 @@ def run_command(arguments: argparse.Namespace) -> int:
     extras.extend([cache_line, *remote_lines])
     budget = worker_budget(running, light, settings, environment, extras)
     extras.extend(cache_environment(environment, wrapper_line))
-    sharing = host_sharing(running, settings, environment, extras, Path(arguments.log_dir))
+    sharing = host_sharing(
+        running, settings, environment, [*script, "--step"], Path(arguments.log_dir)
+    )
+    extras.extend(sharing_lines(running, sharing, settings))
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
     if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
         return stop

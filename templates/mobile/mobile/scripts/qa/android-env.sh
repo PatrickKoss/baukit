@@ -55,6 +55,7 @@ case "$android_wifi" in
   *) echo "qa: quality.android_wifi must be true or false" >&2; exit 2 ;;
 esac
 cores_per_emulator=2
+concurrent_stop_seconds=300
 set_serials() {
   serials=()
   for ((index = 0; index < emulator_count; index++)); do
@@ -93,39 +94,45 @@ emulator_pid() {
 }
 
 stop_emulator() {
-  local owned_serial="$1" devices listed owned_avd expected_avd pid status=0
+  local owned_serial="$1" expected_avd pid
   [[ "$owned_serial" =~ ^emulator-[0-9]+$ ]] || return 1
   expected_avd="$avd_name"
   if [[ -f "$state_dir/android-avd-name" ]]; then
     expected_avd="$(<"$state_dir/android-avd-name")"
   fi
-  devices="$(adb_bounded devices)" || status=$?
-  listed="$(awk -v serial="$owned_serial" '$1 == serial { print 1 }' <<<"$devices")"
-  if [[ -n "$listed" ]]; then
-    owned_avd="$(adb_bounded -s "$owned_serial" emu avd name)" || status=$?
-  fi
-  if [[ -n "$listed" && "$status" == 0 ]]; then
-    owned_avd="$(printf '%s\n' "$owned_avd" | tr -d '\r' | sed -n '1p')"
-    [[ "$owned_avd" == "$expected_avd" || "$owned_avd" =~ ^"$expected_avd"-[1-9][0-9]*$ ]] || {
-      echo "qa: refusing to stop $owned_serial because it belongs to '$owned_avd'" >&2
-      return 1
-    }
-    adb_bounded -s "$owned_serial" emu kill || status=$?
-    if [[ "$status" == 0 ]]; then
-      python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-stop "$adb" "$owned_serial" "$(emulator_pid "$owned_serial")" || status=$?
-    fi
-  fi
   pid="$(emulator_pid "$owned_serial")"
-  process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || return "$status"
-  echo "qa: adb did not stop $owned_serial; stopping its emulator process $pid"
-  kill_emulator_process "$pid" || return
-  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-stop "$adb" "$owned_serial" "$pid"
+  process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || return 0
+  stop_emulator_process "$owned_serial" "$pid" "$expected_avd(-[1-9][0-9]*)?"
 }
 
 clear_ownership() {
   rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name" "$local_fallback" "$warm_pool_leases"
   rm -f "$state_dir"/android-emulator-*.pid
   rm -rf "$state_dir/renderer"
+}
+
+close_inherited_fds() {
+  local entry fd bash_script_fd=255
+  for entry in /dev/fd/*; do
+    fd="${entry##*/}"
+    [[ "$fd" =~ ^[0-9]+$ ]] || continue
+    ((fd > 2 && fd != bash_script_fd)) || continue
+    eval "exec $fd>&-"
+  done
+}
+
+stop_alone() {
+  local status=0
+  mkdir -p "$state_dir"
+  exec 8>"$state_dir/android-stop.lock"
+  python3 -c 'import fcntl, signal, sys; signal.alarm(int(sys.argv[1])); fcntl.flock(8, fcntl.LOCK_EX)' \
+    "$concurrent_stop_seconds" 2>/dev/null || {
+    echo "qa: another stop of the Android emulators did not end within ${concurrent_stop_seconds}s" >&2
+    return 1
+  }
+  "$@" || status=$?
+  exec 8>&-
+  return "$status"
 }
 
 stop_all() {
@@ -135,28 +142,29 @@ stop_all() {
   release_warm_pool_devices || status=$?
   stop_android || status=$?
   bash "$root/mobile/scripts/qa/services.sh" stop || status=$?
-  if [[ "$status" != 0 ]]; then
+  finish_stop "$status"
+}
+
+stop_emulators() {
+  local status=0
+  session_follows "$$"
+  release_leased_devices || status=$?
+  release_warm_pool_devices || status=$?
+  stop_android || status=$?
+  finish_stop "$status"
+}
+
+finish_stop() {
+  if [[ "$1" != 0 ]]; then
     echo "qa: Android cleanup failed; ownership state was kept" >&2
-    return "$status"
+    return "$1"
   fi
   clear_ownership
   release_emulator_host
 }
 
-stop_emulators() {
-  session_follows "$$"
-  release_leased_devices || return
-  release_warm_pool_devices || return
-  stop_android || {
-    echo "qa: Android cleanup failed; ownership state was kept" >&2
-    return 1
-  }
-  clear_ownership
-  release_emulator_host
-}
-
 if [[ "$action" == stop ]]; then
-  stop_all
+  stop_alone stop_all
   echo "qa: Android environment stopped"
   exit 0
 fi
@@ -307,16 +315,6 @@ reject_foreign_emulators() {
   done
 }
 
-close_inherited_fds() {
-  local entry fd bash_script_fd=255
-  for entry in /dev/fd/*; do
-    fd="${entry##*/}"
-    [[ "$fd" =~ ^[0-9]+$ ]] || continue
-    ((fd > 2 && fd != bash_script_fd)) || continue
-    eval "exec $fd>&-"
-  done
-}
-
 avd_for_index() {
   if (($1 == 0)); then
     printf '%s\n' "$avd_name"
@@ -408,25 +406,30 @@ report_failed_boot() {
   report_emulator_exit "$device" "$pid" "$log"
 }
 
+await_boot() {
+  local status=0
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$1" "$(emulator_pid "$1")" || status=$?
+  report_failed_boot "$1" "$status"
+  return "$status"
+}
+
 wait_for_emulator_boot() {
   local device="$1" status=0 index
-  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
-  report_failed_boot "$device" "$status"
-  if ((status == emulator_exited_status)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]]; then
-    relaunched_emulators[$device]=1
-    index="$(((${device#emulator-} - emulator_port) / 2))"
-    select_avd "$index"
-    if [[ -f "$snapshot_ready" ]]; then
-      echo "qa: $device died while it loaded snapshot $snapshot_name; the next start saves a new one" >&2
-      rm -f "$snapshot_ready"
-    fi
-    echo "qa: emulator for $device exited before boot; relaunching it once" >&2
-    launch_emulator "$index" relaunch
-    status=0
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
-    report_failed_boot "$device" "$status"
+  await_boot "$device" || status=$?
+  ((status != 0)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]] || return "$status"
+  index="$(((${device#emulator-} - emulator_port) / 2))"
+  select_avd "$index"
+  if [[ -f "$snapshot_ready" ]]; then
+    echo "qa: $device did not boot from snapshot $snapshot_name; the next start saves a new one" >&2
+    rm -f "$snapshot_ready"
+  elif ((status != emulator_exited_status)); then
+    return "$status"
   fi
-  return "$status"
+  relaunched_emulators[$device]=1
+  stop_emulator "$device" || return
+  echo "qa: relaunching $device once" >&2
+  launch_emulator "$index" relaunch
+  await_boot "$device"
 }
 
 started_emulator_pids() {
@@ -440,16 +443,9 @@ started_emulator_pids() {
 }
 
 stop_started_emulators_on_failure() {
-  local status=$? pid
-  local -a pids
+  local status=$?
   trap - EXIT
-  ((status == 0)) && return 0
-  mapfile -t pids < <(started_emulator_pids)
-  stop_emulators || true
-  for pid in "${pids[@]}"; do
-    kill -KILL "$pid" 2>/dev/null || true
-  done
-  release_emulator_host || true
+  ((status == 0)) || stop_alone stop_emulators || true
 }
 
 await_emulator() {
@@ -667,14 +663,14 @@ renew_session
 
 case "$action" in
   start)
-    stop_all
+    stop_alone stop_all
     mkdir -p "$state_dir"
     bash "$root/mobile/scripts/qa/services.sh" start
     acquire_devices
     prepare_android
     ;;
   boot)
-    stop_emulators
+    stop_alone stop_emulators
     acquire_devices
     echo "qa: Android emulators booted on ${serials[*]}"
     ;;

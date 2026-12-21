@@ -20,7 +20,7 @@ touch "$DESCRIPTORS"
 SLEEPING_EMULATOR = """
 echo '{}' >> "$EVENTS"
 echo "$$" > "$EMULATOR_PID"
-exec sleep 60
+while [[ -e "$EMULATOR_PID" ]]; do sleep 0.05; done
 """
 
 EXIT_AFTER_FIRST_PROBE = """
@@ -91,9 +91,9 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         pid = int(pid_file.read_text())
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and self.process_running(pid):
+        while time.monotonic() < deadline and test_android_qa.process_running(pid):
             time.sleep(0.1)
-        self.assertFalse(self.process_running(pid))
+        self.assertFalse(test_android_qa.process_running(pid))
         self.assertEqual(list(self.state.glob("android-emulator-*.pid")), [])
 
     def test_the_emulator_starts_behind_the_adb_relay(self):
@@ -153,14 +153,7 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         pid = int(pid_file.read_text())
         self.addCleanup(os.kill, pid, 9)
-        self.assertTrue(self.process_running(pid))
-
-    @staticmethod
-    def process_running(pid):
-        state = run_process(
-            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
-        ).stdout.strip()
-        return bool(state) and not state.startswith("Z")
+        self.assertTrue(test_android_qa.process_running(pid))
 
     def test_boot_wait_fails_early_when_the_emulator_process_is_gone(self):
         self.prepare_start()
