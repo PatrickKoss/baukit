@@ -226,6 +226,27 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertIn("emulator-5700 exited with status 139 (SIGSEGV)", start.stderr)
         self.assertIn("\nloading snapshot\n", start.stderr)
 
+    def test_a_snapshot_that_kills_the_emulator_is_replaced_by_a_cold_boot(self):
+        crash = '[[ -z "$snapshot" || ! -e "$POOL_STATE/broken" ]] || exit 134\n'
+        launched = "printf '%s' \"$avd\""
+        emulator = WARM_POOL_EMULATOR.replace(launched, crash + launched)
+        self.executable(self.sdk / "emulator/emulator", emulator)
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        (self.pool_state / "running-emulator-5700").unlink()
+        (self.pool_state / "broken").touch()
+        self.events.unlink()
+
+        repaired = self.run_script("android-env.sh", "start")
+
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertIn("emulator-5700 died while it loaded snapshot baukit-clean-", repaired.stderr)
+        self.assertIn("exited with status 134 (SIGABRT)", repaired.stderr)
+        launches = [event for event in self.events_list() if event.startswith("emulator ")]
+        self.assertEqual([event.endswith("snapshot=") for event in launches], [False, True])
+        self.assertEqual(sum("snapshot save" in event for event in self.events_list()), 1)
+        self.assertEqual(len(list((self.root / "avd").glob("*/*.ready"))), 1)
+
     def test_warm_pool_is_default_locally_and_disabled_in_ci(self):
         env_no_port = {
             k: v for k, v in self.environment.items() if k != "BAUKIT_QA_ANDROID_POOL_BASE_PORT"

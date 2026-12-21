@@ -523,6 +523,32 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.assertIn("\nsegfault 0\n", result.stderr)
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
 
+    def test_a_snapshot_that_kills_the_emulator_is_replaced(self):
+        self.prepare_start()
+        self.executable(
+            self.sdk / "emulator/emulator",
+            """
+echo "$*" >> "$EVENTS.launches"
+[[ " $* " != *" -snapshot "* || ! -e "$EVENTS.broken" ]] || exit 134
+printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
+""",
+        )
+        launches = Path(f"{self.events}.launches")
+
+        def start():
+            launches.unlink(missing_ok=True)
+            self.events.unlink(missing_ok=True)
+            result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+            return [" -snapshot " in line for line in launches.read_text().splitlines()]
+
+        self.assertEqual(start(), [False])
+        self.assertEqual(start(), [True])
+        Path(f"{self.events}.broken").touch()
+        self.assertEqual(start(), [True, False])
+        self.assertEqual(start(), [False])
+
     def test_an_occupied_console_port_stops_the_start_before_the_emulator_launches(self):
         self.prepare_start()
         self.crashing_emulator(0)

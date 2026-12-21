@@ -19,6 +19,7 @@ lease_output="${state_dir:?}/android-lease.out"
 lease_client_pid=""
 lease_stop_seconds=5
 emulator_term_seconds=30
+emulator_exited_status=1
 forward_poll_seconds=1
 forward_watchdog_seconds=2
 forward_release_seconds=60
@@ -977,67 +978,69 @@ seed_warm_pool_slots() {
   done
 }
 
+prepare_warm_pool_emulator() {
+  local serial="$1"
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || return 1
+  python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || return 1
+  ((${android_wifi:?})) || return 0
+  adb_bounded -s "$serial" shell cmd connectivity airplane-mode disable >/dev/null || return 1
+  adb_bounded -s "$serial" shell svc wifi enable >/dev/null || return 1
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || return 1
+}
+
+load_warm_pool_snapshot() {
+  local slot="$1" serial="$2" port="$3" pool_avd="$4" snapshot_name="$5" snapshot_ready="$6" status=0
+  echo "qa: booting warm pool emulator $serial (slot $slot) from snapshot $snapshot_name"
+  launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
+  await_warm_pool_boot "$slot" "$serial" || status=$?
+  if ((status == emulator_exited_status)); then
+    echo "qa: $serial died while it loaded snapshot $snapshot_name; replacing the snapshot" >&2
+    rm -f "$snapshot_ready"
+    return "$status"
+  fi
+  ((status == 0)) || exit "$status"
+  prepare_warm_pool_emulator "$serial" || exit 1
+}
+
+save_warm_pool_snapshot() {
+  local slot="$1" serial="$2" port="$3" pool_avd="$4" snapshot_name="$5" snapshot_ready="$6"
+  local pool_avd_dir="$avd_home/$pool_avd.avd"
+  echo "qa: cold-booting warm pool emulator $serial (slot $slot) to save golden snapshot $snapshot_name"
+  launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
+  await_warm_pool_boot "$slot" "$serial" || return 1
+  prepare_warm_pool_emulator "$serial" || return 1
+  if declare -F warm_chrome >/dev/null 2>&1; then
+    warm_chrome "$serial" || return 1
+  fi
+  python3 "$root/mobile/scripts/qa/android-adb.py" --settle "$adb" "$serial" || return 1
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || return 1
+  python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || return 1
+  adb_bounded -s "$serial" logcat -b all -c >/dev/null || return 1
+  rm -rf "$pool_avd_dir/snapshots/$snapshot_name"
+  python3 "$root/mobile/scripts/qa/android-adb.py" --save-snapshot "$adb" "$serial" "$snapshot_name" || return 1
+  touch "$snapshot_ready"
+  echo "qa: saved warm pool golden snapshot $snapshot_name"
+  python3 "$root/mobile/scripts/qa/android-adb.py" --prune-snapshots "$pool_avd_dir" "$snapshot_name" "$pool_avd" || return 1
+  delete_stale_snapshot_tags "$serial" "$pool_avd_dir" "$snapshot_name" "$pool_avd"
+}
+
 boot_warm_pool_slot() {
-  local slot="$1" serial="$2" port pool_avd pool_avd_dir snapshot_name snapshot_dir snapshot_ready
-  port="$(warm_pool_slot_port "$slot")"
+  local slot="$1" serial="$2" pool_avd snapshot_name
   pool_avd="$(warm_pool_slot_avd "$slot")"
   ensure_warm_pool_avd "$slot"
-  pool_avd_dir="${avd_home:?}/$pool_avd.avd"
   snapshot_name="$(warm_pool_snapshot_name "$slot")"
-  snapshot_dir="$pool_avd_dir/snapshots/$snapshot_name"
-  snapshot_ready="$pool_avd_dir/$snapshot_name.ready"
-  if [[ -f "$snapshot_ready" ]]; then
-    echo "qa: booting warm pool emulator $serial (slot $slot) from snapshot $snapshot_name"
-    launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-    await_warm_pool_boot "$slot" "$serial" || return 1
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || return 1
-    python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || return 1
-    if ((${android_wifi:?})); then
-      adb_bounded -s "$serial" shell cmd connectivity airplane-mode disable >/dev/null
-      adb_bounded -s "$serial" shell svc wifi enable >/dev/null
-      python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || return 1
-    fi
+  local snapshot_ready="${avd_home:?}/$pool_avd.avd/$snapshot_name.ready"
+  local boot=("$slot" "$serial" "$(warm_pool_slot_port "$slot")" "$pool_avd" "$snapshot_name" "$snapshot_ready")
+  if [[ -f "$snapshot_ready" ]] && load_warm_pool_snapshot "${boot[@]}"; then
     warm_pool_write_slot_meta "$slot"
-    return 0
+    return
   fi
-  echo "qa: cold-booting warm pool emulator $serial (slot $slot) to save golden snapshot $snapshot_name"
-  lock_warm_pool_snapshot "$pool_avd_dir" "$pool_avd"
-  if [[ ! -f "$snapshot_ready" ]]; then
-    launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-    await_warm_pool_boot "$slot" "$serial" || { exec 9>&-; return 1; }
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || { exec 9>&-; return 1; }
-    python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
-    if ((${android_wifi:?})); then
-      adb_bounded -s "$serial" shell cmd connectivity airplane-mode disable >/dev/null
-      adb_bounded -s "$serial" shell svc wifi enable >/dev/null
-      python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || { exec 9>&-; return 1; }
-    fi
-    if declare -F warm_chrome >/dev/null 2>&1; then
-      warm_chrome "$serial" || { exec 9>&-; return 1; }
-    fi
-    python3 "$root/mobile/scripts/qa/android-adb.py" --settle "$adb" "$serial" || { exec 9>&-; return 1; }
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || { exec 9>&-; return 1; }
-    python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
-    adb_bounded -s "$serial" logcat -b all -c >/dev/null
-    rm -rf "$snapshot_dir"
-    python3 "$root/mobile/scripts/qa/android-adb.py" --save-snapshot "$adb" "$serial" "$snapshot_name" || { exec 9>&-; return 1; }
-    touch "$snapshot_ready"
-    echo "qa: saved warm pool golden snapshot $snapshot_name"
-    python3 "$root/mobile/scripts/qa/android-adb.py" --prune-snapshots "$pool_avd_dir" "$snapshot_name" "$pool_avd"
-    delete_stale_snapshot_tags "$serial" "$pool_avd_dir" "$snapshot_name" "$pool_avd"
-  else
-    launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
-    await_warm_pool_boot "$slot" "$serial" || { exec 9>&-; return 1; }
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$serial" || { exec 9>&-; return 1; }
-    python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
-    if ((${android_wifi:?})); then
-      adb_bounded -s "$serial" shell cmd connectivity airplane-mode disable >/dev/null
-      adb_bounded -s "$serial" shell svc wifi enable >/dev/null
-      python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || { exec 9>&-; return 1; }
-    fi
+  lock_warm_pool_snapshot "$avd_home/$pool_avd.avd" "$pool_avd"
+  if ! { [[ -f "$snapshot_ready" ]] && load_warm_pool_snapshot "${boot[@]}"; }; then
+    save_warm_pool_snapshot "${boot[@]}" || exit 1
   fi
-  warm_pool_write_slot_meta "$slot"
   exec 9>&-
+  warm_pool_write_slot_meta "$slot"
 }
 
 release_warm_pool_devices() {

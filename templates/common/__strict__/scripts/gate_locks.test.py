@@ -1,5 +1,7 @@
+import contextlib
 import fcntl
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -1171,6 +1173,7 @@ class EmulatorSpanTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
         self.environment = {"XDG_CACHE_HOME": directory.name}
 
     def span(self):
@@ -1179,21 +1182,104 @@ class EmulatorSpanTests(unittest.TestCase):
 
     def test_the_lock_stays_held_between_the_first_and_the_last_step(self):
         first, second = self.span(), self.span()
-        self.assertTrue(first.enter("android-boot", "android-e2e", lambda *_: False))
+        entry = first.enter("android-boot", "android-e2e", lambda *_: False)
+        self.assertIs(entry, locks.SpanEntry.ENTERED)
         first.leave("android-boot", ends=False)
-        self.assertFalse(second.enter("android-boot", "android-e2e", lambda *_: True))
-        self.assertTrue(first.enter("android-e2e", "android-e2e", lambda *_: True))
+        entry = second.enter("android-boot", "android-e2e", lambda *_: True)
+        self.assertIs(entry, locks.SpanEntry.HOST)
+        entry = first.enter("android-e2e", "android-e2e", lambda *_: True)
+        self.assertIs(entry, locks.SpanEntry.ENTERED)
         first.leave("android-e2e", ends=True)
-        self.assertTrue(second.enter("android-boot", "android-e2e", lambda *_: False))
+        entry = second.enter("android-boot", "android-e2e", lambda *_: False)
+        self.assertIs(entry, locks.SpanEntry.ENTERED)
         second.close()
 
     def test_a_step_that_does_not_belong_to_the_span_waits_for_its_end(self):
         span = self.span()
-        self.assertTrue(span.enter("android-boot", "android-e2e", lambda *_: False))
-        self.assertFalse(span.enter("conformance", "conformance", lambda *_: False))
+        span.enter("android-boot", "android-e2e", lambda *_: False)
+        entry = span.enter("conformance", "conformance", lambda *_: False)
+        self.assertIs(entry, locks.SpanEntry.OWN_STEPS)
         span.leave("android-boot", ends=True)
-        self.assertTrue(span.enter("conformance", "conformance", lambda *_: False))
+        entry = span.enter("conformance", "conformance", lambda *_: False)
+        self.assertIs(entry, locks.SpanEntry.ENTERED)
         span.close()
+
+    def test_the_span_holds_its_slot_until_it_ends_and_every_borrower_is_done(self):
+        leases = locks.SlotLeases(self.root / "slots")
+        browser = rule("emulator-browser", 1)
+        span, other = self.span(), self.span()
+
+        def enter(who):
+            return who.enter(
+                "android-boot",
+                "android-e2e",
+                lambda *_: False,
+                lambda: leases.try_take_each([browser]),
+            )
+
+        self.assertIs(enter(span), locks.SpanEntry.ENTERED)
+        self.assertIs(enter(other), locks.SpanEntry.SLOTS)
+        loans = locks.Loans(span.borrow, preferred=False)
+        with leases.hold([browser], loans) as taken:
+            self.assertEqual(taken[0].slot, leases.slot("emulator-browser", 1))
+            with contextlib.ExitStack() as stack:
+                self.assertIsNone(span.borrow("emulator-browser", stack))
+            span.close()
+            self.assertEqual(leases.free(browser), 0)
+        self.assertEqual(leases.free(browser), 1)
+
+    def test_a_failed_try_for_the_host_lock_gives_the_slot_back(self):
+        leases = locks.SlotLeases(self.root / "slots")
+        browser = rule("emulator-browser", 1)
+        holder, waiting = self.span(), self.span()
+        holder.enter("android-boot", "android-e2e", lambda *_: False)
+        entry = waiting.enter(
+            "android-boot",
+            "android-e2e",
+            lambda *_: False,
+            lambda: leases.try_take_each([browser]),
+        )
+        self.assertIs(entry, locks.SpanEntry.HOST)
+        self.assertEqual(leases.free(browser), 1)
+        holder.close()
+
+    def test_an_own_session_is_recognised_through_a_symlink(self):
+        (self.root / "real").mkdir()
+        (self.root / "link").symlink_to(self.root / "real")
+        environment = {**self.environment, locks.QA_STATE_DIR_ENV: str(self.root / "link/.qa")}
+        lock = locks.EmulatorHostLock.from_environment(environment)
+        lock.path.parent.mkdir(parents=True)
+        for state_dir, own in (("real/.qa", True), ("other/.qa", False)):
+            holder = {"pid": "1", "state_dir": str(self.root / state_dir)}
+            lock.path.write_text(json.dumps(holder))
+            self.assertIs(lock.held_by_own_session(), own)
+
+    def test_the_wait_limit_counts_one_holder_and_the_message_repeats(self):
+        lock = locks.EmulatorHostLock.from_environment(self.environment)
+        limit = lock.wait_seconds
+        first, second = {"pid": "1"}, {"pid": "2"}
+        with unittest.mock.patch.object(locks.time, "monotonic") as clock:
+            clock.return_value = 1000.0
+            wait = locks.HolderWait(limit)
+            self.assertFalse(wait.outlasts(first))
+            self.assertTrue(wait.is_news("busy"))
+            clock.return_value += limit - 1
+            self.assertFalse(wait.outlasts(first))
+            self.assertTrue(wait.is_news("busy"))
+            self.assertFalse(wait.is_news("busy"))
+            self.assertFalse(wait.outlasts(second))
+            clock.return_value += limit - 1
+            self.assertFalse(wait.outlasts(second))
+            clock.return_value += 1
+            self.assertTrue(wait.outlasts(second))
+
+    def test_two_gates_of_one_project_are_two_holders(self):
+        lock = locks.EmulatorHostLock.from_environment(self.environment)
+        holders = []
+        for _ in range(2):
+            os.close(lock.try_take())
+            holders.append(lock.holder())
+        self.assertNotEqual(*holders)
 
     def test_a_gate_inside_a_step_leaves_the_lock_to_the_outer_gate(self):
         environment = {**self.environment, locks.EMULATOR_HOST_ENV: "held"}

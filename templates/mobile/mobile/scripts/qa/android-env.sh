@@ -409,14 +409,19 @@ report_failed_boot() {
 }
 
 wait_for_emulator_boot() {
-  local device="$1" status=0
+  local device="$1" status=0 index
   python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
   report_failed_boot "$device" "$status"
-  if ((status == 1)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]]; then
+  if ((status == emulator_exited_status)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]]; then
     relaunched_emulators[$device]=1
+    index="$(((${device#emulator-} - emulator_port) / 2))"
+    select_avd "$index"
+    if [[ -f "$snapshot_ready" ]]; then
+      echo "qa: $device died while it loaded snapshot $snapshot_name; the next start saves a new one" >&2
+      rm -f "$snapshot_ready"
+    fi
     echo "qa: emulator for $device exited before boot; relaunching it once" >&2
-    select_avd "$(((${device#emulator-} - emulator_port) / 2))"
-    launch_emulator "$(((${device#emulator-} - emulator_port) / 2))" relaunch
+    launch_emulator "$index" relaunch
     status=0
     python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
     report_failed_boot "$device" "$status"

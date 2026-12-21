@@ -12,9 +12,10 @@ maps to for as long as it runs. `python3 gate_locks.py lease RESOURCE -- COMMAND
 for a command run outside the gate.
 
 `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock` is held by whoever runs local
-Android emulators, in a gate or outside one. A gate takes it before every lock above and keeps it
-from the step that boots the emulators to the step that stops them. So no step holds a per-step
-lock while it waits for the emulators of another project.
+Android emulators, in a gate or outside one. A gate takes it together with one slot of each counted
+resource it needs until its emulators stop, or takes none of them and tries again. So whoever has
+the emulators also has its slots, and a waiting gate holds nothing. The gate keeps both from the
+step that boots the emulators to the step that stops them, and takes the per-step locks after them.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ EMULATOR_RESOURCE = "android"
 EMULATOR_HOST = "android-emulators"
 EMULATOR_HOST_ENV = "BAUKIT_GATE_ANDROID_HOST_LOCK"
 EMULATOR_HOST_WAIT_ENV = "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS"
+EMULATOR_HOST_WAIT_SECONDS = 7200.0
+EMULATOR_WAIT_NOTICE_SECONDS = 300.0
 QA_STATE_DIR_ENV = "BAUKIT_QA_STATE_DIR"
 SLOT_NAME = re.compile(r"(.+)\.slot-\d+\.lock")
 DEFAULT_CAPACITY = {"docker-heavy": 2, "emulator-browser": 2}
@@ -467,6 +470,15 @@ def held_resources(text: str) -> frozenset[str]:
     return frozenset(slot_resource(entry) for entry in text.replace(",", " ").split())
 
 
+@dataclass(frozen=True)
+class Loans:
+    """Slots that a step may use although its gate holds them already. `borrow` puts what gives the
+    slot back on the stack and returns the slot, or None when it is in use."""
+
+    borrow: Callable[[str, ExitStack], Path | None]
+    preferred: bool
+
+
 class SlotLeases:
     """Counted resources as `<resource>.slot-<n>.lock` files under one machine-wide directory.
 
@@ -501,13 +513,36 @@ class SlotLeases:
             return descriptor, path
         return None
 
-    def take(self, rule: CountedRule, stack: ExitStack, started: float) -> Lease:
+    def try_take_each(self, rules: list[CountedRule]) -> dict[str, tuple[int, Path]] | None:
+        """Take one slot of each resource that the caller does not hold, or none at all."""
+        slots: dict[str, tuple[int, Path]] = {}
+        for rule in rules:
+            if rule.name in self.held:
+                continue
+            taken = self.try_take(rule)
+            if taken is None:
+                close_slots(slots)
+                return None
+            slots[rule.name] = taken
+        return slots
+
+    def find(self, rule: CountedRule, stack: ExitStack, loans: Loans | None) -> Path | None:
+        if loans is not None and loans.preferred and (path := loans.borrow(rule.name, stack)):
+            return path
+        taken = self.try_take(rule)
+        if taken is not None:
+            descriptor, path = taken
+            stack.callback(os.close, descriptor)
+            return path
+        return loans.borrow(rule.name, stack) if loans is not None else None
+
+    def take(
+        self, rule: CountedRule, stack: ExitStack, started: float, loans: Loans | None
+    ) -> Lease:
         if rule.name in self.held:
             return Lease(rule.name, None, 0)
-        while (taken := self.try_take(rule)) is None:
+        while (path := self.find(rule, stack, loans)) is None:
             time.sleep(LEASE_POLL_SECONDS)
-        descriptor, path = taken
-        stack.callback(os.close, descriptor)
         return Lease(rule.name, path, round(time.monotonic() - started))
 
     def free(self, rule: CountedRule) -> int:
@@ -524,11 +559,16 @@ class SlotLeases:
         return free
 
     @contextmanager
-    def hold(self, rules: list[CountedRule]) -> Iterator[list[Lease]]:
+    def hold(self, rules: list[CountedRule], loans: Loans | None = None) -> Iterator[list[Lease]]:
         """Lease one slot of each resource, in the given order, until the block ends."""
         started = time.monotonic()
         with ExitStack() as stack:
-            yield [self.take(rule, stack, started) for rule in rules]
+            yield [self.take(rule, stack, started, loans) for rule in rules]
+
+
+def close_slots(slots: dict[str, tuple[int, Path]]) -> None:
+    for descriptor, _ in slots.values():
+        os.close(descriptor)
 
 
 class EmulatorHostLock:
@@ -551,7 +591,7 @@ class EmulatorHostLock:
             Path(cache, "baukit", f"{EMULATOR_HOST}.lock"),
             project,
             Path(environment.get(QA_STATE_DIR_ENV) or project / "mobile/.qa"),
-            float(environment.get(EMULATOR_HOST_WAIT_ENV) or "inf"),
+            float(environment.get(EMULATOR_HOST_WAIT_ENV) or EMULATOR_HOST_WAIT_SECONDS),
         )
 
     def try_take(self) -> int | None:
@@ -562,7 +602,12 @@ class EmulatorHostLock:
             os.close(descriptor)
             return None
         os.ftruncate(descriptor, 0)
-        os.write(descriptor, json.dumps({"state_dir": str(self.project)}).encode())
+        holder = {
+            "state_dir": str(self.project),
+            "gate_pid": str(os.getpid()),
+            "started": str(time.time()),
+        }
+        os.write(descriptor, json.dumps(holder).encode())
         return descriptor
 
     def holder(self) -> dict[str, str]:
@@ -575,12 +620,51 @@ class EmulatorHostLock:
     def held_by_own_session(self) -> bool:
         """Whether emulators that this project started outside a gate hold the lock."""
         holder = self.holder()
-        return "pid" in holder and holder.get("state_dir") == str(self.state_dir)
+        state_dir = holder.get("state_dir")
+        if "pid" not in holder or not state_dir:
+            return False
+        return Path(state_dir).resolve() == self.state_dir.resolve()
+
+
+class HolderWait:
+    """How long one holder of the emulator host lock has kept a step waiting. A new holder starts
+    the time again, so a queue of gates never adds up to the limit."""
+
+    def __init__(self, limit: float):
+        self.limit = limit
+        self.holder: dict[str, str] | None = None
+        self.since = 0.0
+        self.announced: dict[str, float] = {}
+
+    def outlasts(self, holder: dict[str, str]) -> bool:
+        now = time.monotonic()
+        if holder != self.holder:
+            self.holder, self.since = holder, now
+        return now - self.since >= self.limit
+
+    def is_news(self, message: str) -> bool:
+        """Whether to print the message: at first, and again after every few minutes."""
+        now = time.monotonic()
+        if now - self.announced.get(message, -EMULATOR_WAIT_NOTICE_SECONDS) < (
+            EMULATOR_WAIT_NOTICE_SECONDS
+        ):
+            return False
+        self.announced[message] = now
+        return True
+
+
+class SpanEntry(Enum):
+    """The result of a try to enter the span: in it, or what is in the way."""
+
+    ENTERED = "entered"
+    OWN_STEPS = "own steps"
+    SLOTS = "slots"
+    HOST = "host"
 
 
 class EmulatorSpan:
-    """The gate's hold on the emulator host lock, from the step that starts emulators to the
-    step that stops them. Steps between the two join it, and no other step does."""
+    """The gate's hold on the emulator host lock and its slots, from the step that starts emulators
+    to the step that stops them. Steps between the two join it, and no other step does."""
 
     def __init__(self, lock: EmulatorHostLock, steps: frozenset[str]):
         self.lock = lock
@@ -592,18 +676,53 @@ class EmulatorSpan:
         self.last = ""
         self.ended = False
         self.users: set[str] = set()
+        self.slots: dict[str, tuple[int, Path]] = {}
+        self.lent: set[str] = set()
+        self.waiting: set[str] = set()
 
-    def enter(self, step: str, last: str, joins: Callable[[str, str], bool]) -> bool:
+    def enter(
+        self,
+        step: str,
+        last: str,
+        joins: Callable[[str, str], bool],
+        take_slots: Callable[[], dict[str, tuple[int, Path]] | None] = dict,
+    ) -> SpanEntry:
+        """Join the open span or open one, without waiting. A failed try leaves nothing held."""
         with self.guard:
             if self.descriptor is None:
+                slots = take_slots()
+                if slots is None:
+                    return SpanEntry.SLOTS
                 self.descriptor = self.lock.try_take()
                 if self.descriptor is None:
-                    return False
+                    close_slots(slots)
+                    return SpanEntry.HOST
+                self.slots = slots
                 self.starter, self.last, self.ended = step, last, False
             elif self.ended or not joins(self.starter, self.last):
-                return False
+                return SpanEntry.OWN_STEPS
             self.users.add(step)
-            return True
+            return SpanEntry.ENTERED
+
+    def borrow(self, resource: str, stack: ExitStack) -> Path | None:
+        """Lend the span's slot to one step at a time. The copied descriptor keeps the slot locked
+        until that step ends, also when the span ends before."""
+        with self.guard:
+            if resource not in self.slots or resource in self.lent:
+                return None
+            descriptor, path = self.slots[resource]
+            self.lent.add(resource)
+            stack.callback(self.take_back, resource, os.dup(descriptor))
+            return path
+
+    def take_back(self, resource: str, descriptor: int) -> None:
+        with self.guard:
+            os.close(descriptor)
+            self.lent.discard(resource)
+
+    def is_user(self, step: str) -> bool:
+        with self.guard:
+            return step in self.users
 
     def leave(self, step: str, *, ends: bool) -> None:
         with self.guard:
@@ -612,10 +731,11 @@ class EmulatorSpan:
             if self.ended and not self.users:
                 self.free()
 
-    def seal(self) -> bool:
-        """End a span that is open while none of its steps runs. The caller then closes it."""
+    def seal(self, starter: str) -> bool:
+        """End the span of this starter if it is open and none of its steps runs. The caller then
+        closes it."""
         with self.guard:
-            if self.descriptor is None or self.ended or self.users:
+            if self.descriptor is None or self.starter != starter or self.ended or self.users:
                 return False
             self.ended = True
             return True
@@ -632,6 +752,8 @@ class EmulatorSpan:
         if self.descriptor is not None:
             os.close(self.descriptor)
             self.descriptor = None
+        close_slots(self.slots)
+        self.slots = {}
 
 
 def held_environment(environment: Mapping[str, str], waits: list) -> dict[str, str]:

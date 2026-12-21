@@ -31,6 +31,7 @@ case "$2" in
     [[ -z "${BOOT_STATUS:-}" ]] || exit "$BOOT_STATUS"
     ;;
   android-e2e)
+    [[ -z "${E2E_STATUS:-}" ]] || exit "$E2E_STATUS"
     note uses emulators
     sleep "${E2E_SECONDS:-0.3}"
     note stops emulators
@@ -41,6 +42,12 @@ case "$2" in
     release_emulator_host
     ;;
   between) sleep "${BETWEEN_SECONDS:-0}" ;;
+  until-*)
+    note runs "$2"
+    until [[ -e "$PWD/$2" ]]; do sleep 0.05; done
+    note ended "$2"
+    ;;
+  fails) exit 4 ;;
   *) note runs "$2"; sleep 0.3; note ended "$2" ;;
 esac
 """
@@ -61,7 +68,7 @@ class GateTestCase(unittest.TestCase):
         self.host_lock = self.root / "cache/baukit/android-emulators.lock"
         (self.root / "steps.sh").write_text(STEPS)
 
-    def gate(self, project, steps=BOOT_AND_E2E, settings="", **environment):
+    def gate(self, project, steps=BOOT_AND_E2E, settings="", wrapper=(), **environment):
         directory = self.root / project
         directory.mkdir(exist_ok=True)
         (directory / "settings.toml").write_text(settings)
@@ -71,6 +78,7 @@ class GateTestCase(unittest.TestCase):
         with (directory / "gate.log").open("a") as log:
             process = start_process(
                 [
+                    *wrapper,
                     sys.executable,
                     str(broker.GATE_SCRIPTS / "gate.py"),
                     "run",
@@ -103,6 +111,9 @@ class GateTestCase(unittest.TestCase):
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         return process
+
+    def finish(self, project, step):
+        (self.root / project / step).touch()
 
     def output(self, project):
         return (self.root / project / "gate.log").read_text()

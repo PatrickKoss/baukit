@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import enum
 import functools
+import itertools
 import json
 import os
 import re
@@ -48,18 +49,22 @@ from gate_locks import (
     CAPACITY_ENV,
     EMULATOR_HOST,
     EMULATOR_HOST_ENV,
+    EMULATOR_HOST_WAIT_ENV,
     EMULATOR_RESOURCE,
     POOL_POLL_SECONDS,
     CorePool,
     CountedRule,
     EmulatorHostLock,
     EmulatorSpan,
+    HolderWait,
     Lease,
+    Loans,
     LockWait,
     Need,
     ResourceLocks,
     ResourceRule,
     SlotLeases,
+    SpanEntry,
     counted_for,
     counted_map,
     describe_waits,
@@ -1148,6 +1153,7 @@ class Runner:
         step = next(item.step for item in self.planned if item.step.name == name)
         return (
             name not in self.status
+            and not (self.span and name in self.span.waiting)
             and all(
                 self.status.get(dependency) == "passed"
                 for dependency in step.after
@@ -1458,59 +1464,173 @@ class Runner:
         wait = self.enter_span(lane, step)
         if wait is None:
             return False
+        if not self.span.is_user(step.name):
+            self.span.modes.pop(step.name, None)
+            return bool(self.run_admitted(lane, step, log, [wait]))
         self.span.modes[step.name] = mode
         try:
             return bool(self.run_admitted(lane, step, log, [wait]))
         finally:
             self.leave_span(step)
 
+    def joins_span(self, name: str, starter: str, last: str) -> bool:
+        """Whether the step runs on the emulators between the span's first and last step."""
+        if name != last and last in self.before and runs_after(name, last, self.before):
+            return False
+        return runs_after(last, name, self.before) or runs_after(name, starter, self.before)
+
     def enter_span(self, lane: str, step: Step) -> LockWait | None:
-        """Wait for the emulator host lock while holding nothing; None when that ended without."""
+        """Wait for the emulator host lock and its slots while holding nothing.
 
-        def joins(starter: str, last: str) -> bool:
-            return runs_after(last, step.name, self.before) or runs_after(
-                step.name, starter, self.before
-            )
-
+        None when that ended without them. A step that uses the emulators this project keeps from
+        outside the gate returns without joining the span.
+        """
         last, _ = TEARDOWNS.get(step.name, (step.name, ""))
         started = time.monotonic()
-        announced = False
-        while not self.span.enter(step.name, last, joins):
-            waited = time.monotonic() - started
-            if self.cancelled.is_set():
-                self.record(step.name, round(waited), INTERRUPTED)
-                return None
-            holder = self.span.lock.holder().get("state_dir", "another project")
-            if waited >= self.span.lock.wait_seconds:
-                print(
-                    f"gate: [{lane}] {step.name} failed: the Android emulators of {holder} still "
-                    f"hold {self.span.lock.path} after {waited:.0f} s",
-                    flush=True,
-                )
-                self.record(step.name, round(waited), "failed waiting for the emulator host lock")
-                return None
-            if not announced:
-                announced = True
-                print(
-                    f"gate: [{lane}] {step.name} waits for the Android emulators of {holder}",
-                    flush=True,
-                )
-                self.stop_own_session(step)
-            self.end_unused_span()
-            time.sleep(CANCEL_POLL_SECONDS)
+        wait = HolderWait(self.span.lock.wait_seconds)
+        replaced: dict[str, str] = {}
+        try:
+            while (entry := self.try_span(step, last)) is not SpanEntry.ENTERED:
+                waited = round(time.monotonic() - started)
+                if self.cancelled.is_set():
+                    self.record(step.name, waited, INTERRUPTED)
+                    return None
+                holder = self.span.lock.holder() if entry is SpanEntry.HOST else {}
+                if holder and self.span.lock.held_by_own_session():
+                    if self.uses_own_session(step):
+                        print(
+                            f"gate: [{lane}] {step.name} uses the emulators that this project "
+                            "started outside the gate",
+                            flush=True,
+                        )
+                        break
+                    if step.name in TEARDOWNS and holder != replaced:
+                        replaced = holder
+                        teardown = TEARDOWNS[step.name][1]
+                        self.run_teardown(step.name, teardown, "found emulators of this project")
+                        continue
+                if entry is SpanEntry.HOST and wait.outlasts(holder):
+                    self.fail_span_wait(lane, step, holder, waited)
+                    return None
+                reason = self.span_wait_reason(entry, holder, step, last)
+                if wait.is_news(reason):
+                    print(f"gate: [{lane}] {step.name} waits for {reason}", flush=True)
+                self.reserve_without(step)
+                time.sleep(CANCEL_POLL_SECONDS)
+        finally:
+            with self.lock:
+                if step.name in self.span.waiting:
+                    self.span.waiting.discard(step.name)
+                    self.update_reserve()
         return LockWait(EMULATOR_HOST, round(time.monotonic() - started))
 
-    def stop_own_session(self, step: Step) -> None:
-        """Stop emulators that this project keeps from a run outside the gate."""
-        if step.name in TEARDOWNS and self.span.lock.held_by_own_session():
-            self.run_teardown(step.name, TEARDOWNS[step.name][1], "found emulators of this project")
+    def try_span(self, step: Step, last: str) -> SpanEntry:
+        return self.span.enter(
+            step.name,
+            last,
+            lambda starter, end: self.joins_span(step.name, starter, end),
+            lambda: self.leases.try_take_each(self.span_rules(step, last)) if self.leases else {},
+        )
+
+    def reserve_without(self, step: Step) -> None:
+        """Keep no cores free for a step that waits for other projects."""
+        with self.lock:
+            if step.name not in self.span.waiting:
+                self.span.waiting.add(step.name)
+                self.update_reserve()
+
+    def span_rules(self, step: Step, last: str) -> list[CountedRule]:
+        """The counted resources that steps still need before the span can end. A step that runs
+        already has its own slot."""
+        rules = {
+            rule.name: rule
+            for item in self.planned
+            if item.step.name == step.name
+            or (
+                not self.has_begun(item.step.name) and runs_after(last, item.step.name, self.before)
+            )
+            for rule in self.step_counted(item.step)
+        }
+        return [rules[name] for name in sorted(rules)]
+
+    def has_begun(self, name: str) -> bool:
+        return name in self.launched or name in self.status or name in self.cached
+
+    def span_wait_reason(
+        self, entry: SpanEntry, holder: dict[str, str], step: Step, last: str
+    ) -> str:
+        if entry is SpanEntry.OWN_STEPS:
+            return f"the emulators that this gate keeps until {self.span.last} ends"
+        if entry is SpanEntry.SLOTS:
+            needed = ", ".join(rule.name for rule in self.span_rules(step, last))
+            return f"a free slot of {needed}"
+        return f"the Android emulators of {holder.get('state_dir', 'another project')}"
+
+    def fail_span_wait(self, lane: str, step: Step, holder: dict[str, str], waited: int) -> None:
+        limit = self.span.lock.wait_seconds
+        print(
+            f"gate: [{lane}] {step.name} failed: the Android emulators of "
+            f"{holder.get('state_dir', 'another project')} still hold {self.span.lock.path} after "
+            f"{limit:g} s; run 'make qa-android-down' there or raise {EMULATOR_HOST_WAIT_ENV}",
+            flush=True,
+        )
+        self.record(step.name, waited, "failed waiting for the emulator host lock")
+
+    def uses_own_session(self, step: Step) -> bool:
+        """Whether the step runs on emulators from outside the gate, because no step of this gate
+        is going to replace them before."""
+        return step.name not in TEARDOWNS and all(
+            starter not in self.names
+            or starter in self.status
+            or starter in self.cached
+            or runs_after(starter, step.name, self.before)
+            for starter in TEARDOWNS
+        )
+
+    @functools.cached_property
+    def previous_in_lane(self) -> dict[str, str]:
+        return {
+            later.name: earlier.name
+            for steps in self.lanes().values()
+            for earlier, later in itertools.pairwise(steps)
+        }
+
+    @functools.cached_property
+    def after(self) -> dict[str, tuple[str, ...]]:
+        return {
+            item.step.name: tuple(name for name in item.step.after if name in self.names)
+            for item in self.planned
+        }
+
+    def can_run(self, name: str) -> bool:
+        """Whether the step runs now or later, unless a step it needs fails until then."""
+        if name in self.cached or name in self.status:
+            return False
+        seen: set[str] = set()
+        pending = [name]
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current in self.previous_in_lane:
+                pending.append(self.previous_in_lane[current])
+            if current in self.cached:
+                continue
+            if self.status.get(current, "passed") != "passed":
+                return False
+            pending.extend(self.after[current])
+        return True
 
     def end_unused_span(self) -> None:
-        """Stop the emulators of a span whose last step will not run in this gate anymore."""
-        last = self.span.last
-        if last in self.names and last not in self.cached and not self.done[last].is_set():
+        """Stop the emulators of a span that no step of this gate is going to use anymore."""
+        if self.span is None or not self.span.is_open():
             return
-        if self.span.seal():
+        starter, last = self.span.starter, self.span.last
+        used = any(
+            self.can_run(name) and self.joins_span(name, starter, last) for name in self.span.steps
+        )
+        if not used and self.span.seal(starter):
             self.tear_down()
             self.span.close()
 
@@ -1529,8 +1649,22 @@ class Runner:
         counted = self.step_counted(step)
         if self.leases is None or not counted:
             return self.run_locked_step(lane, step, log, waits)
-        with self.leases.hold(counted) as leases:
+        with self.leases.hold(counted, self.span_loans(step)) as leases:
             return self.run_locked_step(lane, step, log, [*waits, *leases])
+
+    def span_loans(self, step: Step) -> Loans | None:
+        """Let the span's steps use its slot. A step that the end of the span waits for borrows it
+        when no other slot is free, because holders of the others may wait for that end."""
+        if self.span is None:
+            return None
+        joined = self.span.is_user(step.name)
+
+        def borrow(resource: str, stack: contextlib.ExitStack) -> Path | None:
+            if not joined and not runs_after(self.span.last, step.name, self.before):
+                return None
+            return self.span.borrow(resource, stack)
+
+        return Loans(borrow, preferred=joined)
 
     def run_elsewhere(self, lane: str, step: Step, log: Path) -> bool | None:
         """Run the step on other hosts when preferred or while this one is busy."""
@@ -1777,6 +1911,7 @@ class Runner:
             for thread in started:
                 while thread.is_alive():
                     thread.join(CANCEL_POLL_SECONDS)
+                    self.end_unused_span()
         except KeyboardInterrupt:
             print("gate: interrupted; stopping running steps", flush=True)
             grace = interrupt_grace(self.environment)
