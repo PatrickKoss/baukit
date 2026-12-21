@@ -41,8 +41,13 @@ The next family after a `SignIn` is a run of its own, so `cookie` becomes 0 and 
 model keeps only `nextFam` of it and assumes that both share one IdP session. A sign-in does not revoke the previous refresh token at the IdP. It stays valid there until the IdP expires it,
 but the revoked rows dropped their sealed copy, so nothing can send it any more.
 
-Not modelled: a presentation that fails because the IdP is down, which the service doesn't mark as used, `erase_subject_browser_sessions`, which waits for the open transactions of the subject (`erasure_tests.rs` covers it), and the purge of a family whose idle or absolute lifetime ended, because the
+Not modelled: a presentation that fails because the IdP is down, which the service doesn't mark as used, `erase_subject_browser_sessions` (see below), and the purge of a family whose idle or absolute lifetime ended, because the
 model has no clock.
+
+`erase_subject_browser_sessions` waits for the open transactions of the subject, also for one that is open during the
+IdP call, and then deletes the rows (`erasure_tests.rs`). It does not wait for a request that has no transaction open,
+which is one between the commit of its reservation and `hold`, or between two attempts to store. That request finds the
+family ended and stores nothing (`an_erasure_or_purge_takes_the_reservation_along`).
 
 ## Invariants
 

@@ -14,7 +14,7 @@ storage, so the product's own code is what a trace checks.
 | `Edit` | `outbox.enqueue`: one transaction writes the row and the outbox entry. `coalesce` replaces the entries that wait for the same row |
 | `Submit(edits, rowOnReplay)` | `server.acceptPush`. The server takes newer edits, refuses older ones with its own row and accepts a repeated edit. With `rowOnReplay` it also answers a repeated edit with its row when that one is newer |
 | `Settle` | `local.applySubmittedBatchOutcome` |
-| `Fetch`, `ApplyPage` | `server.servePull`, then `local.applyPullPage` |
+| `Fetch`, `ApplyPage` | `server.servePull`, then `local.applyPullPage`. The device can apply the same page twice |
 | `Rollback` | a local transaction that failed |
 | `Reset` | `fullResync.reset` |
 | `ServerWrite` | `server.seed`, and for one device also an accepted push of the other one |

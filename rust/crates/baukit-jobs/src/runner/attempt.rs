@@ -138,7 +138,12 @@ async fn run_attempt<H: JobHandler, S: JobStore, C: Clock>(
     tokio::pin!(future);
     let timeout = tokio::time::sleep(config.job_timeout);
     tokio::pin!(timeout);
-    let cancellation_poll = wait_for_cancellation(store, job.id, config.cancellation_poll_interval);
+    let cancellation_poll = async {
+        if context.handler.finishes_despite_cancellation(&job.job_type) {
+            std::future::pending::<()>().await;
+        }
+        wait_for_cancellation(store, job.id, config.cancellation_poll_interval).await;
+    };
     tokio::pin!(cancellation_poll);
     let lease = renew_lease_until_lost(
         store,

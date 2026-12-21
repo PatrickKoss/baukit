@@ -333,6 +333,12 @@ and cannot be blank. `%` and `_` match literally.
 
 Pending jobs become cancelled with locks cleared. Running jobs keep their
 lease and receive `cancel_requested_at` for the runner's cancellation path.
+A running job with a request never goes back to pending. An attempt that ends
+with success, a retryable error, a timeout or a deferral ends the job as
+cancelled, also on its last attempt. A permanent error ends it as failed and
+keeps the error text. A handler with `finishes_despite_cancellation` can still record its
+success. `record_failure` returns `None` for the refused retry, so
+a caller other than `WorkerRunner` calls `cancel` next.
 Terminal jobs and other job types stay untouched. `CancellationOutcome`
 reports `cancelled_pending` and `cancellation_requested_running` counts.
 Repeat requests count matching running jobs again. Changes become visible

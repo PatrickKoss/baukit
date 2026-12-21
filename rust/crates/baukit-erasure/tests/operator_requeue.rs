@@ -23,26 +23,26 @@ use jiff::{SignedDuration, Timestamp};
 use postgres_database::database;
 use uuid::Uuid;
 
-type TestError = Box<dyn Error>;
+pub(crate) type TestError = Box<dyn Error>;
 
-const SUBJECT: &str = "alice";
-const PROVIDER: &str = "test";
+pub(crate) const SUBJECT: &str = "alice";
+pub(crate) const PROVIDER: &str = "test";
 const KEY: &str = "operator-requeue-key-01";
-const MAX_ATTEMPTS: u32 = 2;
-const WORKER: &str = "requeue-worker";
-const LEASE: Duration = Duration::from_secs(60);
+pub(crate) const MAX_ATTEMPTS: u32 = 2;
+pub(crate) const WORKER: &str = "requeue-worker";
+pub(crate) const LEASE: Duration = Duration::from_secs(60);
 
-const DELETED: (u16, bool) = (204, false);
+pub(crate) const DELETED: (u16, bool) = (204, false);
 const MISSING: (u16, bool) = (404, true);
-const UNAVAILABLE: (u16, bool) = (503, false);
+pub(crate) const UNAVAILABLE: (u16, bool) = (503, false);
 const REJECTED: (u16, bool) = (403, false);
 const CREDENTIAL_REFUSED: (u16, bool) = (401, false);
 
 /// A provider that gives every deletion the same HTTP status and missing-user body.
-struct Provider(Mutex<(u16, bool)>);
+pub(crate) struct Provider(Mutex<(u16, bool)>);
 
 impl Provider {
-    fn answers(&self, reply: (u16, bool)) {
+    pub(crate) fn answers(&self, reply: (u16, bool)) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = reply;
     }
 }
@@ -54,7 +54,7 @@ impl IdentityAccountDeleter for Provider {
     }
 }
 
-struct NoProduct;
+pub(crate) struct NoProduct;
 
 impl ProductErasure<MemoryUnitOfWork> for NoProduct {
     async fn erase(&self, _: &mut MemoryUnitOfWork, _: &str) -> Result<(), sqlx::Error> {
@@ -69,7 +69,7 @@ impl ProductErasure<PgUnitOfWork> for NoProduct {
 }
 
 /// The job store of one erasure store, with the operator's requeue.
-trait Operator {
+pub(crate) trait Operator {
     type Jobs: JobStore;
 
     fn jobs(&self) -> Self::Jobs;
@@ -117,14 +117,14 @@ impl Operator for PostgresErasureStore {
 }
 
 /// One subject's erasure with its identity job and worker.
-struct Erasure<S: Operator> {
-    store: S,
-    jobs: S::Jobs,
-    handler: IdentityDeletionHandler<Arc<Provider>, S>,
-    provider: Arc<Provider>,
-    operation_id: Uuid,
-    job_id: Uuid,
-    now: Timestamp,
+pub(crate) struct Erasure<S: Operator> {
+    pub(crate) store: S,
+    pub(crate) jobs: S::Jobs,
+    pub(crate) handler: IdentityDeletionHandler<Arc<Provider>, S>,
+    pub(crate) provider: Arc<Provider>,
+    pub(crate) operation_id: Uuid,
+    pub(crate) job_id: Uuid,
+    pub(crate) now: Timestamp,
 }
 
 impl<S> Erasure<S>
@@ -134,7 +134,7 @@ where
     NoProduct: ProductErasure<S::UnitOfWork>,
 {
     /// An erasure whose inline attempt found the provider down.
-    async fn pending(store: S) -> Result<Self, TestError> {
+    pub(crate) async fn pending(store: S) -> Result<Self, TestError> {
         let provider = Arc::new(Provider(Mutex::new(UNAVAILABLE)));
         let service = ErasureService::new(
             store.clone(),
@@ -170,7 +170,7 @@ where
     }
 
     /// Claims the job and runs the handler. The job runner has not recorded a failure yet.
-    async fn handle(&mut self) -> Result<(JobLease, Result<(), JobError>), TestError> {
+    pub(crate) async fn handle(&mut self) -> Result<(JobLease, Result<(), JobError>), TestError> {
         let types = [IDENTITY_DELETE_JOB_TYPE];
         let claimed = self.jobs.claim(WORKER, &types, self.now, LEASE).await?;
         let job = claimed.ok_or("no identity job to claim")?;
@@ -183,7 +183,7 @@ where
 
     /// One worker attempt, recorded the way the job runner does. Returns the attempt number and
     /// whether it succeeded.
-    async fn attempt(&mut self) -> Result<(u32, bool), TestError> {
+    pub(crate) async fn attempt(&mut self) -> Result<(u32, bool), TestError> {
         let (lease, handled) = self.handle().await?;
         let Err(error) = handled else {
             return Ok((lease.attempt, true));
@@ -201,7 +201,7 @@ where
         self.assert_state(ErasureState::Failed, false).await
     }
 
-    async fn requeue(&self) -> Result<(), TestError> {
+    pub(crate) async fn requeue(&self) -> Result<(), TestError> {
         let requeued = self
             .store
             .requeue(IDENTITY_DELETE_JOB_TYPE, &[self.job_id], self.now)
@@ -211,7 +211,11 @@ where
     }
 
     /// The stored receipt, and whether a session that logged in after the fence is admitted.
-    async fn assert_state(&self, state: ErasureState, admitted: bool) -> Result<(), TestError> {
+    pub(crate) async fn assert_state(
+        &self,
+        state: ErasureState,
+        admitted: bool,
+    ) -> Result<(), TestError> {
         let receipt = self.store.status(SUBJECT, self.operation_id).await?;
         let receipt = receipt.ok_or("the operation is gone")?;
         assert_eq!(receipt.status, state);
@@ -255,7 +259,7 @@ where
     failed.assert_state(ErasureState::Completed, true).await
 }
 
-async fn memory() -> Result<MemoryErasureStore, TestError> {
+pub(crate) async fn memory() -> Result<MemoryErasureStore, TestError> {
     Ok(baukit_erasure::test_support::started_memory_store(MemoryJobStore::new()).await?)
 }
 
@@ -433,7 +437,7 @@ async fn postgres_crash_before_the_job_fails_leaves_the_erasure_to_the_next_atte
     assert_crash_before_the_job_fails_is_retried(store).await
 }
 
-async fn insert_operation(
+pub(crate) async fn insert_operation(
     pool: &sqlx::PgPool,
     state: &str,
     job_status: &str,
@@ -467,14 +471,14 @@ async fn insert_operation(
     Ok(id)
 }
 
-async fn state(pool: &sqlx::PgPool, id: Uuid) -> Result<(String, String), sqlx::Error> {
+pub(crate) async fn state(pool: &sqlx::PgPool, id: Uuid) -> Result<(String, String), sqlx::Error> {
     sqlx::query_as("SELECT state, response->>'status' FROM erasure_operations WHERE id = $1")
         .bind(id)
         .fetch_one(pool)
         .await
 }
 
-fn both(state: &str) -> (String, String) {
+pub(crate) fn both(state: &str) -> (String, String) {
     (state.into(), state.into())
 }
 

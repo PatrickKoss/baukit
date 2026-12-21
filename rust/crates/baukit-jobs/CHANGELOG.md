@@ -4,6 +4,17 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A cancelled job no longer runs again after a failed attempt. When an attempt ended with a retryable error, a timeout or an exhausted attempt budget after `request_cancellation`, `record_failure` dropped the request, and the job went back to `pending` or ended `failed`. It now ends `cancelled`, and `worker_job_runs_total` counts `cancelled` instead of `retry` or `failure`. A permanent error still ends the job as `failed` with its error text.
+- `JobStore::record_failure` returns `None` for a retryable failure of a job with a cancellation request, as `complete` and `release` already refuse such a job. `WorkerRunner` then calls `cancel`. Code that calls `record_failure` itself does the same, otherwise the job ends `cancelled` when its lease expires.
+- A job whose code ended a lent transaction has its own error text, `code that was lent a transaction ended it`. Before, it read `the database client rejected a query or a row`, which hid the cause.
+
+### Added
+
+- `JobHandler::finishes_despite_cancellation` and `PostgresJobStore::complete_lease_despite_cancellation_in_transaction`, for work that cannot be undone: the attempt is not dropped on a cancellation request and can still record its success. The default stays `false`. A handler that wraps another one forwards the method.
+- `MemoryJobStore::fail_cancelled`, `complete_despite_cancellation` and `owns_lease_despite_cancellation`, the same behavior for tests.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

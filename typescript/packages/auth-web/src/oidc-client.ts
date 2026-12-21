@@ -145,15 +145,21 @@ export class OidcClient {
     );
   }
 
+  /** Whether the current URL is an answer of the provider that `completeCallback()` did not take yet. */
+  public hasCallback(): boolean {
+    const url = new URL(this.environment.currentUrl());
+    return isRedirectTarget(url, this.config.redirectUri) && hasCallbackParameters(url);
+  }
+
   /**
    * Strips the callback parameters from the URL and checks state and issuer.
    * Returns `undefined` when the current URL is not a callback on the configured redirect URI.
    */
   public completeCallback(): AuthorizationCallback | undefined {
-    const callback = new URL(this.environment.currentUrl());
-    if (!isRedirectTarget(callback, this.config.redirectUri) || !hasCallbackParameters(callback)) {
+    if (!this.hasCallback()) {
       return undefined;
     }
+    const callback = new URL(this.environment.currentUrl());
     const code = callback.searchParams.get('code');
     const returnedState = callback.searchParams.get('state');
     const returnedIssuer = callback.searchParams.get('iss');

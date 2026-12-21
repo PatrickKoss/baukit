@@ -1,0 +1,89 @@
+import type { AuthorizationCallback } from './oidc-client.js';
+import type { BrowserSessionEnvironment, IssuedSession } from './browser-session-support.js';
+import { isRetryableStatus } from './logout-request.js';
+import { OidcError } from './oidc-errors.js';
+import { requiredUrl } from './oidc-helpers.js';
+import { readIssuedSession } from './session-response.js';
+import { withAbort } from './session-turns.js';
+
+export const BROWSER_SESSION_PATH = '/auth/session';
+export const BROWSER_SESSION_HEADER = 'X-Baukit-Session';
+
+const HTTP_UNAUTHORIZED = 401;
+/** The refresh POST is aborted after this long so a hanging backend cannot hold the refresh lock. */
+export const REFRESH_TIMEOUT_MS = 10_000;
+/** As long as one logout attempt: the backend can wait for its lock and then for the identity provider. */
+const EXCHANGE_TIMEOUT_MS = 20_000;
+
+/** The `/auth/session` routes. Their answers set or delete the HttpOnly cookie. */
+export class SessionBackend {
+  private readonly baseUrl: string;
+
+  public constructor(
+    apiBaseUrl: string,
+    private readonly fetch: BrowserSessionEnvironment['fetch'],
+  ) {
+    this.baseUrl = `${requiredUrl(apiBaseUrl, 'API base URL').replace(/\/+$/u, '')}${BROWSER_SESSION_PATH}`;
+  }
+
+  /** Redeems the code. `onAnswer` runs when the backend answered, also with an error. */
+  public exchange(callback: AuthorizationCallback, onAnswer: () => void): Promise<IssuedSession> {
+    return withAbort(EXCHANGE_TIMEOUT_MS, async (signal) => {
+      const failed = () => new OidcError('token_exchange_failed');
+      const response = await this.post('exchange', signal, callback).catch(() => {
+        throw failed();
+      });
+      onAnswer();
+      if (!response.ok) {
+        throw new OidcError('token_exchange_failed', { status: response.status });
+      }
+      return readSession(response, signal, failed);
+    });
+  }
+
+  /** Resolves `undefined` when the backend says that the session ended. */
+  public refresh(): Promise<IssuedSession | undefined> {
+    return withAbort(REFRESH_TIMEOUT_MS, async (signal) => {
+      const failed = () => new OidcError('refresh_failed', { retryable: true });
+      const response = await this.post('refresh', signal).catch(() => {
+        throw failed();
+      });
+      if (response.status === HTTP_UNAUTHORIZED) return undefined;
+      if (!response.ok) {
+        throw new OidcError('refresh_failed', {
+          status: response.status,
+          retryable: isRetryableStatus(response.status),
+        });
+      }
+      return readSession(response, signal, failed);
+    });
+  }
+
+  public logout(signal: AbortSignal): Promise<Response> {
+    return this.post('logout', signal);
+  }
+
+  private post(endpoint: string, signal: AbortSignal, body?: object): Promise<Response> {
+    return this.fetch(`${this.baseUrl}/${endpoint}`, {
+      method: 'POST',
+      signal,
+      credentials: 'include',
+      cache: 'no-store',
+      headers:
+        body === undefined
+          ? { [BROWSER_SESSION_HEADER]: '1' }
+          : { [BROWSER_SESSION_HEADER]: '1', 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+}
+
+function readSession(
+  response: Response,
+  signal: AbortSignal,
+  failed: () => OidcError,
+): Promise<IssuedSession> {
+  return readIssuedSession(response).catch((error: unknown) => {
+    throw signal.aborted ? failed() : error;
+  });
+}

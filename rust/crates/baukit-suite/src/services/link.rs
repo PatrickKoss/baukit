@@ -7,7 +7,7 @@ use url::Url;
 
 use super::link_trace::Step;
 use super::*;
-use crate::adapters::postgres::{SuiteTransaction, require_open};
+use crate::adapters::postgres::{SuiteTransaction, lend, take_back};
 use crate::secrets::{PKCE_VERIFIER, seal};
 
 pub struct SuiteLinkService<P: SuitePorts> {
@@ -615,12 +615,13 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ) -> Result<(), SuiteServiceError> {
         let since = now.to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
             - SignedDuration::from_hours(24 * i64::from(self.context.initial_replay_days));
+        lend(tx).await?;
         let events = self
             .context
             .replay
             .replay_since(tx, link.user_id, since)
             .await?;
-        require_open(tx).await?;
+        take_back(tx, "SuiteReplaySource::replay_since").await?;
         self.context
             .outbox
             .enqueue_replay_in_transaction(tx, link.user_id, link.id, since, now, &events)

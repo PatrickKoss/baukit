@@ -57,7 +57,7 @@ export interface SignedOutMessage {
 }
 
 export type SessionMessage = (({ readonly type: 'session' } & IssuedSession) | SignedOutMessage) & {
-  /** The session the message is about. Tabs of an older version do not send it. */
+  /** The sign-in that the message is about. Tabs of an older version do not send it. */
   readonly generation?: number;
 };
 
@@ -121,7 +121,9 @@ export function readSessionMessage(value: unknown): SessionMessage | undefined {
 }
 
 function readGeneration(value: unknown): Pick<SessionMessage, 'generation'> {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? { generation: value } : {};
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? { generation: value }
+    : {};
 }
 
 /**

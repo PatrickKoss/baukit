@@ -57,7 +57,7 @@ logout or by a rejected refresh.
 `ClerkWebClient` and `WorkOsWebClient` follow the same rule. They wait 10 seconds for the SDK to load
 and 10 for its sign-out. Without an answer from Clerk, `logout()` rejects and the account stays signed
 in. When another account signs in during the sign-out, `logout()` resolves `false`, and a `logout()` of the
-new account runs on its own. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
+new account runs on its own, also while the `onSignedOut` of the old one still runs. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
 the account is signed out on this device while the session at WorkOS can go on. `clearSession()` ends only the local state and leaves the
 backend session open.
 
@@ -72,8 +72,11 @@ Session calls are the only calls with `credentials: 'include'`. Each sends `X-Ba
   `account()` reads it, so an offline reload can open the right local profile. `hasSession()` is
   true while a token is in memory or the hint exists.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
-  `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one. Neither
+  `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one.
+  `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began. None of them
   names an account.
+- `sessionStorage[<storageKeyPrefix>:unfinished-sign-in]` is set from the callback until the backend answered it.
+  It is a flag without the code or the verifier.
 - `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier` between
   `login()` and the callback.
 - `localStorage[<storageKeyPrefix>:force-login]` is `1` after `clearSession({ reason:
@@ -91,6 +94,12 @@ that was waiting for the lock takes that token instead of refreshing. Sign-out, 
 `onSessionExpired`. Without Web Locks each tab refreshes on its own and the backend's 10-second
 grace window answers the loser. Call `dispose()` to close the channel.
 
+Each message carries the number of the sign-in it belongs to, and a tab ignores messages about an earlier
+sign-in. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
+after the answer, the tab waits up to 2 seconds for the message of the other tab, so it learns about
+`profile_erased`, and otherwise reports `signed_out`. Without Web Locks one case stays open. When a tab clears the
+session and signs in again while another tab still refreshes the old one, the later answer sets the cookie.
+
 `logout()` and the code exchange of `handleCallback()` take the same lock. Each answer of the backend sets
 or deletes the one session cookie of the browser, so a late answer to an old request would delete the cookie
 of a new sign-in. A sign-in therefore waits for a running refresh or logout, for 45 seconds at most, and then
@@ -98,6 +107,15 @@ goes on without the lock. That limit matters when the browser froze the tab that
 itself lasts 20 seconds at most and then rejects with `token_exchange_failed`. Without Web Locks a sign-in
 does not wait. A tab that still runs a version before 0.51.4 does not take the lock for its logout, so
 there the late answer stays possible until that tab reloads.
+
+The wait and the exchange can last 65 seconds together. Read `hasCallback()` before `handleCallback()` and show that
+the sign-in finishes. The client drops the code when it takes the callback, so a reload during the wait cannot go
+on with it. The next `handleCallback()` rejects once with `token_exchange_failed`, and the account from before stays
+signed in. `clearSession()` in the same tab stops the waiting sign-in, and `handleCallback()` resolves `false`.
+
+The tabs keep the account hint and three counters in `localStorage`. Product code that clears `localStorage` signs
+each tab out at its next refresh with the reason `signed_out`, while the backend session stays. Use `logout()` to end
+the session and `clearSession()` to drop only the local state.
 
 When another tab signs in as another account, this tab takes the new token and emits
 `onSessionExpired` with the reason `account_changed`. The old account's session is over here and the

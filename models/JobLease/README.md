@@ -5,17 +5,19 @@ cancellation. Settles F-05.
 
 ## What maps to what
 
-| Model | Code (`rust/crates/baukit-jobs/src/store.rs`) |
+| Model | Code (`rust/crates/baukit-jobs/src`) |
 |---|---|
-| `Claim` | `claim`: the candidate CTE and `attempts = attempts + 1`, `locked_by`, `locked_until` |
+| `Claim` | `store/claim.rs` `claim_on`: the candidate and `attempts = attempts + 1`, `locked_by`, `locked_until` |
 | `StopWaiting` | `runner.rs` `claim_one`: `store_call_timeout` passes while the claim is in flight, and `ClaimInFlight` keeps it |
 | `LateClaim`, `LateClaimEmpty` | that claim commits after the timeout, or finds no job or fails |
-| `Sweep` | the two sweeps at the top of `claim` (expired and cancel requested, expired and exhausted) |
+| `Sweep` | the two sweeps at the top of `claim_on` (expired and cancel requested, expired and exhausted) |
 | `Expire` | time passing `locked_until` while a handler stalls |
-| `Owns` | `owned_lease_predicate`: `status = 'running' AND locked_by = $2 AND locked_until > $3` |
+| `Owns` | `owned_lease_predicate!` in `store/lease.rs`: `status = 'running' AND locked_by = $2 AND locked_until > $3` and the attempt; `lease_predicate_holds` in `lease.rs` mirrors it |
 | `CompleteOwns` | `Owns` plus `cancel_requested_at IS NULL`, the extra condition `finish_on` adds for a success |
+| `FailOwns` | `Owns`, and for a retryable failure `cancel_requested_at IS NULL`, the extra condition of `record_failure` |
+| `GiveUp` | `runner/attempt.rs` `cancel_after_lost_transition`: after a refused write the runner calls `cancel` with the same lease when a cancellation is requested |
 | `Complete`, `Fail`, `Cancel` | `complete`/`finish_on`, `record_failure`, `cancel`; a failed predicate is `LeaseLost` in `runner.rs` |
-| `RequestCancel` | `request_cancellation` (`cancellation_assignments`) |
+| `RequestCancel` | `request_cancellation` (`cancellation_assignments!` in `store.rs`) |
 
 Fixed design: `Owns` also requires `attempts = <the slot's attempt>`, the attempt number in every terminal
 write predicate. A slot also keeps a claim that outlived its timeout as its only one, so it receives the job
@@ -29,6 +31,8 @@ when the claim commits.
 - `AttemptsBounded`: `attempts <= max_attempts`.
 - `EveryAttemptReceived`: every attempt the row counts reached a slot that can run it. `received` counts the
   claims a slot got the result of.
+- `CancelNeverLost`: only the end of the job clears a cancellation request, and no attempt starts after it. Before
+  0.51.4 a retryable failure put the job back to `pending` without the request, and the job ran again.
 - `PendingEventuallyClaimed` (liveness): `status = pending ~> status # pending`, under weak fairness on
   "some idle slot claims" and on each slot finishing its attempt. Expiry and cancellation are not fair.
 
@@ -78,11 +82,11 @@ The split is sound because the model is one row and nothing in the store couples
 - The clock is shared and only moves forward. In each job's part, the silent `Expire` covers the moment
   that row's lease ran out.
 - Worker slots are where jobs meet, and a slot holds at most one lease at a time across all jobs. A slot
-  claims only when it is idle and keeps the lease until it logs `Complete`, `Fail` or `Cancel` for it, or
-  for good if it stalls. So while a slot holds a lease on job A, it logs nothing for any other job. In
-  A's part it is the model slot that holds that attempt, and in every other part it looks idle. Per
-  part, the leases held at once never outnumber the real slots per worker id (two for `w1`, one for
-  `w2`), which is all `Claim(s)`'s `held[s] = 0` needs.
+  claims only when it is idle and keeps the lease until it logs `Complete`, `Fail` or `Cancel` for it, a
+  refused write and the `Cancel` that may follow it included, or for good if it stalls. So while a slot
+  holds a lease on job A, it logs nothing for any other job. In A's part it is the model slot that holds
+  that attempt, and in every other part it looks idle. Per part, the leases held at once never outnumber
+  the real slots per worker id (two for `w1`, one for `w2`), which is all `Claim(s)`'s `held[s] = 0` needs.
 
 The split gives up one check. Across parts, nothing proves that the same slot did not hold leases on two
 jobs at once. The test cannot do that, because `Option<JobLease>` per slot rules it out.
@@ -144,6 +148,9 @@ model keeps `cancelReq` so a holder that saw the request can still log its refus
 
 Not emitted:
 
+- `complete_lease_despite_cancellation_in_transaction`, which completes an owned lease although a cancellation is
+  requested. Only the identity deletion of `baukit-erasure` uses it. The triggers of that crate also end its jobs as
+  `failed` where this model says `cancelled`; `ErasureSaga` models both.
 - the two `request_cancellation_by_key*_in_transaction` methods. A test that writes traces must use
   `request_cancellation`.
 - `heartbeat` (extends `locked_until`; `TraceSchema` has no heartbeat event), `release` (deferral, which can lower `attempts`),
@@ -158,6 +165,10 @@ has the same condition as `CompleteOwns`: once a cancellation is requested, the 
 refused, and a trace that logs it as owned is rejected (`complete_after_cancel_request_rejected_at_3`).
 A repeated cancellation request on a running row only moves `cancel_requested_at`, so `RequestCancel` on
 a row that already has one is a stutter step.
+
+`record_failure` has the same condition for a retryable failure, `FailOwns` in the model: the holder's `Fail` is
+refused, also on the last attempt, and the runner's `Cancel` follows. A trace that logs the retry as owned is rejected
+(`retry_after_cancel_request_rejected_at_3`). A permanent failure is recorded despite the request.
 
 ### Golden traces
 
@@ -174,6 +185,8 @@ a row that already has one is a stutter step.
 | `traces/unknown_args_key_invalid_at_1.ndjson` | invalid at 1 | a Claim with an extra `node` arg |
 | `traces/missing_owned_invalid_at_3.ndjson` | invalid at 3 | a Cancel without the required `owned` arg |
 | `traces/complete_after_cancel_request_rejected_at_3.ndjson` | rejected at 3 | the holder's `Complete` is logged as owned after a cancellation request |
+| `traces/retry_after_cancel_request_refused.ndjson` | accepted | a retryable failure after a cancellation request is refused, then the holder cancels |
+| `traces/retry_after_cancel_request_rejected_at_3.ndjson` | rejected at 3 | the same failure logged as owned: the job is `pending` again and its request is gone |
 | `traces/p10_seed2_stale_complete_rejected_at_50.ndjson` | rejected at 50 | F-05 from the real store, 15 jobs interleaved: P-10 seed 2 with the attempt number removed from the lease predicates. Attempt 1 of `w1` completes as owned after `w1` reclaimed the job as attempt 3 |
 
 With `Design = "current"` the F-05 trace is accepted, which shows the rejection comes from the attempt

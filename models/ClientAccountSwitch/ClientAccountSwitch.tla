@@ -10,7 +10,7 @@
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `ELSE t = req[r].carries` -> `ELSE TRUE`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `TokensDecide /\ token \in {None, req[r].carries}` -> `TokensDecide /\ token \in {None}`
-\* Synced: 7c6fe2f2190a324c9d0c8f50fc4b5e365a4aa174
+\* Synced: 74ad57f0c56135ff4f68659443a7cfd297527256
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
    Next to it the services that follow the signed-in account: the store user,
@@ -170,12 +170,14 @@ LocalErase(s) ==
 \* api-runtime fires onProfileErased; the template calls handleProfileErased
 \* and clearSession.
 \* Current: no subject, no session check; erases lastSelectedPartition.
-\* Fixed: dropped if the request's generation is stale; erases only its subject.
+\* Fixed: dropped if another account is signed in; erases only its subject. A
+\* new sign-in of the same account does not count, because the runtime compares
+\* the accounts and not the sessions.
 Respond ==
     /\ inflight # NoReq
     /\ inflight' = NoReq
     /\ LET s == inflight.subj
-           stale == inflight.gen # gen
+           stale == token \notin {None, s}
        IN IF ~serverErased[s] \/ (Design = "fixed" /\ stale)
           THEN UNCHANGED <<token, gen, active, pending, partition, outbox, badErase>>
           ELSE LET victim == IF Design = "fixed" THEN s ELSE lastSel IN

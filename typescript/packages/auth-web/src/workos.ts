@@ -61,6 +61,7 @@ export class WorkOsWebClient extends VendorClient {
       const token = await sdk.getAccessToken(options);
       return this.local.user === user ? token : undefined;
     } catch (cause) {
+      if (this.local.user !== user) return undefined;
       if (
         cause instanceof LoginRequiredError ||
         (cause instanceof RefreshError && !cause.isTransient)

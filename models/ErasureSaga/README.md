@@ -8,23 +8,38 @@ account it still has. Settles F-40 and F-42.
 
 | Model | Code (`rust/crates/baukit-erasure/src`) |
 |---|---|
-| `EraseLock` | `erase`: key lock, replay check, `guard_subject` (subject advisory lock, `REJECTED_SESSION_SQL`) |
+| `EraseLock` | `erase`: key lock, replay check, `lock_subjects`, then `guard` (subject advisory lock, `REJECTED_SESSION_SQL`) |
 | `EraseProduct` | `product.erase`: the DELETE sees rows committed at that point |
-| `EraseCommit` | operation row, fence (`erased_at = now()`), job enqueue, commit |
-| `EraseCrash` | any error or crash before commit (rollback) |
-| `Inline` | `inline`: only an unclaimed job; success completes the operation and deletes the job |
-| `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer (a `5xx`, a `429`, or a `401` that refuses the deletion credential) with attempts left requeues the job; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry` |
+| `EraseCommit` | operation row, fence (`erased_at` from the store's clock, read after `product.erase`), job enqueue, commit |
+| `EraseCrash` | any error or crash before commit (rollback), also a unit of work that `require_open` refuses after `further_subjects`, `product.erase` or the audit hook |
+| `Inline` | `inline`: the provider call, then `complete_reserved` completes the operation and deletes the job, only while no worker claimed it. A timeout, or a completion transaction that fails, leaves both pending although the account can be gone |
+| `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer (a `5xx`, a `429`, or a `401` that refuses the deletion credential) or a completion transaction that fails requeues the job while attempts are left; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry`, before or after the provider deleted the account |
 | `OperatorRequeue` | `PostgresJobStore::requeue_failed` puts the failed job back to pending with zero attempts, and the `erasure_job_failed` trigger (migration 0004) returns the operation to pending in the same transaction |
-| `Accepts` | `egress.rs` `deletion_outcome`, which `api.rs` and `keycloak.rs` call, and `kernel.rs` `deletion_status_outcome`: a 404 counts only with the provider's "user not found" body |
-| `RequestCheck`, `RequestWrite` | `reject_fenced_subject` then a separate insert (lock-free) |
-| `RequestGuarded` | `guard_subject` and the insert in one transaction under the subject lock |
-| `Login`, `Tick` | a new IdP login (`auth_time`), DB time passing |
+| `OperatorCancel` | any `request_cancellation*` of `PostgresJobStore`. The `erasure_job_cancelled` trigger (migration 0007) ends a pending job as `failed` instead of `cancelled`, and `erasure_job_failed` fails the operation in the same transaction. A running job only gets the mark: `finishes_despite_cancellation` lets the attempt go on, and `complete_lease` records a deleted account. Any other end of the attempt fails the job |
+| `Accepts` | `kernel::deletion_status_outcome`, which the deleters in `api.rs` and `keycloak.rs` reach through `deletion_outcome` in `egress.rs`: `2xx`, or a 404 whose body names a missing user |
+| `AccountAfter` | what the DELETE did at the provider. The provider can delete the account and the caller gets no answer |
+| `RequestCheck`, `RequestWrite` | the request path before F-42: `reject_fenced_subject` then a separate insert (lock-free) |
+| `RequestGuarded` | `guard_subject` and the insert in one transaction under the subject lock: `begin_guarded_write`, and inside `with_write_fence` also `begin_fenced_write` and `try_begin_fenced_write` |
+| `Login`, `Tick` | a new IdP login (`auth_time`), time passing. A token refresh is no `Login`, because it keeps `auth_time` |
 
-Fixed design, which is the code: `Accept404 = "missingBody"` (404 counts only with the provider's "user not found" body, K-23)
-and `Requests = "guarded"` (product writes run `guard_subject` in their own transaction). Not modelled: the
-hash keys of fences and operations, whose rotation `tests/key_rotation.rs` covers,
-`OperatorFence` (`fence_as_operator_in_transaction`), which adds a fence without product erasure, and the
-fences of `ProductErasure::further_subjects`, which have no operation of their own.
+The code: `Accept404 = "missingBody"` (404 counts only with the provider's "user not found" body, K-23)
+and `Requests = "guarded"` (product writes run `guard_subject` in their own transaction). Not modelled:
+
+- The hash keys of fences and operations, whose rotation `tests/key_rotation.rs` covers.
+- `OperatorFence` (`fence_as_operator_in_transaction`), which adds a fence without product erasure.
+- Further subjects. `erase` locks and fences them in its transaction but starts no operation and no identity
+  deletion for them. `tests/further_subjects.rs` covers them.
+- A hook that commits the lent transaction itself. The deletes it made stay, `require_open` refuses the unit
+  of work, and the subject has no fence and no operation until the client erases again. `tests/lent_transaction.rs`
+  covers the refusal.
+- A write that begins outside `with_write_fence` or on another task. It takes no lock and checks no fence, as in
+  the design before F-42.
+- An attempt that gives its claim back: a deferral, or a retryable failure while the worker shuts down. The job
+  is pending again with the attempts it had before the claim. `max_deferrals` bounds the deferrals.
+- Purging the failed identity job. The operation stays `failed` and there is nothing left to requeue.
+- Clock skew. The model compares `auth_time` and `erased_at` on one clock. In production the first comes from the
+  IdP and the second from the api process. An IdP clock that runs ahead can date a login from just before the
+  erasure after it.
 
 ## Properties
 
@@ -33,8 +48,13 @@ fences of `ProductErasure::further_subjects`, which have no operation of their o
 - `NoStaleAdmission`: no product write commits for a session the fence rejects.
 - `FailedMeansNoRetry`: the operation is `failed` exactly while its job is `failed`. Without the 0004 trigger a
   requeued job runs while its operation stays `failed`, and nothing can complete the erasure.
-- `OperationEnds` (liveness): `op = pending ~> op \in {completed, failed}`, under weak fairness on claim,
-  worker deletion and the inline attempt. Lease expiry, crashes and operator requeues are unfair; the bounded attempt count
+- `PendingHasJob`: a `pending` operation has a pending or running job. Without the 0007 trigger a cancelled job
+  left its operation `pending` for good.
+- `CancelEndsJob`: once a running job has a cancellation request, its attempt ends the job as done or failed. It
+  never goes back to pending, because `record_failure` refuses the retry and the runner cancels the job.
+- `OperationEnds` (liveness): `op = pending ~> op \in {completed, failed}`, under weak fairness on claim and
+  worker deletion. The inline attempt is unfair, because its process can die right after the commit.
+  Lease expiry, crashes, cancellations and operator requeues are unfair; the bounded attempt count
   makes a persistent failure end in `failed`, and a requeue starts the count again.
 
 ## Configs
@@ -47,7 +67,7 @@ fences of `ProductErasure::further_subjects`, which have no operation of their o
 
 `MaxTime = 2`, `MaxAttempts = 2`.
 
-## Counterexamples on the earlier code
+## Counterexamples on the code before the fixes
 
 F-40: the erase locks, deletes the product rows and commits a pending operation and the fence. The inline
 attempt calls the IdP, which answers 404 because the base URL is wrong. The deleter treats it as success,
@@ -101,6 +121,7 @@ at or before the fence and no IdP account. `model-traces` runs it with 12 seeds.
 | `Claim` | `Claim` | `Saga::log_claim` when the worker calls the IdP | | `attempts` |
 | `WorkerDelete` | `WorkerDelete(answer)` | `Saga::worker_step` once the runner recorded the result | `answer` | `op`, `job`, `account` |
 | `OperatorRequeue` | `OperatorRequeue` | `Saga::requeue` after `PostgresJobStore::requeue_failed`, only for a failed job | | `op`, `job` |
+| `OperatorCancel` | `OperatorCancel` | `Saga::cancel` after `PostgresJobStore::request_cancellation`, only for a pending or running job | | `op`, `job`, `cancelReq` |
 | `RequestGuarded` | `RequestGuarded` | `Saga::answer_request` after the write committed | | `rows` |
 | `RequestRejected` | stutter, `Fenced(authAt)` | `Saga::answer_request` after `ProfileErased` | | |
 
@@ -114,20 +135,27 @@ Not driven on Postgres, so not in its traces:
   claims it only after the inline attempt failed and released it. That claim can land before
   `Saga::inline` reads the job. A `running` job with one more attempt than before the answer is the claim's
   doing, so the `Inline` line logs `pending` and the `Claim` line follows it.
-- A login while the erase transaction is open. The model takes the fence time at the commit; the code writes
-  `erased_at = now()`, which is the transaction start. A login between the two passes the fence in the code
-  and not in the model. That is no hole: the session is still fenced while the operation is pending, and once
-  it completes such a session is no different from one that logged in just after the commit, which the
-  model allows to write into a new profile.
+- A login while a product write waits for the erase's lock. The model has one session, so the write would be
+  tagged with the new login.
 
-Goldens in `traces/`: `crash_retry_then_complete.ndjson` is seed 3. The first erase rolls back, the second
+A login can come while the erase transaction is open. The code reads `erased_at` after `product.erase` returned,
+so the fence covers that login, as in the model. Only a login between that read and the commit passes the fence in the
+code and not in the model. That is no hole: the session is still fenced while the operation is pending, and once
+it completes such a session is no different from one that logged in just after the commit, which the
+model allows to write into a new profile.
+
+Goldens in `traces/`: `crash_retry_then_complete.ndjson` is seed 3 of the driver before it logged in during an erase.
+The first erase rolls back, the second
 commits while a parked write waits on the lock and is rejected, the inline attempt and the first worker attempt
 get a 503, and the second worker attempt deletes the account. `skipped_fence_rejected_at_7.ndjson` comes from
-seed 1 with the fence INSERT in `ErasureService::erase` removed: a write that waited on the erase's lock is
+its seed 1 with the fence INSERT in `ErasureService::erase` removed: a write that waited on the erase's lock is
 admitted after the commit, which line 7 rejects (the test's own assertion fails on the same write).
 `requeue_then_complete.ndjson` is written by hand: the provider is down for every attempt, the operator requeues
 the job, the next attempt deletes the account and a login after the fence writes. In
 `requeue_keeps_failed_rejected_at_12.ndjson` the requeue leaves the operation `failed`, as without the 0004 trigger.
+`cancel_then_requeue_completes.ndjson` is written by hand too: an operator cancels the job while it is pending, while an
+attempt runs that then fails, and while an attempt runs that deletes the account. In
+`cancel_leaves_pending_rejected_at_4.ndjson` the cancelled job leaves its operation `pending`, as without the 0007 trigger.
 
 ## Simulation
 
@@ -143,12 +171,15 @@ deletes the account, and a login that can write again. `sim_seed22_completed_on_
 is the same trace with that worker's answer turned into a 503 while the operation still completes.
 `traces/sim_seed47.ndjson` is seed 47: a worker claims the job before the timed-out inline attempt reports.
 
-The simulation also runs seeds that write no traces, because the model has no step for what they do:
+The simulation also runs seeds that write no traces, because the model has no step for what most of them do:
 
+- A cancelled identity job. The model has that step and `tests/saga_trace.rs` checks it. The model-scope seeds leave
+  it out, because one more random choice would change the golden seeds.
 - A second erasure. `EraseLock` requires `op = "none"`, so the model has one erasure per run.
 - More than one rolled-back erase per run. `EraseCrash` sets `crashed` for good.
-- A `WorkerDelete` that stops halfway: the provider answered and the worker died before
-  it recorded the answer, whether the account was deleted or the request rejected.
+- A worker that dies after the provider rejected the request and before it recorded the failure.
+- An account the provider deleted without an answer. The model has that step. The model-scope seeds leave it out,
+  because one more random choice would change the golden seeds, and `tests/saga_production_trace.rs` checks it.
 - An answer to a worker that lost its lease, and a deferred attempt.
 
 ## Production emission
@@ -164,7 +195,7 @@ order. A line that describes a database change is inserted in that change's tran
 | `EraseLock` | `erase`, after `guard_subject`, in the erase transaction | |
 | `EraseProduct` | `erase`, after `product.erase`, in the erase transaction | |
 | `EraseCommit` | `erase`, just before the commit (delete mode only) | `op`, `job` |
-| `Inline(answer)` | `complete_reserved` in its transaction, or `release_reservation` before the release | `op`, `job`, none when a worker had claimed the job |
+| `Inline(answer)` | `complete_reserved` in its transaction, or `release_reservation` before the release, also with `ok` when the completion transaction failed | `op`, `job`, none when a worker had claimed the job |
 | `Claim`, `WorkerDelete(answer)` | `IdentityDeletionHandler`, once the provider answered: in the completion transaction, or on its own just before the job runner requeues or fails the job | `attempts`; `op`, `job` |
 | `RequestGuarded` | `guard_subject`, in the request's transaction | |
 | `RequestRejected` | `guard_subject` on `ProfileErased` | |
@@ -177,21 +208,31 @@ Not emitted, by design:
 - `EraseCrash`. A rolled-back erase takes its lines with it, so the trace shows an erase that never started.
 - `OperatorRequeue`. baukit-jobs requeues the job and the trigger reopens the operation, and neither writes this
   trace. A production trace that holds a requeue is rejected at the next `Claim`.
+- `OperatorCancel`, for the same reason. A production trace is rejected at the next line of a job that was cancelled
+  while it was pending.
 - `Tick`, and the `authAt`, `rows`, `deleted` and `account` state, which the code cannot see.
 - A deferred worker attempt (`Unavailable`), which consumes no attempt and is no model step. Its `Claim` is
   dropped with it.
 
-Known gaps: a worker that dies after it logged `WorkerDelete` and before the job runner recorded the failure
-leaves a line for a step that did not commit, and the next `Claim` may be rejected. An inline attempt that
-ends right as its reservation runs out can find the job claimed. It then logs `Inline` before the worker's
-`Claim`, which the spec may reject. An inline timeout after the provider already deleted the account logs
-`retryable`, and the worker's later `404missing` is then not possible in the model. The last two need the
-provider to answer at the timeout's edge.
+Known gaps, in which the spec may reject the trace of a correct run:
+
+- A worker that dies after it logged `WorkerDelete` and before the job runner recorded the failure leaves a line
+  for a step that did not commit. The next `Claim` may be rejected.
+- A worker that is shutting down gives a retryable attempt back after the handler logged `WorkerDelete`. The next
+  `Claim` then has the same attempt number.
+- A worker whose completion transaction fails logs neither its `Claim` nor its `WorkerDelete`, so the next `Claim`
+  skips an attempt number. A lost lease does the same.
+- An inline attempt that ends right as its reservation runs out can find the job claimed. It then logs `Inline`
+  before the worker's `Claim`, which logs only with its answer.
+- `Login` is logged after the session commits. An erase that fences the login in between has its `EraseCommit` line first.
+- A request for a further subject of another account's erasure logs `RequestRejected`, and that subject has no
+  `EraseCommit` line.
 
 `tests/saga_production_trace.rs` runs the api, worker and auth processes on one Postgres with the real
 `ClerkAccountDeleter` against a mock IdP: an inline deletion with writes before and after, a provider down
-for the inline attempt and the first claim, a bare 404 that fails the operation, and a write that holds the
-subject lock while the erase starts. With `BAUKIT_TRACE_DIR` set it writes them to
+for the inline attempt and the first claim, a bare 404 that fails the operation, a write that holds the
+subject lock while the erase starts, a provider that deletes the account after the inline timeout, and an inline
+completion that the database refuses. With `BAUKIT_TRACE_DIR` set it writes them to
 `ErasureSaga/saga_production.ndjson`. It also runs the two bugs of `ErasureSaga_current.cfg` as copies of
 the old code: F-40 as a deleter that accepts any 404, rejected at its `Inline(404other)` line, and F-42 as a
 `reject_fenced_subject` check followed by an insert in a later transaction, rejected at its

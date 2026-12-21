@@ -18,6 +18,7 @@ use baukit_erasure::{
     ErasureError, PostgresErasureStore, WriteFence, test_support::started_hash_keys,
     with_write_fence,
 };
+use baukit_test::TraceCapture;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{Connection as _, PgConnection, PgPool};
 
@@ -364,8 +365,22 @@ async fn a_withdrawal_lost_to_a_hidden_audit_error_is_not_reported_as_saved()
     Ok(())
 }
 
-/// Ends the transaction through a nested `begin` that a timeout dropped, and reports success.
-struct EndingAudit;
+/// Ends the transaction and reports success.
+/// The names of the hooks that a warning blames.
+fn blamed(capture: &TraceCapture) -> Vec<String> {
+    capture
+        .log_lines()
+        .iter()
+        .filter_map(|line| Some(line.get("hook")?.as_str()?.to_owned()))
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EndingAudit {
+    /// Through a nested `begin` that a timeout dropped.
+    DroppedBegin,
+    Sql(&'static str),
+}
 
 impl AuditEvents for EndingAudit {
     async fn record(&self, _: AuditAction<'_>, _: Timestamp) -> Result<(), AuditError> {
@@ -380,6 +395,10 @@ impl TransactionalAuditEvents for EndingAudit {
         _: AuditAction<'_>,
         _: Timestamp,
     ) -> Result<(), AuditError> {
+        if let Self::Sql(sql) = self {
+            sqlx::raw_sql(*sql).execute(connection).await?;
+            return Ok(());
+        }
         let mut context = Context::from_waker(Waker::noop());
         while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
             assert!(answered.is_ok());
@@ -398,13 +417,33 @@ async fn no_change_is_stored_when_the_audit_sink_ended_the_transaction()
         change("health", ConsentDecision::Granted)?,
     ];
     let store = PostgresConsentStore::new(pool);
-    let ending = store.clone().with_audit_events(EndingAudit);
-    let recorded = ending.record("alice", &changes, at(1)?).await;
+    for audit in [
+        EndingAudit::DroppedBegin,
+        EndingAudit::Sql("ROLLBACK"),
+        EndingAudit::Sql("ROLLBACK; BEGIN"),
+    ] {
+        let ending = store.clone().with_audit_events(audit);
+        let capture = TraceCapture::install();
+        let recorded = ending.record("alice", &changes, at(1)?).await;
+        assert_eq!(blamed(&capture), ["TransactionalAuditEvents::record_in"]);
+        assert!(
+            matches!(recorded, Err(ConsentError::Store(_))),
+            "{audit:?}: {recorded:?}"
+        );
+        assert_eq!(store.history("alice").await?.len(), 0, "{audit:?}");
+    }
+    assert_eq!(store.record("alice", &changes, at(2)?).await?, 2);
+
+    let committing = store.clone().with_audit_events(EndingAudit::Sql("COMMIT"));
+    let recorded = committing.record("bob", &changes, at(3)?).await;
     assert!(
         matches!(recorded, Err(ConsentError::Store(_))),
         "{recorded:?}"
     );
-    assert_eq!(store.history("alice").await?.len(), 0);
-    assert_eq!(store.record("alice", &changes, at(2)?).await?, 2);
+    assert_eq!(
+        store.history("bob").await?.len(),
+        1,
+        "the change before the COMMIT is stored, no later one is"
+    );
     Ok(())
 }

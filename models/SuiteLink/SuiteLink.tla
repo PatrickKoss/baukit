@@ -2,7 +2,7 @@
 \* M-04: suite account linking for one link request.
 \* Guards: rust/crates/baukit-suite/src/services/link.rs
 \* Mutant: models/SuiteLink/SuiteLink.tla: `IN IF ok /\ delivered` -> `IN IF delivered`
-\* Synced: 0aecfcd9d9934f3a8f2f719ad814d48b1ec32e1e
+\* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* Suite account linking between an initiator app I and an authorizer app A
    for one link request. See README.md for the mapping to baukit-suite. *)
 EXTENDS Naturals, FiniteSets

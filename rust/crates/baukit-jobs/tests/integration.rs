@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 mod adapter_vs_fake;
+mod cancelled_attempt;
 mod clock_skew;
 mod error_text;
 mod postgres;

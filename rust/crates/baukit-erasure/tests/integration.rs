@@ -13,6 +13,7 @@ mod adapter_vs_fake;
 #[cfg(feature = "api-providers")]
 mod api_providers;
 mod audit;
+mod cancelled_job;
 mod cassette_erasure;
 mod configuration;
 mod credential_refresh;

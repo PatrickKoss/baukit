@@ -24,6 +24,9 @@ use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 use crate::worker::recoverable_operation_id;
 use crate::{ErasureError, ErasureOutcome, ErasureService, ErasureState, IDENTITY_DELETE_JOB_TYPE};
 
+/// The error of a cancelled identity job, as the `erasure_job_cancelled` trigger writes it.
+const CANCELLED_JOB_ERROR: &str = "identity deletion job cancelled";
+
 /// The service on the memory store.
 pub type MemoryErasureService<D, C = SystemClock> =
     ErasureService<D, NoAuditEvents, MemoryErasureStore<C>>;
@@ -251,9 +254,11 @@ pub struct MemoryErasureStore<C = SystemClock> {
 }
 
 impl MemoryErasureStore {
-    /// An empty store whose identity jobs go to `jobs` and whose ring `keys` holds.
+    /// An empty store whose identity jobs go to `jobs` and whose ring `keys` holds. A cancelled
+    /// identity job in `jobs` ends as failed, as the `erasure_job_cancelled` trigger ends it.
     #[must_use]
     pub fn new(jobs: MemoryJobStore, keys: ErasureHashKeys<MemoryKeyRingStore>) -> Self {
+        jobs.fail_cancelled(IDENTITY_DELETE_JOB_TYPE, CANCELLED_JOB_ERROR);
         Self {
             rows: Arc::default(),
             locks: Arc::default(),
@@ -505,7 +510,8 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
                     self.jobs.delete(job_id);
                 }
                 JobWrite::Complete(lease) => {
-                    self.jobs.complete(&lease, self.clock.now()).await?;
+                    self.jobs
+                        .complete_despite_cancellation(&lease, self.clock.now())?;
                 }
             }
         }
@@ -702,7 +708,8 @@ impl<C: Clock> ErasureStore for MemoryErasureStore<C> {
         work: &mut MemoryUnitOfWork,
         lease: &JobLease,
     ) -> Result<bool, ErasureError> {
-        if !self.jobs.owns_lease(lease, self.clock.now()) {
+        let now = self.clock.now();
+        if !self.jobs.owns_lease_despite_cancellation(lease, now) {
             return Ok(false);
         }
         work.jobs.push(JobWrite::Complete(lease.clone()));

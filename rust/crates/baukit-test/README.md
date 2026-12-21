@@ -497,7 +497,8 @@ a helper thread and ignores failures.
 `PostgresTestDatabases` does the same against a server the test does not start, such as a
 `DATABASE_URL` in CI. Pass it a URL for a role that can create databases and roles. Every database
 it creates is dropped when its `PostgresTestDatabase` drops, so a shared server does not collect
-test databases.
+test databases. Inside a Tokio runtime the guard starts the drop and the runtime waits for it at its
+shutdown. Await `drop_database()` when the test itself needs the database gone.
 
 ```rust,no_run
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {

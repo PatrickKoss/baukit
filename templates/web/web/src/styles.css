@@ -86,6 +86,10 @@ h1 {
   line-height: var(--bk-typography-line-height-body);
 }
 
+[role='status']:empty {
+  margin: 0;
+}
+
 .panel,
 .consent {
   margin-top: 32px;

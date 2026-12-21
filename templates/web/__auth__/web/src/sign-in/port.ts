@@ -7,6 +7,8 @@ export type { SignInSession } from '@baukit/api-runtime';
 export interface SignInPort {
   readonly providerLabel: string;
   readonly hasSession: () => boolean;
+  /** Whether `handleCallback` finishes a sign-in, which can take over a minute. Read it before that call. */
+  readonly hasCallback: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
   readonly signIn: () => Promise<void>;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */

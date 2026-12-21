@@ -19,7 +19,7 @@ mod erasure;
 use cleanup::cleanup_in_transaction;
 mod lease;
 mod lent;
-pub(crate) use lent::require_open;
+pub(crate) use lent::{lend, take_back, warn_of};
 mod outbox;
 mod probe;
 #[cfg(feature = "runtime")]

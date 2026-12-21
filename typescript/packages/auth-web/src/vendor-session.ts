@@ -21,21 +21,28 @@ export interface VendorSignOut {
   readonly leave: () => Promise<void>;
 }
 
+interface RunningSignOut {
+  readonly result: Promise<boolean>;
+  readonly isLeaving: () => boolean;
+}
+
 /** The local side of a session that a vendor SDK owns and can move to another user on its own. */
 export class VendorSession {
   /** The user of the SDK session. `undefined` while nobody is signed in or after a local clear. */
   public user: string | undefined;
   public cleared = false;
+  /** The last user the SDK reported. A local clear keeps it. */
+  private latest: string | undefined;
   /** Counts the changes to another account. A sign-out belongs to the account before the change. */
   private changes = 0;
   private endingFor: number | undefined;
-  private running: Promise<boolean> | undefined;
+  private running: RunningSignOut | undefined;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
   /** Lets the SDK session count again after a local clear. */
   public reopen(user: string | undefined): void {
     this.cleared = false;
-    this.user = user;
+    this.take(user);
   }
 
   /** Takes the user the SDK reports and tells listeners when the one before is no longer signed in. */
@@ -43,28 +50,39 @@ export class VendorSession {
     const isOwnSignOut = user === undefined && this.endingFor === this.changes;
     if (this.cleared || isOwnSignOut) return;
     const previous = this.user;
-    this.user = user;
+    this.take(user);
     if (previous === undefined || previous === user) return;
-    if (user === undefined) {
-      this.notify('signed_out');
-      return;
+    this.notify(user === undefined ? 'signed_out' : 'account_changed');
+  }
+
+  private take(user: string | undefined): void {
+    this.user = user;
+    if (user === undefined) return;
+    if (this.latest !== undefined && this.latest !== user) {
+      this.changes += 1;
+      this.running = undefined;
     }
-    this.changes += 1;
-    this.running = undefined;
-    this.notify('account_changed');
+    this.latest = user;
   }
 
   /**
    * Signs out as the steps say. A call during a running sign-out of the same account gets the result of
-   * that one. Resolves `false` when another account signed in meanwhile, which then stays signed in.
+   * that one. During `leave` it resolves `false` at once, or starts anew when somebody signed in since.
+   * Resolves `false` when another account signed in meanwhile, which then stays signed in.
    */
   public signOut(steps: VendorSignOut): Promise<boolean> {
-    if (this.running !== undefined) return this.running;
-    const running = this.runSignOut(steps).finally(() => {
-      if (this.running === running) this.running = undefined;
+    if (this.running?.isLeaving() === false) return this.running.result;
+    if (this.running !== undefined && this.user === undefined) return Promise.resolve(false);
+    let isLeaving = false;
+    const leave = () => {
+      isLeaving = true;
+      return steps.leave();
+    };
+    const result = this.runSignOut({ ...steps, leave }).finally(() => {
+      if (this.running?.result === result) this.running = undefined;
     });
-    this.running = running;
-    return running;
+    this.running = { result, isLeaving: () => isLeaving };
+    return result;
   }
 
   private async runSignOut({ load, end, ended, leave }: VendorSignOut): Promise<boolean> {

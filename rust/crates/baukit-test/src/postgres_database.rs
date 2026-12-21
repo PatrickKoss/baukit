@@ -341,7 +341,9 @@ impl fmt::Debug for PostgresTestDatabases {
 ///
 /// Call [`PostgresTestDatabase::drop_database`] to drop it inside the async
 /// test and see errors. The `Drop` fallback runs the same statement on a
-/// separate thread and ignores failures.
+/// separate thread and logs failures. Inside a Tokio runtime it does not wait
+/// for that thread, and the runtime waits for it when it shuts down. So the
+/// database is gone once a `#[tokio::test]` has ended.
 pub struct PostgresTestDatabase {
     name: String,
     connection_url: String,
@@ -409,18 +411,62 @@ impl Drop for PostgresTestDatabase {
         }
         let admin_url = self.admin_url.clone();
         let name = self.name.clone();
-        let cleanup = std::thread::spawn(move || {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
-                return;
-            };
-            let _ = runtime.block_on(async {
-                tokio::time::timeout(DROP_TIMEOUT, drop_database(&admin_url, &name)).await
-            });
-        });
-        let _ = cleanup.join();
+        let cleanup = CleanupThread::spawn(move || drop_database_logged(&admin_url, &name));
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            drop(runtime.spawn_blocking(move || drop(cleanup)));
+        }
+    }
+}
+
+// `DROP DATABASE` waits for every backend, also for one whose client is still logging in:
+// https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/storage/ipc/procsignal.c
+// A runtime drops its tasks and their sockets before it waits for its blocking pool:
+// https://docs.rs/tokio/1/tokio/runtime/struct.Runtime.html#shutdown
+struct CleanupThread(Option<std::thread::JoinHandle<()>>);
+
+impl CleanupThread {
+    fn spawn(cleanup: impl FnOnce() + Send + 'static) -> Self {
+        Self(Some(std::thread::spawn(cleanup)))
+    }
+}
+
+impl Drop for CleanupThread {
+    fn drop(&mut self) {
+        let Some(thread) = self.0.take() else {
+            return;
+        };
+        if thread.join().is_err() {
+            tracing::error!("the thread that drops a test database panicked");
+        }
+    }
+}
+
+fn drop_database_logged(admin_url: &str, name: &str) {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!(database = name, %error, "test database was not dropped");
+            return;
+        }
+    };
+    let dropped = runtime.block_on(async {
+        tokio::time::timeout(DROP_TIMEOUT, drop_database(admin_url, name)).await
+    });
+    match dropped {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::error!(database = name, %error, "test database was not dropped");
+        }
+        Err(_) => {
+            tracing::error!(
+                database = name,
+                timeout_s = DROP_TIMEOUT.as_secs(),
+                "test database was not dropped in time"
+            );
+        }
     }
 }
 

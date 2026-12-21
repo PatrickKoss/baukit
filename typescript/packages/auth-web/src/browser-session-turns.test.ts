@@ -1,78 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BrowserSessionClient, type SessionExpiredReason } from './index.js';
-import { ChannelHub, jsonResponse, problem, type Tab } from './test-support/browser-session.js';
+import { BrowserSessionClient } from './index.js';
+import { problem } from './test-support/browser-session.js';
 import {
   CONFIG,
-  LIFETIME_MS,
   returnFromLogin,
   sessionCalls,
-  setup,
-  signIn,
   type Backend,
 } from './test-support/session-backend.js';
+import { after, ended, twoTabs } from './test-support/two-tabs.js';
 
 const ATTEMPT_MS = 20_000;
 const TOTAL_MS = 45_000;
 const TEN_MINUTES_MS = 600_000;
 
-const ended = () => new Response(null, { status: 204 });
 const busy = () => problem(503, 'busy');
-
-function after<T>(milliseconds: number, answer: () => T): Promise<T> {
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      resolve(answer());
-    }, milliseconds);
-  });
-}
-
-/** Two tabs of one browser with one cookie, which every answer of the backend sets or deletes. */
-async function twoTabs() {
-  const { browser, server, now } = setup();
-  const hub = new ChannelHub('task');
-  const jar: { cookie: string | undefined } = { cookie: undefined };
-  const issue = (subject: string) => () => {
-    jar.cookie = `cookie of ${subject}`;
-    return jsonResponse({
-      accessToken: `${subject}-token`,
-      expiresAt: now() + LIFETIME_MS,
-      subject,
-    });
-  };
-  const deleteCookie = () => {
-    jar.cookie = undefined;
-    return ended();
-  };
-  const openTab = (options: { readonly waits?: boolean } = {}): Tab => {
-    const tab = browser.tab(options);
-    return { ...tab, environment: { ...tab.environment, openChannel: hub.open } };
-  };
-  const follow = (client: BrowserSessionClient) => {
-    const reasons: SessionExpiredReason[] = [];
-    client.onSessionExpired(({ reason }) => reasons.push(reason));
-    return reasons;
-  };
-  const signInAs = (subject: string, tab = openTab()) => {
-    server.exchange = issue(subject);
-    return signIn(tab);
-  };
-  const first = await signInAs('user-1');
-  const reasons = follow(first);
-  return {
-    browser,
-    server,
-    now,
-    jar,
-    issue,
-    deleteCookie,
-    openTab,
-    follow,
-    signInAs,
-    first,
-    reasons,
-  };
-}
 
 beforeEach(() => {
   vi.useFakeTimers();

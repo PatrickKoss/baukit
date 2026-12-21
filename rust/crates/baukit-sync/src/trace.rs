@@ -29,6 +29,7 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
 };
 
+use baukit_core::savepoint::require_open_transaction;
 use jiff::Timestamp;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -207,14 +208,18 @@ impl SyncTrace {
     /// not, and a pull reads `hi` under it without one.
     ///
     /// # Errors
-    /// Whatever the commit returns; nothing is logged then.
+    /// The database error of an aborted transaction, a protocol error for one that the product's
+    /// writes ended through sqlx, or whatever the commit returns. Nothing is logged then.
+    /// `ROLLBACK` sent as SQL text stays unnoticed, see
+    /// [`require_open_transaction`].
     pub async fn commit_write(
         &self,
-        transaction: Transaction<'_, Postgres>,
+        mut transaction: Transaction<'_, Postgres>,
         owner_id: Uuid,
         revision: i64,
         rows: &[TracedRow],
     ) -> Result<(), sqlx::Error> {
+        require_open_transaction(&mut transaction).await?;
         let _order = self.0.order().await;
         transaction.commit().await?;
         protocol::write(rows);

@@ -55,7 +55,8 @@ pub trait ErasureStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), ErasureError>> + Send;
 
     /// Fails when `work` can no longer commit what was written in it. The service calls it after
-    /// every product or audit call that received `work`, before the next statement of its own.
+    /// the product and audit calls that received `work`, before the next write of its own. `hook`
+    /// names the last of these calls for a log.
     ///
     /// The default accepts every unit of work. A store whose unit of work can end early or hide a
     /// failed statement overrides it.
@@ -66,6 +67,7 @@ pub trait ErasureStore: Send + Sync + 'static {
     fn require_open(
         &self,
         _work: &mut Self::UnitOfWork,
+        _hook: &'static str,
     ) -> impl Future<Output = Result<(), ErasureError>> + Send {
         ready(Ok(()))
     }
@@ -181,7 +183,8 @@ pub trait ErasureStore: Send + Sync + 'static {
     /// Makes a still pending job claimable now, in its own unit of work.
     fn release_job(&self, job_id: Uuid) -> impl Future<Output = Result<(), ErasureError>> + Send;
 
-    /// Completes the leased job in `work`. Returns false when the lease no longer owns it.
+    /// Completes the leased job in `work`, also when its cancellation is requested, because the
+    /// account is gone. Returns false when the lease no longer owns the job.
     fn complete_lease(
         &self,
         work: &mut Self::UnitOfWork,

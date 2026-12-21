@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `useGoUp(destination)` also works on a screen that is a tab itself, because its folder below `Tabs` has no `Stack` layout. Expo Router sends `router.dismissTo` to the tab navigator there, which ignores it, so the button did nothing and no build logged a message. `useGoUp` now replaces the screen whenever the navigator that gets the action is not a stack. `router.canDismiss()` does not tell this: it is also true because of a stack around the tabs. A product that added a nested `Stack` as a workaround can keep it.
+
 ## 0.51.3
 
 ### Patch Changes
