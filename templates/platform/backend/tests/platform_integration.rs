@@ -18,7 +18,8 @@ use baukit_config::{
     ValidationErrors,
 };
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
-use baukit_suite::platform::{EntitlementSource, EntitlementSourceError, PostgresEntitlementCache};
+{% if context.auth_enabled %}use baukit_erasure::test_support::started_hash_keys;
+{% endif %}use baukit_suite::platform::{EntitlementSource, EntitlementSourceError, PostgresEntitlementCache};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -28,7 +29,9 @@ use {{ context.app_crate }}_bin::{
     ProductConfig, RateLimits,
     platform::{PlatformServices, compose},
 };
-
+{% if context.auth_enabled %}
+use crate::support::erasure::{FixtureErasureApi, erasure_api};
+{% endif %}
 const SUBJECT: &str = "suite|person-123";
 const PRODUCT: &str = "{{ context.app_crate }}";
 const SECRET: &str = "fixture-receiver-secret";
@@ -182,8 +185,7 @@ fn request(body: &str, secret: &str) -> Result<Request<Body>, axum::http::Error>
 #[ignore = "requires Docker PostgreSQL"]
 async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Result<(), Box<dyn Error>>
 {
-{% if context.auth_enabled %}    use baukit_suite::platform::EntitlementCache;
-{% endif %}    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let fixture = baukit_test::start_postgres_with_owner_migrations(
         &migrations,
         baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
@@ -194,8 +196,11 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     let hub = hub().await?;
     let config = settings(&hub.base);
     config.validate()?;
-    let services = compose(pool.clone(), &config)?;
-    let mut event: Value = serde_json::from_str(include_str!("fixtures/platform-event.json"))?;
+{% if context.auth_enabled %}    started_hash_keys(&pool).await?;
+    let erasures = erasure_api(pool.clone())?;
+    let services = compose(pool.clone(), &config, erasures.service.store().clone())?;
+{% else %}    let services = compose(pool.clone(), &config)?;
+{% endif %}    let mut event: Value = serde_json::from_str(include_str!("fixtures/platform-event.json"))?;
     let occurred_at = jiff::Timestamp::now().round(jiff::Unit::Second)?;
     event["occurredAt"] = json!(occurred_at.to_string());
     let body = serde_json::to_string(&event)?;
@@ -241,25 +246,54 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
         .fetch_one(&pool)
         .await?;
     assert_eq!(receipts, 2);
-{% if context.auth_enabled %}    use baukit_erasure::ProductErasure;
+{% if context.auth_enabled %}    check_account_erasure(&erasures, &cache, &services, &body, &pool).await?;
+{% endif %}    pool.close().await;
+    Ok(())
+}
+
+{% if context.auth_enabled %}async fn check_account_erasure(
+    erasures: &FixtureErasureApi,
+    cache: &PostgresEntitlementCache,
+    services: &PlatformServices,
+    body: &str,
+    pool: &sqlx::PgPool,
+) -> Result<(), Box<dyn Error>> {
+    use baukit_erasure::ProductErasure;
+    use baukit_suite::platform::EntitlementCache;
+
     let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
     {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
         .erase(&mut tx, SUBJECT)
         .await?;
     tx.into_transaction().rollback().await?;
     assert_eq!(cache.revision(SUBJECT, PRODUCT).await?, 7);
-    let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
-    {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
-        .erase(&mut tx, SUBJECT)
+
+    let product = {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
+        .with_identity_domain(Some("suite".into()));
+    let login = SUBJECT.strip_prefix("suite|").ok_or("no suite subject")?;
+    erasures
+        .service
+        .erase(login, None, "platform-erasure-01", &product)
         .await?;
-    tx.into_transaction().commit().await?;
     assert_eq!(cache.revision(SUBJECT, PRODUCT).await?, 0);
+    let now = jiff::Timestamp::now().as_second();
     assert!(cache.get(SUBJECT, PRODUCT, now).await?.is_none());
-{% endif %}    pool.close().await;
+
+    let mut late: Value = serde_json::from_str(body)?;
+    late.as_object_mut()
+        .ok_or("the event is no object")?
+        .insert("eventId".into(), json!("platform-fixture-late"));
+    let response = services
+        .router
+        .clone()
+        .oneshot(request(&serde_json::to_string(&late)?, SECRET)?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(cache.revision(SUBJECT, PRODUCT).await?, 0);
     Ok(())
 }
 
-{% if not context.auth_enabled %}const OTHER_SUBJECT: &str = "suite|person-456";
+{% endif %}{% if not context.auth_enabled %}const OTHER_SUBJECT: &str = "suite|person-456";
 const ERASURE_ID: &str = "018f1234-5678-7abc-8def-012345678901";
 
 fn platform_event(
@@ -673,8 +707,10 @@ fn hub_runtime_settings_require_a_valid_url_and_service_credential() {
 async fn platform_routes_sit_inside_the_rate_limiter() -> Result<(), Box<dyn Error>> {
     const QUOTA: u64 = 2;
     let pool = sqlx::PgPool::connect_lazy("postgres://unused@127.0.0.1:1/unused")?;
-    let services = compose(pool, &settings("http://127.0.0.1:1"))?;
-    let mut options = baukit_ratelimit::RateLimitOptions::default();
+{% if context.auth_enabled %}    let erasures = erasure_api(pool.clone())?.service.store().clone();
+    let services = compose(pool, &settings("http://127.0.0.1:1"), erasures)?;
+{% else %}    let services = compose(pool, &settings("http://127.0.0.1:1"))?;
+{% endif %}    let mut options = baukit_ratelimit::RateLimitOptions::default();
     options.ip.quota = baukit_ratelimit::Quota::new(QUOTA, std::time::Duration::from_secs(60), 0)?;
     let limits = RateLimits {
         store: baukit_ratelimit::SharedRateLimitStore::new(

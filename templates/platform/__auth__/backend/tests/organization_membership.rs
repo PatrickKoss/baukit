@@ -12,6 +12,7 @@ use axum::{
 use baukit_auth::Principal;
 use baukit_config::{Environment, HttpConfig, Validate};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
+use baukit_erasure::test_support::started_hash_keys;
 use baukit_suite::platform::{
     AccountEntitlement, AccountPlan, CreditBalance, OrganizationRole, PlanError, PlanMode,
 };
@@ -26,6 +27,7 @@ use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_bin::platform::{PlatformServices, compose};
 
 use crate::support::{
+    erasure::erasure_api,
     organization_hub::{Hub, ORGANIZATION, RECEIVER_SECRET, settings},
     telemetry::{CAPTURE_LOCK, prometheus_handle},
 };
@@ -233,7 +235,9 @@ async fn a_hub_event_evicts_only_the_cached_membership_it_names() -> Result<(), 
     hub.set("suite|bob", Some("admin"))?;
     let config = settings(&hub.serve().await?);
     config.validate()?;
-    let services = compose(pool.clone(), &config)?;
+    started_hash_keys(&pool).await?;
+    let erasures = erasure_api(pool.clone())?.service.store().clone();
+    let services = compose(pool.clone(), &config, erasures)?;
     let routes = services.organization_routes.clone();
 
     for subject in ["alice", "alice", "bob", "bob"] {

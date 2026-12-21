@@ -58,7 +58,7 @@ hub JWKS. It binds issuer, audience and subject before caching. It allows public
 HTTPS by default, rejects redirects and limits responses to 64 KiB. Adapt its
 address policy for an explicitly allowed private hub. The token is an injected
 credential. Rotate it before expiry, or replace the source through
-`platform::compose_with(pool, config, source, events)` with an adapter that
+`platform::compose_with(pool, config, {% if context.auth_enabled %}erasures, {% endif %}source, events)` with an adapter that
 refreshes client-credentials tokens, such as one built on
 `baukit_suite::platform::HubClient`. Never put this token in a browser or app.
 
@@ -119,6 +119,12 @@ product's member table, or `NoOrganizationMembers`.
 same transaction as profile deletion. The generated test covers commit and
 rollback. Hub erasure handling must call the product erasure service and report
 completion to the hub after product erasure finishes.
+
+An entitlement row is keyed by the suite subject, `<identity_domain>|<sub>`. In hub mode
+`PostgresProfileErasure::with_identity_domain` receives `PLATFORM_HUB__IDENTITY_DOMAIN`, deletes
+the rows of that subject and returns it from `further_subjects`, so the erasure fences it too.
+If your identity provider keeps the suite ID in another claim, return the suite subject that
+your own mapping gives.
 {% else %}This flavor has no account of its own, so the hub erasure request is the
 erasure path. On `account.erasure_requested`, `ProductPlatformHandler` calls
 `PostgresEntitlementCache::forget_in_transaction(subject, connection)` on
@@ -146,13 +152,12 @@ The loop runs under `baukit_runtime::supervised_loop` and sets
 `background_loop_last_success_timestamp_seconds{loop="platform_erasure_reports"}`
 after each successful run. Alert when it falls behind.
 {% endif %}{% if context.auth_enabled %}
-Both methods delete snapshots and revision cursors for every product of the
-subject. A late `entitlements.changed` can pull and store a row again. Add a
-subject-existence filter outside `EntitlementEventHandler`, before its
-`prepare_at` call. Acknowledge events for erased or unknown subjects without
-refreshing. Filtering inside `PlatformEvents::handle` is too late because
-entitlement events bypass that handler. Also check subject existence before
-read-through calls. The product owns its suite-subject mapping and this filter.
+`platform::compose` passes the erasure store to
+`PostgresEntitlementCache::with_erasure_fence`. The cache then creates no row for a
+subject that was ever erased when `entitlements.changed` arrives. The event counts as
+handled, so the hub does not send it again. After a new onboarding, the first entitlement
+read of the user creates the row, and later events update it. A read inside a request with
+the write fence creates no row once that profile is erased.
 {% endif %}
 ## Receipt retention
 

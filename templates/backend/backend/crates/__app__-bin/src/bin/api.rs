@@ -192,8 +192,13 @@ impl Backend {
             auth: auth.clone(),
             erasure: ErasureApi {
                 service: erasure_service,
-                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
-            },
+{% if context.platform %}                product: Arc::new(
+                    PostgresProfileErasure::default()
+                        .with_sync_trace(sync_trace)
+                        .with_identity_domain(config.product.platform_hub.identity_domain.clone()),
+                ),
+{% else %}                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
+{% endif %}            },
             consent: ConsentService::new(
                 consent_store(pool.clone())?,
                 config.product.consent.policy()?,

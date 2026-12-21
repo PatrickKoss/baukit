@@ -137,7 +137,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
     }
-{% if context.platform %}    let platform = crate::platform::compose(deps.pool.clone(), &config.product)?;
+{% if context.platform %}    let erasures = deps.api_state.erasure.service.store().clone();
+    let platform = crate::platform::compose(deps.pool.clone(), &config.product, erasures)?;
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
