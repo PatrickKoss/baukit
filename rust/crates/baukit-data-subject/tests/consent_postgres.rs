@@ -3,12 +3,17 @@ use baukit_audit::{AuditLog as _, PostgresAuditEvents, PostgresAuditLog, TenantI
 use std::collections::BTreeSet;
 use std::error::Error;
 
+use baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL;
 use baukit_data_subject::consent::{
-    CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentPolicy, ConsentService,
-    ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose, consent_permits,
-    consent_permitted_subjects, erase_consents,
+    CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentError, ConsentPolicy,
+    ConsentService, ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose,
+    consent_permits, consent_permitted_subjects, erase_consents,
 };
-use jiff::Timestamp;
+use baukit_erasure::{
+    ErasureError, PostgresErasureStore, WriteFence, test_support::started_hash_keys,
+    with_write_fence,
+};
+use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 
 async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
@@ -269,5 +274,47 @@ async fn the_check_reads_the_callers_transaction() -> Result<(), Box<dyn Error>>
     transaction.rollback().await?;
     let mut connection = pool.acquire().await?;
     assert!(consent_permits(&mut connection, &policy, &health, &["alice"]).await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_decision_after_the_erasure_stores_nothing() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    for migration in [
+        baukit_jobs::POSTGRES_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+        DATA_KEYS_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
+    ] {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
+    let erasures = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
+    let store = PostgresConsentStore::new(pool.clone());
+    let changes = [change("analytics", ConsentDecision::Granted)?];
+    let login = Timestamp::now() - SignedDuration::from_mins(5);
+    let request = || {
+        with_write_fence(
+            WriteFence::new(erasures.clone(), "alice", Some(login)),
+            store.record("alice", &changes, login),
+        )
+    };
+    assert_eq!(request().await?, 1);
+
+    let mut erasure = pool.begin().await?;
+    erasures.fence_subject(&mut erasure, "alice").await?;
+    erase_consents(&mut erasure, "alice").await?;
+    erasure.commit().await?;
+
+    let refused = request().await;
+    let Err(ConsentError::Store(error)) = refused else {
+        return Err(format!("the late decision was not refused: {refused:?}").into());
+    };
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(ErasureError::ProfileErased)
+    ));
+    assert!(store.history("alice").await?.is_empty());
     Ok(())
 }
