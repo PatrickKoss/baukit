@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use sqlx::PgPool;
+use sqlx::{Connection as _, PgConnection, PgExecutor, PgPool};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::{
@@ -16,6 +17,7 @@ const STORE_SQL: &str = "INSERT INTO baukit_credentials AS stored (scope_id, own
 const LOAD_SQL: &str = "SELECT scope_id, record_id, key_version, field_names, ciphertexts, nonces FROM baukit_credentials WHERE owner_id = $1 AND scope_id = $2 AND ring = $3";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_credentials WHERE owner_id = $1 AND scope_id = $2 AND ring = $3";
+const DELETE_OWNER_SQL: &str = "DELETE FROM baukit_credentials WHERE owner_id = $1";
 const COUNT_SQL: &str =
     "SELECT key_version, count(*) FROM baukit_credentials WHERE ring = $1 GROUP BY key_version";
 const BATCH_SQL: &str = "SELECT owner_id, scope_id, record_id, key_version, field_names, ciphertexts, nonces FROM baukit_credentials WHERE ring = $1 AND key_version < $2 AND scope_id > $3 ORDER BY scope_id LIMIT $4 FOR UPDATE SKIP LOCKED";
@@ -30,6 +32,17 @@ const RESEAL_SQL: &str = "UPDATE baukit_credentials SET record_id = $4, key_vers
 ///
 /// Each record is sealed for its owner. After a change of `owner_id` in the table it does not open,
 /// so a credential moves to another owner only through a load, a delete and a new store.
+///
+/// # Erasure
+///
+/// An erasure deletes the credentials with [`erase_owner_credentials`]. [`CredentialVault::store`]
+/// runs on the pool and does not know whether the owner is still there, so a token refresh that
+/// ends after the erasure stores a working credential of the erased person. Two things stop it:
+///
+/// - The product adds a foreign key from `owner_id` to its owner table with `ON DELETE CASCADE`,
+///   as the header of the migration says. A late store then fails.
+/// - A write that knows its transaction uses [`Self::store_in`] in one that checks the erasure
+///   fence first. `docs/guide/privacy.md` in the baukit repository shows a refresh job.
 pub struct PostgresCredentialVault<K = PostgresKeyRingStore> {
     pool: PgPool,
     keys: ManagedKeys<K>,
@@ -95,9 +108,62 @@ fn arrays(fields: &BTreeMap<String, EncryptedField>) -> FieldArrays<'_> {
     )
 }
 
+/// Deletes every credential of `owner_id`, of all rings, in the transaction of `connection`, and
+/// returns how many there were. Call it in the product's erasure.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn erase_owner_credentials(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(DELETE_OWNER_SQL)
+        .bind(owner_id)
+        .execute(connection)
+        .await
+        .map(|done| done.rows_affected())
+}
+
 impl<K: KeyRingStore + 'static> PostgresCredentialVault<K> {
-    async fn write(
+    /// [`CredentialVault::store`] in the transaction of `connection`, which the caller commits.
+    ///
+    /// Call [`ManagedKeys::active_keys`] before you open the transaction. The first store of a
+    /// process otherwise reads the keys on a second connection while the transaction holds one.
+    ///
+    /// # Errors
+    ///
+    /// As [`CredentialVault::store`]. The transaction stays usable when the foreign key of the
+    /// data key refused an attempt.
+    pub async fn store_in(
         &self,
+        connection: &mut PgConnection,
+        owner_id: Uuid,
+        scope_id: Uuid,
+        secrets: &CredentialSecrets,
+    ) -> Result<(), CredentialVaultError> {
+        let connection = Mutex::new(connection);
+        let stored = self
+            .keys
+            .store_row(async |keys| {
+                let sealed = match keys.cipher().seal_record_for(owner_id, scope_id, secrets) {
+                    Ok(sealed) => sealed,
+                    Err(error) => return Ok(Err(error)),
+                };
+                let mut connection = connection.lock().await;
+                let mut attempt = connection.begin().await.map_err(other)?;
+                let stored = self.write(&mut *attempt, owner_id, &sealed).await?;
+                attempt.commit().await.map_err(other)?;
+                Ok(Ok(stored))
+            })
+            .await
+            .map_err(storage)??;
+        owned(stored)
+    }
+
+    async fn write<'c>(
+        &self,
+        connection: impl PgExecutor<'c>,
         owner_id: Uuid,
         sealed: &SealedCredentials,
     ) -> Result<u64, RowWriteError> {
@@ -111,7 +177,7 @@ impl<K: KeyRingStore + 'static> PostgresCredentialVault<K> {
             .bind(names)
             .bind(ciphertexts)
             .bind(nonces)
-            .execute(&self.pool)
+            .execute(connection)
             .await
             .map(|done| done.rows_affected())
             .map_err(|error| RowWriteError::from_database(error, FOREIGN_KEY))
@@ -143,7 +209,7 @@ impl<K: KeyRingStore + 'static> CredentialVault for PostgresCredentialVault<K> {
             .keys
             .store_row(async |keys| {
                 match keys.cipher().seal_record_for(owner_id, scope_id, secrets) {
-                    Ok(sealed) => self.write(owner_id, &sealed).await.map(Ok),
+                    Ok(sealed) => self.write(&self.pool, owner_id, &sealed).await.map(Ok),
                     Err(error) => Ok(Err(error)),
                 }
             })
@@ -179,6 +245,10 @@ impl<K: KeyRingStore + 'static> CredentialVault for PostgresCredentialVault<K> {
             .map_err(|error| storage(error.into()))?;
         owned(deleted.rows_affected())
     }
+}
+
+fn other(error: sqlx::Error) -> RowWriteError {
+    RowWriteError::Other(Box::new(error))
 }
 
 fn owned(rows: u64) -> Result<(), CredentialVaultError> {

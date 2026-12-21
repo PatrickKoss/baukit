@@ -71,7 +71,7 @@ pub use metrics::{
     DATA_KEY_UNOPENABLE_ROWS,
 };
 pub use postgres::{PostgresKeyRingStep, PostgresKeyRingStore};
-pub use postgres_vault::PostgresCredentialVault;
+pub use postgres_vault::{PostgresCredentialVault, erase_owner_credentials};
 pub use ring::{RingKeys, RingName};
 pub use root::{RootKey, WRAPPED_KEY_LENGTH};
 pub use rotation::{KeyRotation, PassReport};

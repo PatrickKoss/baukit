@@ -17,7 +17,7 @@ use baukit_credential_vault::{
         CREDENTIALS_MIGRATION_SQL, KeyChange, KeyChangeLog, KeyRingStore as _, KeyRotation,
         KeyState, ManagedKeyError, ManagedKeys, PassTime, PostgresCredentialVault,
         PostgresKeyRingStep, PostgresKeyRingStore, ResealBatch, RingKeys, RotationSchedule,
-        SealedRows,
+        SealedRows, erase_owner_credentials,
     },
 };
 use baukit_test::PostgresTestContainer;
@@ -423,4 +423,66 @@ async fn a_rotation_never_overwrites_a_credential_that_changes_while_it_runs()
 async fn someone_waits_for_a_lock(pool: &PgPool) -> Result<bool, TestError> {
     let sql = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
     Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_store_in_a_transaction_survives_a_deleted_key() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let current = Instance::new(&pool);
+    let rotation = current.rotation(current.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+    let stale = Instance::new(&pool);
+    assert_eq!(stale.keys.active_keys().await?.active_version(), 1);
+    rotate(&current, &rotation).await?;
+
+    let (owner, scope) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let mut transaction = pool.begin().await?;
+    stale
+        .vault
+        .store_in(&mut transaction, owner, scope, &token("kept")?)
+        .await?;
+    transaction.commit().await?;
+    assert_eq!(versions(&pool).await?, [2]);
+    current.vault.load(owner, scope).await?;
+
+    let mut transaction = pool.begin().await?;
+    current
+        .vault
+        .store_in(
+            &mut transaction,
+            owner,
+            Uuid::from_u128(3),
+            &token("dropped")?,
+        )
+        .await?;
+    transaction.rollback().await?;
+    assert!(matches!(
+        current.vault.load(owner, Uuid::from_u128(3)).await,
+        Err(CredentialVaultError::NotFound)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erasure_deletes_the_credentials_of_one_owner() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = Instance::new(&pool);
+    let rotation = one.rotation(one.vault.clone());
+    rotation.start(PassTime::At(at(0))).await?;
+    let (erased, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    for (owner, scope) in [(erased, 11), (erased, 12), (other, 13)] {
+        one.vault
+            .store(owner, Uuid::from_u128(scope), &token("secret")?)
+            .await?;
+    }
+    let mut transaction = pool.begin().await?;
+    assert_eq!(erase_owner_credentials(&mut transaction, erased).await?, 2);
+    transaction.commit().await?;
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT owner_id FROM baukit_credentials")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(left, [other]);
+    Ok(())
 }
