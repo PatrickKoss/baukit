@@ -469,8 +469,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         })
     }
 
-    /// The refreshed ID token, or `None` when its key cannot be looked up now. The old refresh token
-    /// is dead at the IdP by then, so failing would end the session over a key set outage.
+    /// The refreshed ID token, or `None` when the IdP key set cannot verify any token now. The old
+    /// refresh token is dead at the IdP by then, so failing would end the session over a key set
+    /// outage.
     async fn refreshed_id_token<'t>(
         &self,
         row: &SessionRow,
@@ -486,7 +487,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             ))),
             Err(
                 error @ (IdpError::KeysUnavailable(_)
-                | IdpError::InvalidIdToken(VerificationError::UnknownKeyId)),
+                | IdpError::InvalidIdToken(
+                    VerificationError::UnknownKeyId
+                    | VerificationError::JwksStatus(_)
+                    | VerificationError::JwksRequest(_)
+                    | VerificationError::InvalidJwksDocument(_)
+                    | VerificationError::InvalidJwk,
+                )),
             ) => {
                 tracing::warn!(
                     family_id = %row.family_id,
