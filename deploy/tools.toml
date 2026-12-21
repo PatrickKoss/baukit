@@ -166,7 +166,7 @@ sha256 = { linux-amd64 = "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e910
 
 [tools.detekt]
 version = "1.23.8"
-url = "https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/{version}/detekt-cli-{version}-all.jar"
+url = "https://maven-central.storage-download.googleapis.com/maven2/io/gitlab/arturbosch/detekt/detekt-cli/{version}/detekt-cli-{version}-all.jar"
 sha256 = { linux-amd64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", linux-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", darwin-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245" }
 
 # Images run by validators, pinned by digest.
