@@ -177,6 +177,17 @@ describe('a request that started for one account', () => {
     expect(tokens()).toEqual([`Bearer ${jwt('a')}`]);
   });
 
+  it('is not repeated with a token when it was sent without one, because the subject can lag', async () => {
+    const { transport, fetch, tokens } = device({
+      sessionSubject: () => 'profile-a',
+      tokenProvider: () => Promise.resolve(tokens().length === 0 ? null : jwt('b')),
+    });
+    transport.enqueue(unauthorized()).enqueue(new Response('{}'));
+
+    await expect(fetch('/items', create)).rejects.toHaveProperty('status', UNAUTHORIZED);
+    expect(tokens()).toEqual([null]);
+  });
+
   it('is sent without a check to a URL outside the API, which gets no token', async () => {
     const test = device({
       traceparentProvider: () => {

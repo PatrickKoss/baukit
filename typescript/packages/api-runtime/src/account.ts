@@ -70,9 +70,7 @@ export class RequestAccount {
     this.requireSame(refused.error);
     if (this.#currentSubject === undefined) return;
     const match =
-      token === null || refused.authorization === null
-        ? this.#matchBySubject()
-        : this.#match(refused.authorization, token);
+      token === null ? this.#matchBySubject() : this.#match(refused.authorization, token);
     if (match === 'other') throw accountChangedError(refused.error);
     if (match === 'unknown') throw refused.error;
   }
