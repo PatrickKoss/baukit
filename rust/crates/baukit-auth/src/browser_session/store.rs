@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, num::NonZeroU32};
 
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_credential_vault::managed::{
@@ -9,7 +9,10 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::crypto::SealedTokens;
+use super::{
+    crypto::SealedTokens,
+    session_locks::{SessionErasureTarget, lock_sessions, try_lock_sessions},
+};
 
 /// The foreign key of the sealed tokens to their data key.
 const FOREIGN_KEY: &str = "baukit_auth_browser_sessions_data_key";
@@ -58,6 +61,34 @@ impl fmt::Debug for SessionRow {
     }
 }
 
+/// Which sessions a transaction works on.
+#[derive(Clone)]
+pub enum SessionAccess {
+    /// The family of the row whose cookie the browser presented.
+    Presented(Uuid),
+    /// A new family of `subject`, and the family of the `previous` cookie, which ends.
+    SignIn {
+        subject: String,
+        previous: Option<Uuid>,
+    },
+}
+
+impl SessionAccess {
+    pub(crate) const fn presented(&self) -> Option<Uuid> {
+        match self {
+            Self::Presented(id) => Some(*id),
+            Self::SignIn { previous, .. } => *previous,
+        }
+    }
+
+    pub(crate) fn signs_in(&self) -> Option<&str> {
+        match self {
+            Self::Presented(_) => None,
+            Self::SignIn { subject, .. } => Some(subject),
+        }
+    }
+}
+
 /// Session persistence port. Every operation runs inside one transaction.
 pub trait SessionStore: Send + Sync + 'static {
     /// The store of the ring that seals the rows.
@@ -71,8 +102,18 @@ pub trait SessionStore: Send + Sync + 'static {
     /// The most transactions that can be open at the same time.
     fn connections(&self) -> u32;
 
-    /// Opens a transaction.
-    fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
+    /// Opens a transaction. Until it ends, an erasure of its subjects waits for it, and so does
+    /// every other transaction on the presented family. It holds a connection while it waits.
+    fn begin(
+        &self,
+        access: &SessionAccess,
+    ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
+
+    /// Like [`Self::begin`], but returns `None` instead of waiting for another transaction.
+    fn try_begin(
+        &self,
+        access: &SessionAccess,
+    ) -> impl Future<Output = Result<Option<Self::Transaction>, sqlx::Error>> + Send;
 }
 
 impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
@@ -87,8 +128,18 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
         S::connections(self)
     }
 
-    fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
-        S::begin(self)
+    fn begin(
+        &self,
+        access: &SessionAccess,
+    ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
+        S::begin(self, access)
+    }
+
+    fn try_begin(
+        &self,
+        access: &SessionAccess,
+    ) -> impl Future<Output = Result<Option<Self::Transaction>, sqlx::Error>> + Send {
+        S::try_begin(self, access)
     }
 }
 
@@ -156,6 +207,13 @@ impl PostgresSessionStore {
     pub(crate) const fn new(pool: PgPool, keys: ManagedKeys<PostgresKeyRingStore>) -> Self {
         Self { pool, keys }
     }
+
+    fn opened(&self, transaction: Transaction<'static, Postgres>) -> PostgresSessionTransaction {
+        PostgresSessionTransaction {
+            transaction,
+            ring: self.keys.ring().clone(),
+        }
+    }
 }
 
 impl SessionStore for PostgresSessionStore {
@@ -170,12 +228,25 @@ impl SessionStore for PostgresSessionStore {
         self.pool.options().get_max_connections()
     }
 
-    async fn begin(&self) -> Result<PostgresSessionTransaction, sqlx::Error> {
-        let transaction = self.pool.begin().await?;
-        Ok(PostgresSessionTransaction {
-            transaction,
-            ring: self.keys.ring().clone(),
-        })
+    async fn begin(
+        &self,
+        access: &SessionAccess,
+    ) -> Result<PostgresSessionTransaction, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        lock_sessions(&mut transaction, access).await?;
+        Ok(self.opened(transaction))
+    }
+
+    async fn try_begin(
+        &self,
+        access: &SessionAccess,
+    ) -> Result<Option<PostgresSessionTransaction>, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        if try_lock_sessions(&mut transaction, access).await? {
+            return Ok(Some(self.opened(transaction)));
+        }
+        transaction.rollback().await?;
+        Ok(None)
     }
 }
 
@@ -381,6 +452,8 @@ impl SessionTransaction for PostgresSessionTransaction {
 /// A family goes when any of its rows was revoked before `cutoff`, or when its
 /// absolute or idle lifetime ended before `cutoff`. Whole families are deleted so a rotated row never
 /// outlives the row that detects its reuse. At most `limit` families go per call.
+/// It waits for no row lock: a family with a row that a request holds stays for a later call and
+/// does not count towards `limit`.
 ///
 /// # Errors
 ///
@@ -388,28 +461,74 @@ impl SessionTransaction for PostgresSessionTransaction {
 pub async fn purge_browser_sessions<'e, E>(
     executor: E,
     cutoff: Timestamp,
-    limit: std::num::NonZeroU32,
+    limit: NonZeroU32,
 ) -> Result<u64, sqlx::Error>
 where
     E: PgExecutor<'e>,
 {
-    let deleted = sqlx::query(
-        "DELETE FROM baukit_auth_browser_sessions WHERE family_id IN (
-             SELECT family_id FROM baukit_auth_browser_sessions
+    purge_families(executor, cutoff, limit)
+        .await
+        .map(|purged| purged.deleted)
+}
+
+#[derive(sqlx::FromRow)]
+struct PurgedFamilies {
+    #[sqlx(try_from = "i64")]
+    families: u64,
+    #[sqlx(try_from = "i64")]
+    deleted: u64,
+}
+
+impl PurgedFamilies {
+    fn batch(&self, limit: NonZeroU32) -> PurgeBatch {
+        PurgeBatch {
+            deleted: self.deleted,
+            more: self.families >= u64::from(limit.get()),
+            findings: 0,
+        }
+    }
+}
+
+/// Locks ended families until it has `limit` whole ones, and deletes those. It steps over a family
+/// with a locked row without counting it, so such families neither fill a batch nor end a run.
+async fn purge_families<'e, E>(
+    executor: E,
+    cutoff: Timestamp,
+    limit: NonZeroU32,
+) -> Result<PurgedFamilies, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    sqlx::query_as(
+        "WITH ended AS MATERIALIZED (
+             SELECT family_id, count(*) AS size FROM baukit_auth_browser_sessions
              GROUP BY family_id
              HAVING min(revoked_at) < $1
                  OR max(absolute_expires_at) < $1
                  OR max(idle_expires_at) < $1
-             ORDER BY family_id
+         ), locked AS MATERIALIZED (
+             SELECT ended.family_id
+             FROM ended CROSS JOIN LATERAL (
+                 SELECT count(*) AS size FROM (
+                     SELECT 1 FROM baukit_auth_browser_sessions session
+                     WHERE session.family_id = ended.family_id
+                     FOR UPDATE SKIP LOCKED
+                 ) AS unlocked
+             ) AS held
+             WHERE held.size = ended.size
              LIMIT $2
-         )",
+         ), deleted AS (
+             DELETE FROM baukit_auth_browser_sessions
+             WHERE family_id IN (SELECT family_id FROM locked)
+             RETURNING 1
+         )
+         SELECT (SELECT count(*) FROM locked) AS families,
+                (SELECT count(*) FROM deleted) AS deleted",
     )
     .bind(cutoff.to_sqlx())
     .bind(i64::from(limit.get()))
-    .execute(executor)
-    .await?
-    .rows_affected();
-    Ok(deleted)
+    .fetch_one(executor)
+    .await
 }
 
 pub(crate) fn purges(pool: &PgPool) -> Purges {
@@ -418,9 +537,9 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
         let pool = pool.clone();
         async move {
             let before = cutoff(now, ENDED_SESSION_RETENTION);
-            purge_browser_sessions(&pool, before, PURGE_BATCH)
+            purge_families(&pool, before, PURGE_BATCH)
                 .await
-                .map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
+                .map(|purged| purged.batch(PURGE_BATCH))
         }
     })
 }
@@ -430,22 +549,30 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
 /// Use it for data-subject erasure and for "sign out everywhere". The refresh
 /// tokens stay valid at the IdP until it expires or revokes them.
 ///
+/// It waits for each login that is being stored and each refresh and sign-out of the subject that is
+/// already running, and deletes the session that one stored. Later ones wait for the caller's
+/// transaction to end and then find their session gone. Each waiting call holds a connection, for
+/// as long as one IdP request.
+///
+/// `target` is a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction`. In a transaction that
+/// sqlx opened the erasure is a part of it, and after an error the caller rolls it back. Otherwise
+/// the erasure commits by itself.
+///
+/// The transaction has to be `READ COMMITTED`, also when it is the default of the pool. A
+/// `REPEATABLE READ` or `SERIALIZABLE` one misses a login that commits after its snapshot, and
+/// fails with SQLSTATE 40001 when a refresh or sign-out changed a session since.
+///
+/// Erase one subject per transaction: two in one transaction can deadlock with a login that
+/// replaces a session of the one with a session of the other.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_subject_browser_sessions<'e, E>(
-    executor: E,
+pub async fn erase_subject_browser_sessions(
+    target: impl SessionErasureTarget,
     subject: &str,
-) -> Result<u64, sqlx::Error>
-where
-    E: PgExecutor<'e>,
-{
-    let deleted = sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1")
-        .bind(subject)
-        .execute(executor)
-        .await?
-        .rows_affected();
-    Ok(deleted)
+) -> Result<u64, sqlx::Error> {
+    target.erase_subject(subject).await
 }
 
 #[cfg(test)]

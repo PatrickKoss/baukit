@@ -183,7 +183,7 @@ impl EgressOptions {
         Ok(self)
     }
 
-    /// Sets the timeout for a whole request, from connect to the last body byte.
+    /// Sets the timeout for a whole request, from the name lookup to the last body byte.
     ///
     /// # Errors
     ///

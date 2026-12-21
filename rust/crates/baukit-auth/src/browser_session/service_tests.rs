@@ -122,10 +122,17 @@ impl SessionStore for StubStore {
         4
     }
 
-    async fn begin(&self) -> Result<Self::Transaction, sqlx::Error> {
+    async fn begin(&self, _: &SessionAccess) -> Result<Self::Transaction, sqlx::Error> {
         Ok(StubTx {
             locked: self.locked.clone(),
         })
+    }
+
+    async fn try_begin(
+        &self,
+        access: &SessionAccess,
+    ) -> Result<Option<Self::Transaction>, sqlx::Error> {
+        self.begin(access).await.map(Some)
     }
 }
 
@@ -186,7 +193,7 @@ async fn stub_service(
         store,
         StubIdp,
         FixedClock(now),
-        RefreshLimit::new(None, 4).expect("limit"),
+        ConnectionLimits::new(None, 4).expect("limit"),
     )
 }
 
