@@ -76,7 +76,7 @@ case "$*" in
     [[ "${FAILURE:-}" != snapshot-list ]] || exit 19
     printf 'List of snapshots present on all disks:\n'
     printf 'ID        TAG                 VM SIZE                DATE       VM CLOCK\n'
-    printf -- '--        baukit-clean-0123456789ab  1.2G 2026-01-01 00:00:00   00:01:00.000\nOK\n' ;;
+    printf -- '--        baukit-clean-0123456789ab  1.2G 2026-01-01 00:00:00 00:01:00\nOK\n' ;;
 esac
 exit 0
 """
@@ -343,27 +343,22 @@ class AndroidWarmPoolTests(unittest.TestCase):
         next_run = self.run_script("android-env.sh", "start")
         self.assertEqual(next_run.returncode, 0, next_run.stderr)
 
-    def test_two_projects_lease_two_slots_and_third_exits_3_when_pool_full(self):
-        state_a = self.root / "project-a/.qa"
-        state_b = self.root / "project-b/.qa"
-        state_c = self.root / "project-c/.qa"
+    def test_the_pool_leases_each_slot_once(self):
+        for project, serial in (("project-a", "emulator-5700"), ("project-b", "emulator-5702")):
+            start = self.start_in_project(project)
+            self.assertEqual(start.returncode, 0, start.stderr)
+            self.assertEqual(self.serial_of(project), serial)
 
-        run_a = self.run_script("android-env.sh", "start", BAUKIT_QA_STATE_DIR=str(state_a))
-        self.assertEqual(run_a.returncode, 0, run_a.stderr)
-        self.assertEqual((state_a / "android-serial").read_text().strip(), "emulator-5700")
+        third = self.start_in_project("project-c", BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS="0")
+        self.assertEqual(third.returncode, 3, third.stderr)
+        self.assertIn("had no 1 free slot(s) of 2", third.stderr)
 
-        run_b = self.run_script("android-env.sh", "start", BAUKIT_QA_STATE_DIR=str(state_b))
-        self.assertEqual(run_b.returncode, 0, run_b.stderr)
-        self.assertEqual((state_b / "android-serial").read_text().strip(), "emulator-5702")
-
-        run_c = self.run_script(
-            "android-env.sh",
-            "start",
-            BAUKIT_QA_STATE_DIR=str(state_c),
-            BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS="0",
-        )
-        self.assertEqual(run_c.returncode, 3, run_c.stderr)
-        self.assertIn("had no 1 free slot(s) of 2", run_c.stderr)
+    def test_a_released_emulator_that_is_offline_is_stopped(self):
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        (self.pool_state / "unhealthy-emulator-5700").touch()
+        stop = self.run_script("android-env.sh", "stop")
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        self.assertFalse((self.pool_state / "running-emulator-5700").exists())
 
     def test_environment_fingerprint_mismatch_reboots_and_gate_cores_cap_warm_pool(self):
         first = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_WIFI="0")

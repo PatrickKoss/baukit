@@ -299,6 +299,29 @@ lease_devices() {
   rm -f "$lease_pending"
 }
 
+emulator_host_lock="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
+emulator_host_lock_wait="${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
+[[ "$emulator_host_lock_wait" =~ ^[0-9]+$ ]] || {
+  echo "qa: BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS must be a non-negative integer" >&2
+  exit 2
+}
+
+release_emulator_host() {
+  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" release "$emulator_host_lock" "$state_dir"
+}
+
+release_emulator_host_on_failure() {
+  local status=$?
+  trap - EXIT
+  ((status == 0)) || release_emulator_host || true
+}
+
+acquire_emulator_host() {
+  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" \
+    "${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" "$state_dir" "$emulator_host_lock_wait" || exit 1
+  trap release_emulator_host_on_failure EXIT
+}
+
 warm_pool_leases="${state_dir:?}/android-pool-leases"
 warm_pool_dir="${BAUKIT_QA_ANDROID_POOL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-pool}"
 warm_pool_size="${BAUKIT_QA_ANDROID_POOL_SIZE:-2}"
@@ -708,10 +731,15 @@ warm_pool_clean_app() {
   adb_bounded -s "$serial" reverse --remove-all >/dev/null 2>&1 || true
 }
 
+warm_pool_emulator_online() {
+  local state
+  state="$(adb_bounded -s "$1" get-state 2>/dev/null | tr -d '\r')" || return 1
+  [[ "$state" == device ]]
+}
+
 warm_pool_emulator_healthy() {
-  local serial="$1" state boot_completed
-  state="$(adb_bounded -s "$serial" get-state 2>/dev/null | tr -d '\r')" || return 1
-  [[ "$state" == device ]] || return 1
+  local serial="$1" boot_completed
+  warm_pool_emulator_online "$serial" || return 1
   boot_completed="$(adb_bounded -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" || return 1
   [[ "$boot_completed" == 1 ]] || return 1
   python3 "${root:?}/mobile/scripts/qa/android-adb.py" --check-health "${adb:?}" "$serial" "$state_dir/android-health.log" >/dev/null 2>&1
@@ -896,7 +924,11 @@ release_warm_pool_devices() {
   while read -r slot leased_serial leased_app leased_chrome; do
     [[ -n "$slot" && -n "$leased_serial" ]] || continue
     if [[ -n "$sdk_root" && -x "$adb" ]]; then
-      warm_pool_clean_app "$leased_serial" "$leased_app" "${leased_chrome:-0}"
+      if warm_pool_emulator_online "$leased_serial"; then
+        warm_pool_clean_app "$leased_serial" "$leased_app" "${leased_chrome:-0}"
+      else
+        warm_pool_stop_slot_emulator "$slot" "$leased_serial"
+      fi
     fi
     released_at="$(warm_pool_release_slot_file "$slot")"
     if [[ -n "$released_at" ]]; then
@@ -915,6 +947,7 @@ release_warm_pool_on_failure() {
   trap - EXIT INT TERM
   ((status == 0)) && return 0
   release_warm_pool_devices || true
+  release_emulator_host || true
   exit "$status"
 }
 

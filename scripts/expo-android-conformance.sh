@@ -8,6 +8,8 @@ RESULT_SECONDS=240
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
+EMULATOR_HOST_LOCK_SCRIPT="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/android-host-lock.py"
+EMULATOR_HOST_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
 # shellcheck source=scripts/expo-conformance.sh
 source "$EXPO_ANDROID_SCRIPTS/expo-conformance.sh"
 
@@ -61,6 +63,7 @@ expo_android_cleanup() {
     exec {emulator_port_lock_fd}>&- 2>/dev/null || true
     emulator_port_lock_fd=""
   fi
+  python3 "$EMULATOR_HOST_LOCK_SCRIPT" release "$EMULATOR_HOST_LOCK" "$example_dir"
 }
 
 expo_android_reap() {
@@ -141,7 +144,14 @@ expo_android_wait_boot() {
   done
 }
 
+# Generated projects take the same lock, because every emulator on a host shares one adb server.
+expo_android_acquire_host() {
+  python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" "$$" "$example_dir" \
+    "${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
+}
+
 expo_android_boot() {
+  expo_android_acquire_host
   expo_android_pick_serial
   export ANDROID_SERIAL="$android_serial"
   local renderer_dir="$artifacts/renderer"

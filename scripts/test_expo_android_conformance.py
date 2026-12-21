@@ -256,6 +256,18 @@ class ExpoAndroidSerialTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "emulator-5764 5699")
 
+    def test_an_emulator_run_waits_for_another_projects_emulators(self) -> None:
+        other = 'python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" $$ /other 0\n'
+        blocked = self.run_driver(
+            other + "expo_android_acquire_host\n",
+            extra_env={"BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "0"},
+        )
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("the Android emulators of /other still hold", blocked.stderr)
+
+        released = self.run_driver("expo_android_acquire_host\nexpo_android_cleanup\n" + other)
+        self.assertEqual(released.returncode, 0, released.stderr)
+
     def test_concurrent_port_picks_do_not_collide_under_flock(self) -> None:
         result = self.run_driver(
             "adb() { printf 'List of devices attached\\n'; }\n"

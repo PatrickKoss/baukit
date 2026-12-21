@@ -129,6 +129,7 @@ stop_all() {
     return "$status"
   fi
   clear_ownership
+  release_emulator_host
 }
 
 stop_emulators() {
@@ -139,6 +140,7 @@ stop_emulators() {
     return 1
   }
   clear_ownership
+  release_emulator_host
 }
 
 if [[ "$action" == stop ]]; then
@@ -439,6 +441,7 @@ stop_started_emulators_on_failure() {
   for pid in "${pids[@]}"; do
     kill -KILL "$pid" 2>/dev/null || true
   done
+  release_emulator_host || true
 }
 
 await_emulator() {
@@ -631,6 +634,7 @@ acquire_devices() {
     echo "qa: the device broker gave no ready emulators; booting local emulators instead" >&2
     : >"$local_fallback"
   fi
+  acquire_emulator_host
   if warm_pool_enabled; then
     admit_gate_emulators || true
     acquire_warm_pool_devices

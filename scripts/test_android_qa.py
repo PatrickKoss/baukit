@@ -100,6 +100,7 @@ class AndroidQaTests(unittest.TestCase):
             "android-broker.sh",
             "services.sh",
             "android-adb.py",
+            "android-host-lock.py",
             "android-app-log.py",
             "ios-app-crashes.py",
             "maestro-tags.py",
