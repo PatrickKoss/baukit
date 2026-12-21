@@ -37,9 +37,18 @@ export class RequestAccount {
     this.subject = currentSubject?.();
   }
 
-  /** Whether the subject is what it was at the start, so a 401 is about the current session. */
+  /** Whether the subject is what it was at the start. */
   isUnchanged(): boolean {
     return this.#currentSubject === undefined || this.#currentSubject() === this.subject;
+  }
+
+  /**
+   * Whether a subject is set that was not set at the start. One sign-in can get a new profile, so an
+   * answer about the profile before must not end the session of this one.
+   */
+  hasNewSubject(): boolean {
+    const current = this.#currentSubject?.();
+    return current !== undefined && current !== this.subject;
   }
 
   /** Throws `account_changed` when another account is signed in. */

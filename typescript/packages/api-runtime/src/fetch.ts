@@ -254,14 +254,11 @@ async function handleUnauthorized(
   if (state.unauthorizedReplayUsed) {
     return failExhausted(context, state, failure);
   }
-  if (!account.isUnchanged()) {
-    account.requireSame(error);
-    throw error;
-  }
+  account.requireSame(error);
   const match = await refusedSession(context, state);
   account.requireSame(error);
   if (match === 'other') throw accountChangedError(error);
-  if (!account.isUnchanged()) throw error;
+  if (match === 'unknown' && !account.isUnchanged()) throw error;
   if (options.onUnauthorized === undefined) {
     throw error;
   }
@@ -278,18 +275,14 @@ async function handleUnauthorized(
   return RETRY;
 }
 
-/** Reports an erased profile, unless the 401 can be about another session than the current one. */
+/** Reports an erased profile, unless the 401 can be about another profile than the current one. */
 async function failErased(
   context: FetchContext,
   state: AttemptState,
   failure: UnauthorizedResponse,
 ): Promise<never> {
   const { account, options } = context;
-  if (
-    account.isUnchanged() &&
-    (await refusedSession(context, state)) === 'same' &&
-    account.isUnchanged()
-  ) {
+  if ((await refusedSession(context, state)) === 'same' && !account.hasNewSubject()) {
     await runEndingHook(context, state, failure, options.onProfileErased);
   }
   throw failure.error;

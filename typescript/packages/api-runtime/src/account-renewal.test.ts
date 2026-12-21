@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { MockFetch, createApiFetch, type ApiRuntimeOptions } from './index.js';
+
+const UNAUTHORIZED = 401;
+const UNAVAILABLE = 503;
+const create = { method: 'POST', body: 'text of account a' };
+
+const jwt = (account: string, issued: number) =>
+  `header.${btoa(JSON.stringify({ sub: account, issued })).replace(/=+$/u, '')}.signature`;
+const bearer = (token: string) => `Bearer ${token}`;
+const answer = (code: string) =>
+  Response.json(
+    { error: { code, message: code, requestId: 'request', details: {} } },
+    { status: UNAUTHORIZED },
+  );
+
+/**
+ * A device whose token provider renews a token that has entered its renewal window. The profile is
+ * unset in the tick of the renewal and stays unset until `/me` confirms it.
+ */
+function device(options: { readonly rejected?: boolean } & Partial<ApiRuntimeOptions> = {}) {
+  const { rejected = false, ...overrides } = options;
+  let issued = 1;
+  let token: string | null = jwt('a', issued);
+  let profile: string | undefined = 'profile-a';
+  let inWindow = false;
+  const renew = () => {
+    issued += 1;
+    token = rejected ? null : jwt('a', issued);
+    profile = undefined;
+    inWindow = false;
+  };
+  const transport = new MockFetch();
+  const hooks = {
+    onUnauthorized: vi.fn(() => {
+      renew();
+      return 'retry-once' as const;
+    }),
+    onProfileErased: vi.fn(() => undefined),
+    onUnauthorizedExhausted: vi.fn(() => undefined),
+  };
+  const fetch = createApiFetch({
+    baseUrl: 'https://api.example.test',
+    environment: 'test',
+    fetch: transport.fetch,
+    tokenProvider: () => {
+      if (inWindow && token !== null) renew();
+      return Promise.resolve(token);
+    },
+    sessionSubject: () => profile,
+    ...hooks,
+    ...overrides,
+  });
+  return {
+    fetch,
+    hooks,
+    transport,
+    renew,
+    enterRenewalWindow: () => {
+      inWindow = true;
+    },
+    session: (next: { readonly token: string; readonly profile: string | undefined }) => {
+      ({ token, profile } = next);
+    },
+    tokens: () => transport.requests.map((request) => request.headers.get('authorization')),
+  };
+}
+
+describe('a 401 of an account whose token was renewed meanwhile', () => {
+  it('is recovered when the token enters its renewal window before the 401', async () => {
+    const { fetch, transport, enterRenewalWindow, tokens } = device();
+    transport
+      .enqueue(() => {
+        enterRenewalWindow();
+        return new Response(null, { status: UNAUTHORIZED });
+      })
+      .enqueue(new Response('{}'));
+
+    await expect(fetch('/items', create)).resolves.toBeInstanceOf(Response);
+    expect(tokens()).toEqual([bearer(jwt('a', 1)), bearer(jwt('a', 3))]);
+  });
+
+  it('is recovered when the token enters its renewal window during the wait after a 503', async () => {
+    const { fetch, transport, enterRenewalWindow, tokens } = device({
+      retry: {
+        sleep: () => {
+          enterRenewalWindow();
+          return Promise.resolve();
+        },
+      },
+    });
+    transport
+      .enqueue(new Response(null, { status: UNAVAILABLE }))
+      .enqueue(new Response(null, { status: UNAUTHORIZED }))
+      .enqueue(new Response('{}'));
+
+    await expect(fetch('/items')).resolves.toBeInstanceOf(Response);
+    expect(tokens()).toEqual([bearer(jwt('a', 1)), bearer(jwt('a', 1)), bearer(jwt('a', 3))]);
+  });
+
+  it('is recovered when it arrives before the profile is confirmed again', async () => {
+    const { fetch, transport, renew } = device();
+    transport
+      .enqueue(() => {
+        renew();
+        return new Response(null, { status: UNAUTHORIZED });
+      })
+      .enqueue(new Response('{}'));
+
+    await expect(fetch('/items', create)).resolves.toBeInstanceOf(Response);
+  });
+});
+
+describe('a profile_erased answer', () => {
+  it('runs its hook when the token was renewed by the check after the 401', async () => {
+    const { fetch, transport, hooks, enterRenewalWindow } = device();
+    transport.enqueue(() => {
+      enterRenewalWindow();
+      return answer('profile_erased');
+    });
+
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ subject: 'profile-a' }),
+    );
+  });
+
+  it('runs its hook when the refresh is rejected and nobody is signed in any more', async () => {
+    const { fetch, transport, hooks, enterRenewalWindow } = device({ rejected: true });
+    transport.enqueue(() => {
+      enterRenewalWindow();
+      return answer('profile_erased');
+    });
+
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ subject: 'profile-a' }),
+    );
+  });
+
+  it.each([
+    ['another account', { token: jwt('b', 1), profile: undefined }],
+    ['another confirmed account', { token: jwt('b', 1), profile: 'profile-b' }],
+    ['a new profile of the same sign-in', { token: jwt('a', 2), profile: 'profile-new' }],
+  ])('runs no hook when %s is signed in meanwhile', async (_who, next) => {
+    const { fetch, transport, hooks, session } = device();
+    transport.enqueue(() => {
+      session(next);
+      return answer('profile_erased');
+    });
+
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).not.toHaveBeenCalled();
+  });
+
+  it('leaves the decision to the next request when the profile was confirmed meanwhile', async () => {
+    const { fetch, transport, hooks, session } = device();
+    session({ token: jwt('a', 1), profile: undefined });
+    transport
+      .enqueue(() => {
+        session({ token: jwt('a', 1), profile: 'profile-a' });
+        return answer('profile_erased');
+      })
+      .enqueue(() => answer('profile_erased'));
+
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).not.toHaveBeenCalled();
+    await expect(fetch('/items')).rejects.toMatchObject({ code: 'profile_erased' });
+    expect(hooks.onProfileErased).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a second 401 after the replay', () => {
+  it('reports exhausted credentials when the check renews the token once more', async () => {
+    const { fetch, transport, hooks, enterRenewalWindow } = device();
+    transport.enqueue(new Response(null, { status: UNAUTHORIZED })).enqueue(() => {
+      enterRenewalWindow();
+      return new Response(null, { status: UNAUTHORIZED });
+    });
+
+    await expect(fetch('/items')).rejects.toMatchObject({ status: UNAUTHORIZED });
+    expect(hooks.onUnauthorizedExhausted).toHaveBeenCalledTimes(1);
+  });
+});

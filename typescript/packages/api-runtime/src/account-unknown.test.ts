@@ -143,11 +143,26 @@ describe('a request while the subject is unset', () => {
   it.each([
     ['unset', 'profile-a', undefined],
     ['set', undefined, 'profile-a'],
-  ])('keeps a 401 and runs no hook when the subject was %s meanwhile', async (_, start, later) => {
+  ])('is recovered with an unchanged token when the subject was %s', async (_, start, later) => {
     const onUnauthorized = vi.fn(() => 'retry-once' as const);
     const { session, transport, fetch } = device(start, () => ({ onUnauthorized }));
+    transport
+      .enqueue(() => {
+        session.profile = later;
+        return status(UNAUTHORIZED);
+      })
+      .enqueue(new Response('{}'));
+
+    await expect(fetch('/items', create)).resolves.toBeInstanceOf(Response);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a 401 and runs no hook when opaque tokens and an unset subject tell nothing', async () => {
+    const onUnauthorized = vi.fn(() => 'retry-once' as const);
+    const { session, transport, fetch } = device('profile-a', () => ({ onUnauthorized }));
+    session.token = 'opaque-1';
     transport.enqueue(() => {
-      session.profile = later;
+      renewed(session, 'opaque-2');
       return status(UNAUTHORIZED);
     });
 
