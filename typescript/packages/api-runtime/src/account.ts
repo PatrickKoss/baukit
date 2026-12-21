@@ -1,5 +1,6 @@
 import { CodedError } from '@baukit/type-guards';
 
+import type { TokenProvider } from './index.js';
 import { decodeUnverifiedJwtPayload } from './unverified-display-identity.js';
 
 const ACCOUNT_CHANGED = 'account_changed';
@@ -7,7 +8,7 @@ const ACCOUNT_CHANGED = 'account_changed';
 /** Another account is signed in than the one the request started for. The caller loads its data again. */
 export type AccountChangedError = CodedError<typeof ACCOUNT_CHANGED>;
 
-function accountChangedError(cause?: unknown): AccountChangedError {
+export function accountChangedError(cause?: unknown): AccountChangedError {
   return new CodedError(ACCOUNT_CHANGED, { cause });
 }
 
@@ -21,6 +22,9 @@ export interface RefusedRequest {
   readonly authorization: string | null;
   readonly error: Error;
 }
+
+/** Whether two sessions belong to one account. `same` also covers a device without a session. */
+export type SessionMatch = 'same' | 'other' | 'unknown';
 
 /** The account a request started for. An unset subject is unknown, not another account. */
 export class RequestAccount {
@@ -47,25 +51,71 @@ export class RequestAccount {
   }
 
   /**
-   * Throws unless a replay with `token` belongs to the account of the refused request. Two tokens
-   * that name accounts decide, because a subject can lag behind its token. When one names none, both
-   * subjects must be set, otherwise the 401 stays.
+   * Compares the session that got a 401 with the one that `tokenProvider` answers for now. Without a
+   * `sessionSubject` option they always count as the same.
+   */
+  async refusedSession(
+    authorization: string | null,
+    tokenProvider: TokenProvider | undefined,
+  ): Promise<SessionMatch> {
+    if (this.#currentSubject === undefined) return 'same';
+    return this.#match(authorization, await currentToken(tokenProvider));
+  }
+
+  /**
+   * Throws unless a replay with `token` belongs to the account of the refused request. Without a new
+   * token both subjects must be set, otherwise the 401 stays.
    */
   requireSameForReplay(token: string | null, refused: RefusedRequest): void {
     this.requireSame(refused.error);
     if (this.#currentSubject === undefined) return;
-    const before = unverifiedAccount(refused.authorization?.replace(/^Bearer /u, ''));
-    const after = unverifiedAccount(token);
-    if (before !== undefined && after !== undefined) {
-      if (before !== after) throw accountChangedError(refused.error);
-      return;
-    }
-    if (this.subject === undefined || this.#currentSubject() === undefined) throw refused.error;
+    const match =
+      token === null || refused.authorization === null
+        ? this.#matchBySubject()
+        : this.#match(refused.authorization, token);
+    if (match === 'other') throw accountChangedError(refused.error);
+    if (match === 'unknown') throw refused.error;
+  }
+
+  /** Two tokens that name accounts decide, because a subject can lag behind its token. */
+  #match(authorization: string | null, token: string | null | undefined): SessionMatch {
+    if (token === null) return 'same';
+    if (token === undefined) return this.#matchBySubject();
+    if (authorization === null) return 'unknown';
+    if (authorization === bearer(token)) return 'same';
+    const before = unverifiedAccount(authorization);
+    const after = unverifiedAccount(bearer(token));
+    if (before === undefined || after === undefined) return this.#matchBySubject();
+    return before === after ? 'same' : 'other';
+  }
+
+  #matchBySubject(): SessionMatch {
+    return this.subject !== undefined && this.#currentSubject?.() === this.subject
+      ? 'same'
+      : 'unknown';
   }
 }
 
-function unverifiedAccount(token: string | null | undefined): string | undefined {
-  if (token === null || token === undefined) return undefined;
-  const subject = decodeUnverifiedJwtPayload(token)?.['sub'];
+/**
+ * The token of the current session, `null` when nobody is signed in, or `undefined` when it cannot be
+ * read. A provider also answers `null` once when the account changes during the call, so `null` counts
+ * only when it comes twice.
+ */
+async function currentToken(
+  tokenProvider: TokenProvider | undefined,
+): Promise<string | null | undefined> {
+  try {
+    return (await tokenProvider?.()) ?? (await tokenProvider?.());
+  } catch {
+    return undefined;
+  }
+}
+
+export function bearer(token: string): string {
+  return `Bearer ${token}`;
+}
+
+function unverifiedAccount(authorization: string): string | undefined {
+  const subject = decodeUnverifiedJwtPayload(authorization.replace(/^Bearer /u, ''))?.['sub'];
   return typeof subject === 'string' && subject !== '' ? subject : undefined;
 }

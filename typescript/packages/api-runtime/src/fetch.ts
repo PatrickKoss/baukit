@@ -1,5 +1,12 @@
 import { ignoreFailure } from '@baukit/async';
-import { isAccountChangedError, RequestAccount, type RefusedRequest } from './account.js';
+import {
+  accountChangedError,
+  bearer,
+  isAccountChangedError,
+  RequestAccount,
+  type RefusedRequest,
+  type SessionMatch,
+} from './account.js';
 import { OriginCooldown } from './cooldown.js';
 import {
   ApiError,
@@ -10,13 +17,7 @@ import {
   normalizeResponseError,
 } from './errors.js';
 import { REQUEST_ID_HEADER, UNAVAILABLE_SCOPE_HEADER } from './headers.js';
-import type {
-  ApiRuntimeOptions,
-  FetchImplementation,
-  UnauthorizedContext,
-  UnauthorizedHandler,
-  UnauthorizedRecovery,
-} from './index.js';
+import type { ApiRuntimeOptions, FetchImplementation, UnauthorizedContext } from './index.js';
 import {
   isAbortError,
   networkError,
@@ -30,6 +31,7 @@ import {
   type NormalizedRetryOptions,
 } from './retry.js';
 import { attemptSignal } from './timeout.js';
+import { askForRecovery, notifyObserver } from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
 const SERVICE_UNAVAILABLE_STATUS = 503;
@@ -230,10 +232,6 @@ async function handleResponse(
   ) {
     throw error;
   }
-  if (!context.account.isUnchanged()) {
-    if (!isApiError(error, 'profile_erased')) context.account.requireSame(error);
-    throw error;
-  }
   return handleUnauthorized(context, state, { response, error });
 }
 
@@ -247,23 +245,19 @@ async function handleUnauthorized(
   state: AttemptState,
   failure: UnauthorizedResponse,
 ): Promise<AttemptOutcome> {
-  const { options, requestId } = context;
+  const { options, requestId, account } = context;
   const { error } = failure;
-  const unauthorizedContext = (canRetry: boolean): UnauthorizedContext => ({
-    ...failure,
-    request: state.replaySource?.clone() ?? state.request,
-    canRetry,
-    ...(context.account.subject === undefined ? {} : { subject: context.account.subject }),
-  });
-  if (isApiError(error, 'profile_erased')) {
-    await notifyObserver(() => options.onProfileErased?.(unauthorizedContext(false)));
-    throwIfAborted(state.request.signal, requestId);
-    throw error;
+  const erased = isApiError(error, 'profile_erased');
+  const match = account.isUnchanged() ? await refusedSession(context, state) : 'unknown';
+  if (!erased) {
+    account.requireSame(error);
+    if (match === 'other') throw accountChangedError(error);
   }
-  if (state.unauthorizedReplayUsed) {
-    if (options.onUnauthorizedExhausted !== undefined) {
-      const onExhausted = options.onUnauthorizedExhausted;
-      await notifyObserver(() => onExhausted(unauthorizedContext(false)));
+  if (!account.isUnchanged()) throw error;
+  if (erased || state.unauthorizedReplayUsed) {
+    if (match === 'same') {
+      const hook = erased ? options.onProfileErased : options.onUnauthorizedExhausted;
+      await notifyObserver(() => hook?.(unauthorizedContext(context, state, failure, false)));
       throwIfAborted(state.request.signal, requestId);
     }
     throw error;
@@ -273,10 +267,10 @@ async function handleUnauthorized(
   }
   const recovery = await askForRecovery(
     options.onUnauthorized,
-    unauthorizedContext(state.replaySource !== undefined),
+    unauthorizedContext(context, state, failure, state.replaySource !== undefined),
   );
   throwIfAborted(state.request.signal, requestId);
-  context.account.requireSame(error);
+  account.requireSame(error);
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
@@ -284,25 +278,28 @@ async function handleUnauthorized(
   return RETRY;
 }
 
-/** Observer failures must not replace the normalized API failure. */
-async function notifyObserver(notify: () => void | Promise<void>): Promise<void> {
-  try {
-    await notify();
-  } catch {
-    // The caller rethrows the original normalized error.
-  }
+async function refusedSession(context: FetchContext, state: AttemptState): Promise<SessionMatch> {
+  const match = await context.account.refusedSession(
+    state.request.headers.get('authorization'),
+    context.options.tokenProvider,
+  );
+  throwIfAborted(state.request.signal, context.requestId);
+  return match;
 }
 
-async function askForRecovery(
-  onUnauthorized: UnauthorizedHandler,
-  context: UnauthorizedContext,
-): Promise<UnauthorizedRecovery | undefined> {
-  try {
-    const recovery: unknown = await onUnauthorized(context);
-    return recovery === 'retry-once' || recovery === 'handled' ? recovery : undefined;
-  } catch {
-    return undefined;
-  }
+function unauthorizedContext(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+  canRetry: boolean,
+): UnauthorizedContext {
+  const { subject } = context.account;
+  return {
+    ...failure,
+    request: state.replaySource?.clone() ?? state.request,
+    canRetry,
+    ...(subject === undefined ? {} : { subject }),
+  };
 }
 
 async function replayWithFreshCredentials(
@@ -398,7 +395,7 @@ async function decorateRequest(
     if (refused !== undefined) context.account.requireSameForReplay(token, refused);
     headers.delete('authorization');
     if (token !== null) {
-      headers.set('authorization', `Bearer ${token}`);
+      headers.set('authorization', bearer(token));
     }
   }
 
