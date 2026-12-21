@@ -63,7 +63,8 @@ class MavenCentralMirrorTests(unittest.TestCase):
 
     def test_the_repositories_of_the_settings_and_of_a_build_script(self) -> None:
         settings = f"dependencyResolutionManagement {{ {CENTRAL} }}\n"
-        build = "buildscript { %s dependencies { classpath '%s@pom' } }\n" % (CENTRAL, COORDINATE)
+        dependencies = f"dependencies {{ classpath '{COORDINATE}@pom' }}"
+        build = f"buildscript {{ {CENTRAL} {dependencies} }}\n"
         status, output = self.resolve(settings, build + PRINT_REPOSITORIES)
         self.assertEqual(status, 0, output)
 
