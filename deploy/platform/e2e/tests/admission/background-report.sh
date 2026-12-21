@@ -25,8 +25,7 @@ reports_by_kind() {
 seen=
 changed_at=$SECONDS
 until reported; do
-  now=$(reports_by_kind)
-  if [ "$now" != "$seen" ]; then
+  if now=$(reports_by_kind) && [ "$now" != "$seen" ]; then
     seen=$now
     changed_at=$SECONDS
   elif [ $((SECONDS - changed_at)) -ge "$stall_seconds" ]; then

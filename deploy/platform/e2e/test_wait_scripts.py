@@ -20,6 +20,7 @@ case "$*" in
   *jsonpath*)
     [ "$count" -ge "$REPORTS" ] || count=$((count + 1))
     echo "$count" >"$STATE"
+    [ "$count" != "${API_ERROR_AT:-0}" ] || exit 1
     for _ in $(seq "$count"); do echo Pod; done ;;
   "get clusterpolicyreports"*)
     if [ "$count" -ge "${CLUSTER_ROLE_AT:-1000}" ]; then
@@ -135,6 +136,10 @@ class BackgroundReportTests(ScriptCase):
 
     def test_waits_longer_than_the_stall_limit_while_the_scan_reports(self):
         result = self.wait("2", REPORTS="8", CLUSTER_ROLE_AT="8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_goes_on_after_a_failed_listing(self):
+        result = self.wait("2", REPORTS="4", CLUSTER_ROLE_AT="4", API_ERROR_AT="2")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_fails_when_the_scan_stops_before_the_cluster_roles(self):
