@@ -393,11 +393,9 @@ async function decorateRequest(
   headers.set(REQUEST_ID_HEADER, requestId);
 
   if (options.tokenProvider !== undefined && isApiRequest(request.url, context.baseUrl)) {
-    context.account.requireSame(refused?.error);
     const token = await options.tokenProvider();
     throwIfAborted(request.signal, requestId);
-    if (refused === undefined) context.account.requireSame();
-    else context.account.requireSameForReplay(token, refused);
+    if (refused !== undefined) context.account.requireSameForReplay(token, refused);
     headers.delete('authorization');
     if (token !== null) {
       headers.set('authorization', `Bearer ${token}`);
