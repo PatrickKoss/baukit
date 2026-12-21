@@ -48,9 +48,10 @@ function nameOf(request: Request): string {
 
 /**
  * Runs real API requests on a device whose tokens and responses arrive when the test says so. The
- * subject is unset after each new token until the test shows it. A token that was asked for in one
- * session and arrives in the next is the next one's, unless a subject was unset: then only a
- * provider that answers for the session it was asked in keeps the accounts apart.
+ * subject is unset with each new token until the test shows it, or it lags and still names the
+ * account before. A token that was asked for in one session and arrives in the next is the next
+ * one's, unless the subjects do not tell the accounts apart: then only a provider that answers for
+ * the session it was asked in does.
  * Writes ClientAccountSwitch lines (models/ClientAccountSwitch) when BAUKIT_TRACE_DIR is set.
  */
 class Device {
@@ -69,10 +70,10 @@ class Device {
     environment: 'test',
     retry: { maxRetries: 1, sleep: () => this.#wait().then(() => undefined) },
     sessionSubject: () => this.#shown,
-    tokenProvider: () => this.#accessToken(false),
+    tokenProvider: () => this.#accessToken(),
     onUnauthorized: async ({ request }) => {
       this.#emit('RecoveryAsked', { request: nameOf(request) });
-      return (await this.#accessToken(true)) === null ? 'handled' : 'retry-once';
+      return (await this.#refresh()) ? 'retry-once' : 'handled';
     },
     fetch: async (input, init) => {
       const request = new Request(input, init);
@@ -84,23 +85,23 @@ class Device {
     this.#sink = sink;
   }
 
-  signIn(subject: string): void {
+  signIn(subject: string, subjectLags: boolean): void {
     if (this.#session?.subject === subject) return;
-    this.#shown = undefined;
     this.#session = { subject, version: 1 };
     this.#emit('SignedIn', { subject });
+    if (!subjectLags) this.#hideSubject();
   }
 
-  signOut(): void {
+  signOut(subjectLags: boolean): void {
     if (this.#session === undefined) return;
     const { subject } = this.#session;
-    this.#shown = undefined;
     this.#session = undefined;
     this.#emit('SignedOut', { subject });
+    if (!subjectLags) this.#hideSubject();
   }
 
   showSubject(): void {
-    if (this.#session === undefined || this.#shown !== undefined) return;
+    if (this.#session === undefined || this.#shown === this.#session.subject) return;
     this.#shown = this.#session.subject;
     this.#emit('SubjectShown', { subject: this.#shown });
   }
@@ -147,19 +148,28 @@ class Device {
     return new Promise((resolve) => this.#waiting.push(resolve));
   }
 
-  async #accessToken(refresh: boolean): Promise<string | null> {
+  async #accessToken(): Promise<string | null> {
     const asked = this.#session;
     const askedShown = this.#shown;
     await this.#wait();
     const current = this.#session;
     if (asked === undefined || current === undefined) return null;
-    const unknown = askedShown === undefined || this.#shown === undefined;
-    if (current !== asked && unknown) return null;
-    if (refresh) {
-      current.version += 1;
+    const told =
+      askedShown !== undefined && this.#shown !== undefined && askedShown !== this.#shown;
+    if (current !== asked && !told) return null;
+    return tokenOf(current);
+  }
+
+  /** Renews the token of the session, unless another account signed in and brought its own. */
+  async #refresh(): Promise<boolean> {
+    const asked = this.#session;
+    await this.#wait();
+    if (this.#session === undefined) return false;
+    if (this.#session === asked) {
+      this.#session.version += 1;
       this.#hideSubject();
     }
-    return tokenOf(current);
+    return true;
   }
 
   async #serve(request: string, headers: Headers): Promise<Response> {
@@ -193,15 +203,15 @@ const step = fc.oneof(
   {
     weight: 3,
     arbitrary: fc
-      .constantFrom('account-a', 'account-b', 'account-c')
-      .map((subject): Step => (device) => {
-        device.signIn(subject);
+      .tuple(fc.constantFrom('account-a', 'account-b', 'account-c'), fc.boolean())
+      .map(([subject, subjectLags]): Step => (device) => {
+        device.signIn(subject, subjectLags);
       }),
   },
   {
     weight: 1,
-    arbitrary: fc.constant<Step>((device) => {
-      device.signOut();
+    arbitrary: fc.boolean().map((subjectLags): Step => (device) => {
+      device.signOut(subjectLags);
     }),
   },
   {
@@ -226,6 +236,27 @@ const step = fc.oneof(
   },
 );
 
+/** The next account signs in during the refresh after a 401, and the subject lags. */
+const LAGGING_SUBJECT_AT_REPLAY: Step[] = [
+  (device) => {
+    device.signIn('account-a', false);
+    device.showSubject();
+    device.start();
+  },
+  (device) => {
+    device.finish(0, 200);
+  },
+  (device) => {
+    device.finish(0, 401);
+  },
+  (device) => {
+    device.finish(0, 200);
+  },
+  (device) => {
+    device.signIn('account-b', true);
+  },
+];
+
 describe('API requests under account switches', () => {
   it(
     'only ever carry the token of the account that started them',
@@ -247,7 +278,7 @@ describe('API requests under account switches', () => {
             expect(Math.max(0, ...device.sends.values())).toBeLessThanOrEqual(MAX_SENDS);
           },
         ),
-        { numRuns: RUNS },
+        { numRuns: RUNS, examples: [[LAGGING_SUBJECT_AT_REPLAY]] },
       );
     },
     TIMEOUT_MS,

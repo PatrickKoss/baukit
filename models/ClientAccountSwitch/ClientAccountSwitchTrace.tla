@@ -246,7 +246,7 @@ RequestTraceNext ==
 
 TraceNext ==
     \/ LifecycleNext /\ UNCHANGED <<Following, Asked>>
-    \/ AccountNext /\ shown' = None /\ UNCHANGED <<Following, req, badRequest>>
+    \/ AccountNext /\ UNCHANGED <<Following, Asked>>
     \/ ServiceTraceNext
     \/ RequestTraceNext
 

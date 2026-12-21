@@ -6,9 +6,10 @@
 \* Guards: typescript/packages/purchases-core
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" THEN s ELSE lastSel` -> `IF Design = "fixed" THEN lastSel ELSE lastSel`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Design = "fixed" => i = 1 /\ Allowed` -> `Design = "fixed" => Allowed`
-\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Another(r) == BindRequests /\` -> `Another(r) == FALSE /\`
-\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) => t # None /\ t = req[r].carries` -> `AskTokens(r) => t # None`
-\* Synced: a198f37bb4e0ef52b86a7054656cd59f30950e76
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Another(r) == BindRequests /\ Told(r)` -> `Another(r) == FALSE`
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `ELSE t = req[r].carries` -> `ELSE TRUE`
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)`
+\* Synced: 12c853a3fbb49e9803ee6f2bb6e69d71e9f096f0
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
    Next to it the services that follow the signed-in account: the store user,
@@ -61,7 +62,7 @@ VARIABLES
     orphan,       \* service -> an unregister could not remove the user
     badCall,      \* a call of one account carried another account's token
     badSignOut,   \* the sign-out of one account ended another account's session
-    shown,        \* the subject the app gives api-runtime: token, or None
+    shown,        \* the subject the app gives api-runtime: token, None, or a stale one
     req,          \* request -> [owner, seen, phase, carries, ...], see BeginRequest
     badRequest    \* a request went out with another account's token
 
@@ -391,19 +392,21 @@ ServiceSpec == Init /\ [][ServiceNext]_vars
 
 (* The API requests share only the token with the other parts, so RequestSpec
    checks them alone. The runtime sees shown, never token. The app unsets it
-   while it does not know whose token it has. A bound request stops when
-   another account is shown. While nothing was or is shown, only the tokens of
-   a replay can tell the accounts apart. *)
+   while it does not know whose token it has, and it may do so late: until then
+   shown still names the account before. A bound request stops when another
+   account is shown. A replay also compares the tokens. *)
 
-Another(r) == BindRequests /\ shown \notin {None, req[r].seen} /\ req[r].seen # None
+Told(r) == shown \notin {None, req[r].seen} /\ req[r].seen # None
+Another(r) == BindRequests /\ Told(r)
 Unknown(r) == shown = None \/ req[r].seen = None
-AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)
+AskTokens(r) == BindRequests /\ req[r].replayed
+OtherToken(r) == None \notin {token, req[r].carries} /\ token # req[r].carries
 Move(r, phase) == req' = [req EXCEPT ![r].phase = phase]
 
 \* The app shows the subject of the session, or unsets it when a renewed token
 \* needs a new confirmation.
 ShowSubject ==
-    /\ token # None /\ shown = None
+    /\ token # None /\ shown # token
     /\ shown' = token
     /\ UNCHANGED <<Following, Device, req, badRequest>>
 
@@ -419,15 +422,17 @@ BeginRequest(r) ==
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
 \* What the token provider may answer. The runtime asks for the first token in
-\* the tick in which the request starts. When no subject can tell the accounts
+\* the tick in which the request starts. Unless the subjects tell the accounts
 \* apart, the provider has to answer for the session it was asked in.
-Answers(r) == IF ~req[r].replayed /\ Unknown(r) THEN {req[r].owner, None} ELSE {token, None}
+Answers(r) == IF ~req[r].replayed /\ ~Told(r) THEN {req[r].owner, None} ELSE {token, None}
 
+\* A replay without a new token needs the shown account of the start. With one
+\* it needs the account of the refused token.
 \* trace: not observed (nothing leaves the device; SilentRequestStep takes it)
 TakeToken(r) ==
     /\ req[r].phase = "asking" /\ ~Another(r)
     /\ \E t \in Answers(r) :
-           /\ AskTokens(r) => t # None /\ t = req[r].carries
+           /\ AskTokens(r) => IF t = None THEN ~Unknown(r) ELSE t = req[r].carries
            /\ req' = [req EXCEPT ![r].carries = t, ![r].phase = "ready"]
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
@@ -480,8 +485,8 @@ FailRequest(r) ==
 \* The caller gets account_changed.
 RefuseRequest(r) ==
     /\ \/ req[r].phase \in {"asking", "ready", "denied", "recovering"} /\ Another(r)
-       \/ /\ req[r].phase = "asking" /\ AskTokens(r)
-          /\ None \notin {token, req[r].carries} /\ token # req[r].carries
+       \/ req[r].phase = "asking" /\ AskTokens(r) /\ OtherToken(r)
+       \/ req[r].phase = "denied" /\ BindRequests /\ OtherToken(r)
     /\ Move(r, "refused")
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
@@ -490,11 +495,11 @@ RequestStep(r) ==
     \/ DenyRequest(r) \/ RecoverRequest(r) \/ ReplayRequest(r)
     \/ FailRequest(r) \/ RefuseRequest(r)
 
-\* The app unsets the subject in the tick in which the session changes.
+\* The subject stays stale until HideSubject or ShowSubject, which follow at once
+\* in an app that changes it in the same tick.
 SwitchSession ==
     /\ (\E s \in Subjects : SignIn(s)) \/ SignOut
-    /\ shown' = None
-    /\ UNCHANGED <<Following, req, badRequest>>
+    /\ UNCHANGED <<Following, Asked>>
 
 RequestNext ==
     \/ SwitchSession \/ ShowSubject \/ HideSubject

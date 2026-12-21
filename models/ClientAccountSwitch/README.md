@@ -21,11 +21,11 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `Prepare`, `Refuse` | the entitlement, the device token or the analytics client arrives, or the account session refuses the token |
 | `Send`, `Finish`, `Drop` | `createCallQueue` (`async/src/call-queue.ts`): a call leaves, the service has done it, or its account no longer owns the service |
 | `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for |
-| `ShowSubject`, `HideSubject` | the app sets the value of `sessionSubject`, or unsets it while a renewed token waits for its confirmation |
+| `ShowSubject`, `HideSubject` | the app sets the value of `sessionSubject`, or unsets it while the session changed or a renewed token waits for its confirmation |
 | `BeginRequest`, `TakeToken`, `SendRequest` | `runFetch`, `decorateRequest` and `sendAttempt` (`api-runtime/src/fetch.ts`): `sessionSubject` read at the start, the token provider's answer, the request leaves |
 | `RetryRequest` | a 503, a wait, and the same request again |
 | `DenyRequest`, `RecoverRequest`, `ReplayRequest`, `FailRequest` | a 401, `onUnauthorized` runs and answers `retry-once`, the runtime replays once, or the caller gets the 401 |
-| `RefuseRequest` | the runtime rejects with `account_changed` |
+| `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens |
 | `Another`, `AskTokens` | `RequestAccount.requireSame` and `requireSameForReplay` (`api-runtime/src/account.ts`) |
 
 Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime stamps each
@@ -42,16 +42,20 @@ The services share only the session with each other and with the partitions. `Se
 without the partition actions, one service per config.
 
 `BindRequests` is the option `sessionSubject`. The runtime sees only that value, `shown` in the model. It
-stops a request when two set values differ, and an unset value means unknown. A replay while a value is or
-was unset needs a new token of the account of the old one. Without the option every step goes on with
+stops a request when two set values differ, and an unset value means unknown. The value can lag behind the
+session and still name the account before, until `HideSubject` or `ShowSubject`. A replay therefore always
+compares the new token with the old one. Without a new token both values must be set and equal. Without the option every step goes on with
 whoever is signed in. `RequestSpec` runs one request without the partitions and the services, since
 requests share only the session.
 
 The model assumes one thing of the token provider. The runtime asks it for the first token in the tick in
-which the request starts. While a subject is unset, the provider answers for the session it was asked in or
-with none, as `NativeOidcClient` does. If it answered with the token of the next session, the runtime could
+which the request starts. Unless the subjects name two accounts, the provider answers for the session it was
+asked in or with none, as `NativeOidcClient` does. If it answered with the token of the next session, the runtime could
 not tell. In every other case the provider may answer with the token of whoever is signed in. The model has
-one 503 before and one after the replay. A network failure passes the same check before the send.
+one 503 before and one after the replay. A network failure passes the same check before the send. Every token
+in the model names its account. With opaque tokens the runtime has only the subjects, so a subject that lags
+is outside the model. So are the hooks that end a session, `onProfileErased` and `onUnauthorizedExhausted`:
+`api-runtime/src/account-hooks.test.ts` tests them.
 
 The recheck in the model compares the token with the partition's subject on the client. The real recheck
 also asks the server, whose fence would reject an erased subject's token, so the F-54 trace below shows
@@ -172,7 +176,7 @@ The request test in api-runtime writes `request_switch-<run>.ndjson` into the sa
 |---|---|---|---|
 | `SignedIn`, `SignedOut` | the device has a new session, or lost it | `SignIn`, `SignOut` | the account |
 | `RequestStarted` | a caller calls the fetch function | `BeginRequest` | `subject` is signed in |
-| `SubjectShown`, `SubjectHidden` | the device sets or unsets the value of `sessionSubject` | `ShowSubject`, `HideSubject` | `subject` is signed in |
+| `SubjectShown`, `SubjectHidden` | the device sets or unsets the value of `sessionSubject` | `ShowSubject`, `HideSubject` | `subject` is signed in; a session line changes nothing of the shown subject |
 | `RequestSent` | the request arrives at the fake server | `SendRequest` | `token` is the account of its token, or `none`, and no other account is shown |
 | `RequestServed`, `RequestDenied`, `RequestUnavailable` | the fake server answers 200, 401 or 503 | `ServeRequest`, `DenyRequest`, `RetryRequest` | the request was open |
 | `RecoveryAsked` | the runtime calls `onUnauthorized` | `RecoverRequest` | the shown subject is what it was at the start |
@@ -183,8 +187,8 @@ says how the request went on. `traces/request_switch_refused.ndjson` shows a ret
 subject is unset, a 401 that runs no hook, and two refused requests. The check rejects these traces at the
 line in their name:
 
-- `request_replayed_with_other_token` and `request_replayed_with_other_token_while_unset`: the replay carries
-  the next account's token.
+- `request_replayed_with_other_token`, `request_replayed_with_other_token_while_unset` and
+  `request_replayed_with_other_token_while_stale`: the replay carries the next account's token.
 - `request_retried_after_switch`: the retry leaves while another account is shown. It still carries its own
   account's token, so `RequestCarriesOwnToken` does not see a missing check before the send. The guard of
   `SendRequest` does, and only on a trace.

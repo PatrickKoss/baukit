@@ -20,8 +20,9 @@
 {"v":1,"model":"ClientAccountSwitch","seq":20,"clock":20,"node":"tab1","event":"RequestUnavailable","args":{"request":"r3"},"state":{}}
 {"v":1,"model":"ClientAccountSwitch","seq":21,"clock":21,"node":"tab1","event":"RequestSent","args":{"request":"r4","token":"account-a"},"state":{}}
 {"v":1,"model":"ClientAccountSwitch","seq":22,"clock":22,"node":"tab1","event":"SignedIn","args":{"subject":"account-b"},"state":{}}
-{"v":1,"model":"ClientAccountSwitch","seq":23,"clock":23,"node":"tab1","event":"RequestRefused","args":{"request":"r1"},"state":{}}
-{"v":1,"model":"ClientAccountSwitch","seq":24,"clock":24,"node":"tab1","event":"RequestDenied","args":{"request":"r4"},"state":{}}
-{"v":1,"model":"ClientAccountSwitch","seq":25,"clock":25,"node":"tab1","event":"RequestFailed","args":{"request":"r4"},"state":{}}
-{"v":1,"model":"ClientAccountSwitch","seq":26,"clock":26,"node":"tab1","event":"SubjectShown","args":{"subject":"account-b"},"state":{}}
-{"v":1,"model":"ClientAccountSwitch","seq":27,"clock":27,"node":"tab1","event":"RequestRefused","args":{"request":"r3"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":23,"clock":23,"node":"tab1","event":"SubjectHidden","args":{},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":24,"clock":24,"node":"tab1","event":"RequestRefused","args":{"request":"r1"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":25,"clock":25,"node":"tab1","event":"RequestDenied","args":{"request":"r4"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":26,"clock":26,"node":"tab1","event":"RequestFailed","args":{"request":"r4"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":27,"clock":27,"node":"tab1","event":"SubjectShown","args":{"subject":"account-b"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":28,"clock":28,"node":"tab1","event":"RequestRefused","args":{"request":"r3"},"state":{}}
