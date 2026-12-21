@@ -639,10 +639,11 @@ impl ErasureSagaSim {
                 .ok()
                 .and_then(|delay| now.checked_add(delay).ok())
                 .ok_or_else(|| Violation::new("the deferral overflows the clock"))?;
-            jobs.release(lease, run_after, ReleaseReason::Deferred, now)
+            let released = jobs
+                .release(lease, run_after, ReleaseReason::Deferred, now)
                 .await
                 .map_err(|error| failed("release", &error))?;
-            return Ok(());
+            return support::cancel_if_refused(jobs, lease, released, now).await;
         }
         let retryable = error.is_retryable();
         let disposition = jobs
@@ -652,7 +653,7 @@ impl ErasureSagaSim {
         if retryable && disposition == Some(baukit_jobs::FailureDisposition::Failed) {
             self.reached(Reached::AttemptsExhausted);
         }
-        Ok(())
+        support::cancel_if_refused(jobs, lease, disposition, now).await
     }
 
     /// An operator requeues the failed identity job. Half the time the cause is repaired and the

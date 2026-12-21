@@ -3,8 +3,7 @@ SET statement_timeout = '1min';
 CREATE OR REPLACE FUNCTION erasure_job_cancelled() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.job_type = 'identity.account.delete'
-        AND (NEW.status = 'cancelled'
-            OR (NEW.status = 'pending' AND OLD.status = 'running' AND OLD.cancel_requested_at IS NOT NULL)) THEN
+        AND NEW.status = 'cancelled' THEN
         NEW.status = 'failed';
         NEW.failure_reason = 'permanent';
         NEW.last_error = 'identity deletion job cancelled';

@@ -123,7 +123,9 @@ pub trait JobStore: Send + Sync + 'static {
 
     /// Records a failed attempt, retrying only when permitted and attempts remain.
     ///
-    /// Returns `None` when `lease` no longer owns the job.
+    /// Returns `None` when `lease` no longer owns the job, and when `retryable` is set while a
+    /// cancellation is requested: such a job must not run again, so the caller ends it with
+    /// [`Self::cancel`]. A permanent failure is recorded despite the request.
     fn record_failure<'a>(
         &'a self,
         lease: &'a JobLease,
@@ -717,7 +719,7 @@ impl JobStore for PostgresJobStore {
         self.tracer.prepare(&self.pool).await?;
         let mut transaction = self.tracer.begin(&self.pool).await?;
         let row = sqlx::query(concat!(
-            "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = GREATEST($6, created_at) WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND attempts = $7 RETURNING ",
+            "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = GREATEST($6, created_at) WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND attempts = $7 AND NOT ($3 AND cancel_requested_at IS NOT NULL) RETURNING ",
             lease_state_columns!()
         ))
         .bind(lease.job_id)

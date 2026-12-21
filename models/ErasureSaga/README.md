@@ -51,7 +51,7 @@ and `Requests = "guarded"` (product writes run `guard_subject` in their own tran
 - `PendingHasJob`: a `pending` operation has a pending or running job. Without the 0007 trigger a cancelled job
   left its operation `pending` for good.
 - `CancelEndsJob`: once a running job has a cancellation request, its attempt ends the job as done or failed. It
-  never goes back to pending without the request.
+  never goes back to pending, because `record_failure` refuses the retry and the runner cancels the job.
 - `OperationEnds` (liveness): `op = pending ~> op \in {completed, failed}`, under weak fairness on claim and
   worker deletion. The inline attempt is unfair, because its process can die right after the commit.
   Lease expiry, crashes, cancellations and operator requeues are unfair; the bounded attempt count

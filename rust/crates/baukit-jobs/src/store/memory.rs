@@ -52,9 +52,9 @@ impl MemoryJobStore {
         Self::default()
     }
 
-    /// Ends every job of `job_type` as failed with `error` where a cancellation would end it, and
-    /// where an attempt with a cancellation request would be retried. It is the twin of a product
-    /// trigger on `job_outbox`, such as `erasure_job_cancelled` of baukit-erasure.
+    /// Ends every job of `job_type` as failed with `error` where a cancellation would end it. It is
+    /// the twin of a product trigger on `job_outbox`, such as `erasure_job_cancelled` of
+    /// baukit-erasure.
     pub fn fail_cancelled(&self, job_type: &str, error: &str) {
         self.cancelled_failures()
             .insert(job_type.to_owned(), error.to_owned());
@@ -157,14 +157,12 @@ impl MemoryJobStore {
     }
 
     /// Fails `row` when its type is registered with [`Self::fail_cancelled`].
-    fn fail_registered(&self, row: &mut Job) -> bool {
-        let Some(error) = self.cancelled_failures().get(&row.job_type).cloned() else {
-            return false;
-        };
-        row.status = JobStatus::Failed;
-        row.failure_reason = Some(JobFailureReason::Permanent);
-        row.last_error = Some(error);
-        true
+    fn fail_registered(&self, row: &mut Job) {
+        if let Some(error) = self.cancelled_failures().get(&row.job_type) {
+            row.status = JobStatus::Failed;
+            row.failure_reason = Some(JobFailureReason::Permanent);
+            row.last_error = Some(error.clone());
+        }
     }
 
     fn rows(&self) -> MutexGuard<'_, Vec<Job>> {
@@ -291,15 +289,12 @@ impl MemoryJobStore {
         error: &str,
         now: Timestamp,
     ) -> Result<Option<FailureDisposition>, StoreError> {
-        self.with_owned_row(lease, now, true, |row| {
+        self.with_owned_row(lease, now, !retryable, |row| {
             let retry = retryable && row.attempts < row.max_attempts;
-            let cancelled = row.cancel_requested_at.take().is_some();
+            row.cancel_requested_at = None;
             unlock(row);
             row.last_error = Some(bound_error(error));
             touch(row, now);
-            if retry && cancelled && self.fail_registered(row) {
-                return FailureDisposition::Failed;
-            }
             if retry {
                 row.status = JobStatus::Pending;
                 row.run_after = retry_at;

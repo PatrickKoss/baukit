@@ -213,9 +213,10 @@ OperatorRequeue ==
 
 \* baukit-jobs cancels a pending job at once and only marks a running one. The
 \* erasure_job_cancelled trigger (0007) ends the job as failed wherever it would
-\* end cancelled or go back to pending with the mark, so erasure_job_failed fails
-\* the operation in the same transaction. The running attempt goes on, and an
-\* account it deleted completes the operation.
+\* end cancelled, so erasure_job_failed fails the operation in the same
+\* transaction. The running attempt goes on, and an account it deleted completes
+\* the operation. record_failure refuses to retry a job with the mark, and the
+\* runner cancels it instead.
 OperatorCancel ==
     /\ \/ job = "pending" /\ job' = "failed" /\ op' = "failed" /\ UNCHANGED cancelReq
        \/ job = "running" /\ cancelReq' = TRUE /\ UNCHANGED <<op, job>>

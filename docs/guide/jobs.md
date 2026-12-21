@@ -274,7 +274,9 @@ the same pattern.
 `request_cancellation_by_key_prefix_in_transaction` cancel jobs in the caller's transaction. A
 connection delete and the cancellation of its poll jobs then commit together. Pending jobs become
 cancelled. Running jobs get a cancellation request, which the runner sees through
-`JobCancellation`. Cancelling an identity deletion job ends it as `failed`, see
+`JobCancellation`. Such a job does not run again: a retryable error, a timeout or a deferral ends it as
+cancelled, also on its last attempt. A permanent error ends it as `failed`, so its error text stays
+visible. Cancelling an identity deletion job ends it as `failed`, see
 [identity deletion jobs](#identity-deletion-jobs).
 
 ## Clean up terminal jobs

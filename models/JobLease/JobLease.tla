@@ -2,6 +2,7 @@
 \* M-02: the lease and attempt fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `/\ Design # "current" => attempts = held[s]` -> `/\ TRUE`
+\* Mutant: models/JobLease/JobLease.tla: `FailOwns(s, retry) == Owns(s) /\ ~(retry /\ cancelReq)` -> `FailOwns(s, retry) == Owns(s)`
 \* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* One job_outbox row, runner slots that share a worker id, lease expiry,
    cancellation. See README.md for the mapping to baukit-jobs. *)
@@ -151,14 +152,24 @@ Owns(s) ==
     /\ Design # "current" => attempts = held[s]
 
 \* finish_on for a success also requires cancel_requested_at IS NULL: once a
-\* cancellation is requested only Cancel or Fail can finish the attempt.
+\* cancellation is requested only Cancel or a permanent Fail can finish the
+\* attempt.
 CompleteOwns(s) == Owns(s) /\ ~cancelReq
+
+\* record_failure refuses a retryable failure of a job with a cancellation
+\* request, also on the last attempt: nobody wants the job to run again.
+FailOwns(s, retry) == Owns(s) /\ ~(retry /\ cancelReq)
+
+\* A slot gives its attempt up with an accepted write or a lost lease. After a
+\* refused write the runner reads cancellation_requested and calls cancel with
+\* the same lease (runner/attempt.rs `cancel_after_lost_transition`).
+GiveUp(s, owned) ==
+    held' = IF owned \/ ~cancelReq THEN [held EXCEPT ![s] = 0] ELSE held
 
 Record(s, kind) == writes' = writes \cup
     {[slot |-> s, attempt |-> held[s], latest |-> attempts, kind |-> kind]}
 
-\* complete / complete_in_transaction. A failed predicate is LeaseLost: the
-\* slot gives up either way.
+\* complete / complete_in_transaction.
 Complete(s) ==
     /\ held[s] > 0
     /\ IF CompleteOwns(s)
@@ -166,19 +177,19 @@ Complete(s) ==
             /\ cancelReq' = FALSE
             /\ Record(s, "succeeded")
        ELSE UNCHANGED <<status, lockedBy, cancelReq, writes>>
-    /\ held' = [held EXCEPT ![s] = 0]
+    /\ GiveUp(s, CompleteOwns(s))
     /\ UNCHANGED <<attempts, leaseLive, late, received>>
 
 \* record_failure with retry: pending while attempts remain, else failed.
 Fail(s, retry) ==
     /\ held[s] > 0
-    /\ IF Owns(s)
+    /\ IF FailOwns(s, retry)
        THEN /\ status' = IF retry /\ attempts < MaxAttempts THEN "pending" ELSE "failed"
             /\ lockedBy' = None
             /\ cancelReq' = FALSE
             /\ Record(s, IF status' = "failed" THEN "failed" ELSE "retry")
        ELSE UNCHANGED <<status, lockedBy, cancelReq, writes>>
-    /\ held' = [held EXCEPT ![s] = 0]
+    /\ GiveUp(s, FailOwns(s, retry))
     /\ UNCHANGED <<attempts, leaseLive, late, received>>
 
 \* cancel: the handler saw cancellation_requested and stops.
@@ -241,6 +252,12 @@ OneTerminalWritePerLease ==
         (w1.attempt = w2.attempt /\ w1.kind # "retry" /\ w2.kind # "retry") => w1 = w2
 
 AttemptsBounded == attempts <= MaxAttempts
+
+\* A cancellation request is never lost: only the end of the job clears it, and
+\* no attempt starts after it.
+CancelNeverLost ==
+    [][/\ (cancelReq /\ ~cancelReq') => status' \in Terminal
+       /\ cancelReq => attempts' = attempts]_vars
 
 \* Every attempt the row counts reached a slot that can run it. A job never
 \* uses up its attempts on claims nobody received.
