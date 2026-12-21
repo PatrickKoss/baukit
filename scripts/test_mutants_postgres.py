@@ -97,6 +97,9 @@ if "--jobserver-tasks" in arguments:
 (state / "jobserver-tasks").write_text(tasks)
 with (state / "runs").open("a") as runs:
     runs.write(json.dumps(run) + "\\n")
+builds = Path.cwd().parents[5].glob("*/target/mutants/shard-*")
+with (state / "builds").open("a") as found:
+    found.write(" ".join(sorted(path.parts[-4] for path in builds)) + "\\n")
 if (state / "hangs").exists() or (package is None and (state / "hangs-workspace").exists()):
     parent = os.getppid()
     while os.getppid() == parent:

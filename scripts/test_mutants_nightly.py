@@ -74,6 +74,15 @@ class NightlyRunTest(MutationRun):
         self.assertEqual(self.build_directories(), ["diff"])
         self.assertTrue((self.root / ".ci-gate/mutants/full-rust-1/store/mutants.out").is_dir())
 
+    def test_a_shard_deletes_the_build_of_a_workspace_before_it_tests_the_next(self) -> None:
+        listed = {"rust": self.names, "cli": [{**mutant("store"), "name": "cli store"}]}
+        (self.state / "mutants.json").write_text(json.dumps(listed))
+        self.write("scripts/install-deploy-tools.sh", "")
+        status, output = self.nightly()
+        self.assertEqual(status, 0, output)
+        builds = (self.state / "builds").read_text().splitlines()
+        self.assertEqual(set(builds), {"rust", "cli"})
+
     def timing(self) -> dict:
         path = self.root / ".ci-gate/mutants/timing.json"
         return json.loads(path.read_text())["rust"] if path.exists() else {}
