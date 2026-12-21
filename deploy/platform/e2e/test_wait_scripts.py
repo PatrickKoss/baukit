@@ -1,14 +1,11 @@
+import importlib.util
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 E2E = Path(__file__).resolve().parent
-sys.path.insert(0, str(E2E.parents[2] / "scripts"))
-import process_runner
-
 BACKGROUND_REPORT = E2E / "tests/admission/background-report.sh"
 SYNC_GATE = E2E / "tests/api-disruption/sync-gate.sh"
 POLICY = "restrict-rbac-escalation"
@@ -25,7 +22,8 @@ case "$*" in
     for _ in $(seq "$count"); do echo Pod; done ;;
   "get clusterpolicyreports"*)
     if [ "$count" -ge "${CLUSTER_ROLE_AT:-1000}" ]; then
-      echo '{"items":[{"scope":{"kind":"ClusterRole"},"results":[{"policy":"restrict-rbac-escalation"}]}]}'
+      echo '{"items":[{"scope":{"kind":"ClusterRole"},
+        "results":[{"policy":"restrict-rbac-escalation"}]}]}'
     else
       echo '{"items":[{"scope":{"kind":"Pod"}}]}'
     fi ;;
@@ -68,6 +66,19 @@ elif "restart" in args:
     print("rollout reached", file=sys.stderr)
     sys.exit(3)
 """
+
+
+def load_process_runner():
+    path = E2E.parents[2] / "scripts/process_runner.py"
+    spec = importlib.util.spec_from_file_location("process_runner", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+process_runner = load_process_runner()
 
 
 class ScriptCase(unittest.TestCase):
