@@ -73,7 +73,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Responsibility | Dependency | Tested baseline | Notes |
 |---|---|---|---|
 | Mobile runtime | Expo SDK | 57.0.33 (RN 0.86.3, React 19.2.3) | React/RN versions follow the Expo SDK, verified with Expo Doctor |
-| Mobile navigation | Expo Router | 57.0.31 | Generated mobile template baseline with Expo Router and `Stack.Protected` in the auth overlay; `react-native-screens` 4.26.2, `react-native-safe-area-context` 5.7.0, `react-native-reanimated` 4.5.1, `react-native-worklets` 0.10.1, and `react-native-gesture-handler` 2.32.0. |
+| Mobile navigation | Expo Router | 57.0.31 | Generated mobile template baseline with Expo Router and `Stack.Protected` in the auth overlay; `react-native-screens` 4.31.0 (listed in `expo.install.exclude`, because Expo SDK 57 pins `~4.26.0`, which crashes on some Android cold launches; the fix is in 4.28.0), `react-native-safe-area-context` 5.7.0, `react-native-reanimated` 4.5.1, `react-native-worklets` 0.10.1, and `react-native-gesture-handler` 2.32.0. |
 | Remote state | TanStack Query | 5 | |
 | Web routing | TanStack Router | current v1 | re-verify TanStack Start status separately |
 | Local state | Zustand | 5 | |
