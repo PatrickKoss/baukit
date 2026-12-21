@@ -1,5 +1,5 @@
 use baukit_audit::{AuditAction, AuditError, TransactionalAuditEvents};
-use baukit_core::clock::Clock;
+use baukit_core::{clock::Clock, savepoint::require_open_transaction};
 use baukit_jobs::{JobLease, NewJob, PostgresJobStore};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -80,6 +80,10 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
 
     async fn commit(&self, work: PgUnitOfWork) -> Result<(), ErasureError> {
         Ok(work.0.commit().await?)
+    }
+
+    async fn require_open(&self, work: &mut PgUnitOfWork) -> Result<(), ErasureError> {
+        Ok(require_open_transaction(work.connection()).await?)
     }
 
     async fn lock_key(&self, work: &mut PgUnitOfWork, key: &str) -> Result<(), ErasureError> {

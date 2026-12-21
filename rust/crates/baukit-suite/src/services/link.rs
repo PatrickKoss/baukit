@@ -7,7 +7,7 @@ use url::Url;
 
 use super::link_trace::Step;
 use super::*;
-use crate::adapters::postgres::SuiteTransaction;
+use crate::adapters::postgres::{SuiteTransaction, require_open};
 use crate::secrets::{PKCE_VERIFIER, seal};
 
 pub struct SuiteLinkService<P: SuitePorts> {
@@ -620,6 +620,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .replay
             .replay_since(tx, link.user_id, since)
             .await?;
+        require_open(tx).await?;
         self.context
             .outbox
             .enqueue_replay_in_transaction(tx, link.user_id, link.id, since, now, &events)

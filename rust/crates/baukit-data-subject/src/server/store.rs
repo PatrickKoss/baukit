@@ -3,6 +3,7 @@ pub(super) mod worker;
 use baukit_core::{
     clock::{Clock, SystemClock},
     maintenance::{PURGE_BATCH, PurgeBatch, Purges},
+    savepoint::require_open_transaction,
 };
 use jiff_sqlx::ToSqlx;
 use std::sync::Arc;
@@ -185,6 +186,7 @@ impl<D, X, A, C: Clock> PostgresDataSubjectStore<D, X, A, C> {
         let mut subjects = product
             .resolve(&mut transaction, request.identifiers())
             .await?;
+        require_open_transaction(&mut transaction).await?;
         subjects.sort_by(|left, right| {
             (&left.authentication_subject, &left.subject_id)
                 .cmp(&(&right.authentication_subject, &right.subject_id))
