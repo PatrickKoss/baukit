@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from process_runner import run_process
+from test_android_qa import listen_on
 
 SCRIPT = Path(__file__).resolve().parent / "expo-android-conformance.sh"
 
@@ -247,15 +248,18 @@ class ExpoAndroidSerialTest(unittest.TestCase):
             check=False,
         )
 
-    def test_picks_the_first_port_no_attached_device_uses(self) -> None:
+    def test_picks_a_free_port_that_every_adb_server_scans(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        listen_on(Path(directory.name), 5584, 5583)
+
         result = self.run_driver(
-            "adb() { printf 'List of devices "
-            "attached\\nemulator-5760\\tdevice\\nemulator-5762\\tdevice\\n'; }\n"
-            'expo_android_pick_serial\necho "$android_serial $ADB_LOCAL_TRANSPORT_MAX_PORT"\n'
+            'expo_android_pick_serial\necho "$android_serial"\n',
+            extra_env={"BAUKIT_QA_PROC_ROOT": directory.name},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "emulator-5764 5699")
+        self.assertEqual(result.stdout.strip(), "emulator-5580")
 
     def test_an_emulator_run_waits_for_another_projects_emulators(self) -> None:
         other = 'python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" $$ /other 0\n'
@@ -268,21 +272,6 @@ class ExpoAndroidSerialTest(unittest.TestCase):
 
         released = self.run_driver("expo_android_acquire_host\nexpo_android_cleanup\n" + other)
         self.assertEqual(released.returncode, 0, released.stderr)
-
-    def test_concurrent_port_picks_do_not_collide_under_flock(self) -> None:
-        result = self.run_driver(
-            "adb() { printf 'List of devices attached\\n'; }\n"
-            'expo_android_pick_serial\nfirst="$android_serial"\n'
-            'second="$(bash -c \'set -euo pipefail; source "$1"; '
-            'expo_android_init "$2" dev.baukit.conformance; '
-            'adb() { printf "List of devices attached\\n"; }; '
-            'expo_android_pick_serial; echo "$android_serial"\' '
-            'test "$1" "$2")"\n'
-            'echo "$first $second"\n'
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "emulator-5760 emulator-5762")
 
     def test_honors_android_serial_and_pins_every_adb_call(self) -> None:
         result = self.run_driver(
@@ -308,6 +297,89 @@ class ExpoAndroidSerialTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(int(result.stdout.strip()), 10)
+
+
+class ExpoAndroidSnapshotTest(unittest.TestCase):
+    ADB = """#!/usr/bin/env bash
+printf 'adb %s\\n' "$*" >> "$EVENTS"
+case "$*" in
+  *'get-state') echo device ;;
+  *'getprop sys.boot_completed') echo 1 ;;
+  *'pidof com.android.systemui') echo 321 ;;
+  *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 launcher}' ;;
+  *'cat /proc/stat') printf 'cpu  10 0 10 80 0 0 0 0 0 0\\ncpu0 10 0 10 80 0 0 0 0 0 0\\n' ;;
+  *'emu avd snapshot save '*) echo "$SAVE_REPLY" ;;
+esac
+"""
+    EMULATOR = """#!/usr/bin/env bash
+printf 'emulator %s\\n' "$*" >> "$EVENTS"
+while [[ -f "$EVENTS" ]]; do sleep 0.1; done
+"""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.events = self.root / "events"
+        self.avd = self.root / "avd/test-api-36.avd"
+        self.avd.mkdir(parents=True)
+        (self.avd / "config.ini").write_text("hw.ramSize=2048\n")
+        (self.root / "examples/conformance").mkdir(parents=True)
+        for tool, body in (
+            ("platform-tools/adb", self.ADB),
+            ("emulator/emulator", self.EMULATOR),
+        ):
+            path = self.root / "sdk" / tool
+            path.parent.mkdir(parents=True)
+            path.write_text(body)
+            path.chmod(0o755)
+
+    def boot(self, save_reply: str, **settings: str) -> subprocess.CompletedProcess[str]:
+        self.events.unlink(missing_ok=True)
+        driver = (
+            'set -euo pipefail\nsource "$1"\nexpo_android_init "$2" dev.baukit.conformance\n'
+            "trap - EXIT\nexpo_android_boot\n"
+        )
+        return run_process(
+            [
+                "bash",
+                "-c",
+                driver,
+                "test",
+                str(SCRIPT),
+                str(self.root / "examples/conformance"),
+            ],
+            env={
+                **os.environ,
+                "ANDROID_SDK_ROOT": str(self.root / "sdk"),
+                "ANDROID_AVD_HOME": str(self.root / "avd"),
+                "BAUKIT_ANDROID_AVD": "test-api-36",
+                "XDG_CACHE_HOME": str(self.root / "cache"),
+                "ANDROID_SERIAL": "emulator-5554",
+                "EVENTS": str(self.events),
+                "SAVE_REPLY": save_reply,
+                **settings,
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def saves(self) -> int:
+        return self.events.read_text().count("snapshot save")
+
+    def test_a_refused_save_fails_the_boot_and_leaves_no_ready_mark(self) -> None:
+        boot = self.boot("KO: Device does not support snapshots")
+
+        self.assertNotEqual(boot.returncode, 0)
+        self.assertIn("KO: Device does not support snapshots", boot.stderr)
+        self.assertEqual(list(self.avd.glob("*.ready")), [])
+
+    def test_each_memory_size_gets_its_own_snapshot(self) -> None:
+        for memory, saves in (("3072", 1), ("3072", 0), ("4096", 1)):
+            boot = self.boot("OK", BAUKIT_ANDROID_MEMORY_MB=memory)
+            self.assertEqual(boot.returncode, 0, boot.stderr)
+            self.assertEqual(self.saves(), saves)
 
 
 class ExpoAndroidResultTest(unittest.TestCase):

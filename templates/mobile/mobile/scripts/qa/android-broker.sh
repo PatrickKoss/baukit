@@ -25,6 +25,39 @@ seconds_per_minute=60
 seconds_per_hour=3600
 
 local_fallback="${state_dir:?}/android-local"
+session_file="${state_dir:?}/android-session"
+session_pids="${state_dir:?}/android-session.pids"
+given_owner="${BAUKIT_QA_DEVICE_OWNER_PID:-}"
+
+# Leases and the host lock end with their owner. The gate and `make e2e-android` name one. Any other
+# start gets a session that lives while its emulators are in use and then stops them.
+start_session() {
+  [[ -z "$given_owner" ]] || return 0
+  mkdir -p "$state_dir"
+  write_session_pids "$$"
+  (
+    trap '' HUP
+    close_inherited_fds
+    printf '%s\n' "$BASHPID" >"$session_file"
+    python3 "${root:?}/mobile/scripts/qa/android-session.py" "$session_file" "$session_pids" "$warm_pool_ttl" || exit 0
+    echo "qa: nobody uses the Android emulators anymore; stopping them"
+    exec bash "$root/mobile/scripts/qa/android-env.sh" stop
+  ) </dev/null >"$state_dir/android-session.log" 2>&1 &
+  export BAUKIT_QA_DEVICE_OWNER_PID="$!"
+  printf '%s\n' "$!" >"$session_file"
+}
+
+write_session_pids() {
+  printf '%s\n' "$@" >"$session_pids.$$"
+  mv -f "$session_pids.$$" "$session_pids"
+}
+
+# Arguments: the processes in charge of the emulators. The session ends when none of them is left.
+session_follows() { [[ ! -f "$session_file" ]] || write_session_pids "$@"; }
+
+renew_session() { [[ ! -f "$session_file" ]] || touch "$session_file"; }
+
+end_session() { rm -f "$session_file" "$session_pids"; }
 
 broker_enabled() { [[ -n "${BAUKIT_QA_DEVICE_BROKER:-}" && ! -f "$local_fallback" ]]; }
 
@@ -179,12 +212,13 @@ release_leases_on_failure() {
   ((status == 0)) && return 0
   stop_lease_client || true
   release_leased_devices || true
+  end_session
   rm -f "$state_dir/android-serial"
   exit "$status"
 }
 
 start_broker_heartbeat() {
-  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" interval="${BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS:-60}"
+  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:?}" interval="${BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS:-60}"
   local -a ids
   [[ "$interval" =~ ^[1-9][0-9]*$ ]] || { echo "qa: BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS must be a positive integer" >&2; return 2; }
   mapfile -t ids < <(broker_lease_ids)
@@ -199,7 +233,7 @@ start_broker_heartbeat() {
 }
 
 start_lease_watchdog() {
-  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" lease="$1" script="${BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID:-$$}"
+  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:?}" lease="$1" script="${BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID:-$$}"
   : >"$lease_pending"
   (
     close_inherited_fds
@@ -307,7 +341,8 @@ emulator_host_lock_wait="${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}"
 }
 
 release_emulator_host() {
-  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" release "$emulator_host_lock" "$state_dir"
+  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" release "$emulator_host_lock" "$state_dir" || return
+  end_session
 }
 
 release_emulator_host_on_failure() {
@@ -317,9 +352,9 @@ release_emulator_host_on_failure() {
 }
 
 acquire_emulator_host() {
-  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" \
-    "${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" "$state_dir" "$emulator_host_lock_wait" || exit 1
   trap release_emulator_host_on_failure EXIT
+  python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" acquire "$emulator_host_lock" \
+    "${BAUKIT_QA_DEVICE_OWNER_PID:?}" "$state_dir" "$emulator_host_lock_wait" || exit 1
 }
 
 warm_pool_leases="${state_dir:?}/android-pool-leases"
@@ -417,17 +452,22 @@ warm_pool_uses_chrome() {
 }
 
 warm_pool_slot_meta_matches() {
-  local meta="$warm_pool_dir/slot-$1.meta" expected_fp="$2"
+  local meta="$warm_pool_dir/slot-$1.meta" expected
   [[ -f "$meta" ]] || return 1
-  local recorded_fp="" recorded_wifi=""
-  recorded_fp="$(awk -F= '$1 == "fingerprint" { print $2; exit }' "$meta" 2>/dev/null || true)"
-  recorded_wifi="$(awk -F= '$1 == "wifi" { print $2; exit }' "$meta" 2>/dev/null || true)"
-  [[ "$recorded_fp" == "$expected_fp" && "$recorded_wifi" == "${android_wifi:-0}" ]]
+  expected="$(warm_pool_slot_meta "$1")" || exit 1
+  [[ "$(<"$meta")" == "$expected" ]]
+}
+
+warm_pool_slot_meta() {
+  local snapshot
+  snapshot="$(warm_pool_snapshot_name "$1")" || return
+  printf 'fingerprint=%s\nwifi=%s\navd=%s\nsnapshot=%s\n' \
+    "$warm_pool_fingerprint" "${android_wifi:-0}" "$(warm_pool_slot_avd "$1")" "$snapshot"
 }
 
 warm_pool_write_slot_meta() {
-  local slot="$1" fp="$2" tmp="$warm_pool_dir/.slot-$1.meta.$$.tmp"
-  printf 'fingerprint=%s\nwifi=%s\navd=%s\n' "$fp" "${android_wifi:-0}" "$(warm_pool_slot_avd "$slot")" >"$tmp"
+  local slot="$1" tmp="$warm_pool_dir/.slot-$1.meta.$$.tmp"
+  warm_pool_slot_meta "$slot" >"$tmp"
   mv -f "$tmp" "$warm_pool_dir/slot-$slot.meta"
 }
 
@@ -435,6 +475,13 @@ warm_pool_slot_pid() {
   local pid_file="$warm_pool_dir/slot-$1.pid"
   [[ -f "$pid_file" ]] && cat "$pid_file"
   return 0
+}
+
+warm_pool_emulator_pids() {
+  local slot
+  while read -r slot _; do
+    warm_pool_slot_pid "$slot"
+  done <"$warm_pool_leases"
 }
 
 warm_pool_reap_idle_slots() {
@@ -522,7 +569,7 @@ PYCHECK
 }
 
 warm_pool_claim_slots() {
-  local requested="$1" owner_pid="${BAUKIT_QA_POOL_OWNER_PID:-${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}}"
+  local requested="$1" owner_pid="${BAUKIT_QA_DEVICE_OWNER_PID:?}"
   local poll="${BAUKIT_QA_ANDROID_POOL_POLL_SECONDS:-${BAUKIT_QA_POLL_SECONDS:-2}}"
   local uses_chrome
   uses_chrome="$(warm_pool_uses_chrome)"
@@ -787,6 +834,24 @@ ensure_warm_pool_avd() {
   cp "$base_dir/config.ini" "$pool_avd_dir/baukit-base-config.ini"
 }
 
+# Everything here changes the guest, so it also keys the snapshot name.
+set_guest_args() {
+  guest_args=(-memory "${emulator_memory_mb:?}" -cores "${emulator_cores:?}" -gpu "${gpu_mode:?}")
+  if [[ -n "${emulator_features:-}" ]]; then
+    guest_args+=(-feature "$emulator_features")
+  fi
+  if [[ -n "${emulator_accel:-}" ]]; then
+    guest_args+=(-accel "$emulator_accel")
+  fi
+  if [[ -n "${qa_emulator_args[*]:-}" ]]; then
+    guest_args+=("${qa_emulator_args[@]}")
+  fi
+}
+
+snapshot_name_for() {
+  python3 "${root:?}/mobile/scripts/qa/android-adb.py" --snapshot-name "$1" "${sdk_root:?}" "${snapshot_schema:?}" "${guest_args[@]}"
+}
+
 lock_warm_pool_snapshot() {
   local dir="$1" name="$2"
   mkdir -p "$dir"
@@ -812,13 +877,8 @@ launch_warm_pool_emulator() {
     -camera-back none
     -camera-front none
     -skip-adb-auth
-    -memory "${emulator_memory_mb:?}"
-    -cores "${emulator_cores:?}"
-    -gpu "${gpu_mode:?}"
+    "${guest_args[@]}"
   )
-  if [[ -n "$emulator_features" ]]; then
-    emulator_args+=(-feature "$emulator_features")
-  fi
   if [[ -f "$snapshot_ready" ]]; then
     emulator_args+=(-snapshot "$snapshot_name")
   else
@@ -826,12 +886,6 @@ launch_warm_pool_emulator() {
   fi
   if [[ "${BAUKIT_QA_HEADLESS:-0}" == 1 ]]; then
     emulator_args+=(-no-window)
-  fi
-  if [[ -n "${emulator_accel:-}" ]]; then
-    emulator_args+=(-accel "$emulator_accel")
-  fi
-  if [[ -n "${qa_emulator_args[*]:-}" ]]; then
-    emulator_args+=("${qa_emulator_args[@]}")
   fi
   mkdir -p "$warm_pool_dir/renderer"
   printf '[Processor]\nThreadCount=%s\n[Testing]\nDisableServer=1\n' "${renderer_threads:?}" > "$warm_pool_dir/renderer/SwiftShader.ini"
@@ -853,7 +907,7 @@ await_warm_pool_boot() {
 }
 
 warm_pool_snapshot_name() {
-  python3 "${root:?}/mobile/scripts/qa/android-adb.py" --snapshot-name "${avd_home:?}/$(warm_pool_slot_avd "$1").avd/config.ini" "${sdk_root:?}" "${gpu_mode:?}" "$emulator_features" "${snapshot_schema:?}"
+  snapshot_name_for "${avd_home:?}/$(warm_pool_slot_avd "$1").avd/config.ini"
 }
 
 warm_pool_slot_has_snapshot() {
@@ -911,7 +965,7 @@ boot_warm_pool_slot() {
       adb_bounded -s "$serial" shell svc wifi enable >/dev/null
       python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || return 1
     fi
-    warm_pool_write_slot_meta "$slot" "$warm_pool_fingerprint"
+    warm_pool_write_slot_meta "$slot"
     return 0
   fi
   echo "qa: cold-booting warm pool emulator $serial (slot $slot) to save golden snapshot $snapshot_name"
@@ -934,7 +988,7 @@ boot_warm_pool_slot() {
     python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log" || { exec 9>&-; return 1; }
     adb_bounded -s "$serial" logcat -b all -c >/dev/null
     rm -rf "$snapshot_dir"
-    adb_bounded -s "$serial" emu avd snapshot save "$snapshot_name" >/dev/null
+    python3 "$root/mobile/scripts/qa/android-adb.py" --save-snapshot "$adb" "$serial" "$snapshot_name" || { exec 9>&-; return 1; }
     touch "$snapshot_ready"
     echo "qa: saved warm pool golden snapshot $snapshot_name"
     python3 "$root/mobile/scripts/qa/android-adb.py" --prune-snapshots "$pool_avd_dir" "$snapshot_name" "$pool_avd"
@@ -950,7 +1004,7 @@ boot_warm_pool_slot() {
       python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-wifi-route "$adb" "$serial" || { exec 9>&-; return 1; }
     fi
   fi
-  warm_pool_write_slot_meta "$slot" "$warm_pool_fingerprint"
+  warm_pool_write_slot_meta "$slot"
   exec 9>&-
 }
 
@@ -999,6 +1053,7 @@ acquire_warm_pool_devices() {
   if ((android_wifi)); then
     emulator_features="$emulator_features,-WiFiPacketStream"
   fi
+  set_guest_args
   warm_pool_fingerprint="$(warm_pool_env_fingerprint)"
   uses_chrome="$(warm_pool_uses_chrome)"
   warm_pool_reap_idle_slots
@@ -1032,7 +1087,7 @@ acquire_warm_pool_devices() {
   while read -r slot claimed_serial _ _; do
     [[ -n "$slot" && -n "$claimed_serial" ]] || continue
     local reusable=0
-    if warm_pool_slot_meta_matches "$slot" "$warm_pool_fingerprint" && warm_pool_emulator_healthy "$claimed_serial"; then
+    if warm_pool_slot_meta_matches "$slot" && warm_pool_emulator_healthy "$claimed_serial"; then
       reusable=1
       adb_bounded -s "$claimed_serial" reverse --remove-all >/dev/null 2>&1 || true
       adb_bounded -s "$claimed_serial" logcat -b all -c >/dev/null 2>&1 || true

@@ -740,11 +740,12 @@ class AndroidSnapshotTests(unittest.TestCase):
         self.config = self.root / "config.ini"
         self.config.write_text(
             "image.sysdir.1=system-images/android-36/google_apis/x86_64/\n"
-            "hw.ramSize=2048\nhw.cpu.ncore=4\navd.ini.displayname=test\n"
+            "hw.ramSize=2048\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\nvm.heapSize=256\navd.ini.displayname=test\n"
         )
 
-    def name(self, gpu="swiftshader_indirect", features="-WiFiPacketStream", schema="1"):
-        return android_adb.snapshot_name(self.config, self.sdk, gpu, features, schema)
+    def name(self, *emulator_args, schema="1"):
+        arguments = emulator_args or ("-memory", "2048")
+        return android_adb.snapshot_name(self.config, self.sdk, schema, *arguments)
 
     def test_same_inputs_give_the_same_name(self):
         self.assertEqual(self.name(), self.name())
@@ -752,16 +753,21 @@ class AndroidSnapshotTests(unittest.TestCase):
 
     def test_each_input_changes_the_name(self):
         original = self.name()
-        self.assertNotEqual(self.name(gpu="swiftshader"), original)
+        self.assertNotEqual(self.name("-memory", "3072"), original)
+        self.assertNotEqual(self.name("-memory", "2048", "-cores", "2"), original)
         self.assertNotEqual(self.name(schema="2"), original)
-        self.assertNotEqual(self.name(features=""), original)
         (self.image / "source.properties").write_text("Pkg.Revision=8\n")
         self.assertNotEqual(self.name(), original)
         (self.image / "source.properties").write_text("Pkg.Revision=7\n")
         self.assertEqual(self.name(), original)
         text = self.config.read_text()
-        self.config.write_text(text.replace("hw.ramSize=2048", "hw.ramSize=4096"))
-        self.assertNotEqual(self.name(), original)
+        for old, new in (
+            ("hw.ramSize=2048", "hw.ramSize=4096"),
+            ("dataPartition.size=6G", "dataPartition.size=8G"),
+            ("vm.heapSize=256", "vm.heapSize=512"),
+        ):
+            self.config.write_text(text.replace(old, new))
+            self.assertNotEqual(self.name(), original, new)
         self.config.write_text(text.replace("android-36", "android-35"))
         self.assertNotEqual(self.name(), original)
 

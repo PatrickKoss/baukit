@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -98,6 +99,7 @@ class AndroidScriptsTest(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "EVENTS": str(self.events),
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
+            "BAUKIT_QA_DEVICE_OWNER_PID": str(os.getpid()),
         }
         for name in (
             "BAUKIT_QA_AVD_CONFIG",
@@ -1151,6 +1153,7 @@ if [[ "$*" == *'cat /proc/stat' ]]; then printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncp
 if [[ "$*" == *'emu avd snapshot save '* ]]; then
   avd=test-qa; [[ "$2" == emulator-5556 ]] || avd=test-qa-1
   mkdir -p "$ANDROID_AVD_HOME/$avd.avd/snapshots/${@: -1}"
+  echo OK
 fi
 if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 10.0.2.16 uid 0'; fi
 """,
@@ -1226,6 +1229,11 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         self.assertIn("starting 2 emulators because qa_maestro_shards needs one per shard", output)
         self.assertEqual(self.launched_avds(emulator_args), ["test-qa", "test-qa-1"])
 
+    def saved_snapshot(self) -> str:
+        saves = re.findall(r"emu avd snapshot save (baukit-clean-\w+)", self.events.read_text())
+        self.assertEqual(len(saves), 1)
+        return saves[0]
+
     def test_android_setup_is_idempotent_and_prepares_oidc_browser(self) -> None:
         emulator_args = self.booting_fixture()
         for headless, wifi in (("0", "1"), ("1", "1"), ("1", "0")):
@@ -1239,7 +1247,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                     marker.unlink()
             self.run_script("android-env.sh")
             features = "-Vulkan,-WiFiPacketStream" if wifi == "1" else "-Vulkan"
-            snapshot = self.snapshot_name(features=features)
+            snapshot = self.saved_snapshot()
             expected_args = [
                 "-avd",
                 "test-qa",
@@ -1652,7 +1660,7 @@ if [[ "$*" == *'getprop sys.boot_completed' && -f "$EMULATOR_ARGS" ]]; then echo
 if [[ "$*" == *'pidof com.android.systemui' ]]; then echo 321; fi
 if [[ "$*" == *'dumpsys window displays' ]]; then echo '  mCurrentFocus=Window{1 u0 launcher}'; fi
 if [[ "$*" == *'cat /proc/stat' ]]; then printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n'; fi
-if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/test-qa.avd/snapshots/${@: -1}"; fi
+if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/test-qa.avd/snapshots/${@: -1}"; echo OK; fi
 """,
         )
         self.executable(
@@ -1682,30 +1690,6 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         self.assertIn("ADB command timed out", result.stderr)
         self.assertIn("install -r", result.stderr)
         self.assertLess(time.monotonic() - started, 30)
-
-    def snapshot_name(
-        self,
-        gpu: str = "swiftshader_indirect",
-        schema: str = "2",
-        features: str = "",
-    ) -> str:
-        result = subprocess.run(
-            [
-                "python3",
-                str(self.scripts / "android-adb.py"),
-                "--snapshot-name",
-                str(self.avds / "test-qa.avd/config.ini"),
-                str(self.sdk),
-                gpu,
-                features,
-                schema,
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=15,
-        )
-        return result.stdout.strip()
 
     def test_android_setup_keeps_ownership_when_device_probe_fails(self) -> None:
         self.executable(self.sdk / "emulator/emulator", 'echo emulator >> "$EVENTS"\n')

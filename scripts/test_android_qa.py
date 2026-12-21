@@ -26,6 +26,10 @@ def port_in_use(port: int) -> bool:
         return False
 
 
+def alive(pid: int) -> bool:
+    return Path(f"/proc/{pid}").exists()
+
+
 def listen_on(proc: Path, *ports: int) -> None:
     """Lists listeners on 127.0.0.1:`ports` in a fake /proc."""
     (proc / "net").mkdir()
@@ -101,6 +105,7 @@ class AndroidQaTests(unittest.TestCase):
             "services.sh",
             "android-adb.py",
             "android-host-lock.py",
+            "android-session.py",
             "android-app-log.py",
             "default-build-variant.py",
             "ios-app-crashes.py",
@@ -134,6 +139,7 @@ class AndroidQaTests(unittest.TestCase):
             "FOREIGN": str(self.root / "foreign"),
             "QA_STATE": str(self.state),
             "FAILURE": "",
+            "BAUKIT_QA_DEVICE_OWNER_PID": str(os.getpid()),
             "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "10",
             "BAUKIT_QA_STOP_TIMEOUT_SECONDS": "0.5",
             "BAUKIT_QA_SKIP_BUILD": "1",
@@ -216,8 +222,10 @@ case "$*" in
     fi ;;
   *'cmd wifi status') echo 'Wifi is enabled'; echo 'Wifi is not connected' ;;
   *'emu avd snapshot save '*)
+    [[ "$FAILURE" != snapshot-save ]] || { echo 'KO: Device does not support snapshots'; exit 0; }
     avd="$(cat "$EVENTS.avd-${2#emulator-}" 2>/dev/null || echo test-qa)"
-    mkdir -p "$ANDROID_AVD_HOME/$avd.avd/snapshots/${@: -1}" ;;
+    mkdir -p "$ANDROID_AVD_HOME/$avd.avd/snapshots/${@: -1}"
+    echo OK ;;
 esac
 exit 0
 """,
@@ -451,24 +459,14 @@ RENDERER
     def test_snapshot_settles_clears_logcat_and_replaces_stale_or_unfinished_snapshots(self):
         self.prepare_start()
         avd = self.root / "avd/test-qa.avd"
-        (avd / "snapshots/baukit-clean").mkdir(parents=True)
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        ready = next(avd.glob("*.ready"))
+        ready.unlink()
+        name = ready.stem
+        self.events.unlink()
+        (avd / "snapshots/baukit-clean").mkdir()
         (avd / "baukit-clean-000000000000.ready").touch()
-        name = run_process(
-            [
-                sys.executable,
-                str(self.scripts / "android-adb.py"),
-                "--snapshot-name",
-                str(avd / "config.ini"),
-                str(self.sdk),
-                "swiftshader_indirect",
-                "-Vulkan",
-                "2",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        (avd / "snapshots" / name).mkdir()
         (avd / "snapshots" / name / "partial").touch()
         result = self.run_script("android-env.sh", "start")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -491,6 +489,13 @@ RENDERER
             order[1], max(i for i, event in enumerate(events[: order[0]]) if "lastanr" in event)
         )
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+    def test_a_refused_snapshot_save_fails_the_start_and_leaves_no_ready_mark(self):
+        self.prepare_start()
+        start = self.run_script("android-env.sh", "start", FAILURE="snapshot-save")
+        self.assertNotEqual(start.returncode, 0, start.stdout)
+        self.assertIn("KO: Device does not support snapshots", start.stderr)
+        self.assertEqual(list((self.root / "avd").glob("*/*.ready")), [])
 
     def crashing_emulator(self, crashes):
         self.executable(

@@ -39,6 +39,7 @@ SERIAL_PATTERN = re.compile(r"^emulator-(\d+)$")
 WIFI_STATUS_LINES = 4
 SETTLE_WINDOW_POLLS = 5
 QUIET_CORES = 1.0
+GUEST_SETTINGS = ("disk.dataPartition.size", "vm.heapSize")
 SNAPSHOT_PREFIX = "baukit-clean"
 SNAPSHOT_HASH_LENGTH = 12
 IDLE_STABLE_PROBES = 3
@@ -400,7 +401,11 @@ def settle(
     return 0
 
 
-def snapshot_name(config: Path, sdk_root: Path, gpu: str, features: str, schema: str) -> str:
+def snapshot_name(config: Path, sdk_root: Path, schema: str, *emulator_args: str) -> str:
+    """Name the snapshot after everything the saved guest depends on.
+
+    `emulator_args` are the launch arguments that change the guest, such as `-memory 2048`.
+    """
     settings = {}
     for line in (config.read_text() if config.is_file() else "").splitlines():
         key, separator, value = line.partition("=")
@@ -412,13 +417,32 @@ def snapshot_name(config: Path, sdk_root: Path, gpu: str, features: str, schema:
     for part in (
         image,
         properties.read_text() if properties.is_file() else "",
-        *sorted(f"{key}={value}" for key, value in settings.items() if key.startswith("hw.")),
-        gpu,
-        features,
+        *sorted(
+            f"{key}={value}"
+            for key, value in settings.items()
+            if key.startswith("hw.") or key in GUEST_SETTINGS
+        ),
         schema,
+        *emulator_args,
     ):
         digest.update(part.encode() + b"\0")
     return f"{SNAPSHOT_PREFIX}-{digest.hexdigest()[:SNAPSHOT_HASH_LENGTH]}"
+
+
+def save_snapshot(adb: str, serial: str, name: str, timeout: float) -> int:
+    """Save a quick-boot snapshot; `adb emu` exits 0 even when the emulator refuses to save."""
+    command = [adb, "-s", serial, "emu", "avd", "snapshot", "save", name]
+    try:
+        result = run_command(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"qa: {serial} did not save snapshot {name} within {timeout:g} s", file=sys.stderr)
+        return 124
+    reply = result.stdout.split()
+    if result.returncode == 0 and reply[-1:] == ["OK"]:
+        return 0
+    answer = (result.stdout + result.stderr).strip() or "no answer"
+    print(f"qa: {serial} did not save snapshot {name}: {answer}", file=sys.stderr)
+    return 1
 
 
 def loaded_snapshots(avd_name: str, proc: Path = Path("/proc")) -> set[str]:
@@ -838,10 +862,14 @@ def wait_for_stop_mode(probe_timeout: float) -> int:
 
 
 def snapshot_name_mode(_probe_timeout: float) -> int:
-    print(
-        snapshot_name(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6])
-    )
+    config, sdk_root, schema, *emulator_args = sys.argv[2:]
+    print(snapshot_name(Path(config), Path(sdk_root), schema, *emulator_args))
     return 0
+
+
+def save_snapshot_mode(_probe_timeout: float) -> int:
+    timeout = timeout_setting(ADB_TIMEOUT_SETTING, DEFAULT_COMMAND_TIMEOUT)
+    return save_snapshot(sys.argv[2], sys.argv[3], sys.argv[4], timeout)
 
 
 def prune_snapshots_mode(_probe_timeout: float) -> int:
@@ -1000,6 +1028,7 @@ MODES = dict(
         ),
         timed_mode("--settle", "BAUKIT_QA_SETTLE_TIMEOUT_SECONDS", DEFAULT_SETTLE_TIMEOUT, settle),
         ("--snapshot-name", snapshot_name_mode),
+        ("--save-snapshot", save_snapshot_mode),
         ("--prune-snapshots", prune_snapshots_mode),
         ("--stale-snapshot-tags", stale_snapshot_tags_mode),
         timed_mode(

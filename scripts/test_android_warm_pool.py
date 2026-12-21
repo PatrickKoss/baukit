@@ -73,8 +73,10 @@ case "$*" in
       printf 'ANR in com.android.systemui\nPID: 123\nReason: timeout\n'
     fi ;;
   *'emu avd snapshot save '*)
+    [[ "${FAILURE:-}" != snapshot-save ]] || { echo 'KO: Device does not support snapshots'; exit 0; }
     serial="$2"
-    mkdir -p "$ANDROID_AVD_HOME/$(<"$(slot_file "running-$serial")").avd/snapshots/${@: -1}" ;;
+    mkdir -p "$ANDROID_AVD_HOME/$(<"$(slot_file "running-$serial")").avd/snapshots/${@: -1}"
+    echo OK ;;
   *'emu avd snapshot list')
     [[ "${FAILURE:-}" != snapshot-list ]] || exit 19
     printf 'List of snapshots present on all disks:\n'
@@ -276,6 +278,28 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(start_b.returncode, 0, start_b.stderr)
         self.assertIn("reusing warm pool emulator emulator-5700", start_b.stdout)
         self.assertFalse(any(e.startswith("emulator ") for e in self.events_list()))
+
+    def test_a_refused_snapshot_save_fails_the_start_and_leaves_no_ready_mark(self):
+        start = self.run_script("android-env.sh", "start", FAILURE="snapshot-save")
+        self.assertNotEqual(start.returncode, 0, start.stdout)
+        self.assertIn("KO: Device does not support snapshots", start.stderr)
+        self.assertEqual(list((self.root / "avd").glob("*/*.ready")), [])
+
+    def test_changed_guest_settings_reboot_a_warm_emulator_into_its_own_snapshot(self):
+        for settings, boots in (
+            ({}, True),
+            ({}, False),
+            ({"BAUKIT_QA_ANDROID_MEMORY_MB": "3072"}, True),
+            ({"BAUKIT_QA_ANDROID_MEMORY_MB": "3072"}, False),
+            ({"BAUKIT_QA_ANDROID_CORES": "3"}, True),
+        ):
+            with self.subTest(settings=settings):
+                self.events.unlink(missing_ok=True)
+                start = self.run_script("android-env.sh", "start", **settings)
+                self.assertEqual(start.returncode, 0, start.stderr)
+                saves = [event for event in self.events_list() if "snapshot save" in event]
+                self.assertEqual(len(saves), int(boots))
+                self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
 
     def test_unhealthy_warm_emulator_is_rebooted_from_golden_snapshot(self):
         first = self.run_script("android-env.sh", "start")
