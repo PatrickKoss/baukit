@@ -7,6 +7,7 @@ from pathlib import Path
 
 E2E = Path(__file__).resolve().parent
 BACKGROUND_REPORT = E2E / "tests/admission/background-report.sh"
+SENTINEL_MASTER = E2E / "tests/redis-tls/sentinel-master.sh"
 SYNC_GATE = E2E / "tests/api-disruption/sync-gate.sh"
 POLICY = "restrict-rbac-escalation"
 
@@ -29,6 +30,18 @@ case "$*" in
     fi ;;
   *logs*) echo "scan log line" ;;
 esac
+"""
+
+# Answers as redis-cli does while the supervisor stops and starts Sentinel, then names the master.
+RESTARTING_SENTINEL_KUBECTL = """#!/usr/bin/env bash
+count=$(cat "$STATE")
+echo "$((count + 1))" >"$STATE"
+if [ "$count" -ge "$ANSWERS_AFTER" ]; then
+  printf 'redis-1.redis.suite.svc.cluster.local\\n6379\\n'
+elif [ "$count" = 0 ]; then
+  echo 'Error: Connection reset by peer' >&2
+  exit 1
+fi
 """
 
 # Flux applies the Git ingress right after every patch, as a reconcile does that already ran when
@@ -130,6 +143,30 @@ class BackgroundReportTests(ScriptCase):
         self.assertIn(f"no {POLICY} report on any ClusterRole", result.stderr)
         self.assertIn("3 Pod", result.stderr)
         self.assertIn("scan log line", result.stderr)
+
+
+class SentinelMasterTests(ScriptCase):
+    def ask(self, answers_after, wait_seconds):
+        return self.run_script(
+            SENTINEL_MASTER,
+            "suite",
+            "redis-0",
+            wait_seconds,
+            kubectl=RESTARTING_SENTINEL_KUBECTL,
+            state="0",
+            ANSWERS_AFTER=answers_after,
+        )
+
+    def test_asks_again_while_sentinel_restarts_for_a_renewed_certificate(self):
+        result = self.ask("2", "20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "redis-1.redis.suite.svc.cluster.local\n")
+
+    def test_fails_when_sentinel_stays_away(self):
+        result = self.ask("1000", "1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("the Sentinel of redis-0 named no master for 1s", result.stderr)
 
 
 class SyncGateTests(ScriptCase):
