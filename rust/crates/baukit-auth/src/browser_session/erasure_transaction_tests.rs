@@ -87,6 +87,36 @@ async fn an_erasure_runs_on_a_pool_a_connection_and_a_transaction() -> TestResul
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erasure_outside_a_transaction_keeps_its_lock_while_it_deletes() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let sessions = Sessions::on(postgres.connection_url()).await?;
+    sessions.sign_in(QUOTED_SUBJECT).await?;
+    let mut idle = PgConnection::connect(postgres.connection_url()).await?;
+    let mut holder = sessions.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM baukit_auth_browser_sessions WHERE subject = $1 FOR UPDATE")
+        .bind(QUOTED_SUBJECT)
+        .execute(&mut *holder)
+        .await?;
+
+    let erasure =
+        tokio::spawn(
+            async move { erase_subject_browser_sessions(&mut idle, QUOTED_SUBJECT).await },
+        );
+    sessions.lock_waiters(1).await?;
+    let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock_shared($1)")
+        .bind(subject_key(QUOTED_SUBJECT))
+        .fetch_one(&sessions.pool)
+        .await?;
+    holder.rollback().await?;
+
+    assert!(!free, "a refresh can start while the erasure deletes");
+    assert_eq!(erasure.await??, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_erasure_blocks_its_subject_until_the_callers_transaction_ends() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
