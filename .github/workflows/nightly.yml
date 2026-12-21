@@ -298,6 +298,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Free runner disk
+        run: bash scripts/ci-free-disk.sh
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
@@ -310,7 +312,7 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest aqua:ast-grep/ast-grep aqua:astral-sh/ruff
       - env:
           BAUKIT_MUTANTS_NIGHTLY_JOB: ${{ matrix.job }}
           BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"

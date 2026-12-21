@@ -40,7 +40,8 @@ change. [What covers iOS](#what-covers-ios) lists the iOS side.
 ## What covers iOS
 
 Baukit's own CI runs these jobs on a hosted Mac. Two run when a relevant path
-changes, and the Maestro flows run only in the nightly run on `main`:
+changes, and the Maestro flows run only in the nightly run on `main` and in runs
+started by hand (`gh workflow run ci.yml --ref <branch>`):
 
 - `generated-mobile-ios-build` compiles a generated mobile product for each auth
   provider.

@@ -858,7 +858,7 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest aqua:ast-grep/ast-grep aqua:astral-sh/ruff
       # The newest nightly timing per language; without one the steps test what their budget allows.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1639,7 +1639,7 @@ jobs:
   generated-mobile-ios-e2e:
     name: Run generated mobile iOS flows
     needs: prep-ts
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -1696,6 +1696,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BAUKIT_ANDROID_ARCH: ${{ needs.plan.outputs.is_release_tier == 'true' && 'x86_64,arm64-v8a' || 'x86_64' }}
+      BAUKIT_ANDROID_CACHE_ARCH: ${{ needs.plan.outputs.is_release_tier == 'true' && 'arm64-v8a-x86_64' || 'x86_64' }}
       BAUKIT_QA_APK_VARIANT: ${{ needs.plan.outputs.is_release_tier == 'true' && 'release' || 'debug' }}
       BAUKIT_TYPESCRIPT_BUILT: "1"
     steps:
@@ -1774,19 +1775,21 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-${{ github.sha }}
+          key: ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_CACHE_ARCH }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-
-            ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_ARCH }}-
-            ${{ runner.os }}-gradle-build-cache-${{ env.BAUKIT_ANDROID_ARCH }}-
+            ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_CACHE_ARCH }}-${{ hashFiles('examples/expo-device-conformance/package.json', 'templates/mobile/mobile/scripts/qa/build-cache.init.gradle') }}-
+            ${{ runner.os }}-gradle-build-cache-device-${{ env.BAUKIT_ANDROID_CACHE_ARCH }}-
+            ${{ runner.os }}-gradle-build-cache-x86_64-
+            ${{ runner.os }}-gradle-build-cache-arm64-v8a-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.ccache
-          key: ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
+          key: ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_CACHE_ARCH }}-${{ steps.device-ndk.outputs.version }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
-            ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-
-            ${{ runner.os }}-android-ccache-${{ env.BAUKIT_ANDROID_ARCH }}-${{ steps.device-ndk.outputs.version }}-
+            ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_CACHE_ARCH }}-${{ steps.device-ndk.outputs.version }}-${{ hashFiles('examples/expo-device-conformance/package.json') }}-
+            ${{ runner.os }}-android-ccache-device-${{ env.BAUKIT_ANDROID_CACHE_ARCH }}-${{ steps.device-ndk.outputs.version }}-
+            ${{ runner.os }}-android-ccache-x86_64-${{ steps.device-ndk.outputs.version }}-
+            ${{ runner.os }}-android-ccache-arm64-v8a-${{ steps.device-ndk.outputs.version }}-
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
           cache-disabled: true

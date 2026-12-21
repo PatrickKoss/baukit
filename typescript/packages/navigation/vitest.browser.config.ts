@@ -18,6 +18,19 @@ const EXPO_GLOBALS = `globalThis.process = { env: { NODE_ENV: 'development', EXP
 globalThis.__DEV__ = true;
 globalThis.global = globalThis;`;
 
+/**
+ * Notes the time of every history update of the app on the top page, which every test file shares.
+ * `expectScreen` reads it to stay under WebKit's limit of 100 updates in 10 seconds for a page.
+ */
+const HISTORY_LEDGER = `const ledger = (top.historyUpdates ??= []);
+for (const method of ['pushState', 'replaceState']) {
+  const update = History.prototype[method];
+  History.prototype[method] = function (...args) {
+    ledger.push(Date.now());
+    return update.apply(this, args);
+  };
+}`;
+
 /** The test app for each first part of the path. Every other path opens the Expo Router app. */
 const APPS: Record<string, string> = {
   'react-router': 'react-router-app.tsx',
@@ -28,7 +41,7 @@ const APPS: Record<string, string> = {
 const VITEST_PAGE = /__vitest|[?&]iframeId=/;
 
 const appPage = (url: string) =>
-  `<!doctype html><script>${EXPO_GLOBALS}</script><body><script type="module" src="/src/test-support/${APPS[url.split('/')[1] ?? ''] ?? 'expo-app.tsx'}"></script>`;
+  `<!doctype html><script>${EXPO_GLOBALS}\n${HISTORY_LEDGER}</script><body><script type="module" src="/src/test-support/${APPS[url.split('/')[1] ?? ''] ?? 'expo-app.tsx'}"></script>`;
 
 /**
  * Answers a page load in a test frame with the app for that address, as a web server does. It comes
