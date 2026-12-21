@@ -1,6 +1,6 @@
 # Local data retention
 
-This generated product uses **retain** as its logout policy. Logout disables user-scoped queries, resets the query cache and analytics identity, and keeps the partition for the same server profile to reopen later.
+This generated product uses **retain** as its logout policy. Logout disables user-scoped queries, resets the query cache and analytics identity, and keeps the partition for the same server profile to reopen later. This runs after the server ended the session. When that fails, the person stays signed in, sees an error and can sign out again.
 
 The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so this device opens a fresh partition without restoring the erased profile's data or outbox. Confirm the profile on the server before opening local data.
 

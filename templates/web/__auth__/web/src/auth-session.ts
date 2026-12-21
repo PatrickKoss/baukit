@@ -257,6 +257,14 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const userUnavailable = useCurrentUser(authenticated, attempt, setConfirmed);
   const partition = expired === undefined ? partitionOf(localData, user) : undefined;
   useSyncAdoption(partition, user, localData.blockIdentityMismatch, setAuthError);
+  const closeAccount = async (): Promise<void> => {
+    markSignedOut();
+    try {
+      await localData.clear();
+    } catch (cause) {
+      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
+    }
+  };
   return {
     authenticated,
     sessionExpiredReason,
@@ -280,11 +288,9 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     signOut: async () => {
       setAuthError(undefined);
       try {
-        await localData.clear();
-        markSignedOut();
-        await authClient.signOut();
+        await authClient.signOut({ onSignedOut: closeAccount });
       } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not close local account data.'));
+        setAuthError(reportedMessage(cause, 'Could not sign out. You are still signed in.'));
       }
     },
   };

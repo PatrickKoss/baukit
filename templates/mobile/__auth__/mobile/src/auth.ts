@@ -134,6 +134,7 @@ export interface ProductAuth {
   readonly session?: SignInSession;
   /** Passes the app's theme to the login page so it opens in the same mode. */
   readonly signIn: (appearance?: ThemePreference) => Promise<SignInOutcome | undefined>;
+  /** Resolves `undefined` when the account is still signed in. */
   readonly signOut: () => Promise<SignOutResult | undefined>;
 }
 
@@ -267,9 +268,12 @@ function useAuthState(): ProductAuth {
       ...(sessionExpiredReason === undefined ? {} : { sessionExpiredReason }),
     }));
     try {
-      return await (subject === undefined
+      const result = await (subject === undefined
         ? authClient.signOut()
         : createAccountSession(authClient, subject).signOut());
+      const stillSignedIn =
+        result.providerLogout === 'failed' && authClient.session() !== undefined;
+      return stillSignedIn ? undefined : result;
     } catch (cause) {
       setNotice(withError(cause));
       return undefined;

@@ -295,6 +295,19 @@ describe('useAuth', () => {
     expect(result.current.error).toBe('OIDC login failed.');
   });
 
+  it('tells a failed provider logout apart from an account that is still signed in', async () => {
+    client.signOut.mockResolvedValue({ providerLogout: 'failed' });
+    const { result } = await renderAuth();
+
+    client.session.mockReturnValue(undefined);
+    const locallyEnded = await act(() => result.current.signOut());
+    client.session.mockReturnValue(session());
+    const stillSignedIn = await act(() => result.current.signOut());
+
+    expect(locallyEnded).toEqual({ providerLogout: 'failed' });
+    expect(stillSignedIn).toBeUndefined();
+  });
+
   it('keeps an account that signed in while the old one was signing out', async () => {
     client.initialize.mockResolvedValue(session());
     const { result } = await renderAuth();

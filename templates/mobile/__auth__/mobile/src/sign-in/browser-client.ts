@@ -121,9 +121,10 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
       return { status: 'success', subject: session.subject };
     },
     signOut: async () => {
-      endSession();
       try {
-        return { providerLogout: (await provider().logout()) ? 'completed' : 'unavailable' };
+        const leaving = await provider().logout();
+        endSession();
+        return { providerLogout: leaving ? 'completed' : 'unavailable' };
       } catch {
         return { providerLogout: 'failed' };
       }

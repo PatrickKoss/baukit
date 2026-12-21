@@ -15,7 +15,9 @@ jest.mock('./theme', () => {
 import { useAppPreferences } from './app-shell';
 
 const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
-const signOut = jest.fn(() => Promise.resolve({ providerLogout: 'completed' } as const));
+const signOut = jest.fn<ReturnType<ReturnType<typeof useAuth>['signOut']>, []>(() =>
+  Promise.resolve({ providerLogout: 'completed' }),
+);
 beforeEach(async () => {
   await initializeI18n('en');
   jest.clearAllMocks();
@@ -37,7 +39,7 @@ beforeEach(async () => {
   });
 });
 
-it('shows the profile identity and resets preferences before signing out', async () => {
+it('shows the profile identity and resets preferences after signing out', async () => {
   await render(<ProfileScreen />);
   expect(screen.getByText('Signed in as subject-123')).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
@@ -45,18 +47,17 @@ it('shows the profile identity and resets preferences before signing out', async
     expect(signOut).toHaveBeenCalledTimes(1);
   });
   expect(resetPreferenceIdentity).toHaveBeenCalledTimes(1);
-  expect(resetPreferenceIdentity.mock.invocationCallOrder[0]).toBeLessThan(
-    signOut.mock.invocationCallOrder[0] ?? 0,
+  expect(signOut.mock.invocationCallOrder[0]).toBeLessThan(
+    resetPreferenceIdentity.mock.invocationCallOrder[0] ?? 0,
   );
 });
 
-it('shows a preference reset failure and keeps the user signed in', async () => {
-  resetPreferenceIdentity.mockRejectedValueOnce(new Error('disk I/O error'));
+it('says that the sign-out failed and keeps the preferences of the account', async () => {
+  signOut.mockResolvedValueOnce(undefined);
   await render(<ProfileScreen />);
   await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
   expect(await screen.findByText('Could not sign out. Try again.')).toBeOnTheScreen();
-  expect(screen.queryByText('disk I/O error')).toBeNull();
-  expect(signOut).not.toHaveBeenCalled();
+  expect(resetPreferenceIdentity).not.toHaveBeenCalled();
 });
 
 it('lists the profile and the settings before sign out', async () => {

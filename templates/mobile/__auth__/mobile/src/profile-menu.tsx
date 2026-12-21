@@ -7,7 +7,7 @@ import { useAuth } from './auth';
 import { signOutWithPreferenceReset } from './preference-sign-out';
 import type { AppRoute } from './routes';
 
-/** Signs out and clears the preferences of the account from the screen first. */
+/** Signs out and then clears the preferences of the account from the screen. */
 export function useSignOut(): { readonly signOut: () => void; readonly signOutFailed: boolean } {
   const auth = useAuth();
   const { resetPreferenceIdentity } = useAppPreferences();

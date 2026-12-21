@@ -1,5 +1,5 @@
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
 import type { SignInPort } from './port';
 
@@ -10,7 +10,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
-  logout(): Promise<boolean>;
+  logout(options?: Pick<LogoutOptions, 'onSignedOut'>): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
 
@@ -27,7 +27,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
     signIn: () => client().login(),
-    signOut: () => (inBrowser() ? client().logout() : Promise.resolve(false)),
+    signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
     accessToken,
     session: async () => {
       const token = await accessToken();

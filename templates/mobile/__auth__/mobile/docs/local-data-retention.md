@@ -1,6 +1,6 @@
 # Local data retention
 
-This generated product uses **retain** as its logout policy. Logout unmounts user-scoped work, closes SQLite, resets in-memory state and analytics identity, then keeps the partition for the same server profile to reopen later.
+This generated product uses **retain** as its logout policy. Logout unmounts user-scoped work, closes SQLite, resets in-memory state and analytics identity, then keeps the partition for the same server profile to reopen later. When the sign-out fails and the account is still signed in, the partition stays open, the app shows an error and the person can sign out again.
 
 The partition key is `CurrentUser.id` from `/me`, not the identity provider's subject. A product that keeps the identity account after erasure can admit the same subject after fresh authentication. Its new profile has a new ID, so even a device that missed the erasure opens a fresh database without restoring old data or an old outbox. The template confirms the profile before opening SQLite and rejects a `/me` response for another auth subject. Identity-scoped preference records also use the server profile ID.
 

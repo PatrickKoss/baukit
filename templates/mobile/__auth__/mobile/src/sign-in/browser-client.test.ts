@@ -229,12 +229,26 @@ describe('browserSignInClient', () => {
     provider.logout.mockResolvedValueOnce(false);
     await expect(client.signOut()).resolves.toEqual({ providerLogout: 'unavailable' });
 
-    provider.logout.mockRejectedValueOnce(new Error('offline'));
-    await expect(client.signOut()).resolves.toEqual({ providerLogout: 'failed' });
-
     const erased = { profileId: 'profile-a' };
     await client.clearSession({ reason: 'profile_erased', erased });
     expect(provider.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased', erased });
+  });
+
+  it('keeps the session when the provider could not end it', async () => {
+    const { provider } = fakeProvider();
+    const client = browserSignInClient(() => provider);
+    await client.initialize();
+    const changes = jest.fn();
+    client.subscribe(changes);
+    provider.logout.mockRejectedValueOnce(new Error('offline'));
+
+    await expect(client.signOut()).resolves.toEqual({ providerLogout: 'failed' });
+
+    expect(client.session()).toBeDefined();
+    expect(changes).not.toHaveBeenCalled();
+
+    await client.signOut();
+    expect(client.session()).toBeUndefined();
   });
 
   it('names the erased profile of the provider event', () => {

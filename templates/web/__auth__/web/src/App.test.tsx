@@ -6,6 +6,8 @@ import type { NavigationProfile } from '@baukit/navigation';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { SignInPort } from './sign-in/port';
+
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   listItems: vi.fn(() => Promise.resolve([])),
@@ -20,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   handleCallback: vi.fn<() => Promise<boolean>>(),
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
-  signOut: vi.fn(() => Promise.resolve()),
+  signOut: vi.fn<SignInPort['signOut']>(),
   navigation: vi.fn<(profile: NavigationProfile<string>) => void>(),
 }));
 vi.mock('./api', () => ({
@@ -74,6 +76,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.session.mockResolvedValue(undefined);
   mocks.apiFetch.mockRejectedValue(new Error('offline'));
+  mocks.signOut.mockImplementation(async (options) => {
+    await options?.onSignedOut?.();
+    return true;
+  });
   mocks.handleCallback.mockResolvedValue(false);
   mocks.hasSession.mockReturnValue(true);
   mocks.subscribeSessionExpired.mockImplementation(
@@ -225,22 +231,48 @@ it('loads the account that a sign-in on this page brings', async () => {
   expect(apiSessionSubject()).toBe('bob-profile');
 });
 
-it('unbinds the requests before the session ends at sign-out', async () => {
-  await renderProfile('alice-profile');
-  expect(apiSessionSubject()).toBe('alice-profile');
-  let atSignOut: string | undefined = 'sign-out was not called';
-  mocks.signOut.mockImplementation(() => {
-    atSignOut = apiSessionSubject();
-    return Promise.resolve();
-  });
+function pressSignOut(): Promise<void> {
   const signOut = mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
-
-  await act(async () => {
+  return act(async () => {
     if (signOut !== undefined && 'onSelect' in signOut) signOut.onSelect();
     await flush();
   });
+}
 
-  expect(atSignOut).toBeUndefined();
+it('unbinds the requests before the page leaves at sign-out', async () => {
+  await renderProfile('alice-profile');
+  expect(apiSessionSubject()).toBe('alice-profile');
+  const bound: (string | undefined)[] = [];
+  mocks.signOut.mockImplementation(async (options) => {
+    bound.push(apiSessionSubject());
+    await options?.onSignedOut?.();
+    bound.push(apiSessionSubject());
+    return true;
+  });
+
+  await pressSignOut();
+
+  expect(bound).toEqual(['alice-profile', undefined]);
+  expect(screen.queryByText(/Signed in as/u)).toBeNull();
+});
+
+it('stays signed in when the server does not end the session', async () => {
+  const { unmount } = await renderProfile('alice-profile');
+  mocks.signOut.mockRejectedValueOnce(new OidcError('logout_failed', { retryable: true }));
+
+  await pressSignOut();
+
+  expect(screen.getByText('Could not sign out. You are still signed in.')).toBeTruthy();
+  expect(screen.getByText(/Signed in as same-oidc-subject/u)).toBeTruthy();
+  expect(apiSessionSubject()).toBe('alice-profile');
+
+  unmount();
+  mocks.identify.mockClear();
+  await renderProfile('alice-profile');
+  expect(screen.getByText(/Signed in as same-oidc-subject/u)).toBeTruthy();
+
+  await pressSignOut();
+  expect(screen.queryByText(/Signed in as/u)).toBeNull();
 });
 
 it('keeps the account and offers a retry when the session is temporarily unreachable', async () => {
@@ -405,7 +437,7 @@ it('shows a failed sign out on the settings page', async () => {
     mocks.navigation.mock.lastCall?.[0].menu?.at(-1)?.onSelect?.();
   });
 
-  expect(await screen.findByText('Could not close local account data.')).toBeTruthy();
+  expect(await screen.findByText('Could not sign out. You are still signed in.')).toBeTruthy();
 });
 
 it('tells the user when the server has not confirmed the analytics choice', async () => {
