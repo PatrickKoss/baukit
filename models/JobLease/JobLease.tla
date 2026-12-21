@@ -3,7 +3,7 @@
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `/\ Design # "current" => attempts = held[s]` -> `/\ TRUE`
 \* Mutant: models/JobLease/JobLease.tla: `FailOwns(s, retry) == Owns(s) /\ ~(retry /\ cancelReq)` -> `FailOwns(s, retry) == Owns(s)`
-\* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
+\* Synced: 83a0ac0effd6e0904d7e704e34f62cd1d5408f59
 (* One job_outbox row, runner slots that share a worker id, lease expiry,
    cancellation. See README.md for the mapping to baukit-jobs. *)
 EXTENDS Naturals, FiniteSets
