@@ -31,8 +31,9 @@ function mockClient() {
     accessToken: () => Promise.resolve(mockSignIn.session?.accessToken),
     subscribeSessionExpired: (listener: Listener<SessionExpiredEvent>) =>
       mockListen(mockSignIn.expired, listener),
-    logout: () => {
+    logout: ({ onSignedOut }: { readonly onSignedOut?: () => void } = {}) => {
       mockEndSession();
+      onSignedOut?.();
       return Promise.resolve(true);
     },
     clearSession: ({ erased }: ClearSessionOptions = {}) => {
