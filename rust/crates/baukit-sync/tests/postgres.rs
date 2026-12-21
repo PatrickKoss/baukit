@@ -1,8 +1,17 @@
 #![cfg(test)]
-use std::{error::Error, path::PathBuf, sync::Arc};
+use std::{
+    error::Error,
+    path::PathBuf,
+    pin::pin,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
 
-use baukit_sync::hlc::{ClientTimestamp, DEFAULT_MAX_DRIFT_MS, HlcTimestamp, encode};
-use sqlx::PgPool;
+use baukit_sync::{
+    hlc::{ClientTimestamp, DEFAULT_MAX_DRIFT_MS, HlcTimestamp, encode},
+    trace::SyncTrace,
+};
+use sqlx::{Connection as _, PgPool};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -55,6 +64,40 @@ async fn owners_have_independent_counters() -> Result<(), Box<dyn Error>> {
         Some(1)
     );
     transaction.commit().await?;
+
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_write_that_postgres_would_roll_back_is_not_reported_as_committed()
+-> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = fixture().await?;
+    let owner = owner(&pool).await?;
+    let trace = SyncTrace::disabled();
+
+    let mut aborted = pool.begin().await?;
+    let revision = baukit_sync::next_revision(&mut aborted, owner).await?;
+    let failed = sqlx::query("SELECT 1 / 0").execute(&mut *aborted).await;
+    assert!(failed.is_err());
+    let committed = trace.commit_write(aborted, owner, revision, &[]).await;
+    assert!(committed.is_err(), "{committed:?}");
+
+    let mut ended = pool.begin().await?;
+    let revision = baukit_sync::next_revision(&mut ended, owner).await?;
+    let mut context = Context::from_waker(Waker::noop());
+    while let Poll::Ready(answered) = pin!(ended.begin()).poll(&mut context) {
+        assert!(answered.is_ok());
+    }
+    let committed = trace.commit_write(ended, owner, revision, &[]).await;
+    assert!(committed.is_err(), "{committed:?}");
+
+    let mut healthy = pool.begin().await?;
+    let revision = baukit_sync::next_revision(&mut healthy, owner).await?;
+    trace.commit_write(healthy, owner, revision, &[]).await?;
+    assert_eq!(revision, 1, "the refused writes left no revision");
 
     pool.close().await;
     drop(fixture);
