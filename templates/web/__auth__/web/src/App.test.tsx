@@ -399,6 +399,40 @@ it('does not claim an account that another tab cleared during the failed sign-ou
   expect(screen.queryByText(/the server did not confirm it/u)).toBeNull();
 });
 
+it.each(['signed_out', 'refresh_rejected', 'profile_erased'] as const)(
+  'forgets a failed sign-out when the session ends later with %s',
+  async (reason) => {
+    await renderProfile('alice-profile');
+    mocks.signOut.mockRejectedValueOnce(new OidcError('logout_failed', { retryable: true }));
+    await pressSignOut();
+    expect(screen.getByText(/You are still signed in/u)).toBeTruthy();
+
+    await act(async () => {
+      expired?.({ type: 'session-expired', reason });
+      await flush();
+    });
+
+    expect(screen.queryByText(/Signed in as/u)).toBeNull();
+    expect(screen.queryByText(/the server did not confirm it/u)).toBeNull();
+    expect(screen.queryByText(/You are still signed in/u)).toBeNull();
+  },
+);
+
+it('announces its status in a region that is on the page before the text', async () => {
+  await renderProfile('alice-profile');
+  const server = deferred<boolean>();
+  mocks.signOut.mockReturnValueOnce(server.promise);
+  const region = screen.getAllByRole('status').find((element) => element.textContent === '');
+
+  await pressSignOut();
+
+  expect(region?.textContent).toBe('Signing out…');
+  await act(async () => {
+    server.resolve(true);
+    await flush();
+  });
+});
+
 it('opens the local data again on request after it could not be opened', async () => {
   const read = vi.spyOn(profileErasureMarker, 'isMarked').mockRejectedValue(new Error('locked'));
   mocks.currentUser.mockResolvedValue({ id: 'alice-profile', subject: 'alice' });

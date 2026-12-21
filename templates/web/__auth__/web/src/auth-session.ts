@@ -231,10 +231,24 @@ function partitionOf(
 
 function useSignInActions(
   setAuthError: (message: string | undefined) => void,
-  onSignedOut: () => Promise<void>,
+  localData: AuthenticatedLocalData,
+  endAccount: () => void,
 ) {
+  const [endedSinceSignOut, setEndedSinceSignOut] = useState(false);
+  const markSignedOut = useCallback((): void => {
+    endAccount();
+    setEndedSinceSignOut(true);
+  }, [endAccount]);
+  const onSignedOut = async (): Promise<void> => {
+    markSignedOut();
+    try {
+      await localData.clear();
+    } catch (cause) {
+      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
+    }
+  };
   const { runAsync, state, reset } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
-  const signOutFailed = state.status === 'failed';
+  const signOutFailed = state.status === 'failed' && !endedSinceSignOut;
   const actions: Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> = {
     signingOut: state.status === 'running',
     signIn: async () => {
@@ -250,11 +264,12 @@ function useSignInActions(
       setAuthError(undefined);
       const outcome = await runAsync();
       if (outcome.status === 'failed') {
+        setEndedSinceSignOut(false);
         void telemetry.captureError(outcome.error, { componentName: 'AuthSession' });
       }
     },
   };
-  return { actions, signOutFailed, forgetSignOut: reset };
+  return { actions, signOutFailed, forgetSignOut: reset, markSignedOut };
 }
 
 /** Another tab can clear the session while the server does not answer, so the text follows the state. */
@@ -282,20 +297,16 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     },
     queryClient,
   );
-  const markSignedOut = useCallback((): void => {
+  const endAccount = useCallback((): void => {
     endApiSession();
     setHasSession(false);
     setConfirmed(undefined);
   }, []);
-  const closeAccount = async (): Promise<void> => {
-    markSignedOut();
-    try {
-      await localData.clear();
-    } catch (cause) {
-      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
-    }
-  };
-  const { actions, signOutFailed, forgetSignOut } = useSignInActions(setAuthError, closeAccount);
+  const { actions, signOutFailed, forgetSignOut, markSignedOut } = useSignInActions(
+    setAuthError,
+    localData,
+    endAccount,
+  );
   const endSession = useCallback(
     (event: SessionExpiredEvent): void => {
       if (event.reason === 'account_changed') {

@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
@@ -55,6 +55,23 @@ function ItemsPanel({
   );
 }
 
+function statusText(
+  copy: { readonly signingOut: string; readonly finishingSignIn: string },
+  session: AuthSession,
+): string {
+  if (session.signingOut) return copy.signingOut;
+  return session.finishingSignIn ? copy.finishingSignIn : '';
+}
+
+/** Some screen readers skip the text that a live region already has when it appears. */
+function StatusRegion({ text }: { readonly text: string }): ReactElement {
+  const region = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    region.current?.replaceChildren(text);
+  }, [text]);
+  return <p ref={region} className="muted" role="status" />;
+}
+
 function AccountNavigation({
   session,
   onLocationChange,
@@ -66,11 +83,7 @@ function AccountNavigation({
   return (
     <>
       <NavigationShell onLocationChange={onLocationChange} profile={profileMenu(copy, session)} />
-      {session.signingOut || session.finishingSignIn ? (
-        <p className="muted" role="status">
-          {session.signingOut ? copy.signingOut : copy.finishingSignIn}
-        </p>
-      ) : null}
+      <StatusRegion text={statusText(copy, session)} />
     </>
   );
 }
