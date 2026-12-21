@@ -143,8 +143,9 @@ keep both clocks in sync. A durable job passes the `created_at` it was enqueued 
 
 ### Tables that need a foreign key
 
-Some stores do not know the subject, so they cannot check the fence. Add the foreign key to your
-owner table that the header of their migration names, with `ON DELETE CASCADE`:
+Some stores do not know the subject, so they cannot check the fence. In your own
+migration, add a foreign key to your owner table with `ON DELETE CASCADE`. The Rust docs of each
+migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 
 | Table | Without the key |
 |---|---|
