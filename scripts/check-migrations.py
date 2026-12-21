@@ -81,7 +81,8 @@ def released_file_errors(root: Path = ROOT) -> list[str]:
     if tag is None:
         return [
             "found no v* release tag below HEAD to compare the shipped migrations with; "
-            "run `git fetch --tags --unshallow`, or `fetch-depth: 0` in a workflow checkout"
+            "run `git fetch --tags`, with `--unshallow` in a shallow clone, "
+            "or `fetch-depth: 0` in a workflow checkout"
         ]
     changed = git(
         "diff",
