@@ -2,8 +2,12 @@
 \* M-06: one subject's erasure saga.
 \* Guards: rust/crates/baukit-erasure/src/keycloak.rs
 \* Guards: rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql
+\* Guards: rust/crates/baukit-erasure/migrations/0007_erasure_cancelled_job.sql
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: ` /\ Accept404 = "any"` -> ``
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `op' = "pending" /\ job' = "pending"` -> `op' = op /\ job' = "pending"`
+\* Mutant: models/ErasureSaga/ErasureSaga.tla: `job' = "failed" /\ op' = "failed" /\ UNCHANGED cancelReq` -> `job' = "cancelled" /\ UNCHANGED <<op, cancelReq>>`
+\* Mutant: models/ErasureSaga/ErasureSaga.tla: `/\ attempts < MaxAttempts /\ ~cancelReq` -> `/\ attempts < MaxAttempts`
+\* Mutant: models/ErasureSaga/ErasureSaga.tla: `IF attempts >= MaxAttempts \/ cancelReq` -> `IF attempts >= MaxAttempts`
 \* Synced: aad2a3d4a
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
@@ -33,6 +37,7 @@ VARIABLES
     erasedAt,     \* erasure_fences.erased_at, or -1
     job,          \* identity-deletion job: None, "pending", "running", "done", "failed"
     attempts,
+    cancelReq,    \* job_outbox.cancel_requested_at is set on the running job
     authAt,       \* the user's session auth_time (latest login)
     ePc,          \* erase request: "idle", "locked", "erased", "committed", "done"
     eDeleted,     \* rows the erase transaction's DELETE saw
@@ -41,7 +46,7 @@ VARIABLES
     staleAdmit,   \* a product write committed for a session the fence rejects
     crashed       \* the erase handler crashed before commit once
 
-vars == <<now, rows, account, op, erasedAt, job, attempts, authAt, ePc,
+vars == <<now, rows, account, op, erasedAt, job, attempts, cancelReq, authAt, ePc,
           eDeleted, lockHeld, rPc, staleAdmit, crashed>>
 
 Init ==
@@ -52,6 +57,7 @@ Init ==
     /\ erasedAt = -1
     /\ job = None
     /\ attempts = 0
+    /\ cancelReq = FALSE
     /\ authAt = 0
     /\ ePc = "idle"
     /\ eDeleted = {}
@@ -88,13 +94,13 @@ Tick ==
     /\ now < MaxTime
     /\ now' = now + 1
     /\ UNCHANGED <<rows, account, op, erasedAt, job, attempts, authAt, ePc,
-                   eDeleted, lockHeld, rPc, staleAdmit, crashed>>
+                   eDeleted, lockHeld, rPc, staleAdmit, crashed, cancelReq>>
 
 Login ==
     /\ authAt < now
     /\ authAt' = now
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, ePc,
-                   eDeleted, lockHeld, rPc, staleAdmit, crashed>>
+                   eDeleted, lockHeld, rPc, staleAdmit, crashed, cancelReq>>
 
 (* ---- Erase: one transaction, then an inline attempt ---- *)
 
@@ -106,7 +112,7 @@ EraseLock ==
     /\ lockHeld' = "erase"
     /\ ePc' = "locked"
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
-                   eDeleted, rPc, staleAdmit, crashed>>
+                   eDeleted, rPc, staleAdmit, crashed, cancelReq>>
 
 \* product.erase: DELETE sees the rows committed now. Rows a concurrent
 \* transaction commits later are not deleted.
@@ -115,7 +121,7 @@ EraseProduct ==
     /\ eDeleted' = rows
     /\ ePc' = "erased"
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
-                   lockHeld, rPc, staleAdmit, crashed>>
+                   lockHeld, rPc, staleAdmit, crashed, cancelReq>>
 
 \* operation row + fence + enqueue job, commit. The code reads the fence time
 \* after product.erase, just before the commit.
@@ -127,7 +133,7 @@ EraseCommit ==
     /\ job' = "pending"
     /\ lockHeld' = None
     /\ ePc' = "committed"
-    /\ UNCHANGED <<now, account, attempts, authAt, eDeleted, rPc, staleAdmit, crashed>>
+    /\ UNCHANGED <<now, account, attempts, authAt, eDeleted, rPc, staleAdmit, crashed, cancelReq>>
 
 \* A crash or error before commit rolls everything back. So does a unit of work
 \* that require_open refuses, because a hook ended or replaced its transaction.
@@ -138,7 +144,7 @@ EraseCrash ==
     /\ ePc' = "idle"
     /\ lockHeld' = None
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
-                   eDeleted, rPc, staleAdmit>>
+                   eDeleted, rPc, staleAdmit, cancelReq>>
 
 \* inline: calls the IdP first, then completes the operation and deletes the job
 \* in one transaction, only while no worker claimed the job. Any failure, also
@@ -151,7 +157,7 @@ Inline(ans) ==
     /\ \/ job = "pending" /\ Accepts(ans) /\ op' = "completed" /\ job' = "done"
        \/ UNCHANGED <<op, job>>
     /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, eDeleted, lockHeld,
-                   rPc, staleAdmit, crashed>>
+                   rPc, staleAdmit, crashed, cancelReq>>
 
 (* ---- Worker (IdentityDeletionHandler on baukit-jobs) ---- *)
 
@@ -160,7 +166,7 @@ Claim ==
     /\ job' = "running"
     /\ attempts' = attempts + 1
     /\ UNCHANGED <<now, rows, account, op, erasedAt, authAt, ePc, eDeleted,
-                   lockHeld, rPc, staleAdmit, crashed>>
+                   lockHeld, rPc, staleAdmit, crashed, cancelReq>>
 
 \* delete_account, then complete_in_transaction + store.complete + delete job,
 \* or a failure. A retryable answer or a refused completion transaction requeues
@@ -174,9 +180,10 @@ WorkerDelete(ans) ==
     /\ Possible(ans)
     /\ AccountAfter(ans)
     /\ \/ Accepts(ans) /\ op' = "completed" /\ job' = "done"
-       \/ IF (Accepts(ans) \/ ans = "retryable") /\ attempts < MaxAttempts
+       \/ IF (Accepts(ans) \/ ans = "retryable") /\ attempts < MaxAttempts /\ ~cancelReq
           THEN job' = "pending" /\ UNCHANGED op
           ELSE job' = "failed" /\ op' = "failed"
+    /\ cancelReq' = FALSE
     /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, ePc, eDeleted,
                    lockHeld, rPc, staleAdmit, crashed>>
 
@@ -185,9 +192,10 @@ WorkerDelete(ans) ==
 \* claimable again.
 LeaseExpiry ==
     /\ job = "running"
-    /\ IF attempts >= MaxAttempts
+    /\ IF attempts >= MaxAttempts \/ cancelReq
        THEN job' = "failed" /\ op' = "failed"
        ELSE job' = "pending" /\ UNCHANGED op
+    /\ cancelReq' = FALSE
     /\ account' \in {account, "deleted"}
     /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, ePc,
                    eDeleted, lockHeld, rPc, staleAdmit, crashed>>
@@ -201,6 +209,17 @@ OperatorRequeue ==
     /\ op' = "pending" /\ job' = "pending"
     /\ attempts' = 0
     /\ UNCHANGED <<now, rows, account, erasedAt, authAt, ePc, eDeleted,
+                   lockHeld, rPc, staleAdmit, crashed, cancelReq>>
+
+\* baukit-jobs cancels a pending job at once and only marks a running one. The
+\* erasure_job_cancelled trigger (0007) ends the job as failed wherever it would
+\* end cancelled or go back to pending with the mark, so erasure_job_failed fails
+\* the operation in the same transaction. The running attempt goes on, and an
+\* account it deleted completes the operation.
+OperatorCancel ==
+    /\ \/ job = "pending" /\ job' = "failed" /\ op' = "failed" /\ UNCHANGED cancelReq
+       \/ job = "running" /\ cancelReq' = TRUE /\ UNCHANGED <<op, job>>
+    /\ UNCHANGED <<now, rows, account, erasedAt, attempts, authAt, ePc, eDeleted,
                    lockHeld, rPc, staleAdmit, crashed>>
 
 (* ---- Product request that writes for the subject ---- *)
@@ -218,7 +237,7 @@ RequestCheck ==
     /\ ~Fenced(authAt)
     /\ rPc' = "checked"
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
-                   ePc, eDeleted, lockHeld, staleAdmit, crashed>>
+                   ePc, eDeleted, lockHeld, staleAdmit, crashed, cancelReq>>
 
 \* trace: not observed (lock-free design only; the trace checks the guarded design)
 RequestWrite ==
@@ -226,7 +245,7 @@ RequestWrite ==
     /\ Write
     /\ rPc' = "idle"
     /\ UNCHANGED <<now, account, op, erasedAt, job, attempts, authAt, ePc,
-                   eDeleted, lockHeld, crashed>>
+                   eDeleted, lockHeld, crashed, cancelReq>>
 
 \* Guarded: guard_subject and the insert in one transaction under the
 \* subject lock. Modelled as one step taken while nobody holds the lock.
@@ -237,18 +256,18 @@ RequestGuarded ==
     /\ ~Fenced(authAt)
     /\ Write
     /\ UNCHANGED <<now, account, op, erasedAt, job, attempts, authAt, ePc,
-                   eDeleted, lockHeld, rPc, crashed>>
+                   eDeleted, lockHeld, rPc, crashed, cancelReq>>
 
 Next ==
     \/ Tick \/ Login
     \/ EraseLock \/ EraseProduct \/ EraseCommit \/ EraseCrash
     \/ \E a \in Answers : Inline(a) \/ WorkerDelete(a)
-    \/ Claim \/ LeaseExpiry \/ OperatorRequeue
+    \/ Claim \/ LeaseExpiry \/ OperatorRequeue \/ OperatorCancel
     \/ RequestCheck \/ RequestWrite \/ RequestGuarded
 
 \* The job runner keeps claiming and running the job. The inline attempt is not
 \* fair, because its process can die right after the commit. Lease expiry,
-\* crashes and operator requeues are not fair either.
+\* crashes and what operators do are not fair either.
 Fairness ==
     /\ WF_vars(Claim)
     /\ WF_vars(\E a \in Answers : WorkerDelete(a))
@@ -269,6 +288,12 @@ NoStaleAdmission == ~staleAdmit
 
 \* A failed operation is one that no job will retry.
 FailedMeansNoRetry == (op = "failed") = (job = "failed")
+
+\* No operation waits for a job that nothing will run.
+PendingHasJob == op = "pending" => job \in {"pending", "running"}
+
+\* A cancellation request stays until the attempt ends the job for good.
+CancelEndsJob == [][cancelReq /\ ~cancelReq' => job' \in {"done", "failed"}]_vars
 
 (* Liveness: every operation ends completed or failed. *)
 OperationEnds == (op = "pending") ~> (op \in {"completed", "failed"})

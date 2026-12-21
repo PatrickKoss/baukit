@@ -69,6 +69,11 @@ pub const POSTGRES_HASH_KEYS_MIGRATION_SQL: &str =
 /// `job_outbox` again, for a product that dropped it. 0003 and 0004 replace only its function.
 pub const POSTGRES_JOB_TRIGGER_MIGRATION_SQL: &str =
     include_str!("../migrations/0006_erasure_job_trigger.sql");
+/// Reference migration to copy after 0006. A cancelled identity job ends as failed, which fails its
+/// operation, so an operator can requeue it. The migration repairs operations that an earlier
+/// cancellation left pending.
+pub const POSTGRES_CANCELLED_JOB_MIGRATION_SQL: &str =
+    include_str!("../migrations/0007_erasure_cancelled_job.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
 

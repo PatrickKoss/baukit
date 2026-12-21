@@ -30,6 +30,9 @@ pub enum Reached {
     CompletionOfFailedRefused,
     ReplayedOverNewRows,
     SecondErasure,
+    CancelledPending,
+    CancelledRunning,
+    CompletedDespiteCancellation,
 }
 
 pub const MODEL_REACHES: [Reached; 15] = [
@@ -50,7 +53,7 @@ pub const MODEL_REACHES: [Reached; 15] = [
     Reached::RequeueCompleted,
 ];
 
-pub const BEYOND_REACHES: [Reached; 7] = [
+pub const BEYOND_REACHES: [Reached; 10] = [
     Reached::Requeued,
     Reached::RequeueCompleted,
     Reached::Deferred,
@@ -58,6 +61,9 @@ pub const BEYOND_REACHES: [Reached; 7] = [
     Reached::CrashBeforeJobFailure,
     Reached::ReplayedOverNewRows,
     Reached::SecondErasure,
+    Reached::CancelledPending,
+    Reached::CancelledRunning,
+    Reached::CompletedDespiteCancellation,
 ];
 
 pub const JOB_ALONE_REACHES: [Reached; 2] = [Reached::Requeued, Reached::CompletionOfFailedRefused];

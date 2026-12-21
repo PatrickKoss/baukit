@@ -261,6 +261,12 @@ transaction that fails the identity job. Without it the operation stays
 function. `POSTGRES_JOB_TRIGGER_MIGRATION_SQL` after 0005 creates the trigger again
 in a product that dropped it.
 
+Copy `POSTGRES_CANCELLED_JOB_MIGRATION_SQL` after 0006. Cancelling an identity job
+then ends the job and its operation as `failed`, and requeueing the job repairs
+both. Before, the operation stayed `pending` with no job. The migration also
+repairs operations that are already stuck. An operation whose cancelled job was
+already purged ends `failed` with nothing to requeue.
+
 Copy `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` after 0003. A failed operation
 is one that no job will retry, and nothing completes it. With this migration,
 requeueing the failed job returns the operation to `pending` in the same

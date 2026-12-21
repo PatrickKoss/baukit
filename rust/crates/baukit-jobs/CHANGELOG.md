@@ -8,6 +8,11 @@ All notable changes to `baukit-jobs` are documented here.
 
 - A job whose code ended a lent transaction has its own error text, `code that was lent a transaction ended it`. Before, it read `the database client rejected a query or a row`, which hid the cause.
 
+### Added
+
+- `JobHandler::finishes_despite_cancellation` and `PostgresJobStore::complete_lease_despite_cancellation_in_transaction`, for work that cannot be undone: the attempt is not dropped on a cancellation request and can still record its success. The default stays `false`. A handler that wraps another one forwards the method.
+- `MemoryJobStore::fail_cancelled`, `complete_despite_cancellation` and `owns_lease_despite_cancellation`, the same behavior for tests.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

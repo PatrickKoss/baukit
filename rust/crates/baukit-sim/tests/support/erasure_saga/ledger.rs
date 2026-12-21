@@ -91,13 +91,13 @@ impl Ledger {
     }
 
     /// Operations only move from pending to one end. One completes only once the identity account
-    /// and the identity job are gone.
+    /// and the identity job are gone. A pending one always has a job that will run.
     pub fn observe(
         &mut self,
         index: usize,
         state: ErasureState,
         account_exists: bool,
-        job_exists: bool,
+        job: Option<JobStatus>,
     ) -> Result<(), Violation> {
         let Some(operation) = self.operations.get_mut(index) else {
             return Err(Violation::new(format!("no operation {index}")));
@@ -110,10 +110,15 @@ impl Ledger {
             ensure(before == state || !account_exists, || {
                 format!("operation {index} completed while the identity account exists")
             })?;
-            ensure(!job_exists, || {
+            ensure(job.is_none(), || {
                 format!("operation {index} is completed but still has its identity job")
             })?;
         }
+        let stranded = state == ErasureState::Pending
+            && !matches!(job, Some(JobStatus::Pending | JobStatus::Running));
+        ensure(!stranded, || {
+            format!("operation {index} is pending while its job is {job:?}")
+        })?;
         operation.state = state;
         Ok(())
     }

@@ -274,7 +274,8 @@ the same pattern.
 `request_cancellation_by_key_prefix_in_transaction` cancel jobs in the caller's transaction. A
 connection delete and the cancellation of its poll jobs then commit together. Pending jobs become
 cancelled. Running jobs get a cancellation request, which the runner sees through
-`JobCancellation`.
+`JobCancellation`. Cancelling an identity deletion job ends it as `failed`, see
+[identity deletion jobs](#identity-deletion-jobs).
 
 ## Clean up terminal jobs
 
@@ -356,6 +357,10 @@ erasure completes. Repair the cause, then [requeue the failed job](#requeue-fail
 next attempt completes it. That needs the baukit-erasure migration
 `POSTGRES_OPERATION_REQUEUE_MIGRATION_SQL` (0004). Without it the requeued job deletes the account
 but fails again, because nothing completes a failed operation.
+
+Cancelling the job does not cancel the erasure, because the profile is already gone. With the migration
+`POSTGRES_CANCELLED_JOB_MIGRATION_SQL` (0007) the job and the operation end as `failed`, and the same requeue repairs
+them. An attempt that is already running goes on, and the operation is `completed` if it deleted the account.
 
 ## Deploy the worker
 

@@ -432,6 +432,7 @@ impl PostgresJobStore {
             transaction,
             LeaseKey::attempt(lease)?,
             JobStatus::Succeeded,
+            false,
             now,
         )
         .await?;
@@ -687,6 +688,7 @@ impl JobStore for PostgresJobStore {
             transaction.conn(),
             LeaseKey::attempt(lease)?,
             JobStatus::Succeeded,
+            false,
             now,
         )
         .await?;
@@ -782,6 +784,7 @@ impl JobStore for PostgresJobStore {
             transaction.conn(),
             LeaseKey::attempt(lease)?,
             JobStatus::Cancelled,
+            true,
             now,
         )
         .await?;
@@ -909,7 +912,7 @@ fn count_cancellation_statuses(statuses: Vec<String>) -> Result<CancellationOutc
     let mut outcome = CancellationOutcome::default();
     for status in statuses {
         match status.as_str() {
-            "cancelled" => outcome.cancelled_pending += 1,
+            "cancelled" | "failed" => outcome.cancelled_pending += 1,
             "running" => outcome.cancellation_requested_running += 1,
             value => {
                 return Err(StoreError::InvalidData(format!(

@@ -3,11 +3,12 @@ use std::time::Duration;
 use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
+use super::PostgresJobStore;
 use super::trace::lease_state_columns;
-use super::validation::status_name;
+use super::validation::{status_name, validate_worker_id};
 use crate::{FailureDisposition, JobLease, JobStatus, ReleaseReason, StoreError};
 
 macro_rules! owned_lease_predicate {
@@ -140,10 +141,9 @@ pub(super) async fn finish_on(
     connection: &mut PgConnection,
     key: LeaseKey<'_>,
     status: JobStatus,
+    allow_cancellation: bool,
     now: Timestamp,
 ) -> Result<Option<PgRow>, StoreError> {
-    let status = status_name(status);
-    let allow_cancellation = status == "cancelled";
     let row = sqlx::query(concat!(
         "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, created_at) WHERE id = $1 AND ",
         owned_lease_predicate!("$5"),
@@ -155,7 +155,7 @@ pub(super) async fn finish_on(
     .bind(now.to_sqlx())
     .bind(allow_cancellation)
     .bind(key.attempt)
-    .bind(status)
+    .bind(status_name(status))
     .fetch_optional(connection)
     .await
     .map_err(StoreError::database)?;
@@ -168,4 +168,28 @@ pub(super) async fn finish_on(
         reachable!("jobs.lease.owned_write");
     }
     Ok(row)
+}
+
+impl PostgresJobStore {
+    /// [`Self::complete_lease_in_transaction`] for work that a cancellation cannot undo: the job
+    /// succeeds also when its cancellation was requested while it ran.
+    ///
+    /// Pair it with [`crate::JobHandler::finishes_despite_cancellation`]. It writes no JobLease
+    /// trace event.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt and
+    /// [`StoreError::Database`] when the update fails.
+    pub async fn complete_lease_despite_cancellation_in_transaction(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        lease: &JobLease,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        let key = LeaseKey::attempt(lease)?;
+        let row = finish_on(transaction, key, JobStatus::Succeeded, true, now).await?;
+        Ok(row.is_some())
+    }
 }

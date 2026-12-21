@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     future::Future,
     num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -41,6 +42,7 @@ const DEFERRAL_FINAL_ATTEMPT_ERROR: &str = "deferral consumed the final attempt"
 #[derive(Clone, Debug, Default)]
 pub struct MemoryJobStore {
     jobs: Arc<Mutex<Vec<Job>>>,
+    cancelled_failures: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl MemoryJobStore {
@@ -48,6 +50,14 @@ impl MemoryJobStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Ends every job of `job_type` as failed with `error` where a cancellation would end it, and
+    /// where an attempt with a cancellation request would be retried. It is the twin of a product
+    /// trigger on `job_outbox`, such as `erasure_job_cancelled` of baukit-erasure.
+    pub fn fail_cancelled(&self, job_type: &str, error: &str) {
+        self.cancelled_failures()
+            .insert(job_type.to_owned(), error.to_owned());
     }
 
     /// Every row in insertion order, for assertions.
@@ -119,6 +129,44 @@ impl MemoryJobStore {
             .any(|row| row.id == lease.job_id && owns(row, lease, now, false))
     }
 
+    /// [`Self::owns_lease`] whether or not a cancellation is requested.
+    pub fn owns_lease_despite_cancellation(&self, lease: &JobLease, now: Timestamp) -> bool {
+        self.rows()
+            .iter()
+            .any(|row| row.id == lease.job_id && owns(row, lease, now, true))
+    }
+
+    /// [`JobStore::complete`] for a job whose cancellation may be requested, like
+    /// [`crate::PostgresJobStore::complete_lease_despite_cancellation_in_transaction`].
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt.
+    pub fn complete_despite_cancellation(
+        &self,
+        lease: &JobLease,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        self.finish(lease, JobStatus::Succeeded, true, now)
+    }
+
+    fn cancelled_failures(&self) -> MutexGuard<'_, BTreeMap<String, String>> {
+        self.cancelled_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Fails `row` when its type is registered with [`Self::fail_cancelled`].
+    fn fail_registered(&self, row: &mut Job) -> bool {
+        let Some(error) = self.cancelled_failures().get(&row.job_type).cloned() else {
+            return false;
+        };
+        row.status = JobStatus::Failed;
+        row.failure_reason = Some(JobFailureReason::Permanent);
+        row.last_error = Some(error);
+        true
+    }
+
     fn rows(&self) -> MutexGuard<'_, Vec<Job>> {
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -156,7 +204,7 @@ impl MemoryJobStore {
         validate_job_types(job_types)?;
         let locked_until = lease_deadline(now, lease_for)?;
         let mut rows = self.rows();
-        sweep_expired(&mut rows, now);
+        self.sweep_expired(&mut rows, now);
         let Some(index) = candidate(&rows, job_types, now, max_per_key) else {
             return Ok(None);
         };
@@ -172,6 +220,30 @@ impl MemoryJobStore {
         row.failure_reason = None;
         touch(row, now);
         Ok(Some(row.clone()))
+    }
+
+    /// The two expiry sweeps every claim runs first, for every job type.
+    fn sweep_expired(&self, rows: &mut [Job], now: Timestamp) {
+        for row in rows.iter_mut() {
+            if lease_expired(row, now) && row.cancel_requested_at.is_some() {
+                row.status = JobStatus::Cancelled;
+                unlock(row);
+                row.cancel_requested_at = None;
+                touch(row, now);
+                self.fail_registered(row);
+            }
+        }
+        for row in rows.iter_mut() {
+            if lease_expired(row, now) && row.attempts >= row.max_attempts {
+                row.status = JobStatus::Failed;
+                unlock(row);
+                row.cancel_requested_at = None;
+                row.last_error
+                    .get_or_insert_with(|| EXPIRED_FINAL_ATTEMPT_ERROR.to_owned());
+                row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
+                touch(row, now);
+            }
+        }
     }
 
     fn with_owned_row<T>(
@@ -194,9 +266,9 @@ impl MemoryJobStore {
         &self,
         lease: &JobLease,
         status: JobStatus,
+        allow_cancellation: bool,
         now: Timestamp,
     ) -> Result<bool, StoreError> {
-        let allow_cancellation = status == JobStatus::Cancelled;
         self.with_owned_row(lease, now, allow_cancellation, |row| {
             row.status = status;
             unlock(row);
@@ -204,6 +276,9 @@ impl MemoryJobStore {
             row.last_error = None;
             row.failure_reason = None;
             touch(row, now);
+            if status == JobStatus::Cancelled {
+                self.fail_registered(row);
+            }
         })
         .map(|row| row.is_some())
     }
@@ -218,10 +293,13 @@ impl MemoryJobStore {
     ) -> Result<Option<FailureDisposition>, StoreError> {
         self.with_owned_row(lease, now, true, |row| {
             let retry = retryable && row.attempts < row.max_attempts;
+            let cancelled = row.cancel_requested_at.take().is_some();
             unlock(row);
-            row.cancel_requested_at = None;
             row.last_error = Some(bound_error(error));
             touch(row, now);
+            if retry && cancelled && self.fail_registered(row) {
+                return FailureDisposition::Failed;
+            }
             if retry {
                 row.status = JobStatus::Pending;
                 row.run_after = retry_at;
@@ -249,6 +327,7 @@ impl MemoryJobStore {
             row.status = JobStatus::Cancelled;
             unlock(row);
             row.cancel_requested_at = None;
+            self.fail_registered(row);
         } else {
             row.cancel_requested_at = Some(now);
         }
@@ -398,29 +477,6 @@ fn owns(row: &Job, lease: &JobLease, now: Timestamp, allow_cancellation: bool) -
         && (allow_cancellation || row.cancel_requested_at.is_none())
 }
 
-/// The two expiry sweeps every claim runs first, for every job type.
-fn sweep_expired(rows: &mut [Job], now: Timestamp) {
-    for row in rows.iter_mut() {
-        if lease_expired(row, now) && row.cancel_requested_at.is_some() {
-            row.status = JobStatus::Cancelled;
-            unlock(row);
-            row.cancel_requested_at = None;
-            touch(row, now);
-        }
-    }
-    for row in rows.iter_mut() {
-        if lease_expired(row, now) && row.attempts >= row.max_attempts {
-            row.status = JobStatus::Failed;
-            unlock(row);
-            row.cancel_requested_at = None;
-            row.last_error
-                .get_or_insert_with(|| EXPIRED_FINAL_ATTEMPT_ERROR.to_owned());
-            row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
-            touch(row, now);
-        }
-    }
-}
-
 /// The oldest claimable row, ordered like the PostgreSQL candidate query.
 fn candidate(
     rows: &[Job],
@@ -474,7 +530,7 @@ impl JobStore for MemoryJobStore {
         lease: &'a JobLease,
         now: Timestamp,
     ) -> Result<bool, StoreError> {
-        self.finish(lease, JobStatus::Succeeded, now)
+        self.finish(lease, JobStatus::Succeeded, false, now)
     }
 
     async fn record_failure<'a>(
@@ -500,7 +556,7 @@ impl JobStore for MemoryJobStore {
     }
 
     async fn cancel<'a>(&'a self, lease: &'a JobLease, now: Timestamp) -> Result<bool, StoreError> {
-        self.finish(lease, JobStatus::Cancelled, now)
+        self.finish(lease, JobStatus::Cancelled, true, now)
     }
 
     async fn heartbeat<'a>(

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The auth template adds `0027_identity_erasure_cancelled_job.sql`, so new platform products get `backend/migrations/0028_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

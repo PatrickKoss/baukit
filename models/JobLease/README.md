@@ -144,6 +144,9 @@ model keeps `cancelReq` so a holder that saw the request can still log its refus
 
 Not emitted:
 
+- `complete_lease_despite_cancellation_in_transaction`, which completes an owned lease although a cancellation is
+  requested. Only the identity deletion of `baukit-erasure` uses it. The triggers of that crate also end its jobs as
+  `failed` where this model says `cancelled`; `ErasureSaga` models both.
 - the two `request_cancellation_by_key*_in_transaction` methods. A test that writes traces must use
   `request_cancellation`.
 - `heartbeat` (extends `locked_until`; `TraceSchema` has no heartbeat event), `release` (deferral, which can lower `attempts`),
