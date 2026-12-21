@@ -9779,7 +9779,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2242 mobile/src/settings/copy.ts
+=== 2384 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -9792,6 +9792,7 @@ export const englishSettings = {
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
   finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -9821,6 +9822,7 @@ export const germanSettings = {
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',

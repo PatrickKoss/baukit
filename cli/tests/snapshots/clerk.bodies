@@ -7850,7 +7850,7 @@ export default function AuthLayout(): ReactElement {
   return <Stack screenOptions={screenOptions} />;
 }
 
-=== 1908 mobile/app/(auth)/sign-in.tsx
+=== 2125 mobile/app/(auth)/sign-in.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -7878,6 +7878,11 @@ export default function SignInScreen(): ReactElement {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Sign in</Text>
+          {auth.signInStopped === true ? (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+              {t('signInStopped')}
+            </Text>
+          ) : null}
           {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
           {auth.announcement === undefined ? null : (
             <Text accessibilityLiveRegion="polite" style={styles.muted}>
@@ -7900,7 +7905,7 @@ export default function SignInScreen(): ReactElement {
   );
 }
 
-=== 2089 mobile/app/(tabs)/_layout.tsx
+=== 2179 mobile/app/(tabs)/_layout.tsx
 import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
@@ -7916,12 +7921,13 @@ import { useTheme } from '../../src/theme';
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
   const { t } = useTranslation('settings');
-  const { profile, signOutFailed, signingOut } = useProfileMenu();
+  const { profile, signInStopped, signOutFailed, signingOut } = useProfileMenu();
+  const failure = signOutFailed ? 'signOutFailed' : 'signInStopped';
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
     <>
-      {signingOut || signOutFailed ? (
+      {signingOut || signOutFailed || signInStopped ? (
         <Text
           accessibilityRole={signingOut ? undefined : 'alert'}
           accessibilityLiveRegion="polite"
@@ -7932,7 +7938,7 @@ export default function TabLayout(): ReactElement {
             paddingTop: insets.top + theme.space.medium,
           }}
         >
-          {signingOut ? t('signingOut') : t('signOutFailed')}
+          {t(signingOut ? 'signingOut' : failure)}
         </Text>
       ) : null}
       <Tabs
@@ -12585,7 +12591,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1934 mobile/src/profile-menu.tsx
+=== 2035 mobile/src/profile-menu.tsx
 import { useAsyncAction } from '@baukit/async/react';
 import type { NavigationProfile } from '@baukit/navigation';
 import { useTranslation } from 'react-i18next';
@@ -12621,12 +12627,15 @@ export function useSignOut(): {
 /** The menu behind the avatar. The app's own entries go before sign out, which stays last. */
 export function useProfileMenu(): {
   readonly profile: NavigationProfile<AppRoute>;
+  readonly signInStopped: boolean;
   readonly signOutFailed: boolean;
   readonly signingOut: boolean;
 } {
   const { t } = useTranslation('settings');
+  const { signInStopped = false } = useAuth();
   const { signOut, signOutFailed, signingOut } = useSignOut();
   return {
+    signInStopped,
     signOutFailed,
     signingOut,
     profile: {
@@ -13384,7 +13393,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2242 mobile/src/settings/copy.ts
+=== 2384 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -13397,6 +13406,7 @@ export const englishSettings = {
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
   finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -13426,6 +13436,7 @@ export const germanSettings = {
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
@@ -13669,7 +13680,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 1583 mobile/src/sign-in/port.ts
+=== 2028 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
   OidcSession,
@@ -13685,11 +13696,23 @@ export type { SignInSession } from '@baukit/api-runtime';
 /** `redirecting` means the page is leaving for the provider. The sign-in ends on the next page load. */
 export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
 
+/**
+ * The web build came back from the provider, but the sign-in did not finish. An account from before is
+ * still signed in, and `subscribe` already published it.
+ */
+export class SignInStoppedError extends Error {
+  public constructor(options?: ErrorOptions) {
+    super('The sign-in did not finish.', options);
+    this.name = 'SignInStoppedError';
+  }
+}
+
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
   readonly session: () => OidcSession | undefined;
   /** Whether `initialize` finishes a sign-in of the web build. Read it before that call. */
   readonly hasCallback?: () => boolean;
+  /** Rejects with `SignInStoppedError` when a sign-in of the web build stopped. */
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
@@ -13848,7 +13871,7 @@ export function applySignInRedirector(path: string): string | undefined {
   return adapterRedirector?.(path);
 }
 
-=== 1467 mobile/src/sign-in-layout.test.tsx
+=== 1827 mobile/src/sign-in-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13891,6 +13914,15 @@ it('shows and announces that a sign-in finishes', async () => {
   expect(screen.getByText('Finishing sign-in…')).toHaveProp('accessibilityLiveRegion', 'polite');
 });
 
+it('says that a sign-in did not finish', async () => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  mockAuth = { ready: true, signInStopped: true };
+  await render(<SignInScreen />);
+
+  expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
+});
+
 === 1305 mobile/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
 import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
@@ -13928,7 +13960,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   }, [authReady, pathname, returnTo, router, signedIn]);
 }
 
-=== 1837 mobile/src/tab-layout.test.tsx
+=== 2225 mobile/src/tab-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13952,7 +13984,7 @@ jest.mock('./theme', () => ({
   }),
 }));
 
-const mockSignOut = { signOutFailed: false, signingOut: false };
+const mockSignOut = { signInStopped: false, signOutFailed: false, signingOut: false };
 jest.mock('./profile-menu', () => ({
   useProfileMenu: () => ({ profile: { label: 'Profile', initials: 'A' }, ...mockSignOut }),
 }));
@@ -13979,6 +14011,14 @@ it('says on every tab that the sign-out runs or failed', async () => {
   await rerender(<TabLayout />);
   expect(screen.getByRole('alert')).toHaveTextContent('Could not sign out. Try again.');
   mockSignOut.signOutFailed = false;
+});
+
+it('says on every tab that a sign-in did not finish', async () => {
+  jest.mocked(useSafeAreaInsets).mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
+  mockSignOut.signInStopped = true;
+  await render(<TabLayout />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
+  mockSignOut.signInStopped = false;
 });
 
 === 3921 mobile/src/telemetry.test.tsx
