@@ -1,7 +1,7 @@
 use sqlx::{Connection as _, PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::postgres::lock_owner;
+use super::lock_owner;
 
 mod sealed {
     pub trait Sealed {}

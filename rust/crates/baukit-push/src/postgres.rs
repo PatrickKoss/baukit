@@ -1,3 +1,5 @@
+mod owner_erasure;
+
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::{collections::BTreeMap, num::NonZeroU32};
 
@@ -6,12 +8,14 @@ use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
+use owner_erasure::ErasureDatabase;
+
 use crate::{
     ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DeviceInstallSecret,
     DevicePlatform, DeviceRegistration, DeviceRegistry, DeviceTimeZone, DeviceToken,
     PendingReceipt, PendingReceiptStore, PushStoreError, PushTicketId, RECEIPT_RETENTION,
     RegisteredDevice, RegistrationOutcome, TakeoverDecision, install_secret::digests_match,
-    owner_erasure::ErasureDatabase, takeover_decision,
+    takeover_decision,
 };
 
 /// A claim only has to outlive the local day it guards in every time zone.
@@ -704,10 +708,7 @@ where
         .await
 }
 
-pub(crate) async fn lock_owner(
-    connection: &mut PgConnection,
-    owner_id: Uuid,
-) -> Result<(), sqlx::Error> {
+async fn lock_owner(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))")
         .bind(OWNER_LOCK_NAMESPACE)
         .bind(owner_id)
