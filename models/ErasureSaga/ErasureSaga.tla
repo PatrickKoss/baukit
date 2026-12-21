@@ -1,10 +1,11 @@
 ----------------------------- MODULE ErasureSaga -----------------------------
 \* M-06: one subject's erasure saga.
 \* Guards: rust/crates/baukit-erasure/src/keycloak.rs
+\* Guards: rust/crates/baukit-erasure/src/kernel.rs
 \* Guards: rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: ` /\ Accept404 = "any"` -> ``
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `op' = "pending" /\ job' = "pending"` -> `op' = op /\ job' = "pending"`
-\* Synced: a36642819ce51cca9493377c35274d5ddac635ae
+\* Synced: fd5393588d0f378a36a5df2562703f6553b81ee0
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
    IdP that may answer 404 for an account it still has. See README.md for the
@@ -12,7 +13,7 @@
 EXTENDS Integers
 
 CONSTANTS
-    Accept404,    \* "any" (current) or "missingBody" (fixed): which 404 counts as deleted
+    Accept404,    \* "any" (before the fix) or "missingBody" (fixed): which 404 counts as deleted
     Requests,     \* "lockFree" (current, reject_fenced_subject) or "guarded" (fixed)
     MaxTime,      \* logical clock bound
     MaxAttempts   \* identity-deletion job attempts
@@ -64,8 +65,8 @@ Init ==
 \* not completed.
 Fenced(a) == erasedAt >= 0 /\ (a <= erasedAt \/ op # "completed")
 
-\* The deleter's mapping of an IdP answer. Current: any 404 is success.
-\* Fixed: only a 404 with the provider's "missing" body is.
+\* The deleter's mapping of an IdP answer. Before the fix any 404 was success.
+\* Now only a 404 with the provider's "missing" body is.
 Accepts(ans) ==
     \/ ans = "ok"
     \/ ans = "404missing"

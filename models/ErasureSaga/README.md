@@ -15,15 +15,16 @@ account it still has. Settles F-40 and F-42.
 | `Inline` | `inline`: only an unclaimed job; success completes the operation and deletes the job |
 | `Claim`, `WorkerDelete`, `LeaseExpiry` | `worker.rs` `IdentityDeletionHandler` on baukit-jobs. A retryable answer (a `5xx`, a `429`, or a `401` that refuses the deletion credential) with attempts left requeues the job; a permanent one or the last attempt fails the job, and the `erasure_job_failed` trigger fails the operation in the same transaction. A worker that dies before it is a `LeaseExpiry` |
 | `OperatorRequeue` | `PostgresJobStore::requeue_failed` puts the failed job back to pending with zero attempts, and the `erasure_job_failed` trigger (migration 0004) returns the operation to pending in the same transaction |
-| `Accepts` | `api.rs:63` and `keycloak.rs:139`: today any 404 is success |
+| `Accepts` | `egress.rs` `deletion_outcome`, which `api.rs` and `keycloak.rs` call, and `kernel.rs` `deletion_status_outcome`: a 404 counts only with the provider's "user not found" body |
 | `RequestCheck`, `RequestWrite` | `reject_fenced_subject` then a separate insert (lock-free) |
 | `RequestGuarded` | `guard_subject` and the insert in one transaction under the subject lock |
 | `Login`, `Tick` | a new IdP login (`auth_time`), DB time passing |
 
-Fixed design: `Accept404 = "missingBody"` (404 counts only with the provider's "user not found" body, K-23)
+Fixed design, which is the code: `Accept404 = "missingBody"` (404 counts only with the provider's "user not found" body, K-23)
 and `Requests = "guarded"` (product writes run `guard_subject` in their own transaction). Not modelled: the
-hash keys of fences and operations, whose rotation `tests/key_rotation.rs` covers, and
-`OperatorFence` (`fence_as_operator_in_transaction`), which adds a fence without product erasure.
+hash keys of fences and operations, whose rotation `tests/key_rotation.rs` covers,
+`OperatorFence` (`fence_as_operator_in_transaction`), which adds a fence without product erasure, and the
+fences of `ProductErasure::further_subjects`, which have no operation of their own.
 
 ## Properties
 
@@ -46,7 +47,7 @@ hash keys of fences and operations, whose rotation `tests/key_rotation.rs` cover
 
 `MaxTime = 2`, `MaxAttempts = 2`.
 
-## Counterexamples on today's code
+## Counterexamples on the earlier code
 
 F-40: the erase locks, deletes the product rows and commits a pending operation and the fence. The inline
 attempt calls the IdP, which answers 404 because the base URL is wrong. The deleter treats it as success,
