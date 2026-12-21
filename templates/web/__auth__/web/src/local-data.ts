@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
+import { ignoreFailure } from '@baukit/async';
 import {
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
@@ -26,7 +27,10 @@ interface CachePartition {
 }
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
-export type AuthenticatedLocalData = SessionPersistence<CachePartition>;
+export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
 
 /** Retain is the generated default; add Dexie opening inside `open` when persistence is added. */
 export function useAuthenticatedLocalData(
@@ -51,5 +55,13 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  return useSessionPersistence(lifecycle, session);
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      lifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, lifecycle, profileId]);
+  return { ...useSessionPersistence(lifecycle, session), retry };
 }

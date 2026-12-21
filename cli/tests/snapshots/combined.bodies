@@ -9875,7 +9875,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2141 mobile/src/settings/copy.ts
+=== 2384 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -9887,6 +9887,8 @@ export const englishSettings = {
   saveFailed: 'Could not save your choice. Try again.',
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -9915,6 +9917,8 @@ export const germanSettings = {
   saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
@@ -15950,7 +15954,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1783 web/src/settings/copy.ts
+=== 2441 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -15960,6 +15964,11 @@ const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
   signingOut: 'Signing out…',
+  signOutFailed: 'Could not sign out. You are still signed in.',
+  signOutUnconfirmed:
+    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -15983,6 +15992,11 @@ const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
   signingOut: 'Du wirst abgemeldet…',
+  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
+  signOutUnconfirmed:
+    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

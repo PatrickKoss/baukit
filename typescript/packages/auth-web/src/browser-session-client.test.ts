@@ -61,7 +61,7 @@ describe('BrowserSessionClient', () => {
       storageEntries(browser.localStorage)
         .map(([key]) => key)
         .sort(),
-    ).toEqual(['product:account', 'product:session-generation']);
+    ).toEqual(['product:account', 'product:session-generation', 'product:session-sign-in']);
     expect(browser.localStorage.getItem('product:session-generation')).toBe('1');
     expect(JSON.parse(required(browser.localStorage.getItem('product:account')))).toEqual({
       subject: 'user-1',
@@ -355,7 +355,7 @@ describe('BrowserSessionClient', () => {
       jsonResponse({ accessToken: ACCESS_TOKEN, expiresAt: 2_000_000, subject: 's' }),
     );
 
-    await expect(callback).resolves.toBe(true);
+    await expect(callback).resolves.toBe(false);
     expect(client.hasSession()).toBe(false);
     expect(browser.localStorage.getItem('product:account')).toBeNull();
   });

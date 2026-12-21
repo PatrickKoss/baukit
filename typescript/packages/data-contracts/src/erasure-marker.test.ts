@@ -179,6 +179,36 @@ describe('an erasure marker store that does not answer', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('tries a failed erasure again with the next account when the marker could not be read', async () => {
+    const { lifecycle, erase, markers } = await usedDevice();
+    const read = vi.spyOn(markers, 'isMarked').mockRejectedValue(new Error('unreadable'));
+    erase.mockRejectedValueOnce(new Error('busy'));
+    await expect(lifecycle.handleProfileErased('account-b')).rejects.toThrow('busy');
+    read.mockRestore();
+
+    await lifecycle.selectSubject('account-a');
+
+    expect(erase.mock.calls).toEqual([
+      [expect.objectContaining({ subject: 'account-b' })],
+      [expect.objectContaining({ subject: 'account-b' })],
+    ]);
+  });
+
+  it('does not delete a kept partition again when the marker could not be read', async () => {
+    const { lifecycle, erase, markers } = await usedDevice();
+    const read = vi.spyOn(markers, 'isMarked').mockRejectedValue(new Error('unreadable'));
+    erase.mockRejectedValueOnce(new Error('busy'));
+    await expect(
+      lifecycle.deleteSignedOutPartition('account-a', { discardUnsentChanges: true }),
+    ).rejects.toThrow('busy');
+    read.mockRestore();
+
+    await expect(lifecycle.selectSubject('account-a')).resolves.toMatchObject({
+      subject: 'account-a',
+    });
+    expect(erase).toHaveBeenCalledOnce();
+  });
+
   it('signs out after an account deletion although it never clears the marker', async () => {
     const markers = new MemoryMarkers();
     vi.spyOn(markers, 'clear').mockImplementation(never);

@@ -17,6 +17,7 @@ vi.mock('./auth', () => ({
   authClient: {
     providerLabel: 'local Keycloak',
     hasSession: () => mocks.token !== undefined,
+    hasCallback: () => false,
     handleCallback: () => Promise.resolve(false),
     accessToken: () => Promise.resolve(mocks.token),
     session: () => Promise.resolve(undefined),

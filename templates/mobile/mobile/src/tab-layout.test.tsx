@@ -21,7 +21,7 @@ jest.mock('./theme', () => ({
   }),
 }));
 {% if context.auth_enabled %}
-const mockSignOut = { signOutFailed: false, signingOut: false };
+const mockSignOut = { signInStopped: false, signOutFailed: false, signingOut: false };
 jest.mock('./profile-menu', () => ({
   useProfileMenu: () => ({ profile: { label: 'Profile', initials: 'A' }, ...mockSignOut }),
 }));
@@ -48,5 +48,13 @@ it('says on every tab that the sign-out runs or failed', async () => {
   await rerender(<TabLayout />);
   expect(screen.getByRole('alert')).toHaveTextContent('Could not sign out. Try again.');
   mockSignOut.signOutFailed = false;
+});
+
+it('says on every tab that a sign-in did not finish', async () => {
+  jest.mocked(useSafeAreaInsets).mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
+  mockSignOut.signInStopped = true;
+  await render(<TabLayout />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
+  mockSignOut.signInStopped = false;
 });
 {% endif %}

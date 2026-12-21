@@ -5,6 +5,7 @@ export class SessionRecord {
   private readonly accountKey: string;
   private readonly generationKey: string;
   private readonly endedKey: string;
+  private readonly signInKey: string;
 
   public constructor(
     private readonly storage: Storage,
@@ -13,6 +14,7 @@ export class SessionRecord {
     this.accountKey = `${prefix}:account`;
     this.generationKey = `${prefix}:session-generation`;
     this.endedKey = `${prefix}:session-ended`;
+    this.signInKey = `${prefix}:session-sign-in`;
   }
 
   public account(): AccountHint | undefined {
@@ -29,29 +31,43 @@ export class SessionRecord {
 
   /** Grows with every session that any tab got from the backend or ended there. */
   public generation(): number {
-    return this.read(this.generationKey);
+    return this.readCount(this.generationKey);
   }
 
   /** Tells a tab that waits for its turn that a session message is on its way. */
   public countIssued(): number {
-    const next = this.generation() + 1;
+    const grown = this.generation() + 1;
+    const next = Number.isSafeInteger(grown) ? grown : 1;
     this.storage.setItem(this.generationKey, String(next));
     return next;
   }
 
+  /** The generation that began with the last sign-in. A refresh does not change it. */
+  public signIn(): number {
+    return this.readPart(this.signInKey);
+  }
+
+  public countSignIn(): void {
+    this.storage.setItem(this.signInKey, String(this.countIssued()));
+  }
+
   /** The generation that began when the backend last said that a session ended. */
   public ended(): number {
-    return this.read(this.endedKey);
+    return this.readPart(this.endedKey);
   }
 
-  public countEnded(): number {
-    const next = this.countIssued();
-    this.storage.setItem(this.endedKey, String(next));
-    return next;
+  public countEnded(): void {
+    this.storage.setItem(this.endedKey, String(this.countIssued()));
   }
 
-  private read(key: string): number {
+  /** A number that the generation has not reached is not from this counter, so it counts as missing. */
+  private readPart(key: string): number {
+    const value = this.readCount(key);
+    return value <= this.generation() ? value : 0;
+  }
+
+  private readCount(key: string): number {
     const value = Number(this.storage.getItem(key));
-    return Number.isSafeInteger(value) ? value : 0;
+    return Number.isSafeInteger(value) && value >= 0 ? value : 0;
   }
 }

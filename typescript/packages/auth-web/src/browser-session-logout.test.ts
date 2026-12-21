@@ -260,11 +260,11 @@ describe('BrowserSessionClient logout at a busy or unreachable backend', () => {
 
     const both = Promise.all([client.logout({ onSignedOut }), client.logout({ onSignedOut })]);
     await vi.advanceTimersByTimeAsync(50);
-    const during = client.logout({ onSignedOut });
+    const whileClosing = client.logout({ onSignedOut });
+    await expect(whileClosing).resolves.toBe(false);
     await vi.advanceTimersByTimeAsync(100);
 
     await expect(both).resolves.toEqual([true, true]);
-    await expect(during).resolves.toBe(true);
     expect(sessionCalls(server, 'logout')).toHaveLength(1);
     expect(onSignedOut).toHaveBeenCalledOnce();
     expect(tab.navigations.filter((url) => url === END_SESSION_URL)).toHaveLength(1);

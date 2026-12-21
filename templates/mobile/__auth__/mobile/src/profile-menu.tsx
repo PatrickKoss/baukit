@@ -33,12 +33,15 @@ export function useSignOut(): {
 /** The menu behind the avatar. The app's own entries go before sign out, which stays last. */
 export function useProfileMenu(): {
   readonly profile: NavigationProfile<AppRoute>;
+  readonly signInStopped: boolean;
   readonly signOutFailed: boolean;
   readonly signingOut: boolean;
 } {
   const { t } = useTranslation('settings');
+  const { signInStopped = false } = useAuth();
   const { signOut, signOutFailed, signingOut } = useSignOut();
   return {
+    signInStopped,
     signOutFailed,
     signingOut,
     profile: {

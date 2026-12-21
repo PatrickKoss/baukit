@@ -19,7 +19,7 @@ can get lost, a hold can expire, and a job queue can deliver a job twice.
 |---|---|
 | `hold` | the hub's reservations by key, behind `/platform/v1/credits/reservations` |
 | `Reserve` | `HubCredits::reserve`. A hold that is over answers `AlreadySettled` or `ReservationExpired` |
-| `Settle`, `Release` | `HubCredits::settle` and `HubCredits::release` |
+| `Settle`, `Release` | `HubCredits::settle` and `HubCredits::release`. The release of an expired hold succeeds with the status `Expired` |
 | `heard = FALSE` | the hub changed the hold and the client got `CreditsError::Unavailable` |
 | `CreateJob`, `RejectJob` | the product's transaction that writes the job row |
 | `Run`, `Redeliver`, `DropJob` | the product's worker and its queue |
