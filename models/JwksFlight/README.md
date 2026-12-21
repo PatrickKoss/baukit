@@ -65,6 +65,9 @@ The model has no liveness check. That a fetch ends comes from the request timeou
 that its end wakes every waiting request comes from `Flight::drop`, which the unit tests cover. `Finish`
 answers all waiting requests in one step.
 
+`Finish` reads the provider's keys at the moment the fetch ends. A real provider can answer with the old set
+and rotate before the answer lands. The new key is then unknown until one cooldown after the end of the fetch.
+
 ## Paired test
 
 The tests in `rust/crates/baukit-auth/src/verifier/jwks_tests.rs`, P-03 among them.

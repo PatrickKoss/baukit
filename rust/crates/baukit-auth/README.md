@@ -171,9 +171,10 @@ most once per cooldown across all key ids (30 seconds,
 cooldown counts from the end of the last fetch. A fetch runs in its own task, so
 a client that disconnects does not stop it, and a request that needs its result
 waits for it. When it fails, those waiting requests get an error where
-`is_unavailable()` is true. Once the
-grace has passed and the issuer is still down, verification fails with an error
-where `is_unavailable()` is true, which the extractor answers with
+`is_unavailable()` is true. A verifier shared by several tokio runtimes needs
+the runtime that started a fetch to be driven until that fetch ends, because
+callers on the other runtimes wait for it. Once the grace has passed and the
+issuer is still down, verification fails with an error where `is_unavailable()` is true, which the extractor answers with
 `503 unavailable`. `auth_key_cache_requests_total{source="oidc",result}`
 counts lookups by `fresh`, `stale`, `fetched` and `failed`.
 
