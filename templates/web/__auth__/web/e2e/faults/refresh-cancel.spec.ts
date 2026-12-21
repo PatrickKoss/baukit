@@ -6,10 +6,15 @@ import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
 // request timeout the trace run sets, shorter than the 10 s IdP timeout.
 const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
+// A refresh that was cut off after its IdP call leaves a reservation, and every other refresh answers 503
+// until that lapses, 10 s after the first of them. The next one sends the session's refresh token again.
+const RESERVATION_LAPSE_MS = 30_000;
+const RELOAD_INTERVAL_MS = 5_000;
 
 test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
   page,
 }) => {
+  test.setTimeout(IDP_HOLD_MS + COMMIT_SETTLE_MS + RESERVATION_LAPSE_MS + 30_000);
   const user = await signInNewUser(page);
 
   const refreshOutcomes: string[] = [];
@@ -28,6 +33,10 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   expect(refreshOutcomes).toHaveLength(1);
   expect(['503', 'failed']).toContain(refreshOutcomes[0]);
 
-  await page.reload();
+  await expect(async () => {
+    const refreshed = page.waitForResponse(refreshUrl);
+    await page.reload();
+    expect((await refreshed).status()).not.toBe(503);
+  }).toPass({ intervals: [RELOAD_INTERVAL_MS], timeout: RESERVATION_LAPSE_MS });
   await expect(signedIn(page, user)).toBeVisible();
 });

@@ -63,8 +63,8 @@ revert_joblease_attempt() {
 
 revert_bff_inline_refresh() {
   local rotation=$1/crates/baukit-auth/src/browser_session/service/rotation.rs
-  perl -0pi -e 's/tokio::spawn\(refresh\.in_current_span\(\)\);/refresh.in_current_span().await;/' "$rotation"
-  grep -q 'refresh.in_current_span().await;' "$rotation"
+  perl -0pi -e 's/tokio::spawn\(refresh\.instrument\(Span::none\(\)\)\);/refresh.instrument(Span::none()).await;/' "$rotation"
+  grep -q 'refresh.instrument(Span::none()).await;' "$rotation"
 }
 
 # F-40: a bare 404 from the IdP counts as a deleted account.

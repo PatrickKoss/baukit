@@ -254,7 +254,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let credential = credential.clone();
         let (reply, outcome) = oneshot::channel();
         let request = Span::current();
-        let task = async move {
+        let refresh = async move {
             let unstored = service
                 .refresh_detached(&credential, turn, Reply(reply))
                 .instrument(request)
@@ -269,7 +269,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 store.instrument(span).await;
             }
         };
-        tokio::spawn(task.instrument(Span::none()));
+        tokio::spawn(refresh.instrument(Span::none()));
         outcome.await.map_err(|_| SessionError::Interrupted)?
     }
 

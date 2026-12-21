@@ -473,7 +473,8 @@ its web dependencies. It first runs `cargo clean -p baukit-cli` and rebuilds the
 `RUSTC_WRAPPER`, because a cached CLI build can still embed the old templates.
 
 `scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against that product: `stack` (the Playwright stack specs),
-`refresh-cancel` (`e2e/faults`: `scripts/idp_delay_proxy.py` holds Keycloak's answer to the first refresh grant for 6 s, past a 3 s API request timeout), `two-workers`,
+`refresh-cancel` (`e2e/faults`: `scripts/idp_delay_proxy.py` holds Keycloak's answer to the first refresh grant for 6 s, past a 3 s API
+request timeout, and the page then reloads until no refresh answers `503`), `two-workers`,
 `worker-kill`, `pg-restart`, `f05` (two processes as `w1`, one holding a slow purge past its
 lease), `sync` and `delete-during-sync`. The `sync` scenario signs in the realm's `test` user through the product's
 `scripts/pkce-login.py` and has one device pull `GET /sync/items` one row a page while the owner
