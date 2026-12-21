@@ -160,8 +160,8 @@ mod tests {
         databases.drop_named(&first_name).await?;
         let exists = "SELECT count(*) FROM pg_database WHERE datname LIKE 'baukit_test_%'";
         assert_eq!(scalar(server.connection_url(), exists).await?, 2);
-        drop(first);
-        drop(second);
+        first.drop_database().await?;
+        second.drop_database().await?;
         assert_eq!(scalar(server.connection_url(), exists).await?, 1);
         Ok(())
     }
