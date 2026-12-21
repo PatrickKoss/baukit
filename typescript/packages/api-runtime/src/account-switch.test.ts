@@ -40,6 +40,8 @@ function device(options: Partial<ApiRuntimeOptions> = {}) {
   return { transport, fetch, refresh, switchTo, token, tokens };
 }
 
+const jwt = (account: string) =>
+  `header.${btoa(JSON.stringify({ sub: account })).replace(/=+$/u, '')}.signature`;
 const create = { method: 'POST', body: 'text of account a' };
 const accountChanged = expect.objectContaining({ code: 'account_changed' }) as Error;
 
@@ -162,6 +164,17 @@ describe('a request that started for one account', () => {
     await expect(fetch('/items', create)).resolves.toBeInstanceOf(Response);
     expect(tokens()).toEqual(['Bearer account-a.1', 'Bearer account-a.2']);
     await expect(transport.request(1).text()).resolves.toBe(create.body);
+  });
+
+  it('is not repeated with the token of another account while the subject lags behind it', async () => {
+    const { transport, fetch, tokens } = device({
+      sessionSubject: () => 'profile-a',
+      tokenProvider: () => Promise.resolve(jwt(tokens().length === 0 ? 'a' : 'b')),
+    });
+    transport.enqueue(unauthorized()).enqueue(new Response('{}'));
+
+    await expect(fetch('/items', create)).rejects.toEqual(accountChanged);
+    expect(tokens()).toEqual([`Bearer ${jwt('a')}`]);
   });
 
   it('is sent without a check to a URL outside the API, which gets no token', async () => {

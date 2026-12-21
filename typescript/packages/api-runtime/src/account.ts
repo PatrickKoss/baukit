@@ -47,17 +47,20 @@ export class RequestAccount {
   }
 
   /**
-   * Throws unless a replay with `token` belongs to the account of the refused request. While a
-   * subject is unset only the two tokens can tell, so the 401 stays when one names no account.
+   * Throws unless a replay with `token` belongs to the account of the refused request. Two tokens
+   * that name accounts decide, because a subject can lag behind its token. When one names none, both
+   * subjects must be set, otherwise the 401 stays.
    */
   requireSameForReplay(token: string | null, refused: RefusedRequest): void {
     this.requireSame(refused.error);
     if (this.#currentSubject === undefined) return;
-    if (this.subject !== undefined && this.#currentSubject() !== undefined) return;
     const before = unverifiedAccount(refused.authorization?.replace(/^Bearer /u, ''));
     const after = unverifiedAccount(token);
-    if (before === undefined || after === undefined) throw refused.error;
-    if (before !== after) throw accountChangedError(refused.error);
+    if (before !== undefined && after !== undefined) {
+      if (before !== after) throw accountChangedError(refused.error);
+      return;
+    }
+    if (this.subject === undefined || this.#currentSubject() === undefined) throw refused.error;
   }
 }
 
