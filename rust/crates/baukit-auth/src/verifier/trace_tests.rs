@@ -17,7 +17,8 @@ const REQUESTS: [&str; 3] = ["r1", "r2", "r3"];
 /// `MaxKid` keys of `JwksFlightTrace.cfg`, then one the provider never publishes.
 const KIDS: [&str; 3] = ["k1", "k2", "k3"];
 const PUBLISHED_AT_LAST: usize = 2;
-/// One model tick. `Fresh` and `Cooldown` are 2 ticks, `Usable` is 4.
+/// One model tick. `Fresh` and `Cooldown` are 2 ticks, `Usable` is 4,
+/// `Limit` is 3.
 const TICK: Duration = Duration::from_secs(15);
 const SEEDS: u64 = 12;
 const STEPS: usize = 60;
@@ -50,6 +51,7 @@ impl<'a> Machine<'a> {
             ttl: TICK * 2,
             cooldown: TICK * 2,
             stale_grace: TICK * 2,
+            wait_limit: TICK * 3,
         };
         Self {
             sink,
@@ -114,8 +116,20 @@ impl<'a> Machine<'a> {
                 args: { kid: kid, request: name }, state: {});
         } else {
             self.fetching = true;
+            self.take_leader_of_a_replaced_fetch().await?;
             trace_event!(self.sink, model: MODEL, node: name, event: "Lead",
                 args: { kid: kid, request: name }, state: {});
+        }
+        Ok(())
+    }
+
+    async fn take_leader_of_a_replaced_fetch(&mut self) -> TestResult {
+        let finished = self
+            .calls
+            .iter_mut()
+            .find(|call| call.as_ref().is_some_and(JoinHandle::is_finished));
+        if let Some(call) = finished.and_then(Option::take) {
+            assert_ne!(answer(&call.await?), "unknown");
         }
         Ok(())
     }
@@ -147,7 +161,7 @@ impl<'a> Machine<'a> {
             }
         }
         trace_event!(self.sink, model: MODEL, node: "provider", event: "Finish",
-            args: { ok: ok }, state: { answers: answers });
+            args: { kid: number(self.published), ok: ok }, state: { answers: answers });
         Ok(())
     }
 }
