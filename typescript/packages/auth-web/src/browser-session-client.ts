@@ -184,7 +184,8 @@ export class BrowserSessionClient {
    *
    * Repeats a 429 or 5xx twice, for 45 seconds at most. That includes the wait for another tab that
    * refreshes or signs out. When the backend still did not end the session, it rejects with
-   * `logout_failed` and every tab stays signed in, also offline. A later call tries again. A call during a running logout gets the result of that one, and its options do not count.
+   * `logout_failed` and every tab stays signed in, also offline. A later call tries again. A call
+   * during a running logout gets the result of that one, and its options do not count.
    *
    * When another account signed in before the logout was done, it resolves `false` and that account stays
    * signed in. `onSignedOut` does not run then, because `account_changed` already told the listeners.
