@@ -206,6 +206,8 @@ function subject(claims: unknown): string | undefined {
 
 Throw `CodedError` for a failure that callers tell apart, test for it with `hasErrorCode` and map the code to a translated text. Do not compare `error.message` or show it to users.
 
+`@baukit/api-runtime` throws `CodedError('account_changed')` when another account signs in while a request runs. The runtime then doesn't send or repeat the request, so it never leaves with the token of the other account. This needs the option `sessionSubject`, which the generated web and mobile apps pass. Test for it with `isAccountChangedError`, show the translated `status.accountChanged` text and load the data again.
+
 ## Handle promises with `@baukit/async`
 
 - `runInBackground(promise, onError)` runs work you do not await and passes a rejection to `onError`.
