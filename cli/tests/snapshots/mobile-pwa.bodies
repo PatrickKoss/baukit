@@ -3856,7 +3856,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 726 mobile/scripts/qa/android-emulator.sh
+=== 714 mobile/scripts/qa/android-emulator.sh
 #!/usr/bin/env bash
 # Usage: android-emulator.sh COMMAND... -port PORT ARGS...
 # Runs the emulator behind android-adb-relay.py, which owns the adb port PORT + 1. The emulator
@@ -3870,15 +3870,15 @@ while [[ "${command[index]:?a -port argument is required}" != -port ]]; do
 done
 console_port="${command[index + 1]}"
 
-read -r emulator_adb_port announcement_port < <(
+read -r emulator_adb_port server_port < <(
   exec python3 "$(dirname "$0")/android-adb-relay.py" "$console_port" "$$"
 ) || exit 1
 command[index]=-ports
 command[index + 1]="$console_port,$emulator_adb_port"
-export ANDROID_ADB_SERVER_PORT="$announcement_port"
+export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 2512 mobile/scripts/qa/android-session.py
+=== 2662 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
 Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
@@ -3895,6 +3895,7 @@ Exits 1 once SESSION_FILE is gone or holds another pid, because a stop or a new 
 """
 
 import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -3915,13 +3916,12 @@ class Session:
 
 
 def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    command = ["ps", "-o", "stat=", "-p", str(pid)]
+    listing = subprocess.run(  # noqa: S603 -- fixed ps command, no shell
+        command, capture_output=True, text=True, check=False
+    )
+    state = listing.stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 def terminal_shell() -> int | None:
