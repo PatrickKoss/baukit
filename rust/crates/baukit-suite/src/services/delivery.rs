@@ -1,7 +1,7 @@
 use baukit_events::EventEnvelope;
 
 use super::*;
-use crate::adapters::postgres::require_open;
+use crate::adapters::postgres::{lend, take_back};
 
 pub struct SuiteDeliveryService<P: SuitePorts> {
     context: Arc<SuiteContext<P>>,
@@ -197,12 +197,13 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
         }
         let mut tx = self.context.store.begin_transaction().await?;
         self.context.store.lock_ingest_user(&mut tx, owner).await?;
+        lend(&mut tx).await?;
         let events = self
             .context
             .replay
             .replay_since(&mut tx, owner, since)
             .await?;
-        require_open(&mut tx).await?;
+        take_back(&mut tx, "SuiteReplaySource::replay_since").await?;
         let count = self
             .context
             .outbox

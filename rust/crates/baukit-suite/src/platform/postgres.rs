@@ -1,7 +1,7 @@
 use super::inbox_trace::pre_read_outcome;
 use super::*;
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
-use baukit_core::savepoint::require_open_transaction;
+use baukit_core::savepoint::{BEGIN_LENT, take_back_transaction};
 use baukit_erasure::{ErasureError, PostgresErasureStore, try_begin_fenced_write};
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
@@ -132,7 +132,11 @@ impl PlatformInbox for PostgresPlatformInbox {
         } else {
             None
         };
-        let mut tx = self.pool.begin().await.map_err(|error| storage(&error))?;
+        let mut tx = self
+            .pool
+            .begin_with(BEGIN_LENT)
+            .await
+            .map_err(|error| storage(&error))?;
         request.lock(&mut tx).await;
         let inserted = sqlx::query("INSERT INTO platform_inbound_receipts(event_id,body_hash) VALUES($1,$2) ON CONFLICT DO NOTHING")
             .bind(event_id).bind(body_hash.as_slice())
@@ -157,10 +161,12 @@ impl PlatformInbox for PostgresPlatformInbox {
         if known {
             let mut context = EventContext::with_postgres(&mut tx);
             handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;
-            require_open_transaction(&mut tx).await.map_err(|error| {
-                tracing::warn!("a platform event handler left a transaction that cannot commit");
-                storage(&error)
-            })?;
+            take_back_transaction(&mut tx)
+                .await
+                .inspect_err(crate::adapters::postgres::warn_of(
+                    "PlatformEventHandler::handle",
+                ))
+                .map_err(|error| storage(&error))?;
         }
         request.committing(&mut tx, "applied").await;
         tx.commit().await.map_err(|error| storage(&error))?;

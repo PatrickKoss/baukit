@@ -3,7 +3,7 @@ use crate::{
     domain::{SUITE_JOB_TYPES, SuiteLink},
     ports::{SuiteErasureLinks, SuiteStoreError},
 };
-use baukit_core::savepoint::require_open_transaction;
+use baukit_core::savepoint::{lend_transaction, take_back_transaction};
 use baukit_erasure::{ErasureError, PgUnitOfWork, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
@@ -75,11 +75,11 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
         let connection = work.connection();
+        lend_transaction(connection).await?;
         let owner = self
             .owners
             .owner_in_transaction(connection, subject)
             .await?;
-        require_open_transaction(connection).await?;
         if let Some(owner) = owner {
             super::lock_owner(connection, owner)
                 .await
@@ -87,7 +87,11 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
             self.owners
                 .lock_owner_in_transaction(connection, owner)
                 .await?;
-            require_open_transaction(connection).await?;
+        }
+        take_back_transaction(connection)
+            .await
+            .inspect_err(super::warn_of("SuiteErasureOwnerLookup"))?;
+        if let Some(owner) = owner {
             self.store.erase_owner(connection, owner).await?;
         }
         self.product.erase(work, subject).await
