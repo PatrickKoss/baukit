@@ -1,6 +1,6 @@
 """Hold the host lock that lets one project at a time run Android emulators.
 
-Usage: android-host-lock.py acquire LOCK OWNER_PID STATE_DIR WAIT_SECONDS [STOP_COMMAND...]
+Usage: android-host-lock.py acquire LOCK OWNER_PID STATE_DIR WAIT_SECONDS [STOP_DIRECTORY]
        android-host-lock.py release LOCK STATE_DIR
        android-host-lock.py started PID
 
@@ -8,9 +8,9 @@ Every project on a host shares one adb server, and Maestro always talks to the s
 5037. While any emulator on it is offline, Maestro reports every device as not connected.
 
 `acquire` leaves a background process that holds the lock until `release` stops it. When OWNER_PID
-exits first, that process runs STOP_COMMAND and frees the lock only after the command succeeded.
-When repeated runs fail, it keeps the lock until `release`, and the lock file names the command to
-run.
+exits first, that process runs `android-env.sh stop` in STOP_DIRECTORY and frees the lock only after
+that succeeded. When repeated runs fail, it keeps the lock until `release`, and the lock file names
+the command to run.
 
 `started` prints when a process started and fails once it ended. A pid file keeps that next to the
 pid, because another process may have the pid later.
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TextIO
 
 USAGE_ERROR = 2
-ACQUIRE_ARGUMENTS = 4
+ACQUIRE_ARGUMENTS = (4, 5)
 RELEASE_ARGUMENTS = 2
 POLL_SECONDS = 0.5
 STANDARD_STREAMS = (0, 1, 2)
@@ -137,16 +137,25 @@ def detach(*kept: int) -> None:
                 os.close(descriptor)
 
 
-def stop_once(command: list[str], state_dir: str) -> bool:
+def stop_once(directory: str, state_dir: str) -> bool:
     environment = {
         **os.environ,
         "BAUKIT_GATE_ANDROID_HOST_LOCK": "held",
         "BAUKIT_QA_STATE_DIR": state_dir,
     }
-    with Path(state_dir, STOP_LOG).open("a", encoding="utf-8") as log:
-        process = subprocess.Popen(
-            command, env=environment, stdout=log, stderr=log, start_new_session=True
-        )
+    try:
+        Path(state_dir).mkdir(parents=True, exist_ok=True)
+        with Path(state_dir, STOP_LOG).open("a", encoding="utf-8") as log:
+            process = subprocess.Popen(
+                ["/usr/bin/env", "bash", "android-env.sh", "stop"],
+                cwd=directory,
+                env=environment,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+    except OSError:
+        return False
     try:
         return process.wait(STOP_TIMEOUT_SECONDS) == 0
     except subprocess.TimeoutExpired:
@@ -157,15 +166,15 @@ def stop_once(command: list[str], state_dir: str) -> bool:
             process.wait()
 
 
-def stop_emulators(command: list[str], state_dir: str) -> bool:
+def stop_emulators(directory: str, state_dir: str) -> bool:
     for _ in range(STOP_ATTEMPTS):
-        if not command or stop_once(command, state_dir):
+        if not directory or stop_once(directory, state_dir):
             return True
         time.sleep(POLL_SECONDS)
     return False
 
 
-def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop: list[str]) -> bool:
+def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_directory: str) -> bool:
     """Returns whether the background process took over the lock."""
     ready, started = os.pipe()
     if os.fork():
@@ -181,7 +190,7 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop: list[st
     try:
         while owner.alive():
             time.sleep(POLL_SECONDS)
-        if not stop_emulators(stop, state_dir):
+        if not stop_emulators(stop_directory, state_dir):
             write_holder(lock, {**holder, "command": MANUAL_STOP})
             signal.pause()
     finally:
@@ -189,7 +198,7 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop: list[st
 
 
 def acquire(
-    path: Path, owner_pid: int, state_dir: str, wait_seconds: float, stop: list[str]
+    path: Path, owner_pid: int, state_dir: str, wait_seconds: float, stop_directory: str = ""
 ) -> int:
     deadline = time.monotonic() + wait_seconds
     announced = False
@@ -212,7 +221,7 @@ def acquire(
                 print(f"qa: waiting for the Android emulators of {holder}", file=sys.stderr)
                 announced = True
             time.sleep(POLL_SECONDS)
-        return 0 if hold_in_background(lock, owner, state_dir, stop) else 1
+        return 0 if hold_in_background(lock, owner, state_dir, stop_directory) else 1
 
 
 def stop_holder(holder: dict[str, str]) -> None:
@@ -249,9 +258,10 @@ def print_start(pid: str) -> int:
 def main() -> int:
     arguments = sys.argv[2:]
     match sys.argv[1:2]:
-        case ["acquire"] if len(arguments) >= ACQUIRE_ARGUMENTS:
-            lock, owner_pid, state_dir, wait_seconds, *stop = arguments
-            return acquire(Path(lock), int(owner_pid), state_dir, float(wait_seconds), stop)
+        case ["acquire"] if len(arguments) in ACQUIRE_ARGUMENTS:
+            lock, owner_pid, state_dir, wait_seconds, *stop_directory = arguments
+            wait = float(wait_seconds)
+            return acquire(Path(lock), int(owner_pid), state_dir, wait, *stop_directory)
         case ["release"] if len(arguments) == RELEASE_ARGUMENTS:
             return release(Path(arguments[0]), arguments[1])
         case ["started"] if len(arguments) == 1:

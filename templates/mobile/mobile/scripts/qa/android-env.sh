@@ -56,6 +56,7 @@ case "$android_wifi" in
 esac
 cores_per_emulator=2
 concurrent_stop_seconds=300
+emulator_exited_status=1
 set_serials() {
   serials=()
   for ((index = 0; index < emulator_count; index++)); do

@@ -1704,9 +1704,14 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         apk = self.root / "mobile/android/app/build/outputs/apk/debug/app-debug.apk"
         apk.parent.mkdir(parents=True)
         apk.touch()
-        for probe, expected_status in (("exit 7", 7), ("exec sleep 60", 124)):
+        for probe in ("exit 7", "exec sleep 60"):
             with self.subTest(probe=probe):
-                owned.touch()
+                emulator = subprocess.Popen(
+                    ["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", "test-qa"]
+                )
+                self.addCleanup(emulator.wait)
+                self.addCleanup(emulator.kill)
+                (state / "android-emulator-5556.pid").write_text(f"{emulator.pid}\n")
                 self.events.unlink(missing_ok=True)
                 self.executable(
                     self.sdk / "platform-tools/adb",
@@ -1720,13 +1725,18 @@ if [[ "$*" == *'getprop sys.boot_completed' ]]; then echo 1; fi
                 )
                 result = subprocess.run(
                     ["bash", str(self.scripts / "android-env.sh")],
-                    env={**self.environment, "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "0.2"},
+                    env={
+                        **self.environment,
+                        "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "0.2",
+                        "BAUKIT_QA_STOP_TIMEOUT_SECONDS": "0.5",
+                    },
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=5,
+                    timeout=15,
                 )
-                self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ownership state was kept", result.stderr)
                 self.assertEqual(self.events.read_text().splitlines(), ["services"])
                 self.assertTrue(owned.exists())
                 self.assertTrue(serial.exists())

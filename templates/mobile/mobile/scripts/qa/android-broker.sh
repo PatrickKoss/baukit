@@ -19,7 +19,6 @@ lease_output="${state_dir:?}/android-lease.out"
 lease_client_pid=""
 lease_stop_seconds=5
 emulator_term_seconds=30
-emulator_exited_status=1
 forward_poll_seconds=1
 forward_watchdog_seconds=2
 forward_release_seconds=60
@@ -117,7 +116,7 @@ process_runs_avd() {
 # with process_runs_avd. The serial alone proves nothing: another project's emulator may have it.
 stop_emulator_process() {
   local device="$1" pid="$2" avd="$3" name status=0
-  if process_runs_avd "$pid" "$avd[[:space:]]+-ports?[[:space:]]${device#emulator-}(,[0-9]+)?" &&
+  if process_runs_avd "$pid" "${avd}[[:space:]]+-ports?[[:space:]]${device#emulator-}(,[0-9]+)?" &&
     name="$(adb_bounded -s "$device" emu avd name | tr -d '\r' | sed -n '1p')" && [[ "$name" =~ ^$avd$ ]] &&
     adb_bounded -s "$device" emu kill >/dev/null; then
     await_emulator_stop "$device" "$pid" || status=$?
@@ -417,7 +416,7 @@ acquire_emulator_host() {
   esac
   trap release_emulator_host_on_failure EXIT
   host_lock acquire "$emulator_host_lock" "${BAUKIT_QA_DEVICE_OWNER_PID:?}" "$state_dir" \
-    "$emulator_host_lock_wait" bash "$root/mobile/scripts/qa/android-env.sh" stop || exit 1
+    "$emulator_host_lock_wait" "$root/mobile/scripts/qa" || exit 1
 }
 
 warm_pool_leases="${state_dir:?}/android-pool-leases"
