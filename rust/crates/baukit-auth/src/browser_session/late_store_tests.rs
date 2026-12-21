@@ -266,15 +266,25 @@ async fn only_a_newer_live_family_of_the_subject_is_a_new_sign_in() -> TestResul
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_locked_row_comes_with_the_time_of_the_read_and_of_the_last_refresh() -> TestResult {
+async fn an_instance_with_a_fast_clock_reads_the_times_of_the_database() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = PgPool::connect(postgres.connection_url()).await?;
     let site = on_postgres(&pool).await?;
+    let now = async || -> Result<Timestamp, TestError> {
+        let now: jiff_sqlx::Timestamp = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&pool)
+            .await?;
+        Ok(now.to_jiff())
+    };
+    site.clock.advance(SignedDuration::from_hours(1));
+    let before = now().await?;
     let cookie = site.sign_in(None).await?;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM baukit_auth_browser_sessions")
-        .fetch_one(&pool)
-        .await?;
+    let (id, created_at): (Uuid, jiff_sqlx::Timestamp) =
+        sqlx::query_as("SELECT id, created_at FROM baukit_auth_browser_sessions")
+            .fetch_one(&pool)
+            .await?;
+    assert!((before..=now().await?).contains(&created_at.to_jiff()));
     sqlx::raw_sql(
         "UPDATE baukit_auth_browser_sessions
              SET created_at = created_at - interval '1 hour',
@@ -282,13 +292,6 @@ async fn a_locked_row_comes_with_the_time_of_the_read_and_of_the_last_refresh() 
     )
     .execute(&pool)
     .await?;
-    let now = async || -> Result<Timestamp, TestError> {
-        let now: jiff_sqlx::Timestamp = sqlx::query_scalar("SELECT clock_timestamp()")
-            .fetch_one(&pool)
-            .await?;
-        Ok(now.to_jiff())
-    };
-
     let access = SessionAccess::Presented(id);
     let mut transaction = site.store.begin(&access).await?;
     let before = now().await?;
