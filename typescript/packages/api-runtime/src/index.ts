@@ -156,10 +156,12 @@ export interface ApiRuntimeOptions extends ApiEnvironmentConfig {
   readonly onUnauthorizedExhausted?: UnauthorizedExhaustedHandler;
   readonly onProfileErased?: ProfileErasedHandler;
   /**
-   * Subject of the session that `tokenProvider` answers for. The runtime reads it when a request
-   * starts and before every token use. When it differs, the request fails with the code
-   * `account_changed` and is not sent again, and a 401 fires no signal. Without this option a
-   * request can be repeated with the token of another account.
+   * Subject of the session that `tokenProvider` answers for, or `undefined` while it is unknown. The
+   * runtime reads it when a request starts, before every token use and before each send. When both
+   * values are set and differ, the request fails with the code `account_changed` and is not sent.
+   * While one is unset, a replay after a 401 needs a new token with the `sub` of the old one. A 401
+   * that arrives when the value is no longer the same runs no hook. Without this option a request
+   * can be repeated with the token of another account.
    */
   readonly sessionSubject?: () => string | undefined;
   readonly retry?: RetryOptions | false;

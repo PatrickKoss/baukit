@@ -1,5 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
-import { accountChangedError, isAccountChangedError } from './account.js';
+import { isAccountChangedError, RequestAccount, type RefusedRequest } from './account.js';
 import { OriginCooldown } from './cooldown.js';
 import {
   ApiError,
@@ -51,8 +51,7 @@ export interface FetchSettings {
 
 interface FetchContext extends FetchSettings {
   readonly requestId: string;
-  /** Session subject when the request started. It gets no token of another subject. */
-  readonly sessionSubject: string | undefined;
+  readonly account: RequestAccount;
 }
 
 interface AttemptState {
@@ -96,7 +95,7 @@ export async function runFetch(
   const context: FetchContext = {
     ...settings,
     requestId: settings.requestIdFactory(),
-    sessionSubject: settings.options.sessionSubject?.(),
+    account: new RequestAccount(settings.options.sessionSubject),
   };
   const request = await prepareRequest(context, input, init);
   const state: AttemptState = {
@@ -181,7 +180,7 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
   if (attempt === undefined) {
     throw new TypeError('API request body cannot be replayed');
   }
-  requireSameAccount(context, attempt);
+  if (isApiRequest(attempt.url, context.baseUrl)) context.account.requireSame();
   state.useOriginalRequest = false;
   state.timedOut = false;
   const scope = attemptSignal(state.request.signal, context.requestTimeoutMs);
@@ -231,8 +230,9 @@ async function handleResponse(
   ) {
     throw error;
   }
-  if (accountChanged(context)) {
-    throw isApiError(error, 'profile_erased') ? error : accountChangedError(error);
+  if (!context.account.isUnchanged()) {
+    if (!isApiError(error, 'profile_erased')) context.account.requireSame(error);
+    throw error;
   }
   return handleUnauthorized(context, state, { response, error });
 }
@@ -253,7 +253,7 @@ async function handleUnauthorized(
     ...failure,
     request: state.replaySource?.clone() ?? state.request,
     canRetry,
-    ...(context.sessionSubject === undefined ? {} : { subject: context.sessionSubject }),
+    ...(context.account.subject === undefined ? {} : { subject: context.account.subject }),
   });
   if (isApiError(error, 'profile_erased')) {
     await notifyObserver(() => options.onProfileErased?.(unauthorizedContext(false)));
@@ -276,7 +276,7 @@ async function handleUnauthorized(
     unauthorizedContext(state.replaySource !== undefined),
   );
   throwIfAborted(state.request.signal, requestId);
-  requireSameAccount(context, state.request, error);
+  context.account.requireSame(error);
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
@@ -313,7 +313,8 @@ async function replayWithFreshCredentials(
 ): Promise<void> {
   state.unauthorizedReplayUsed = true;
   try {
-    state.request = await decorateRequest(context, replaySource.clone());
+    const authorization = state.request.headers.get('authorization');
+    state.request = await decorateRequest(context, replaySource.clone(), { authorization, error });
   } catch (cause) {
     throwIfAborted(state.request.signal, context.requestId);
     if (cause instanceof NetworkError || isAccountChangedError(cause)) {
@@ -381,17 +382,22 @@ async function backOff(
   state.retries += 1;
 }
 
-async function decorateRequest(context: FetchContext, request: Request): Promise<Request> {
+async function decorateRequest(
+  context: FetchContext,
+  request: Request,
+  refused?: RefusedRequest,
+): Promise<Request> {
   const { options, requestId } = context;
   throwIfAborted(request.signal, requestId);
   const headers = new Headers(request.headers);
   headers.set(REQUEST_ID_HEADER, requestId);
 
   if (options.tokenProvider !== undefined && isApiRequest(request.url, context.baseUrl)) {
-    requireSameAccount(context, request);
+    context.account.requireSame(refused?.error);
     const token = await options.tokenProvider();
     throwIfAborted(request.signal, requestId);
-    requireSameAccount(context, request);
+    if (refused === undefined) context.account.requireSame();
+    else context.account.requireSameForReplay(token, refused);
     headers.delete('authorization');
     if (token !== null) {
       headers.set('authorization', `Bearer ${token}`);
@@ -452,17 +458,6 @@ export function isApiRequest(url: string, baseUrl: string): boolean {
   return (
     basePath === '' || target.pathname === basePath || target.pathname.startsWith(`${basePath}/`)
   );
-}
-
-function accountChanged(context: FetchContext): boolean {
-  const currentSubject = context.options.sessionSubject;
-  return currentSubject !== undefined && currentSubject() !== context.sessionSubject;
-}
-
-function requireSameAccount(context: FetchContext, request: Request, cause?: unknown): void {
-  if (isApiRequest(request.url, context.baseUrl) && accountChanged(context)) {
-    throw accountChangedError(cause);
-  }
 }
 
 function createUuid(): string {
