@@ -1,5 +1,6 @@
 use sqlx::{Executor as _, PgConnection, Postgres, pool::PoolConnection};
 use tokio::runtime::Handle;
+use tracing::Instrument as _;
 
 /// A transaction that can give its connection up.
 ///
@@ -57,7 +58,7 @@ impl Drop for PooledTransaction {
         };
         match Handle::try_current() {
             Ok(runtime) if !self.closes => {
-                runtime.spawn(roll_back(connection));
+                runtime.spawn(roll_back(connection).in_current_span());
             }
             _ => drop(connection.detach()),
         }

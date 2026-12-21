@@ -276,27 +276,25 @@ async fn only_a_newer_live_family_of_the_subject_is_a_new_sign_in() -> TestResul
     let site = on_postgres(&pool).await?;
     let access = SessionAccess::Presented(Uuid::now_v7());
     for (change, is_new) in [
-        ("SET subject = subject", true),
+        ("UPDATE baukit_auth_browser_sessions SET subject = subject", true),
         (
-            "SET created_at = created_at - interval '1 microsecond'",
+            "UPDATE baukit_auth_browser_sessions SET created_at = created_at - interval '1 microsecond'",
             false,
         ),
         (
-            "SET revoked_at = now(), ring = NULL, key_version = NULL, record_id = NULL, refresh_token = NULL, id_token = NULL",
+            "UPDATE baukit_auth_browser_sessions SET revoked_at = now(), ring = NULL, key_version = NULL,
+                 record_id = NULL, refresh_token = NULL, id_token = NULL",
             false,
         ),
-        ("SET subject = 'bob'", false),
-        ("SET id = gen_random_uuid()", false),
+        ("UPDATE baukit_auth_browser_sessions SET subject = 'bob'", false),
+        ("UPDATE baukit_auth_browser_sessions SET id = gen_random_uuid()", false),
     ] {
         site.sign_in(None).await?;
         let (family, since): (Uuid, jiff_sqlx::Timestamp) =
             sqlx::query_as("SELECT family_id, created_at FROM baukit_auth_browser_sessions")
                 .fetch_one(&pool)
                 .await?;
-        let change = format!("UPDATE baukit_auth_browser_sessions {change}");
-        sqlx::raw_sql(sqlx::AssertSqlSafe(change.clone()))
-            .execute(&pool)
-            .await?;
+        sqlx::raw_sql(change).execute(&pool).await?;
         let mut transaction = site.store.begin(&access).await?;
         for (own, expected) in [(Uuid::now_v7(), is_new), (family, false)] {
             let found = transaction
