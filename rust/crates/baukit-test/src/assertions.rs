@@ -3,9 +3,8 @@
 //! `always!` and `unreachable!` report a failure instead of panicking, so a
 //! test passes unless it asks. Call [`check`] at the end of a test, or from a
 //! shared test-support helper, to fail it on any failure this process saw.
-//! `sometimes!` and `reachable!` coverage spans processes; the
-//! `assertion-coverage` gate step checks it from the `BAUKIT_ASSERT_OUTPUT`
-//! files.
+//! `sometimes!` and `reachable!` coverage spans processes; the `rust-tests`
+//! gate step checks it from the `BAUKIT_ASSERT_OUTPUT` files.
 //!
 //! ```
 //! use baukit_trace::always;

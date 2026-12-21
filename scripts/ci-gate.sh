@@ -48,7 +48,6 @@ scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
 rust-tests rust rust-clippy selected -
-assertion-coverage rust rust-tests selected -
 rust-check rust rust-tests selected -
 suite-features rust rust-check selected -
 rust-msrv rust suite-features selected -
@@ -282,16 +281,7 @@ step_rust_tests() {
   rm -rf "$assertion_output"
   mkdir -p "$assertion_output"
   counted env BAUKIT_ASSERT_OUTPUT="$assertion_output" BAUKIT_GATE_WORKERS="$workers" scripts/rust-tests.sh "$@"
-}
-
-# Reads the JSONL files rust-tests left in $assertion_output; it runs no tests.
-step_assertion_coverage() {
-  set --
-  if [ "$gate_mode" = affected ]; then
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
-    done
-  fi
+  [ "$1" != --workspace ] || set --
   counted python3 scripts/assertion-coverage.py "$assertion_output" "$@"
 }
 
