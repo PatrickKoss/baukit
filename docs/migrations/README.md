@@ -70,7 +70,9 @@ the steps name. A product on 0.49.3 applies the 0.50.0 steps below first. "Stric
    `useGoBack` follows browser history, so after a section reopened on its last detail screen the button opened the
    screen the user came from. `useGoUp` pops to the destination when it is below in the stack and replaces the
    current screen with it otherwise. Keep `useGoBack` for a button labelled "Back". Check that each such row of
-   `navigation-back.json` expects the named destination.
+   `navigation-back.json` expects the named destination. Before 0.51.4 the button does nothing on a screen below
+   `Tabs` whose folder has no `Stack` layout. Take 0.51.4 for such screens; a nested `Stack` you added as a
+   workaround can stay.
 9. Mobile: copy `src/screen-marker.tsx` and `src/screen-marker.test.tsx`. The marker renders again when the open
    screen reports its options, so it names the right route after an Android cold start from a link to a screen
    other than `/`. Products with sign-in also copy `src/app-shell-consent.test.tsx`, which renders `AppShell`
