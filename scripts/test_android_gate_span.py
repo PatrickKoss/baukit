@@ -33,13 +33,12 @@ with host_lock.open_lock(path) as lock:
 """
 
 
-def after_boot(step, resource=""):
-    steps = (
-        "android-boot mobile - selected -\n"
-        f"{step} web android-boot selected -\n"
-        f"android-e2e mobile {step} selected -"
-    )
-    return steps, f'[quality.resources]\n{resource} = ["{step}"]\n' if resource else ""
+RELEASED_BUILD = (
+    "android-boot mobile - selected -\n"
+    "until-released web android-boot selected -\n"
+    "heavy web until-released selected -\n"
+    "android-e2e mobile heavy selected -"
+)
 
 
 class SpanTestCase(GateTestCase):
@@ -80,13 +79,12 @@ class SpanTestCase(GateTestCase):
 
 
 class SlotTests(SpanTestCase):
-    def run_holder_beside_wrappers(self, resource, **environment):
-        steps, settings = after_boot("until-released", resource)
-        shared = {**self.slots, **environment}
-        holder = self.gate("holder", steps, settings, **shared)
+    def run_holder_beside_wrappers(self, resource):
+        settings = f'[quality.resources]\n{resource} = ["heavy"]\n'
+        holder = self.gate("holder", RELEASED_BUILD, settings, **self.slots)
         self.await_trace("holder boots")
         wrapped = {
-            name: self.gate(name, wrapper=self.lease(resource), **shared)
+            name: self.gate(name, wrapper=self.lease(resource), **self.slots)
             for name in ("second", "third")
         }
         for name in wrapped:
@@ -103,11 +101,10 @@ class SlotTests(SpanTestCase):
         self.run_holder_beside_wrappers(DOCKER_HEAVY)
 
     def test_a_gate_without_a_slot_leaves_the_emulators_to_a_wrapped_gate(self):
-        steps, _ = after_boot("until-released")
         wrapped = {}
         for name in ("first", "second"):
             wrapped[name] = self.gate(
-                name, steps, wrapper=self.lease(EMULATOR_BROWSER), **self.slots
+                name, RELEASED_BUILD, wrapper=self.lease(EMULATOR_BROWSER), **self.slots
             )
             self.await_output(name, "android-boot " + ("started" if name == "first" else "waits"))
         bare = self.gate("bare", **self.slots)
@@ -118,8 +115,7 @@ class SlotTests(SpanTestCase):
         self.assert_passes(bare, "bare")
 
     def test_a_gate_that_waits_for_the_emulators_leaves_the_slot_to_a_browser_run(self):
-        steps, _ = after_boot("until-released")
-        holder = self.gate("holder", steps, **self.slots)
+        holder = self.gate("holder", RELEASED_BUILD, **self.slots)
         self.await_trace("holder boots")
         waiting = self.gate("waiting", **self.slots)
         self.await_output("waiting", "waits for the Android emulators")
