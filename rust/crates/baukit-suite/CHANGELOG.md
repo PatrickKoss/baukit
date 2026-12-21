@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A product call that ended the lent transaction and returned `Ok` makes the suite function fail, and nothing of it is stored. This holds for `SuiteEventApplier`, `SuiteReplaySource`, `SuiteIdentitySource` and `SuiteErasureOwnerLookup`. Before, an event could be recorded as received although its product write was rolled back, so the peer did not send it again.
 - `PostgresPlatformInbox::receive` answers `Unavailable` when a handler returned `Ok` after a failed database statement. Before, it answered `Applied` although PostgreSQL had rolled the receipt back, so the hub did not send the event again. The same holds for a handler that ended the transaction through sqlx.
 - A deferred delivery, or one that fails before it reaches the peer, no longer uses up the link's probe. The next attempt sends the event instead of failing the job.
 - An event is no longer lost when the process stops during the probe of a disabled link, when the deferral cannot be stored, or when another job holds the probe. Jobs wait for the probe's result, at most `SUITE_PROBE_RESULT_WAIT` (5 minutes).
