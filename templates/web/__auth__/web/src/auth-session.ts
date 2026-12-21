@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { unverifiedTokenAccount, type TokenAccount } from '@baukit/api-runtime';
 import { ignoreFailure } from '@baukit/async';
+import { useAsyncAction } from '@baukit/async/react';
 import {
   safeAuthErrorMessage,
   type SessionExpiredEvent,
@@ -215,9 +216,9 @@ function useSignInActions(
   setAuthError: (message: string | undefined) => void,
   onSignedOut: () => Promise<void>,
 ): Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> {
-  const [signingOut, setSigningOut] = useState(false);
+  const { runAsync, state } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
   return {
-    signingOut,
+    signingOut: state.status === 'running',
     signIn: async () => {
       setAuthError(undefined);
       try {
@@ -228,13 +229,11 @@ function useSignInActions(
     },
     signOut: async () => {
       setAuthError(undefined);
-      setSigningOut(true);
-      try {
-        await authClient.signOut({ onSignedOut });
-      } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not sign out. You are still signed in.'));
-      } finally {
-        setSigningOut(false);
+      const outcome = await runAsync();
+      if (outcome.status === 'failed') {
+        setAuthError(
+          reportedMessage(outcome.error, 'Could not sign out. You are still signed in.'),
+        );
       }
     },
   };

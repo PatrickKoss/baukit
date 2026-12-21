@@ -18,12 +18,13 @@ export function useSignOut(): {
   const { run, state } = useAsyncAction(() =>
     signOutWithPreferenceReset({ resetPreferenceIdentity, signOut: auth.signOut }),
   );
+  const signingOut = auth.signingOut === true || state.status === 'running';
   return {
     signOut: () => {
-      run();
+      if (!signingOut) run();
     },
     signOutFailed: state.status === 'failed',
-    signingOut: auth.signingOut === true || state.status === 'running',
+    signingOut,
   };
 }
 

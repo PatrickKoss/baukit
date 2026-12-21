@@ -14,6 +14,7 @@ import {
 import * as AuthSession from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
 {% endif %}import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
+import { useAsyncAction } from '@baukit/async/react';
 import {
   appearanceStateDecoration,
   safeAuthErrorMessage,
@@ -137,7 +138,7 @@ export interface ProductAuth {
   readonly session?: SignInSession;
   /** Passes the app's theme to the login page so it opens in the same mode. */
   readonly signIn: (appearance?: ThemePreference) => Promise<SignInOutcome | undefined>;
-  /** Resolves `undefined` when the account is still signed in. */
+  /** Resolves `undefined` when the account is still signed in or an earlier call still runs. */
   readonly signOut: () => Promise<SignOutOutcome | undefined>;
   /** True while `signOut` waits for the provider, which can take most of a minute. */
   readonly signingOut?: boolean;
@@ -242,6 +243,18 @@ function useTokenRenewal(
   }, [session, setNotice]);
 }
 
+async function signOutSubject(subject: string | undefined): Promise<SignOutOutcome | undefined> {
+  const result = await (subject === undefined
+    ? authClient.signOut()
+    : createAccountSession(authClient, subject).signOut());
+  const signedIn = authClient.session();
+  if (result === undefined || signedIn === undefined) return result;
+  if (subject !== undefined && signedIn.subject !== subject) {
+    return { ...result, anotherSignedIn: true };
+  }
+  return result.providerLogout === 'failed' ? undefined : result;
+}
+
 function useAuthState(): ProductAuth {
   const { session, ready, notice, setNotice } = useClientSession();
   useTokenRenewal(session, setNotice);
@@ -267,30 +280,18 @@ function useAuthState(): ProductAuth {
   );
 
   const subject = session?.subject;
-  const [signingOut, setSigningOut] = useState(false);
+  const { runAsync: runSignOut, state: signOutState } = useAsyncAction(
+    useCallback(() => signOutSubject(subject), [subject]),
+  );
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
-    setSigningOut(true);
     setNotice(({ erased, sessionExpiredReason }) => ({
       erased,
       ...(sessionExpiredReason === undefined ? {} : { sessionExpiredReason }),
     }));
-    try {
-      const result = await (subject === undefined
-        ? authClient.signOut()
-        : createAccountSession(authClient, subject).signOut());
-      const signedIn = authClient.session();
-      if (result === undefined || signedIn === undefined) return result;
-      if (subject !== undefined && signedIn.subject !== subject) {
-        return { ...result, anotherSignedIn: true };
-      }
-      return result.providerLogout === 'failed' ? undefined : result;
-    } catch (cause) {
-      setNotice(withError(cause));
-      return undefined;
-    } finally {
-      setSigningOut(false);
-    }
-  }, [setNotice, subject]);
+    const outcome = await runSignOut();
+    if (outcome.status === 'failed') setNotice(withError(outcome.error));
+    return outcome.status === 'done' ? outcome.value : undefined;
+  }, [runSignOut, setNotice]);
 
   const signInSession =
     session === undefined ? undefined : unverifiedSignInSessionFromJwt(session.accessToken);
@@ -304,6 +305,6 @@ function useAuthState(): ProductAuth {
     sessionExpired: notice.sessionExpiredReason !== undefined,
     signIn,
     signOut,
-    signingOut,
+    signingOut: signOutState.status === 'running',
   };
 }
