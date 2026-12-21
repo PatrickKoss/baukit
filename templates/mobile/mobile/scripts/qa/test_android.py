@@ -517,7 +517,9 @@ touch "$apk"
             "    *) shift ;;\n"
             "  esac\n"
             "done\n"
-            'mkdir -p "$derived/Build/Products/${config}-iphonesimulator/App.app"\n',
+            'app="$derived/Build/Products/${config}-iphonesimulator/App.app"\n'
+            'mkdir -p "$app"\n'
+            'touch "$app/main.jsbundle"\n',
         )
         self.executable(bin_dir / "corepack", "exit 0\n")
         self.environment["PATH"] = str(bin_dir) + os.pathsep + self.environment["PATH"]
