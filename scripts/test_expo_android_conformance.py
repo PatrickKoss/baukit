@@ -139,7 +139,7 @@ expo_android_install
             self.read_events()[0],
             f"gradle -p {self.example}/android --no-daemon --stacktrace --warning-mode all "
             f"--build-cache --init-script {build_cache_init} "
-            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
             "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
             f"--max-workers 2 --init-script {native_jobs_init} "
             "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug",

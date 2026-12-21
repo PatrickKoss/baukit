@@ -208,7 +208,7 @@ fi
 
 gradle=(bash "$root/mobile/scripts/android-java.sh" "$root/mobile/android/gradlew" -p "$root/mobile/android"
   --no-daemon --build-cache --init-script "$root/mobile/scripts/qa/build-cache.init.gradle"
-  "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
+  "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
   -Pkotlin.compiler.execution.strategy=in-process
   --max-workers "$gradle_workers"
   -PreactNativeDevServerIp=127.0.0.1 "${extra_gradle_args[@]}" "${qa_gradle_args[@]}")

@@ -271,7 +271,7 @@ expo_android_install() {
     --warning-mode all
     --build-cache
     --init-script "$build_cache_init"
-    "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
+    "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -XX:ActiveProcessorCount=$gradle_workers"
     -Pkotlin.compiler.execution.strategy=in-process
     --max-workers "$gradle_workers"
   )

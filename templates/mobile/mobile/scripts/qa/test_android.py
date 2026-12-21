@@ -470,7 +470,7 @@ touch "$apk"
                 "node scripts/check-data-protection.mjs android",
                 f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
                 f"--init-script {self.scripts}/build-cache.init.gradle "
-                "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+                "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
                 "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
                 "--max-workers 2 -PreactNativeDevServerIp=127.0.0.1 "
                 "-PreactNativeArchitectures=x86_64 assembleRelease",
@@ -568,7 +568,7 @@ touch "$apk"
         common = (
             f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
             f"--init-script {self.scripts}/build-cache.init.gradle "
-            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
             "-XX:ActiveProcessorCount=3 -Pkotlin.compiler.execution.strategy=in-process "
             "--max-workers 3 -PreactNativeDevServerIp=127.0.0.1"
         )

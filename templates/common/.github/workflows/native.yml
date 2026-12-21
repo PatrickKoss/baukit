@@ -85,7 +85,7 @@ jobs:
       - name: Compile Android debug binary
         run: |
           set -o pipefail
-          bash scripts/android-java.sh ./android/gradlew -p android --no-daemon --build-cache --init-script scripts/qa/build-cache.init.gradle --stacktrace -Pkotlin.compiler.execution.strategy=in-process -PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug 2>&1 | tee native-assemble.log
+          bash scripts/android-java.sh ./android/gradlew -p android --no-daemon --build-cache --init-script scripts/qa/build-cache.init.gradle --stacktrace "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC" -Pkotlin.compiler.execution.strategy=in-process -PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug 2>&1 | tee native-assemble.log
       - name: Upload native failure diagnostics
         if: {% raw %}${{ failure() }}{% endraw %}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
