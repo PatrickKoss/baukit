@@ -83,10 +83,10 @@ The split is sound because the model is one row and nothing in the store couples
   that row's lease ran out.
 - Worker slots are where jobs meet, and a slot holds at most one lease at a time across all jobs. A slot
   claims only when it is idle and keeps the lease until it logs `Complete`, `Fail` or `Cancel` for it, a
-  refused write and the `Cancel` that may follow it included, or for good if it stalls. So while a slot holds a lease on job A, it logs nothing for any other job. In
-  A's part it is the model slot that holds that attempt, and in every other part it looks idle. Per
-  part, the leases held at once never outnumber the real slots per worker id (two for `w1`, one for
-  `w2`), which is all `Claim(s)`'s `held[s] = 0` needs.
+  refused write and the `Cancel` that may follow it included, or for good if it stalls. So while a slot
+  holds a lease on job A, it logs nothing for any other job. In A's part it is the model slot that holds
+  that attempt, and in every other part it looks idle. Per part, the leases held at once never outnumber
+  the real slots per worker id (two for `w1`, one for `w2`), which is all `Claim(s)`'s `held[s] = 0` needs.
 
 The split gives up one check. Across parts, nothing proves that the same slot did not hold leases on two
 jobs at once. The test cannot do that, because `Option<JobLease>` per slot rules it out.
