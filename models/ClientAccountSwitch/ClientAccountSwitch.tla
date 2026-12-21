@@ -170,12 +170,14 @@ LocalErase(s) ==
 \* api-runtime fires onProfileErased; the template calls handleProfileErased
 \* and clearSession.
 \* Current: no subject, no session check; erases lastSelectedPartition.
-\* Fixed: dropped if the request's generation is stale; erases only its subject.
+\* Fixed: dropped if another account is signed in; erases only its subject. A
+\* new sign-in of the same account does not count, because the runtime compares
+\* the accounts and not the sessions.
 Respond ==
     /\ inflight # NoReq
     /\ inflight' = NoReq
     /\ LET s == inflight.subj
-           stale == inflight.gen # gen
+           stale == token \notin {None, s}
        IN IF ~serverErased[s] \/ (Design = "fixed" /\ stale)
           THEN UNCHANGED <<token, gen, active, pending, partition, outbox, badErase>>
           ELSE LET victim == IF Design = "fixed" THEN s ELSE lastSel IN

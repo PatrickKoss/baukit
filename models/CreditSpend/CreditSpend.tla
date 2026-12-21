@@ -65,7 +65,8 @@ RejectJob(a) ==
     /\ phase' = [phase EXCEPT ![a] = "rejected"]
     /\ UNCHANGED <<hold, job, paid, ran>>
 
-\* Releasing a hold that is over changes nothing.
+\* Releasing a hold that is over changes nothing. An expired one answers like a
+\* released one, so the attempt is done with it.
 Release(a, heard) ==
     /\ phase[a] = "rejected"
     /\ hold' = [hold EXCEPT ![KeyOf(a)] = IF @ = "pending" THEN "released" ELSE @]

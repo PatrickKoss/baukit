@@ -140,14 +140,15 @@ Fetch(complete) ==
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
                    refused, answers, cursor, floor>>
 
-\* One transaction merges the page and stores its cursor.
+\* One transaction merges the page and stores its cursor. The same page can come
+\* again, also after an edit and its accepted push.
 ApplyPage(skip) ==
     /\ page # NoPage
     /\ local' = IF Design = "unguarded_page" /\ outbox = {} /\ page.row.time > 0
                 THEN page.row
                 ELSE Merge(local, page.row, outbox # {}, skip)
     /\ cursor' = page.rev
-    /\ page' = NoPage
+    /\ page' \in {page, NoPage}
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced,
                    refused, answers, floor>>
 
