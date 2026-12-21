@@ -6,10 +6,11 @@
 //! fails, and the clock jumps past leases and timeouts.
 //!
 //! [`Scope::Model`] keeps to steps `models/ErasureSaga/ErasureSaga.tla` has, and its traces are
-//! checked against the model. [`Scope::Beyond`] adds what the model has no step for: a second
-//! erasure after the account is onboarded again, a crash between a permanent rejection and the
-//! job's failure, answers lost after the provider deleted the account, deferred attempts, and a worker
-//! that does not notice its lost lease. `support/erasure_saga/ledger.rs` holds the invariants.
+//! checked against the model. [`Scope::Beyond`] adds what the model has no step for, or what would
+//! change the golden seeds: a second erasure after the account is onboarded again, a crash between a
+//! permanent rejection and the job's failure, answers lost after the provider deleted the account,
+//! deferred attempts, and a worker that does not notice its lost lease.
+//! `support/erasure_saga/ledger.rs` holds the invariants.
 
 use crate::erasure_saga_support as support;
 

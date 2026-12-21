@@ -12,8 +12,8 @@
 EXTENDS Integers
 
 CONSTANTS
-    Accept404,    \* "any" (current) or "missingBody" (fixed): which 404 counts as deleted
-    Requests,     \* "lockFree" (current, reject_fenced_subject) or "guarded" (fixed)
+    Accept404,    \* "any" (before F-40) or "missingBody" (the code): which 404 counts as deleted
+    Requests,     \* "lockFree" (before F-42, reject_fenced_subject) or "guarded" (the code)
     MaxTime,      \* logical clock bound
     MaxAttempts   \* identity-deletion job attempts
 
@@ -22,11 +22,11 @@ ASSUME Accept404 \in {"any", "missingBody"} /\ Requests \in {"lockFree", "guarde
 None == "none"
 \* IdP answers to a DELETE: deleted now; 404 with the provider's "user not
 \* found" body; 404 from a wrong base URL or a non-provider subject; 5xx, 429,
-\* or a 401 that refuses baukit's own credential.
+\* a 401 that refuses baukit's own credential, or no answer in time.
 Answers == {"ok", "404missing", "404other", "retryable"}
 
 VARIABLES
-    now,          \* logical clock (DB now())
+    now,          \* logical clock (the store's clock, and the IdP's for auth_time)
     rows,         \* committed product rows, each tagged with its writer's auth_time
     account,      \* IdP account: "exists" or "deleted"
     op,           \* erasure_operations.state: None, "pending", "completed", "failed"
@@ -64,8 +64,8 @@ Init ==
 \* not completed.
 Fenced(a) == erasedAt >= 0 /\ (a <= erasedAt \/ op # "completed")
 
-\* The deleter's mapping of an IdP answer. Current: any 404 is success.
-\* Fixed: only a 404 with the provider's "missing" body is.
+\* The deleter's mapping of an IdP answer. Before F-40 any 404 was success.
+\* Now only a 404 with the provider's "missing" body is.
 Accepts(ans) ==
     \/ ans = "ok"
     \/ ans = "404missing"
@@ -76,6 +76,13 @@ Possible(ans) ==
     CASE ans = "ok"         -> account = "exists"
       [] ans = "404missing" -> account = "deleted"
       [] OTHER              -> TRUE
+
+\* The IdP acts on a DELETE whatever becomes of its answer. A caller that got no
+\* answer cannot tell whether the account is gone.
+AccountAfter(ans) ==
+    CASE ans = "ok"        -> account' = "deleted"
+      [] ans = "retryable" -> account' \in {account, "deleted"}
+      [] OTHER             -> UNCHANGED account
 
 Tick ==
     /\ now < MaxTime
@@ -110,7 +117,8 @@ EraseProduct ==
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
                    lockHeld, rPc, staleAdmit, crashed>>
 
-\* operation row + fence + enqueue job, commit.
+\* operation row + fence + enqueue job, commit. The code reads the fence time
+\* after product.erase, just before the commit.
 EraseCommit ==
     /\ ePc = "erased"
     /\ rows' = rows \ eDeleted
@@ -121,7 +129,8 @@ EraseCommit ==
     /\ ePc' = "committed"
     /\ UNCHANGED <<now, account, attempts, authAt, eDeleted, rPc, staleAdmit, crashed>>
 
-\* A crash or error before commit rolls everything back.
+\* A crash or error before commit rolls everything back. So does a unit of work
+\* that require_open refuses, because a hook ended or replaced its transaction.
 EraseCrash ==
     /\ ePc \in {"locked", "erased"}
     /\ ~crashed
@@ -131,17 +140,16 @@ EraseCrash ==
     /\ UNCHANGED <<now, rows, account, op, erasedAt, job, attempts, authAt,
                    eDeleted, rPc, staleAdmit>>
 
-\* inline: only an unclaimed job; success completes the operation and deletes
-\* the job in one transaction. Any failure leaves the job to the worker.
+\* inline: calls the IdP first, then completes the operation and deletes the job
+\* in one transaction, only while no worker claimed the job. Any failure, also
+\* one of that transaction, leaves the job to the worker.
 Inline(ans) ==
     /\ ePc = "committed"
+    /\ Possible(ans)
     /\ ePc' = "done"
-    /\ IF job = "pending" /\ Possible(ans)
-       THEN /\ account' = IF ans = "ok" THEN "deleted" ELSE account
-            /\ IF Accepts(ans)
-               THEN op' = "completed" /\ job' = "done"
-               ELSE UNCHANGED <<op, job>>
-       ELSE UNCHANGED <<account, op, job>>
+    /\ AccountAfter(ans)
+    /\ \/ job = "pending" /\ Accepts(ans) /\ op' = "completed" /\ job' = "done"
+       \/ UNCHANGED <<op, job>>
     /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, eDeleted, lockHeld,
                    rPc, staleAdmit, crashed>>
 
@@ -155,8 +163,8 @@ Claim ==
                    lockHeld, rPc, staleAdmit, crashed>>
 
 \* delete_account, then complete_in_transaction + store.complete + delete job,
-\* or a failure. A retryable answer with attempts left requeues the job; a
-\* permanent one (a 404 the deleter does not accept) or the last attempt fails
+\* or a failure. A retryable answer or a refused completion transaction requeues
+\* the job while attempts are left; a permanent one (a 404 the deleter does not accept) or the last attempt fails
 \* the job, and the erasure_job_failed trigger fails the operation in the same
 \* transaction. The code has one step here as well: the worker writes no failure
 \* of its own, so a crash before that transaction is a LeaseExpiry with the
@@ -164,23 +172,24 @@ Claim ==
 WorkerDelete(ans) ==
     /\ job = "running"
     /\ Possible(ans)
-    /\ account' = IF ans = "ok" THEN "deleted" ELSE account
-    /\ IF Accepts(ans)
-       THEN op' = "completed" /\ job' = "done"
-       ELSE IF ans = "retryable" /\ attempts < MaxAttempts
-            THEN job' = "pending" /\ UNCHANGED op
-            ELSE job' = "failed" /\ op' = "failed"
+    /\ AccountAfter(ans)
+    /\ \/ Accepts(ans) /\ op' = "completed" /\ job' = "done"
+       \/ IF (Accepts(ans) \/ ans = "retryable") /\ attempts < MaxAttempts
+          THEN job' = "pending" /\ UNCHANGED op
+          ELSE job' = "failed" /\ op' = "failed"
     /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, ePc, eDeleted,
                    lockHeld, rPc, staleAdmit, crashed>>
 
-\* The worker stalls and its lease expires: claim's sweep fails an exhausted
-\* job, otherwise the job is claimable again.
+\* The worker dies or stalls, before or after the IdP deleted the account, and
+\* its lease expires: claim's sweep fails an exhausted job, otherwise the job is
+\* claimable again.
 LeaseExpiry ==
     /\ job = "running"
     /\ IF attempts >= MaxAttempts
        THEN job' = "failed" /\ op' = "failed"
        ELSE job' = "pending" /\ UNCHANGED op
-    /\ UNCHANGED <<now, rows, account, erasedAt, attempts, authAt, ePc,
+    /\ account' \in {account, "deleted"}
+    /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, ePc,
                    eDeleted, lockHeld, rPc, staleAdmit, crashed>>
 
 \* requeue_failed puts the failed job back to pending with zero attempts, and
@@ -237,12 +246,12 @@ Next ==
     \/ Claim \/ LeaseExpiry \/ OperatorRequeue
     \/ RequestCheck \/ RequestWrite \/ RequestGuarded
 
-\* The job runner keeps claiming and running the job; the erase handler
-\* finishes its steps. Lease expiry, crashes and operator requeues are not fair.
+\* The job runner keeps claiming and running the job. The inline attempt is not
+\* fair, because its process can die right after the commit. Lease expiry,
+\* crashes and operator requeues are not fair either.
 Fairness ==
     /\ WF_vars(Claim)
     /\ WF_vars(\E a \in Answers : WorkerDelete(a))
-    /\ WF_vars(\E a \in Answers : Inline(a))
 
 Spec == Init /\ [][Next]_vars
 FairSpec == Spec /\ Fairness
