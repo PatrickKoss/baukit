@@ -25,11 +25,12 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use {{ context.app_crate }}_api::HubTicketSource;
-use {{ context.app_crate }}_bin::{
-    ProductConfig, RateLimits,
-    platform::{PlatformServices, compose},
-};
-{% if context.auth_enabled %}
+use {{ context.app_crate }}_bin::ProductConfig;
+use {{ context.app_crate }}_bin::RateLimits;
+use {{ context.app_crate }}_bin::platform::PlatformServices;
+use {{ context.app_crate }}_bin::platform::compose;
+{% if not context.auth_enabled %}use {{ context.app_crate }}_bin::rate_limited;
+{% endif %}{% if context.auth_enabled %}
 use crate::support::erasure::{FixtureErasureApi, erasure_api};
 {% endif %}
 const SUBJECT: &str = "suite|person-123";
@@ -362,8 +363,10 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
     use baukit_suite::platform::{EventContext, PlatformEventDecoder, PlatformEventHandler};
 
     use {{ context.app_crate }}_api::HubErasureCompletions;
-    use {{ context.app_crate }}_bin::platform::{purge_erasure_fences, report_erasures};
-    use {{ context.app_crate }}_postgres::{PostgresPlatformErasures, ProductPlatformHandler};
+    use {{ context.app_crate }}_bin::platform::purge_erasure_fences;
+    use {{ context.app_crate }}_bin::platform::report_erasures;
+    use {{ context.app_crate }}_postgres::PostgresPlatformErasures;
+    use {{ context.app_crate }}_postgres::ProductPlatformHandler;
     use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
@@ -731,7 +734,7 @@ async fn platform_routes_sit_inside_the_rate_limiter() -> Result<(), Box<dyn Err
         baukit_auth::AuthState::new(verifier),
         Some(&limits),
     )?;
-{% else %}    let app = {{ context.app_crate }}_bin::rate_limited(services.router, Some(&limits));
+{% else %}    let app = rate_limited(services.router, Some(&limits));
 {% endif %}    let mut statuses = Vec::new();
     for _ in 0..=QUOTA {
         let response = app.clone().oneshot(request("{}", "wrong")?).await?;

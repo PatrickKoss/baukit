@@ -331,22 +331,41 @@ fn generated_backend_is_rustfmt_clean_across_product_names() -> anyhow::Result<(
         generated_options.components.set(Component::Worker, worker);
         generated_options.components.set(Component::Mcp, mcp);
         generated_options.auth = Some(auth);
-        let root = generate_new(&generated_options)?;
-        let tree = read_tree(&root.join("backend"))?;
-        let rust_sources = tree
-            .keys()
-            .filter(|path| path.extension().is_some_and(|extension| extension == "rs"));
-        let output = Command::new("rustfmt")
-            .args(["--edition", "2024", "--check"])
-            .args(rust_sources.map(|path| root.join("backend").join(path)))
-            .output()?;
-        assert!(
-            output.status.success(),
-            "generated backend for {name} with worker={worker}, auth={auth:?}, mcp={mcp} is not rustfmt-clean:\n{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+        assert_rustfmt_clean(&generated_options)?;
     }
+    Ok(())
+}
+
+#[test]
+fn generated_platform_backend_is_rustfmt_clean_for_every_name_length() -> anyhow::Result<()> {
+    for length in 1..=41 {
+        for auth in [None, Some(AuthProvider::Oidc)] {
+            let parent = tempfile::tempdir()?;
+            let mut generated_options = options(parent.path(), &"a".repeat(length));
+            generated_options.components.insert(Component::Platform);
+            generated_options.auth = auth;
+            assert_rustfmt_clean(&generated_options)?;
+        }
+    }
+    Ok(())
+}
+
+fn assert_rustfmt_clean(generated_options: &NewOptions) -> anyhow::Result<()> {
+    let backend = generate_new(generated_options)?.join("backend");
+    let tree = read_tree(&backend)?;
+    let rust_sources = tree
+        .keys()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"));
+    let output = Command::new("rustfmt")
+        .args(["--edition", "2024", "--check"])
+        .args(rust_sources.map(|path| backend.join(path)))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "generated backend of {generated_options:?} is not rustfmt-clean:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
     Ok(())
 }
 

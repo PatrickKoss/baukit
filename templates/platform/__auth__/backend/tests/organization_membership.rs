@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use {{ context.app_crate }}_api::OrganizationApi;
 use {{ context.app_crate }}_api::finalize_api;
+use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_bin::platform::{PlatformServices, compose};
 
@@ -150,7 +151,7 @@ async fn the_route_traces_and_logs_and_a_hub_outage_is_retryable() -> Result<(),
     let _serial = CAPTURE_LOCK.lock().await;
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
-    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
+    let mut document = serde_json::to_value(openapi_document())?;
     document
         .get_mut("paths")
         .and_then(Value::as_object_mut)

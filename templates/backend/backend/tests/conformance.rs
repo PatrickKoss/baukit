@@ -30,6 +30,7 @@ use tower::ServiceExt as _;
 
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
+use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::ConsentConfig;
 {% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
@@ -527,14 +528,14 @@ fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
 
 {% endif %}/// The OpenAPI document trimmed to the routes `router` serves.
 fn api_document() -> Result<Value, serde_json::Error> {
-    serde_json::to_value({{ context.app_crate }}_api::openapi_document())
+    serde_json::to_value(openapi_document())
 }
 
 {% if context.platform %}/// Served by baukit-suite only when a hub is configured.
 const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
 
 {% endif %}fn product_routes_document() -> Result<Value, Box<dyn Error>> {
-{% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
+{% if context.platform %}    let mut document = serde_json::to_value(openapi_document())?;
     // baukit-suite serves `/platform/inbound`, and `compose_api` mounts it only when a hub is configured.
 {% if context.auth_enabled %}    // It also merges the organization route; organization_membership.rs runs the same check on it.
 {% endif %}    let paths = document
@@ -544,7 +545,7 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
     paths.remove(PLATFORM_INBOUND_PATH);
 {% if context.auth_enabled %}    paths.remove("/organizations/{organizationId}/membership");
 {% endif %}    Ok(document)
-{% else %}    let document = {{ context.app_crate }}_api::openapi_document();
+{% else %}    let document = openapi_document();
     Ok(serde_json::to_value(document)?)
 {% endif %}}
 

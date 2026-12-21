@@ -44,6 +44,7 @@ use {{ context.app_crate }}_bin::connect_database;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
 {% if context.platform and context.auth_enabled %}use {{ context.app_crate }}_bin::platform::product_erasure;
+{% elif context.platform %}use {{ context.app_crate }}_bin::platform::spawn_erasure_reports;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
 use {{ context.app_crate }}_bin::sync_trace;
@@ -289,11 +290,8 @@ async fn serve(
     });
 {% if context.auth_enabled %}    let erasure = backend.api.api_state.erasure.service.clone();
     let audit = audit_events(backend.api.pool.clone())?;
-{% endif %}{% if context.platform and not context.auth_enabled %}    let erasure_reports = {{ context.app_crate }}_bin::platform::spawn_erasure_reports(
-        backend.api.pool.clone(),
-        &config.product,
-        shutdown.clone(),
-    )?;
+{% endif %}{% if context.platform and not context.auth_enabled %}    let erasure_reports =
+        spawn_erasure_reports(backend.api.pool.clone(), &config.product, shutdown.clone())?;
 {% endif %}    let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
