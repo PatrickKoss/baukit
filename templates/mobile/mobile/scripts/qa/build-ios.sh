@@ -206,9 +206,15 @@ fi
 [[ -n "$scheme" ]] || scheme="$(xcodebuild -workspace "$workspace" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')"
 [[ -n "$scheme" ]] || { echo "qa: Xcode workspace has no build scheme" >&2; exit 1; }
 
+bundle_overrides="$root/mobile/ios/.xcode.env.updates"
 if [[ "$configuration" == Debug ]]; then
   export FORCE_BUNDLING=1
   xcode_extra_args+=("FORCE_BUNDLING=1")
+  # Expo's build phase sets SKIP_BUNDLING in Debug and reads this file to undo it:
+  # https://github.com/expo/expo/blob/sdk-57/templates/expo-template-bare-minimum/ios/HelloWorld.xcodeproj/project.pbxproj
+  printf '%s\n' 'unset SKIP_BUNDLING' 'export EXTRA_PACKAGER_ARGS="--dev false --minify false"' > "$bundle_overrides"
+else
+  rm -f "$bundle_overrides"
 fi
 
 NODE_ENV=production xcodebuild \
@@ -230,5 +236,6 @@ fi
 
 app="$(find "$derived_data/Build/Products/${configuration}-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
 [[ -n "$app" ]] || { echo "qa: iOS build did not produce a Simulator app" >&2; exit 1; }
+[[ -f "$app/main.jsbundle" ]] || { echo "qa: $app has no main.jsbundle, so it cannot start without Metro" >&2; exit 1; }
 printf '%s\n' "$app" > "$state_dir/ios-app"
 echo "qa: built $app"
