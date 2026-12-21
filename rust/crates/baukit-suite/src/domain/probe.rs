@@ -7,6 +7,9 @@ use std::time::Duration;
 pub const SUITE_FIRST_PROBE_DELAY: Duration = Duration::from_secs(3_600);
 /// The longest wait between probes of a disabled link.
 pub const SUITE_MAX_PROBE_DELAY: Duration = Duration::from_secs(86_400);
+/// A claimed probe without a stored result this long after its claim is abandoned: the process
+/// stopped, or storing the result failed. Until then the call may still be on its way.
+pub const SUITE_PROBE_RESULT_WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeliveryState {
@@ -103,8 +106,43 @@ pub fn probe_delay(failed_probes: u32) -> Duration {
         })
 }
 
+impl SuiteLink {
+    /// Whether a delivery at `now` may claim the probe: one is due, or the last claim is abandoned.
+    pub(crate) fn probe_claimable(&self, now: Timestamp) -> bool {
+        self.probe_due(now)
+            || self
+                .probe_without_result()
+                .is_some_and(|claimed_at| later(claimed_at, SUITE_PROBE_RESULT_WAIT) <= now)
+    }
+
+    /// How long a delivery at `now` waits for the result of the probe on its way, if there is one.
+    pub(crate) fn probe_result_wait(&self, now: Timestamp) -> Option<Duration> {
+        let abandoned_at = later(self.probe_without_result()?, SUITE_PROBE_RESULT_WAIT);
+        Duration::try_from(abandoned_at.duration_since(now))
+            .ok()
+            .filter(|wait| !wait.is_zero())
+    }
+
+    /// The time of the last probe claim, unless its result is stored. A failed probe stores its
+    /// claim time as `last_failure_at`; a delivered or deferred one ends the claim.
+    fn probe_without_result(&self) -> Option<Timestamp> {
+        if self.status != LinkStatus::Active
+            || self.delivery_health != DeliveryHealth::Disabled
+            || self.failed_probes == 0
+        {
+            return None;
+        }
+        let delay = jiff::SignedDuration::try_from(probe_delay(self.failed_probes)).ok()?;
+        let claimed_at = self.next_probe_at?.checked_sub(delay).ok()?;
+        let has_failed = self
+            .last_failure_at
+            .is_some_and(|at| at >= claimed_at || same_microsecond(at, claimed_at));
+        (!has_failed).then_some(claimed_at)
+    }
+}
+
 /// The probe schedule after claiming a probe at `now`. The claim counts as a
-/// failure until the probe is delivered, so a crash mid-probe cannot probe faster.
+/// failure until the probe is delivered, so a crash mid-probe cannot speed up the schedule.
 pub fn claim_probe(state: DeliveryState, now: Timestamp) -> DeliveryState {
     DeliveryState {
         next_probe_at: Some(later(

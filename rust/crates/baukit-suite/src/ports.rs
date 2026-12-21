@@ -276,8 +276,9 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         action: DeliveryAction,
         now: Timestamp,
     ) -> impl Future<Output = Result<DeliveryState, SuiteStoreError>> + Send;
-    /// Claims the due probe of a disabled link before the peer call. Returns
-    /// `false` when no probe is due or another worker claimed it.
+    /// Claims the probe of a disabled link before the peer call, when it is due or when the last
+    /// claim has had no result for [`crate::domain::SUITE_PROBE_RESULT_WAIT`]. Returns `false`
+    /// otherwise, for example when another worker claimed it.
     fn claim_probe(
         &self,
         owner_id: Uuid,

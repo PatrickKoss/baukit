@@ -42,7 +42,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
         let secret = self.context.link_secret(&link).await?;
         let envelope = with_current_traceparent(job.envelope);
         let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
-        let is_probe = link.probe_due(now);
+        let is_probe = link.probe_claimable(now);
         if is_probe
             && !self
                 .context
@@ -50,8 +50,13 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
                 .claim_probe(link.user_id, link.id, now)
                 .await?
         {
-            delivery_metric(DeliveryAction::Disabled);
-            return Ok(DeliveryAction::Disabled);
+            let current = self.context.store.find_link(job.link_id).await?;
+            let action =
+                delivery_preflight(current.as_ref(), now).unwrap_or(DeliveryAction::Deferred {
+                    after: SUITE_PROBE_RESULT_WAIT,
+                });
+            delivery_metric(action);
+            return Ok(action);
         }
         let response = self
             .context
