@@ -21,7 +21,7 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `Start`, `End` | `PurchaseSession.start` and `end` (`purchases-core/src/session.ts`), `PushRegistration.register` and `unregister`, `AccountAnalytics.identify` and `reset` (`auth-native/src`) |
 | `Prepare`, `Refuse` | the entitlement, the device token or the analytics client arrives, or the account session refuses the token |
 | `Send`, `Finish`, `Drop` | `createCallQueue` (`async/src/call-queue.ts`): a call leaves, the service has done it, or its account no longer owns the service |
-| `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for |
+| `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for, and the late answer to `ClerkNativeClient.signOut` (`auth-native/src/clerk.ts`) |
 | `ShowSubject`, `HideSubject` | the app sets the value of `sessionSubject`, or unsets it while the session changed or a renewed token waits for its confirmation |
 | `BeginRequest`, `TakeToken`, `SendRequest` | `runFetch`, `decorateRequest` and `sendAttempt` (`api-runtime/src/fetch.ts`): `sessionSubject` read at the start, the token provider's answer, the request leaves |
 | `RetryRequest` | a 503, a wait, and the same request again |
