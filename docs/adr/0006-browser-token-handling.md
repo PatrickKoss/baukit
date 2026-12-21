@@ -41,8 +41,10 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
 - Refresh locks the row, rotates it and runs in a detached task, so a dropped request cannot lose a
   token the IdP already rotated. Before it calls the IdP it commits a reservation row for the family's
   newest row, because the locks end with a transaction that fails. No other request sends the old
-  refresh token while the reservation stands. The task retries a failed commit for up to 5 minutes. The
-  reservation of a dead process lapses 10 seconds after another request challenged it. Session-level
+  refresh token while the reservation stands. The task retries a failed commit for up to 5 minutes. A
+  reservation whose owner is dead or cannot reach the database lapses 10 seconds after another request
+  challenged it. When the family ended meanwhile, the task revokes the new token at the IdP, unless the
+  user signed in again, because both logins can share one IdP session. Session-level
   advisory locks were rejected: they end with the connection, which is what fails in an outage, and
   they do not work through a transaction pooler. An old secret works while no newer secret
   of the family got an access token. Inside the newest row's 10-second `GRACE_WINDOW` it gets that row's

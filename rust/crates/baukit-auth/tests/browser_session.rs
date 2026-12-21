@@ -255,7 +255,38 @@ fn login_form_action(page: &str) -> Result<String, TestError> {
     Ok(action.replace("&amp;", "&"))
 }
 
-async fn authorize(keycloak: &KeycloakTestContainer) -> Result<Authorization, TestError> {
+/// The cookies that a browser has at Keycloak.
+#[derive(Default)]
+struct CookieJar(BTreeMap<String, String>);
+
+impl CookieJar {
+    fn take(&mut self, response: &reqwest::Response) {
+        for header in response.headers().get_all(SET_COOKIE) {
+            let pair = header
+                .to_str()
+                .ok()
+                .and_then(|value| value.split(';').next());
+            if let Some((name, value)) = pair.and_then(|pair| pair.split_once('=')) {
+                self.0.insert(name.to_owned(), value.to_owned());
+            }
+        }
+    }
+
+    fn header(&self) -> String {
+        let pairs: Vec<_> = self
+            .0
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        pairs.join("; ")
+    }
+}
+
+/// Signs in with the password, or by single sign-on when the jar has a session at Keycloak.
+async fn authorize(
+    keycloak: &KeycloakTestContainer,
+    jar: &mut CookieJar,
+) -> Result<Authorization, TestError> {
     let client = baukit_test::test_http_client()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
@@ -274,26 +305,30 @@ async fn authorize(keycloak: &KeycloakTestContainer) -> Result<Authorization, Te
             ("code_challenge_method", "S256"),
         ],
     )?;
-    let page = client.get(authorization).send().await?;
-    let cookies = page
-        .headers()
-        .get_all(SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok()?.split(';').next())
-        .collect::<Vec<_>>()
-        .join("; ");
-    let action = login_form_action(&page.text().await?)?;
-    let callback = client
-        .post(action)
-        .header(COOKIE, cookies)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(form(&[
-            ("username", USERNAME),
-            ("password", PASSWORD),
-            ("credentialId", ""),
-        ]))
+    let page = client
+        .get(authorization)
+        .header(COOKIE, jar.header())
         .send()
         .await?;
+    jar.take(&page);
+    let callback = if page.status().is_redirection() {
+        page
+    } else {
+        let action = login_form_action(&page.text().await?)?;
+        let callback = client
+            .post(action)
+            .header(COOKIE, jar.header())
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(form(&[
+                ("username", USERNAME),
+                ("password", PASSWORD),
+                ("credentialId", ""),
+            ]))
+            .send()
+            .await?;
+        jar.take(&callback);
+        callback
+    };
     let location = callback
         .headers()
         .get(LOCATION)
@@ -351,7 +386,15 @@ fn cookie_of(response: &Response) -> Result<String, TestError> {
 }
 
 async fn exchange(fixture: &Fixture) -> Result<(String, Value), TestError> {
-    let authorization = authorize(&fixture.keycloak).await?;
+    exchange_in(fixture, &mut CookieJar::default(), None).await
+}
+
+async fn exchange_in(
+    fixture: &Fixture,
+    jar: &mut CookieJar,
+    previous: Option<&str>,
+) -> Result<(String, Value), TestError> {
+    let authorization = authorize(&fixture.keycloak, jar).await?;
     let body = serde_json::json!({
         "code": authorization.code,
         "codeVerifier": authorization.verifier,
@@ -359,7 +402,7 @@ async fn exchange(fixture: &Fixture) -> Result<(String, Value), TestError> {
     });
     let response = send(
         &fixture.app,
-        session_request("exchange", None, Some(&body))?,
+        session_request("exchange", previous, Some(&body))?,
     )
     .await?;
     assert_eq!(response.status(), StatusCode::OK);
@@ -590,6 +633,39 @@ async fn tabs_that_race_a_failed_commit_stay_signed_in_at_keycloak() -> TestResu
         .fetch_one(&fixture.pool)
         .await?;
     assert!(failed, "the first commit failed");
+    Ok(())
+}
+
+/// Keycloak answers the second sign-in by single sign-on, so both families share one session there.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_sign_in_during_the_retries_keeps_its_session_at_keycloak() -> TestResult {
+    let fixture = fixture(false).await?;
+    let mut jar = CookieJar::default();
+    let (first, _) = exchange_in(&fixture, &mut jar, None).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_rotations() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'the commit fails'; END $$;
+         CREATE CONSTRAINT TRIGGER refuse_rotations AFTER INSERT ON baukit_auth_browser_sessions
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+             WHEN (NEW.refresh_token IS NOT NULL AND NEW.family_id <> NEW.id)
+             EXECUTE FUNCTION refuse_rotations();",
+    )
+    .execute(&fixture.pool)
+    .await?;
+    let unstored = refresh(&fixture, &first).await?;
+    assert_eq!(unstored.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let (second, _) = exchange_in(&fixture, &mut jar, Some(&first)).await?;
+    sqlx::raw_sql("DROP TRIGGER refuse_rotations ON baukit_auth_browser_sessions")
+        .execute(&fixture.pool)
+        .await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let kept = refresh(&fixture, &second).await?;
+    assert_eq!(kept.status(), StatusCode::OK);
+    let ended = refresh(&fixture, &first).await?;
+    assert_eq!(ended.status(), StatusCode::UNAUTHORIZED);
     Ok(())
 }
 

@@ -16,7 +16,10 @@ before it. Settles F-11 and F-27.
 | `BackOff` | `reserve` finds another request's reservation: it ends its transaction and looks again, for up to a second, and then answers `503` |
 | `CommitStore` | `store`: insert successor, `mark_rotated`, `mark_presented`, delete the reservation, commit, `Set-Cookie`. After a failure `store_again` runs it, once `hold` took the locks and found the family alive |
 | `StoreFailed` | the commit or a statement before it fails after the IdP rotated. The request keeps the new token and tries again |
-| `StoreAbandoned` | `store_again` finds the family ended (`Held::Ended`), stores nothing and revokes the new token at the IdP |
+| `StoreAbandoned` | `store_again` finds the family ended (`Held::Ended`), stores nothing and revokes the new token at the IdP, unless `signed_in_since` finds a newer family of the user |
+| `Lapse` | the reservation of an owner that is alive but did not answer a challenge in time. The owner still has the token and stores it when the head is unrotated (`Lapsed::TakeUnrotated`) |
+| `nextFam` | the user's next family, and whether this one ended the IdP session that single sign-on lets the two share |
+| `SignInAgain` | `exchange` without this family's cookie, after a sign-out, a reuse or an erasure ended the family |
 | `Crash` | the process dies between the IdP rotation and the commit, or gives up after `LOST_RESPONSE_CAP` |
 | `CancelAfterRotate` | the request future dropped (client disconnect) after the IdP rotated |
 | `GraceLapse` | the 10 s grace passing |
@@ -34,8 +37,8 @@ Fixed design, which is the code since commit `fc8e89c7`: `refresh` runs the IdP 
 `tokio::spawn` task that survives cancellation. `CancelAfterRotate` does not exist there. The reservation came
 later, see "Failed commit after the IdP rotated".
 
-The next family after a `SignIn` is a run of its own, so `cookie` becomes 0 and this family ends there. A
-sign-in does not revoke the previous refresh token at the IdP. It stays valid there until the IdP expires it,
+The next family after a `SignIn` is a run of its own, so `cookie` becomes 0 and this family ends there. The
+model keeps only `nextFam` of it and assumes that both share one IdP session. A sign-in does not revoke the previous refresh token at the IdP. It stays valid there until the IdP expires it,
 but the revoked rows dropped their sealed copy, so nothing can send it any more.
 
 Not modelled: a presentation that fails because the IdP is down, which the service doesn't mark as used, `erase_subject_browser_sessions`, which waits for the open transactions of the subject (`erasure_tests.rs` covers it), and the purge of a family whose idle or absolute lifetime ended, because the
@@ -54,9 +57,11 @@ model has no clock.
 - `SignInEndsFamily`: after a second sign-in the first family is revoked or deleted.
 - `LogoutEndsFamily`: after a logout with any cookie of the family, the family is revoked or deleted, and the
   IdP refuses its token. While a reservation stands, only the request that made it knows the live token, and
-  `StoreAbandoned` revokes it. See "Logout after a lost response".
+  `StoreAbandoned` revokes it. Once the user signed in again it drops the token instead.
+  See "Logout after a lost response".
 - `EndedStaysEnded`: no row is stored after the family ended, also when a sign-out or a second sign-in falls
   between a failed commit and its retry.
+- `NextFamilyStays`: a request of the ended family does not revoke the IdP session that the next family uses.
 - `PurgeKeepsLiveFamily`: rows go only after a revocation or a logout.
 
 ## Configs
@@ -100,9 +105,14 @@ token 1. If the IdP had rotated, that refresh logs the user out, so `BffSessionF
 `HonestNeverLoggedOut` out. After a crash and a logout, token 2 stays valid at the IdP until it expires, but
 nobody has it.
 
-Not modelled: an owner that is alive but cannot reach the database for the 10 seconds after a challenge. It
-finds its reservation taken over and gives up, as after a `Crash`. The model has no clock and no `503`: a tab
-that backed off is `idle` and may begin again.
+An owner that is alive but cannot reach the database for the 10 seconds after a challenge loses its reservation
+the same way (`Lapse`), but keeps token 2. If nobody rotated the head by the time it comes back, it stores the
+token.
+
+Not modelled: an IdP call of the second owner that fails without reaching the IdP, a sign-in on another device
+before this family ended, and a sign-in whose commit comes after `StoreAbandoned` although its IdP login came
+before. In the last case the revocation can end the new session. The model has no clock and no `503`: a tab that
+backed off is `idle` and may begin again.
 
 `pending_rotation_tests.rs` checks the same in the code, in memory and on PostgreSQL.
 `tabs_that_race_a_failed_commit_stay_signed_in_at_keycloak` runs the schedule against Keycloak.

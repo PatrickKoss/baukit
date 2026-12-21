@@ -9,7 +9,8 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design = "fixed"` -> `Reserves == FALSE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ idpRevoked' = (idpRevoked \/ Reserves)` -> `/\ UNCHANGED idpRevoked`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
 \* Synced: fd5393588d0f378a36a5df2562703f6553b81ee0
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
@@ -26,7 +27,8 @@ CONSTANTS
     CapCanLapse,    \* so may the 5 minutes of LOST_RESPONSE_CAP
     CopiedCookies,  \* somebody who copied cookies refreshes with them
     CommitFails,    \* the commit of a rotated token may fail and is retried
-    ProcessDies     \* the process may end before it stored a rotated token
+    ProcessDies     \* the process may end before it stored a rotated token, or
+                    \* lose the database for longer than its reservation lasts
 
 ASSUME Design \in {"current", "second_family", "one_recovery", "unreserved", "fixed"}
 ASSUME /\ ResponseLoss \in BOOLEAN /\ GraceCanLapse \in BOOLEAN
@@ -64,15 +66,18 @@ VARIABLES
                   \* or "signin"
     presented,    \* tab -> row whose cookie the tab's running refresh brought
     pending,      \* tab whose reservation of the head stands, None or Lost
-    storedAfterEnd \* a row was stored after the family ended
+    storedAfterEnd, \* a row was stored after the family ended
+    nextFam       \* the user's next family: "none", "live", or "ended" when
+                  \* this one ended the IdP session that the two share
 
-ending == <<gone, left, storedAfterEnd>>
+ending == <<gone, left, storedAfterEnd, nextFam>>
 rotation == <<presented, pending>>
 grants == <<used, newestUsed, staleAccess>>
 
 vars == <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked, lock,
           cookie, pc, newTok, loggedOut, accessAfterRevoke, used, newestUsed,
-          staleAccess, gone, left, presented, pending, storedAfterEnd>>
+          staleAccess, gone, left, presented, pending, storedAfterEnd,
+          nextFam>>
 
 Init ==
     /\ idpCur = 1
@@ -95,6 +100,7 @@ Init ==
     /\ presented = [t \in Tabs |-> 0]
     /\ pending = None
     /\ storedAfterEnd = FALSE
+    /\ nextFam = "none"
 
 Ended == famRevoked \/ gone
 
@@ -221,7 +227,7 @@ CommitStore(t, delivered) ==
     /\ pending' = None
     /\ Unlock(t)
     /\ UNCHANGED <<idpCur, idpRevoked, famRevoked, newTok, loggedOut, presented,
-                   gone, left>>
+                   gone, left, nextFam>>
 
 \* The commit fails after the IdP rotated. The transaction and its locks are
 \* gone, and this request alone knows the new token. It tries again, first
@@ -235,18 +241,37 @@ StoreFailed(t) ==
                    cookie, newTok, loggedOut, accessAfterRevoke, rotation,
                    grants, ending>>
 
+\* signed_in_since: nobody signed in again since the family ended, so no other
+\* family can share its IdP session. Without a reservation the code only gave
+\* up.
+RevokesUnstored == Reserves /\ nextFam = "none"
+
 \* store_again finds that the family ended meanwhile. It stores nothing and
-\* revokes the new token at the IdP. Without a reservation it only gave up.
+\* revokes the new token at the IdP. Single sign-on gave the next family the
+\* same IdP session, so a revocation would end that one too.
 StoreAbandoned(t) ==
     /\ pc[t] = "retrying"
     /\ lock = None
     /\ Ended
     /\ pc' = [pc EXCEPT ![t] = "idle"]
     /\ pending' = None
-    /\ idpRevoked' = (idpRevoked \/ Reserves)
+    /\ idpRevoked' = (idpRevoked \/ RevokesUnstored)
+    /\ nextFam' = IF RevokesUnstored /\ nextFam = "live" THEN "ended" ELSE nextFam
     /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, famRevoked, lock, cookie,
                    newTok, loggedOut, accessAfterRevoke, presented, grants,
-                   ending>>
+                   gone, left, storedAfterEnd>>
+
+\* A request that cannot reach the database does not answer a challenge, and its
+\* reservation lapses while it still has the new token.
+\* trace: not observed (a lapse is no step of the service)
+Lapse(t) ==
+    /\ ProcessDies
+    /\ pc[t] = "retrying"
+    /\ pending = t
+    /\ pending' = Lost
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   lock, cookie, pc, newTok, loggedOut, accessAfterRevoke,
+                   presented, grants, ending>>
 
 \* The process ends before it stored the token, or it gives up. The database
 \* releases the locks. The reservation stays and lapses once another request
@@ -387,7 +412,7 @@ Logout(t, inCap) ==
     /\ left' = "logout"
     /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, lock, pc, newTok,
                    loggedOut, accessAfterRevoke, rotation, grants,
-                   storedAfterEnd>>
+                   storedAfterEnd, nextFam>>
 
 \* logout by somebody who copied a cookie the browser has replaced since. It
 \* ends the family, as a refresh with that copy would.
@@ -402,7 +427,7 @@ CopiedCookieLogout(k, inCap) ==
     /\ left' = "copied_logout"
     /\ UNCHANGED <<idpCur, nrows, rowTok, graceOpen, lock, cookie, pc, newTok,
                    loggedOut, accessAfterRevoke, rotation, grants,
-                   storedAfterEnd>>
+                   storedAfterEnd, nextFam>>
 
 \* exchange with this family's cookie: the insert of the next family revokes
 \* this one in the same transaction. The token stays valid at the IdP, but no
@@ -416,9 +441,22 @@ SignIn(t) ==
     /\ famRevoked' = (Design # "second_family")
     /\ cookie' = 0
     /\ left' = "signin"
+    /\ nextFam' = "live"
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, lock, pc,
                    newTok, loggedOut, accessAfterRevoke, rotation, grants,
                    gone, storedAfterEnd>>
+
+\* exchange after this family ended. The IdP may answer by single sign-on, so
+\* the next family has the same IdP session.
+\* trace: not observed (the exchange logs nothing for a family that is gone)
+SignInAgain ==
+    /\ Ended
+    /\ nextFam = "none"
+    /\ lock = None
+    /\ nextFam' = "live"
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   lock, cookie, pc, newTok, loggedOut, accessAfterRevoke,
+                   rotation, grants, gone, left, storedAfterEnd>>
 
 \* purge_browser_sessions: a revoked family goes once its retention passed.
 Purge ==
@@ -427,17 +465,18 @@ Purge ==
     /\ gone' = TRUE
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
                    lock, cookie, pc, newTok, loggedOut, accessAfterRevoke,
-                   rotation, grants, left, storedAfterEnd>>
+                   rotation, grants, left, storedAfterEnd, nextFam>>
 
 Next ==
     \/ \E t \in Tabs :
         \/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
         \/ CancelAfterRotate(t) \/ SignIn(t) \/ BackOff(t)
-        \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t)
+        \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t) \/ Lapse(t)
         \/ \E d \in BOOLEAN : CommitStore(t, d) \/ Logout(t, d)
     \/ \E k \in Rows :
         \/ GraceLapse(k) \/ LateDelivery(k) \/ CopiedCookieRefresh(k)
         \/ \E inCap \in BOOLEAN : CopiedCookieLogout(k, inCap)
+    \/ SignInAgain
     \/ Purge
 
 Spec == Init /\ [][Next]_vars
@@ -467,10 +506,13 @@ SignInEndsFamily == left = "signin" => Ended
 \* After a logout nobody can refresh the family, here or at the IdP: not the
 \* browser whose last responses got lost, and not a thief who holds the head.
 \* A rotated token that is not stored yet is known to one request alone, which
-\* revokes it.
+\* revokes it, or drops it once the user signed in again.
 LogoutEndsFamily ==
     left \in {"logout", "copied_logout"} =>
-        Ended /\ (idpRevoked \/ pending # None)
+        Ended /\ (idpRevoked \/ pending # None \/ nextFam # "none")
+
+\* Nothing that this family still does signs the user out of the next one.
+NextFamilyStays == nextFam # "ended"
 
 \* A rotation that finishes late brings no ended session back.
 EndedStaysEnded == ~storedAfterEnd

@@ -5,13 +5,17 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use super::{config::BrowserSessionConfigError, service::SessionError};
 
 /// How long a request waits for its turn, the same as a request in `baukit-http`'s queue.
-const QUEUE_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const QUEUE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The most rotated refresh tokens that wait in memory for the database at the same time.
+pub(crate) const MAX_LATE_STORES: usize = 256;
 
 /// Bounds the session requests that hold a database connection while they wait for something else.
 /// Together they always leave a connection of the pool, unless it has only one.
 pub(crate) struct ConnectionLimits {
     refreshes: Arc<Semaphore>,
     lock_waits: Arc<Semaphore>,
+    late_stores: Arc<Semaphore>,
 }
 
 impl ConnectionLimits {
@@ -40,6 +44,7 @@ impl ConnectionLimits {
         Ok(Self {
             refreshes,
             lock_waits,
+            late_stores: Arc::new(Semaphore::new(MAX_LATE_STORES)),
         })
     }
 
@@ -51,6 +56,11 @@ impl ConnectionLimits {
     /// Waits for the turn of a request that has to wait for a lock.
     pub(crate) async fn lock_wait(&self) -> Result<OwnedSemaphorePermit, SessionError> {
         enter(&self.lock_waits).await
+    }
+
+    /// A place among the [`MAX_LATE_STORES`], or `None` when all are taken.
+    pub(crate) fn late_store(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.late_stores).try_acquire_owned().ok()
     }
 }
 

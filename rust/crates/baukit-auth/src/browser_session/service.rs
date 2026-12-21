@@ -106,6 +106,8 @@ pub(crate) enum SessionError {
     InvalidIdpResponse(#[source] IdpError),
     #[error("the rotation of a browser session could not be reserved")]
     Reservation(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("the database took too long to store a rotated refresh token")]
+    StoreTimedOut,
     #[error("another request rotates the refresh token of this browser session")]
     RotationPending,
     #[error("too many browser session requests are waiting for the IdP or for a lock")]

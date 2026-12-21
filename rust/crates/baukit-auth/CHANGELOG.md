@@ -18,7 +18,8 @@ All notable changes to `baukit-auth` are documented here.
 - A failed JWKS fetch gives every request that needed it the same error, also during the cooldown. An unknown key ID gets that failure instead of `UnknownKeyId`.
 - A login or refresh whose session insert is abandoned halfway leaves the transaction open. Before, sqlx ended it, and later writes on the same transaction were stored one by one. No caller in this crate reuses a transaction after that.
 - A database error while a refresh stores the new refresh token no longer signs the user out when another tab refreshes at the same moment. The refresh reserves the session in the database before it calls the IdP, and other refreshes of that session wait for it. After a second they answer `503 unavailable` with `Retry-After: 1` and keep the cookie.
-- A refresh that cannot store the new token answers `503` and tries again in the background for up to 5 minutes, so a session survives a short database outage. A session that a sign-out, a sign-in or an erasure ends meanwhile stays ended, and the new token is revoked at the IdP.
+- A refresh that cannot store the new token answers `503` and tries again in the background for up to 5 minutes, so a session survives a short database outage. A session that a sign-out, a sign-in or an erasure ends meanwhile stays ended. The new token is revoked at the IdP unless the user signed in again, because single sign-on can give the new session the same IdP session.
+- At most 256 refreshes per process try again in the background, and an error that another attempt cannot help ends the attempts. A process that stops does not wait for them.
 - A commit that went through although the database reported an error no longer ends the session.
 - Each refresh makes one more commit. No migration is needed. Instances of older releases ignore the reservation, so the fix holds once every instance runs this release.
 

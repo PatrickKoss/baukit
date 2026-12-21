@@ -14,8 +14,7 @@ use tokio::{
     sync::{OwnedSemaphorePermit, oneshot},
     time::Instant,
 };
-use tracing::Instrument as _;
-
+use tracing::{Instrument as _, Span};
 use zeroize::Zeroizing;
 
 use super::{
@@ -23,19 +22,38 @@ use super::{
     Revoke, SessionAccess, SessionCredential, SessionError, SessionRow, SessionService,
     SessionStore, SessionTransaction, TokenSet, Tokens, Turn, after, idp_error, locked_match,
 };
-use crate::{VerificationError, browser_session::crypto};
+use crate::{
+    VerificationError,
+    browser_session::{connection_limits::QUEUE_TIMEOUT, crypto},
+};
 use baukit_resilience::startup::ErrorChain;
+
+mod retry;
+
+use retry::may_store_later;
 
 /// Attempts to store a rotated refresh token before the browser gets an answer.
 const STORE_ATTEMPTS: u32 = 3;
 const STORE_RETRY_DELAY: Duration = Duration::from_millis(50);
 /// Between the attempts after that answer.
 const LATE_STORE_DELAY: Duration = Duration::from_secs(1);
+/// How long one attempt may take. The outcome of a commit that takes longer is unknown, and the next
+/// attempt finds out.
+const STORE_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// How often, and how many times, a request looks again while another one's reservation stands.
 const RESERVATION_POLL: Duration = Duration::from_millis(25);
 const RESERVATION_POLLS: u32 = 40;
 /// How long the owner of a reservation has to answer a challenge.
 const CHALLENGE_WINDOW: Duration = Duration::from_secs(10);
+/// The longest time from the end of one attempt to the end of the next.
+const LATE_ATTEMPT_CYCLE: Duration = LATE_STORE_DELAY
+    .saturating_add(QUEUE_TIMEOUT)
+    .saturating_add(STORE_ATTEMPT_TIMEOUT);
+
+const _: () = assert!(
+    LATE_ATTEMPT_CYCLE.saturating_mul(2).as_millis() < CHALLENGE_WINDOW.as_millis(),
+    "an owner whose first attempt after a challenge hangs answers it with the next one"
+);
 
 /// The head that a presented cookie rotates.
 pub(super) struct Rotation {
@@ -77,8 +95,8 @@ pub(super) enum Step<T, R = Rotation> {
 /// It looks like a replaced row whose cookie nobody has, so everything that ends, erases or purges
 /// the family takes it along, and no release reads it as a session. Its id follows from the head's.
 /// `idle_expires_at` is the head's until another request challenges the reservation, and the end of
-/// the challenge after that. An owner that lives withdraws the challenge, so only the reservation
-/// of a process that died lapses.
+/// the challenge on the database's clock after that. An owner that reaches the database withdraws
+/// the challenge.
 struct Reservation(SessionRow);
 
 impl Reservation {
@@ -100,12 +118,14 @@ impl Reservation {
         })
     }
 
+    /// The reservation of the head and the time on the database's clock.
     async fn of(
         transaction: &mut impl SessionTransaction,
         head: &SessionRow,
-    ) -> Result<Option<Self>, sqlx::Error> {
-        let row = transaction.lock(crypto::reservation_id(head.id)).await?;
-        Ok(row.map(Self))
+    ) -> Result<Option<(Self, Timestamp)>, sqlx::Error> {
+        let id = crypto::reservation_id(head.id);
+        let found = transaction.lock_timed(id).await?;
+        Ok(found.map(|(row, read_at)| (Self(row), read_at)))
     }
 
     async fn end(
@@ -124,12 +144,12 @@ impl Reservation {
         self.0.idle_expires_at != head.idle_expires_at
     }
 
-    fn lapsed(&self, now: Timestamp) -> bool {
-        now > self.0.idle_expires_at
+    fn lapsed(&self, head: &SessionRow, read_at: Timestamp) -> bool {
+        self.is_challenged(head) && read_at > self.0.idle_expires_at
     }
 
-    fn challenged(mut self, now: Timestamp) -> Self {
-        self.0.idle_expires_at = after(now, CHALLENGE_WINDOW).min(self.0.idle_expires_at);
+    fn challenged(mut self, read_at: Timestamp) -> Self {
+        self.0.idle_expires_at = after(read_at, CHALLENGE_WINDOW).min(self.0.idle_expires_at);
         self
     }
 
@@ -151,16 +171,31 @@ impl Reservation {
     }
 }
 
+/// Which head a request may go on with after its reservation lapsed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lapsed {
+    /// None. Another request may have sent the refresh token since.
+    GiveUp,
+    /// One that nobody rotated. The request has its successor's token and sends nothing.
+    TakeUnrotated,
+}
+
 /// What the owner of a reservation finds when it takes the family's locks again.
 enum Held<T> {
-    /// The head and the reservation stand, and nobody else gets the locks before `T` ends.
+    /// The head stands, and nobody else gets the locks before `T` ends.
     Open(T, Box<SessionRow>),
     /// An earlier commit that reported a failure went through.
     Stored,
-    /// A sign-out, a sign-in or an erasure ended the family.
-    Ended,
+    /// A sign-out, a sign-in, a reuse or an erasure ended the family.
+    Ended(T),
     /// The reservation lapsed, and another request rotated the head or is about to.
     Superseded,
+}
+
+/// The outcome of another attempt to store a rotation.
+enum Again {
+    Stored(Issued),
+    Ended { signed_in_again: bool },
 }
 
 /// What the IdP issued for a head, until it is stored.
@@ -180,6 +215,21 @@ impl Rotated {
     }
 }
 
+/// A rotation that is not stored although the browser has its answer.
+struct Unstored<'t> {
+    turn: Turn<'t>,
+    rotated: Box<Rotated>,
+    span: Span,
+}
+
+async fn in_time<T>(
+    attempt: impl Future<Output = Result<T, SessionError>>,
+) -> Result<T, SessionError> {
+    tokio::time::timeout(STORE_ATTEMPT_TIMEOUT, attempt)
+        .await
+        .unwrap_or(Err(SessionError::StoreTimedOut))
+}
+
 /// Where the request waits for the outcome. The browser may have gone away.
 struct Reply(oneshot::Sender<Result<Issued, SessionError>>);
 
@@ -191,17 +241,10 @@ impl Reply {
     }
 }
 
-const fn may_store_later(error: &SessionError) -> bool {
-    matches!(
-        error,
-        SessionError::Store(_) | SessionError::Reservation(_) | SessionError::Keys(_)
-    )
-}
-
 impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// Refreshes in a detached task, so a dropped request cannot lose a rotated token. The task
     /// holds its turn while a transaction is open during the IdP call. It outlives the answer when
-    /// the database does not take the rotated token at once.
+    /// the database does not take the rotated token at once, and then leaves the request's span.
     pub(crate) async fn refresh(
         self: &Arc<Self>,
         credential: &SessionCredential,
@@ -210,32 +253,51 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let service = Arc::clone(self);
         let credential = credential.clone();
         let (reply, outcome) = oneshot::channel();
-        let refresh = async move {
-            service
+        let request = Span::current();
+        let task = async move {
+            let unstored = service
                 .refresh_detached(&credential, turn, Reply(reply))
+                .instrument(request)
                 .await;
+            if let Some(Unstored {
+                mut turn,
+                rotated,
+                span,
+            }) = unstored
+            {
+                let store = service.store_late(&mut turn, &rotated);
+                store.instrument(span).await;
+            }
         };
-        tokio::spawn(refresh.in_current_span());
+        tokio::spawn(task.instrument(Span::none()));
         outcome.await.map_err(|_| SessionError::Interrupted)?
     }
 
+    /// Answers the browser, and returns the rotation that the database did not take by then.
     async fn refresh_detached(
         &self,
         credential: &SessionCredential,
         permit: OwnedSemaphorePermit,
         reply: Reply,
-    ) {
+    ) -> Option<Unstored<'_>> {
         if let Err(error) = self.load_keys().await {
-            return reply.send(Err(error));
+            reply.send(Err(error));
+            return None;
         }
         let mut turn = self.trace.turn().await;
         let (transaction, rotated) = match self.rotate_at_idp(&mut turn, credential).await {
-            Ok(Step::Served(issued)) => return reply.send(Ok(issued)),
+            Ok(Step::Served(issued)) => {
+                reply.send(Ok(issued));
+                return None;
+            }
             Ok(Step::Rotate(transaction, rotated)) => (transaction, rotated),
-            Err(error) => return reply.send(Err(error)),
+            Err(error) => {
+                reply.send(Err(error));
+                return None;
+            }
         };
         let head = &rotated.rotation.head;
-        let mut outcome = self.store(&turn, transaction, head, &rotated).await;
+        let mut outcome = in_time(self.store(&turn, transaction, head, &rotated)).await;
         if let Err(error) = &outcome
             && may_store_later(error)
         {
@@ -254,18 +316,31 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let unstored = matches!(&outcome, Err(error) if may_store_later(error));
         reply.send(outcome);
         drop(permit);
-        if unstored {
-            self.store_late(&mut turn, &rotated).await;
-        }
+        self.trace.pause(&mut turn);
+        unstored.then(|| {
+            let span = tracing::info_span!(parent: None, "store_rotated_refresh_token");
+            span.follows_from(Span::current());
+            Unstored {
+                turn,
+                rotated,
+                span,
+            }
+        })
     }
 
     /// Keeps trying after the browser got its answer. The browser still has the cookie of the
     /// presented row, which can fetch the result for [`LOST_RESPONSE_CAP`].
     ///
     /// Each attempt takes a turn of its own, so tokens that nobody can store do not keep other
-    /// sessions from refreshing.
+    /// sessions from refreshing. Past [`MAX_LATE_STORES`] of them it gives up at once.
+    ///
+    /// [`MAX_LATE_STORES`]: crate::browser_session::connection_limits::MAX_LATE_STORES
     async fn store_late(&self, turn: &mut Turn<'_>, rotated: &Rotated) {
         let family = rotated.rotation.head.family_id;
+        let Some(_place) = self.limits.late_store() else {
+            tracing::error!(family_id = %family, "dropped a rotated refresh token, because too many wait for the database");
+            return;
+        };
         let started = Instant::now();
         while started.elapsed() < LOST_RESPONSE_CAP {
             self.trace.pause(turn);
@@ -303,9 +378,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             Step::Served(issued) => return Ok(Step::Served(issued)),
             Step::Rotate((), rotation) => *rotation,
         };
-        let (transaction, head) = match self.hold(&rotation.head, &successor).await? {
+        let held = self.hold(&rotation.head, &successor, Lapsed::GiveUp);
+        let (transaction, head) = match held.await? {
             Held::Open(transaction, head) => (transaction, head),
-            Held::Ended => return Err(SessionError::SessionExpired),
+            Held::Ended(_) => return Err(SessionError::SessionExpired),
             Held::Stored | Held::Superseded => return Err(SessionError::RotationPending),
         };
         let refresh_token = match self.open(&head, REFRESH_TOKEN_FIELD).await {
@@ -315,7 +391,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 return Err(error);
             }
         };
-        let tokens = match self.idp.refresh(&refresh_token).await {
+        let mut tokens = match self.idp.refresh(&refresh_token).await {
             Ok(tokens) => tokens,
             Err(IdpError::InvalidGrant) => {
                 return Err(self.end_refused(turn, transaction, &rotation).await);
@@ -330,6 +406,14 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             self.trace.head_recovered(turn, family, presented).await;
         } else {
             self.trace.idp_rotated(turn, family, presented).await;
+        }
+        match self.refreshed_id_token(&head, &tokens).await {
+            Ok(Some(_)) => {}
+            Ok(None) => tokens.id_token = None,
+            Err(error) => {
+                self.release(transaction, &head).await;
+                return Err(error);
+            }
         }
         let rotated = Rotated {
             rotation,
@@ -361,10 +445,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             };
             let (head, now) = (&rotation.head, rotation.now);
             match Reservation::of(&mut transaction, head).await? {
-                Some(pending) if !pending.lapsed(now) => {
+                Some((pending, read_at)) if !pending.lapsed(head, read_at) => {
                     if polls == RESERVATION_POLLS {
                         if !pending.is_challenged(head) {
-                            pending.challenged(now).put(&mut transaction).await?;
+                            pending.challenged(read_at).put(&mut transaction).await?;
                             transaction.commit().await?;
                         }
                         return Err(SessionError::RotationPending);
@@ -391,23 +475,22 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         &self,
         head: &SessionRow,
         owner: &SessionCredential,
+        lapsed: Lapsed,
     ) -> Result<Held<S::Transaction>, SessionError> {
         loop {
             let mut transaction = self.store.begin(&SessionAccess::Presented(head.id)).await?;
-            let Some(head) = transaction.lock(head.id).await? else {
-                return Ok(Held::Ended);
+            let head = match transaction.lock(head.id).await? {
+                Some(head) if head.revoked_at.is_none() => head,
+                _ => return Ok(Held::Ended(transaction)),
             };
             if head.rotated_to == Some(owner.id) {
                 return Ok(Held::Stored);
-            }
-            if head.revoked_at.is_some() {
-                return Ok(Held::Ended);
             }
             if head.rotated_to.is_some() {
                 return Ok(Held::Superseded);
             }
             match Reservation::of(&mut transaction, &head).await? {
-                Some(reservation) if reservation.is_owned_by(owner) => {
+                Some((reservation, _)) if reservation.is_owned_by(owner) => {
                     if !reservation.is_challenged(&head) {
                         return Ok(Held::Open(transaction, Box::new(head)));
                     }
@@ -416,6 +499,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                         .put(&mut transaction)
                         .await?;
                     transaction.commit().await?;
+                }
+                _ if lapsed == Lapsed::TakeUnrotated => {
+                    return Ok(Held::Open(transaction, Box::new(head)));
                 }
                 _ => return Ok(Held::Superseded),
             }
@@ -466,26 +552,47 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
 
     /// Stores the rotation after a failed attempt, unless the family ended meanwhile. Nobody else
     /// knows the new token, so it is revoked here then.
+    ///
+    /// Not once the user signed in again. The IdP may answer that by single sign-on with the
+    /// session that this token belongs to, and revoking the token ends that session.
     async fn store_again(
         &self,
         turn: &Turn<'_>,
         rotated: &Rotated,
     ) -> Result<Issued, SessionError> {
+        let signed_in_again = match in_time(self.look_again(turn, rotated)).await? {
+            Again::Stored(issued) => return Ok(issued),
+            Again::Ended { signed_in_again } => signed_in_again,
+        };
+        let family = rotated.rotation.head.family_id;
+        self.trace.store_abandoned(turn, family).await;
+        if !signed_in_again {
+            let refresh_token = rotated.live_refresh_token().clone();
+            self.revoke_at_idp(Some(refresh_token)).await;
+        }
+        Err(SessionError::SessionExpired)
+    }
+
+    async fn look_again(&self, turn: &Turn<'_>, rotated: &Rotated) -> Result<Again, SessionError> {
         self.load_keys().await?;
         let head = &rotated.rotation.head;
-        match self.hold(head, &rotated.successor).await? {
-            Held::Open(transaction, head) => self.store(turn, transaction, &head, rotated).await,
+        let held = self.hold(head, &rotated.successor, Lapsed::TakeUnrotated);
+        match held.await? {
+            Held::Open(transaction, head) => self
+                .store(turn, transaction, &head, rotated)
+                .await
+                .map(Again::Stored),
             Held::Stored => {
                 self.trace
                     .committed(turn, head.family_id, rotated.successor.id)
                     .await;
-                Ok(self.issued(rotated))
+                Ok(Again::Stored(self.issued(rotated)))
             }
-            Held::Ended => {
-                self.trace.store_abandoned(turn, head.family_id).await;
-                self.revoke_at_idp(Some(rotated.live_refresh_token().clone()))
-                    .await;
-                Err(SessionError::SessionExpired)
+            Held::Ended(mut transaction) => {
+                let signed_in_again = transaction
+                    .signed_in_since(&head.subject, head.family_id, head.created_at)
+                    .await?;
+                Ok(Again::Ended { signed_in_again })
             }
             Held::Superseded => Err(SessionError::RotationPending),
         }
@@ -525,9 +632,8 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             tokens,
             ..
         } = rotated;
-        let verified_id_token = self.refreshed_id_token(head, tokens).await?;
         let previous_id_token = self.open_id_token(head).await?;
-        let id_token = verified_id_token.or(previous_id_token.as_ref());
+        let id_token = tokens.id_token.as_ref().or(previous_id_token.as_ref());
         let lifetimes = self.lifetimes(
             rotation.now,
             head.absolute_expires_at,

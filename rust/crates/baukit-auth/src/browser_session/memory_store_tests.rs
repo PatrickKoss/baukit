@@ -11,8 +11,14 @@ pub(super) struct MemoryStore {
     pub(super) failing_commits: Arc<AtomicUsize>,
     /// Reports that many commits of a new session row as failed although they go through.
     pub(super) lost_commits: Arc<AtomicUsize>,
+    /// Never answers that many commits of a new session row, and does not store them either.
+    pub(super) hanging_commits: Arc<AtomicUsize>,
+    /// Fails that many inserts of a reservation.
+    pub(super) failing_reservations: Arc<AtomicUsize>,
     /// Fails every transaction while set.
     pub(super) away: Arc<AtomicBool>,
+    /// The clock of the database, which every instance on the same rows reads.
+    pub(super) clock: Arc<FakeClock>,
     pub(super) connections: Arc<Semaphore>,
     pub(super) ring: MemoryKeyRingStore,
     pub(super) keys: ManagedKeys<MemoryKeyRingStore>,
@@ -34,10 +40,29 @@ impl MemoryStore {
             rows: Arc::default(),
             failing_commits: Arc::default(),
             lost_commits: Arc::default(),
+            hanging_commits: Arc::default(),
+            failing_reservations: Arc::default(),
             away: Arc::default(),
+            clock: Arc::new(FakeClock::new()),
             connections: connection_pool(),
             ring,
             keys,
+        })
+    }
+
+    /// Another instance on the same database, with a connection and failures of its own.
+    pub(super) fn peer(&self) -> Result<Self, TestError> {
+        Ok(Self {
+            rows: Arc::clone(&self.rows),
+            failing_commits: Arc::default(),
+            lost_commits: Arc::default(),
+            hanging_commits: Arc::default(),
+            failing_reservations: Arc::default(),
+            away: Arc::default(),
+            clock: Arc::clone(&self.clock),
+            connections: connection_pool(),
+            ring: self.ring.clone(),
+            keys: super::super::ring_tests::keys(self.ring.clone())?,
         })
     }
 
@@ -74,6 +99,9 @@ impl MemoryStore {
             guard,
             failing_commits: Arc::clone(&self.failing_commits),
             lost_commits: Arc::clone(&self.lost_commits),
+            hanging_commits: Arc::clone(&self.hanging_commits),
+            failing_reservations: Arc::clone(&self.failing_reservations),
+            clock: Arc::clone(&self.clock),
             away: Arc::clone(&self.away),
             stores_a_session: false,
             data_keys: stored.iter().map(|key| key.version).collect(),
@@ -87,6 +115,9 @@ pub(super) struct MemoryTransaction {
     working: BTreeMap<Uuid, SessionRow>,
     failing_commits: Arc<AtomicUsize>,
     lost_commits: Arc<AtomicUsize>,
+    hanging_commits: Arc<AtomicUsize>,
+    failing_reservations: Arc<AtomicUsize>,
+    clock: Arc<FakeClock>,
     away: Arc<AtomicBool>,
     stores_a_session: bool,
     data_keys: Vec<i32>,
@@ -132,10 +163,38 @@ impl SessionTransaction for MemoryTransaction {
         std::future::ready(Ok(self.working.get(&id).cloned()))
     }
 
+    fn lock_timed(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<(SessionRow, Timestamp)>, sqlx::Error>> + Send {
+        let read_at = self.clock.now();
+        let row = self.working.get(&id).cloned();
+        std::future::ready(Ok(row.map(|row| (row, read_at))))
+    }
+
+    fn signed_in_since(
+        &mut self,
+        subject: &str,
+        family_id: Uuid,
+        since: Timestamp,
+    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send {
+        std::future::ready(Ok(self.working.values().any(|row| {
+            row.subject == subject
+                && row.id == row.family_id
+                && row.family_id != family_id
+                && row.created_at >= since
+                && row.revoked_at.is_none()
+        })))
+    }
+
     fn insert(
         &mut self,
         row: &SessionRow,
     ) -> impl Future<Output = Result<(), RowWriteError>> + Send {
+        if is_reservation(row) && take_one(&self.failing_reservations) {
+            let cause = sqlx::Error::PoolTimedOut;
+            return std::future::ready(Err(RowWriteError::Other(Box::new(cause))));
+        }
         let version = row.tokens.as_ref().map(|tokens| tokens.key_version);
         if version.is_some_and(|version| !self.data_keys.contains(&version)) {
             return std::future::ready(Err(RowWriteError::KeyGone));
@@ -213,15 +272,19 @@ impl SessionTransaction for MemoryTransaction {
         std::future::ready(Ok(head))
     }
 
-    fn commit(mut self) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
+    async fn commit(mut self) -> Result<(), sqlx::Error> {
         let away = self.away.load(Ordering::SeqCst);
         if away || (self.stores_a_session && take_one(&self.failing_commits)) {
-            return std::future::ready(Err(sqlx::Error::PoolTimedOut));
+            return Err(sqlx::Error::PoolTimedOut);
+        }
+        if self.stores_a_session && take_one(&self.hanging_commits) {
+            drop(self);
+            return std::future::pending().await;
         }
         *self.guard = std::mem::take(&mut self.working);
         if self.stores_a_session && take_one(&self.lost_commits) {
-            return std::future::ready(Err(sqlx::Error::WorkerCrashed));
+            return Err(sqlx::Error::WorkerCrashed);
         }
-        std::future::ready(Ok(()))
+        Ok(())
     }
 }

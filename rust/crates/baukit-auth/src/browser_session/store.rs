@@ -165,6 +165,18 @@ pub trait SessionTransaction: Send {
         &mut self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send;
+    /// Like [`Self::lock`], with the time that the database's clock shows.
+    fn lock_timed(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<(SessionRow, Timestamp)>, sqlx::Error>> + Send;
+    /// Whether the subject has a live family besides `family_id` that began at `since` or later.
+    fn signed_in_since(
+        &mut self,
+        subject: &str,
+        family_id: Uuid,
+        since: Timestamp,
+    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send;
     /// Inserts a new row. A refused data key leaves the transaction usable.
     fn insert(
         &mut self,
@@ -298,6 +310,13 @@ struct StoredRow {
     grace_until: Option<SqlTimestamp>,
 }
 
+#[derive(sqlx::FromRow)]
+struct TimedRow {
+    #[sqlx(flatten)]
+    row: StoredRow,
+    read_at: SqlTimestamp,
+}
+
 impl From<StoredRow> for SessionRow {
     fn from(row: StoredRow) -> Self {
         let tokens = sealed_tokens(
@@ -352,6 +371,41 @@ impl SessionTransaction for PostgresSessionTransaction {
         .fetch_optional(&mut *self.transaction)
         .await?;
         Ok(row.map(SessionRow::from))
+    }
+
+    async fn lock_timed(
+        &mut self,
+        id: Uuid,
+    ) -> Result<Option<(SessionRow, Timestamp)>, sqlx::Error> {
+        let timed: Option<TimedRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            ", clock_timestamp() AS read_at
+                 FROM baukit_auth_browser_sessions WHERE id = $1 FOR UPDATE"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *self.transaction)
+        .await?;
+        Ok(timed.map(|timed| (timed.row.into(), timed.read_at.to_jiff())))
+    }
+
+    async fn signed_in_since(
+        &mut self,
+        subject: &str,
+        family_id: Uuid,
+        since: Timestamp,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM baukit_auth_browser_sessions
+                 WHERE subject = $1 AND id = family_id AND family_id <> $2
+                     AND created_at >= $3 AND revoked_at IS NULL)",
+        )
+        .bind(subject)
+        .bind(family_id)
+        .bind(since.to_sqlx())
+        .fetch_one(&mut *self.transaction)
+        .await
     }
 
     async fn insert(&mut self, row: &SessionRow) -> Result<(), RowWriteError> {

@@ -756,18 +756,32 @@ and until the commit only one request knows the new one. So the refresh commits
 a reservation row before it calls the IdP, and no other request sends the
 session's token while that row stands:
 
-- When the commit fails, the refresh tries twice more. If that fails too, it
-  answers `503` and goes on in the background about once a second, for up to
-  5 minutes. It holds no connection between the attempts. A browser that comes
-  back with the old cookie gets the stored result.
+- When the commit fails or takes longer than 2.5 seconds, the refresh tries
+  twice more. If that fails too, it answers `503` and goes on in the background
+  about once a second, for up to 5 minutes. It holds no connection between the
+  attempts. A browser that comes back with the old cookie within 5 minutes of
+  the refresh gets the stored result.
+- An error that another attempt cannot help, such as a violated constraint, ends
+  the attempts. The process keeps at most 256 tokens for the background and
+  drops the ones above that with an error in the log. The browser still has the
+  old cookie then, and the user signs in again if the IdP detects reuse.
 - Another refresh of the session waits up to a second for the result and then
   answers `503` with `Retry-After: 1`. The browser keeps its cookie.
 - A sign-out, a sign-in or an erasure ends the session at any time. The refresh
-  then stores nothing and revokes the new token at the IdP.
-- When the process that made the reservation is gone, the reservation lapses
-  10 seconds after another request waited for it in vain. If the IdP had rotated
-  by then, the new token is lost and the user signs in again. The same happens
-  when the database stays away for the whole 5 minutes.
+  then stores nothing and revokes the new token at the IdP, unless the user
+  signed in again since the session's last refresh. The IdP may have answered
+  that sign-in from its SSO session, and revoking the token would end the new
+  session too. The token that stays valid until the IdP expires it is stored
+  nowhere. A sign-in on another device counts as well.
+- The reservation lapses 10 seconds after another request waited for it in vain,
+  on the database's clock, unless its owner answers. The owner is a process that
+  is gone, or one that cannot reach the database, or one whose connection broke
+  during its IdP call. The other request then sends the old token. If the IdP
+  had rotated by then, the user signs in again. If that call did not reach the
+  IdP, the first owner can still store its token.
+- A process that stops does not wait for the background attempts. A token that
+  is not stored by then is lost, and so is one that the database does not take
+  for the whole 5 minutes.
 
 The reservation has `rotated_to` set and no tokens, like a replaced row, and
 needs no migration. An instance of a release before 0.51.4 ignores it during a

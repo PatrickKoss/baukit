@@ -75,6 +75,22 @@ impl SessionTransaction for StubTx {
         Ok(self.locked.clone())
     }
 
+    async fn lock_timed(
+        &mut self,
+        _id: Uuid,
+    ) -> Result<Option<(SessionRow, Timestamp)>, sqlx::Error> {
+        Ok(None)
+    }
+
+    async fn signed_in_since(
+        &mut self,
+        _subject: &str,
+        _family_id: Uuid,
+        _since: Timestamp,
+    ) -> Result<bool, sqlx::Error> {
+        Ok(false)
+    }
+
     async fn delete(&mut self, _subject: &str, _id: Uuid) -> Result<(), sqlx::Error> {
         Ok(())
     }

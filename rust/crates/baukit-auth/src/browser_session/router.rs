@@ -544,6 +544,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             }
             SessionError::Store(_)
             | SessionError::Reservation(_)
+            | SessionError::StoreTimedOut
             | SessionError::Keys(ManagedKeyError::Storage(_)) => {
                 tracing::error!(
                     error = &error as &dyn std::error::Error,
