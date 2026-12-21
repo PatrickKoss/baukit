@@ -99,6 +99,7 @@ class FakeTools:
 
     def env(self, **extra: str) -> dict[str, str]:
         env = scrubbed_env()
+        env.pop("CARGO_BUILD_JOBS", None)
         env.update(
             PATH=f"{self.bin}:{env['PATH']}",
             FAKE_LOG=str(self.log),
