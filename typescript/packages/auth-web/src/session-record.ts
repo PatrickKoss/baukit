@@ -5,6 +5,7 @@ export class SessionRecord {
   private readonly accountKey: string;
   private readonly generationKey: string;
   private readonly endedKey: string;
+  private readonly signInKey: string;
 
   public constructor(
     private readonly storage: Storage,
@@ -13,6 +14,7 @@ export class SessionRecord {
     this.accountKey = `${prefix}:account`;
     this.generationKey = `${prefix}:session-generation`;
     this.endedKey = `${prefix}:session-ended`;
+    this.signInKey = `${prefix}:session-sign-in`;
   }
 
   public account(): AccountHint | undefined {
@@ -39,15 +41,22 @@ export class SessionRecord {
     return next;
   }
 
+  /** The generation that began with the last sign-in. A refresh does not change it. */
+  public signIn(): number {
+    return this.read(this.signInKey);
+  }
+
+  public countSignIn(): void {
+    this.storage.setItem(this.signInKey, String(this.countIssued()));
+  }
+
   /** The generation that began when the backend last said that a session ended. */
   public ended(): number {
     return this.read(this.endedKey);
   }
 
-  public countEnded(): number {
-    const next = this.countIssued();
-    this.storage.setItem(this.endedKey, String(next));
-    return next;
+  public countEnded(): void {
+    this.storage.setItem(this.endedKey, String(this.countIssued()));
   }
 
   private read(key: string): number {

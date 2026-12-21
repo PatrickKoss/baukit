@@ -21,6 +21,11 @@ export interface VendorSignOut {
   readonly leave: () => Promise<void>;
 }
 
+interface RunningSignOut {
+  readonly result: Promise<boolean>;
+  readonly isLeaving: () => boolean;
+}
+
 /** The local side of a session that a vendor SDK owns and can move to another user on its own. */
 export class VendorSession {
   /** The user of the SDK session. `undefined` while nobody is signed in or after a local clear. */
@@ -29,7 +34,7 @@ export class VendorSession {
   /** Counts the changes to another account. A sign-out belongs to the account before the change. */
   private changes = 0;
   private endingFor: number | undefined;
-  private running: Promise<boolean> | undefined;
+  private running: RunningSignOut | undefined;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
   /** Lets the SDK session count again after a local clear. */
@@ -56,15 +61,23 @@ export class VendorSession {
 
   /**
    * Signs out as the steps say. A call during a running sign-out of the same account gets the result of
-   * that one. Resolves `false` when another account signed in meanwhile, which then stays signed in.
+   * that one, and `false` at once when the session already ended, as in `leave`. Resolves `false` when
+   * another account signed in meanwhile, which then stays signed in.
    */
   public signOut(steps: VendorSignOut): Promise<boolean> {
-    if (this.running !== undefined) return this.running;
-    const running = this.runSignOut(steps).finally(() => {
-      if (this.running === running) this.running = undefined;
+    if (this.running !== undefined) {
+      return this.running.isLeaving() ? Promise.resolve(false) : this.running.result;
+    }
+    let isLeaving = false;
+    const leave = () => {
+      isLeaving = true;
+      return steps.leave();
+    };
+    const result = this.runSignOut({ ...steps, leave }).finally(() => {
+      if (this.running?.result === result) this.running = undefined;
     });
-    this.running = running;
-    return running;
+    this.running = { result, isLeaving: () => isLeaving };
+    return result;
   }
 
   private async runSignOut({ load, end, ended, leave }: VendorSignOut): Promise<boolean> {

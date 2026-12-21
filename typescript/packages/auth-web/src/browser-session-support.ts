@@ -57,7 +57,7 @@ export interface SignedOutMessage {
 }
 
 export type SessionMessage = (({ readonly type: 'session' } & IssuedSession) | SignedOutMessage) & {
-  /** The session the message is about. Tabs of an older version do not send it. */
+  /** The sign-in that the message is about. Tabs of an older version do not send it. */
   readonly generation?: number;
 };
 

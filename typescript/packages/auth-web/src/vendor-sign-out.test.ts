@@ -110,6 +110,22 @@ describe.each([
     expect(client.hasSession()).toBe(false);
   });
 
+  it('does not wait for itself when onSignedOut signs out again', async () => {
+    const client = create();
+    await client.handleCallback();
+    const nested: boolean[] = [];
+
+    const logout = client.logout({
+      onSignedOut: async () => {
+        nested.push(await client.logout());
+      },
+    });
+
+    await expect(logout).resolves.toBe(true);
+    expect(nested).toEqual([false]);
+    expect(vendor.requests).toBe(1);
+  });
+
   it('can run again for the next account', async () => {
     const client = create();
     await client.handleCallback();
@@ -193,6 +209,52 @@ describe('Clerk sign-out while another account signs in', () => {
     await vi.advanceTimersByTimeAsync(LIMIT_MS);
     await expect(first).resolves.toBe(false);
     expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Clerk sign-outs of two accounts at the same time', () => {
+  /** Bob signs in and out while the request for alice still runs. */
+  async function twoSignOuts() {
+    const client = clerk();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    const [alice, bob] = [pending(), pending()];
+    vendor.answer = () => alice.promise;
+    const first = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.user = { id: 'bob' };
+    vendor.report?.();
+    vendor.answer = () => bob.promise;
+    const second = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    return { client, reasons, alice, bob, first, second };
+  }
+
+  it('sends one request for a double click after the earlier one ended', async () => {
+    const { client, alice, bob, first, second } = await twoSignOuts();
+    vendor.report = undefined;
+    alice.settle();
+    await expect(first).resolves.toBe(false);
+
+    const again = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    bob.settle();
+
+    await expect(Promise.all([second, again])).resolves.toEqual([true, true]);
+    expect(vendor.requests).toBe(2);
+  });
+
+  it('does not report the own sign-out as one from outside', async () => {
+    const { client, reasons, alice, bob, first, second } = await twoSignOuts();
+    alice.settle();
+    await expect(first).resolves.toBe(false);
+    bob.settle();
+
+    await expect(second).resolves.toBe(true);
+    expect(reasons).toEqual(['account_changed']);
+    expect(client.hasSession()).toBe(false);
   });
 });
 

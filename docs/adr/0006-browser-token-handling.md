@@ -118,3 +118,5 @@ API must share a registrable domain. A reload costs one refresh round trip.
   copied old cookie from signing the user out. A refresh with the same copy already did that, and a user
   whose session was taken over could not end it.
 - 2026-12-21: the browser redeems the code under the lock of refresh and logout. It waits 45 seconds at most.
+- 2026-12-21: a refresh answer no longer restores a session that another tab cleared during the request. A sign-in
+  that a reload stopped is reported by a flag in `sessionStorage`. The code and the verifier are not kept for it.

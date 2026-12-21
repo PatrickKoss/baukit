@@ -13,13 +13,14 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
-import { isRetryableStatus, LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
-import { OidcClient, type OidcClientConfig } from './oidc-client.js';
+import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
+import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
-import { requiredUrl } from './oidc-helpers.js';
+import { SessionBackend } from './session-backend.js';
 import { SessionHandoff } from './session-handoff.js';
+import { SessionOrder } from './session-order.js';
 import { SessionRecord } from './session-record.js';
-import { readIssuedSession, readJson } from './session-response.js';
+import { readJson } from './session-response.js';
 import {
   sessionExpiredEvent,
   type ClearSessionOptions,
@@ -28,7 +29,8 @@ import {
   type SessionExpiredEvent,
   type SessionExpiredListener,
 } from './session-events.js';
-import { SessionTurns, withAbort } from './session-turns.js';
+import { SessionTurns } from './session-turns.js';
+import { UnfinishedSignIn } from './unfinished-sign-in.js';
 
 export interface BrowserSessionClientConfig extends OidcClientConfig {
   /** Origin (and optional base path) of the backend that mounts `/auth/session`. */
@@ -37,22 +39,13 @@ export interface BrowserSessionClientConfig extends OidcClientConfig {
   readonly refreshLeewaySeconds?: number;
 }
 
-export const BROWSER_SESSION_PATH = '/auth/session';
-export const BROWSER_SESSION_HEADER = 'X-Baukit-Session';
-
 const DEFAULT_REFRESH_LEEWAY_SECONDS = 30;
 const MS_PER_SECOND = 1000;
 const HTTP_NO_CONTENT = 204;
-const HTTP_UNAUTHORIZED = 401;
-/** The refresh POST is aborted after this long so a hanging backend cannot hold the refresh lock. */
-export const REFRESH_TIMEOUT_MS = 10_000;
-/** As long as one logout attempt: the backend can wait for its lock and then for the identity provider. */
-const EXCHANGE_TIMEOUT_MS = 20_000;
-
-type SessionEndpoint = 'exchange' | 'refresh' | 'logout';
 
 interface RunningLogout {
   readonly subject: string | undefined;
+  readonly isEnded: () => boolean;
   readonly result: Promise<boolean>;
 }
 
@@ -68,9 +61,11 @@ interface MemoryToken extends IssuedSession {
 export class BrowserSessionClient {
   private readonly oidc: OidcClient;
   private readonly environment: BrowserSessionEnvironment;
-  private readonly sessionBaseUrl: string;
+  private readonly backend: SessionBackend;
   private readonly refreshLeewayMs: number;
   private readonly record: SessionRecord;
+  private readonly order: SessionOrder;
+  private readonly unfinished: UnfinishedSignIn;
   private readonly turns: SessionTurns;
   private readonly handoff = new SessionHandoff();
   private readonly channel: SessionChannel | undefined;
@@ -84,8 +79,6 @@ export class BrowserSessionClient {
   private revision = 0;
   /** Counts the sign-outs that began in this tab. */
   private clearings = 0;
-  /** The newest session this tab knows. */
-  private generation = 0;
 
   public constructor(
     config: BrowserSessionClientConfig,
@@ -93,10 +86,15 @@ export class BrowserSessionClient {
   ) {
     this.oidc = new OidcClient(config, environment);
     this.environment = environment;
-    this.sessionBaseUrl = `${requiredUrl(config.apiBaseUrl, 'API base URL').replace(/\/+$/u, '')}${BROWSER_SESSION_PATH}`;
+    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch);
     this.refreshLeewayMs = refreshLeewayMs(config.refreshLeewaySeconds);
     const prefix = this.oidc.storageKeyPrefix;
     this.record = new SessionRecord(environment.localStorage, prefix);
+    this.order = new SessionOrder(this.record);
+    this.unfinished = new UnfinishedSignIn(
+      environment.sessionStorage,
+      `${prefix}:unfinished-sign-in`,
+    );
     this.turns = new SessionTurns(environment.locks, `${prefix}:refresh`);
     this.subject = this.account()?.subject;
     this.channel = environment.openChannel?.(`${prefix}:session`);
@@ -117,7 +115,16 @@ export class BrowserSessionClient {
 
   /** `options` carries UI state and the registration entry, see {@link LoginOptions}. */
   public login(options: LoginOptions = {}): Promise<void> {
+    this.unfinished.end();
     return this.oidc.login(options);
+  }
+
+  /**
+   * True until `handleCallback()` takes the answer of the identity provider out of the page URL. Read it
+   * before that call to show that a sign-in finishes, because the call can take over a minute.
+   */
+  public hasCallback(): boolean {
+    return this.oidc.hasCallback();
   }
 
   /**
@@ -125,6 +132,10 @@ export class BrowserSessionClient {
    * for another tab that refreshes or signs out, so the late answer to that tab cannot delete the new
    * session cookie. When that tab still did not finish, for example because the browser froze it, the
    * sign-in goes on without the wait. The exchange itself lasts 20 seconds at most.
+   *
+   * Resolves `false` without a callback, and when this tab called `clearSession()` before the sign-in was
+   * done. Rejects with `token_exchange_failed` also on the first call after a reload that stopped a
+   * sign-in. The code cannot be used again then, and the account from before can still be signed in.
    */
   public handleCallback(): Promise<boolean> {
     this.callbackPromise ??= this.handleCallbackOnce();
@@ -194,7 +205,8 @@ export class BrowserSessionClient {
    * Repeats a 429 or 5xx twice, for 45 seconds at most. That includes the wait for another tab that
    * refreshes or signs out. When the backend still did not end the session, it rejects with
    * `logout_failed` and every tab stays signed in, also offline. A later call tries again. A call
-   * during a running logout gets the result of that one, and its options do not count.
+   * during a running logout gets the result of that one, and its options do not count. Once the session
+   * ended, as in `onSignedOut`, a call resolves `false` at once.
    *
    * It rejects also when another tab called only `clearSession()` meanwhile. The tabs then have no token,
    * but the backend session can go on. It succeeds without its own answer only when another tab learned from
@@ -205,12 +217,18 @@ export class BrowserSessionClient {
    */
   public logout(options: LogoutOptions = {}): Promise<boolean> {
     const running = this.runningLogout;
-    if (running !== undefined && !this.replaced(running.subject)) return running.result;
+    if (running !== undefined && !this.replaced(running.subject)) {
+      return running.isEnded() ? Promise.resolve(false) : running.result;
+    }
     const { subject } = this;
-    const result = this.endSession(subject, options).finally(() => {
+    let isEnded = false;
+    const onEnded = () => {
+      isEnded = true;
+    };
+    const result = this.endSession(subject, options, onEnded).finally(() => {
       if (this.runningLogout?.result === result) this.runningLogout = undefined;
     });
-    this.runningLogout = { subject, result };
+    this.runningLogout = { subject, isEnded: () => isEnded, result };
     return result;
   }
 
@@ -231,50 +249,53 @@ export class BrowserSessionClient {
   private async handleCallbackOnce(): Promise<boolean> {
     const callback = this.oidc.completeCallback();
     if (callback === undefined) {
+      if (this.unfinished.take()) throw new OidcError('token_exchange_failed');
       return false;
     }
-    const exchange = () =>
-      withAbort(EXCHANGE_TIMEOUT_MS, (signal) => this.exchange(callback, signal));
+    this.unfinished.begin();
+    const { clearings } = this;
+    const isCleared = () => this.clearings !== clearings;
+    const exchange = () => this.exchange(callback, isCleared);
     const turn = await this.turns.takeWithin(LOGOUT_TIMEOUT_MS, exchange);
-    if (!turn.granted) await exchange();
+    return turn.granted ? turn.value : exchange();
+  }
+
+  /** Returns whether the account is signed in. A clearing in this tab stops the sign-in. */
+  private async exchange(
+    callback: AuthorizationCallback,
+    isCleared: () => boolean,
+  ): Promise<boolean> {
+    if (isCleared()) return false;
+    const session = await this.backend.exchange(callback, () => {
+      this.unfinished.end();
+    });
+    if (isCleared()) return false;
+    this.accept(session, { newSignIn: true });
+    this.oidc.confirmFreshLogin();
     return true;
   }
 
-  private async exchange(callback: object, signal: AbortSignal): Promise<void> {
-    const { clearings } = this;
-    let response: Response;
-    try {
-      response = await this.post('exchange', callback, signal);
-    } catch {
-      throw new OidcError('token_exchange_failed');
-    }
-    if (!response.ok) {
-      throw new OidcError('token_exchange_failed', { status: response.status });
-    }
-    const session = await readIssuedSession(response).catch((error: unknown) => {
-      throw signal.aborted ? new OidcError('token_exchange_failed') : error;
-    });
-    if (this.clearings !== clearings) return;
-    this.accept(session, { newSignIn: true });
-    this.oidc.confirmFreshLogin();
-  }
-
-  private async endSession(subject: string | undefined, options: LogoutOptions): Promise<boolean> {
+  private async endSession(
+    subject: string | undefined,
+    options: LogoutOptions,
+    onEnded: () => void,
+  ): Promise<boolean> {
     this.oidc.requireFreshLogin();
     const endedBefore = this.record.ended();
     const isEnded = () => this.record.ended() > endedBefore;
     const answer = await requestLogout({
-      send: (signal) => this.post('logout', undefined, signal),
+      send: (signal) => this.backend.logout(signal),
       now: () => this.environment.now(),
       takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
       replaced: () => this.replaced(subject) || (isEnded() && this.account() !== undefined),
       endedElsewhere: isEnded,
       end: () => {
-        this.generation = this.record.countEnded();
+        this.record.countEnded();
         this.clearSession();
       },
     });
     if (answer.status === 'replaced') return false;
+    onEnded();
     await options.onSignedOut?.();
     const { response } = answer;
     if (response === undefined || response.status === HTTP_NO_CONTENT) return false;
@@ -315,7 +336,7 @@ export class BrowserSessionClient {
       }
     }
     try {
-      return await withAbort(REFRESH_TIMEOUT_MS, (signal) => this.refresh(signal));
+      return await this.refresh();
     } catch (error) {
       return this.unexpiredTokenOr(error);
     }
@@ -331,35 +352,36 @@ export class BrowserSessionClient {
     throw error;
   }
 
-  private async refresh(signal: AbortSignal): Promise<string | undefined> {
+  private async refresh(): Promise<string | undefined> {
     const revision = this.revision;
-    let response: Response;
-    try {
-      response = await this.post('refresh', undefined, signal);
-    } catch {
-      throw new OidcError('refresh_failed', { retryable: true });
-    }
-    if (response.status === HTTP_UNAUTHORIZED) {
-      if (this.revision === revision) {
-        this.generation = this.record.countEnded();
-        this.expire('refresh_rejected');
-      }
-      return this.token?.accessToken;
-    }
-    if (!response.ok) {
-      throw new OidcError('refresh_failed', {
-        status: response.status,
-        retryable: isRetryableStatus(response.status),
-      });
-    }
-    const session = await readIssuedSession(response).catch((error: unknown) => {
-      throw signal.aborted ? new OidcError('refresh_failed', { retryable: true }) : error;
-    });
+    const session = await this.backend.refresh();
     if (this.revision !== revision) {
       return this.token?.accessToken;
     }
+    if (session === undefined) this.record.countEnded();
+    if (this.account() === undefined) {
+      return this.followClearing(revision);
+    }
+    if (session === undefined) {
+      this.expire('refresh_rejected');
+      return undefined;
+    }
     this.accept(session, { newSignIn: false });
     return session.accessToken;
+  }
+
+  /**
+   * Without an account in the storage nobody is signed in, so the answer must not bring the account back.
+   * The message of the tab that cleared it says why. None comes when the person cleared the site's data,
+   * and every other tab finds that out on its own.
+   */
+  private async followClearing(revision: number): Promise<string | undefined> {
+    await this.handoff.next();
+    if (this.revision === revision && this.account() === undefined) {
+      this.clearLocal();
+      this.notify(sessionExpiredEvent('signed_out'));
+    }
+    return this.token?.accessToken;
   }
 
   private accept(issued: IssuedSession, options: { readonly newSignIn: boolean }): void {
@@ -369,9 +391,11 @@ export class BrowserSessionClient {
       subject: issued.subject,
     };
     const accountChanged = this.remember(session);
-    this.generation = this.record.countIssued();
+    if (options.newSignIn) this.record.countSignIn();
+    else this.record.countIssued();
+    this.order.hold();
     const hint = this.account();
-    if (options.newSignIn || hint?.subject !== session.subject) {
+    if (options.newSignIn || (hint !== undefined && hint.subject !== session.subject)) {
       this.record.setAccount({ subject: session.subject, signedInAt: this.environment.now() });
     }
     this.broadcast({
@@ -400,11 +424,11 @@ export class BrowserSessionClient {
   }
 
   private receive(message: SessionMessage | undefined): void {
-    if (message === undefined || this.isOutdated(message)) {
+    if (message === undefined || this.order.isOutdated(message)) {
       return;
     }
-    this.generation = message.generation ?? this.record.generation();
     if (message.type === 'session') {
+      this.order.hold(message.generation);
       const accountChanged = this.remember(message);
       this.handoff.arrived();
       if (accountChanged) {
@@ -412,18 +436,12 @@ export class BrowserSessionClient {
       }
       return;
     }
+    this.order.end(message.generation);
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;
     this.handoff.arrived();
     this.notify(signedOutEvent(message));
-  }
-
-  /** A message can arrive after the tab already holds a newer session. */
-  private isOutdated({ generation }: SessionMessage): boolean {
-    return (
-      generation !== undefined && generation < Math.min(this.generation, this.record.generation())
-    );
   }
 
   private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
@@ -437,6 +455,8 @@ export class BrowserSessionClient {
 
   private clearLocal(): void {
     this.clearings += 1;
+    this.order.end();
+    this.unfinished.end();
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;
@@ -455,27 +475,12 @@ export class BrowserSessionClient {
   }
 
   private broadcast(message: SessionMessage): void {
-    const generation = Math.max(this.generation, this.record.generation());
-    this.channel?.postMessage({ ...message, generation });
+    this.channel?.postMessage({ ...message, generation: this.order.latest() });
   }
 
   private isFresh(token: MemoryToken): boolean {
     const window = Math.min(this.refreshLeewayMs, (token.expiresAt - token.receivedAt) / 2);
     return token.expiresAt > this.environment.now() + window;
-  }
-
-  private post(endpoint: SessionEndpoint, body?: object, signal?: AbortSignal): Promise<Response> {
-    return this.environment.fetch(`${this.sessionBaseUrl}/${endpoint}`, {
-      method: 'POST',
-      ...(signal === undefined ? {} : { signal }),
-      credentials: 'include',
-      cache: 'no-store',
-      headers:
-        body === undefined
-          ? { [BROWSER_SESSION_HEADER]: '1' }
-          : { [BROWSER_SESSION_HEADER]: '1', 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
   }
 }
 
