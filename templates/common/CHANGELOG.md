@@ -12,6 +12,7 @@
 - Android QA builds and the native workflow give the Gradle JVM 4 GiB of heap and 1.5 GiB of metaspace, so Kotlin no longer runs out of memory in apps with many native modules. Remove your own `org.gradle.jvmargs` from `qa_gradle_args` unless it is larger. Copy `mobile/scripts/qa/build-android.sh` and `.github/workflows/native.yml`.
 - Maestro flows get `BAUKIT_QA_SHARD_ID`, from 1, and `BAUKIT_QA_SHARD_INDEX`, from 0. Maestro sets its own `MAESTRO_SHARD_ID` to 1 in every shard, so replace it wherever it picks a user or data. Copy `mobile/scripts/qa/run-maestro.sh`.{% if context.auth_enabled %} With session bootstrap all shards share the session of `BAUKIT_QA_USERNAME`. For one user per shard, use the `qa_maestro_env` hook shown in `local.sh.example` and add the users to the realm.
 - The Maestro sign-in token names the `localhost` issuer that the backend expects. Keep `KC_HOSTNAME` on localhost in Compose, and let tools that request tokens themselves use localhost too.{% endif %}
+- `useGoUp` from `@baukit/navigation/expo-router` also works on a screen below `Tabs` whose folder has no `Stack` layout. Before, the button did nothing there and logged no message. The new package version is enough. A nested `Stack` you added as a workaround can stay.
 {% endif %}
 ## [0.51.3] - 2026-12-20
 
