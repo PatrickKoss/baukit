@@ -23,6 +23,7 @@ mod key_rotation;
 mod keycloak;
 #[cfg(feature = "keycloak")]
 mod keycloak_http;
+mod lent_transaction;
 mod metrics_registration;
 mod operator_requeue;
 mod postgres;

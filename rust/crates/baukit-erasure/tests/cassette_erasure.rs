@@ -20,7 +20,7 @@ use profiles_product::Product;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef-test-key";
 
-fn record(layer: &CaptureLayer, request_id: &str, subject: &str) -> Result<(), Box<dyn Error>> {
+pub fn record(layer: &CaptureLayer, request_id: &str, subject: &str) -> Result<(), Box<dyn Error>> {
     layer.store().write(&Cassette {
         header: CassetteHeader {
             format: CASSETTE_FORMAT,
@@ -36,7 +36,7 @@ fn record(layer: &CaptureLayer, request_id: &str, subject: &str) -> Result<(), B
     Ok(())
 }
 
-fn capture_in(directory: &Path) -> Result<CaptureLayer, Box<dyn Error>> {
+pub fn capture_in(directory: &Path) -> Result<CaptureLayer, Box<dyn Error>> {
     let config = CaptureConfig {
         capture: true,
         directory: directory.to_path_buf(),

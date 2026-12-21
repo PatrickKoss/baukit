@@ -1,5 +1,5 @@
 use baukit_audit::{AuditAction, TransactionalAuditEvents};
-use baukit_core::clock::Clock;
+use baukit_core::{clock::Clock, savepoint::require_open_transaction};
 use baukit_jobs::{NewJob, PostgresJobStore};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -64,6 +64,7 @@ where
         self.audit_events()
             .record_in(transaction, action, store.clock().now())
             .await?;
+        require_open_transaction(transaction).await?;
         let IdentityRetention::Delete {
             provider_id,
             max_attempts,
