@@ -16,7 +16,7 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
-  /** Confirmed profile ID. A request of an earlier profile fails with `account_changed`. */
+  /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject?: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }

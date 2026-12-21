@@ -8,6 +8,7 @@ import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
 import { apiBaseUrl } from './api-base-url';
+import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { createAppTelemetry } from './telemetry';
@@ -36,7 +37,7 @@ export const telemetry = createAppTelemetry(apiBaseUrl);
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
   traceparentProvider: telemetry.traceparentProvider,
-  sessionSubject: () => authClient.session()?.subject,
+  sessionSubject: apiSessionSubject,
   baseUrl: apiBaseUrl,
   environment: __DEV__ ? 'development' : 'production',
   cooldown: apiCooldown,

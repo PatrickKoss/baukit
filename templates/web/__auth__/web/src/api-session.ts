@@ -1,6 +1,6 @@
 let confirmedProfileId: string | undefined;
 
-/** Binds API requests to the confirmed profile, so none goes out with the token of a newer one. */
+/** Binds API requests to the confirmed profile. It is unset until the server confirms the token. */
 export function setApiSessionSubject(profileId: string | undefined): void {
   confirmedProfileId = profileId;
 }
