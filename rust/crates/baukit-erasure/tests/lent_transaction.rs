@@ -21,7 +21,7 @@ use baukit_audit::{
     TransactionalAuditEvents,
 };
 use baukit_erasure::{
-    CassetteErasure, ErasureService, ErasureState, IdentityRetention, NoAccountDeleter,
+    CassetteErasure, ErasureService, ErasureState, ErasureStore as _, IdentityRetention, NoAccountDeleter,
     PgUnitOfWork, PostgresErasureStore, ProductErasure,
 };
 use baukit_telemetry::testing::TraceCapture;
@@ -391,5 +391,34 @@ async fn cassettes_stay_when_the_product_ended_the_transaction() -> TestResult {
             assert_eq!(std::fs::read_dir(directory.path())?.count(), 0);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_transaction_the_caller_began_is_checked_from_the_first_call_on() -> TestResult {
+    const HOOK: &str = "ProductErasure::erase";
+    let (_container, pool, store) = database().await?;
+    let product = profiles_product::Product;
+
+    let mut intact = PgUnitOfWork::new(pool.begin().await?);
+    store.require_open(&mut intact, HOOK).await?;
+    product.erase(&mut intact, SUBJECT).await?;
+    store.require_open(&mut intact, HOOK).await?;
+    drop(intact);
+    assert_eq!(stored(&pool).await?, untouched());
+
+    let capture = TraceCapture::install();
+    let mut ended = PgUnitOfWork::new(pool.begin().await?);
+    End::DroppedBegin.run(ended.connection()).await?;
+    assert!(store.require_open(&mut ended, HOOK).await.is_err());
+    assert_eq!(blamed(&capture), [HOOK]);
+    drop(ended);
+
+    let mut replaced = PgUnitOfWork::new(pool.begin().await?);
+    store.require_open(&mut replaced, HOOK).await?;
+    End::Sql("ROLLBACK; BEGIN").run(replaced.connection()).await?;
+    assert!(store.require_open(&mut replaced, HOOK).await.is_err());
+    assert_eq!(blamed(&capture), [HOOK, HOOK]);
     Ok(())
 }
