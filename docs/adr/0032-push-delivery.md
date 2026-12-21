@@ -49,10 +49,14 @@ owner for the same daily reminder.
   `Some(ClaimToken)` to the single winner. `release(claim, token)` frees it
   after a failed send only while that token still holds it, so a stale token
   releases nothing. `purge` deletes old claims in bounded batches.
-- A send may still run while its owner is erased. The PostgreSQL stores write a
-  claim or a pending ticket only while the owner has the device in
-  `push_devices`, under a per-owner lock that the erase functions take too. A
-  row that the owner's foreign key refuses counts as not stored.
+- A send may still run while its owner is erased. The PostgreSQL store writes a
+  pending ticket only while the owner has the device in `push_devices`. Claims
+  and tickets are written under a per-owner lock that the erase functions take
+  too. A row that the owner's foreign key refuses counts as not stored.
+- Every owner may claim, because recipients of web push have no row in
+  `push_devices`. The foreign key to the owner refuses a claim after the
+  erasure. A product without that key opts in to a device check with
+  `with_device_check`.
 - Who gets notified, when, the copy, quiet hours and channels stay in the
   product.
 
@@ -74,7 +78,8 @@ as [ADR 0026](0026-reference-sql-migrations.md) describes.
   `concurrent_registrations_never_overshoot_the_cap` and
   `concurrent_pollers_take_disjoint_batches`.
 - `rust/crates/baukit-push/tests/erasure.rs` and the TLA+ model `SendOnce`: no
-  claim and no ticket outlives an erasure.
+  ticket outlives an erasure, and no claim does with the foreign key or the
+  device check.
 - `rust/crates/baukit-push/tests/telemetry_redaction.rs` checks that tokens do
   not reach logs.
 - These run in the `rust-tests` gate step with `--include-ignored`.
@@ -100,5 +105,6 @@ grow one row per owner, kind and day, so products schedule `purge`.
 - 2026-11-25, `0e19e4a2`: `claim` returned `bool` before. It now returns a
   `ClaimToken`, and `release` needs that token.
 - 2026-12-14: a device without a session can remove its own registration.
-- 2026-12-21: `claim` and `record` need a registered device of the owner. Before
-  that a send that ended after an erasure stored the owner's rows again.
+- 2026-12-21: `record` needs the registered device of the owner, and `claim` can
+  check for one. Before that a send that ended after an erasure stored the
+  owner's rows again.

@@ -194,7 +194,7 @@ installation registers again with one. A claim made before 0006 has no
 
 A scheduled sender claims a `DeliveryClaim` keyed by owner, local date, and
 `DeliveryKind` before it sends. `claim` returns `None` when another worker
-already holds it or the owner has no registered device, and a `ClaimToken` otherwise. If the send fails before any
+already holds it, and a `ClaimToken` otherwise. If the send fails before any
 notification went out, `release` the claim with that token so a later run can try again. A
 `PushSendError` with `outcomes` means earlier chunks already went out: record them and keep the claim, because a
 retry would send those notifications twice. Event-driven senders do not need claims, which is why this is a
@@ -238,9 +238,9 @@ match sender.send(messages).await {
 
 A `DeliveryKind` is 1 to 64 bytes of `[a-z0-9_.-]` starting with a letter or
 digit. With `sqlx-postgres`, `PostgresDeliveryClaimStore` uses the table in
-`POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL` and looks for the owner's devices in
-`push_devices`. `erase_owner_delivery_claims` removes one owner's claims. Call it
-with `erase_owner_push_devices`, see [erasure during a send](#erasure-during-a-send).
+`POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL`. `erase_owner_delivery_claims`
+removes one owner's claims. Call it with `erase_owner_push_devices`, see
+[erasure during a send](#erasure-during-a-send).
 
 Claims grow by one row per owner, kind, and day. `DeliveryClaimStore::purge`
 deletes one bounded batch of claims for local dates before a cutoff, oldest
@@ -251,10 +251,20 @@ inside your own transaction, call `purge_delivery_claims` with the executor.
 ## Erasure during a send
 
 A worker may still claim, send or record tickets while the account is erased.
-`PostgresDeliveryClaimStore::claim` and `PostgresPendingReceiptStore::record` store
-a row only while the owner has a device in `push_devices`, so all three tables
-belong in one database. A write that a foreign key to the owner refuses stores
-nothing and is no error, and the tickets of other owners in the batch are recorded.
+
+- `PostgresPendingReceiptStore::record` stores a ticket only while the owner has the
+  token in `push_devices`, so both tables belong in one database.
+- `PostgresDeliveryClaimStore::claim` lets every owner claim, also one without a
+  device. What refuses a claim after the erasure is the foreign key from
+  `push_delivery_claims.owner_id` to your owner table: `claim` then returns `None`.
+  If you have no such key, build the store with
+  `PostgresDeliveryClaimStore::new(pool).with_device_check()`. Then only owners with a
+  row in `push_devices` can claim. Leave the check off when some recipients have no
+  such row, for example users with only a web push subscription. With neither, a late
+  claim leaves a row with the owner ID until the purge deletes it.
+
+A write that a foreign key to the owner refuses stores nothing and is no error, and the
+tickets of other owners in the batch are recorded.
 
 With `ON DELETE CASCADE` foreign keys on the three tables, deleting the owner row is
 enough. Without them, call `erase_owner_push_devices`, `erase_owner_delivery_claims`
@@ -262,9 +272,14 @@ and `erase_owner_pending_receipts` in one `READ COMMITTED` transaction, in any o
 The first call waits for a registration, claim or ticket that is being stored, and the
 calls delete it too. In separate transactions, call `erase_owner_push_devices` first.
 
-The memory stores do this when you give them the registry:
-`MemoryDeliveryClaimStore::new().with_registry(registry.clone())`, and the same on
-`MemoryPendingReceiptStore`. Without it they accept every owner.
+If the same transaction deletes the owner row, call the three functions before that
+delete. A running claim, ticket or registration holds the lock the functions wait for
+and waits for the owner row itself, so with the owner row deleted first PostgreSQL ends
+one of the two with a deadlock error.
+
+`MemoryPendingReceiptStore::new().with_registry(registry.clone())` skips tickets of
+unregistered tokens, as PostgreSQL does. `MemoryDeliveryClaimStore` has the same opt-in
+check, `with_device_check(registry.clone())`.
 
 ## Deferred receipts
 
@@ -315,6 +330,8 @@ then retry with `unsent` only, so nobody gets the same notification twice.
 minutes) after the send. A product that sends to several owners in one batch
 calls `accepted_receipts` per owner and passes the result to `record`.
 A ticket whose owner no longer has the token registered is skipped.
+With PostgreSQL, `record` commits once per owner. If it fails halfway, the tickets of earlier
+owners stay recorded, and you can repeat the call with the same receipts.
 `poll_pending_receipts` then does one bounded run:
 
 1. `take_due` takes up to `limit` due tickets and makes them due again one

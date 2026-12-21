@@ -440,29 +440,41 @@ async fn memory_stores_match_postgres_on_generated_streams() -> Result<(), TestE
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
-    assert_differential(
-        DifferentialConfig::default(),
-        generate,
-        async || {
-            sqlx::query("TRUNCATE push_devices, push_delivery_claims, push_pending_receipts")
-                .execute(&pool)
-                .await
-                .map_err(|error| error.to_string())?;
-            Ok::<_, String>(Driver::new(Stores {
-                registry: PostgresDeviceRegistry::new(pool.clone()).with_devices_per_owner(CAP),
-                claims: PostgresDeliveryClaimStore::new(pool.clone()),
-                receipts: PostgresPendingReceiptStore::new(pool.clone()),
-            }))
-        },
-        async || {
-            let registry = MemoryDeviceRegistry::new().with_devices_per_owner(CAP);
-            Ok::<_, String>(Driver::new(Stores {
-                claims: MemoryDeliveryClaimStore::new().with_registry(registry.clone()),
-                receipts: MemoryPendingReceiptStore::new().with_registry(registry.clone()),
-                registry,
-            }))
-        },
-    )
-    .await;
+    for device_check in [false, true] {
+        assert_differential(
+            DifferentialConfig::default(),
+            generate,
+            async || {
+                sqlx::query("TRUNCATE push_devices, push_delivery_claims, push_pending_receipts")
+                    .execute(&pool)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let claims = PostgresDeliveryClaimStore::new(pool.clone());
+                Ok::<_, String>(Driver::new(Stores {
+                    registry: PostgresDeviceRegistry::new(pool.clone()).with_devices_per_owner(CAP),
+                    claims: if device_check {
+                        claims.with_device_check()
+                    } else {
+                        claims
+                    },
+                    receipts: PostgresPendingReceiptStore::new(pool.clone()),
+                }))
+            },
+            async || {
+                let registry = MemoryDeviceRegistry::new().with_devices_per_owner(CAP);
+                let claims = MemoryDeliveryClaimStore::new();
+                Ok::<_, String>(Driver::new(Stores {
+                    claims: if device_check {
+                        claims.with_device_check(registry.clone())
+                    } else {
+                        claims
+                    },
+                    receipts: MemoryPendingReceiptStore::new().with_registry(registry.clone()),
+                    registry,
+                }))
+            },
+        )
+        .await;
+    }
     Ok(())
 }

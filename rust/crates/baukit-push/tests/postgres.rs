@@ -436,7 +436,7 @@ async fn account_erasure_removes_every_device_claim_and_pending_ticket() -> Resu
 async fn a_daily_claim_has_exactly_one_winner_until_released() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let claims = PostgresDeliveryClaimStore::new(pool.clone());
-    let alice = owner_with_devices(&pool, &["phone"]).await?;
+    let alice = owner(&pool).await?;
     let claim = DeliveryClaim::new(alice, date(27), DeliveryKind::new("training_reminder")?);
 
     let mut tasks = tokio::task::JoinSet::new();
@@ -478,7 +478,7 @@ async fn a_daily_claim_has_exactly_one_winner_until_released() -> Result<(), Tes
 async fn old_claims_purge_in_bounded_batches() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let claims = PostgresDeliveryClaimStore::new(pool.clone());
-    let alice = owner_with_devices(&pool, &["phone"]).await?;
+    let alice = owner(&pool).await?;
     let kind = DeliveryKind::new("daily_reminder")?;
     for day in [24, 25, 26, 27] {
         claims

@@ -1,14 +1,15 @@
 ----------------------------- MODULE SendOnceTrace -----------------------------
 (* Trace spec for SendOnce, fixed design. Each line is one answer of the claim
    store or the provider; held says whether the key has a claim afterwards, and
-   ticket whether the owner has a pending ticket.
+   ticket whether the owner has a pending ticket. guarded says whether the claim store
+   checks devices.
    Nothing is silent. See README.md. *)
 EXTENDS SendOnce
 
 VARIABLES l
 
 TraceSchema ==
-    [Claim |-> [args |-> {"worker"}, state |-> {"won", "held"}],
+    [Claim |-> [args |-> {"worker", "guarded"}, state |-> {"won", "held"}],
      SendAccepted |-> [args |-> {"worker"}, state |-> {"accepted"}],
      Record |-> [args |-> {"worker"}, state |-> {"ticket"}],
      SendRefused |-> [args |-> {"worker"}, state |-> {"accepted"}],
@@ -24,7 +25,7 @@ ASSUME TraceSchemaValid
 
 IsClaim ==
     /\ IsEvent("Claim")
-    /\ Claim(logline.args.worker)
+    /\ ClaimWith(logline.args.worker, logline.args.guarded)
     /\ Logged(logline.state, "won", claims' # claims)
     /\ Logged(logline.state, "held", held' # 0)
 

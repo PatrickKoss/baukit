@@ -230,8 +230,11 @@ impl DeviceRegistry for PostgresDeviceRegistry {
 ///
 /// Call it with [`erase_owner_delivery_claims`] and [`erase_owner_pending_receipts`] in one
 /// `READ COMMITTED` transaction, in any order. The first call waits for a registration, claim or
-/// ticket that is being stored, so the calls delete that row too. A send that ends later finds no
-/// device and stores nothing. In separate transactions, call this one first.
+/// ticket that is being stored, so the calls delete that row too. In separate transactions, call
+/// this one first.
+///
+/// A ticket recorded later finds no device and is skipped. A later claim is refused by the foreign
+/// key to the owner, or by [`PostgresDeliveryClaimStore::with_device_check`].
 ///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
@@ -259,18 +262,37 @@ where
 /// [`POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL`](crate::POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL).
 ///
 /// A claim is one `INSERT ... ON CONFLICT DO NOTHING` on the primary key
-/// `(owner_id, local_date, kind)`, so exactly one concurrent claimer wins. It needs a
-/// row of the owner in `push_devices`, so a claim after the owner's erasure stores nothing.
+/// `(owner_id, local_date, kind)`, so exactly one concurrent claimer wins.
+///
+/// A worker may still claim for an owner whose account was erased in the meantime. A foreign key
+/// from `owner_id` to the owner table refuses that row, and `claim` answers `None`. A product
+/// without that key turns on [`Self::with_device_check`].
 #[derive(Clone, Debug)]
 pub struct PostgresDeliveryClaimStore {
     pool: PgPool,
+    needs_device: bool,
 }
 
 impl PostgresDeliveryClaimStore {
-    /// Creates a claim store on the pool.
+    /// Creates a claim store on the pool. Every owner may claim.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            needs_device: false,
+        }
+    }
+
+    /// Lets only owners with a row in `push_devices` claim, so a claim after the owner's erasure
+    /// stores nothing. Everybody else gets `None`.
+    ///
+    /// Turn it on when `push_delivery_claims` has no foreign key to the owner. Leave it off when
+    /// some recipients are not in `push_devices`, such as users with only a web push
+    /// subscription: they would never win a claim.
+    #[must_use]
+    pub const fn with_device_check(mut self) -> Self {
+        self.needs_device = true;
+        self
     }
 
     async fn insert_claim(
@@ -295,7 +317,7 @@ impl PostgresDeliveryClaimStore {
         let inserted = sqlx::query(
             "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at, claim_id)
              SELECT $1, $2, $3, $4, $5
-             WHERE EXISTS (SELECT 1 FROM push_devices WHERE owner_id = $1)
+             WHERE NOT $6 OR EXISTS (SELECT 1 FROM push_devices WHERE owner_id = $1)
              ON CONFLICT (owner_id, local_date, kind) DO NOTHING",
         )
         .bind(claim.owner_id)
@@ -303,6 +325,7 @@ impl PostgresDeliveryClaimStore {
         .bind(claim.kind.as_str())
         .bind(claimed_at.to_sqlx())
         .bind(token.as_uuid())
+        .bind(self.needs_device)
         .execute(&mut *transaction)
         .await?
         .rows_affected();
@@ -365,8 +388,11 @@ impl DeliveryClaimStore for PostgresDeliveryClaimStore {
 
 /// Deletes every delivery claim of one owner and returns how many rows went.
 ///
-/// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction, so that a
-/// running send cannot store another one.
+/// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction. The first call
+/// waits for a claim that is being stored, so this one deletes it too.
+///
+/// A claim that starts after the erasure is refused by the foreign key to the owner, or by
+/// [`PostgresDeliveryClaimStore::with_device_check`]. Without both, its row stays.
 ///
 /// # Errors
 ///
@@ -458,7 +484,10 @@ pub fn purges(pool: &PgPool) -> Purges {
 /// [`POSTGRES_PUSH_PENDING_RECEIPTS_MIGRATION_SQL`](crate::POSTGRES_PUSH_PENDING_RECEIPTS_MIGRATION_SQL).
 ///
 /// `record` stores a ticket only while its owner has the token in `push_devices`,
-/// so a send that ends after the owner's erasure stores nothing.
+/// so a send that ends after the owner's erasure stores nothing. It commits the tickets of
+/// each owner in a transaction of their own. When it fails halfway, the tickets of earlier
+/// owners stay recorded. Repeat the call with the same receipts: recorded tickets are left
+/// unchanged and not counted again.
 ///
 /// `take_due` moves the rows it returns to the retry instant in the same
 /// statement and skips rows another poller has locked, so concurrent pollers

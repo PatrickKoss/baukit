@@ -3,7 +3,7 @@
 //! Three workers share one delivery claim, as scheduled sends do: claim, send, and release only
 //! what the provider certainly did not take. A release may lose its answer, and the worker then
 //! repeats it. Every second seed erases the owner, after a send ended and before its ticket is
-//! recorded, or late in the day. Each seed writes `SendOnce/<test>-<seed>.ndjson` under
+//! recorded, or late in the day. Every fourth seed claims without the device check. Each seed writes `SendOnce/<test>-<seed>.ndjson` under
 //! `BAUKIT_TRACE_DIR`, which `models/trace-check.sh` checks against `SendOnceTrace.tla`.
 
 use std::{error::Error, num::NonZeroU32, path::PathBuf};
@@ -34,7 +34,13 @@ async fn memory_claims_trace_matches_the_model() -> Result<(), TestError> {
     let mut accepted = 0;
     for seed in 1..=SEEDS {
         let registry = MemoryDeviceRegistry::new();
-        let claims = MemoryDeliveryClaimStore::new().with_registry(registry.clone());
+        let guarded = checks_devices(seed);
+        let claims = MemoryDeliveryClaimStore::new();
+        let claims = if guarded {
+            claims.with_device_check(registry.clone())
+        } else {
+            claims
+        };
         let receipts = MemoryPendingReceiptStore::new().with_registry(registry.clone());
         let rows = MemoryRows {
             registry: registry.clone(),
@@ -45,7 +51,10 @@ async fn memory_claims_trace_matches_the_model() -> Result<(), TestError> {
             "send_once_memory",
             seed,
             &registry,
-            &claims,
+            GuardedClaims {
+                store: &claims,
+                guarded,
+            },
             &receipts,
             &rows,
         )
@@ -62,16 +71,25 @@ async fn postgres_claims_trace_matches_the_model() -> Result<(), TestError> {
     let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     let registry = PostgresDeviceRegistry::new(pool.clone());
-    let claims = PostgresDeliveryClaimStore::new(pool.clone());
     let receipts = PostgresPendingReceiptStore::new(pool.clone());
-    let rows = PostgresRows(pool);
+    let rows = PostgresRows(pool.clone());
     let mut accepted = 0;
     for seed in 1..=SEEDS {
+        let guarded = checks_devices(seed);
+        let claims = PostgresDeliveryClaimStore::new(pool.clone());
+        let claims = if guarded {
+            claims.with_device_check()
+        } else {
+            claims
+        };
         accepted += run_day(
             "send_once_postgres",
             seed,
             &registry,
-            &claims,
+            GuardedClaims {
+                store: &claims,
+                guarded,
+            },
             &receipts,
             &rows,
         )
@@ -79,6 +97,16 @@ async fn postgres_claims_trace_matches_the_model() -> Result<(), TestError> {
     }
     assert!(accepted > 0, "no seed sent a message");
     Ok(())
+}
+
+/// Every fourth seed runs without the device check. Those seeds erase the owner too.
+fn checks_devices(seed: u64) -> bool {
+    !seed.is_multiple_of(4)
+}
+
+struct GuardedClaims<'a, C> {
+    store: &'a C,
+    guarded: bool,
 }
 
 /// Reads and erases what one adapter family stores for an owner.
@@ -158,7 +186,7 @@ async fn run_day(
     test: &str,
     seed: u64,
     registry: &impl DeviceRegistry,
-    store: &impl DeliveryClaimStore,
+    GuardedClaims { store, guarded }: GuardedClaims<'_, impl DeliveryClaimStore>,
     receipts: &impl PendingReceiptStore,
     rows: &impl OwnerRows,
 ) -> Result<u32, TestError> {
@@ -196,7 +224,7 @@ async fn run_day(
             Worker::Idle => {
                 let token = store.claim(claim.clone(), Timestamp::UNIX_EPOCH).await?;
                 trace_event!(sink, model: MODEL, node: name, event: "Claim",
-                    args: { worker: name },
+                    args: { worker: name, guarded: guarded },
                     state: { won: token.is_some(), held: rows.has_claim(&claim).await? });
                 token.map_or(Worker::Idle, Worker::Claimed)
             }
@@ -240,7 +268,8 @@ async fn run_day(
     trace_event!(sink, model: MODEL, node: "maintenance", event: "Purge",
         args: {}, state: { held: rows.has_claim(&claim).await? });
     sink.finish().await?;
-    assert!(accepted <= 1, "seed {seed} sent {accepted} messages");
+    let allowed = if guarded { 1 } else { 2 };
+    assert!(accepted <= allowed, "seed {seed} sent {accepted} messages");
     Ok(accepted)
 }
 

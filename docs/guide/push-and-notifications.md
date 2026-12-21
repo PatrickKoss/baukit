@@ -181,7 +181,7 @@ reads their receipts, invalidates dead tokens and deletes settled tickets. Loop 
 
 A daily reminder must not go out twice when two workers run. Claim a `DeliveryClaim` keyed
 by owner, local date and `DeliveryKind` before sending. `claim` returns `None` when another
-worker holds it or the owner has no registered device, and a `ClaimToken` otherwise. If the send fails before anything went out,
+worker holds it, and a `ClaimToken` otherwise. If the send fails before anything went out,
 `release` the claim with that token. On a `PushSendError` with `outcomes`, keep the claim. Claims grow by
 one row per owner, kind and day, and `baukit_push::purges` deletes them after 30 days. Event-driven pushes need no claims.
 
@@ -195,9 +195,18 @@ call these inside the product's `READ COMMITTED` erasure transaction:
 - `erase_owner_delivery_claims`
 - `erase_owner_pending_receipts`
 
-A push send may still run during the erasure. `claim` and `record` store a row only while the
-owner has a device in `push_devices`, and the first call waits for a row or registration that is
-being stored, so none stays behind. An owner without a device gets `None` from `claim`.
+Call them before you delete the owner row. A running claim or registration holds the lock they
+wait for and waits for the owner row itself, so in the other order PostgreSQL ends one of the two
+with a deadlock error.
+
+A push send may still run during the erasure. The first call waits for a row or registration that
+is being stored, and the calls delete it too. After the erasure:
+
+- `record` skips the ticket, because the owner no longer has the token in `push_devices`.
+- `claim` returns `None` when `push_delivery_claims` has the foreign key to your owner table.
+  Without that key, build the store with `PostgresDeliveryClaimStore::new(pool).with_device_check()`.
+  Then only owners with a row in `push_devices` can claim. Don't turn it on when you also claim for
+  users without such a row, for example users with only a web push subscription.
 
 On the client, unregister the push token as a pre-server hook of `eraseProductProfile`.
 [Erase user data and answer data subject requests](privacy.md) covers the rest.
@@ -268,8 +277,9 @@ plan changes. `outcome.status` is `complete`, `incomplete` or `superseded`.
 
 On the backend, `FakePushSender` records batches and scripts rejections with `reject`,
 `accept_without_receipt`, `settle_receipt` and `fail_with`. `MemoryDeviceRegistry`,
-`MemoryDeliveryClaimStore` and `MemoryPendingReceiptStore` follow the PostgreSQL rules once
-`with_registry` gives both stores the registry, and
+`MemoryDeliveryClaimStore` and `MemoryPendingReceiptStore` follow the PostgreSQL rules. Give the
+receipt store the registry with `with_registry`, and the claim store with `with_device_check` if
+the PostgreSQL store has that check. The test
 `tests/adapter_vs_fake.rs` in `baukit-push` replays generated command streams against both to keep
 them equal.
 

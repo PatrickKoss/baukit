@@ -12,7 +12,7 @@ use baukit_push::{
 };
 use baukit_test::PostgresTestContainer;
 use jiff::{Timestamp, civil::Date};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -36,7 +36,7 @@ impl Stores {
         let pool = PgPool::connect(container.connection_url()).await?;
         Ok(Self {
             registry: PostgresDeviceRegistry::new(pool.clone()),
-            claims: PostgresDeliveryClaimStore::new(pool.clone()),
+            claims: PostgresDeliveryClaimStore::new(pool.clone()).with_device_check(),
             receipts: PostgresPendingReceiptStore::new(pool.clone()),
             _container: container,
             pool,
@@ -70,7 +70,9 @@ impl Stores {
         for _ in 0..LOCK_POLLS {
             let blocked: i64 = sqlx::query_scalar(
                 "SELECT count(DISTINCT pid) FROM pg_locks
-                 WHERE NOT granted AND pid <> pg_backend_pid()",
+                 WHERE NOT granted AND pid <> pg_backend_pid() AND pid IN (
+                     SELECT pid FROM pg_stat_activity WHERE datname = current_database()
+                 )",
             )
             .fetch_one(&self.pool)
             .await?;
@@ -102,6 +104,34 @@ fn reminder(owner_id: Uuid) -> Result<DeliveryClaim, TestError> {
         Date::new(2026, 9, 27)?,
         DeliveryKind::new("daily_reminder")?,
     ))
+}
+
+/// Creates an owner table with the present owners and the foreign keys the migrations describe.
+async fn add_owner_keys(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE TABLE owners (id UUID PRIMARY KEY);
+         INSERT INTO owners SELECT owner_id FROM push_devices;
+         ALTER TABLE push_devices ADD FOREIGN KEY (owner_id)
+             REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE push_delivery_claims ADD FOREIGN KEY (owner_id)
+             REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE push_pending_receipts ADD FOREIGN KEY (owner_id)
+             REFERENCES owners (id) ON DELETE CASCADE;",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn delete_owner_row(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM owners WHERE id = $1")
+        .bind(owner_id)
+        .execute(connection)
+        .await?
+        .rows_affected())
 }
 
 async fn erase(pool: &PgPool, owner_id: Uuid) -> Result<(u64, u64, u64), sqlx::Error> {
@@ -191,31 +221,18 @@ async fn a_deleted_owner_row_does_not_fail_the_batch_of_other_owners() -> Result
     let stores = Stores::start().await?;
     let deleted = stores.owner_with_device().await?;
     let kept = stores.owner_with_device().await?;
-    sqlx::raw_sql(
-        "CREATE TABLE owners (id UUID PRIMARY KEY);
-         INSERT INTO owners SELECT owner_id FROM push_devices;
-         ALTER TABLE push_devices ADD FOREIGN KEY (owner_id)
-             REFERENCES owners (id) ON DELETE CASCADE;
-         ALTER TABLE push_delivery_claims ADD FOREIGN KEY (owner_id)
-             REFERENCES owners (id) ON DELETE CASCADE;
-         ALTER TABLE push_pending_receipts ADD FOREIGN KEY (owner_id)
-             REFERENCES owners (id) ON DELETE CASCADE;",
-    )
-    .execute(&stores.pool)
-    .await?;
+    add_owner_keys(&stores.pool).await?;
+    let claims = PostgresDeliveryClaimStore::new(stores.pool.clone());
 
     let mut erasure = stores.pool.begin().await?;
-    sqlx::query("DELETE FROM owners WHERE id = $1")
-        .bind(deleted)
-        .execute(&mut *erasure)
-        .await?;
+    delete_owner_row(&mut erasure, deleted).await?;
     let recorder = tokio::spawn({
         let store = stores.receipts.clone();
         let batch = vec![receipt(deleted)?, receipt(kept)?];
         async move { store.record(batch, NOW).await }
     });
     let claimer = tokio::spawn({
-        let store = stores.claims.clone();
+        let store = claims.clone();
         let claim = reminder(deleted)?;
         async move { store.claim(claim, NOW).await }
     });
@@ -224,8 +241,14 @@ async fn a_deleted_owner_row_does_not_fail_the_batch_of_other_owners() -> Result
 
     assert_eq!(recorder.await??, 1, "the other owner's ticket is recorded");
     assert_eq!(claimer.await??, None);
+    assert_eq!(
+        claims.claim(reminder(deleted)?, NOW).await?,
+        None,
+        "the key also refuses a claim that starts after the erasure"
+    );
+    assert!(claims.claim(reminder(kept)?, NOW).await?.is_some());
     assert_eq!(stores.rows_of(deleted).await?, (0, 0));
-    assert_eq!(stores.rows_of(kept).await?, (0, 1));
+    assert_eq!(stores.rows_of(kept).await?, (1, 1));
     Ok(())
 }
 
@@ -261,14 +284,7 @@ async fn a_row_written_during_the_erasure_goes_with_it() -> Result<(), TestError
     assert_eq!(stores.rows_of(recorded).await?, (0, 0));
 
     let claimed = stores.owner_with_device().await?;
-    let mut same_claim = stores.pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
-         VALUES ($1, DATE '2026-09-27', 'daily_reminder', now())",
-    )
-    .bind(claimed)
-    .execute(&mut *same_claim)
-    .await?;
+    let same_claim = hold_claim(&stores.pool, claimed).await?;
     let claimer = tokio::spawn({
         let store = stores.claims.clone();
         let claim = reminder(claimed)?;
@@ -285,6 +301,23 @@ async fn a_row_written_during_the_erasure_goes_with_it() -> Result<(), TestError
     assert_eq!(eraser.await??, (1, 0, 1));
     assert_eq!(stores.rows_of(claimed).await?, (0, 0));
     Ok(())
+}
+
+/// Opens a transaction that makes a claim of `owner_id`'s reminder wait, so that the claim holds the
+/// owner's lock until the transaction ends.
+async fn hold_claim(
+    pool: &PgPool,
+    owner_id: Uuid,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, TestError> {
+    let mut same_claim = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
+         VALUES ($1, DATE '2026-09-27', 'daily_reminder', now())",
+    )
+    .bind(owner_id)
+    .execute(&mut *same_claim)
+    .await?;
+    Ok(same_claim)
 }
 
 /// Opens a transaction that makes a registration of `owner_id`'s token wait, so that the
@@ -386,14 +419,7 @@ async fn a_claim_that_commits_during_an_erasure_of_the_claims_first_goes_with_it
 -> Result<(), TestError> {
     let stores = Stores::start().await?;
     let owner_id = stores.owner_with_device().await?;
-    let mut same_claim = stores.pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
-         VALUES ($1, DATE '2026-09-27', 'daily_reminder', now())",
-    )
-    .bind(owner_id)
-    .execute(&mut *same_claim)
-    .await?;
+    let same_claim = hold_claim(&stores.pool, owner_id).await?;
     let claimer = tokio::spawn({
         let store = stores.claims.clone();
         let claim = reminder(owner_id)?;
@@ -416,5 +442,76 @@ async fn a_claim_that_commits_during_an_erasure_of_the_claims_first_goes_with_it
 
     assert_eq!(eraser.await??, (1, 1));
     assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_owner_without_a_device_claims_unless_the_store_checks_devices() -> Result<(), TestError>
+{
+    let stores = Stores::start().await?;
+    let browser_only = Uuid::now_v7();
+    assert_eq!(
+        stores.claims.claim(reminder(browser_only)?, NOW).await?,
+        None
+    );
+
+    let claims = PostgresDeliveryClaimStore::new(stores.pool.clone());
+    let claimed = claims.claim(reminder(browser_only)?, NOW).await?;
+    assert!(claimed.is_some(), "None would mean that another worker won");
+    assert_eq!(claims.claim(reminder(browser_only)?, NOW).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erasure_that_ends_with_the_owner_row_does_not_deadlock_with_running_writes()
+-> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    let claims = PostgresDeliveryClaimStore::new(stores.pool.clone());
+    let owner_id = stores.owner_with_device().await?;
+    add_owner_keys(&stores.pool).await?;
+
+    let same_claim = hold_claim(&stores.pool, owner_id).await?;
+    let claimer = tokio::spawn({
+        let store = claims.clone();
+        let claim = reminder(owner_id)?;
+        async move { store.claim(claim, NOW).await }
+    });
+    stores.wait_for_blocked_backends(1).await?;
+    let mut erasure = stores.pool.begin().await?;
+    let (erased, ()) = tokio::join!(erase_owner_push_devices(&mut *erasure, owner_id), async {
+        let blocked = stores.wait_for_blocked_backends(2).await;
+        same_claim.rollback().await.expect("rollback");
+        blocked.expect("the erasure waits for the claim");
+    });
+    assert_eq!(erased?, 1);
+    assert!(claimer.await??.is_some());
+    assert_eq!(
+        erase_owner_delivery_claims(&mut *erasure, owner_id).await?,
+        1
+    );
+    assert_eq!(
+        erase_owner_pending_receipts(&mut *erasure, owner_id).await?,
+        0
+    );
+
+    let late_claim = tokio::spawn({
+        let claim = reminder(owner_id)?;
+        async move { claims.claim(claim, NOW).await }
+    });
+    let late_registration = tokio::spawn({
+        let registry = stores.registry.clone();
+        let phone = DeviceRegistration::new(owner_id, device(owner_id)?, DevicePlatform::Ios, NOW);
+        async move { registry.register(phone).await }
+    });
+    stores.wait_for_blocked_backends(2).await?;
+    assert_eq!(delete_owner_row(&mut erasure, owner_id).await?, 1);
+    erasure.commit().await?;
+
+    assert_eq!(late_claim.await??, None);
+    assert!(late_registration.await?.is_err(), "the owner is gone");
+    assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
+    assert_eq!(stores.registry.list_for_owner(owner_id).await?.len(), 0);
     Ok(())
 }

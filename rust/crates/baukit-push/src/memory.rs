@@ -250,9 +250,10 @@ impl MemoryDeliveryClaimStore {
         Self::default()
     }
 
-    /// Lets only owners with a device in `registry` claim, as the PostgreSQL adapter does.
+    /// Lets only owners with a device in `registry` claim, as the PostgreSQL store does after its
+    /// own `with_device_check`.
     #[must_use]
-    pub fn with_registry(mut self, registry: MemoryDeviceRegistry) -> Self {
+    pub fn with_device_check(mut self, registry: MemoryDeviceRegistry) -> Self {
         self.registry = Some(registry);
         self
     }

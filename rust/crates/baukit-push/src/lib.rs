@@ -152,8 +152,8 @@ pub const POSTGRES_PUSH_DEVICES_MIGRATION_SQL: &str =
 ///
 /// Only products that send scheduled pushes need it. Copy it into a product
 /// migration and add the owner foreign key the file's header describes. Without
-/// that key, a claim that ends after the erasure stores a row with the owner ID
-/// again, and nothing deletes it for the erased owner.
+/// that key, a claim that starts after the erasure stores a row with the owner ID
+/// again, unless the store has `with_device_check`.
 pub const POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL: &str =
     include_str!("../migrations/0002_baukit_push_delivery_claims.sql");
 
