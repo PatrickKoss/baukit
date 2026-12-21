@@ -217,18 +217,20 @@ LateFinish(k) ==
                    Req, badUnavailable, badUnknown, badBurst>>
 
 \* The runtime that ran the fetch ends, and its leader with it. Requests on other
-\* runtimes look up again, and one of them starts a fetch.
+\* runtimes look up again, and one of them starts a fetch. An overdue fetch counts
+\* as failed only when a lookup `noticed` it before.
 \* trace: not observed (the driver has one runtime)
-Vanish ==
+Vanish(noticed) ==
     /\ Joins /\ flight # Free /\ failures < MaxFailures
+    /\ noticed => Overdue
     /\ failures' = failures + 1
-    /\ last' = IF Design = "vanish_stamps" THEN now ELSE LastNow
-    /\ lastOk' = (lastOk /\ ~Overdue)
+    /\ last' = IF Design = "vanish_stamps" THEN now ELSE IF noticed THEN started ELSE last
+    /\ lastOk' = (lastOk /\ ~noticed)
     /\ flight' = Free /\ since' = 0
-    /\ started' = IF Overdue THEN started ELSE Never
+    /\ started' = IF noticed THEN started ELSE Never
     /\ pc' = [r \in Requests |-> "idle"]
     /\ rKid' = [r \in Requests |-> 0] /\ rMode' = [r \in Requests |-> "none"]
-    /\ done' = IF Overdue THEN started ELSE done
+    /\ done' = IF noticed THEN started ELSE done
     /\ UNCHANGED <<now, kid, snapKid, snapAt, attempts, late, rNow, rAtt, Bad>>
 
 \* The server drops the request, or it waited for its limit. A fetch it owns stops with it.
@@ -249,7 +251,7 @@ Next ==
     \/ \E r \in Requests : OldAcquire(r) \/ Cancel(r)
     \/ \E ok \in BOOLEAN, k \in 1..kid : Finish(ok, k)
     \/ \E k \in 1..kid : LateFinish(k)
-    \/ Vanish
+    \/ \E noticed \in BOOLEAN : Vanish(noticed)
 
 Spec == Init /\ [][Next]_vars
 

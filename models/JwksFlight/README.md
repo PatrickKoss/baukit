@@ -18,7 +18,7 @@ lost with its runtime.
 | `Lead` | `Shared::look_up` returns `Lead`; `Flight::launch` starts the fetch in its own task and aborts an overdue one |
 | `Finish(ok, k)` | `Flight::drop`. A panic and a request timeout are `Finish(FALSE, k)`. The set holds keys `1..k` |
 | `LateFinish(k)` | `Flight::drop` of a fetch whose `number` is no longer `newest` |
-| `Vanish` | `Flight::drop` of a task that a runtime shutdown cancelled |
+| `Vanish(noticed)` | `Flight::drop` of a task that a runtime shutdown cancelled; `noticed` when `Shared::give_up_overdue` ran before |
 | `Cancel` | the future of `JwksCache::key_for` is dropped, or its `wait_limit` ran out |
 | `Bogus` | a key id the provider never publishes |
 
@@ -84,6 +84,11 @@ The model has no liveness check. That a request stops waiting comes from the tim
 
 A provider can answer with the old set and rotate before the answer lands. The new key is then unknown until
 one cooldown after the end of the fetch.
+
+The model has the policy of `JwksCache`. `KeySetCache` runs the same code with three differences that the
+model leaves out. A good fetch for a published key id starts no cooldown, so an unknown key id can start a
+second fetch right after it. A key id that a fetch did not bring stays unknown for a while without a
+new fetch. A stale key is returned while its refresh runs. `key_set_cache_tests.rs` covers them.
 
 ## Paired test
 
