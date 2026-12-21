@@ -35,12 +35,12 @@ use super::{
     BrowserSessionConfigError, BrowserSessionRateLimit, BrowserSessionRateLimiter,
     BrowserSessionRateLimits, BrowserSessionState, RateLimitOutcome, RateLimitSubject,
     config::{is_same_site, parse_origin},
+    connection_limits::ConnectionLimits,
     cookie::CookieSettings,
     crypto::{
         self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SealedTokens, SessionCredential,
     },
     idp::{IdTokenVerifier, IdentityProvider, IdpError, TokenSet},
-    refresh_limit::RefreshLimit,
     ring_tests::{memory_keys, opened},
     router,
     service::Clock,
@@ -86,6 +86,28 @@ impl MemoryStore {
     async fn snapshot(&self) -> BTreeMap<Uuid, SessionRow> {
         self.rows.lock().await.clone()
     }
+
+    async fn connection(&self) -> Result<OwnedSemaphorePermit, sqlx::Error> {
+        Arc::clone(&self.connections)
+            .acquire_owned()
+            .await
+            .map_err(|_| sqlx::Error::PoolClosed)
+    }
+
+    fn opened(
+        &self,
+        connection: OwnedSemaphorePermit,
+        guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
+    ) -> MemoryTransaction {
+        let stored = self.ring.keys(self.keys.ring());
+        MemoryTransaction {
+            working: guard.clone(),
+            guard,
+            failing_commits: Arc::clone(&self.failing_commits),
+            data_keys: stored.iter().map(|key| key.version).collect(),
+            _connection: connection,
+        }
+    }
 }
 
 struct MemoryTransaction {
@@ -108,21 +130,16 @@ impl SessionStore for MemoryStore {
         CONNECTIONS
     }
 
-    async fn begin(&self, _: SessionAccess<'_>) -> Result<MemoryTransaction, sqlx::Error> {
-        let connection = Arc::clone(&self.connections)
-            .acquire_owned()
-            .await
-            .map_err(|_| sqlx::Error::PoolClosed)?;
+    async fn begin(&self, _: &SessionAccess) -> Result<MemoryTransaction, sqlx::Error> {
+        let connection = self.connection().await?;
         let guard = Arc::clone(&self.rows).lock_owned().await;
-        let stored = self.ring.keys(self.keys.ring());
-        let working = guard.clone();
-        Ok(MemoryTransaction {
-            guard,
-            working,
-            failing_commits: Arc::clone(&self.failing_commits),
-            data_keys: stored.iter().map(|key| key.version).collect(),
-            _connection: connection,
-        })
+        Ok(self.opened(connection, guard))
+    }
+
+    async fn try_begin(&self, _: &SessionAccess) -> Result<Option<MemoryTransaction>, sqlx::Error> {
+        let connection = self.connection().await?;
+        let guard = Arc::clone(&self.rows).try_lock_owned().ok();
+        Ok(guard.map(|guard| self.opened(connection, guard)))
     }
 }
 
@@ -1227,6 +1244,7 @@ async fn serve_jwks(
 #[tokio::test]
 async fn refresh_keeps_every_session_while_the_key_set_is_broken() -> TestResult {
     const KEY_ID: &str = "without-a-modulus";
+    const OVERSIZED: usize = 4 * 1024 * 1024;
     let server = baukit_test::MockOidcServer::start().await?;
     let claims = server.claims(SUBJECT, CLIENT_ID, ID_TOKEN_LIFETIME)?;
     let broken_key = serde_json::json!({"keys": [{"kty": "RSA", "kid": KEY_ID}]});
@@ -1234,8 +1252,9 @@ async fn refresh_keeps_every_session_while_the_key_set_is_broken() -> TestResult
         (StatusCode::NOT_FOUND, String::new()),
         (StatusCode::OK, "{}".to_owned()),
         (StatusCode::OK, broken_key.to_string()),
+        (StatusCode::OK, " ".repeat(OVERSIZED)),
     ] {
-        let case = format!("{status} {body}");
+        let case = format!("{status} {}, {} bytes", body.trim(), body.len());
         let (jwks_url, requests) = serve_jwks(status, body).await?;
         let verifier = IdTokenVerifier::new(
             server.issuer(),

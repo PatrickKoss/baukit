@@ -1,9 +1,9 @@
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::task::JoinHandle;
 
 use super::{
     super::{
-        erase_subject_browser_sessions, purge_browser_sessions,
+        erase_subject_browser_sessions,
         ring_tests::{migrations, postgres_store},
     },
     *,
@@ -98,8 +98,12 @@ struct Sessions {
 
 impl Sessions {
     async fn on(database_url: &str) -> Result<Self, TestError> {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(20)
+        Self::with_connections(database_url, 20).await
+    }
+
+    async fn with_connections(database_url: &str, connections: u32) -> Result<Self, TestError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(connections)
             .connect(database_url)
             .await?;
         let idp = Arc::new(HeldIdp::default());
@@ -174,12 +178,7 @@ impl Sessions {
     async fn lock_waiters(&self, waiters: i64) -> TestResult {
         tokio::time::timeout(WAIT_LIMIT, async {
             loop {
-                let waiting: i64 = sqlx::query_scalar(
-                    "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted",
-                )
-                .fetch_one(&self.pool)
-                .await?;
-                if waiting >= waiters {
+                if waiting_in(&self.pool).await? >= waiters {
                     return Ok(());
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -187,6 +186,17 @@ impl Sessions {
         })
         .await?
     }
+}
+
+/// The sessions of the pool's database that wait for a lock. Other databases of the server may
+/// belong to other tests.
+async fn waiting_in(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT pid) FROM pg_locks JOIN pg_stat_activity USING (pid)
+         WHERE NOT granted AND datname = current_database()",
+    )
+    .fetch_one(pool)
+    .await
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -343,39 +353,14 @@ async fn concurrent_session_requests_and_erasures_never_deadlock() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
-#[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_purge_leaves_a_family_with_a_locked_row_to_the_next_run() -> TestResult {
-    let migrations = migrations()?;
-    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
-    let sessions = Sessions::on(postgres.connection_url()).await?;
-    for subject in [QUOTED_SUBJECT, OTHER_SUBJECT] {
-        let first = sessions.sign_in(subject).await?;
-        let (_, second) = sessions.refresh(&first).await?;
-        let second = second.ok_or("the refresh rotates")?;
-        sessions.idp.refuses.store(true, Ordering::SeqCst);
-        let refused = sessions.refresh(&second).await?;
-        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
-        sessions.idp.refuses.store(false, Ordering::SeqCst);
-    }
-    let purge = async || -> Result<u64, TestError> {
-        let after_the_end = FakeClock::new().now() + SignedDuration::from_secs(1);
-        let families = std::num::NonZeroU32::new(10).ok_or("no families")?;
-        let purge = purge_browser_sessions(&sessions.pool, after_the_end, families);
-        Ok(tokio::time::timeout(WAIT_LIMIT, purge).await??)
-    };
-    let mut request = sessions.pool.begin().await?;
-    sqlx::query(
-        "SELECT 1 FROM baukit_auth_browser_sessions
-         WHERE subject = $1 AND rotated_to IS NOT NULL FOR UPDATE",
-    )
-    .bind(QUOTED_SUBJECT)
-    .execute(&mut *request)
-    .await?;
+#[path = "erasure_transaction_tests.rs"]
+mod transactions;
 
-    assert_eq!(purge().await?, 2);
-    assert_eq!(sessions.rows_of(QUOTED_SUBJECT).await?, 2);
-    request.rollback().await?;
-    assert_eq!(purge().await?, 2);
-    Ok(())
-}
+#[path = "lock_order_tests.rs"]
+mod lock_order;
+
+#[path = "lock_wait_tests.rs"]
+mod lock_waits;
+
+#[path = "purge_tests.rs"]
+mod purge;

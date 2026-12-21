@@ -1,5 +1,5 @@
 use aws_lc_rs::digest;
-use sqlx::{PgConnection, PgExecutor, Postgres, QueryBuilder};
+use sqlx::{Acquire, PgConnection, Postgres};
 use uuid::Uuid;
 
 use super::store::SessionAccess;
@@ -7,16 +7,70 @@ use super::store::SessionAccess;
 const SUBJECT_NAMESPACE: &str = "baukit_auth.browser_sessions.subject:";
 const FAMILY_NAMESPACE: &str = "baukit_auth.browser_sessions.family:";
 
+#[derive(Clone, Copy)]
+enum SessionLock {
+    Subject(i64),
+    Family(i64),
+}
+
+impl SessionLock {
+    async fn wait(self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+        let (sql, key) = match self {
+            Self::Subject(key) => ("SELECT pg_advisory_xact_lock_shared($1)", key),
+            Self::Family(key) => ("SELECT pg_advisory_xact_lock($1)", key),
+        };
+        sqlx::query(sql).bind(key).execute(connection).await?;
+        Ok(())
+    }
+
+    /// Takes the lock unless another transaction holds it or waits for it.
+    async fn take_free(self, connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+        let (sql, key) = match self {
+            Self::Subject(key) => ("SELECT pg_try_advisory_xact_lock_shared($1)", key),
+            Self::Family(key) => ("SELECT pg_try_advisory_xact_lock($1)", key),
+        };
+        sqlx::query_scalar(sql)
+            .bind(key)
+            .fetch_one(connection)
+            .await
+    }
+}
+
 /// Takes the locks of a session transaction, before its first row lock and until it ends.
+pub(super) async fn lock_sessions(
+    connection: &mut PgConnection,
+    access: &SessionAccess,
+) -> Result<(), sqlx::Error> {
+    for lock in session_locks(connection, access).await? {
+        lock.wait(connection).await?;
+    }
+    Ok(())
+}
+
+/// Like [`lock_sessions`], but returns `false` instead of waiting. The transaction may then hold
+/// some of the locks and has to end.
+pub(super) async fn try_lock_sessions(
+    connection: &mut PgConnection,
+    access: &SessionAccess,
+) -> Result<bool, sqlx::Error> {
+    for lock in session_locks(connection, access).await? {
+        if !lock.take_free(connection).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The locks of `access` in the order to take them.
 ///
 /// Subjects come first, shared, so that sessions of one subject do not wait for each other and an
 /// erasure waits for all of them. A login that ends the session of another subject takes both in
 /// ascending key order. The presented family comes last, exclusive: two cookies of one family would
 /// otherwise lock its rows in opposite orders.
-pub(super) async fn lock_sessions(
+async fn session_locks(
     connection: &mut PgConnection,
-    access: SessionAccess<'_>,
-) -> Result<(), sqlx::Error> {
+    access: &SessionAccess,
+) -> Result<Vec<SessionLock>, sqlx::Error> {
     let presented = match access.presented() {
         Some(id) => stored_session(connection, id).await?,
         None => None,
@@ -30,19 +84,12 @@ pub(super) async fn lock_sessions(
         .collect();
     subjects.sort_unstable();
     subjects.dedup();
-    for subject in subjects {
-        sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
-            .bind(subject)
-            .execute(&mut *connection)
-            .await?;
-    }
-    if let Some(family_id) = family_id {
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(lock_key(FAMILY_NAMESPACE, family_id.as_bytes()))
-            .execute(connection)
-            .await?;
-    }
-    Ok(())
+    let family = family_id.map(|id| lock_key(FAMILY_NAMESPACE, id.as_bytes()));
+    Ok(subjects
+        .into_iter()
+        .map(SessionLock::Subject)
+        .chain(family.map(SessionLock::Family))
+        .collect())
 }
 
 /// The subject and the family of a row, which never change.
@@ -58,27 +105,25 @@ async fn stored_session(
 
 /// Waits for every open session transaction of the subject and then deletes its rows.
 ///
-/// The lock and the delete are two statements of one simple query. A delete that waits itself keeps
-/// the snapshot from before the wait and misses the successor that a refresh inserted meanwhile. A
-/// simple query has no bind parameters, so the subject goes in as hexadecimal digits. The lock
-/// statement returns no row, so the count is that of the delete.
-pub(super) async fn erase_subject<'e, E>(executor: E, subject: &str) -> Result<u64, sqlx::Error>
+/// The lock and the delete are two statements. A delete that waits itself keeps the snapshot from
+/// before the wait and misses the successor that a refresh inserted meanwhile. Inside a caller's
+/// transaction this one is a savepoint, whose lock lasts until the caller's transaction ends.
+pub(super) async fn erase_subject<'c, A>(database: A, subject: &str) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    A: Acquire<'c, Database = Postgres>,
 {
-    let mut statements = QueryBuilder::<Postgres>::new("SELECT WHERE pg_advisory_xact_lock('");
-    statements.push(subject_key(subject)).push(
-        "'::bigint) IS NULL; DELETE FROM baukit_auth_browser_sessions
-             WHERE subject = convert_from(decode('",
-    );
-    for byte in subject.bytes() {
-        statements.push(format_args!("{byte:02x}"));
-    }
-    statements.push("', 'hex'), 'UTF8')");
-    Ok(sqlx::raw_sql(statements.into_sql())
-        .execute(executor)
+    let mut transaction = database.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(subject_key(subject))
+        .execute(&mut *transaction)
+        .await?;
+    let erased = sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1")
+        .bind(subject)
+        .execute(&mut *transaction)
         .await?
-        .rows_affected())
+        .rows_affected();
+    transaction.commit().await?;
+    Ok(erased)
 }
 
 fn subject_key(subject: &str) -> i64 {

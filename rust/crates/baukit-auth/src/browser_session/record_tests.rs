@@ -45,14 +45,14 @@ async fn sealed_row(store: &PostgresSessionStore, refresh: &str) -> Result<Sessi
 }
 
 async fn insert(store: &PostgresSessionStore, row: &SessionRow) -> TestResult {
-    let mut transaction = store.begin(SessionAccess::Presented(row.id)).await?;
+    let mut transaction = store.begin(&SessionAccess::Presented(row.id)).await?;
     transaction.insert(row).await?;
     transaction.commit().await?;
     Ok(())
 }
 
 async fn opens(store: &PostgresSessionStore, id: Uuid) -> Result<bool, TestError> {
-    let mut transaction = store.begin(SessionAccess::Presented(id)).await?;
+    let mut transaction = store.begin(&SessionAccess::Presented(id)).await?;
     let row = transaction.lock(id).await?.ok_or("row missing")?;
     let token = opened(store.keys(), &row, REFRESH_TOKEN_FIELD).await;
     Ok(token.is_ok())

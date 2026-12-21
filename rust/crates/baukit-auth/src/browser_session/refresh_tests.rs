@@ -567,7 +567,15 @@ async fn postgres_recovers_two_lost_responses_until_a_later_cookie_is_used() -> 
 }
 
 #[derive(Clone, Default)]
-struct CapturedLogs(Arc<StdMutex<Vec<u8>>>);
+pub(super) struct CapturedLogs(Arc<StdMutex<Vec<u8>>>);
+
+impl CapturedLogs {
+    pub(super) fn text(&self) -> Result<String, TestError> {
+        Ok(String::from_utf8(
+            self.0.lock().expect("captured logs").clone(),
+        )?)
+    }
+}
 
 impl std::io::Write for CapturedLogs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -601,7 +609,7 @@ async fn a_failed_revocation_logs_its_cause_without_the_token() -> TestResult {
     drop(guard);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(harness.idp.revoked(), ["refresh-0"]);
-    let logs = String::from_utf8(logs.0.lock().expect("captured logs").clone())?;
+    let logs = logs.text()?;
     assert!(
         logs.contains(
             "error=the IdP is unavailable: egress request failed before a complete response \
@@ -677,7 +685,7 @@ async fn a_refresh_limit_must_leave_a_connection() -> TestResult {
         );
         assert_eq!(state.is_ok(), accepted, "limit {limit}");
     }
-    assert!(RefreshLimit::new(None, 1).is_ok());
+    assert!(ConnectionLimits::new(None, 1).is_ok());
     Ok(())
 }
 
