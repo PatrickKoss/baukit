@@ -6,8 +6,9 @@ import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
 // request timeout the trace run sets, shorter than the 10 s IdP timeout.
 const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
-// A refresh that was cut off after its IdP call leaves a reservation, and every other refresh answers 503
-// until that lapses, 10 s after the first of them. The next one sends the session's refresh token again.
+// The detached refresh stored the new token by then, so the first reload is signed in. The wait is for an
+// inline refresh. The deadline cuts it off after the IdP rotated, and its reservation makes every other
+// refresh answer 503 until 10 s after the first of them. The next one then sends the old refresh token.
 const RESERVATION_LAPSE_MS = 30_000;
 const RELOAD_INTERVAL_MS = 5_000;
 
