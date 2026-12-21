@@ -290,9 +290,12 @@ where
                 at,
             })
             .collect();
-        for change in &changes {
+        let mut unrecorded = changes.iter().peekable();
+        while let Some(change) = unrecorded.next() {
             self.log.record(&mut step, change).await?;
-            step.require_open().await?;
+            if unrecorded.peek().is_some() {
+                step.require_open("KeyChangeLog::record").await?;
+            }
         }
         step.commit().await?;
         for KeyChange { version, kind, .. } in &changes {
@@ -354,7 +357,7 @@ where
         let state = step.ring().await?;
         let mut rows: BTreeMap<i32, u64> = state.keys.iter().map(|key| (key.version, 0)).collect();
         rows.extend(self.rows.count_by_version(&mut step).await?);
-        step.require_open().await?;
+        step.require_open("SealedRows::count_by_version").await?;
         metrics::rows(self.keys.ring(), &rows);
         self.observe(&state, Some(&rows));
         let unused = in_state(&state, KeyState::Retiring).find(|key| {
