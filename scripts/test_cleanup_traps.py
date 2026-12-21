@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import os
+import pty
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 ROOT = Path(__file__).resolve().parents[1]
 THEME_TEST = ROOT / "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh"
@@ -16,6 +21,8 @@ FUZZ = ROOT / "scripts/schemathesis-nightly.sh"
 SUITE_FEATURES = ROOT / "scripts/check-suite-features.sh"
 COMMAND_FAILED = 7
 CLEANUP_FAILED = 9
+KEYCLOAK_VERSION_COUNT = 2
+SIGTERM_EXIT_CODE = 128 + signal.SIGTERM
 FAKE_DOCKER = f"""#!/bin/sh
 case "$*" in
   *" down "*) exit {CLEANUP_FAILED} ;;
@@ -65,6 +72,131 @@ class CleanupTrapTest(unittest.TestCase):
         run = self.run_script("sh", THEME_TEST)
         self.assertEqual(run.returncode, COMMAND_FAILED, run.stderr)
         self.assertIn("was not removed", run.stderr)
+
+    def test_the_keycloak_theme_test_runs_in_a_background_process_group_with_a_tty(self) -> None:
+        copy = shutil.copy(THEME_TEST, self.root / "scripts")
+        self.program(
+            self.programs / "docker",
+            """#!/bin/sh
+case "$1" in
+  inspect) printf '[{"Mounts":[{"Destination":"/opt/keycloak/themes","RW":false}]}]\\n' ;;
+  compose)
+    case "$*" in
+      *" port "*) printf '127.0.0.1:32001\\n' ;;
+    esac
+    ;;
+esac
+""",
+        )
+        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
+        master_fd, slave_fd = pty.openpty()
+        self.addCleanup(os.close, master_fd)
+        self.addCleanup(os.close, slave_fd)
+        runner = """
+import os, subprocess, sys
+slave_fd = int(sys.argv[1])
+script = sys.argv[2]
+cwd = sys.argv[3]
+os.setsid()
+import fcntl, termios
+fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+proc = subprocess.Popen(
+    ["sh", script],
+    cwd=cwd,
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    process_group=0,
+)
+out, err = proc.communicate(timeout=15)
+sys.stdout.write(out)
+sys.stderr.write(err)
+raise SystemExit(proc.returncode)
+"""
+        environment = {
+            **os.environ,
+            "PATH": f"{self.programs}{os.pathsep}{os.environ['PATH']}",
+            "TMPDIR": str(self.temporary),
+            "KEYCLOAK_ADMIN_USERNAME": "admin",
+            "KEYCLOAK_ADMIN_PASSWORD": "admin",
+            "KEYCLOAK_TEST_USERNAME": "test",
+            "KEYCLOAK_TEST_PASSWORD": "test",
+        }
+        run = run_process(
+            [sys.executable, "-c", runner, str(slave_fd), str(copy), str(self.root)],
+            env=environment,
+            pass_fds=(slave_fd,),
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("PASS Keycloak 26.7.5 browser suite", run.stdout)
+        self.assertIn("PASS Keycloak 26.8.2 browser suite", run.stdout)
+        self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
+
+    def test_the_keycloak_theme_test_kills_child_process_groups_on_sigterm(self) -> None:
+        copy = shutil.copy(THEME_TEST, self.root / "scripts")
+        pid_file = self.root / "grandchild.pid"
+        self.program(
+            self.programs / "docker",
+            f"""#!/bin/sh
+case "$*" in
+  *" up "*)
+    sleep 30 &
+    echo $! >> "{pid_file}"
+    wait
+    ;;
+esac
+""",
+        )
+        environment = {
+            **os.environ,
+            "PATH": f"{self.programs}{os.pathsep}{os.environ['PATH']}",
+            "TMPDIR": str(self.temporary),
+            "KEYCLOAK_ADMIN_USERNAME": "admin",
+            "KEYCLOAK_ADMIN_PASSWORD": "admin",
+            "KEYCLOAK_TEST_USERNAME": "test",
+            "KEYCLOAK_TEST_PASSWORD": "test",
+        }
+        with start_process(
+            ["sh", str(copy)],
+            cwd=self.root,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as proc:
+            deadline = time.monotonic() + 10
+            while (
+                not pid_file.exists()
+                or len(pid_file.read_text().splitlines()) < KEYCLOAK_VERSION_COUNT
+            ):
+                self.assertLess(time.monotonic(), deadline, "children did not start")
+                time.sleep(0.05)
+            grandchild_pids = [
+                int(line) for line in pid_file.read_text().splitlines() if line.strip()
+            ]
+            proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=15)
+            self.assertEqual(proc.returncode, SIGTERM_EXIT_CODE, stderr)
+        for pid in grandchild_pids:
+            poll_until = time.monotonic() + 5
+            while time.monotonic() < poll_until:
+                stat_path = Path(f"/proc/{pid}/stat")
+                try:
+                    state = stat_path.read_text().rsplit(")", 1)[1].split()[0]
+                except FileNotFoundError:
+                    break
+                if state == "Z":
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"grandchild process {pid} survived SIGTERM")
+        self.assertEqual(list(self.temporary.iterdir()), [], stderr)
 
     def test_the_contract_fuzz_run_reports_the_first_failure_and_the_stack_it_left(self) -> None:
         self.program(self.root / "cli/target/debug/baukit", "#!/bin/sh\n")
