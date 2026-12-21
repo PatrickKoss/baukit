@@ -3,7 +3,7 @@
 One device with several tabs sharing a session token, the lifecycle of the tab under test, a partition with
 an outbox per subject, server-side erasure, and this device's own erasure flow. Settles F-38, F-53 and F-54.
 A second specification covers the services that keep a user of their own: the store, the push server and
-analytics.
+analytics. A third one covers the API requests that api-runtime repeats after a 401.
 
 ## What maps to what
 
@@ -21,6 +21,9 @@ analytics.
 | `Prepare`, `Refuse` | the entitlement, the device token or the analytics client arrives, or the account session refuses the token |
 | `Send`, `Finish`, `Drop` | `createCallQueue` (`async/src/call-queue.ts`): a call leaves, the service has done it, or its account no longer owns the service |
 | `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for |
+| `BeginRequest`, `TakeToken`, `SendRequest` | `runFetch`, `decorateRequest` and `sendAttempt` (`api-runtime/src/fetch.ts`): `sessionSubject` read at the start, the token provider's answer, the request leaves |
+| `DenyRequest`, `ReplayRequest`, `FailRequest` | a 401, `onUnauthorized` answers `retry-once` and the runtime replays once, or the caller gets the 401 |
+| `RefuseRequest` | the runtime rejects with `account_changed` |
 
 Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime stamps each
 request with the session generation and drops signals from an older one; adopt is bound to the generation
@@ -34,6 +37,12 @@ when it is ready, with the token of whoever is signed in, and calls finish in an
 
 The services share only the session with each other and with the partitions. `ServiceSpec` therefore runs
 without the partition actions, one service per config.
+
+`BindRequests` is the option `sessionSubject`. With it the runtime compares the subject before it asks for a
+token, when the token arrives and right before each send. Without it every step goes on with whoever is
+signed in. `RequestSpec` runs the requests without the partitions and the services. The model takes a
+token provider that answers for the session it was asked in or with none, as `NativeOidcClient` does. It
+leaves out the retries after a 5xx or a network failure, which pass the same check before the send.
 
 The recheck in the model compares the token with the partition's subject on the client. The real recheck
 also asks the server, whose fence would reject an erased subject's token, so the F-54 trace below shows
@@ -51,6 +60,8 @@ accepting it.
 - `ServiceFollowsAccount`: once a service has nothing left to do, it acts for the account that started it
   last, or for nobody after that account ended it. Excluded is a push server that an unregister could not
   reach, because the session had already ended. It keeps the device until the next registration.
+- `RequestCarriesOwnToken`: no request that started for one account carries another account's token.
+- `RequestSettles`: every request that starts ends with an answer, a 401 or `account_changed`.
 
 ## Configs
 
@@ -65,8 +76,10 @@ accepting it.
 | `ClientAccountSwitch_{store,push,analytics}_current.cfg` | violation of `ServiceFollowsAccount` |
 | `ClientAccountSwitch_token_current.cfg` | violation of `CallCarriesOwnToken` |
 | `ClientAccountSwitch_signout_current.cfg` | violation of `SignOutEndsOwnSession` |
+| `ClientAccountSwitch_request_fixed.cfg` | pass, `BindRequests = TRUE`, `RequestCarriesOwnToken` and `RequestSettles` |
+| `ClientAccountSwitch_request_current.cfg` | violation of `RequestCarriesOwnToken`, `BindRequests = FALSE` |
 
-Subjects A and B, at most 3 session generations, and at most 3 open starts and calls of a service.
+Two requests in the request configs. Subjects A and B, at most 3 session generations, and at most 3 open starts and calls of a service.
 
 ## Counterexamples on today's code
 
@@ -87,11 +100,16 @@ Store: A signs in and the store's `identify` for A starts. A signs out, and `res
 
 Deletion: A asks to delete the profile. B signs in before the request reads its token. The server erases B.
 
+Request: A's request gets a 401. B signs in while the runtime refreshes. The replay reads B's token and
+writes A's body into B's account.
+
 ## Paired tests
 
 - C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
 - `auth-native/src/account-switch.property.test.ts` drives the real `createAccountSession`,
   `PurchaseSession`, `PushRegistration` and `AccountAnalytics` over services that answer in random order.
+- `api-runtime/src/account-switch.property.test.ts` drives the real `createApiFetch` over a token provider
+  and a server that answer in random order.
 
 ## Trace validation
 
@@ -138,3 +156,18 @@ the session or their own service. The traces `store_identifies_previous_account`
 `analytics_identifies_previous_account`, `deletion_hits_next_account` and
 `late_sign_out_ends_next_session` show the behavior without the account session. The check rejects each at
 the line in its name.
+
+The request test in api-runtime writes `request_switch-<run>.ndjson` into the same directory:
+
+| Event | Emission point (in the test) | Action | Checked |
+|---|---|---|---|
+| `SignedIn`, `SignedOut` | the device has a new session, or lost it | `SignIn`, `SignOut` | the account |
+| `RequestStarted` | a caller calls the fetch function | `BeginRequest` | `subject` is signed in |
+| `RequestSent` | the request arrives at the fake server | `SendRequest` | `token` is the account of its token, or `none`, and the request's account is signed in |
+| `RequestServed`, `RequestDenied` | the fake server answers 200 or 401 | `ServeRequest`, `DenyRequest` | the request was open |
+| `RequestFailed`, `RequestRefused` | the caller got the 401, or `account_changed` | `FailRequest`, `RefuseRequest` | whether the request's account is still signed in |
+
+`TakeToken` and `ReplayRequest` stay on the device, so the trace spec fires them silently before a
+`RequestSent` line. `traces/request_switch_refused.ndjson` shows a replay for the same account and a refused
+one. `traces/request_replayed_with_other_token_rejected_at_6.ndjson` is the replay with the next account's
+token.
