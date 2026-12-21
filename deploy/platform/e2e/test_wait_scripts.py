@@ -1,0 +1,117 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+E2E = Path(__file__).resolve().parent
+sys.path.insert(0, str(E2E.parents[2] / "scripts"))
+import process_runner
+
+SYNC_GATE = E2E / "tests/api-disruption/sync-gate.sh"
+
+# Flux applies the Git ingress right after every patch, as a reconcile does that already ran when
+# the patch arrived. It leaves objects alone that carry reconcile=disabled.
+RECONCILING_KUBECTL = """#!/usr/bin/env python3
+import json, os, sys
+path, args = os.environ["STATE"], sys.argv[1:]
+with open(path) as file:
+    policy = json.load(file)
+if "patch" in args and "networkpolicy" in args:
+    patch = json.loads(args[args.index("-p") + 1])
+    if isinstance(patch, list):
+        policy["spec"]["ingress"] = patch[0]["value"]
+        patch = {}
+    policy["spec"] |= patch.get("spec", {})
+    for key, value in patch.get("metadata", {}).get("annotations", {}).items():
+        policy["annotations"].pop(key, None)
+        if value is not None:
+            policy["annotations"][key] = value
+    with open(path, "w") as file:
+        json.dump(policy, file)
+if policy["annotations"].get("kustomize.toolkit.fluxcd.io/reconcile") != "disabled":
+    policy["spec"]["ingress"] = policy["git"]
+    with open(path, "w") as file:
+        json.dump(policy, file)
+if "configmap" in args and "get" in args and "traefik-sync-gate" in args:
+    print(json.dumps({"data": {"ingress": json.dumps(policy["git"]), "restartedAt": ""}}))
+elif "networkpolicy" in args and "get" in args:
+    print(json.dumps(policy["spec"]["ingress"]))
+elif "exec" in args and "nc" in args:
+    sys.exit(0 if policy["spec"]["ingress"] else 1)
+elif "pods" in args:
+    print("traefik-old")
+elif "restart" in args:
+    print("rollout reached", file=sys.stderr)
+    sys.exit(3)
+"""
+
+
+class ScriptCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.state = self.root / "state"
+
+    def run_script(self, script, *args, kubectl, state, **env):
+        stub = self.root / "bin/kubectl"
+        stub.parent.mkdir()
+        stub.write_text(kubectl)
+        stub.chmod(0o755)
+        self.state.write_text(state)
+        return process_runner.run_process(
+            ["bash", str(script), *args],
+            capture_output=True,
+            text=True,
+            env=os.environ
+            | {
+                "PATH": f"{stub.parent}:{os.environ['PATH']}",
+                "STATE": str(self.state),
+                "NAMESPACE": "suite",
+            }
+            | env,
+        )
+
+
+class SyncGateTests(ScriptCase):
+    GIT_INGRESS = [{"from": [{"namespaceSelector": {}}]}]
+
+    def policy(self, ingress, annotations):
+        return json.dumps(
+            {"git": self.GIT_INGRESS, "spec": {"ingress": ingress}, "annotations": annotations}
+        )
+
+    def test_a_reconcile_in_flight_does_not_undo_the_block(self):
+        edge_load = self.root / "tests/edge-load.sh"
+        edge_load.parent.mkdir()
+        edge_load.write_text("exit 0\n")
+        script = edge_load.with_name("sync-gate.sh")
+        script.write_text(
+            SYNC_GATE.read_text().replace(
+                "enforce_deadline_seconds=60", "enforce_deadline_seconds=3"
+            )
+        )
+        result = self.run_script(
+            script,
+            "run",
+            kubectl=RECONCILING_KUBECTL,
+            state=self.policy(self.GIT_INGRESS, {}),
+        )
+        self.assertIn("the sync target refuses traefik-old", result.stdout, result.stderr)
+        self.assertIn("rollout reached", result.stderr)
+
+    def test_restore_hands_the_policy_back_to_flux(self):
+        disabled = {"kustomize.toolkit.fluxcd.io/reconcile": "disabled"}
+        result = self.run_script(
+            SYNC_GATE, "restore", kubectl=RECONCILING_KUBECTL, state=self.policy([], disabled)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        policy = json.loads(self.state.read_text())
+        self.assertEqual(policy["spec"]["ingress"], self.GIT_INGRESS)
+        self.assertEqual(policy["annotations"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()
