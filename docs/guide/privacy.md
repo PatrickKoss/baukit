@@ -121,9 +121,8 @@ after that moment refuses its writes, also when the user has come back since:
 ```rust,ignore
 let started = Timestamp::now();
 
-let mut read = erasures.begin_guarded_write(subject, Some(started)).await?;
 let secrets = vault.load(owner_id, scope_id).await?;
-read.commit().await?;
+reject_fenced_subject(&erasures, subject, Some(started)).await?;
 
 let fresh = provider.refresh(&secrets).await?;
 
@@ -133,11 +132,19 @@ vault.store_in(&mut write, owner_id, scope_id, &fresh).await?;
 write.commit().await?;
 ```
 
-`active_keys` loads the vault's keys before the transaction opens, so that `store_in` needs no
-second connection. Take `started` before the job loads the old credentials, and pass the same value both times. With
+Check the fence after the load. When it passes, the credentials are from before any erasure, so
+the job never spends a refresh token that the user stored after coming back. The guarded write
+refuses the result when an erasure ran during the provider call.
+
+Take `started` before the job loads the old credentials, and pass the same value both times. With
 `Timestamp::now()` in the second call, a refresh that ends after the erasure would look like a
 login after it. `started` comes from the host and the time of the erasure from the database, so
 keep both clocks in sync. A durable job passes the `created_at` it was enqueued with.
+
+Never call `vault.load` or `vault.store` while a guarded write is open. They take a second
+connection from the pool, and as many parallel jobs as the pool has connections would then wait
+for each other. `store_in` writes on the connection of the transaction. `active_keys` loads the
+vault's keys before it opens, so that `store_in` needs no second connection either.
 
 `PostgresCredentialVault::store` opens its own transaction and does not check the fence.
 

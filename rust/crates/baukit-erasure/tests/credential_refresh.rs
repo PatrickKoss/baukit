@@ -13,11 +13,11 @@ use baukit_credential_vault::{
 };
 use baukit_erasure::{
     ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PgUnitOfWork,
-    PostgresErasureStore, ProductErasure,
+    PostgresErasureStore, ProductErasure, reject_fenced_subject, test_support::started_hash_keys,
 };
 use jiff::Timestamp;
-use sqlx::PgPool;
-use std::error::Error;
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::{error::Error, time::Duration};
 use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -69,7 +69,13 @@ struct World {
 
 impl World {
     async fn new() -> TestResult<Self> {
-        let (container, pool, store) = postgres_database::database().await?;
+        Self::with_pool(PgPoolOptions::new()).await
+    }
+
+    async fn with_pool(options: PgPoolOptions) -> TestResult<Self> {
+        let container = postgres_database::migrated_database().await?;
+        let pool = options.connect(container.connection_url()).await?;
+        let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
         for migration in [CREDENTIALS_MIGRATION_SQL, OWNERS] {
             sqlx::raw_sql(migration).execute(&pool).await?;
         }
@@ -125,9 +131,8 @@ impl World {
     /// The refresh job of the privacy guide, with `provider` as its call to the token endpoint.
     async fn refresh(&self, provider: impl Future<Output = TestResult>) -> TestResult {
         let started = Some(Timestamp::now());
-        let read = self.store.begin_guarded_write(SUBJECT, started).await?;
         self.vault.load(OWNER, SCOPE).await?;
-        read.commit().await?;
+        reject_fenced_subject(&self.store, SUBJECT, started).await?;
 
         provider.await?;
 
@@ -155,6 +160,18 @@ async fn a_refresh_that_ends_after_the_erasure_stores_nothing() -> TestResult {
         Some(ErasureError::ProfileErased)
     ));
     assert_eq!(world.credentials().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_refresh_holds_one_connection_at_a_time() -> TestResult {
+    let one_connection = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5));
+    let world = World::with_pool(one_connection).await?;
+    world.refresh(async { Ok(()) }).await?;
+    assert!(world.vault.load(OWNER, SCOPE).await? == tokens("second")?);
     Ok(())
 }
 

@@ -155,9 +155,13 @@ after each successful run. Alert when it falls behind.
 `platform::compose` passes the erasure store to
 `PostgresEntitlementCache::with_erasure_fence`. The cache then creates no row for a
 subject that was ever erased when `entitlements.changed` arrives. The event counts as
-handled, so the hub does not send it again. After a new onboarding, the first entitlement
-read of the user creates the row, and later events update it. A read inside a request with
+handled, so the hub does not send it again. After a new onboarding, the first call of
+`Entitlements::current` creates the row, and later events update it. A read inside a request with
 the write fence creates no row once that profile is erased.
+
+Code that reads only the cache misses an event that arrives between the new onboarding and that
+first call. It sees no row until something calls `Entitlements::current` for the user. Call it
+after sign-in, or read through it instead of the cache.
 {% endif %}
 ## Receipt retention
 
