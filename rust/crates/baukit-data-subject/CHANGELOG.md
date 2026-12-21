@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A consent decision of a request that ends after the erasure of its profile is refused when the request runs inside `baukit_erasure::with_write_fence`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

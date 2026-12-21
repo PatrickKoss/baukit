@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+{% if context.platform and context.auth_enabled %}- An account deletion in hub mode also deletes the entitlement rows of `<identity_domain>|<sub>`, and a late `entitlements.changed` event no longer recreates the row of an erased subject. `platform::compose` and `platform::compose_with` take the `PostgresErasureStore` as third argument, `PostgresProfileErasure` gains `with_identity_domain` and `further_subjects`, and the new `platform::product_erasure` builds it for `api.rs`. Copy `backend/crates/<app>-bin/src/platform.rs`, the call in `compose.rs`, the wiring in `api.rs`, `PostgresProfileErasure` in `backend/crates/<app>-postgres/src/lib.rs`, `backend/tests/hub_erasure.rs` and the changes in `backend/tests/conformance.rs` from a fresh render. Check your database for rows that earlier deletions left.
+- After a new onboarding, call `Entitlements::current` once before you read only the cache. Until then the cache has no row, and events do not create one.
+{% endif %}{% if context.platform %}- Platform products with long names pass `cargo fmt --check`.
+{% endif %}{% if context.backend %}- The license policy in `backend/deny.toml` accepts `Apache-2.0 WITH LLVM-exception`. Remove a local exception for it.
+{% endif %}{% if context.mobile %}- The iOS QA build embeds its JavaScript bundle again. Since 0.51.1 the default Debug build skipped it, and the app showed a red error screen unless Metro was running. The build now fails when the app has no `main.jsbundle`. Copy `mobile/scripts/qa/build-ios.sh` and the new `mobile/scripts/qa/default-build-variant.py`.
+- An app with `expo-dev-client` builds and tests the release variant by default, on Android and iOS. `BAUKIT_QA_APK_VARIANT` and `BAUKIT_QA_IOS_CONFIGURATION` still override it. Remove them from `local.sh` if you set them only for `expo-dev-client`. Copy `build-android.sh`, `android-env.sh`, `build-ios.sh` and `default-build-variant.py` from `mobile/scripts/qa/`.
+- Android QA builds and the native workflow give the Gradle JVM 4 GiB of heap and 1.5 GiB of metaspace, so Kotlin no longer runs out of memory in apps with many native modules. Remove your own `org.gradle.jvmargs` from `qa_gradle_args` unless it is larger. Copy `mobile/scripts/qa/build-android.sh` and `.github/workflows/native.yml`.
+- Maestro flows get `BAUKIT_QA_SHARD_ID`, from 1, and `BAUKIT_QA_SHARD_INDEX`, from 0. Maestro sets its own `MAESTRO_SHARD_ID` to 1 in every shard, so replace it wherever it picks a user or data. Copy `mobile/scripts/qa/run-maestro.sh`.{% if context.auth_enabled %} With session bootstrap all shards share the session of `BAUKIT_QA_USERNAME`. For one user per shard, use the `qa_maestro_env` hook shown in `local.sh.example` and add the users to the realm.
+- The Maestro sign-in token names the `localhost` issuer that the backend expects. Keep `KC_HOSTNAME` on localhost in Compose, and let tools that request tokens themselves use localhost too.{% endif %}
+{% endif %}
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

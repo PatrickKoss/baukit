@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Alertmanager example groups Falco and Kyverno alerts by `k8s_ns_name` and `ka_target_namespace`, so a burst in one namespace no longer hides the alerts of another. If you keep your own `alertmanager-routing` Secret, add both labels to `group_by` of the security-pager and security-tickets routes. The lint fails without them.
+- Local and e2e clusters and the image scan pull docker.io images from mirror.gcr.io when Docker Hub refuses.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

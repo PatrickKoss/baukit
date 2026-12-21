@@ -14,11 +14,15 @@ All notable changes to `baukit-auth` are documented here.
 - `purge_browser_sessions` steps over a family with a locked row instead of waiting for it. Such a family does not count towards the limit, so it neither ends the run of the maintenance job early nor makes its batches small.
 - A browser session survives a refresh while the IdP's key set answers with an error status or an invalid document. The refresh keeps the previous ID token.
 - A client that disconnects no longer cancels the JWKS fetch that other requests wait for. Every request that waits for one fetch gets the same answer, and a fetch that takes too long no longer holds them.
+- At most 256 lookups per key cache wait for a key fetch, for at most the request timeout plus 5 seconds (`OidcVerifier`) or 15 seconds (`KeySetCache`). The others get an unavailable error, so a provider that hangs cannot use up the server's concurrency. Tokens with a known key keep working.
+- A failed JWKS fetch gives every request that needed it the same error, also during the cooldown. An unknown key ID gets that failure instead of `UnknownKeyId`.
 
 ### Changed
 
 - `KeySetCache` needs a Tokio runtime with time enabled, or the first fetch panics. `#[tokio::main]` and `enable_all()` enable it.
 - An outage of the key set logs one error line per key fetch, or per minute and cause. The single request logs at debug. Alert on the rate of `5xx` answers instead of the number of these lines.
+- The JWKS cooldown and the age of a key set count from the end of the fetch, not from its start. A failed fetch logs one warning, "JWKS fetch failed", which replaces "JWKS refresh failed; serving the stale key set".
+- `auth_key_cache_requests_total` counts each fetch once as `fetched` or `failed`, however many lookups waited for it.
 
 ### Added
 

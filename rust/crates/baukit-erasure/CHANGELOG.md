@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Consent decisions, suite links and entitlement rows of a request that ends after the erasure of its profile are no longer stored when the request runs inside `with_write_fence`. Put it around every authenticated route, as [the privacy guide](https://github.com/PatrickKoss/baukit/blob/main/docs/guide/privacy.md#guard-every-request) shows. Without it these writes are not fenced. The database user of the erasure store's pool needs write rights on those tables. Do not call `PostgresConsentStore::record` or a suite link function inside an open fenced write: the inner call waits for the outer one until `lock_timeout`, and a warning in the log names it.
+
+### Added
+
+- `try_begin_fenced_write`, `PostgresErasureStore::lock_and_check_erased` and `From<ErasureError> for ApiError`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

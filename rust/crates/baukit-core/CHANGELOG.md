@@ -4,6 +4,10 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `savepoint::Savepoint`, with the feature `sqlx-postgres`: a savepoint that cannot end the transaction around it. When the savepoint of `Transaction::begin` in sqlx 0.9.1 fails or its future is dropped, sqlx also rolls back the caller's transaction, and later writes commit one by one.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20
