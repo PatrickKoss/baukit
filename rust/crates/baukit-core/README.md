@@ -338,9 +338,11 @@ The mark is a savepoint named `baukit_lent`, which the transaction takes with it
 check returns `sqlx::Error::Protocol` with `TRANSACTION_ENDED`, or the database error of an aborted
 transaction. It does not know the name of the hook, so log that where you call it.
 
-The check undoes nothing. When a hook sent `COMMIT`, everything written before it is stored, and the
-check only keeps you from reporting success. What a hook writes after it ended the transaction can be
-stored too. A hook that lends the transaction on and returns without taking it back hides a later
+After an error the transaction is over. Drop it and write nothing more on it. The check also rolls
+back a transaction that the hook began as SQL text and that sqlx does not count, so the pool gets a
+clean connection. It cannot do that when you skip it because the hook returned an error. When a hook
+sent `COMMIT`, everything written before it is stored, and the check only keeps you from reporting
+success. What a hook writes after it ended the transaction can be stored too. A hook that lends the transaction on and returns without taking it back hides a later
 end from you, because its own mark has the same name. Open the transaction through sqlx: a hook that
 calls sqlx's `begin` on one that was opened as SQL text ends it, and the check then fails.
 

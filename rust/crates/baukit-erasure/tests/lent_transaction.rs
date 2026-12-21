@@ -424,3 +424,31 @@ async fn a_transaction_the_caller_began_is_checked_from_the_first_call_on() -> T
     assert_eq!(blamed(&capture), [HOOK, HOOK]);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_ended_transaction_is_named_also_when_the_connection_is_gone() -> TestResult {
+    const HOOK: &str = "ProductErasure::erase";
+    let (_container, pool, store) = database().await?;
+    let capture = TraceCapture::install();
+    let mut work = PgUnitOfWork::new(pool.begin().await?);
+    let backend: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(work.connection())
+        .await?;
+    End::DroppedBegin.run(work.connection()).await?;
+    sqlx::query("SELECT pg_terminate_backend($1, 5000)")
+        .bind(backend)
+        .execute(&pool)
+        .await?;
+    let checked = store.require_open(&mut work, HOOK).await;
+    assert!(
+        matches!(
+            &checked,
+            Err(baukit_erasure::ErasureError::Database(sqlx::Error::Protocol(text)))
+                if text == baukit_core::savepoint::TRANSACTION_ENDED
+        ),
+        "{checked:?}"
+    );
+    assert_eq!(blamed(&capture), [HOOK]);
+    Ok(())
+}

@@ -39,15 +39,18 @@ pub async fn lend_transaction(connection: &mut PgConnection) -> Result<(), sqlx:
 /// PostgreSQL answers the `COMMIT` of an aborted transaction with a rollback, and sqlx 0.9.1 reports
 /// success for it. The error does not name the code, so log its name where you call this.
 ///
-/// It undoes nothing. What that code committed, or wrote after its transaction ended, stays stored.
+/// The transaction is over after an error, so drop it and write nothing more on it. When
+/// sqlx no longer counts a transaction on the connection, this function sends a `ROLLBACK`, which
+/// ends one that the code began as SQL text. What that code committed, or wrote outside a
+/// transaction, stays stored. No check runs when you skip this call because the code returned an
+/// error, and such a transaction can then stay open on the connection.
 ///
 /// # Errors
 ///
 /// [`sqlx::Error::Protocol`] with [`TRANSACTION_ENDED`] when the transaction is gone or replaced,
 /// else the database error of an aborted transaction or a lost connection.
 pub async fn take_back_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    let released = connection.execute("RELEASE SAVEPOINT baukit_lent").await;
-    checked(released.map(drop))
+    check(connection, "RELEASE SAVEPOINT baukit_lent").await
 }
 
 /// [`take_back_transaction`] that lends the transaction again, for the next call, in the same round
@@ -57,10 +60,11 @@ pub async fn take_back_transaction(connection: &mut PgConnection) -> Result<(), 
 ///
 /// As [`take_back_transaction`].
 pub async fn require_lent_transaction(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    let renewed = connection
-        .execute("RELEASE SAVEPOINT baukit_lent; SAVEPOINT baukit_lent")
-        .await;
-    checked(renewed.map(drop))
+    check(
+        connection,
+        "RELEASE SAVEPOINT baukit_lent; SAVEPOINT baukit_lent",
+    )
+    .await
 }
 
 /// Fails when the transaction on `connection` can no longer commit what other code wrote in it.
@@ -76,21 +80,27 @@ pub async fn require_open_transaction(connection: &mut PgConnection) -> Result<(
     if connection.is_in_transaction() {
         connection.execute("SELECT 1").await.map(drop)
     } else {
-        Err(ended())
+        Err(ended(connection).await)
     }
 }
 
-fn checked(answer: Result<(), sqlx::Error>) -> Result<(), sqlx::Error> {
-    answer.map_err(|error| {
-        let code = error.as_database_error().and_then(DatabaseError::code);
-        match code.as_deref() {
-            Some(NO_TRANSACTION | NO_SAVEPOINT) => ended(),
-            _ => error,
-        }
-    })
+async fn check(connection: &mut PgConnection, statement: &'static str) -> Result<(), sqlx::Error> {
+    let Err(error) = connection.execute(statement).await else {
+        return Ok(());
+    };
+    let code = error.as_database_error().and_then(DatabaseError::code);
+    match code.as_deref() {
+        Some(NO_TRANSACTION | NO_SAVEPOINT) => Err(ended(connection).await),
+        _ => Err(error),
+    }
 }
 
-fn ended() -> sqlx::Error {
+/// sqlx rolls back what it counts when the caller drops its transaction. It would leave any other
+/// transaction open on the connection, also in the pool.
+async fn ended(connection: &mut PgConnection) -> sqlx::Error {
+    if !connection.is_in_transaction() {
+        let _lost_with_its_connection = connection.execute("ROLLBACK").await;
+    }
     sqlx::Error::Protocol(TRANSACTION_ENDED.to_owned())
 }
 
