@@ -568,9 +568,14 @@ async fn an_erase_call_that_fails_or_is_dropped_leaves_the_transaction_open()
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn an_idle_connection_commits_the_erasure() -> Result<(), TestError> {
+async fn an_idle_connection_holds_the_lock_until_the_erasure_commits() -> Result<(), TestError> {
     let stores = Stores::start().await?;
     let owner_id = stores.owner_with_device().await?;
+    let mut held_row = stores.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM push_devices WHERE owner_id = $1 FOR UPDATE")
+        .bind(owner_id)
+        .execute(&mut *held_row)
+        .await?;
     let erased = tokio::spawn({
         let pool = stores.pool.clone();
         async move {
@@ -578,8 +583,18 @@ async fn an_idle_connection_commits_the_erasure() -> Result<(), TestError> {
             erase_owner_push_devices(&mut *connection, owner_id).await
         }
     });
+    stores.wait_for_blocked_backends(1).await?;
+    let tablet = DeviceToken::new(format!("{owner_id}-tablet"))?;
+    let registered = tokio::spawn({
+        let registry = stores.registry.clone();
+        let tablet = DeviceRegistration::new(owner_id, tablet, DevicePlatform::Ios, NOW);
+        async move { registry.register(tablet).await }
+    });
+    stores.wait_for_blocked_backends(2).await?;
+    held_row.commit().await?;
     assert_eq!(erased.await??, 1);
-    assert_eq!(stores.registry.list_for_owner(owner_id).await?.len(), 0);
+    registered.await??;
+    assert_eq!(stores.registry.list_for_owner(owner_id).await?.len(), 1);
     Ok(())
 }
 
