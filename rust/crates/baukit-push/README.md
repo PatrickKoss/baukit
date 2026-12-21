@@ -260,7 +260,9 @@ A worker may still claim, send or record tickets while the account is erased.
   If you have no such key, build the store with
   `PostgresDeliveryClaimStore::new(pool).with_device_check()`. Then only owners with a
   row in `push_devices` can claim. Leave the check off when some recipients have no
-  such row, for example users with only a web push subscription. With neither, a late
+  such row, for example users with only a web push subscription. The table
+  `push_devices` must exist in both cases, because the claim statement names it.
+  With neither the key nor the check, a late
   claim leaves a row with the owner ID until the purge deletes it.
 
 A write that a foreign key to the owner refuses stores nothing and is no error, and the
