@@ -63,7 +63,15 @@ impl KeySource for Arc<ScriptedSource> {
 type TestCache = KeySetCache<Arc<ScriptedSource>, Arc<ManualClock>>;
 
 fn cache(source: &Arc<ScriptedSource>, clock: &Arc<ManualClock>) -> TestCache {
-    let policy = StalePolicy::new(FRESH_FOR, STALE_FOR, COOLDOWN);
+    cache_with_cooldown(source, clock, COOLDOWN)
+}
+
+fn cache_with_cooldown(
+    source: &Arc<ScriptedSource>,
+    clock: &Arc<ManualClock>,
+    cooldown: Duration,
+) -> TestCache {
+    let policy = StalePolicy::new(FRESH_FOR, STALE_FOR, cooldown);
     KeySetCache::with_clock(Arc::clone(source), policy, "test", Arc::clone(clock))
 }
 
@@ -160,6 +168,27 @@ async fn a_hanging_source_holds_a_bounded_number_of_lookups_for_a_bounded_time()
             Err(KeyLookupError::Unavailable { .. })
         ));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_good_fetch_ends_the_cooldown_of_its_own_timeout() {
+    let source = Arc::new(ScriptedSource::default());
+    let clock = Arc::new(ManualClock::new());
+    let cache = cache_with_cooldown(&source, &clock, FETCH_WAIT_LIMIT * 4);
+    source.serve(Some(&[("a", 1)]));
+    source.hold(true);
+    let first = start(&cache, "a".to_owned()).await;
+    clock.advance(FETCH_WAIT_LIMIT);
+    assert!(matches!(
+        cache.key_for("a").await,
+        Err(KeyLookupError::Unavailable { .. })
+    ));
+    source.hold(false);
+    assert_eq!(first.await.expect("task").ok(), Some(1));
+
+    source.serve(Some(&[("a", 1), ("rotated", 2)]));
+    assert_eq!(cache.key_for("rotated").await.ok(), Some(2));
+    assert_eq!(source.fetches(), 2);
 }
 
 #[tokio::test]

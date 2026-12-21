@@ -84,6 +84,7 @@ pub mod browser_session;
 pub mod client_auth;
 mod config;
 mod decision_metrics;
+mod failure_log;
 mod kernels;
 mod key_flight;
 pub mod key_set_cache;
@@ -112,6 +113,7 @@ pub use config::{
     CLERK_SIGN_IN_TIME_CLAIM, OidcConfig, OidcConfigError, PrincipalClaimMapping, SigningAlgorithm,
 };
 pub use decision_metrics::AUTH_DECISIONS_TOTAL;
+pub use failure_log::VerificationFailureLog;
 pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{

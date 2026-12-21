@@ -128,6 +128,10 @@ impl Fixture {
         self.cache.key_for(kid).await
     }
 
+    fn free_waiting_permits(&self) -> usize {
+        self.cache.flights.free_waiting_permits()
+    }
+
     /// Starts a lookup and lets it run until it finishes or waits on a fetch.
     async fn start(
         &self,
@@ -358,6 +362,47 @@ async fn a_hanging_provider_holds_a_bounded_number_of_lookups_for_a_bounded_time
     assert_eq!(fixture.source.fetches(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_flood_during_a_hanging_fetch_logs_two_lines() {
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Warnings(Arc::clone(&warnings)));
+    let _guard = baukit_test::capture_default(subscriber);
+    let fixture = Fixture::new(FakeSource::gated());
+    let mut calls = Vec::new();
+    for _ in 0..2 * MAX_WAITING_LOOKUPS {
+        calls.push(fixture.start(KNOWN, at(0)).await);
+    }
+    tokio::time::sleep(WAIT_LIMIT).await;
+    for call in calls {
+        assert!(call.await.expect("task").is_err());
+    }
+    for second in 10..30 {
+        assert!(fixture.key_for(KNOWN, at(second)).await.is_err());
+    }
+    let logged = warnings.lock().expect("warnings");
+    assert!(
+        matches!(logged.as_slice(), [slow, overdue]
+            if slow.contains("fetch is slow") && overdue.contains("past its limit")),
+        "{logged:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_overdue_set_that_still_lands_is_as_old_as_its_fetch() {
+    let fixture = Fixture::new(FakeSource::gated());
+    let lookup = fixture.start(KNOWN, at(0)).await;
+    fixture.set_time(at(200));
+    fixture.source.gate.add_permits(2);
+    lookup.await.expect("task").expect("late key");
+    fixture
+        .key_for(KNOWN, TTL - at(1))
+        .await
+        .expect("fresh key");
+    assert_eq!(fixture.source.fetches(), 1);
+    fixture.key_for(KNOWN, TTL).await.expect("refreshed key");
+    assert_eq!(fixture.source.fetches(), 2, "the late set counts as new");
+}
+
 fn paused_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -416,11 +461,16 @@ fn a_runtime_shutdown_lets_other_runtimes_fetch_at_once() {
     let (ending, driven) = (paused_runtime(), paused_runtime());
     let leader = ending.block_on(fixture.start(KNOWN, at(0)));
     let joined = driven.block_on(fixture.start(KNOWN, at(0)));
-    fixture.source.gate.add_permits(2);
+    assert_eq!(fixture.free_waiting_permits(), MAX_WAITING_LOOKUPS - 1);
     drop(ending);
+    driven.block_on(settle());
+    assert_eq!(fixture.source.fetches(), 2);
+    assert_eq!(fixture.free_waiting_permits(), MAX_WAITING_LOOKUPS);
+    fixture.source.gate.add_permits(1);
     let answer = driven.block_on(joined).expect("task");
     assert!(answer.is_ok(), "{answer:?}");
     assert_eq!(fixture.source.fetches(), 2);
+    assert_eq!(fixture.free_waiting_permits(), MAX_WAITING_LOOKUPS);
     drop(leader);
 }
 

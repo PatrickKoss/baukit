@@ -131,6 +131,8 @@ struct Running<S: FetchSet> {
     started: Duration,
     arrival: Arrival<S>,
     task: Option<AbortHandle>,
+    /// Whether a lookup that this fetch turned away was logged.
+    refused: bool,
 }
 
 struct State<S: FetchSet> {
@@ -181,6 +183,11 @@ impl<S: FetchSet, C> KeyFlights<S, C> {
 
     pub(crate) fn metric_source(&self) -> &'static str {
         self.shared.metric_source
+    }
+
+    #[cfg(test)]
+    pub(crate) fn free_waiting_permits(&self) -> usize {
+        self.shared.waiting.available_permits()
     }
 
     pub(crate) fn is_fetching(&self) -> bool {
@@ -352,11 +359,11 @@ impl<S: FetchSet, C: Clock> Shared<S, C> {
             None => None,
         };
         self.give_up_overdue(&mut state, now);
-        if let Some(running) = &state.running {
+        if let Some(running) = &mut state.running {
             return match (stale, Arc::clone(&self.waiting).try_acquire_owned()) {
                 (Some(set), _) => Lookup::Stale(set),
                 (None, Ok(permit)) => Lookup::Join(running.arrival.clone(), permit),
-                (None, Err(_)) => Lookup::Miss(self.busy_at(running.started, now)),
+                (None, Err(_)) => Lookup::Miss(self.refuse(running, now)),
             };
         }
         let wants_new_id = has_usable_set && stale.is_none();
@@ -369,6 +376,7 @@ impl<S: FetchSet, C: Clock> Shared<S, C> {
             started: now,
             arrival: arrival.clone(),
             task: None,
+            refused: false,
         });
         Lookup::Lead {
             flight: Flight {
@@ -394,6 +402,7 @@ impl<S: FetchSet, C: Clock> Shared<S, C> {
             .running
             .take_if(|running| now.saturating_sub(running.started) >= self.policy.wait_limit);
         if let Some(running) = overdue {
+            self.log_overdue();
             state.overdue = running.task;
             state.last_attempt = Some(Attempt {
                 at: running.started,
@@ -433,21 +442,35 @@ impl<S: FetchSet, C: Clock> Shared<S, C> {
             .saturating_sub(now)
     }
 
-    fn busy_at(&self, started: Duration, now: Duration) -> Miss<S::Failure> {
-        let ends = started.saturating_add(self.policy.wait_limit);
+    fn log_overdue(&self) {
+        tracing::warn!(
+            source = self.metric_source,
+            "signing-key fetch ran past its limit"
+        );
+    }
+
+    /// Turns a lookup away from the running fetch. Only the first one per fetch is logged.
+    fn refuse(&self, running: &mut Running<S>, now: Duration) -> Miss<S::Failure> {
+        if !std::mem::replace(&mut running.refused, true) {
+            tracing::warn!(
+                source = self.metric_source,
+                "signing-key fetch is slow, lookups that need it fail"
+            );
+        }
+        let ends = running.started.saturating_add(self.policy.wait_limit);
         Miss::Busy {
             retry_after: ends.saturating_sub(now),
         }
     }
 
     fn busy(&self) -> Miss<S::Failure> {
-        let state = self.state();
-        state.running.as_ref().map_or(
-            Miss::Busy {
+        let mut state = self.state();
+        match &mut state.running {
+            Some(running) => self.refuse(running, self.now()),
+            None => Miss::Busy {
                 retry_after: Duration::ZERO,
             },
-            |running| self.busy_at(running.started, self.now()),
-        )
+        }
     }
 
     fn answer(&self, landing: Landing<S>, key_id: &str) -> Result<Arc<S::Set>, Miss<S::Failure>> {
@@ -509,7 +532,15 @@ impl<S: FetchSet, C: Clock> Drop for Flight<S, C> {
         }
         let ended = shared.now();
         let overdue = ended.saturating_sub(self.started) >= shared.policy.wait_limit;
-        state.running = None;
+        if state.running.take().is_some() && overdue {
+            shared.log_overdue();
+        }
+        if landed.is_none() {
+            tracing::warn!(
+                source = shared.metric_source,
+                "signing-key fetch ended without an answer"
+            );
+        }
         let landing = match landed {
             None if self.detached && !std::thread::panicking() => return,
             Some(Ok(set)) => {
@@ -534,12 +565,6 @@ impl<S: FetchSet, C: Clock> Drop for Flight<S, C> {
             failed => {
                 LookupResult::Failed.record(shared.metric_source);
                 let failure = failed.and_then(Result::err);
-                if failure.is_none() {
-                    tracing::warn!(
-                        source = shared.metric_source,
-                        "signing-key fetch ended without an answer"
-                    );
-                }
                 state.last_attempt = Some(Attempt {
                     at: ended,
                     outcome: Outcome::Failed(failure.clone()),

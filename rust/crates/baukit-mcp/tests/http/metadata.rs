@@ -1,3 +1,7 @@
+use baukit_auth::VerificationError;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing_subscriber::layer::SubscriberExt as _;
+
 use super::*;
 
 struct OverlappingCatalog(support::Catalog);
@@ -300,21 +304,71 @@ async fn product_identity_instructions_and_success_prefix_preserve_structured_co
     Ok(())
 }
 
+struct FailingVerifier(fn() -> VerificationError);
+
+impl baukit_auth::IdentityVerifier for FailingVerifier {
+    fn verify(
+        &self,
+        _token: &str,
+    ) -> impl Future<Output = Result<baukit_auth::Principal, VerificationError>> + Send {
+        std::future::ready(Err((self.0)()))
+    }
+}
+
+struct Errors(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Errors {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::ERROR {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_flood_of_verifier_failures_logs_at_most_one_error() -> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let failures: [(fn() -> VerificationError, _, _); 3] = [
+        (
+            || VerificationError::Unavailable,
+            StatusCode::SERVICE_UNAVAILABLE,
+            1,
+        ),
+        (
+            || VerificationError::DiscoveryIssuerMismatch,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            1,
+        ),
+        (
+            || VerificationError::JwksStatus(StatusCode::NOT_FOUND),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            0,
+        ),
+    ];
+    for (failure, expected, lines) in failures {
+        let app = router(
+            config(&issuer),
+            Arc::new(FailingVerifier(failure)),
+            McpServices::new(Arc::new(IdentityTool)),
+            Arc::new(InMemoryRateLimitStore::default()),
+            Arc::new(JwtOnlyPolicy),
+        )
+        .await?;
+        let errors = Arc::new(AtomicUsize::new(0));
+        let subscriber = tracing_subscriber::registry().with(Errors(Arc::clone(&errors)));
+        let _guard = baukit_test::capture_default(subscriber);
+        for _ in 0..20 {
+            let (status, _, _) = send(&app, Some("token"), json!({})).await?;
+            assert_eq!(status, expected);
+        }
+        assert_eq!(errors.load(Ordering::SeqCst), lines, "{}", failure());
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn verifier_failures_use_flat_errors_without_a_login_challenge() -> Result<(), Box<dyn Error>>
 {
-    use baukit_auth::VerificationError;
-
-    struct FailingVerifier(fn() -> VerificationError);
-    impl baukit_auth::IdentityVerifier for FailingVerifier {
-        fn verify(
-            &self,
-            _token: &str,
-        ) -> impl Future<Output = Result<baukit_auth::Principal, VerificationError>> + Send
-        {
-            std::future::ready(Err((self.0)()))
-        }
-    }
     let issuer = MockOidcServer::start().await?;
     let unavailable: fn() -> VerificationError = || VerificationError::Unavailable;
     let failures = [

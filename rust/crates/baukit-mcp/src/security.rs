@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use baukit_auth::IdentityVerifier;
+use baukit_auth::{IdentityVerifier, VerificationFailureLog};
 use baukit_ratelimit::{Quota, RateLimitStore};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -34,6 +34,7 @@ const USER_BUCKET: &str = "user";
 struct Security<V, S, A> {
     config: McpConfig,
     verifier: Arc<V>,
+    failures: Arc<VerificationFailureLog>,
     services: Arc<Catalog>,
     store: Arc<S>,
     quota: Quota,
@@ -47,6 +48,7 @@ impl<V, S, A> Clone for Security<V, S, A> {
         Self {
             config: self.config.clone(),
             verifier: Arc::clone(&self.verifier),
+            failures: Arc::clone(&self.failures),
             services: Arc::clone(&self.services),
             store: Arc::clone(&self.store),
             quota: self.quota,
@@ -109,6 +111,7 @@ where
         metadata_url: config.metadata_url()?,
         config,
         verifier: Arc::new(verifier),
+        failures: Arc::new(VerificationFailureLog::new()),
         services: Arc::clone(&services.catalog),
         store: Arc::new(store),
         policy: Arc::new(policy),
@@ -285,7 +288,7 @@ async fn verify<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>
     match state.verifier.verify(token).await {
         Ok(principal) => Ok(principal),
         Err(cause) if cause.is_unavailable() => {
-            tracing::error!(error = %cause, "identity verification infrastructure failed");
+            state.failures.record(&cause);
             let mut response = error(StatusCode::SERVICE_UNAVAILABLE, "identity_unavailable");
             response.headers_mut().insert(
                 header::RETRY_AFTER,
@@ -294,7 +297,7 @@ async fn verify<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>
             Err(Box::new(response))
         }
         Err(cause) if cause.is_misconfigured() => {
-            tracing::error!(error = %cause, "identity verification infrastructure failed");
+            state.failures.record(&cause);
             Err(Box::new(error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "identity_misconfigured",
