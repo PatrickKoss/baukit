@@ -1,4 +1,5 @@
 use baukit_core::clock::{Clock, SystemClock};
+use baukit_resilience::startup::ErrorChain;
 use std::{
     future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -180,8 +181,7 @@ impl<C: Clock> JwksCache<C> {
                 stale,
             } => match (flight.launch(source.clone()).await, stale) {
                 (Ok(()), _) => arrived_key(arrival, key_id).await,
-                (Err(error), Some(stale)) => {
-                    tracing::warn!(error = %error, "JWKS refresh failed; serving the stale key set");
+                (Err(_), Some(stale)) => {
                     record(LOOKUP_STALE);
                     Ok(stale)
                 }
@@ -283,7 +283,11 @@ impl<C: Clock> Flight<C> {
     }
 
     async fn fly<S: FetchKeys>(mut self, source: S) -> Result<(), VerificationError> {
-        self.fetched = Some(source.fetch().await?);
+        let set = source
+            .fetch()
+            .await
+            .inspect_err(|error| tracing::warn!(error = %ErrorChain(error), "JWKS fetch failed"))?;
+        self.fetched = Some(set);
         Ok(())
     }
 }

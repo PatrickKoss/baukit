@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use baukit_resilience::ManualClock;
 use proptest::prelude::*;
 use tokio::{sync::Semaphore, task::JoinHandle};
+use tracing_subscriber::layer::SubscriberExt as _;
 
 use super::*;
 
@@ -159,6 +160,66 @@ async fn known_kid_verifies_while_an_unknown_kid_fetch_is_in_flight() {
         pending.await.expect("task"),
         Err(VerificationError::UnknownKeyId)
     ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_known_kid_returns_at_once_while_a_refresh_runs() {
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.gate.add_permits(1);
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    let refresh = fixture.start(KNOWN, at(301)).await;
+    assert_eq!(fixture.source.fetches(), 2);
+    let stale = tokio::time::timeout(at(1), fixture.key_for(KNOWN, at(302))).await;
+    assert!(matches!(stale, Ok(Ok(_))), "stale kid waited on the fetch");
+    fixture.source.gate.add_permits(1);
+    refresh.await.expect("task").expect("refreshed");
+    assert_eq!(fixture.source.fetches(), 2);
+}
+
+struct Warnings(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::WARN {
+            let mut fields = String::new();
+            event.record(&mut tracing_subscriber::fmt::format::DefaultVisitor::new(
+                tracing_subscriber::fmt::format::Writer::new(&mut fields),
+                true,
+            ));
+            self.0.lock().expect("warnings").push(fields);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_fetch_logs_its_cause_once_with_and_without_a_caller() {
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Warnings(Arc::clone(&warnings)));
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let cause = VerificationError::JwksTimeout.to_string();
+    let logged = || std::mem::take(&mut *warnings.lock().expect("warnings"));
+
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.down.store(true, Ordering::SeqCst);
+    fixture.start(KNOWN, at(0)).await.abort();
+    fixture.source.gate.add_permits(1);
+    settle().await;
+    let abandoned = logged();
+    assert!(
+        matches!(abandoned.as_slice(), [line] if line.contains(&cause)),
+        "{abandoned:?}"
+    );
+
+    fixture.source.down.store(false, Ordering::SeqCst);
+    fixture.source.gate.add_permits(2);
+    fixture.key_for(KNOWN, at(40)).await.expect("prime");
+    fixture.source.down.store(true, Ordering::SeqCst);
+    fixture.key_for(KNOWN, at(400)).await.expect("stale");
+    let refreshed = logged();
+    assert!(
+        matches!(refreshed.as_slice(), [line] if line.contains(&cause)),
+        "{refreshed:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
