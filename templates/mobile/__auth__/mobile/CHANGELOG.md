@@ -9,6 +9,7 @@
 - When another account signs in during a running sign-out, its sign-out button and menu entry work right away. Before, they stayed disabled until the old sign-out settled.
 - The PWA shows and announces "Finishing sign-in…" on the sign-in screen until the sign-in is done.
 - When a sign-in of the PWA stopped, for example by a reload, the account from before stays signed in and the app says "Sign-in did not finish. Sign in again." on the sign-in screen and above the tabs.
+- In QA builds, an account that signs in while the old session is still being cleared stays signed in.
 - When the local data cannot be opened, a retry button opens it again.
 
 ### Changed
@@ -19,7 +20,7 @@
 - `SignInClient` in `sign-in/port.ts` has the optional method `hasCallback()`, and `initialize()` rejects with the new `SignInStoppedError` when a sign-in of the PWA stopped. `useAuth()` has `signInStopped`.
 - These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
   - Mobile, in `mobile/app/`: `_layout.tsx`, `(auth)/sign-in.tsx`, `(tabs)/_layout.tsx`, `(tabs)/index.tsx`, `(tabs)/profile.tsx`. In `mobile/src/`: `api-session.ts`, `auth.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`, `next-account.ts`, `preference-sign-out.ts`, `profile-failure.tsx`, `profile-menu.tsx`, `server-profile.ts`, `settings/copy.ts`, `localization/en.ts`, `localization/de.ts`, `sign-in/port.ts`, `sign-in/qa-bootstrap.ts`, and `sign-in/browser-client.ts` when the product has it.
-  - Mobile tests, in `mobile/src/`: `account-erasure.test.tsx`, `api-account-switch.test.ts`, `api-session.test.ts`, `authenticated-api.test.ts`, `authenticated-layout.test.tsx`, `local-data-blocked.test.tsx`, `local-data.test.tsx`, `oidc-auth.test.tsx`, `preference-sign-out.test.ts`, `profile-navigation.test.tsx`, `server-profile.test.tsx`, `sign-in-layout.test.tsx`, `tab-layout.test.tsx`, with Clerk also `sign-in/production.test.tsx`, and `sign-in/browser-client.test.ts` and `web-sign-in-return.test.tsx` when the product has them.
+  - Mobile tests, in `mobile/src/`: `account-erasure.test.tsx`, `api-account-switch.test.ts`, `api-session.test.ts`, `authenticated-api.test.ts`, `authenticated-layout.test.tsx`, `local-data-blocked.test.tsx`, `local-data.test.tsx`, `oidc-auth.test.tsx`, `preference-sign-out.test.ts`, `profile-navigation.test.tsx`, `server-profile.test.tsx`, `sign-in-layout.test.tsx`, `tab-layout.test.tsx`, `sign-in/qa-bootstrap.test.ts`, with Clerk also `sign-in/production.test.tsx`, and `sign-in/browser-client.test.ts` and `web-sign-in-return.test.tsx` when the product has them.
 
 ## [0.51.3] - 2026-12-20
 
