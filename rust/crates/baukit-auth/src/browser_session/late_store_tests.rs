@@ -2,7 +2,10 @@
 
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
-use super::{super::memory_store::SLOW_COMMIT, *};
+use super::{
+    super::{erasure::waiting_in, memory_store::SLOW_COMMIT},
+    *,
+};
 
 const POLL: Duration = Duration::from_millis(20);
 /// Longer than any wait that a test expects to end.
@@ -12,7 +15,7 @@ fn in_use(pool: &PgPool) -> usize {
     (pool.size() as usize).saturating_sub(pool.num_idle())
 }
 
-async fn eventually<F: Future<Output = Result<bool, TestError>>>(
+pub(super) async fn eventually<F: Future<Output = Result<bool, TestError>>>(
     what: &str,
     mut holds: impl FnMut() -> F,
 ) -> TestResult {
@@ -31,8 +34,13 @@ async fn pool_of(connections: u32, url: &str) -> Result<PgPool, TestError> {
     Ok(pool.connect(url).await?)
 }
 
-/// Commits of a session with tokens wait in the database until the returned connection closes.
-async fn stall_commits(url: &str) -> Result<sqlx::PgConnection, TestError> {
+/// Calls the function `at_commit` of a test when a commit of a reservation ends.
+const AT_RESERVATION: &str = "CREATE CONSTRAINT TRIGGER at_commit
+    AFTER INSERT ON baukit_auth_browser_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    WHEN (NEW.refresh_token IS NULL) EXECUTE FUNCTION at_commit();";
+
+/// Commits that fire `trigger` wait in the database until the returned connection closes.
+async fn stall_commits(url: &str, trigger: &'static str) -> Result<sqlx::PgConnection, TestError> {
     use sqlx::Connection as _;
 
     let mut gate = sqlx::PgConnection::connect(url).await?;
@@ -42,14 +50,14 @@ async fn stall_commits(url: &str) -> Result<sqlx::PgConnection, TestError> {
     )
     .execute(&mut gate)
     .await?;
-    sqlx::raw_sql(AT_COMMIT).execute(&mut gate).await?;
+    sqlx::raw_sql(trigger).execute(&mut gate).await?;
     sqlx::query("SELECT pg_advisory_lock(4711)")
         .execute(&mut gate)
         .await?;
     Ok(gate)
 }
 
-async fn successors(pool: &PgPool) -> Result<i64, TestError> {
+pub(super) async fn successors(pool: &PgPool) -> Result<i64, TestError> {
     let count = "SELECT count(*) FROM baukit_auth_browser_sessions
         WHERE id <> family_id AND refresh_token IS NOT NULL";
     Ok(sqlx::query_scalar(count).fetch_one(pool).await?)
@@ -133,7 +141,7 @@ async fn stalled_commits_leave_connections_to_others() -> TestResult {
     for _ in 0..12 {
         cookies.push(site.sign_in(None).await?);
     }
-    let gate = stall_commits(postgres.connection_url()).await?;
+    let gate = stall_commits(postgres.connection_url(), AT_COMMIT).await?;
 
     let refreshes: Vec<_> = cookies.iter().map(|c| site.start_refresh(c)).collect();
     let mut most = 0;
@@ -165,22 +173,21 @@ async fn a_connection_that_never_answers_leaves_the_pool() -> TestResult {
     let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
     let site = on_postgres(&pool).await?;
     let cookie = site.sign_in(None).await?;
-    let gate = stall_commits(postgres.connection_url()).await?;
+    let gate = stall_commits(postgres.connection_url(), AT_COMMIT).await?;
 
     let refreshing = site.start_refresh(&cookie);
-    let waiting = async || -> Result<i64, TestError> {
-        let waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted";
-        Ok(sqlx::query_scalar(waiting).fetch_one(&pool).await?)
-    };
-    eventually("the commit waits", || async { Ok(waiting().await? == 1) }).await?;
+    eventually("the commit waits", || async {
+        Ok(waiting_in(&pool).await? == 1)
+    })
+    .await?;
     eventually("no connection is in use", || async {
         Ok(in_use(&pool) == 0)
     })
     .await?;
     assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
-    let waiting = waiting().await?;
     assert_eq!(
-        waiting, 1,
+        waiting_in(&pool).await?,
+        1,
         "later attempts wait for no lock in the database"
     );
 
@@ -356,5 +363,39 @@ async fn an_instance_with_a_fast_clock_reads_the_times_of_the_database() -> Test
     let mut transaction = site.store.begin(&access).await?;
     let timed = transaction.lock_timed(id).await?.ok_or("the row")?;
     assert!((before..=after).contains(&timed.refreshed_at));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erasure_between_the_reservation_and_the_idp_call_ends_the_refresh() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let gate = stall_commits(postgres.connection_url(), AT_RESERVATION).await?;
+    let refreshing = site.start_refresh(&cookie);
+    eventually("the reservation's commit waits", || async {
+        Ok(waiting_in(&pool).await? == 1)
+    })
+    .await?;
+    let eraser = pool.clone();
+    let erasing =
+        tokio::spawn(async move { erase_subject_browser_sessions(&eraser, SUBJECT).await });
+    eventually("the erasure is next", || async {
+        Ok(waiting_in(&pool).await? == 2)
+    })
+    .await?;
+
+    drop(gate);
+
+    assert_eq!(erasing.await??, 2, "the head and its reservation");
+    assert_eq!(refreshing.await??.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 0);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM baukit_auth_browser_sessions")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(rows, 0);
     Ok(())
 }

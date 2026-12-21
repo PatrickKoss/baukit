@@ -829,12 +829,15 @@ async fn an_erasure_or_purge_takes_the_reservation_along() -> TestResult {
             2
         };
         assert_eq!(removed, 2, "the head and its reservation");
-        sleep(Duration::from_secs(3)).await;
+        let token = if erased { "0-1" } else { "1-1" };
+        late_store::eventually("the late store gives the token up", || async {
+            Ok(site.idp.revoked(token))
+        })
+        .await?;
         let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM baukit_auth_browser_sessions")
             .fetch_one(&pool)
             .await?;
         assert_eq!(rows, 0, "erased: {erased}");
-        assert!(site.idp.revoked(if erased { "0-1" } else { "1-1" }));
     }
     Ok(())
 }
@@ -869,7 +872,10 @@ async fn a_commit_that_lands_after_its_timeout_counts_once() -> TestResult {
 
     let (status, _) = site.refresh(&cookie).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    sleep(Duration::from_secs(5)).await;
+    late_store::eventually("the commit lands", || async {
+        Ok(late_store::successors(&pool).await? == 1)
+    })
+    .await?;
 
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM baukit_auth_browser_sessions")
         .fetch_one(&pool)
