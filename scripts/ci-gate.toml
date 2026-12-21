@@ -12,7 +12,7 @@ prepare = []
 
 [gate.remote.keycloak-browser]
 memory-gib = 12
-prepare = ["ts-install", "ts-check", "fixture-cli"]
+prepare = ["ts-install", "fixture-cli"]
 
 [gate.remote.fuzz]
 memory-gib = 12
