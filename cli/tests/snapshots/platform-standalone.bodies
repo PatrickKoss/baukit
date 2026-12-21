@@ -3519,7 +3519,7 @@ impl PlatformEvents for LoggingPlatformEvents {
     }
 }
 
-=== 711 backend/deny.toml
+=== 747 backend/deny.toml
 [advisories]
 ignore = [
   { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained with no patched release; reached only through testcontainers 0.28.0, used by baukit-test as test support; remove when testcontainers ships testcontainers-rs#1006" },
@@ -3531,6 +3531,7 @@ private = { ignore = true }
 unused-allowed-license = "allow"
 allow = [
   "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "BSL-1.0",

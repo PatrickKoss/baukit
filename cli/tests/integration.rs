@@ -12,6 +12,7 @@ mod snapshot_wiring;
 mod accessibility_statement;
 mod agent_skills;
 mod architecture;
+mod backend_licenses;
 mod check;
 mod check_compliance;
 mod check_continuity;
