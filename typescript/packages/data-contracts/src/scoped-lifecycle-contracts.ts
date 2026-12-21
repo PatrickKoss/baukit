@@ -1,3 +1,5 @@
+export type { ErasedProfile, TokenAccount } from '@baukit/api-runtime';
+
 import type { MaybePromise } from './contracts.js';
 import type { ProfileErasureMarkerStore } from './erasure.js';
 import type { ResolveScopedStoreOptions, ScopedPersistenceResolver } from './identity.js';
@@ -25,10 +27,12 @@ export interface ErasedProfileOutcome {
   readonly error: Error;
 }
 
-/** A partition of an erased account that is still on this device. */
+/** A partition of an erased account whose deletion did not finish. */
 export interface FailedErasure {
   readonly subject: string;
   readonly error: Error;
+  /** `true` when the data is gone and only the registry entry or the erasure marker is left. */
+  readonly dataDeleted: boolean;
 }
 
 export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedPersistence> =
@@ -68,23 +72,4 @@ export interface ScopedPersistenceLifecycleOptions<
   readonly erasureMarker?: ProfileErasureMarkerStore;
   /** Milliseconds since the epoch. Defaults to `Date.now`. */
   readonly now?: () => number;
-}
-
-/** The account a token names. Read it with `unverifiedTokenAccount` from `@baukit/api-runtime`. */
-export interface TokenAccount {
-  readonly issuer: string;
-  readonly subject: string;
-  /** `iat` of the token, in seconds. */
-  readonly tokenIssuedAt: number;
-  /** Tells this token from another one of the same second. */
-  readonly tokenId: string;
-  readonly sessionId?: string | undefined;
-}
-
-/** What a `profile_erased` answer says about the profile that was erased. */
-export interface ErasedProfile {
-  /** The confirmed profile the refused request started with. Unset when none was confirmed yet. */
-  readonly profileId?: string | undefined;
-  /** The account of the refused token. Unset for an opaque token. */
-  readonly account?: TokenAccount | undefined;
 }

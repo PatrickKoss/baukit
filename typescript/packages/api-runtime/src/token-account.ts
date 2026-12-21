@@ -16,6 +16,21 @@ export interface TokenAccount {
   readonly sessionId?: string | undefined;
 }
 
+/** The profile that the server erased, as the refused request knew it. */
+export interface ErasedProfile {
+  /** The confirmed profile the refused request started with. Unset when none was confirmed yet. */
+  readonly profileId?: string | undefined;
+  /** The account of the refused token. Unset for an opaque token. */
+  readonly account?: TokenAccount | undefined;
+}
+
+/** What `clearSession` of the auth clients takes. */
+export interface ClearSessionOptions {
+  readonly reason?: 'profile_erased';
+  /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
+  readonly erased?: ErasedProfile | undefined;
+}
+
 /**
  * Reads the account of a JWT that the server accepted or refused. Resolves nothing for an opaque
  * token or one without `iss`, `sub`, `iat` or a signature. Use it only to match local data with an

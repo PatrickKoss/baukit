@@ -28,7 +28,12 @@ export {
   type DeviceNetworkState,
   type NetworkConnectivity,
 } from './network-connectivity.js';
-export { unverifiedTokenAccount, type TokenAccount } from './token-account.js';
+export {
+  unverifiedTokenAccount,
+  type ClearSessionOptions,
+  type ErasedProfile,
+  type TokenAccount,
+} from './token-account.js';
 export { isAccountChangedError, type AccountChangedError } from './account.js';
 export {
   ApiError,

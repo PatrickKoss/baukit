@@ -99,3 +99,16 @@ export class VendorSession {
     }
   }
 }
+
+/** What the clients of all vendors do the same way with their local session. */
+export class VendorClient {
+  protected readonly local = new VendorSession();
+
+  public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
+    return this.local.subscribe(listener);
+  }
+
+  public clearSession(options: ClearSessionOptions = {}): void {
+    this.local.clear(options);
+  }
+}

@@ -233,7 +233,7 @@ export default mobileApp({ root: import.meta.dirname });
 
 All of them include `baukit/no-text-instant-order`, which fails on `<`, `>` and `localeCompare` between two timestamp texts. Use `compareInstants` there. The [eslint-config README](../../typescript/packages/eslint-config/README.md) lists what each rule accepts.
 
-Each one covers sources, tests, e2e specs, scripts and config files, so the lint script is `eslint . --max-warnings=0`. The tsconfig extends `@baukit/eslint-config/tsconfig/strict.json`. Add your own rules after the factory's. Do not turn a shared rule off: `baukit check` fails on it, and `baukit-lint-audit` compares the effective config of every tracked file with the factory's. The strict gate runs that audit as its `lint-audit` step.
+Each one covers sources, tests, e2e specs, scripts and config files, so the lint script is `eslint . --max-warnings=0`. The mobile app runs `pnpm run routes` first, because type-aware rules read the generated route types. The tsconfig extends `@baukit/eslint-config/tsconfig/strict.json`. Add your own rules after the factory's. Do not turn a shared rule off: `baukit check` fails on it, and `baukit-lint-audit` compares the effective config of every tracked file with the factory's. The strict gate runs that audit as its `lint-audit` step.
 
 ## Format with `baukit-format`
 

@@ -308,7 +308,7 @@ describe('useAuth', () => {
     expect(stillSignedIn).toBeUndefined();
   });
 
-  it('shows a running sign-out and an account that signed in meanwhile', async () => {
+  it('shows a single running sign-out and an account that signed in meanwhile', async () => {
     client.initialize.mockResolvedValue(session());
     client.session.mockReturnValue(session());
     const { result } = await renderAuth();
@@ -319,11 +319,16 @@ describe('useAuth', () => {
           answer = resolve;
         }),
     );
+    client.signOut.mockClear();
     let signOut: ReturnType<typeof result.current.signOut> = Promise.resolve(undefined);
+    let second = signOut;
 
     await act(() => {
       signOut = result.current.signOut();
+      second = result.current.signOut();
     });
+    await expect(second).resolves.toBeUndefined();
+    expect(client.signOut).toHaveBeenCalledTimes(1);
     expect(result.current.signingOut).toBe(true);
     client.session.mockReturnValue(session({ subject: 'subject-456' }));
     await act(() => {

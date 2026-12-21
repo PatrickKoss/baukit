@@ -1,3 +1,11 @@
+import type { ErasedProfile } from '@baukit/api-runtime';
+
+export type {
+  ClearSessionOptions,
+  ErasedProfile,
+  TokenAccount as SessionAccount,
+} from '@baukit/api-runtime';
+
 export interface NativeOidcConfig {
   readonly issuer: string;
   readonly clientId: string;
@@ -51,28 +59,6 @@ export type SignOutResult =
   | { readonly providerLogout: 'failed' };
 
 export type SessionExpiredReason = 'refresh_rejected' | 'refresh_unavailable' | 'profile_erased';
-
-/** The account of a token, as `unverifiedTokenAccount` from `@baukit/api-runtime` reads it. */
-export interface SessionAccount {
-  readonly issuer: string;
-  readonly subject: string;
-  /** `iat` of the token, in seconds. */
-  readonly tokenIssuedAt: number;
-  readonly tokenId: string;
-  readonly sessionId?: string | undefined;
-}
-
-/** The profile that the server erased, as the refused request knew it. */
-export interface ErasedProfile {
-  readonly profileId?: string | undefined;
-  readonly account?: SessionAccount | undefined;
-}
-
-export interface ClearSessionOptions {
-  readonly reason?: 'profile_erased';
-  /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
-  readonly erased?: ErasedProfile | undefined;
-}
 
 export interface SessionExpiredEvent {
   readonly type: 'session-expired';

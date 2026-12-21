@@ -231,10 +231,12 @@ it('loads the account that a sign-in on this page brings', async () => {
   expect(apiSessionSubject()).toBe('bob-profile');
 });
 
-function pressSignOut(): Promise<void> {
+function pressSignOut(clicks = 1): Promise<void> {
   const signOut = mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
   return act(async () => {
-    if (signOut !== undefined && 'onSelect' in signOut) signOut.onSelect();
+    for (let click = 0; click < clicks; click += 1) {
+      if (signOut !== undefined && 'onSelect' in signOut) signOut.onSelect();
+    }
     await flush();
   });
 }
@@ -266,7 +268,9 @@ it('shows a running sign-out and offers no second one', async () => {
   });
   const entry = () => mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
 
-  await pressSignOut();
+  mocks.signOut.mockClear();
+  await pressSignOut(2);
+  expect(mocks.signOut).toHaveBeenCalledOnce();
   expect(screen.getByText('Signing out…').getAttribute('role')).toBe('status');
   expect(entry()).toMatchObject({ label: 'Signing out…', disabled: true });
   expect(screen.getByText(/Signed in as/u)).toBeTruthy();
@@ -288,6 +292,11 @@ it('stays signed in when the server does not end the session', async () => {
   expect(screen.getByText('Could not sign out. You are still signed in.')).toBeTruthy();
   expect(screen.getByText(/Signed in as same-oidc-subject/u)).toBeTruthy();
   expect(apiSessionSubject()).toBe('alice-profile');
+
+  mocks.signOut.mockClear().mockRejectedValueOnce(new Error('offline'));
+  await pressSignOut();
+  expect(mocks.signOut).toHaveBeenCalledOnce();
+  expect(screen.getByText('Could not sign out. You are still signed in.')).toBeTruthy();
 
   unmount();
   mocks.identify.mockClear();

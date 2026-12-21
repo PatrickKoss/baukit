@@ -1,8 +1,8 @@
 import { retryableOnce } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
 import { OidcError } from './oidc-errors.js';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from './session-events.js';
-import { VendorSession } from './vendor-session.js';
+import type { LogoutOptions } from './session-events.js';
+import { VendorClient } from './vendor-session.js';
 
 export interface ClerkWebConfig {
   readonly publishableKey: string;
@@ -14,14 +14,14 @@ export interface ClerkWebConfig {
  * Adapts Clerk's browser SDK to the product authentication contract. It reports `account_changed` or
  * `signed_out` in the tick in which the SDK changes the user, as after a sign-in in another tab.
  */
-export class ClerkWebClient {
+export class ClerkWebClient extends VendorClient {
   private readonly sdk: Clerk;
   private readonly loaded = retryableOnce(() => this.sdk.load());
-  private readonly local = new VendorSession();
   /** The session of a sign-out that failed. The SDK drops its own reference before it asks Clerk. */
   private held: Clerk['session'];
 
   public constructor(private readonly config: ClerkWebConfig) {
+    super();
     this.sdk = new Clerk(config.publishableKey);
     this.sdk.addListener(({ user }) => {
       const betweenSessions = user === undefined;
@@ -62,14 +62,6 @@ export class ClerkWebClient {
       return undefined;
     }
     return token;
-  }
-
-  public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
-    return this.local.subscribe(listener);
-  }
-
-  public clearSession(options: ClearSessionOptions = {}): void {
-    this.local.clear(options);
   }
 
   /**
