@@ -325,7 +325,8 @@ impl<'a> Saga<'a> {
         if self.worker_call.is_some() {
             steps.push(Step::Worker);
         }
-        if self.worker_call.is_some() || matches!(self.phase, Phase::Committed(..)) {
+        let reserved = matches!(self.phase, Phase::Committed(..)) && !self.failed;
+        if self.worker_call.is_some() || reserved {
             steps.push(Step::Cancel);
         }
         if self.failed && matches!(self.phase, Phase::Done) {
