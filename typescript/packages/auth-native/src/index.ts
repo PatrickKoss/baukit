@@ -169,12 +169,16 @@ export class NativeOidcClient {
     const subject = await (this.environment.protocol?.subject(tokens.access_token) ??
       fetchSubject(metadata.userInfoEndpoint, tokens.access_token, this.environment.fetch));
     const session = makeSession(tokens, subject);
+    this.refreshPromise = undefined;
     await this.writeSession(session);
     await this.deleteForceLoginBestEffort();
     return { status: 'success', subject };
   }
 
-  /** Returns a current token, refreshing once when needed. */
+  /**
+   * Returns a current token, refreshing once when needed. Resolves to `undefined` when the session
+   * that was active at the call ended before the refresh did.
+   */
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
@@ -288,6 +292,7 @@ export class NativeOidcClient {
       await this.expireSession(options.reason);
       return;
     }
+    this.refreshPromise = undefined;
     this.setCurrentSession(undefined);
     try {
       await this.storage.delete(this.sessionStorageKey);
@@ -354,17 +359,13 @@ export class NativeOidcClient {
       );
     } catch (cause) {
       if (isTerminalRefreshError(cause)) {
-        if (this.currentSession !== previous) {
-          return this.currentSession?.accessToken;
-        }
+        if (this.currentSession !== previous) return undefined;
         await this.expireSession('refresh_rejected');
         return undefined;
       }
       throw transientRefreshError(cause);
     }
-    if (this.currentSession?.refreshToken !== refreshToken) {
-      return this.currentSession?.accessToken;
-    }
+    if (this.currentSession !== previous) return undefined;
     const session = makeSession(tokens, previous.subject, previous);
     await this.writeSession(session);
     return session.accessToken;

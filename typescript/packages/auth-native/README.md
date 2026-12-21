@@ -28,7 +28,7 @@ The issuer is resolved only through `/.well-known/openid-configuration`; provide
 
 `refreshLeewaySeconds` defaults to 30 seconds; the refresh window is the smaller of that value and half the token lifetime, measured as `expiresAt - issuedAt`.
 
-`offlineAccess` deliberately defaults to `false`; set it to `true` only when the provider is configured to issue refresh tokens for `offline_access`. `accessToken()` shares one refresh across concurrent callers. Pass `{ forceRefresh: true }` after a 401 to bypass the proactive expiry window while still joining any refresh already in flight.
+`offlineAccess` deliberately defaults to `false`; set it to `true` only when the provider is configured to issue refresh tokens for `offline_access`. `accessToken()` shares one refresh across concurrent callers. Pass `{ forceRefresh: true }` after a 401 to bypass the proactive expiry window while still joining any refresh already in flight. Callers share a refresh only within one session: a sign-in, a sign-out or `clearSession()` ends the sharing. A call whose session ended before its refresh did resolves to `undefined`, never to the token of the session that followed.
 
 Terminal refresh rejection (`invalid_grant`, `invalid_token`, or HTTP 400/401) clears the session and resolves to `undefined`. Subscribe with `subscribeSessionExpired()` to stop schedulers and move UI to signed-out state. Network, malformed-response, rate-limit, and provider 5xx failures preserve the stored session and reject with a sanitized `OidcError` whose `retryable` property is `true`. While the access token has not reached `expiresAt`, a plain `accessToken()` call returns it instead of rejecting; `{ forceRefresh: true }` still rejects.
 
