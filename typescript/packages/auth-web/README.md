@@ -21,10 +21,10 @@ await auth.restore(); // on load: one refresh when this browser signed in before
 const accessToken = await auth.getAccessToken(); // send as `Authorization: Bearer`
 ```
 
-| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                   |
-| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                   |
+| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                |
+| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                |
 | `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
 
 After a default `logout()` that resolves `true` the page is leaving for the IdP, so do not call
@@ -102,8 +102,11 @@ retryable error and open local data from the account hint.
 `profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
 own `logout()` and plain `clearSession()` emit nothing. Pass `erased` with the profile and account of the
 refused request to `clearSession({ reason: 'profile_erased', erased })`, and the event carries it. Other tabs
-report `profile_erased` only when `erased` names a profile or an account, and `signed_out` otherwise, so a tab never erases
-its own last profile for another one. `accessToken()` is an alias of
+report `profile_erased` only when `erased` names a profile or an account. Without `erased` they report
+`signed_out` and keep their local data, because a tab must not erase its own last profile for another one.
+In `onProfileErased` of `@baukit/api-runtime`, pass
+`erased: { profileId: context.subject, account: context.refusedAccount }`. After an account deletion in the
+app, pass `erased: { profileId }`. `accessToken()` is an alias of
 `getAccessToken()`, so the client fits the same provider contract as the Clerk and WorkOS
 adapters.
 
