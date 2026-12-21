@@ -731,8 +731,9 @@ for each login of the subject that is being stored and each refresh and sign-out
 already running, and deletes what they stored, so it can take as long as one IdP request.
 A refresh that comes later waits for the erasure to commit, finds its session gone and
 answers `401`. Pass a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction`. In a
-transaction the erasure is a part of it, and after an error the caller rolls it back. The
-transaction has to be `READ COMMITTED`. A `REPEATABLE READ` or `SERIALIZABLE` one misses a
+transaction that sqlx opened the erasure is a part of it, and after an error the caller rolls it
+back. sqlx does not see a transaction that a caller opened with a `BEGIN` statement, so the
+erasure would commit that one. The transaction has to be `READ COMMITTED`. A `REPEATABLE READ` or `SERIALIZABLE` one misses a
 login that commits after its snapshot, and fails with SQLSTATE 40001 when a refresh or
 sign-out changed a session since. Erase one subject per transaction, because two in one
 transaction can deadlock with a login that replaces a session of the one with a session of
