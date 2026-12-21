@@ -9,7 +9,7 @@
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `job' = "failed" /\ op' = "failed" /\ UNCHANGED cancelReq` -> `job' = "cancelled" /\ UNCHANGED <<op, cancelReq>>`
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `/\ attempts < MaxAttempts /\ ~cancelReq` -> `/\ attempts < MaxAttempts`
 \* Mutant: models/ErasureSaga/ErasureSaga.tla: `IF attempts >= MaxAttempts \/ cancelReq` -> `IF attempts >= MaxAttempts`
-\* Synced: 83a0ac0effd6e0904d7e704e34f62cd1d5408f59
+\* Synced: adddb1949b8405d7f976f9fbe760c43fb7aa1831
 (* One subject's erasure: the erase transaction, the identity-deletion job
    with an inline attempt and a worker, a product request path, logins, and an
    IdP that may answer 404 for an account it still has. See README.md for the
