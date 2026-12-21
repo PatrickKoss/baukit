@@ -4,7 +4,7 @@ use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_erasure::{ErasureError, PostgresErasureStore, try_begin_fenced_write};
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection as _, PgConnection, PgPool};
 
 /// Copy into a forward product migration. No peer-link or jobs schema required.
 pub const PLATFORM_MIGRATION_SQL: &str = include_str!("../../migrations/004_platform.sql");
@@ -156,11 +156,25 @@ impl PlatformInbox for PostgresPlatformInbox {
         if known {
             let mut context = EventContext::with_postgres(&mut tx);
             handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;
+            require_open_transaction(&mut tx).await?;
         }
         request.committing(&mut tx, "applied").await;
         tx.commit().await.map_err(|error| storage(&error))?;
         Ok(ReceiptOutcome::Applied)
     }
+}
+/// Fails when the handler hid a database error. `COMMIT` then rolls the receipt back and still
+/// reports success, so the hub would never send the event again.
+async fn require_open_transaction(connection: &mut PgConnection) -> Result<(), PlatformError> {
+    if !connection.is_in_transaction() {
+        tracing::warn!("platform event handler ended the receipt transaction");
+        return Err(PlatformError::Unavailable);
+    }
+    sqlx::query("SELECT 1")
+        .execute(connection)
+        .await
+        .map_err(|error| storage(&error))?;
+    Ok(())
 }
 fn receipt_outcome(previous: &[u8], body_hash: &[u8]) -> Result<ReceiptOutcome, PlatformError> {
     if previous == body_hash {
