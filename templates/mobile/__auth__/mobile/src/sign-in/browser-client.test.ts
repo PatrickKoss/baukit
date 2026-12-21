@@ -65,6 +65,14 @@ describe('browserSignInClient', () => {
     expect(client.session()?.subject).toBe('user_1');
   });
 
+  it('knows a returning sign-in only from a client that can tell', () => {
+    const { provider } = fakeProvider();
+
+    expect(browserSignInClient(() => provider).hasCallback?.()).toBe(false);
+    const returning = { ...provider, hasCallback: () => true };
+    expect(browserSignInClient(() => returning).hasCallback?.()).toBe(true);
+  });
+
   it('reports a started login as redirecting and a held session as success', async () => {
     const { provider } = fakeProvider();
     provider.accessToken.mockResolvedValue(undefined);

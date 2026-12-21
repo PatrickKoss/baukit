@@ -7,6 +7,11 @@ const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
   signingOut: 'Signing out…',
+  signOutFailed: 'Could not sign out. You are still signed in.',
+  signOutUnconfirmed:
+    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -30,6 +35,11 @@ const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
   signingOut: 'Du wirst abgemeldet…',
+  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
+  signOutUnconfirmed:
+    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

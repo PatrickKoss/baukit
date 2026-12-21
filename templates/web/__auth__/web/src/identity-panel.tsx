@@ -53,20 +53,29 @@ export function SessionUnavailable({
   );
 }
 
+function LocalDataBlocked({
+  localData: { state, retry },
+}: Pick<AuthSession, 'localData'>): ReactElement | null {
+  if (state.status !== 'blocked') return null;
+  if (state.reason === 'initialization-failed') {
+    return <LoadFailure onRetry={retry}>Could not open your local account data.</LoadFailure>;
+  }
+  return (
+    <p className="error" role="alert">
+      Local account data is blocked. Sign in again or contact support before continuing.
+    </p>
+  );
+}
+
 export function IdentityPanel({ session }: { readonly session: AuthSession }): ReactElement {
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
       <SignInError message={session.authError} />
       <SessionUnavailable session={session} />
-      {session.localData.state.status === 'blocked' ? (
-        <p className="error" role="alert">
-          Local account data is blocked. Sign in again or contact support before continuing.
-        </p>
-      ) : null}
-      {session.authenticated ? (
-        <SignedInIdentity session={session} />
-      ) : (
+      <LocalDataBlocked localData={session.localData} />
+      {session.authenticated ? <SignedInIdentity session={session} /> : null}
+      {session.authenticated || session.finishingSignIn ? null : (
         <button className="action" type="button" onClick={() => void session.signIn()}>
           Sign in with {authClient.providerLabel}
         </button>

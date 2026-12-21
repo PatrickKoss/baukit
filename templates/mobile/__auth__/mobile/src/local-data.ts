@@ -2,6 +2,7 @@ import {
   createContext,
   createElement,
   type PropsWithChildren,
+  useCallback,
   useContext,
   type ReactElement,
 } from 'react';
@@ -77,7 +78,10 @@ const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Ite
   },
 });
 
-export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
+export interface AuthenticatedLocalData extends SessionPersistence<ExpoSqliteStore<Item>> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
 
 const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
 
@@ -89,7 +93,16 @@ export function AuthenticatedLocalDataProvider({
   ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
   const localData = useSessionPersistence(localDataLifecycle, session);
-  return createElement(AuthenticatedLocalDataContext.Provider, { value: localData }, children);
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      localDataLifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, profileId]);
+  const value = { ...localData, retry };
+  return createElement(AuthenticatedLocalDataContext.Provider, { value }, children);
 }
 
 export function useAuthenticatedLocalData(): AuthenticatedLocalData {

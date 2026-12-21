@@ -7920,9 +7920,10 @@ export default function AuthLayout(): ReactElement {
   return <Stack screenOptions={screenOptions} />;
 }
 
-=== 1621 mobile/app/(auth)/sign-in.tsx
+=== 1908 mobile/app/(auth)/sign-in.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../../src/action-button';
@@ -7934,6 +7935,7 @@ import { PRODUCT_NAME } from '../../src/product';
 
 export default function SignInScreen(): ReactElement {
   const auth = useAuth();
+  const { t } = useTranslation('settings');
   const insets = useSafeAreaInsets();
   const { mode, theme } = useTheme();
   const styles = productScreenStyles(theme);
@@ -7952,6 +7954,11 @@ export default function SignInScreen(): ReactElement {
               {auth.announcement}
             </Text>
           )}
+          {auth.finishingSignIn === true ? (
+            <Text accessibilityLiveRegion="polite" style={styles.muted}>
+              {t('finishingSignIn')}
+            </Text>
+          ) : null}
           <ActionButton
             disabled={!auth.ready}
             label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
@@ -11788,11 +11795,60 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3368 mobile/src/local-data.ts
+=== 1757 mobile/src/local-data-blocked.test.tsx
+import { fireEvent, render, screen } from '@testing-library/react-native';
+
+import TodayScreen from '../app/(tabs)/index';
+import { initializeI18n } from './localization/i18n';
+
+let mockReason: string;
+const mockRetry = jest.fn();
+jest.mock('./auth', () => ({
+  useAuth: () => ({ accessToken: 'token', subject: 'subject-123', sessionExpired: false }),
+}));
+jest.mock('./api', () => ({ currentUser: jest.fn(), listItems: jest.fn() }));
+jest.mock('./analytics', () => ({ loadAnalytics: jest.fn() }));
+jest.mock('./app-shell', () => ({ useAnalyticsConsent: () => ({ consent: 'denied' }) }));
+jest.mock('./local-data', () => ({
+  useAuthenticatedLocalData: () => ({
+    state: { status: 'blocked', reason: mockReason, error: new Error('locked') },
+    retry: mockRetry,
+  }),
+}));
+jest.mock('./settings/analytics-choice', () => ({ AnalyticsChoice: () => null }));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+beforeEach(async () => {
+  await initializeI18n('en');
+});
+
+it('opens local data again on request after it could not be opened', async () => {
+  mockReason = 'initialization-failed';
+  await render(<TodayScreen />);
+  expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+
+  expect(mockRetry).toHaveBeenCalledTimes(1);
+});
+
+it('offers no retry for data of another account', async () => {
+  mockReason = 'identity-mismatch';
+  await render(<TodayScreen />);
+
+  expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+=== 3823 mobile/src/local-data.ts
 import {
   createContext,
   createElement,
   type PropsWithChildren,
+  useCallback,
   useContext,
   type ReactElement,
 } from 'react';
@@ -11868,7 +11924,10 @@ const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Ite
   },
 });
 
-export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
+export interface AuthenticatedLocalData extends SessionPersistence<ExpoSqliteStore<Item>> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
 
 const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
 
@@ -11880,7 +11939,16 @@ export function AuthenticatedLocalDataProvider({
   ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
   const localData = useSessionPersistence(localDataLifecycle, session);
-  return createElement(AuthenticatedLocalDataContext.Provider, { value: localData }, children);
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      localDataLifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, profileId]);
+  const value = { ...localData, retry };
+  return createElement(AuthenticatedLocalDataContext.Provider, { value }, children);
 }
 
 export function useAuthenticatedLocalData(): AuthenticatedLocalData {
@@ -13168,7 +13236,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2141 mobile/src/settings/copy.ts
+=== 2242 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -13180,6 +13248,7 @@ export const englishSettings = {
   saveFailed: 'Could not save your choice. Try again.',
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
+  finishingSignIn: 'Finishing sign-in…',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -13208,6 +13277,7 @@ export const germanSettings = {
   saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
@@ -13357,7 +13427,7 @@ export function decorateSignInClient(
   return base;
 }
 
-=== 1450 mobile/src/sign-in/port.ts
+=== 1583 mobile/src/sign-in/port.ts
 import type {
   ClearSessionOptions,
   OidcSession,
@@ -13376,6 +13446,8 @@ export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
   readonly session: () => OidcSession | undefined;
+  /** Whether `initialize` finishes a sign-in of the web build. Read it before that call. */
+  readonly hasCallback?: () => boolean;
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
@@ -13407,18 +13479,19 @@ export function applySignInRedirector(path: string): string | undefined {
   return adapterRedirector?.(path);
 }
 
-=== 881 mobile/src/sign-in-layout.test.tsx
+=== 1467 mobile/src/sign-in-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import SignInScreen from '../app/(auth)/sign-in';
+import type { ProductAuth } from './auth';
+import { initializeI18n } from './localization/i18n';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: jest.fn(),
 }));
-jest.mock('./auth', () => ({
-  useAuth: () => ({ ready: true, signIn: jest.fn() }),
-}));
+let mockAuth: Partial<ProductAuth>;
+jest.mock('./auth', () => ({ useAuth: () => mockAuth }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
   return {
@@ -13427,12 +13500,26 @@ jest.mock('./theme', () => {
   };
 });
 
+beforeEach(async () => {
+  await initializeI18n('en');
+  mockAuth = { ready: true, signIn: jest.fn() };
+});
+
 it.each([0, 36])('places the sign-in header below the %s dp top inset', async (top) => {
   jest.mocked(useSafeAreaInsets).mockReturnValue({ top, bottom: 24, left: 0, right: 0 });
   await render(<SignInScreen />);
   expect(screen.getByTestId('sign-in-screen')).toHaveStyle({
     paddingTop: top,
   });
+});
+
+it('shows and announces that a sign-in finishes', async () => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  mockAuth = { ready: false, finishingSignIn: true };
+  await render(<SignInScreen />);
+
+  expect(screen.getByText('Finishing sign-in…')).toHaveProp('accessibilityLiveRegion', 'polite');
 });
 
 === 1305 mobile/src/sign-in-return.ts
@@ -18387,7 +18474,7 @@ fi
 exec sh "$web/scripts/playwright-image.sh" test \
   --config e2e/playwright.screenshots.config.ts --update-snapshots="$mode"
 
-=== 2027 web/src/accessibility.test.tsx
+=== 2057 web/src/accessibility.test.tsx
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -18406,6 +18493,7 @@ vi.mock('./api', () => ({
 vi.mock('./auth', () => ({
   authClient: {
     hasSession: vi.fn().mockReturnValue(false),
+    hasCallback: () => false,
     handleCallback: vi.fn().mockResolvedValue(false),
     subscribeSessionExpired: () => () => undefined,
     providerLabel: 'local Keycloak',
@@ -19755,7 +19843,7 @@ export function ConsentNoticeText({
   );
 }
 
-=== 2697 web/src/consent-startup.test.tsx
+=== 2727 web/src/consent-startup.test.tsx
 // @vitest-environment jsdom
 
 import { QueryClient } from '@tanstack/react-query';
@@ -19776,6 +19864,7 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./auth', () => ({
   authClient: {
+    hasCallback: () => false,
     handleCallback: mocks.handleCallback,
     hasSession: mocks.hasSession,
     session: () => Promise.resolve(undefined),
@@ -20180,7 +20269,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 2478 web/src/identity-panel.tsx
+=== 2836 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -20236,20 +20325,29 @@ export function SessionUnavailable({
   );
 }
 
+function LocalDataBlocked({
+  localData: { state, retry },
+}: Pick<AuthSession, 'localData'>): ReactElement | null {
+  if (state.status !== 'blocked') return null;
+  if (state.reason === 'initialization-failed') {
+    return <LoadFailure onRetry={retry}>Could not open your local account data.</LoadFailure>;
+  }
+  return (
+    <p className="error" role="alert">
+      Local account data is blocked. Sign in again or contact support before continuing.
+    </p>
+  );
+}
+
 export function IdentityPanel({ session }: { readonly session: AuthSession }): ReactElement {
   return (
     <section className="panel" aria-labelledby="identity-title">
       <h2 id="identity-title">{settingsCopy[useLanguage()].menu.profile}</h2>
       <SignInError message={session.authError} />
       <SessionUnavailable session={session} />
-      {session.localData.state.status === 'blocked' ? (
-        <p className="error" role="alert">
-          Local account data is blocked. Sign in again or contact support before continuing.
-        </p>
-      ) : null}
-      {session.authenticated ? (
-        <SignedInIdentity session={session} />
-      ) : (
+      <LocalDataBlocked localData={session.localData} />
+      {session.authenticated ? <SignedInIdentity session={session} /> : null}
+      {session.authenticated || session.finishingSignIn ? null : (
         <button className="action" type="button" onClick={() => void session.signIn()}>
           Sign in with {authClient.providerLabel}
         </button>
@@ -20258,9 +20356,10 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 1761 web/src/local-data.ts
-import { useMemo } from 'react';
+=== 2247 web/src/local-data.ts
+import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
+import { ignoreFailure } from '@baukit/async';
 import {
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
@@ -20287,7 +20386,10 @@ interface CachePartition {
 }
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
-export type AuthenticatedLocalData = SessionPersistence<CachePartition>;
+export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
 
 /** Retain is the generated default; add Dexie opening inside `open` when persistence is added. */
 export function useAuthenticatedLocalData(
@@ -20312,7 +20414,15 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  return useSessionPersistence(lifecycle, session);
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      lifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, lifecycle, profileId]);
+  return { ...useSessionPersistence(lifecycle, session), retry };
 }
 
 === 959 web/src/localization/de.ts
@@ -21144,7 +21254,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1783 web/src/settings/copy.ts
+=== 2441 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -21154,6 +21264,11 @@ const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
   signingOut: 'Signing out…',
+  signOutFailed: 'Could not sign out. You are still signed in.',
+  signOutUnconfirmed:
+    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -21177,6 +21292,11 @@ const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
   signingOut: 'Du wirst abgemeldet…',
+  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
+  signOutUnconfirmed:
+    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',
@@ -21344,7 +21464,7 @@ it('has no serious or critical axe violations', async () => {
   );
 });
 
-=== 1032 web/src/sign-in/port.ts
+=== 1181 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
@@ -21354,6 +21474,8 @@ export type { SignInSession } from '@baukit/api-runtime';
 export interface SignInPort {
   readonly providerLabel: string;
   readonly hasSession: () => boolean;
+  /** Whether `handleCallback` finishes a sign-in, which can take over a minute. Read it before that call. */
+  readonly hasCallback: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
   readonly signIn: () => Promise<void>;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
@@ -21366,7 +21488,7 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 1920 web/src/sign-in/provider-client.ts
+=== 2077 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
@@ -21376,6 +21498,8 @@ import type { SignInPort } from './port';
 export interface ProviderClient {
   hasSession(): boolean;
   login(): Promise<void>;
+  /** Left out by the vendor SDKs, which do not tell. */
+  hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
@@ -21394,6 +21518,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
   return {
     providerLabel,
     hasSession: () => inBrowser() && client().hasSession(),
+    hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
     signIn: () => client().login(),
     signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),

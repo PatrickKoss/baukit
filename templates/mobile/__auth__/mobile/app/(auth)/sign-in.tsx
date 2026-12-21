@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 {% if context.pwa and not context.web %}import { useGlobalSearchParams } from 'expo-router';
 {% endif %}
@@ -13,6 +14,7 @@ import { PRODUCT_NAME } from '../../src/product';
 
 export default function SignInScreen(): ReactElement {
   const auth = useAuth();
+  const { t } = useTranslation('settings');
   const insets = useSafeAreaInsets();
   const { mode, theme } = useTheme();
 {% if context.pwa and not context.web %}  const { returnTo } = useGlobalSearchParams();
@@ -32,6 +34,11 @@ export default function SignInScreen(): ReactElement {
               {auth.announcement}
             </Text>
           )}
+          {auth.finishingSignIn === true ? (
+            <Text accessibilityLiveRegion="polite" style={styles.muted}>
+              {t('finishingSignIn')}
+            </Text>
+          ) : null}
           <ActionButton
             disabled={!auth.ready}
             label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}

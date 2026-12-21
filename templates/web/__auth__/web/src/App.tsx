@@ -44,7 +44,7 @@ function ItemsPanel({
       ) : null}
       {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
       <ItemsFailure error={items.error} onRetry={items.refetch} />
-      {!session.authenticated ? (
+      {!session.authenticated && !session.finishingSignIn ? (
         <p className="muted">Sign in to open your local data partition.</p>
       ) : null}
       {partition !== undefined && items.data?.length === 0 ? (
@@ -66,9 +66,9 @@ function AccountNavigation({
   return (
     <>
       <NavigationShell onLocationChange={onLocationChange} profile={profileMenu(copy, session)} />
-      {session.signingOut ? (
+      {session.signingOut || session.finishingSignIn ? (
         <p className="muted" role="status">
-          {copy.signingOut}
+          {session.signingOut ? copy.signingOut : copy.finishingSignIn}
         </p>
       ) : null}
     </>
@@ -123,7 +123,9 @@ export function App(): ReactElement {
       <AccountNavigation session={session} onLocationChange={refreshSearch} />
       <p className="eyebrow">BAUKIT WEB</p>
       <h1>{PRODUCT_NAME}</h1>
-      {session.authenticated ? null : <p className="lede">Sign in to open your account.</p>}
+      {session.authenticated || session.finishingSignIn ? null : (
+        <p className="lede">Sign in to open your account.</p>
+      )}
 
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute

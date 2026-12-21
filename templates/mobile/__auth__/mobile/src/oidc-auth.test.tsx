@@ -308,6 +308,25 @@ describe('useAuth', () => {
     expect(stillSignedIn).toBeUndefined();
   });
 
+  it('tells that it finishes a sign-in until the client is ready', async () => {
+    let finish: (next: OidcSession) => void = () => undefined;
+    client.initialize.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const hasCallback = jest.fn(() => true);
+    Object.assign(authClient, { hasCallback });
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    expect(result.current).toMatchObject({ ready: false, finishingSignIn: true });
+
+    await act(() => {
+      finish(session());
+    });
+    expect(result.current).toMatchObject({ ready: true, finishingSignIn: false });
+    hasCallback.mockReturnValue(false);
+  });
+
   it('shows a single running sign-out and an account that signed in meanwhile', async () => {
     client.initialize.mockResolvedValue(session());
     client.session.mockReturnValue(session());

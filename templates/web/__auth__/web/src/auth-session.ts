@@ -4,6 +4,7 @@ import { unverifiedTokenAccount, type TokenAccount } from '@baukit/api-runtime';
 import { ignoreFailure } from '@baukit/async';
 import { useAsyncAction } from '@baukit/async/react';
 import {
+  OidcError,
   safeAuthErrorMessage,
   type SessionExpiredEvent,
   type SessionExpiredReason,
@@ -17,7 +18,9 @@ import { analytics } from './analytics';
 import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
 import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
+import { catalogLanguage, useLanguage } from './localization/language';
 import { sessionFailure } from './session-failure';
+import { settingsCopy } from './settings/copy';
 import {
   useAuthenticatedLocalData,
   type AuthenticatedLocalData,
@@ -30,6 +33,8 @@ import type { SignInSession } from './sign-in/port';
 export interface AuthSession {
   readonly authenticated: boolean;
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
+  /** True while the page finishes a sign-in. `authenticated` is false until then. */
+  readonly finishingSignIn: boolean;
   readonly authError: string | undefined;
   readonly setAuthError: (message: string | undefined) => void;
   readonly user: CurrentUser | undefined;
@@ -53,11 +58,19 @@ function reportedMessage(cause: unknown, message: string): string {
   return message;
 }
 
+function signInFailure(cause: unknown): string {
+  return cause instanceof OidcError && cause.code === 'token_exchange_failed'
+    ? settingsCopy[catalogLanguage()].signInStopped
+    : safeAuthErrorMessage(cause);
+}
+
+/** Returns whether the page still finishes a sign-in. */
 function useSessionEvents(
   endSession: (event: SessionExpiredEvent) => void,
   startSession: () => void,
   setAuthError: (message: string) => void,
-): void {
+): boolean {
+  const [finishingSignIn, setFinishingSignIn] = useState(() => authClient.hasCallback());
   useEffect(() => {
     const unsubscribe = authClient.subscribeSessionExpired(endSession);
     void authClient
@@ -66,10 +79,14 @@ function useSessionEvents(
         if (handled) startSession();
       })
       .catch((cause: unknown) => {
-        setAuthError(safeAuthErrorMessage(cause));
+        setAuthError(signInFailure(cause));
+      })
+      .finally(() => {
+        setFinishingSignIn(false);
       });
     return unsubscribe;
   }, [endSession, setAuthError, startSession]);
+  return finishingSignIn;
 }
 
 interface SignedInIdentity {
@@ -217,10 +234,12 @@ function useSignInActions(
   onSignedOut: () => Promise<void>,
 ) {
   const { runAsync, state, reset } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
+  const signOutFailed = state.status === 'failed';
   const actions: Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> = {
     signingOut: state.status === 'running',
     signIn: async () => {
       setAuthError(undefined);
+      reset();
       try {
         await authClient.signIn();
       } catch (cause) {
@@ -231,18 +250,23 @@ function useSignInActions(
       setAuthError(undefined);
       const outcome = await runAsync();
       if (outcome.status === 'failed') {
-        setAuthError(
-          reportedMessage(outcome.error, 'Could not sign out. You are still signed in.'),
-        );
+        void telemetry.captureError(outcome.error, { componentName: 'AuthSession' });
       }
     },
   };
-  return { actions, forgetSignOut: reset };
+  return { actions, signOutFailed, forgetSignOut: reset };
+}
+
+/** Another tab can clear the session while the server does not answer, so the text follows the state. */
+function useSignOutFailure(signOutFailed: boolean, authenticated: boolean): string | undefined {
+  const copy = settingsCopy[useLanguage()];
+  if (!signOutFailed) return undefined;
+  return authenticated ? copy.signOutFailed : copy.signOutUnconfirmed;
 }
 
 /** Sign-in state, the confirmed user and their local data partition. */
 export function useAuthSession(queryClient: QueryClient): AuthSession {
-  const [authenticated, setAuthenticated] = useState(authClient.hasSession());
+  const [hasSession, setHasSession] = useState(authClient.hasSession());
   const [expired, setExpired] = useState<SessionExpiredEvent>();
   const sessionExpiredReason = expired?.reason;
   const [authError, setAuthError] = useState<string>();
@@ -260,7 +284,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   );
   const markSignedOut = useCallback((): void => {
     endApiSession();
-    setAuthenticated(false);
+    setHasSession(false);
     setConfirmed(undefined);
   }, []);
   const closeAccount = async (): Promise<void> => {
@@ -271,11 +295,12 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
       setAuthError(reportedMessage(cause, 'Could not close local account data.'));
     }
   };
-  const { actions, forgetSignOut } = useSignInActions(setAuthError, closeAccount);
+  const { actions, signOutFailed, forgetSignOut } = useSignInActions(setAuthError, closeAccount);
   const endSession = useCallback(
     (event: SessionExpiredEvent): void => {
       if (event.reason === 'account_changed') {
         forgetSignOut();
+        setAuthError(undefined);
         loadNextAccount();
         return;
       }
@@ -286,10 +311,12 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   );
   const startSession = useCallback((): void => {
     setExpired(undefined);
-    setAuthenticated(true);
+    setHasSession(true);
     loadNextAccount();
   }, [loadNextAccount]);
-  useSessionEvents(endSession, startSession, setAuthError);
+  const finishingSignIn = useSessionEvents(endSession, startSession, setAuthError);
+  const authenticated = hasSession && !finishingSignIn;
+  const signOutFailure = useSignOutFailure(signOutFailed, authenticated);
   const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
     attempt,
@@ -301,7 +328,8 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   return {
     authenticated,
     sessionExpiredReason,
-    authError,
+    finishingSignIn,
+    authError: authError ?? signOutFailure,
     setAuthError,
     user,
     signInSession,

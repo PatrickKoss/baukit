@@ -9,6 +9,7 @@ import {
 import { CodedError, hasErrorCode } from '@baukit/type-guards';
 import { useTranslation } from 'react-i18next';
 
+import { ActionButton } from '../../src/action-button';
 import { loadAnalytics } from '../../src/analytics';
 import { useAnalyticsConsent } from '../../src/app-shell';
 import { apiSessionSubject } from '../../src/api-session';
@@ -98,6 +99,28 @@ function useAuthenticatedItems(
   };
 }
 
+function LocalDataBlocked({
+  localData: { state, retry },
+  styles,
+}: {
+  readonly localData: LocalData;
+  readonly styles: Styles;
+}): ReactElement | null {
+  const { t } = useTranslation('status');
+  if (state.status !== 'blocked') return null;
+  const canRetry = state.reason === 'initialization-failed';
+  return (
+    <>
+      <Text accessibilityLiveRegion="assertive" style={styles.error}>
+        {canRetry
+          ? 'Could not open your local data.'
+          : 'Local data is blocked. Sign in again or contact support before continuing.'}
+      </Text>
+      {canRetry ? <ActionButton label={t('retry')} onPress={retry} secondary /> : null}
+    </>
+  );
+}
+
 function IdentityCard({
   localData,
   user,
@@ -112,11 +135,7 @@ function IdentityCard({
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>Identity</Text>
       {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
-      {localData.state.status === 'blocked' ? (
-        <Text accessibilityLiveRegion="assertive" style={styles.error}>
-          Local data is blocked. Sign in again or contact support before continuing.
-        </Text>
-      ) : null}
+      <LocalDataBlocked localData={localData} styles={styles} />
       {auth.announcement === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={styles.muted}>
           {auth.announcement}

@@ -128,6 +128,8 @@ export interface ProductAuth {
   readonly accessToken?: string;
   readonly subject?: string;
   readonly ready: boolean;
+  /** True while the web build finishes a sign-in, which can take over a minute. */
+  readonly finishingSignIn?: boolean;
   readonly error?: string;
   readonly announcement?: string;
   readonly sessionExpired: boolean;
@@ -168,6 +170,7 @@ type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'erased' | 'sessionEx
 interface ClientSessionState {
   readonly session: OidcSession | undefined;
   readonly ready: boolean;
+  readonly finishingSignIn: boolean;
   readonly notice: Notice;
   readonly setNotice: Dispatch<SetStateAction<Notice>>;
 }
@@ -180,6 +183,7 @@ function withError(cause: unknown): (notice: Notice) => Notice {
 function useClientSession(): ClientSessionState {
   const [session, setSession] = useState<OidcSession>();
   const [ready, setReady] = useState(false);
+  const [hasCallback] = useState(() => authClient.hasCallback?.() === true);
   const [notice, setNotice] = useState<Notice>({});
 
   useEffect(() => {
@@ -220,7 +224,7 @@ function useClientSession(): ClientSessionState {
     };
   }, []);
 
-  return { session, ready, notice, setNotice };
+  return { session, ready, finishingSignIn: hasCallback && !ready, notice, setNotice };
 }
 
 function useTokenRenewal(
@@ -257,7 +261,7 @@ async function signOutSubject(subject: string | undefined): Promise<SignOutOutco
 }
 
 function useAuthState(): ProductAuth {
-  const { session, ready, notice, setNotice } = useClientSession();
+  const { session, ready, finishingSignIn, notice, setNotice } = useClientSession();
   useTokenRenewal(session, setNotice);
 
   const signIn = useCallback(
@@ -305,6 +309,7 @@ function useAuthState(): ProductAuth {
     ...(session?.accessToken === undefined ? {} : { accessToken: session.accessToken }),
     ...(session?.subject === undefined ? {} : { subject: session.subject }),
     ready,
+    finishingSignIn,
     ...notice,
     sessionExpired: notice.sessionExpiredReason !== undefined,
     signIn,

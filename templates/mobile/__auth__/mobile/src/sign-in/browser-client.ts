@@ -8,6 +8,8 @@ type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reas
 /** The calls shared by the `@baukit/auth-web` browser clients (OIDC session, Clerk, WorkOS). */
 export interface BrowserProviderClient {
   login(): Promise<void>;
+  /** Left out by the vendor SDKs, which do not tell. */
+  hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
@@ -87,6 +89,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
 
   return {
     session: current,
+    hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
     initialize: async () => {
       await provider().handleCallback();
       await accessToken();

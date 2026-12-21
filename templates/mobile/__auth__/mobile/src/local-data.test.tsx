@@ -459,6 +459,13 @@ describe('authenticated local data', () => {
       });
     });
     expect(mockStoreClose).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      result.current.retry();
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
   });
 
   it('ignores a transition that settles after unmount', async () => {

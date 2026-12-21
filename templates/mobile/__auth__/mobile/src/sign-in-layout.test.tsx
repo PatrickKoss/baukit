@@ -2,13 +2,14 @@ import { render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import SignInScreen from '../app/(auth)/sign-in';
+import type { ProductAuth } from './auth';
+import { initializeI18n } from './localization/i18n';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: jest.fn(),
 }));
-jest.mock('./auth', () => ({
-  useAuth: () => ({ ready: true, signIn: jest.fn() }),
-}));
+let mockAuth: Partial<ProductAuth>;
+jest.mock('./auth', () => ({ useAuth: () => mockAuth }));
 jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
   return {
@@ -17,10 +18,24 @@ jest.mock('./theme', () => {
   };
 });
 
+beforeEach(async () => {
+  await initializeI18n('en');
+  mockAuth = { ready: true, signIn: jest.fn() };
+});
+
 it.each([0, 36])('places the sign-in header below the %s dp top inset', async (top) => {
   jest.mocked(useSafeAreaInsets).mockReturnValue({ top, bottom: 24, left: 0, right: 0 });
   await render(<SignInScreen />);
   expect(screen.getByTestId('sign-in-screen')).toHaveStyle({
     paddingTop: top,
   });
+});
+
+it('shows and announces that a sign-in finishes', async () => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  mockAuth = { ready: false, finishingSignIn: true };
+  await render(<SignInScreen />);
+
+  expect(screen.getByText('Finishing sign-in…')).toHaveProp('accessibilityLiveRegion', 'polite');
 });
