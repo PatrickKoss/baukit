@@ -158,28 +158,34 @@ jest.mock('expo-router', () => ({
 import RootLayout from '../app/_layout';
 import { authClient } from './auth';
 
-const FIRST_LOGIN = 1_000;
-const LATER_LOGIN = 2_000;
+const FIRST_TOKEN = 1_000;
+const RENEWED_TOKEN = 2_000;
 const TOKEN_LIFETIME_MS = 300_000;
 
 function signedIn(subject: string, iat: number): OidcSession {
   const issuedAt = Date.now();
   const expiresAt = issuedAt + TOKEN_LIFETIME_MS;
-  const claims = { iss: 'https://id.example.test', sub: subject, iat, exp: expiresAt / 1_000 };
+  const account = { iss: 'https://id.example.test', sub: subject, sid: `session-of-${subject}` };
+  const claims = { ...account, iat, exp: Math.floor(expiresAt / 1_000) };
   const accessToken = `header.${btoa(JSON.stringify(claims)).replace(/=+$/u, '')}.signature-of-${subject}-${String(iat)}`;
   return { subject, accessToken, issuedAt, expiresAt };
 }
 
-/** Signs in, confirms the profile, signs out and closes the app. Returns the database it opened. */
-async function visitOnce(subject: string, id: string): Promise<string> {
+/** Signs in, confirms the profile and waits for its database. */
+async function openApp(subject: string, id: string) {
   mockOpened.length = 0;
-  mockClosed.mockClear();
-  mockSignIn.session = signedIn(subject, FIRST_LOGIN);
+  mockSignIn.session = signedIn(subject, FIRST_TOKEN);
   mockFetch.mockResolvedValueOnce(Response.json({ id, subject }));
   const app = await render(<RootLayout />);
   await waitFor(() => {
     expect(mockOpened).toHaveLength(1);
   });
+  return { app, database: mockOpened[0] ?? '' };
+}
+
+async function visitAndSignOut(subject: string, id: string) {
+  const { app } = await openApp(subject, id);
+  mockClosed.mockClear();
   await act(async () => {
     await authClient.signOut();
   });
@@ -187,11 +193,10 @@ async function visitOnce(subject: string, id: string): Promise<string> {
     expect(mockClosed).toHaveBeenCalledTimes(1);
   });
   await app.unmount();
-  return mockOpened[0] ?? '';
 }
 
 async function startWithErasedProfile(subject: string) {
-  mockSignIn.session = signedIn(subject, LATER_LOGIN);
+  mockSignIn.session = signedIn(subject, RENEWED_TOKEN);
   const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
   mockFetch.mockResolvedValueOnce(Response.json({ error }, { status: 401 }));
   await render(<RootLayout />);
@@ -208,8 +213,9 @@ beforeEach(() => {
 });
 
 it('deletes the database of an account whose profile is gone when the app starts again', async () => {
-  const database = await visitOnce('account-a', 'profile-a');
-  await visitOnce('account-b', 'profile-b');
+  await visitAndSignOut('account-b', 'profile-b');
+  const { app, database } = await openApp('account-a', 'profile-a');
+  await app.unmount();
 
   await startWithErasedProfile('account-a');
 
@@ -219,8 +225,8 @@ it('deletes the database of an account whose profile is gone when the app starts
 });
 
 it('keeps every database when the erased account never used this device', async () => {
-  await visitOnce('account-a', 'profile-c');
-  await visitOnce('account-b', 'profile-d');
+  await visitAndSignOut('account-a', 'profile-c');
+  await visitAndSignOut('account-b', 'profile-d');
 
   await startWithErasedProfile('account-c');
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));

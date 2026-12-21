@@ -50,11 +50,12 @@ vi.mock('./authenticated-api', async (importActual) => {
 
 import { useAuthSession } from './auth-session';
 
-const FIRST_LOGIN = 1_000;
-const LATER_LOGIN = 2_000;
+const FIRST_TOKEN = 1_000;
+const RENEWED_TOKEN = 2_000;
 
 function tokenOf(subject: string, iat: number): string {
-  const claims = btoa(JSON.stringify({ iss: 'https://id.example.test', sub: subject, iat }));
+  const account = { iss: 'https://id.example.test', sub: subject, sid: `session-of-${subject}` };
+  const claims = btoa(JSON.stringify({ ...account, iat }));
   return `header.${claims.replace(/=+$/u, '')}.signature-of-${subject}-${String(iat)}`;
 }
 
@@ -68,20 +69,25 @@ function startApp() {
   return renderHook(() => useAuthSession(queryClient));
 }
 
-/** Signs in, confirms the profile, signs out and closes the app. */
-async function visitOnce(subject: string, profileId: string) {
-  mocks.token = tokenOf(subject, FIRST_LOGIN);
+/** Signs in and confirms the profile. */
+async function openApp(subject: string, profileId: string) {
+  mocks.token = tokenOf(subject, FIRST_TOKEN);
   mocks.fetch.mockResolvedValueOnce(Response.json({ id: profileId, subject }));
   const app = startApp();
   await waitFor(() => {
     expect(app.result.current.partition?.subject).toBe(profileId);
   });
+  return app;
+}
+
+async function visitAndSignOut(subject: string, profileId: string) {
+  const app = await openApp(subject, profileId);
   await act(() => app.result.current.signOut());
   app.unmount();
 }
 
 async function startWithErasedProfile(subject: string) {
-  mocks.token = tokenOf(subject, LATER_LOGIN);
+  mocks.token = tokenOf(subject, RENEWED_TOKEN);
   const error = { code: 'profile_erased', message: 'erased', requestId: 'request', details: {} };
   mocks.fetch.mockResolvedValueOnce(Response.json({ error }, { status: 401 }));
   const app = startApp();
@@ -97,8 +103,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it('erases the data of an account whose profile is gone when the app starts again', async () => {
-  await visitOnce('account-a', 'profile-a');
-  await visitOnce('account-b', 'profile-b');
+  await visitAndSignOut('account-b', 'profile-b');
+  const app = await openApp('account-a', 'profile-a');
+  app.unmount();
 
   await startWithErasedProfile('account-a');
 
@@ -109,8 +116,8 @@ it('erases the data of an account whose profile is gone when the app starts agai
 });
 
 it('keeps all data when the erased account never used this browser', async () => {
-  await visitOnce('account-a', 'profile-a');
-  await visitOnce('account-b', 'profile-b');
+  await visitAndSignOut('account-a', 'profile-a');
+  await visitAndSignOut('account-b', 'profile-b');
 
   await startWithErasedProfile('account-c');
 
