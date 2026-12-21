@@ -30,7 +30,7 @@ trace-validation = [
 ]
 
 [dependencies]
-baukit-core = { workspace = true, features = ["capture"] }
+baukit-core = { workspace = true, features = ["capture", "sqlx-postgres"] }
 baukit-egress = { workspace = true, optional = true }
 baukit-resilience.workspace = true
 baukit-runtime.workspace = true
