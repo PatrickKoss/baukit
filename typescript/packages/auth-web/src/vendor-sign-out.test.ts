@@ -168,6 +168,34 @@ describe('WorkOS sign-out that gets no answer', () => {
   });
 });
 
+describe('Clerk sign-out while another account signs in', () => {
+  it('leaves the new account signed in, which can sign out on its own', async () => {
+    const client = clerk();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    const request = pending();
+    vendor.answer = () => request.promise;
+    const onSignedOut = vi.fn();
+
+    const first = client.logout({ onSignedOut });
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.user = { id: 'bob' };
+    vendor.report?.();
+    expect(reasons).toEqual(['account_changed']);
+    vendor.answer = () => Promise.resolve();
+    const second = client.logout({ onSignedOut });
+    await expect(second).resolves.toBe(true);
+
+    expect(vendor.requests).toBe(2);
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(LIMIT_MS);
+    await expect(first).resolves.toBe(false);
+    expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+});
+
 describe('Clerk sign-out that gets no answer', () => {
   it('keeps the account until Clerk reports that nobody is signed in', async () => {
     const client = clerk();

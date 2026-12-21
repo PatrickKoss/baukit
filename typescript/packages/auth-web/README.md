@@ -38,19 +38,26 @@ wait for another tab that refreshes or signs out, but not your `onSignedOut`. Sh
 running and disable the button. A second call during a running logout gets the result of the
 first, and only the first `onSignedOut` runs. When the backend session did not end, `logout()` rejects with
 `logout_failed` and the account stays signed in, in every tab and after a reload. Show that, and let
-the person press sign out again. Close the account's local data in `onSignedOut`, never before
-`logout()`:
+the person press sign out again. A later `logout()` asks the backend again. Close the account's local data
+in `onSignedOut`, never before `logout()`:
 
 ```ts
 await auth.logout({ onSignedOut: () => localData.clear() });
 ```
 
-When another account signs in before the logout is done, also between two attempts, `logout()` resolves
-`false` and that account stays signed in. `onSignedOut` does not run, because the listeners already got `account_changed`.
+When somebody signs in before the logout is done, also between two attempts, `logout()` resolves
+`false` and the new session stays. `onSignedOut` does not run. For another account the listeners already
+got `account_changed`. The same person can also sign in again after another tab ended the old session.
+
+When another tab only calls `clearSession()` during the logout, the backend session can go on. The tabs then
+have no token and no account hint, but `logout()` still rejects with `logout_failed` until the backend
+confirms the end. It resolves without its own answer only when another tab got that confirmation, by a
+logout or by a rejected refresh.
 
 `ClerkWebClient` and `WorkOsWebClient` follow the same rule. They wait 10 seconds for the SDK to load
 and 10 for its sign-out. Without an answer from Clerk, `logout()` rejects and the account stays signed
-in. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
+in. When another account signs in during the sign-out, `logout()` resolves `false`, and a `logout()` of the
+new account runs on its own. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
 the account is signed out on this device while the session at WorkOS can go on. `clearSession()` ends only the local state and leaves the
 backend session open.
 
@@ -64,6 +71,9 @@ Session calls are the only calls with `credentials: 'include'`. Each sends `X-Ba
 - `localStorage[<storageKeyPrefix>:account]` holds `{ subject, signedInAt }` and nothing else.
   `account()` reads it, so an offline reload can open the right local profile. `hasSession()` is
   true while a token is in memory or the hint exists.
+- `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
+  `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one. Neither
+  names an account.
 - `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier` between
   `login()` and the callback.
 - `localStorage[<storageKeyPrefix>:force-login]` is `1` after `clearSession({ reason:
@@ -80,6 +90,14 @@ that was waiting for the lock takes that token instead of refreshing. Sign-out, 
 `clearSession()` are broadcast too, and other tabs drop their token and emit
 `onSessionExpired`. Without Web Locks each tab refreshes on its own and the backend's 10-second
 grace window answers the loser. Call `dispose()` to close the channel.
+
+`logout()` and the code exchange of `handleCallback()` take the same lock. Each answer of the backend sets
+or deletes the one session cookie of the browser, so a late answer to an old request would delete the cookie
+of a new sign-in. A sign-in therefore waits for a running refresh or logout, for 45 seconds at most, and then
+goes on without the lock. That limit matters when the browser froze the tab that holds it. The exchange
+itself lasts 20 seconds at most and then rejects with `token_exchange_failed`. Without Web Locks a sign-in
+does not wait. A tab that still runs a version before 0.51.4 does not take the lock for its logout, so
+there the late answer stays possible until that tab reloads.
 
 When another tab signs in as another account, this tab takes the new token and emits
 `onSessionExpired` with the reason `account_changed`. The old account's session is over here and the

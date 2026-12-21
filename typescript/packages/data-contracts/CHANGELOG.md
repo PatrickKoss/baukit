@@ -7,6 +7,7 @@
 - `profile_erased` deletes the local data of the account it names, also after a restart. Before, it could delete the data of the account that was signed in earlier, and after a restart it deleted nothing. Pass `account: unverifiedTokenAccount(accessToken)` and `erased: event.erased` to `useSessionPersistence`. Leave `account` out when one profile has several logins, when a login can move to another profile, or when tokens have no `sid` and an old session can renew them after a newer sign-in. A Clerk JWT template has no `sid` unless you add it. Without `erased`, the hook erases the last confirmed profile as before.
 - A deletion after `profile_erased` that failed or was cut off by the end of the app is finished on the next start. A registry that cannot be read or written does not stop the deletion. `cleanup` is then `failed`.
 - A registry write that never returns no longer blocks closing and deleting the local data. The lifecycle waits at most 5 seconds for each registry call.
+- The same limit holds for `isMarked` and `clear` of an `erasureMarker`. Before, a marker store that never answered blocked every later transition, and the sign-out after an account deletion. A marker that cannot be read keeps the partition closed: `selectSubject` rejects, and the next call reads it again. It no longer stops a deletion that the person or the server asked for.
 
 ### Changed
 

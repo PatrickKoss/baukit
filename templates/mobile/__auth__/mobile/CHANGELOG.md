@@ -6,6 +6,7 @@
 
 - The PWA loads the next account when another tab signs in, instead of showing the signed-out screen.
 - The mobile PWA keeps an account, and its preferences, that signed in in another tab while the one before was signing out.
+- When another account signs in during a running sign-out, its sign-out button and menu entry work right away. Before, they stayed disabled until the old sign-out settled.
 
 ### Changed
 
@@ -13,7 +14,7 @@
 - A failed sign-out shows an error and keeps the account, its data and its preferences.
 - A running sign-out shows a status text and disables the button and the menu entry. Two clicks in the same moment send one sign-out. New text `signingOut` (en, de) in `settings/copy.ts`.
 - These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
-  - Mobile, in `mobile/app/`: `_layout.tsx`, `(tabs)/_layout.tsx`, `(tabs)/index.tsx`, `(tabs)/profile.tsx`. In `mobile/src/`: `api-session.ts`, `auth.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`, `preference-sign-out.ts`, `profile-failure.tsx`, `profile-menu.tsx`, `server-profile.ts`, `settings/copy.ts`, `localization/en.ts`, `localization/de.ts`, `sign-in/qa-bootstrap.ts`, and `sign-in/browser-client.ts` when the product has it.
+  - Mobile, in `mobile/app/`: `_layout.tsx`, `(tabs)/_layout.tsx`, `(tabs)/index.tsx`, `(tabs)/profile.tsx`. In `mobile/src/`: `api-session.ts`, `auth.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`, `next-account.ts`, `preference-sign-out.ts`, `profile-failure.tsx`, `profile-menu.tsx`, `server-profile.ts`, `settings/copy.ts`, `localization/en.ts`, `localization/de.ts`, `sign-in/qa-bootstrap.ts`, and `sign-in/browser-client.ts` when the product has it.
   - Mobile tests, in `mobile/src/`: `account-erasure.test.tsx`, `api-account-switch.test.ts`, `api-session.test.ts`, `authenticated-api.test.ts`, `authenticated-layout.test.tsx`, `local-data.test.tsx`, `oidc-auth.test.tsx`, `preference-sign-out.test.ts`, `profile-navigation.test.tsx`, `server-profile.test.tsx`, `tab-layout.test.tsx`, with Clerk also `sign-in/production.test.tsx`, and `sign-in/browser-client.test.ts` when the product has it.
 
 ## [0.51.3] - 2026-12-20

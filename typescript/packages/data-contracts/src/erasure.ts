@@ -1,3 +1,5 @@
+import { limited } from './storage-limit.js';
+
 /** Server receipt or local fence confirmation. Rust wire receipts always have an operation ID. */
 export type ErasureReceipt =
   | { readonly operationId: string | null; readonly status: 'completed' }
@@ -178,7 +180,7 @@ async function clearMarker(
   warnings: ProductProfileErasureIssue[],
 ): Promise<void> {
   try {
-    await marker?.store.clear(marker.subject);
+    if (marker !== undefined) await limited(marker.store.clear(marker.subject));
   } catch (cause) {
     warnings.push(issue('local', cause));
   }
