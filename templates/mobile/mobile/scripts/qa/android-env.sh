@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export ADB_LOCAL_TRANSPORT_MAX_PORT=5811
+export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 action="${1:-start}"

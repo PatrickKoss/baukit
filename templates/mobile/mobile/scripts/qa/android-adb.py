@@ -25,6 +25,8 @@ DEFAULT_MAX_LOAD_PER_CORE = 2.0
 LOAD_POLL_INTERVAL = 15
 HOST_ALIAS = "10.0.2.2"
 LOOPBACK = "127.0.0.1"
+FIRST_ADB_CONSOLE_PORT = 5554
+LAST_ADB_CONSOLE_PORT = 5584
 TCP_LISTEN = "0A"
 LOOPBACK_LISTENERS = {
     "00000000",
@@ -143,12 +145,33 @@ def bindable(port: int) -> bool:
     return True
 
 
+def occupied_ports(ports: range) -> set[int]:
+    proc = proc_root()
+    if proc.is_dir():
+        return listening_ports(proc) & set(ports)
+    return {port for port in ports if not bindable(port)}
+
+
+def free_console_port_mode(_probe_timeout: float) -> int:
+    reserved = {int(port) for port in sys.argv[2:]}
+    occupied = occupied_ports(range(FIRST_ADB_CONSOLE_PORT, LAST_ADB_CONSOLE_PORT + 2))
+    for console in range(LAST_ADB_CONSOLE_PORT, FIRST_ADB_CONSOLE_PORT - 1, -2):
+        if console not in reserved and not occupied & {console, console + 1}:
+            print(console)
+            return 0
+    print(
+        f"qa: no free emulator port pair from {FIRST_ADB_CONSOLE_PORT}"
+        f" to {LAST_ADB_CONSOLE_PORT + 1}",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def require_free_ports_mode(_probe_timeout: float) -> int:
     console, setting = int(sys.argv[2]), sys.argv[3]
-    proc = proc_root()
-    listening = listening_ports(proc) if proc.is_dir() else None
+    occupied = occupied_ports(range(console, console + 2))
     for name, port in (("console", console), ("adb", console + 1)):
-        if (port in listening) if listening is not None else not bindable(port):
+        if port in occupied:
             print(
                 f"qa: another program listens on {LOOPBACK}:{port}, the {name} port of "
                 f"emulator-{console}; stop it or set {setting} to a free range",
@@ -999,6 +1022,7 @@ MODES = dict(
         ("--wait-for-load", wait_for_load_mode),
         ("--spare-capacity", spare_capacity_mode),
         ("--seed-clone", seed_clone_mode),
+        ("--free-console-port", free_console_port_mode),
         ("--require-free-ports", require_free_ports_mode),
     ]
 )

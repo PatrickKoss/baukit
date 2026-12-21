@@ -254,7 +254,7 @@ class ExpoAndroidSerialTest(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "emulator-5764 5811")
+        self.assertEqual(result.stdout.strip(), "emulator-5764 5699")
 
     def test_concurrent_port_picks_do_not_collide_under_flock(self) -> None:
         result = self.run_driver(

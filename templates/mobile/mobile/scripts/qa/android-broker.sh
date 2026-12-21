@@ -7,7 +7,7 @@
 # has no free emulators in time, or a leased one does not get ready, and local AVDs are installed,
 # the environment boots local emulators instead.
 
-export ADB_LOCAL_TRANSPORT_MAX_PORT=5811
+export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
 broker_leases="${state_dir:?}/android-leases"
 broker_heartbeat_pid="${state_dir:?}/android-heartbeat.pid"
 forward_pid="${state_dir:?}/android-forward.pid"
@@ -302,7 +302,7 @@ lease_devices() {
 warm_pool_leases="${state_dir:?}/android-pool-leases"
 warm_pool_dir="${BAUKIT_QA_ANDROID_POOL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-pool}"
 warm_pool_size="${BAUKIT_QA_ANDROID_POOL_SIZE:-2}"
-warm_pool_base_port="${BAUKIT_QA_ANDROID_POOL_BASE_PORT:-5700}"
+warm_pool_base_port="${BAUKIT_QA_ANDROID_POOL_BASE_PORT:-}"
 warm_pool_ttl="${BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS:-3600}"
 warm_pool_wait="${BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS:-300}"
 warm_pool_idle_ttl="${BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS:-600}"
@@ -326,7 +326,7 @@ validate_warm_pool_settings() {
     echo "qa: BAUKIT_QA_ANDROID_POOL_SIZE must be a positive integer" >&2
     exit 2
   }
-  [[ "$warm_pool_base_port" =~ ^[0-9]+$ ]] || {
+  [[ "$warm_pool_base_port" =~ ^[0-9]*$ ]] || {
     echo "qa: BAUKIT_QA_ANDROID_POOL_BASE_PORT must be a number" >&2
     exit 2
   }
@@ -353,7 +353,7 @@ warm_pool_active() {
 }
 
 warm_pool_slot_port() {
-  echo $((warm_pool_base_port + 2 * $1))
+  cat "$warm_pool_dir/slot-$1.port"
 }
 
 warm_pool_env_fingerprint() {
@@ -424,7 +424,7 @@ warm_pool_reap_idle_slots() {
     warm_pool_stop_slot_emulator "$slot" "$serial"
     rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta"
   done < <(
-    python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_base_port" "$warm_pool_idle_ttl" <<'PYIDLE'
+    python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_idle_ttl" <<'PYIDLE'
 import fcntl
 import sys
 import time
@@ -432,8 +432,7 @@ from pathlib import Path
 
 pool_dir = Path(sys.argv[1])
 pool_size = int(sys.argv[2])
-base_port = int(sys.argv[3])
-idle_ttl = int(sys.argv[4])
+idle_ttl = int(sys.argv[3])
 lock_path = pool_dir / "pool.lock"
 now = time.time()
 with lock_path.open("a+", encoding="utf-8") as lock_file:
@@ -450,7 +449,9 @@ with lock_path.open("a+", encoding="utf-8") as lock_file:
             idle_path.unlink(missing_ok=True)
             continue
         if now - released_at >= idle_ttl:
-            print(f"{slot} emulator-{base_port + 2 * slot}")
+            port_path = pool_dir / f"slot-{slot}.port"
+            port = port_path.read_text(encoding="utf-8").strip() if port_path.is_file() else ""
+            print(f"{slot} emulator-{port or 'unknown'}")
 PYIDLE
   )
 }
@@ -505,7 +506,7 @@ warm_pool_claim_slots() {
   mkdir -p "$warm_pool_dir"
   python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_base_port" "$requested" \
     "$owner_pid" "$warm_pool_ttl" "$warm_pool_wait" "$poll" "${qa_app_id:?}" "$state_dir" \
-    "$warm_pool_fingerprint" "$uses_chrome" <<'PYPOOL'
+    "$warm_pool_fingerprint" "$uses_chrome" "${root:?}/mobile/scripts/qa/android-adb.py" <<'PYPOOL'
 import fcntl
 import os
 import subprocess
@@ -515,7 +516,7 @@ from pathlib import Path
 
 pool_dir = Path(sys.argv[1])
 pool_size = int(sys.argv[2])
-base_port = int(sys.argv[3])
+base_port = int(sys.argv[3]) if sys.argv[3] else None
 requested = int(sys.argv[4])
 owner_pid = int(sys.argv[5])
 ttl = int(sys.argv[6])
@@ -525,6 +526,39 @@ app_id = sys.argv[9]
 state_dir = sys.argv[10]
 fingerprint = sys.argv[11]
 uses_chrome = sys.argv[12]
+port_probe = sys.argv[13]
+
+
+def read_number(path: Path) -> int | None:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def assign_port(slot: int) -> int:
+    port_path = pool_dir / f"slot-{slot}.port"
+    if base_port is not None:
+        port = base_port + 2 * slot
+    else:
+        recorded = read_number(port_path)
+        if recorded is not None and process_alive(read_number(pool_dir / f"slot-{slot}.pid") or 0):
+            return recorded
+        others = (read_number(path) for path in pool_dir.glob("slot-*.port") if path != port_path)
+        reserved = [str(port) for port in others if port is not None]
+        probe = subprocess.run(
+            [sys.executable, port_probe, "--free-console-port", *reserved],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if probe.returncode:
+            raise SystemExit(probe.returncode)
+        port = int(probe.stdout)
+    tmp_path = pool_dir / f".slot-{slot}.port.{os.getpid()}.tmp"
+    tmp_path.write_text(f"{port}\n", encoding="utf-8")
+    os.replace(tmp_path, port_path)
+    return port
 
 
 def process_alive(pid: int) -> bool:
@@ -575,14 +609,13 @@ while True:
         free_slots: list[int] = []
         for slot in range(pool_size):
             lease_path = pool_dir / f"slot-{slot}.lease"
-            serial = f"emulator-{base_port + 2 * slot}"
             if lease_path.exists():
                 lease = read_lease(lease_path)
                 if is_stale(lease, now):
                     recovered.append(
                         (
                             slot,
-                            serial,
+                            lease.get("serial") or "emulator-unknown",
                             lease.get("app_id", ""),
                             lease.get("owner_pid", "unknown"),
                             lease.get("chrome", "0"),
@@ -594,7 +627,7 @@ while True:
                 free_slots.append(slot)
         if len(free_slots) >= requested:
             for slot in free_slots[:requested]:
-                serial = f"emulator-{base_port + 2 * slot}"
+                serial = f"emulator-{assign_port(slot)}"
                 lease_path = pool_dir / f"slot-{slot}.lease"
                 tmp_path = pool_dir / f".slot-{slot}.lease.{os.getpid()}.tmp"
                 tmp_path.write_text(

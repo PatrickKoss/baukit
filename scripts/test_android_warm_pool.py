@@ -1,12 +1,23 @@
+import concurrent.futures
 import http.server
 import json
 import os
+import re
 import threading
 import time
 import unittest
 import urllib.parse
+from pathlib import Path
 
 import test_android_qa as qa
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+REGISTRY_MIRRORS = REPOSITORY / "deploy/platform/registry-mirrors.sh"
+ADB_SCAN_SCRIPTS = (
+    qa.TEMPLATES / "scripts/qa/android-env.sh",
+    qa.TEMPLATES / "scripts/qa/android-broker.sh",
+    REPOSITORY / "scripts/expo-android-conformance.sh",
+)
 
 WARM_POOL_ADB = r"""
 printf 'adb %s\n' "$*" >> "$EVENTS"
@@ -60,12 +71,7 @@ case "$*" in
     fi ;;
   *'emu avd snapshot save '*)
     serial="$2"
-    port="${serial#emulator-}"
-    slot=$(( (port - BAUKIT_QA_ANDROID_POOL_BASE_PORT) / 2 ))
-    for dir in "$ANDROID_AVD_HOME"/baukit-pool-"$slot"-*.avd; do
-      [[ -d "$dir" ]] || continue
-      mkdir -p "$dir/snapshots/${@: -1}"
-    done ;;
+    mkdir -p "$ANDROID_AVD_HOME/$(<"$(slot_file "running-$serial")").avd/snapshots/${@: -1}" ;;
 esac
 exit 0
 """
@@ -87,7 +93,7 @@ rm -f \
   "$POOL_STATE/unhealthy-emulator-$port" \
   "$POOL_STATE/anr-emulator-$port" \
   "$POOL_STATE/not-booted-emulator-$port"
-touch "$POOL_STATE/running-emulator-$port"
+printf '%s' "$avd" > "$POOL_STATE/running-emulator-$port"
 """
 
 
@@ -133,6 +139,53 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertFalse([event for event in self.events_list() if event.startswith("emulator ")])
         self.assertFalse((self.pool_dir / "slot-0.lease").exists())
 
+    def start_in_project(self, name, **overrides):
+        return self.run_script(
+            "android-env.sh",
+            "start",
+            BAUKIT_QA_STATE_DIR=str(self.root / name / ".qa"),
+            XDG_CACHE_HOME=str(self.root / name / "cache"),
+            **overrides,
+        )
+
+    def serial_of(self, name):
+        return (self.root / name / ".qa/android-serial").read_text().strip()
+
+    def test_the_pool_picks_a_free_port_pair_and_leaves_running_emulators_alone(self):
+        self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT")
+        qa.listen_on(self.root / "proc", 5584, 5585, 5583)
+        start = self.start_in_project("project-a")
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self.assertEqual(self.serial_of("project-a"), "emulator-5580")
+        self.assertFalse([event for event in self.events_list() if "-s emulator-5584" in event])
+
+    def test_a_full_port_range_stops_the_start(self):
+        self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT")
+        qa.listen_on(self.root / "proc", *range(5554, 5586))
+        start = self.start_in_project("project-a")
+        self.assertEqual(start.returncode, 1, start.stderr)
+        self.assertIn("no free emulator port pair from 5554 to 5585", start.stderr)
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+    def test_two_starts_at_the_same_time_pick_different_port_pairs(self):
+        self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT")
+        projects = ("project-a", "project-b")
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            starts = list(executor.map(self.start_in_project, projects))
+        for start in starts:
+            self.assertEqual(start.returncode, 0, start.stderr)
+        self.assertEqual(
+            {self.serial_of(project) for project in projects}, {"emulator-5584", "emulator-5582"}
+        )
+
+    def test_the_adb_port_scan_ends_below_the_registry_mirrors(self):
+        mirror_ports = re.findall(r"^  \S+=https://\S+=(\d+)$", REGISTRY_MIRRORS.read_text(), re.M)
+        self.assertTrue(mirror_ports)
+        for script in ADB_SCAN_SCRIPTS:
+            with self.subTest(script=script.name):
+                limit = re.search(r"ADB_LOCAL_TRANSPORT_MAX_PORT=(\d+)", script.read_text())
+                self.assertLess(int(limit[1]), min(map(int, mirror_ports)))
+
     def test_an_emulator_that_dies_before_boot_reports_its_signal_and_log(self):
         self.executable(self.sdk / "emulator/emulator", 'echo "loading snapshot"\nexit 139\n')
         start = self.run_script("android-env.sh", "start")
@@ -156,7 +209,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.environment.pop("BAUKIT_QA_ANDROID_POOL_BASE_PORT", None)
         default_port = self.run_script("android-env.sh", "start")
         self.assertEqual(default_port.returncode, 0, default_port.stderr)
-        self.assertEqual((self.state / "android-serial").read_text().strip(), "emulator-5700")
+        self.assertEqual((self.state / "android-serial").read_text().strip(), "emulator-5584")
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
         self.environment.update(env_no_port)
         self.environment["BAUKIT_QA_ANDROID_POOL_BASE_PORT"] = "5700"
