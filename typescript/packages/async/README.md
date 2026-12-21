@@ -11,6 +11,7 @@ Promise helpers for web, React Native and Node. The main entry has no dependenci
 | `ignoreFailure(promise, reason)` | `promise.catch(() => undefined)`                                           |
 | `retryableOnce(load)`            | `this.loading ??= load()`, which returns a failed load to every later call |
 | `createCallQueue()`              | a `previous.then(next)` chain, which stops at the first failed call        |
+| `withTimeLimit(work, ms)`        | a `Promise.race` that leaves its timer running                             |
 
 ```ts
 import { ignoreFailure, retryableOnce, runInBackground } from '@baukit/async';
@@ -30,6 +31,9 @@ forgets the current load, for example after a sign-out.
 
 `createCallQueue()` returns a function that runs each call after all earlier ones have settled, and
 resolves or rejects with that call's own result.
+
+`withTimeLimit` rejects when the time passes. It does not cancel the work and drops its late result, so
+the work can still take effect. Pass an `AbortSignal` to work that can stop.
 
 `ignoreFailure` resolves to the value, or to `undefined` after a failure. It drops the failure
 unless you pass your telemetry client once at startup:
