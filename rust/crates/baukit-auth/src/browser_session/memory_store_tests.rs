@@ -2,7 +2,10 @@
 
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit};
 
-use super::*;
+use super::{super::store::TimedRow, *};
+
+/// Less than one attempt may take, and with a hanging one before it more than a browser waits.
+pub(super) const SLOW_COMMIT: Duration = Duration::from_secs(4);
 
 /// Sessions in memory. One transaction runs at a time, which stands for the locks.
 pub(super) struct MemoryStore {
@@ -13,6 +16,8 @@ pub(super) struct MemoryStore {
     pub(super) lost_commits: Arc<AtomicUsize>,
     /// Never answers that many commits of a new session row, and does not store them either.
     pub(super) hanging_commits: Arc<AtomicUsize>,
+    /// Takes [`SLOW_COMMIT`] for that many commits of a new session row.
+    pub(super) slow_commits: Arc<AtomicUsize>,
     /// Fails that many inserts of a reservation.
     pub(super) failing_reservations: Arc<AtomicUsize>,
     /// Fails every transaction while set.
@@ -41,6 +46,7 @@ impl MemoryStore {
             failing_commits: Arc::default(),
             lost_commits: Arc::default(),
             hanging_commits: Arc::default(),
+            slow_commits: Arc::default(),
             failing_reservations: Arc::default(),
             away: Arc::default(),
             clock: Arc::new(FakeClock::new()),
@@ -57,6 +63,7 @@ impl MemoryStore {
             failing_commits: Arc::default(),
             lost_commits: Arc::default(),
             hanging_commits: Arc::default(),
+            slow_commits: Arc::default(),
             failing_reservations: Arc::default(),
             away: Arc::default(),
             clock: Arc::clone(&self.clock),
@@ -100,6 +107,7 @@ impl MemoryStore {
             failing_commits: Arc::clone(&self.failing_commits),
             lost_commits: Arc::clone(&self.lost_commits),
             hanging_commits: Arc::clone(&self.hanging_commits),
+            slow_commits: Arc::clone(&self.slow_commits),
             failing_reservations: Arc::clone(&self.failing_reservations),
             clock: Arc::clone(&self.clock),
             away: Arc::clone(&self.away),
@@ -116,6 +124,7 @@ pub(super) struct MemoryTransaction {
     failing_commits: Arc<AtomicUsize>,
     lost_commits: Arc<AtomicUsize>,
     hanging_commits: Arc<AtomicUsize>,
+    slow_commits: Arc<AtomicUsize>,
     failing_reservations: Arc<AtomicUsize>,
     clock: Arc<FakeClock>,
     away: Arc<AtomicBool>,
@@ -156,6 +165,8 @@ fn clear_tokens(row: &mut SessionRow) {
 }
 
 impl SessionTransaction for MemoryTransaction {
+    fn close_unless_committed(&mut self) {}
+
     fn lock(
         &mut self,
         id: Uuid,
@@ -166,10 +177,21 @@ impl SessionTransaction for MemoryTransaction {
     fn lock_timed(
         &mut self,
         id: Uuid,
-    ) -> impl Future<Output = Result<Option<(SessionRow, Timestamp)>, sqlx::Error>> + Send {
+    ) -> impl Future<Output = Result<Option<TimedRow>, sqlx::Error>> + Send {
         let read_at = self.clock.now();
-        let row = self.working.get(&id).cloned();
-        std::future::ready(Ok(row.map(|row| (row, read_at))))
+        let timed = self.working.get(&id).map(|row| TimedRow {
+            row: row.clone(),
+            read_at,
+            refreshed_at: self
+                .working
+                .values()
+                .filter(|used| used.family_id == row.family_id)
+                .filter(|used| used.id == used.family_id || used.was_presented())
+                .map(|used| used.last_used_at)
+                .max()
+                .unwrap_or(row.created_at),
+        });
+        std::future::ready(Ok(timed))
     }
 
     fn signed_in_since(
@@ -200,7 +222,12 @@ impl SessionTransaction for MemoryTransaction {
             return std::future::ready(Err(RowWriteError::KeyGone));
         }
         self.stores_a_session |= row.tokens.is_some();
-        self.working.insert(row.id, row.clone());
+        let mut row = row.clone();
+        if row.id == row.family_id {
+            row.created_at = self.clock.now();
+            row.last_used_at = row.created_at;
+        }
+        self.working.insert(row.id, row);
         std::future::ready(Ok(()))
     }
 
@@ -226,13 +253,14 @@ impl SessionTransaction for MemoryTransaction {
         std::future::ready(Ok(()))
     }
 
-    fn mark_presented(
-        &mut self,
-        id: Uuid,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
+    fn mark_presented(&mut self, id: Uuid) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
+        let now = self.clock.now();
         if let Some(row) = self.working.get_mut(&id) {
-            row.last_used_at = now.max(row.created_at + SignedDuration::from_micros(1));
+            row.last_used_at = if now == row.created_at {
+                now + SignedDuration::from_micros(1)
+            } else {
+                now
+            };
         }
         std::future::ready(Ok(()))
     }
@@ -280,6 +308,9 @@ impl SessionTransaction for MemoryTransaction {
         if self.stores_a_session && take_one(&self.hanging_commits) {
             drop(self);
             return std::future::pending().await;
+        }
+        if self.stores_a_session && take_one(&self.slow_commits) {
+            tokio::time::sleep(SLOW_COMMIT).await;
         }
         *self.guard = std::mem::take(&mut self.working);
         if self.stores_a_session && take_one(&self.lost_commits) {

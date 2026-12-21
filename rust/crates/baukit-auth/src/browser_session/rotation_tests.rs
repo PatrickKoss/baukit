@@ -145,6 +145,7 @@ impl Database for InMemory {
             failing_commits: Arc::default(),
             lost_commits: Arc::default(),
             hanging_commits: Arc::default(),
+            slow_commits: Arc::default(),
             failing_reservations: Arc::default(),
             clock: Arc::new(FakeClock::new()),
             away: Arc::default(),

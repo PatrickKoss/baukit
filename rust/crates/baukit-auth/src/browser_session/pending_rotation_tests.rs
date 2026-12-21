@@ -481,6 +481,7 @@ async fn a_new_token_is_revoked_unless_the_user_signed_in_again() -> TestResult 
             } else {
                 site.logout(&third).await?;
             }
+            site.wait(1).await?;
             if signs_in_again {
                 site.sign_in(None).await?;
             }
@@ -530,7 +531,7 @@ async fn a_commit_that_hangs_does_not_end_the_session() -> TestResult {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_owner_stores_its_token_after_another_one_gave_the_head_back() -> TestResult {
+async fn a_request_that_took_over_and_failed_gives_the_head_back_to_its_owner() -> TestResult {
     let site = Site::in_memory().await?;
     let other = site.peer(0)?;
     let cookie = site.sign_in(None).await?;
@@ -544,12 +545,10 @@ async fn an_owner_stores_its_token_after_another_one_gave_the_head_back() -> Tes
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         site.wait(wait).await?;
     }
-    assert_eq!(
-        site.store.reservations().await,
-        0,
-        "the other one took over"
-    );
     site.idp.down.store(false, Ordering::SeqCst);
+    let (third, _) = other.refresh(&cookie).await?;
+    assert_eq!(third, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(site.idp.is_live(0), "the third request sent nothing");
 
     site.database_away(false);
     sleep(Duration::from_secs(3)).await;
@@ -650,35 +649,6 @@ async fn a_rotated_token_waits_no_longer_than_its_cookie_can_fetch_it() -> TestR
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_late_store_waits_for_the_turn_of_a_refresh() -> TestResult {
-    let site = Site::in_memory().await?;
-    let cookie = site.sign_in(None).await?;
-    unstored(&site, &cookie).await?;
-    let mut others = Vec::new();
-    for _ in 0..CONNECTIONS / 2 {
-        others.push(site.sign_in(None).await?);
-    }
-    site.idp.hold(Hold::Before);
-    let refreshes: Vec<_> = others
-        .iter()
-        .map(|cookie| site.start_refresh(cookie))
-        .collect();
-    site.idp.entered.notified().await;
-    sleep(Duration::from_millis(1_500)).await;
-
-    let free = site.store.connections.available_permits();
-    assert_eq!(free, (CONNECTIONS - CONNECTIONS / 2) as usize);
-
-    site.idp.released.notify_one();
-    for refresh in refreshes {
-        assert_eq!(refresh.await??.0, StatusCode::OK);
-    }
-    sleep(Duration::from_secs(3)).await;
-    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_lost_commit_answer_does_not_bring_an_ended_session_back() -> TestResult {
     let site = Site::in_memory().await?;
     let cookie = site.sign_in(None).await?;
@@ -713,7 +683,7 @@ async fn only_so_many_rotated_tokens_wait_for_the_database() -> TestResult {
     sleep(Duration::from_secs(5)).await;
 
     let stored = site.store.snapshot().await.len() - cookies.len();
-    assert_eq!(stored, MAX_LATE_STORES);
+    assert_eq!(stored, MAX_LATE_STORES as usize);
     Ok(())
 }
 
@@ -948,3 +918,6 @@ async fn an_error_that_stays_is_not_retried() -> TestResult {
     assert_eq!(commits, 1);
     Ok(())
 }
+
+#[path = "late_store_tests.rs"]
+mod late_store;

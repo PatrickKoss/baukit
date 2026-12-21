@@ -14,6 +14,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use super::super::{
     idp::{IdpError, TokenSet},
     ring_tests::memory_keys,
+    store::TimedRow,
 };
 use super::*;
 
@@ -67,6 +68,8 @@ struct StubTx {
 }
 
 impl SessionTransaction for StubTx {
+    fn close_unless_committed(&mut self) {}
+
     async fn insert(&mut self, _row: &SessionRow) -> Result<(), RowWriteError> {
         Ok(())
     }
@@ -75,10 +78,7 @@ impl SessionTransaction for StubTx {
         Ok(self.locked.clone())
     }
 
-    async fn lock_timed(
-        &mut self,
-        _id: Uuid,
-    ) -> Result<Option<(SessionRow, Timestamp)>, sqlx::Error> {
+    async fn lock_timed(&mut self, _id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
         Ok(None)
     }
 
@@ -99,7 +99,7 @@ impl SessionTransaction for StubTx {
         Ok(())
     }
 
-    async fn mark_presented(&mut self, _id: Uuid, _now: Timestamp) -> Result<(), sqlx::Error> {
+    async fn mark_presented(&mut self, _id: Uuid) -> Result<(), sqlx::Error> {
         Ok(())
     }
 
