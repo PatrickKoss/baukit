@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shlex
 import shutil
@@ -752,6 +753,31 @@ touch "$apk"
             "-PreactNativeArchitectures=x86_64,arm64-v8a assembleRelease",
             self.events.read_text(),
         )
+
+    def test_an_app_with_the_dev_client_builds_a_release_apk_for_the_emulator(self) -> None:
+        self.fake_build_tools()
+        self.environment.pop("BAUKIT_QA_ANDROID_ARCHITECTURE", None)
+        for field in ("dependencies", "devDependencies"):
+            with self.subTest(field=field):
+                self.events.unlink(missing_ok=True)
+                self.write_package_json({field: {"expo-dev-client": "1.0.0"}})
+                self.run_script("build-android.sh")
+                self.assertIn(
+                    "-PreactNativeArchitectures=x86_64 assembleRelease", self.events.read_text()
+                )
+
+        for variant, built in (
+            ("debug", "=x86_64 assembleDebug"),
+            ("release", "=arm64-v8a assembleRelease"),
+        ):
+            with self.subTest(variant=variant):
+                self.events.unlink()
+                self.environment["BAUKIT_QA_APK_VARIANT"] = variant
+                self.run_script("build-android.sh")
+                self.assertIn(built, self.events.read_text())
+
+    def write_package_json(self, manifest: dict[str, dict[str, str]]) -> None:
+        (self.root / "mobile/package.json").write_text(json.dumps(manifest))
 
     def test_build_cache_init_excludes_local_checkout_paths_and_wires_ccache(self) -> None:
         init_script = (self.scripts / "build-cache.init.gradle").read_text()

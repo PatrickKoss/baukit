@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -320,6 +321,19 @@ class AndroidQaLifecycleTests(unittest.TestCase):
 
         invalid = self.run_script("android-env.sh", "start", BAUKIT_QA_APK_VARIANT="staging")
         self.assertEqual(invalid.returncode, 2)
+
+    def test_an_app_with_the_dev_client_installs_its_release_apk(self):
+        self.prepare_start()
+        manifest = {"devDependencies": {"expo-dev-client": "1.0.0"}}
+        (self.mobile / "package.json").write_text(json.dumps(manifest))
+        release_apk = self.mobile / "android/app/build/outputs/apk/release/app-release.apk"
+        release_apk.parent.mkdir(parents=True)
+        release_apk.touch()
+
+        result = self.run_script("android-env.sh", "start")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"install -r {release_apk}", self.events.read_text())
 
 
 if __name__ == "__main__":
