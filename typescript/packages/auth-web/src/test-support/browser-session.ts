@@ -110,7 +110,8 @@ export interface Browser {
   readonly fetch: ReturnType<typeof vi.fn<typeof globalThis.fetch>>;
   now(): number;
   setNow(value: number): void;
-  tab(options?: { readonly coordinated?: boolean }): Tab;
+  /** `waits: false` is a tab of an older version, or one whose wait for the lock took too long. */
+  tab(options?: { readonly coordinated?: boolean; readonly waits?: boolean }): Tab;
 }
 
 export function fakeBrowser(fetch: typeof globalThis.fetch): Browser {
@@ -128,7 +129,7 @@ export function fakeBrowser(fetch: typeof globalThis.fetch): Browser {
     setNow: (value) => {
       now = value;
     },
-    tab: ({ coordinated = true } = {}) => {
+    tab: ({ coordinated = true, waits = true } = {}) => {
       const sessionStorage = new MemoryStorage();
       const navigations: string[] = [];
       let currentUrl = 'https://app.example.test/';
@@ -147,7 +148,8 @@ export function fakeBrowser(fetch: typeof globalThis.fetch): Browser {
           navigate: (url) => navigations.push(url),
           replaceUrl: () => undefined,
           now: () => now,
-          ...(coordinated ? { locks, openChannel: hub.open } : {}),
+          ...(coordinated && waits ? { locks } : {}),
+          ...(coordinated ? { openChannel: hub.open } : {}),
         },
       };
     },

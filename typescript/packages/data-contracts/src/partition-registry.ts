@@ -1,4 +1,4 @@
-import { ignoreFailure, withTimeLimit } from '@baukit/async';
+import { ignoreFailure } from '@baukit/async';
 
 import {
   listScopedPersistenceRegistryEntries,
@@ -10,16 +10,12 @@ import {
 import type { ProfileErasureMarkerStore } from './erasure.js';
 import { erasureFailure } from './erasure-errors.js';
 import { ownerOfAccount, recordOwnerErasure, recordPartitionUse } from './partition-owner.js';
+import { limited } from './storage-limit.js';
 import type {
   ErasedProfile,
   OpenScopedPersistenceContext,
   TokenAccount,
 } from './scoped-lifecycle-contracts.js';
-
-/** The registry only names partitions, so a storage that never answers must not stop their deletion. */
-const REGISTRY_TIMEOUT_MS = 5000;
-
-const limited = <T>(work: Promise<T>): Promise<T> => withTimeLimit(work, REGISTRY_TIMEOUT_MS);
 
 interface PartitionRegistryOptions {
   readonly namespace: string;
@@ -37,7 +33,26 @@ export class PartitionRegistry {
   }
 
   public async isMarkedErased(subject: string): Promise<boolean> {
-    return (await this.options.erasureMarker?.isMarked(subject)) === true;
+    const { erasureMarker } = this.options;
+    return erasureMarker !== undefined && (await limited(erasureMarker.isMarked(subject)));
+  }
+
+  /**
+   * Names an account with an erasure marker as erased in the registry too, and returns whether it has one.
+   * An unreadable marker returns `undefined`. That stops no deletion, but nobody may open the partition.
+   */
+  public async copyMarker(subject: string): Promise<boolean | undefined> {
+    const marked = await ignoreFailure(
+      this.isMarkedErased(subject),
+      'the next account that opens this partition reads the marker again',
+    );
+    if (marked === true) {
+      await ignoreFailure(
+        this.markErased(subject),
+        'the erasure marker already names this partition',
+      );
+    }
+    return marked;
   }
 
   /** The partitions whose deletion began and did not finish. */
@@ -83,7 +98,8 @@ export class PartitionRegistry {
   /** Forgets a partition whose data is deleted. Returns the error that kept the marker or the entry. */
   public async removeErased(subject: string): Promise<Error | undefined> {
     try {
-      await this.options.erasureMarker?.clear(subject);
+      const { erasureMarker } = this.options;
+      if (erasureMarker !== undefined) await limited(erasureMarker.clear(subject));
       await limited(removeScopedPersistenceRegistryEntry({ ...this.options, subject }));
       return undefined;
     } catch (cause) {

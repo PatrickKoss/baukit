@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { BrowserSessionClient, SESSION_HANDOFF_TIMEOUT_MS } from './browser-session-client.js';
+import { BrowserSessionClient } from './browser-session-client.js';
+import { SESSION_HANDOFF_TIMEOUT_MS } from './session-handoff.js';
 import { ChannelHub } from './test-support/browser-session.js';
 import {
   CONFIG,

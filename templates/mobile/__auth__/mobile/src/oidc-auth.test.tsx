@@ -342,6 +342,45 @@ describe('useAuth', () => {
     expect(result.current.signingOut).toBe(false);
   });
 
+  it('lets the next account sign out while the sign-out of the one before still runs', async () => {
+    client.initialize.mockResolvedValue(session());
+    client.session.mockReturnValue(session());
+    const { result } = await renderAuth();
+    const answers: ((value: { providerLogout: 'completed' }) => void)[] = [];
+    client.signOut.mockReset();
+    client.signOut.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    await act(() => {
+      void result.current.signOut();
+    });
+    expect(result.current.signingOut).toBe(true);
+
+    const next = session({ subject: 'subject-456' });
+    client.session.mockReturnValue(next);
+    await act(() => {
+      sessionListener?.(next);
+    });
+    expect(result.current.signingOut).toBe(false);
+
+    await act(() => {
+      void result.current.signOut();
+    });
+    expect(client.signOut).toHaveBeenCalledTimes(2);
+    await act(() => {
+      answers[0]?.({ providerLogout: 'completed' });
+    });
+    expect(result.current.signingOut).toBe(true);
+    client.session.mockReturnValue(undefined);
+    await act(() => {
+      answers[1]?.({ providerLogout: 'completed' });
+    });
+    expect(result.current.signingOut).toBe(false);
+  });
+
   it('keeps an account that signed in while the old one was signing out', async () => {
     client.initialize.mockResolvedValue(session());
     const { result } = await renderAuth();

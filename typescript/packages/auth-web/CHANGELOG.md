@@ -7,10 +7,16 @@
 - A call for a token never gets the token of a session that began later.
 - `logout()` of `BrowserSessionClient` ends the backend session first and signs out this tab and the others only when that worked. It repeats a 429 or 5xx twice and waits as long as `Retry-After` says, up to 5 seconds. When the session did not end, it rejects with `logout_failed` and the account stays signed in, in this tab, in the other tabs and after a reload. Before, the app looked signed out while the session went on. `ClerkWebClient` and `WorkOsWebClient` follow the same order. AuthKit for WorkOS does not report a failed logout request, so there the session at WorkOS can go on while this device is signed out.
 - A second `logout()` during a running one gets its result, and only the first `onSignedOut` runs. With WorkOS the second call rejected although the account was signed out.
+- A sign-in waits for a logout or a refresh of another tab, for 45 seconds at most. Before, the late answer to the old logout deleted the cookie of the new session, and the new account was signed out at its next refresh.
+- `logout()` sends no further attempt after its 45 seconds, also when the device slept in between. Before, a tab that woke up later could end the session of a person who had signed in again.
+- `logout()` rejects with `logout_failed` when another tab only called `clearSession()` and the backend never confirmed the end. Before, it resolved `false` and ran `onSignedOut` while the session could go on. The tabs have no token then, and a later `logout()` tries again.
+- With Clerk and WorkOS, an account that signs in during the sign-out of another one stays signed in, gets `account_changed`, and can sign out on its own. Before, its `logout()` got the result of the old one.
 - When another account signs in before the logout is done, also between two attempts, `logout()` resolves `false` and that account stays signed in. `onSignedOut` does not run then, because the listeners already got `account_changed`. Do not sign the app out after `logout()` returns, only in `onSignedOut`.
 
 ### Changed
 
+- The code exchange of `handleCallback()` lasts 20 seconds at most and then rejects with `token_exchange_failed`.
+- `localStorage` has the new key `<storageKeyPrefix>:session-ended`, a counter without account data.
 - One logout attempt lasts 20 seconds at most. `BrowserSessionClient.logout()` settles within 45 seconds, which includes the wait for another tab that refreshes or signs out, but not your `onSignedOut`. The Clerk and WorkOS web clients wait 10 seconds for the SDK to load and 10 for its sign-out. Show that the sign-out is running and disable the button until `logout()` settles.
 - Tests that mock the Clerk web SDK need `addListener`, `navigate` and `client: { signedInSessions: [] }` on the mock.
 - The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.

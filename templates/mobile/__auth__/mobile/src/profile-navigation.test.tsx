@@ -89,6 +89,23 @@ it.each([
   },
 );
 
+it('offers the next account a sign-out while the one before still signs out', async () => {
+  signOut.mockImplementationOnce(() => new Promise(() => undefined));
+  const { result, rerender } = await renderHook(() => useProfileMenu());
+  const pressSignOut = () =>
+    act(() => {
+      result.current.profile.menu?.at(-1)?.onSelect?.();
+    });
+  await pressSignOut();
+  expect(result.current.signingOut).toBe(true);
+
+  jest.mocked(useAuth).mockReturnValue({ ...useAuth(), subject: 'subject-456' });
+  await rerender({});
+  expect(result.current.signingOut).toBe(false);
+  await pressSignOut();
+  expect(signOut).toHaveBeenCalledTimes(2);
+});
+
 it('disables the menu entry while another screen signs out', async () => {
   jest.mocked(useAuth).mockReturnValue({ ...useAuth(), signingOut: true });
   const { result } = await renderHook(() => useProfileMenu());
@@ -112,6 +129,30 @@ it('lists the profile and the settings before sign out', async () => {
   await waitFor(() => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
+});
+
+it('still reports a failure after the account is signed out', async () => {
+  let fail: (error: Error) => void = () => undefined;
+  resetPreferenceIdentity.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  const { result, rerender } = await renderHook(() => useProfileMenu());
+  await act(() => {
+    result.current.profile.menu?.at(-1)?.onSelect?.();
+  });
+
+  const { subject, ...signedOut } = useAuth();
+  expect(subject).toBe('subject-123');
+  jest.mocked(useAuth).mockReturnValue(signedOut);
+  await rerender({});
+  await act(() => {
+    fail(new Error('disk I/O error'));
+  });
+
+  expect(result.current.signOutFailed).toBe(true);
 });
 
 it('reports a failed sign-out from the menu', async () => {

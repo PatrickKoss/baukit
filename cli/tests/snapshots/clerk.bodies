@@ -12225,6 +12225,20 @@ describe('OIDC native callback routing', () => {
   });
 });
 
+=== 539 mobile/src/next-account.ts
+import { useEffect, useRef } from 'react';
+
+/** Calls `onNextAccount` when another account follows the last one, also with nobody signed in between. */
+export function useNextAccount(subject: string | undefined, onNextAccount: () => void): void {
+  const lastSubject = useRef<string>(undefined);
+  useEffect(() => {
+    if (subject === undefined) return;
+    const previous = lastSubject.current;
+    lastSubject.current = subject;
+    if (previous !== undefined && previous !== subject) onNextAccount();
+  }, [onNextAccount, subject]);
+}
+
 === 1962 mobile/src/persistence-lifecycle.test.ts
 import { describe, expect, it, jest } from '@jest/globals';
 import { InMemoryScopedPersistenceRegistryStore } from '@baukit/data-contracts';
@@ -12501,13 +12515,14 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1839 mobile/src/profile-menu.tsx
+=== 1934 mobile/src/profile-menu.tsx
 import { useAsyncAction } from '@baukit/async/react';
 import type { NavigationProfile } from '@baukit/navigation';
 import { useTranslation } from 'react-i18next';
 
 import { useAppPreferences } from './app-shell';
 import { useAuth } from './auth';
+import { useNextAccount } from './next-account';
 import { signOutWithPreferenceReset } from './preference-sign-out';
 import type { AppRoute } from './routes';
 
@@ -12519,9 +12534,10 @@ export function useSignOut(): {
 } {
   const auth = useAuth();
   const { resetPreferenceIdentity } = useAppPreferences();
-  const { run, state } = useAsyncAction(() =>
+  const { run, state, reset } = useAsyncAction(() =>
     signOutWithPreferenceReset({ resetPreferenceIdentity, signOut: auth.signOut }),
   );
+  useNextAccount(auth.subject, reset);
   const signingOut = auth.signingOut === true || state.status === 'running';
   return {
     signOut: () => {

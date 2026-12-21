@@ -54,10 +54,12 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   bucket. `BrowserSessionConfig::with_rate_limits` changes the numbers but not the group names. When
   the store is down in closed mode the request gets 503 with `Retry-After: 1`, because no bucket was
   checked.
-- `BrowserSessionClient` in `@baukit/auth-web` keeps the access token in memory and refreshes under
-  `navigator.locks`, sharing the result over `BroadcastChannel`. Only its session calls use
-  `credentials: 'include'`. `localStorage` holds the account hint `{ subject, signedInAt }` and a
-  session generation counter, and `OidcClient` keeps a force-login flag there. None of them is a
+- `BrowserSessionClient` in `@baukit/auth-web` keeps the access token in memory and refreshes, signs
+  out and redeems the code under one lock of `navigator.locks`, sharing the result over
+  `BroadcastChannel`. The browser has one session cookie, so a late answer to an old request would
+  delete the cookie of a new sign-in. Only its session calls use
+  `credentials: 'include'`. `localStorage` holds the account hint `{ subject, signedInAt }` and two
+  session counters, and `OidcClient` keeps a force-login flag there. None of them is a
   token. `sessionStorage` holds the PKCE transaction. `@baukit/pwa-web` never caches
   `/auth/session/`.
 - `SecurityHeadersLayer` in `baukit-http` sets `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, a
@@ -115,3 +117,4 @@ API must share a registrable domain. A reload costs one refresh round trip.
 - 2026-12-14: a logout with a reused secret revokes the family. Since `fc8e89c7` it ended nothing, to keep a
   copied old cookie from signing the user out. A refresh with the same copy already did that, and a user
   whose session was taken over could not end it.
+- 2026-12-21: the browser redeems the code under the lock of refresh and logout. It waits 45 seconds at most.
