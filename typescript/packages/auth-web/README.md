@@ -86,7 +86,7 @@ retryable error and open local data from the account hint.
 `profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
 own `logout()` and plain `clearSession()` emit nothing. Pass `erased` with the profile and account of the
 refused request to `clearSession({ reason: 'profile_erased', erased })`, and the event carries it. Other tabs
-report `profile_erased` only when `erased.profileId` is set, and `signed_out` otherwise, so a tab never erases
+report `profile_erased` only when `erased` names a profile or an account, and `signed_out` otherwise, so a tab never erases
 its own last profile for another one. `accessToken()` is an alias of
 `getAccessToken()`, so the client fits the same provider contract as the Clerk and WorkOS
 adapters.
