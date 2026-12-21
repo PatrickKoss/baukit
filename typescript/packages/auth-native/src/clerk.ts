@@ -1,12 +1,14 @@
 import {
   OidcError,
   type ClearSessionOptions,
+  type ErasedProfile,
   type OidcSession,
   type SessionExpiredEvent,
   type SessionExpiredReason,
   type SignInResult,
   type SignOutResult,
 } from './index.js';
+import { sessionExpiredEvent } from './session-expired-event.js';
 import { tokenTiming } from './workos.js';
 
 export interface ClerkNativePort {
@@ -105,7 +107,7 @@ export class ClerkNativeClient {
   }
 
   public clearSession(options: ClearSessionOptions = {}): Promise<void> {
-    if (options.reason !== undefined) return this.expireSession(options.reason);
+    if (options.reason !== undefined) return this.expireSession(options.reason, options.erased);
     this.cleared = true;
     this.transitions += 1;
     this.setSession(undefined);
@@ -130,11 +132,11 @@ export class ClerkNativeClient {
     for (const listener of this.listeners) listener(session);
   }
 
-  private async expireSession(reason: SessionExpiredReason): Promise<void> {
+  private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
     await this.clearSession();
     for (const listener of this.expired) {
       try {
-        listener({ type: 'session-expired', reason });
+        listener(sessionExpiredEvent(reason, erased));
       } catch {
         // Observers cannot interrupt session expiry.
       }

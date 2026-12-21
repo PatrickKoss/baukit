@@ -1,18 +1,25 @@
 import { ignoreFailure } from '@baukit/async';
 
-import type { MaybePromise } from './contracts.js';
-import type { ProfileErasureMarkerStore } from './erasure.js';
 import type { PersistenceIdentityMismatchError } from './identity-error.js';
 import { isPersistenceIdentityMismatchError, requiredIdentityPart } from './identity-error.js';
 import {
   listScopedPersistenceRegistryEntries,
   recordScopedPersistenceErasure,
-  recordScopedPersistenceUse,
   removeScopedPersistenceRegistryEntry,
   resolveScopedStore,
-  type ResolveScopedStoreOptions,
-  type ScopedPersistenceResolver,
 } from './identity.js';
+import { ownerOfAccount, recordOwnerErasure, recordPartitionUse } from './partition-owner.js';
+import type {
+  ClosableScopedPersistence,
+  ErasedProfile,
+  ErasedProfileOutcome,
+  OpenScopedPersistenceContext,
+  ProfileErasureCleanup,
+  ScopedPersistenceLifecycleOptions,
+  ScopedPersistenceLifecycleState,
+  ScopedPersistencePartition,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
 import {
   deleteSignedOut,
   listSignedOut,
@@ -26,66 +33,16 @@ import {
   type SignedOutPartitionAccess,
 } from './signed-out-partitions.js';
 
-export interface ClosableScopedPersistence {
-  close(): Promise<void>;
-}
-
-export interface OpenScopedPersistenceContext {
-  readonly subject: string;
-  readonly storeName: string;
-}
-
-export interface ScopedPersistencePartition<
-  TPersistence extends ClosableScopedPersistence,
-> extends OpenScopedPersistenceContext {
-  readonly persistence: TPersistence;
-}
-
-export type ProfileErasureCleanup = 'pending' | 'complete' | 'failed';
-
-interface ErasedProfileOutcome {
-  readonly cleanup: ProfileErasureCleanup;
-  readonly error: Error;
-}
-
-export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedPersistence> =
-  | { readonly status: 'signed-out' }
-  | { readonly status: 'initializing'; readonly subject: string }
-  | {
-      readonly status: 'ready';
-      readonly partition: ScopedPersistencePartition<TPersistence>;
-    }
-  | {
-      readonly status: 'blocked';
-      readonly reason: 'identity-mismatch' | 'initialization-failed' | 'session-expired';
-      readonly error: Error;
-    }
-  | {
-      readonly status: 'blocked';
-      readonly reason: 'profile-erased';
-      readonly cleanup: ProfileErasureCleanup;
-      readonly error: Error;
-    };
-
-export interface ScopedPersistenceLifecycleOptions<
-  TPersistence extends ClosableScopedPersistence,
-> extends Omit<ResolveScopedStoreOptions, 'subject'> {
-  /** Overrides registry resolution while retaining lifecycle transition guarantees. */
-  readonly resolveStore?: ScopedPersistenceResolver;
-  readonly open: (context: OpenScopedPersistenceContext) => Promise<TPersistence>;
-  /** Deletes a closed partition. Every method that erases local data requires it. */
-  readonly erase?: ScopedPartitionStorage['erase'];
-  /** Without it every signed-out partition counts as unreadable, so a purge keeps them all. */
-  readonly countUnsentChanges?: ScopedPartitionStorage['countUnsentChanges'];
-  readonly resetUserScopedState: () => MaybePromise<void>;
-  /**
-   * After a crash mid-erasure, the first transition erases every marked account's partition, whoever
-   * signs in, also with unsent changes. A marked account's partition never reopens.
-   */
-  readonly erasureMarker?: ProfileErasureMarkerStore;
-  /** Milliseconds since the epoch. Defaults to `Date.now`. */
-  readonly now?: () => number;
-}
+export type {
+  ClosableScopedPersistence,
+  ErasedProfile,
+  OpenScopedPersistenceContext,
+  ProfileErasureCleanup,
+  ScopedPersistenceLifecycleOptions,
+  ScopedPersistenceLifecycleState,
+  ScopedPersistencePartition,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
 
 /**
  * Serializes identity transitions, hides stale handles immediately, and only
@@ -121,8 +78,14 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.lifecycleState.status === 'ready' ? this.activePartition : undefined;
   }
 
+  /**
+   * Opens `subject`'s partition. `account` is the account of the token that confirmed `subject`. The
+   * registry keeps a digest of it, so `handleAccountErased` finds the partition after a restart.
+   * Leave it out when one profile has several logins, or when a login can move to another profile.
+   */
   public selectSubject(
     subject: string,
+    account?: TokenAccount,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     requiredIdentityPart(subject, 'Authenticated subject');
     if (this.lifecycleState.status === 'ready' && this.activePartition?.subject === subject) {
@@ -130,7 +93,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     }
     const revision = ++this.revision;
     this.lifecycleState = { status: 'initializing', subject };
-    return this.enqueue(() => this.selectSubjectLocked(subject, revision));
+    return this.enqueue(() => this.selectSubjectLocked(subject, account, revision));
   }
 
   public clear(): Promise<void> {
@@ -193,6 +156,28 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         if (partition !== undefined) this.erasedProfiles.set(subject, { cleanup, error });
         if (revision === this.revision) this.blockErasedProfile({ cleanup, error });
       }
+    });
+  }
+
+  /**
+   * Erases the partitions that `erased.account` owns, also when this process never opened them. With a
+   * `profileId` only that one. It never touches the selected partition, one without a recorded owner,
+   * or one that a newer token confirmed.
+   */
+  public handleAccountErased({ account, profileId }: ErasedProfile): Promise<void> {
+    return this.enqueue(async () => {
+      const owner = await ownerOfAccount(account, this.options);
+      if (owner === undefined) return;
+      const { namespace, registry } = this.options;
+      if (this.options.erase === undefined) throw missingEraseHook();
+      const isKept = (subject: string): boolean =>
+        this.isSelected(subject) || (profileId !== undefined && subject !== profileId);
+      this.unfinishedErasures ??= await this.readUnfinishedErasures();
+      const refused = { owner, isProfileKnown: profileId !== undefined };
+      for (const context of await recordOwnerErasure({ namespace, registry, refused, isKept })) {
+        this.unfinishedErasures.set(context.subject, context);
+      }
+      await this.finishErasures();
     });
   }
 
@@ -278,11 +263,12 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.options.now?.() ?? Date.now();
   }
 
-  private recordUse(subject: string): Promise<void> {
+  private async recordUse(subject: string, account?: TokenAccount): Promise<void> {
     const { namespace, registry } = this.options;
-    return ignoreFailure(
-      recordScopedPersistenceUse({ namespace, registry, subject, usedAt: this.now() }),
-      'an old or missing time only delays the purge',
+    const owner = await ownerOfAccount(account, this.options);
+    await ignoreFailure(
+      recordPartitionUse({ namespace, registry, subject, usedAt: this.now(), owner }),
+      'an old or missing time only delays the purge, and a missing owner only keeps a partition',
     );
   }
 
@@ -318,6 +304,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
 
   private async selectSubjectLocked(
     subject: string,
+    account: TokenAccount | undefined,
     revision: number,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     try {
@@ -341,7 +328,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       };
       this.lastSelectedPartition = context;
       if (await this.finishMarkedErasure(context, revision)) return undefined;
-      await this.recordUse(subject);
+      await this.recordUse(subject, account);
       if (revision !== this.revision) return undefined;
       const persistence = await this.options.open(context);
       if (revision !== this.revision) {
@@ -408,8 +395,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   }
 
   private async finishErasures(): Promise<void> {
-    const { erase, erasureMarker } = this.options;
-    if (erase === undefined || erasureMarker === undefined) return;
+    const erase = this.options.erase;
+    if (erase === undefined) return;
     this.unfinishedErasures ??= await this.readUnfinishedErasures();
     for (const context of [...this.unfinishedErasures.values()]) {
       await ignoreFailure(

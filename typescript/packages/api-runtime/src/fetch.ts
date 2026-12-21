@@ -32,6 +32,7 @@ import {
   type NormalizedRetryOptions,
 } from './retry.js';
 import { attemptSignal } from './timeout.js';
+import { refusedAccount } from './token-account.js';
 import { askForRecovery, notifyObserver } from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
@@ -348,11 +349,13 @@ function unauthorizedContext(
   canRetry: boolean,
 ): UnauthorizedContext {
   const { subject } = context.account;
+  const refused = refusedAccount(state.request);
   return {
     ...failure,
     request: state.replaySource?.clone() ?? state.request,
     canRetry,
     ...(subject === undefined ? {} : { subject }),
+    ...(refused === undefined ? {} : { refusedAccount: refused }),
   };
 }
 

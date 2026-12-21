@@ -6,6 +6,7 @@ import type { Client, ClientOptions } from 'openapi-fetch';
 import type { CooldownOptions, OriginCooldown } from './cooldown.js';
 import type { ApiError, HttpError } from './errors.js';
 import { fetchSettings, runFetch } from './fetch.js';
+import type { TokenAccount } from './token-account.js';
 
 export {
   unverifiedDisplayIdentityHintsFromJwt,
@@ -27,6 +28,7 @@ export {
   type DeviceNetworkState,
   type NetworkConnectivity,
 } from './network-connectivity.js';
+export { unverifiedTokenAccount, type TokenAccount } from './token-account.js';
 export { isAccountChangedError, type AccountChangedError } from './account.js';
 export {
   ApiError,
@@ -127,6 +129,8 @@ export interface UnauthorizedContext {
   readonly canRetry: boolean;
   /** `sessionSubject()` when the request was sent, if the option is configured. */
   readonly subject?: string;
+  /** The account of the refused token. Unset for an opaque token or a request without one. */
+  readonly refusedAccount?: TokenAccount;
 }
 
 /** Explicit outcome of a 401 hook. `handled` preserves the original normalized rejection. */

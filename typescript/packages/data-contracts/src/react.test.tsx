@@ -9,7 +9,11 @@ import {
 } from './index.js';
 import { useSessionPersistence, type PersistenceSession } from './react.js';
 
-function setUp(profileId: string | undefined, accountKey?: string) {
+const TOKEN = { issuer: 'https://issuer.example.test', tokenIssuedAt: 100, tokenId: 'token' };
+const ACCOUNT_A = { ...TOKEN, subject: 'account-a' };
+const ACCOUNT_B = { ...TOKEN, subject: 'account-b' };
+
+function setUp(profileId: string | undefined, account?: PersistenceSession['account']) {
   const close = vi.fn(() => Promise.resolve());
   const erase = vi.fn((_partition: unknown) => Promise.resolve());
   const lifecycle = new ScopedPersistenceLifecycle({
@@ -22,7 +26,7 @@ function setUp(profileId: string | undefined, accountKey?: string) {
   const initialProps: PersistenceSession = {
     profileId,
     sessionExpiredReason: undefined,
-    accountKey,
+    account,
   };
   const hook = renderHook(
     (session: PersistenceSession) => useSessionPersistence(lifecycle, session),
@@ -72,18 +76,15 @@ describe('useSessionPersistence', () => {
   it.each([undefined, 'signed_out', 'refresh_rejected'] as const)(
     'keeps the data of the account before when the next one is erased, after %s',
     async (sessionExpiredReason) => {
-      const { result, rerender, erase } = setUp('profile-b', 'account-b');
+      const { result, rerender, erase } = setUp('profile-b', ACCOUNT_B);
       await waitFor(() => {
         expect(result.current.state.status).toBe('ready');
       });
-      rerender({ profileId: undefined, sessionExpiredReason, accountKey: undefined });
-      rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey: 'account-a' });
+      rerender({ profileId: undefined, sessionExpiredReason });
+      rerender({ profileId: undefined, sessionExpiredReason: undefined });
+      const erased = { account: ACCOUNT_A };
 
-      rerender({
-        profileId: undefined,
-        sessionExpiredReason: 'profile_erased',
-        accountKey: undefined,
-      });
+      rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', erased });
 
       await waitFor(() => {
         expect(result.current.state.status).toBe('signed-out');
@@ -92,21 +93,37 @@ describe('useSessionPersistence', () => {
     },
   );
 
-  it('erases the last profile when its own account signs in again and is erased', async () => {
-    const { result, rerender, erase } = setUp('profile-a', 'account-a');
+  it.each([
+    ['its own account signs in again', { account: ACCOUNT_A }],
+    ['its request knew the profile', { profileId: 'profile-a' }],
+  ])('erases the last profile when %s and is erased', async (_name, erased) => {
+    const { result, rerender, erase } = setUp('profile-a', ACCOUNT_A);
     await waitFor(() => {
       expect(result.current.state.status).toBe('ready');
     });
-    rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey: undefined });
-    rerender({ profileId: undefined, sessionExpiredReason: undefined, accountKey: 'account-a' });
-    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
+    rerender({ profileId: undefined, sessionExpiredReason: undefined });
+    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', erased });
 
     await waitFor(() => {
-      expect(result.current.state).toMatchObject({ reason: 'profile-erased', cleanup: 'complete' });
+      expect(erase).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ subject: 'profile-a' }),
+      );
     });
-    expect(erase).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ subject: 'profile-a' }),
-    );
+  });
+
+  it('keeps the open profile of a tab when another profile was erased', async () => {
+    const { result, rerender, erase } = setUp('profile-b', ACCOUNT_B);
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
+
+    const erased = { profileId: 'profile-a', account: ACCOUNT_A };
+    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', erased });
+
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('signed-out');
+    });
+    expect(erase).not.toHaveBeenCalled();
   });
 
   it('never shows the partition of the previous profile', async () => {

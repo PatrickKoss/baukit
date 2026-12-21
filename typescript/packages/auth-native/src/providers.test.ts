@@ -249,6 +249,7 @@ describe('Clerk native local clearing', () => {
         signOut: () => Promise.resolve(),
       });
       await client.initialize();
+      const erased = { profileId: 'profile' };
       const throwing = vi.fn(() => {
         throw new Error('observer');
       });
@@ -256,14 +257,14 @@ describe('Clerk native local clearing', () => {
       client.subscribeSessionExpired(throwing);
       client.subscribeSessionExpired(expired);
       await expect(
-        client.clearSession(reason === undefined ? undefined : { reason }),
+        client.clearSession(reason === undefined ? undefined : { reason, erased }),
       ).resolves.toBeUndefined();
       expect(client.session()).toBeUndefined();
       expect(await client.accessToken()).toBeUndefined();
       expect(expired).toHaveBeenCalledTimes(reason === undefined ? 0 : 1);
       expect(throwing).toHaveBeenCalledTimes(reason === undefined ? 0 : 1);
       if (reason !== undefined)
-        expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason });
+        expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason, erased });
     },
   );
 });

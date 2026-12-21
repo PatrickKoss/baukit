@@ -22,7 +22,7 @@ const sessionOfA: OidcSession = {
 };
 
 /** A client signed in as `account-a` whose provider answers each refresh when the test says so. */
-async function signedInAsA() {
+async function signedInAsA(nextSubject = 'account-b') {
   const stored = new Map([[SESSION_KEY, JSON.stringify(sessionOfA)]]);
   const refreshes = new Map<string, (response: Response) => void>();
   const fetch: FetchPort = (url, init) => {
@@ -30,7 +30,7 @@ async function signedInAsA() {
       return Promise.resolve(Response.json(discovery));
     }
     if (url === discovery.userinfo_endpoint) {
-      return Promise.resolve(Response.json({ sub: 'account-b' }));
+      return Promise.resolve(Response.json({ sub: nextSubject }));
     }
     const refreshToken = (init?.body as URLSearchParams).get('refresh_token');
     if (refreshToken === null) {
@@ -111,5 +111,26 @@ describe('NativeOidcClient refresh during an account switch', () => {
     await answerRefresh('refresh-a', refreshed('a'));
     await expect(askedByA).resolves.toBeUndefined();
     expect(client.session()).toMatchObject({ subject: 'account-b', accessToken: 'b.2' });
+  });
+
+  it.each([
+    ['succeeds', () => refreshed('a')],
+    ['is rejected', rejected],
+  ])('keeps a new sign-in of the same account when the old refresh %s', async (_name, answer) => {
+    const { client, refreshes, answerRefresh } = await signedInAsA('account-a');
+    const asked = client.accessToken({ forceRefresh: true });
+    await vi.waitFor(() => {
+      expect(refreshes.has('refresh-a')).toBe(true);
+    });
+    await client.signIn();
+    await answerRefresh('refresh-a', answer());
+    await asked;
+
+    expect(client.session()).toMatchObject({ subject: 'account-a', accessToken: 'b.1' });
+    void client.accessToken({ forceRefresh: true });
+    await vi.waitFor(() => {
+      expect(refreshes.has('refresh-b')).toBe(true);
+    });
+    expect([...refreshes.keys()]).toEqual(['refresh-a', 'refresh-b']);
   });
 });

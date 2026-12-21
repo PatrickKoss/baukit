@@ -30,6 +30,7 @@ export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.
 
 import { withProviderDeadline } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
+import { sessionExpiredEvent } from './session-expired-event.js';
 import type {
   NativeOidcConfig,
   OidcProviderMetadata,
@@ -39,6 +40,7 @@ import type {
   SignOutResult,
   SessionExpiredReason,
   ClearSessionOptions,
+  ErasedProfile,
   SessionExpiredEvent,
   AuthorizationResult,
   NativeOidcEnvironment,
@@ -53,6 +55,8 @@ export type {
   SignOutResult,
   SessionExpiredReason,
   ClearSessionOptions,
+  ErasedProfile,
+  SessionAccount,
   SessionExpiredEvent,
   SecureStoragePort,
   AuthorizationRequest,
@@ -289,7 +293,7 @@ export class NativeOidcClient {
   /** Clears local authentication state without contacting the provider. */
   public async clearSession(options: ClearSessionOptions = {}): Promise<void> {
     if (options.reason !== undefined) {
-      await this.expireSession(options.reason);
+      await this.expireSession(options.reason, options.erased);
       return;
     }
     this.refreshPromise = undefined;
@@ -475,10 +479,10 @@ export class NativeOidcClient {
     }
   }
 
-  private async expireSession(reason: SessionExpiredReason): Promise<void> {
+  private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
     await this.clearSession();
     if (reason === 'profile_erased') await this.setForceLogin();
-    const event: SessionExpiredEvent = { type: 'session-expired', reason };
+    const event = sessionExpiredEvent(reason, erased);
     for (const listener of this.sessionExpiredListeners) {
       try {
         listener(event);

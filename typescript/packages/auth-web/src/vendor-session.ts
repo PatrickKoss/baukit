@@ -1,7 +1,9 @@
-import type {
-  ClearSessionOptions,
-  SessionExpiredEvent,
-  SessionExpiredReason,
+import {
+  sessionExpiredEvent,
+  type ClearSessionOptions,
+  type ErasedProfile,
+  type SessionExpiredEvent,
+  type SessionExpiredReason,
 } from './session-events.js';
 
 /** The local side of a session that a vendor SDK owns and can move to another user on its own. */
@@ -35,22 +37,22 @@ export class VendorSession {
 
   public clear(options: ClearSessionOptions = {}): void {
     if (options.reason !== undefined) {
-      this.expire(options.reason);
+      this.expire(options.reason, options.erased);
       return;
     }
     this.cleared = true;
     this.user = undefined;
   }
 
-  public expire(reason: SessionExpiredReason): void {
+  public expire(reason: SessionExpiredReason, erased?: ErasedProfile): void {
     this.clear();
-    this.notify(reason);
+    this.notify(reason, erased);
   }
 
-  private notify(reason: SessionExpiredReason): void {
+  private notify(reason: SessionExpiredReason, erased?: ErasedProfile): void {
     for (const listener of this.listeners) {
       try {
-        listener({ type: 'session-expired', reason });
+        listener(sessionExpiredEvent(reason, erased));
       } catch {
         // Observers cannot interrupt session expiry.
       }

@@ -28,8 +28,8 @@ function setupAccounts() {
     client.onSessionExpired(({ reason }) => reasons.push(reason));
     return { client, reasons };
   };
-  const signInAs = (subject: string) => {
-    server.exchange = () => issue(subject);
+  const signInAs = (subject: string, accessToken?: string) => {
+    server.exchange = () => issue(subject, accessToken);
     return signIn(browser.tab());
   };
   return { server, issue, openTab, signInAs };
@@ -161,5 +161,28 @@ describe('BrowserSessionClient when another tab signs in as another account', ()
     await Promise.resolve();
 
     expect(alice.reasons).toEqual(['account_changed', 'signed_out']);
+  });
+});
+
+describe('BrowserSessionClient when the same account signs in again in another tab', () => {
+  it.each([
+    ['is answered', (issue: (subject: string, token: string) => Response) => issue('alice', 'old')],
+    ['is rejected', () => problem(401, 'session_expired')],
+  ])('uses the new session when the refresh of the old one %s late', async (_name, answer) => {
+    const { server, issue, openTab, signInAs } = setupAccounts();
+    const { client, reasons } = openTab();
+    await signInAs('alice');
+    const refreshed = deferredResponse();
+    server.refresh = () => refreshed.promise;
+    const oldCall = client.getAccessToken({ forceRefresh: true });
+    await expect.poll(() => sessionCalls(server, 'refresh')).toHaveLength(1);
+
+    await signInAs('alice', 'new-sign-in');
+    await Promise.resolve();
+    refreshed.resolve(answer(issue));
+
+    await expect(oldCall).resolves.toBe('new-sign-in');
+    await expect(client.getAccessToken()).resolves.toBe('new-sign-in');
+    expect(reasons).toEqual([]);
   });
 });

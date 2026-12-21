@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { PersistenceIdentityMismatchError } from './identity-error.js';
 import type {
   ClosableScopedPersistence,
+  ErasedProfile,
   ScopedPersistenceLifecycle,
   ScopedPersistenceLifecycleState,
+  TokenAccount,
 } from './scoped-lifecycle.js';
 
 /** Why the auth client ended the session. */
@@ -17,11 +19,16 @@ export interface PersistenceSession {
   readonly profileId: string | undefined;
   readonly sessionExpiredReason: SessionEndReason | undefined;
   /**
-   * Names the signed-in account before its profile is confirmed, such as the subject of the token.
-   * `profile_erased` erases the last confirmed profile. A new key forgets that profile, so the erasure
-   * of the next account keeps the data of the one before. Leave it unset while nobody is signed in.
+   * The account of the token that confirmed `profileId`. Read when `profileId` changes. It lets a later
+   * start of the app find the partition when the account is erased. Leave it out when one profile has
+   * several logins, or when a login can move to another profile.
    */
-  readonly accountKey?: string | undefined;
+  readonly account?: TokenAccount | undefined;
+  /**
+   * What the session event says about the erased profile. Read when `sessionExpiredReason` changes.
+   * Without it `profile_erased` erases the last confirmed profile, whoever was signed in.
+   */
+  readonly erased?: ErasedProfile | undefined;
 }
 
 export interface SessionPersistence<TPersistence extends ClosableScopedPersistence> {
@@ -38,11 +45,16 @@ export interface SessionPersistence<TPersistence extends ClosableScopedPersisten
 
 function followSession(
   lifecycle: ScopedPersistenceLifecycle<ClosableScopedPersistence>,
-  { profileId, sessionExpiredReason }: PersistenceSession,
+  { profileId, sessionExpiredReason, account, erased }: PersistenceSession,
   expiredProfileId: string | undefined,
 ): Promise<unknown> {
   if (sessionExpiredReason === undefined) {
-    return profileId === undefined ? lifecycle.clear() : lifecycle.selectSubject(profileId);
+    return profileId === undefined
+      ? lifecycle.clear()
+      : lifecycle.selectSubject(profileId, account);
+  }
+  if (sessionExpiredReason === 'profile_erased' && erased !== undefined) {
+    return eraseNamedProfile(lifecycle, erased, expiredProfileId);
   }
   if (
     sessionExpiredReason === 'signed_out' ||
@@ -56,10 +68,21 @@ function followSession(
     : lifecycle.handleSessionExpired(expiredProfileId);
 }
 
+function eraseNamedProfile(
+  lifecycle: ScopedPersistenceLifecycle<ClosableScopedPersistence>,
+  erased: ErasedProfile,
+  expiredProfileId: string | undefined,
+): Promise<unknown> {
+  if (expiredProfileId !== undefined && erased.profileId === expiredProfileId) {
+    return lifecycle.handleProfileErased(expiredProfileId);
+  }
+  return Promise.all([lifecycle.clear(), lifecycle.handleAccountErased(erased)]);
+}
+
 /** Opens, closes and erases the profile's partition as the session changes. */
 export function useSessionPersistence<TPersistence extends ClosableScopedPersistence>(
   lifecycle: ScopedPersistenceLifecycle<TPersistence>,
-  { profileId, sessionExpiredReason, accountKey }: PersistenceSession,
+  { profileId, sessionExpiredReason, account, erased }: PersistenceSession,
 ): SessionPersistence<TPersistence> {
   const subscribe = useCallback(
     (listener: () => void) => lifecycle.subscribe(listener),
@@ -69,17 +92,14 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
   const state = useSyncExternalStore(subscribe, readState, readState);
   const selectedProfileId = sessionExpiredReason === undefined ? profileId : undefined;
   const lastProfileId = useRef<string | undefined>(undefined);
-  const lastAccountKey = useRef<string | undefined>(undefined);
+  const accounts = useRef<Pick<PersistenceSession, 'account' | 'erased'>>({});
   useEffect(() => {
-    if (accountKey !== undefined && accountKey !== lastAccountKey.current) {
-      lastAccountKey.current = accountKey;
-      lastProfileId.current = undefined;
-    }
     if (profileId !== undefined) lastProfileId.current = profileId;
-  }, [accountKey, profileId]);
+    accounts.current = { account, erased };
+  }, [account, erased, profileId]);
 
   useEffect(() => {
-    const session = { profileId: selectedProfileId, sessionExpiredReason };
+    const session = { profileId: selectedProfileId, sessionExpiredReason, ...accounts.current };
     void ignoreFailure(
       followSession(lifecycle, session, lastProfileId.current),
       'the lifecycle state shows the failure',

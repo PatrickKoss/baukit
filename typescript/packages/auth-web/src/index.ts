@@ -30,7 +30,9 @@ export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-erro
 export { buildAuthorizationUrl, normalizeIssuer } from './oidc-helpers.js';
 export type {
   ClearSessionOptions,
+  ErasedProfile,
   LogoutOptions,
+  SessionAccount,
   SessionExpiredEvent,
   SessionExpiredListener,
   SessionExpiredReason,

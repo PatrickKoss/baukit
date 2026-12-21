@@ -10,19 +10,21 @@ import {
   type IssuedSession,
   type SessionChannel,
   type SessionMessage,
-  type SignedOutCause,
   type SignedOutReason,
   localExpiry,
+  signedOutEvent,
+  signedOutMessage,
 } from './browser-session-support.js';
 import { OidcClient, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
 import { requiredUrl } from './oidc-helpers.js';
-import type {
-  ClearSessionOptions,
-  LogoutOptions,
-  SessionExpiredEvent,
-  SessionExpiredListener,
-  SessionExpiredReason,
+import {
+  sessionExpiredEvent,
+  type ClearSessionOptions,
+  type ErasedProfile,
+  type LogoutOptions,
+  type SessionExpiredEvent,
+  type SessionExpiredListener,
 } from './session-events.js';
 
 export interface BrowserSessionClientConfig extends OidcClientConfig {
@@ -155,7 +157,8 @@ export class BrowserSessionClient {
 
   /**
    * Observes sign-out by expiry, erasure or another tab, not this tab's own `clearSession()`.
-   * The reason `account_changed` means that another account signed in in this browser.
+   * The reason `account_changed` means that another account signed in in this browser. After an
+   * erasure other tabs get `profile_erased` only when `clearSession()` named the erased profile.
    */
   public onSessionExpired(listener: SessionExpiredListener): () => void {
     this.listeners.add(listener);
@@ -203,7 +206,7 @@ export class BrowserSessionClient {
   /** Clears local state in every tab without contacting the backend. */
   public clearSession(options: ClearSessionOptions = {}): void {
     if (options.reason !== undefined) {
-      this.expire(options.reason);
+      this.expire(options.reason, options.erased);
       return;
     }
     this.clearLocal();
@@ -337,7 +340,7 @@ export class BrowserSessionClient {
       subject: session.subject,
     });
     if (accountChanged && !options.newSignIn) {
-      this.notify('account_changed');
+      this.notify(sessionExpiredEvent('account_changed'));
     }
   }
 
@@ -363,7 +366,7 @@ export class BrowserSessionClient {
       const accountChanged = this.remember(message);
       this.releaseSessionWaiters();
       if (accountChanged) {
-        this.notify('account_changed');
+        this.notify(sessionExpiredEvent('account_changed'));
       }
       return;
     }
@@ -371,7 +374,7 @@ export class BrowserSessionClient {
     this.token = undefined;
     this.subject = undefined;
     this.releaseSessionWaiters();
-    this.notify(expiredReason(message.cause));
+    this.notify(signedOutEvent(message));
   }
 
   /** Counts sessions issued in any tab; it holds no token or expiry. */
@@ -399,13 +402,13 @@ export class BrowserSessionClient {
     }
   }
 
-  private expire(reason: SignedOutReason): void {
+  private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();
     }
-    this.broadcast({ type: 'signed-out', cause: reason });
-    this.notify(reason);
+    this.broadcast(signedOutMessage(reason, erased));
+    this.notify(sessionExpiredEvent(reason, erased));
   }
 
   private clearLocal(): void {
@@ -416,8 +419,7 @@ export class BrowserSessionClient {
     this.oidc.clearTransaction();
   }
 
-  private notify(reason: SessionExpiredReason): void {
-    const event: SessionExpiredEvent = { type: 'session-expired', reason };
+  private notify(event: SessionExpiredEvent): void {
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -460,10 +462,6 @@ function refreshLeewayMs(seconds = DEFAULT_REFRESH_LEEWAY_SECONDS): number {
 
 function isRetryableStatus(status: number): boolean {
   return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
-}
-
-function expiredReason(cause: SignedOutCause): SignedOutReason {
-  return cause === 'cleared' ? 'signed_out' : cause;
 }
 
 async function readJson(response: Response): Promise<unknown> {

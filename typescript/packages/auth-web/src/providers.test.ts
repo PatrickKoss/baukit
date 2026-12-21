@@ -200,13 +200,17 @@ describe.each([
     client.subscribeSessionExpired(throwing);
     client.subscribeSessionExpired(expired);
     expect(() => {
-      client.clearSession({ reason: 'profile_erased' });
+      client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } });
     }).not.toThrow();
     expect(client.hasSession()).toBe(false);
     expect(await client.accessToken()).toBeUndefined();
     expect(throwing).toHaveBeenCalledTimes(1);
     expect(expired).toHaveBeenCalledTimes(1);
-    expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+    expect(expired).toHaveBeenCalledWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+      erased: { profileId: 'profile' },
+    });
   });
 });
 
