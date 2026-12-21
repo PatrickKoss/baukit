@@ -8,6 +8,8 @@ mod ring;
 mod compose;
 #[cfg(feature = "jobs")]
 mod delivery_withheld;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod entitlement_cache_vs_fake;
 #[cfg(feature = "platform")]
 mod hub_organizations_trace;
 #[cfg(feature = "delivery")]
