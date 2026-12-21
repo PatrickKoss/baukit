@@ -22,8 +22,8 @@ function setupAccounts() {
   const { browser, server, now } = setup();
   const issue = (subject: string, accessToken = `${subject}-token`) =>
     jsonResponse({ accessToken, expiresAt: now() + LIFETIME_MS, subject });
-  const openTab = () => {
-    const client = new BrowserSessionClient(CONFIG, browser.tab().environment);
+  const openTab = (options: { readonly coordinated?: boolean } = {}) => {
+    const client = new BrowserSessionClient(CONFIG, browser.tab(options).environment);
     const reasons: SessionExpiredReason[] = [];
     client.onSessionExpired(({ reason }) => reasons.push(reason));
     return { client, reasons };
@@ -103,6 +103,23 @@ describe('BrowserSessionClient when another tab signs in as another account', ()
 
     await expect(oldCall).resolves.toBeUndefined();
     await expect(newCall).resolves.toBe('bob-token');
+  });
+
+  it('gives no token of the new account to a call that only knew the old account hint', async () => {
+    const { server, issue, openTab, signInAs } = setupAccounts();
+    const { client } = openTab({ coordinated: false });
+    await signInAs('alice');
+    const refreshed = deferredResponse();
+    server.refresh = () => refreshed.promise;
+    const alicesCall = client.getAccessToken();
+    await expect.poll(() => sessionCalls(server, 'refresh')).toHaveLength(1);
+
+    await signInAs('bob');
+    const bobsCall = client.getAccessToken();
+    refreshed.resolve(issue('bob'));
+
+    await expect(alicesCall).resolves.toBeUndefined();
+    await expect(bobsCall).resolves.toBe('bob-token');
   });
 
   it('keeps the new session when the refresh of the old one is rejected', async () => {

@@ -134,15 +134,16 @@ export class BrowserSessionClient {
     if (token !== undefined && options.forceRefresh !== true && this.isFresh(token)) {
       return Promise.resolve(token.accessToken);
     }
-    if (token === undefined && this.account() === undefined) {
+    const hint = this.account();
+    if (token === undefined && hint === undefined) {
       return Promise.resolve(undefined);
     }
     this.refreshPromise ??= this.coordinatedRefresh(this.revision).finally(() => {
       this.refreshPromise = undefined;
     });
-    const { subject } = this;
+    const subject = this.subject ?? hint?.subject;
     return this.refreshPromise.then((accessToken) =>
-      subject === undefined || subject === this.subject ? accessToken : undefined,
+      subject === this.subject ? accessToken : undefined,
     );
   }
 
