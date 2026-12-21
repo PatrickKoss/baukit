@@ -186,15 +186,15 @@ one row per owner, kind and day, and `baukit_push::purges` deletes them after 30
 ## Erase an owner's push data
 
 With the foreign keys from the migrations, erasing the owner row cascades. Without them,
-call these inside the product's erasure transaction, in this order:
+call these inside the product's `READ COMMITTED` erasure transaction:
 
 - `erase_owner_push_devices`
 - `erase_owner_delivery_claims`
 - `erase_owner_pending_receipts`
 
 A push send may still run during the erasure. `claim` and `record` store a row only while the
-owner has a device in `push_devices`, and the first call waits for a row that is being stored,
-so none stays behind. An owner without a device gets `None` from `claim`.
+owner has a device in `push_devices`, and the first call waits for a row or registration that is
+being stored, so none stays behind. An owner without a device gets `None` from `claim`.
 
 On the client, unregister the push token as a pre-server hook of `eraseProductProfile`.
 [Erase user data and answer data subject requests](privacy.md) covers the rest.

@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
-use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, QueryBuilder, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{
@@ -228,10 +228,10 @@ impl DeviceRegistry for PostgresDeviceRegistry {
 
 /// Deletes every device of one owner and returns how many rows went.
 ///
-/// Call it first, before [`erase_owner_delivery_claims`], [`erase_owner_pending_receipts`]
-/// and a delete of the owner row, in one `READ COMMITTED` transaction or on a pool. It waits
-/// for a claim or ticket that is being stored, so the calls after it delete that row, and a
-/// send that ends later finds no device and stores nothing.
+/// Call it with [`erase_owner_delivery_claims`] and [`erase_owner_pending_receipts`] in one
+/// `READ COMMITTED` transaction, in any order. The first call waits for a registration, claim or
+/// ticket that is being stored, so the calls delete that row too. A send that ends later finds no
+/// device and stores nothing. In separate transactions, call this one first.
 ///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
@@ -249,8 +249,7 @@ where
 {
     erase_rows(
         executor,
-        "DELETE FROM push_devices WHERE owner_id = $2
-         AND (SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))) IS NOT NULL",
+        "DELETE FROM push_devices WHERE owner_id = ",
         owner_id,
     )
     .await
@@ -366,7 +365,8 @@ impl DeliveryClaimStore for PostgresDeliveryClaimStore {
 
 /// Deletes every delivery claim of one owner and returns how many rows went.
 ///
-/// Call [`erase_owner_push_devices`] first, so that a running send cannot store another one.
+/// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction, so that a
+/// running send cannot store another one.
 ///
 /// # Errors
 ///
@@ -380,8 +380,7 @@ where
 {
     erase_rows(
         executor,
-        "DELETE FROM push_delivery_claims WHERE owner_id = $2
-         AND (SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))) IS NOT NULL",
+        "DELETE FROM push_delivery_claims WHERE owner_id = ",
         owner_id,
     )
     .await
@@ -642,7 +641,8 @@ impl PendingReceiptStore for PostgresPendingReceiptStore {
 
 /// Deletes every pending ticket of one owner and returns how many rows went.
 ///
-/// Call [`erase_owner_push_devices`] first, so that a running send cannot store another one.
+/// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction, so that a
+/// running send cannot store another one.
 ///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
@@ -660,8 +660,7 @@ where
 {
     erase_rows(
         executor,
-        "DELETE FROM push_pending_receipts WHERE owner_id = $2
-         AND (SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))) IS NOT NULL",
+        "DELETE FROM push_pending_receipts WHERE owner_id = ",
         owner_id,
     )
     .await
@@ -684,7 +683,13 @@ fn unless_owner_is_gone(stored: Result<u64, sqlx::Error>) -> Result<u64, PushSto
     }
 }
 
-/// Runs a delete of the owner's rows that takes the lock of [`lock_owner`].
+/// Takes the lock of [`lock_owner`] and then runs the delete, which ends in `owner_id = `.
+///
+/// The two are statements of their own in one simple query. A delete that waited for the lock
+/// itself would miss the rows committed during the wait, because `READ COMMITTED` takes its
+/// snapshot when a statement starts. A simple query has no bind parameters, so the statements
+/// carry the owner as a literal; a `Uuid` prints as hexadecimal digits and hyphens only. The
+/// lock statement returns no row, so the count is that of the delete.
 async fn erase_rows<'e, E>(
     executor: E,
     delete: &'static str,
@@ -693,9 +698,17 @@ async fn erase_rows<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    Ok(sqlx::query(delete)
-        .bind(OWNER_LOCK_NAMESPACE)
-        .bind(owner_id)
+    let mut statements =
+        QueryBuilder::<Postgres>::new("SELECT WHERE pg_advisory_xact_lock(hashtextextended('");
+    statements
+        .push(OWNER_LOCK_NAMESPACE)
+        .push(owner_id)
+        .push("', 0)) IS NULL; ")
+        .push(delete)
+        .push("'")
+        .push(owner_id)
+        .push("'");
+    Ok(sqlx::raw_sql(statements.into_sql())
         .execute(executor)
         .await?
         .rows_affected())

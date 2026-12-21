@@ -239,8 +239,8 @@ match sender.send(messages).await {
 A `DeliveryKind` is 1 to 64 bytes of `[a-z0-9_.-]` starting with a letter or
 digit. With `sqlx-postgres`, `PostgresDeliveryClaimStore` uses the table in
 `POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL` and looks for the owner's devices in
-`push_devices`. `erase_owner_delivery_claims` removes one owner's claims. Call
-`erase_owner_push_devices` before it, see [erasure during a send](#erasure-during-a-send).
+`push_devices`. `erase_owner_delivery_claims` removes one owner's claims. Call it
+with `erase_owner_push_devices`, see [erasure during a send](#erasure-during-a-send).
 
 Claims grow by one row per owner, kind, and day. `DeliveryClaimStore::purge`
 deletes one bounded batch of claims for local dates before a cutoff, oldest
@@ -257,10 +257,10 @@ belong in one database. A write that a foreign key to the owner refuses stores
 nothing and is no error, and the tickets of other owners in the batch are recorded.
 
 With `ON DELETE CASCADE` foreign keys on the three tables, deleting the owner row is
-enough. Without them, call `erase_owner_push_devices` first, then
-`erase_owner_delivery_claims` and `erase_owner_pending_receipts`, in one
-`READ COMMITTED` transaction. The first call waits for a claim or ticket that is
-being stored, and the later calls delete it.
+enough. Without them, call `erase_owner_push_devices`, `erase_owner_delivery_claims`
+and `erase_owner_pending_receipts` in one `READ COMMITTED` transaction, in any order.
+The first call waits for a registration, claim or ticket that is being stored, and the
+calls delete it too. In separate transactions, call `erase_owner_push_devices` first.
 
 The memory stores do this when you give them the registry:
 `MemoryDeliveryClaimStore::new().with_registry(registry.clone())`, and the same on

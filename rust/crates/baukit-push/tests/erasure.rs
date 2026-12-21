@@ -286,3 +286,96 @@ async fn a_row_written_during_the_erasure_goes_with_it() -> Result<(), TestError
     assert_eq!(stores.rows_of(claimed).await?, (0, 0));
     Ok(())
 }
+
+/// Opens a transaction that makes a registration of `owner_id`'s token wait, so that the
+/// registration holds the owner's lock until the transaction ends.
+async fn hold_token(
+    pool: &PgPool,
+    owner_id: Uuid,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, TestError> {
+    let mut same_token = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO push_devices (token, owner_id, platform, created_at, last_registered_at)
+         VALUES ($1, $2, 'ios', now(), now())",
+    )
+    .bind(device(owner_id)?.expose())
+    .bind(Uuid::now_v7())
+    .execute(&mut *same_token)
+    .await?;
+    Ok(same_token)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_registration_that_commits_during_the_erasure_goes_with_it() -> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    for in_transaction in [true, false] {
+        let owner_id = Uuid::now_v7();
+        let same_token = hold_token(&stores.pool, owner_id).await?;
+        let registration = tokio::spawn({
+            let registry = stores.registry.clone();
+            let phone =
+                DeviceRegistration::new(owner_id, device(owner_id)?, DevicePlatform::Ios, NOW);
+            async move { registry.register(phone).await }
+        });
+        stores.wait_for_blocked_backends(1).await?;
+        let eraser = tokio::spawn({
+            let pool = stores.pool.clone();
+            async move {
+                if in_transaction {
+                    erase(&pool, owner_id).await.map(|(_, _, devices)| devices)
+                } else {
+                    erase_owner_push_devices(&pool, owner_id).await
+                }
+            }
+        });
+        stores.wait_for_blocked_backends(2).await?;
+        same_token.rollback().await?;
+        registration.await??;
+
+        assert_eq!(eraser.await??, 1, "in a transaction: {in_transaction}");
+        assert_eq!(stores.registry.list_for_owner(owner_id).await?.len(), 0);
+        assert_eq!(stores.claims.claim(reminder(owner_id)?, NOW).await?, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_order_of_the_calls_in_the_erasure_does_not_matter() -> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    let owner_id = stores.owner_with_device().await?;
+    let other = stores.owner_with_device().await?;
+    for owner in [owner_id, other] {
+        assert_eq!(stores.receipts.record(vec![receipt(owner)?], NOW).await?, 1);
+    }
+    let mut erasure = stores.pool.begin().await?;
+    assert_eq!(
+        erase_owner_pending_receipts(&mut *erasure, owner_id).await?,
+        1
+    );
+    let recorder = tokio::spawn({
+        let store = stores.receipts.clone();
+        let batch = vec![receipt(owner_id)?];
+        async move { store.record(batch, NOW).await }
+    });
+    let claimer = tokio::spawn({
+        let store = stores.claims.clone();
+        let claim = reminder(owner_id)?;
+        async move { store.claim(claim, NOW).await }
+    });
+    stores.wait_for_blocked_backends(2).await?;
+    assert_eq!(
+        erase_owner_delivery_claims(&mut *erasure, owner_id).await?,
+        0
+    );
+    assert_eq!(erase_owner_push_devices(&mut *erasure, owner_id).await?, 1);
+    erasure.commit().await?;
+
+    assert_eq!(recorder.await??, 0);
+    assert_eq!(claimer.await??, None);
+    assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
+    assert_eq!(stores.rows_of(other).await?, (0, 1));
+    assert_eq!(stores.registry.list_for_owner(other).await?.len(), 1);
+    Ok(())
+}
