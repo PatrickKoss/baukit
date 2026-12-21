@@ -2,7 +2,14 @@
 //! What only PostgreSQL shows about managed keys: locks, the foreign key under concurrent
 //! transactions, and the limits of a step.
 
-use std::{collections::BTreeMap, str::FromStr as _, time::Duration};
+use std::{
+    collections::BTreeMap,
+    pin::pin,
+    str::FromStr as _,
+    sync::atomic::{AtomicBool, Ordering},
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
 
 use baukit_credential_vault::managed::{
     DATA_KEYS_MIGRATION_SQL, DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep as _,
@@ -11,7 +18,7 @@ use baukit_credential_vault::managed::{
     RowWriteError, SealedRows,
 };
 use baukit_test::{PostgresTestContainer, PostgresTestOptions};
-use sqlx::{PgPool, postgres::PgConnectOptions};
+use sqlx::{Connection as _, PgPool, postgres::PgConnectOptions};
 use testcontainers::core::{CmdWaitFor, ExecCommand};
 
 use crate::{postgres, rows, support};
@@ -427,5 +434,125 @@ async fn a_pass_does_not_count_rows_whose_reseal_was_lost() -> Result<(), TestEr
     let row = one.rows.get("row").await?.ok_or("the row is gone")?;
     assert_eq!(row.key_version, 1);
     assert!(pass.is_err(), "{pass:?}");
+    Ok(())
+}
+
+/// Ends the transaction of the step once, through a nested `begin` that a timeout dropped.
+struct Once(AtomicBool);
+
+impl Once {
+    fn new() -> Self {
+        Self(AtomicBool::new(true))
+    }
+
+    fn end(&self, step: &mut PostgresKeyRingStep) {
+        if self.0.swap(false, Ordering::SeqCst) {
+            let mut context = Context::from_waker(Waker::noop());
+            while let Poll::Ready(answered) = pin!(step.connection().begin()).poll(&mut context) {
+                assert!(answered.is_ok());
+            }
+        }
+    }
+}
+
+struct EndingLog(Once);
+
+impl KeyChangeLog<PostgresKeyRingStep> for EndingLog {
+    async fn record(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        change: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        ChangeTable.record(step, change).await?;
+        self.0.end(step);
+        Ok(())
+    }
+}
+
+struct EndingRows {
+    inner: PostgresRows,
+    once: Once,
+}
+
+impl SealedRows<PostgresKeyRingStep> for EndingRows {
+    type Cursor = String;
+
+    async fn count_by_version(
+        &self,
+        step: &mut PostgresKeyRingStep,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        let counted = self.inner.count_by_version(step).await?;
+        self.once.end(step);
+        Ok(counted)
+    }
+
+    async fn reseal(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        keys: &RingKeys,
+        after: Option<&String>,
+        limit: u32,
+    ) -> Result<ResealBatch<String>, ManagedKeyError> {
+        self.inner.reseal(step, keys, after, limit).await
+    }
+}
+
+async fn logged(pool: &PgPool) -> Result<Vec<(i32, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT version, change FROM key_changes ORDER BY version, change")
+        .fetch_all(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn no_change_is_logged_when_the_change_log_ended_the_step() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    one.keys.request_rotation().await?;
+    one.rotation.pass(PassTime::At(at(0))).await?;
+    let before = logged(&pool).await?;
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        one.rows.clone(),
+        EndingLog(Once::new()),
+        RotationSchedule::default(),
+    )?;
+    let time = PassTime::At(at(FIVE_MINUTES));
+    let pass = rotation.pass(time).await;
+    assert_eq!(logged(&pool).await?, before, "answered {pass:?}");
+    assert!(pass.is_err(), "{pass:?}");
+    assert_eq!(rotation.pass(time).await?.changes.len(), 2);
+    assert_eq!(logged(&pool).await?.len(), before.len() + 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn no_key_is_deleted_when_the_row_count_ended_the_step() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    one.keys.request_rotation().await?;
+    for seconds in [0, FIVE_MINUTES] {
+        one.rotation.pass(PassTime::At(at(seconds))).await?;
+    }
+    let both = [(1, KeyState::Retiring), (2, KeyState::Active)];
+    assert_eq!(one.states().await?, both);
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        EndingRows {
+            inner: one.rows.clone(),
+            once: Once::new(),
+        },
+        ChangeTable,
+        RotationSchedule::default(),
+    )?;
+    let time = PassTime::At(at(FIVE_MINUTES + DAY));
+    let pass = rotation.pass(time).await;
+    assert_eq!(one.states().await?, both, "answered {pass:?}");
+    assert!(pass.is_err(), "{pass:?}");
+    rotation.pass(time).await?;
+    assert_eq!(one.states().await?, [(2, KeyState::Active)]);
     Ok(())
 }
