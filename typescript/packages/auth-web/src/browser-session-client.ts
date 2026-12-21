@@ -1,7 +1,6 @@
 import type { LoginOptions } from './login-options.js';
 import {
   browserSessionEnvironment,
-  isIssuedSession,
   readAccountHint,
   readEndSessionUrl,
   readSessionMessage,
@@ -15,10 +14,11 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
-import { isRetryableStatus, sendLogout } from './logout-request.js';
+import { isRetryableStatus, requestLogout } from './logout-request.js';
 import { OidcClient, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
 import { requiredUrl } from './oidc-helpers.js';
+import { readIssuedSession, readJson } from './session-response.js';
 import {
   sessionExpiredEvent,
   type ClearSessionOptions,
@@ -49,6 +49,11 @@ export const REFRESH_TIMEOUT_MS = 10_000;
 
 type SessionEndpoint = 'exchange' | 'refresh' | 'logout';
 
+interface RunningLogout {
+  readonly subject: string | undefined;
+  readonly result: Promise<boolean>;
+}
+
 interface MemoryToken extends IssuedSession {
   readonly receivedAt: number;
 }
@@ -74,6 +79,7 @@ export class BrowserSessionClient {
   private subject: string | undefined;
   private callbackPromise: Promise<boolean> | undefined;
   private refreshPromise: Promise<string | undefined> | undefined;
+  private runningLogout: RunningLogout | undefined;
   private revision = 0;
 
   public constructor(
@@ -176,26 +182,22 @@ export class BrowserSessionClient {
    * and resolves `true`; the page is leaving, so the caller must not start another navigation.
    * Pass `{ endIdpSession: false }` to stay on the page, for example before switching accounts.
    *
-   * Repeats a 429 or 5xx twice. When the backend still did not end the session, it rejects with
-   * `logout_failed` and every tab stays signed in, also offline. A later call tries again.
+   * Repeats a 429 or 5xx twice, for 45 seconds at most. When the backend still did not end the session,
+   * it rejects with `logout_failed` and every tab stays signed in, also offline. A later call tries
+   * again. A call during a running logout gets the result of that one, and its options do not count.
+   *
+   * When another account signed in during the request, it resolves `false` and that account stays
+   * signed in. `onSignedOut` does not run then, because `account_changed` already told the listeners.
    */
-  public async logout(options: LogoutOptions = {}): Promise<boolean> {
-    this.oidc.requireFreshLogin();
-    const end = () => this.endBackendSession();
-    const locks = this.environment.locks;
-    const response = await (locks === undefined ? end() : locks.request(this.lockName, end));
-    this.countSession();
-    this.clearSession();
-    await options.onSignedOut?.();
-    if (response.status === HTTP_NO_CONTENT || options.endIdpSession === false) {
-      return false;
-    }
-    const endSessionUrl = readEndSessionUrl(await readJson(response));
-    if (endSessionUrl === undefined) {
-      return false;
-    }
-    this.environment.navigate(endSessionUrl);
-    return true;
+  public logout(options: LogoutOptions = {}): Promise<boolean> {
+    const running = this.runningLogout;
+    if (running !== undefined && !this.replaced(running.subject)) return running.result;
+    const { subject } = this;
+    const result = this.endSession(subject, options).finally(() => {
+      if (this.runningLogout?.result === result) this.runningLogout = undefined;
+    });
+    this.runningLogout = { subject, result };
+    return result;
   }
 
   /** Clears local state in every tab without contacting the backend. */
@@ -235,27 +237,33 @@ export class BrowserSessionClient {
     return true;
   }
 
-  /** Rejects unless the backend ended the session of the account this tab shows. */
-  private async endBackendSession(): Promise<Response> {
-    const subject = this.subject;
-    const sameAccount = () => this.subject === undefined || this.subject === subject;
-    let response: Response;
-    try {
-      response = await sendLogout({
+  private async endSession(subject: string | undefined, options: LogoutOptions): Promise<boolean> {
+    this.oidc.requireFreshLogin();
+    const replaced = () => this.replaced(subject);
+    const end = () =>
+      requestLogout({
         send: (signal) => this.post('logout', undefined, signal),
         now: () => this.environment.now(),
-        sameAccount,
+        replaced,
       });
-    } catch {
-      throw new OidcError('logout_failed', { retryable: true });
-    }
-    if (!response.ok || !sameAccount()) {
-      throw new OidcError('logout_failed', {
-        status: response.status,
-        retryable: isRetryableStatus(response.status),
-      });
-    }
-    return response;
+    const locks = this.environment.locks;
+    const response = await (locks === undefined ? end() : locks.request(this.lockName, end));
+    if (replaced()) return false;
+    this.countSession();
+    this.clearSession();
+    await options.onSignedOut?.();
+    if (response.status === HTTP_NO_CONTENT || options.endIdpSession === false) return false;
+    const endSessionUrl = readEndSessionUrl(await readJson(response));
+    if (endSessionUrl === undefined) return false;
+    this.environment.navigate(endSessionUrl);
+    return true;
+  }
+
+  /** Whether this browser holds the session of another account than `subject`. */
+  private replaced(subject: string | undefined): boolean {
+    return [this.subject, this.account()?.subject].some(
+      (current) => current !== undefined && current !== subject,
+    );
   }
 
   private coordinatedRefresh(requestedAt: number): Promise<string | undefined> {
@@ -481,20 +489,4 @@ function refreshLeewayMs(seconds = DEFAULT_REFRESH_LEEWAY_SECONDS): number {
     throw new RangeError('OIDC refresh leeway must be a non-negative number.');
   }
   return seconds * MS_PER_SECOND;
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  try {
-    return (await response.json()) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-async function readIssuedSession(response: Response): Promise<IssuedSession> {
-  const value = await readJson(response);
-  if (!isIssuedSession(value)) {
-    throw new OidcError('invalid_token_response');
-  }
-  return value;
 }

@@ -74,20 +74,25 @@ export class ClerkWebClient {
 
   /**
    * Signs out at Clerk, then runs `onSignedOut` and opens the redirect URI. When Clerk did not end
-   * the session, it rejects with `logout_failed` and the account stays signed in.
+   * the session or does not answer in 10 seconds, it rejects with `logout_failed` and the account stays
+   * signed in. A call during a running logout gets the result of that one.
    */
-  public async logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
-    await this.loaded();
-    this.held = this.session();
-    await this.local.signOut(() =>
-      this.sdk.signOut(() => {
-        this.assertEnded();
-      }),
-    );
-    this.held = undefined;
-    await options.onSignedOut?.();
-    await this.sdk.navigate(this.config.redirectUri);
-    return true;
+  public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+    return this.local.signOut({
+      load: this.loaded,
+      end: () => {
+        this.held = this.session();
+        return this.sdk.signOut(() => {
+          this.assertEnded();
+        });
+      },
+      ended: () => this.sdk.user === null,
+      leave: async () => {
+        this.held = undefined;
+        await options.onSignedOut?.();
+        await this.sdk.navigate(this.config.redirectUri);
+      },
+    });
   }
 
   private session(): Clerk['session'] {

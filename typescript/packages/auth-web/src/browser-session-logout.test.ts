@@ -76,6 +76,19 @@ function answers(...responses: (() => Response)[]): () => Response {
   };
 }
 
+/** The backend waits 5 s for its lock and then 10 s for the identity provider. */
+const SLOWEST_BACKEND_MS = 15_000;
+const ATTEMPT_MS = 20_000;
+const TOTAL_MS = 45_000;
+
+function after<T>(milliseconds: number, value: T): Promise<T> {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      resolve(value);
+    }, milliseconds);
+  });
+}
+
 const ended = () => new Response(null, { status: 204 });
 
 const reload = (tab: Tab) => new BrowserSessionClient(CONFIG, tab.environment);
@@ -195,10 +208,104 @@ describe('BrowserSessionClient logout at a busy or unreachable backend', () => {
     );
 
     const failed = expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(ATTEMPT_MS);
 
     await failed;
     expect(client.hasSession()).toBe(true);
+  });
+
+  it('waits for a backend that needs its lock and the identity provider to answer', async () => {
+    const { server, client } = await twoTabs();
+    server.logout = () => after(SLOWEST_BACKEND_MS, ended());
+
+    const logout = client.logout();
+    await vi.advanceTimersByTimeAsync(SLOWEST_BACKEND_MS);
+
+    await expect(logout).resolves.toBe(false);
+  });
+
+  it('ends all attempts within the total limit', async () => {
+    const { server, client } = await twoTabs();
+    server.logout = () => after(SLOWEST_BACKEND_MS, busy('5'));
+
+    const failed = expect(client.logout()).rejects.toMatchObject({ status: 503, retryable: true });
+    await vi.advanceTimersByTimeAsync(TOTAL_MS);
+
+    await failed;
+    expect(sessionCalls(server, 'logout')).toHaveLength(2);
+    expect(client.hasSession()).toBe(true);
+  });
+
+  it('does not wait for the rest of an answer that never comes', async () => {
+    const { server, client } = await twoTabs();
+    server.logout = () => new Response(new ReadableStream(), { status: 200 });
+
+    const logout = client.logout();
+    await vi.advanceTimersByTimeAsync(ATTEMPT_MS);
+
+    await expect(logout).resolves.toBe(false);
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it('runs one sign-out for a double click', async () => {
+    const { server, client, tab } = await twoTabs();
+    server.logout = () => jsonResponse({ endSessionUrl: END_SESSION_URL });
+    const onSignedOut = vi.fn(() => after(100, undefined));
+
+    const both = Promise.all([client.logout({ onSignedOut }), client.logout({ onSignedOut })]);
+    await vi.advanceTimersByTimeAsync(50);
+    const during = client.logout({ onSignedOut });
+    await vi.advanceTimersByTimeAsync(100);
+
+    await expect(both).resolves.toEqual([true, true]);
+    await expect(during).resolves.toBe(true);
+    expect(sessionCalls(server, 'logout')).toHaveLength(1);
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(tab.navigations.filter((url) => url === END_SESSION_URL)).toHaveLength(1);
+  });
+
+  it('is signed out for the account that asked when another one signs in during the request', async () => {
+    const { browser, server, client, events, tab, now } = await twoTabs();
+    server.logout = () => after(1000, jsonResponse({ endSessionUrl: END_SESSION_URL }));
+    server.exchange = () =>
+      jsonResponse({ accessToken: 'next', expiresAt: now() + 300_000, subject: 'user-2' });
+    const onSignedOut = vi.fn();
+
+    const logout = client.logout({ onSignedOut });
+    await vi.advanceTimersByTimeAsync(500);
+    const next = await signIn(browser.tab());
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(logout).resolves.toBe(false);
+    expect(events).toContain('own account_changed');
+    expect(events).not.toContain('signed_out');
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(tab.navigations).not.toContain(END_SESSION_URL);
+    await expect(client.accessToken()).resolves.toBe('next');
+    expect(next.account()?.subject).toBe('user-2');
+    await expect(next.accessToken()).resolves.toBe('next');
+  });
+
+  it('sends nothing for an account that was replaced while the sign-out waited for the lock', async () => {
+    const { browser, server, client, now } = await twoTabs();
+    server.refresh = () =>
+      after(
+        1000,
+        jsonResponse({ accessToken: 'same', expiresAt: now() + 300_000, subject: 'user-1' }),
+      );
+    server.exchange = () =>
+      jsonResponse({ accessToken: 'next', expiresAt: now() + 300_000, subject: 'user-2' });
+    const refresh = client.getAccessToken({ forceRefresh: true });
+
+    const failed = expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
+    await vi.advanceTimersByTimeAsync(500);
+    await signIn(browser.tab());
+    await vi.advanceTimersByTimeAsync(500);
+
+    await failed;
+    await refresh;
+    expect(sessionCalls(server, 'logout')).toHaveLength(0);
+    await expect(client.accessToken()).resolves.toBe('next');
   });
 
   it('does not sign out the account that another tab signed in during the wait', async () => {

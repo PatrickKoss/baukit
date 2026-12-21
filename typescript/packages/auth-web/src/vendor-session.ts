@@ -1,3 +1,4 @@
+import { withTimeLimit } from '@baukit/async';
 import { OidcError } from './oidc-errors.js';
 import {
   sessionExpiredEvent,
@@ -7,12 +8,26 @@ import {
   type SessionExpiredReason,
 } from './session-events.js';
 
+/** For loading the SDK and again for its sign-out. An SDK has no limit of its own. */
+const VENDOR_TIMEOUT_MS = 10_000;
+
+export interface VendorSignOut {
+  readonly load: () => Promise<unknown>;
+  /** Ends the session at the vendor. */
+  readonly end: () => Promise<void>;
+  /** Whether the SDK holds no session any more. Decides when `end` rejects or gets no answer. */
+  readonly ended: () => boolean;
+  /** Runs once the account is signed out. */
+  readonly leave: () => Promise<void>;
+}
+
 /** The local side of a session that a vendor SDK owns and can move to another user on its own. */
 export class VendorSession {
   /** The user of the SDK session. `undefined` while nobody is signed in or after a local clear. */
   public user: string | undefined;
   public cleared = false;
   private ending = false;
+  private running: Promise<boolean> | undefined;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
   /** Lets the SDK session count again after a local clear. */
@@ -30,17 +45,27 @@ export class VendorSession {
     this.notify(user === undefined ? 'signed_out' : 'account_changed');
   }
 
-  /** Ends the session at the vendor first. When `end` rejects, the session goes on. */
-  public async signOut(end: () => Promise<void>): Promise<void> {
-    this.ending = true;
+  /** Signs out as the steps say. A call during a running sign-out gets the result of that one. */
+  public signOut(steps: VendorSignOut): Promise<boolean> {
+    this.running ??= this.runSignOut(steps).finally(() => {
+      this.running = undefined;
+    });
+    return this.running;
+  }
+
+  private async runSignOut({ load, end, ended, leave }: VendorSignOut): Promise<boolean> {
     try {
-      await end();
+      await withTimeLimit(load(), VENDOR_TIMEOUT_MS);
+      this.ending = true;
+      await withTimeLimit(end(), VENDOR_TIMEOUT_MS);
     } catch {
-      throw new OidcError('logout_failed', { retryable: true });
+      if (!ended()) throw new OidcError('logout_failed', { retryable: true });
     } finally {
       this.ending = false;
     }
     this.clear();
+    await leave();
+    return true;
   }
 
   public subscribe(listener: (event: SessionExpiredEvent) => void): () => void {

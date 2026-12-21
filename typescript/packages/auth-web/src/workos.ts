@@ -80,15 +80,21 @@ export class WorkOsWebClient {
   }
 
   /**
-   * Signs out at WorkOS, then runs `onSignedOut`. When AuthKit has nothing to end the session with,
-   * it rejects with `logout_failed` and the account stays signed in.
+   * Signs out at WorkOS, then runs `onSignedOut`. AuthKit drops its session before it asks WorkOS, so
+   * without an answer in 10 seconds the account is signed out on this device. It rejects with
+   * `logout_failed` only while AuthKit still has the session. A call during a running logout gets the
+   * result of that one.
    */
-  public async logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
-    const sdk = await this.loading();
-    await this.local.signOut(async () => {
-      await sdk.signOut({ returnTo: this.config.redirectUri, navigate: false });
+  public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+    return this.local.signOut({
+      load: this.loading,
+      end: async () => {
+        await this.sdk?.signOut({ returnTo: this.config.redirectUri, navigate: false });
+      },
+      ended: () => this.sdk?.getUser() === null,
+      leave: async () => {
+        await options.onSignedOut?.();
+      },
     });
-    await options.onSignedOut?.();
-    return true;
   }
 }
