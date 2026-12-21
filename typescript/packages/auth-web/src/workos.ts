@@ -1,8 +1,8 @@
 import { retryableOnce } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { OidcError } from './oidc-errors.js';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from './session-events.js';
-import { VendorSession } from './vendor-session.js';
+import type { LogoutOptions } from './session-events.js';
+import { VendorClient } from './vendor-session.js';
 
 export interface WorkOsWebConfig {
   readonly clientId: string;
@@ -14,12 +14,13 @@ export interface WorkOsWebConfig {
  * Adapts AuthKit's browser SDK, including its refresh failure notification. It reports
  * `account_changed` when a refresh returns another user, as after a sign-in in another tab.
  */
-export class WorkOsWebClient {
+export class WorkOsWebClient extends VendorClient {
   private sdk: Awaited<ReturnType<typeof createClient>> | undefined;
   private readonly loading = retryableOnce(() => this.createSdk());
-  private readonly local = new VendorSession();
 
-  public constructor(private readonly config: WorkOsWebConfig) {}
+  public constructor(private readonly config: WorkOsWebConfig) {
+    super();
+  }
 
   private async createSdk(): Promise<Awaited<ReturnType<typeof createClient>>> {
     this.sdk = await createClient(this.config.clientId, {
@@ -69,14 +70,6 @@ export class WorkOsWebClient {
       }
       throw new OidcError('refresh_failed', { retryable: true });
     }
-  }
-
-  public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
-    return this.local.subscribe(listener);
-  }
-
-  public clearSession(options: ClearSessionOptions = {}): void {
-    this.local.clear(options);
   }
 
   /**

@@ -94,6 +94,7 @@
     "vitest": "5.0.5"
   },
   "dependencies": {
+    "@baukit/api-runtime": "^0.51.3",
     "@baukit/async": "^0.51.3"
   },
   "peerDependencies": {

@@ -1,31 +1,17 @@
+import type { ErasedProfile } from '@baukit/api-runtime';
+
+export type {
+  ClearSessionOptions,
+  ErasedProfile,
+  TokenAccount as SessionAccount,
+} from '@baukit/api-runtime';
+
 /**
  * `account_changed` ends the previous account's session in this tab. Another account is already signed
  * in, so `getAccessToken()` resolves its token.
  */
 export type SessionExpiredReason =
   'refresh_rejected' | 'signed_out' | 'profile_erased' | 'account_changed';
-
-/** The account of a token, as `unverifiedTokenAccount` from `@baukit/api-runtime` reads it. */
-export interface SessionAccount {
-  readonly issuer: string;
-  readonly subject: string;
-  /** `iat` of the token, in seconds. */
-  readonly tokenIssuedAt: number;
-  readonly tokenId: string;
-  readonly sessionId?: string | undefined;
-}
-
-/** The profile that the server erased, as the refused request knew it. */
-export interface ErasedProfile {
-  readonly profileId?: string | undefined;
-  readonly account?: SessionAccount | undefined;
-}
-
-export interface ClearSessionOptions {
-  readonly reason?: 'profile_erased';
-  /** Reaches the listeners with the reason `profile_erased`, so they erase this profile only. */
-  readonly erased?: ErasedProfile | undefined;
-}
 
 export interface LogoutOptions {
   /**
