@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+
+- A call for a token never gets the token of a session that began later.
+- The native Clerk `signOut()` ends the session at Clerk first and signs out this device only when that worked. Otherwise it answers `providerLogout: 'failed'` and `session()` still returns the account.
+- `NativeOidcClient.signOut()` rejects and stays signed in when secure storage cannot delete the session.
+
+### Changed
+
+- Tests that mock the Expo `useClerk` need `client` on the mock.
+- The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+
 ## 0.51.3
 
 ### Patch Changes

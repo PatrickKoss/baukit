@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- `profile_erased` deletes the local data of the account it names, also after a restart. Before, it could delete the data of the account that was signed in earlier, and after a restart it deleted nothing. Pass `account: unverifiedTokenAccount(accessToken)` and `erased: event.erased` to `useSessionPersistence`. Leave `account` out when one profile has several logins, when a login can move to another profile, or when tokens have no `sid` and an old session can renew them after a newer sign-in. A Clerk JWT template has no `sid` unless you add it. Without `erased`, the hook erases the last confirmed profile as before.
+- A deletion after `profile_erased` that failed or was cut off by the end of the app is finished on the next start. A registry that cannot be read or written does not stop the deletion. `cleanup` is then `failed`.
+- A registry write that never returns no longer blocks closing and deleting the local data. The lifecycle waits at most 5 seconds for each registry call.
+
+### Changed
+
+- `deleteSignedOutPartition` rejects only when the data could not be deleted. When the data is gone and its registry entry stayed, it resolves `{ status: 'deleted', entryError }`. `purgeSignedOutPartitions` lists such a partition under `deleted` with `entryError`, no longer as `delete-failed`. A later deletion or purge removes the entry.
+- Accounts erased before the product passed `account` keep their partition until `purgeSignedOutPartitions` removes them. The registry format stays readable for older versions.
+- The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+
+### Added
+
+- `failedErasures` on `ScopedPersistenceLifecycle` lists partitions of other accounts that could not be deleted, with `subject`, `error` and `dataDeleted`. `dataDeleted: true` means that only the registry entry or the erasure marker is left. `handleAccountErased` rejects only for the account it was called with. `subscribe` listeners hear when an entry comes or goes.
+- `handleAccountErased(erased)` on `ScopedPersistenceLifecycle`, and the `account` argument of `selectSubject`. When its deletion fails it rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless another profile is selected.
+
 ## 0.51.3
 
 ### Patch Changes

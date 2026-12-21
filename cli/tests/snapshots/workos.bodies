@@ -8512,7 +8512,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
 export default config;
 
-=== 3611 mobile/package.json
+=== 3630 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -8531,7 +8531,7 @@ export default config;
     "screens": "pnpm run routes && node scripts/screens-flow.mjs",
     "back-flow": "node scripts/back-flow.mjs",
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/check-production-bundle.test.mjs scripts/sign-in-config.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "check:bundle": "node scripts/check-production-bundle.mjs",
@@ -12489,7 +12489,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 1801 mobile/src/profile-menu.tsx
+=== 1839 mobile/src/profile-menu.tsx
 import { useAsyncAction } from '@baukit/async/react';
 import type { NavigationProfile } from '@baukit/navigation';
 import { useTranslation } from 'react-i18next';
@@ -12510,12 +12510,13 @@ export function useSignOut(): {
   const { run, state } = useAsyncAction(() =>
     signOutWithPreferenceReset({ resetPreferenceIdentity, signOut: auth.signOut }),
   );
+  const signingOut = auth.signingOut === true || state.status === 'running';
   return {
     signOut: () => {
-      run();
+      if (!signingOut) run();
     },
     signOutFailed: state.status === 'failed',
-    signingOut: auth.signingOut === true || state.status === 'running',
+    signingOut,
   };
 }
 

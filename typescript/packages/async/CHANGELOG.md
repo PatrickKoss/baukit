@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `withTimeLimit(work, milliseconds)` rejects when `work` has not settled in time.
+
 ## 0.51.3
 
 ### Patch Changes
