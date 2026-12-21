@@ -3,6 +3,7 @@ import { OidcError } from './oidc-errors.js';
 import {
   assertAuthorizationSucceeded,
   discoverProvider,
+  endSessionUrl,
   fetchSubject,
   normalizeConfig,
   refreshWindowMs,
@@ -242,7 +243,6 @@ export class NativeOidcClient {
   public async signOut(): Promise<SignOutResult> {
     await this.initialize();
     const session = this.currentSession;
-    const idToken = session?.idToken;
     const clearing = this.clearSession();
     const changes = this.sessionChanges;
     try {
@@ -276,15 +276,9 @@ export class NativeOidcClient {
       return { providerLogout: 'unavailable' };
     }
 
-    const endpoint = new URL(metadata.endSessionEndpoint);
-    endpoint.searchParams.set('client_id', this.config.clientId);
-    endpoint.searchParams.set('post_logout_redirect_uri', this.config.postLogoutRedirectUri);
-    if (idToken !== undefined) {
-      endpoint.searchParams.set('id_token_hint', idToken);
-    }
     try {
       const completed = await this.environment.browser.endSession({
-        url: endpoint.toString(),
+        url: endSessionUrl(metadata.endSessionEndpoint, this.config, session?.idToken),
         redirectUri: this.config.postLogoutRedirectUri,
       });
       if (!completed) {
