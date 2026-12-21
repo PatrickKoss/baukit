@@ -1723,7 +1723,16 @@ def signal_groups(groups: set[int], signum: int) -> None:
             os.killpg(pgid, signum)
 
 
-def signal_all(pids: set[int], signum: int) -> None:
+def parents_first(pids: set[int], parents: dict[int, int]) -> list[int]:
+    ordered: list[int] = []
+    level = {pid for pid in pids if parents.get(pid) not in pids}
+    while level:
+        ordered.extend(sorted(level))
+        level = {pid for pid in pids if parents.get(pid) in level}
+    return ordered
+
+
+def signal_all(pids: list[int], signum: int) -> None:
     for pid in pids:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signum)
@@ -1733,14 +1742,15 @@ def end_process_trees(roots: list[int], grace: float) -> None:
     """SIGTERM every process under the roots and their process groups, then SIGKILL stragglers.
 
     A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
-    trap, so it gets the whole grace.
+    trap, so it gets the whole grace. A shell gets its signal before its child: once the child is
+    gone, the shell may exit without having run its trap.
     """
     own_pgrp = os.getpgrp()
     parents, pgids = live_processes()
     groups = {root for root in roots if pgids.get(root) == root and root != own_pgrp}
     tree = tree_of(roots, parents) | group_members(groups, pgids)
     signal_groups(groups, signal.SIGTERM)
-    signal_all(tree, signal.SIGTERM)
+    signal_all(parents_first(tree, parents), signal.SIGTERM)
     deadline = time.monotonic() + grace
     parents, pgids = live_processes()
     tree = tree_of(list(tree), parents) | group_members(groups, pgids)
@@ -1749,7 +1759,7 @@ def end_process_trees(roots: list[int], grace: float) -> None:
         parents, pgids = live_processes()
         tree = tree_of(list(tree), parents) | group_members(groups, pgids)
     signal_groups(groups, signal.SIGKILL)
-    signal_all(tree, signal.SIGKILL)
+    signal_all(parents_first(tree, parents), signal.SIGKILL)
 
 
 def raise_interrupt(_signum: int, _frame: object) -> None:

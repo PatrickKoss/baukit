@@ -1411,6 +1411,34 @@ class ProcessTreeTests(unittest.TestCase):
             self.assertEqual(shell.wait(timeout=5), 143)
             self.assertTrue(cleaned.exists())
 
+    def test_end_process_trees_signals_a_shell_before_its_child(self):
+        def kill_and_let_the_process_react(pid, signum):
+            os_kill(pid, signum)
+            time.sleep(0.1)
+
+        os_kill = os.kill
+        with tempfile.TemporaryDirectory() as directory:
+            ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
+            script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            while True:
+                shell = subprocess.Popen(["sh", "-c", script])
+                deadline = time.monotonic() + 10
+                child = None
+                while time.monotonic() < deadline and not (ready.exists() and child):
+                    time.sleep(0.05)
+                    children = gate.tree_of([shell.pid], gate.live_parents()) - {shell.pid}
+                    child = next(iter(children), None)
+                if next(iter({shell.pid, child})) == child:
+                    break
+                shell.kill()
+                shell.wait(timeout=5)
+                os_kill(child, signal.SIGKILL)
+                ready.unlink()
+            with unittest.mock.patch.object(gate.os, "kill", kill_and_let_the_process_react):
+                gate.end_process_trees([shell.pid], 5)
+            shell.wait(timeout=5)
+            self.assertTrue(cleaned.exists())
+
     def test_end_process_trees_kills_a_cleanup_that_outlives_the_grace(self):
         with tempfile.TemporaryDirectory() as directory:
             ready, pid = Path(directory) / "ready", Path(directory) / "pid"
