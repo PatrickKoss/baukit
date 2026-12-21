@@ -93,7 +93,7 @@ The test runs its seeds in two scopes:
 
 - The model scope takes only steps that `ErasureSaga.tla` has, and its traces go to
   `models/trace-check.sh`.
-- The other scope adds what the model has no step for. A user onboards again and starts a second
+- The other scope adds what the model has no step for, or what would change the golden seeds. A user onboards again and starts a second
   erasure, the provider deletes the account but its answer is lost, a worker dies before it records
   a failure, or a worker misses that it lost its lease. These runs write no trace files.
 

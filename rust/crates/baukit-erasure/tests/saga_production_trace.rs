@@ -55,15 +55,35 @@ const PROVIDER: &str = "clerk";
 /// `MaxAttempts` in `ErasureSagaTrace.cfg`.
 const MAX_ATTEMPTS: u32 = 2;
 const INLINE_TIMEOUT: Duration = Duration::from_secs(10);
+const SHORT_INLINE_TIMEOUT: Duration = Duration::from_millis(200);
+const LATE: Duration = Duration::from_secs(1);
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(20);
 /// How long a write holds its transaction while the erase waits on the lock.
 const HOLD: Duration = Duration::from_millis(200);
 
+/// A sequence keeps its value when the refused transaction rolls back.
+const REFUSE_FIRST_COMPLETION: &str = "
+    CREATE SEQUENCE completions;
+    CREATE FUNCTION refuse_first_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        IF nextval('completions') = 1 THEN
+            RAISE EXCEPTION 'completion refused';
+        END IF;
+        RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER refuse_first_completion BEFORE UPDATE ON erasure_operations
+        FOR EACH ROW WHEN (NEW.state = 'completed') EXECUTE FUNCTION refuse_first_completion();
+";
+
 /// An IdP answer, as the provider sends it.
 #[derive(Clone, Copy)]
 enum Reply {
     Deleted,
+    /// Deletes the account and answers after [`SHORT_INLINE_TIMEOUT`].
+    DeletedTooLate,
+    AlreadyGone,
     BareNotFound,
     Unavailable,
 }
@@ -72,6 +92,11 @@ impl Reply {
     fn response(self) -> ResponseTemplate {
         match self {
             Self::Deleted => ResponseTemplate::new(204),
+            Self::DeletedTooLate => {
+                ResponseTemplate::new(204).set_delay(SHORT_INLINE_TIMEOUT + LATE)
+            }
+            Self::AlreadyGone => ResponseTemplate::new(404)
+                .set_body_json(serde_json::json!({"errors": [{"code": "resource_not_found"}]})),
             Self::BareNotFound => ResponseTemplate::new(404),
             Self::Unavailable => ResponseTemplate::new(503),
         }
@@ -217,12 +242,20 @@ impl Cluster {
         &self,
         deleter: D,
     ) -> Result<ErasureService<D>, TestError> {
+        self.service_with_timeout(deleter, INLINE_TIMEOUT)
+    }
+
+    fn service_with_timeout<D: IdentityAccountDeleter>(
+        &self,
+        deleter: D,
+        inline_timeout: Duration,
+    ) -> Result<ErasureService<D>, TestError> {
         Ok(ErasureService::new(
             self.api.clone(),
             IdentityRetention::Delete {
                 deleter,
                 provider_id: PROVIDER.into(),
-                inline_timeout: INLINE_TIMEOUT,
+                inline_timeout,
                 max_attempts: MAX_ATTEMPTS,
             },
         )?)
@@ -384,6 +417,8 @@ async fn run_scenarios(cluster: &Cluster) -> Result<(), TestError> {
     accepted.extend(worker_retries_an_unavailable_provider(cluster).await?);
     accepted.extend(bare_not_found_fails_the_operation(cluster).await?);
     accepted.extend(erase_waits_for_a_write_holding_the_lock(cluster).await?);
+    accepted.extend(inline_answer_comes_after_the_timeout(cluster).await?);
+    accepted.extend(inline_completion_is_refused(cluster).await?);
     let mut ordered = Vec::new();
     for line in accepted {
         let seq = serde_json::from_str::<Line>(&line)?.seq;
@@ -523,6 +558,58 @@ async fn erase_waits_for_a_write_holding_the_lock(
             "Inline(ok)"
         ]
     );
+    Ok(lines)
+}
+
+const fn deleted_without_receipt(inline: &'static str) -> [&'static str; 7] {
+    [
+        "Login",
+        "EraseLock",
+        "EraseProduct",
+        "EraseCommit",
+        inline,
+        "Claim",
+        "WorkerDelete(404missing)",
+    ]
+}
+
+/// The provider deletes the account, but nobody hears of it before the worker asks again.
+async fn inline_answer_comes_after_the_timeout(
+    cluster: &Cluster,
+) -> Result<Vec<String>, TestError> {
+    let subject = "user_late";
+    let replies = [Reply::DeletedTooLate, Reply::AlreadyGone];
+    script(&cluster.idp, subject, &replies).await;
+    let auth_time = cluster.login(subject).await?;
+    cluster
+        .service_with_timeout(clerk(&cluster.idp)?, SHORT_INLINE_TIMEOUT)?
+        .erase(subject, Some(auth_time), "erase-key-user_late-0001", &Rows)
+        .await?;
+    assert_eq!(cluster.settled(subject).await?, "completed");
+    let lines = cluster.lines(subject).await?;
+    assert_eq!(
+        events(&lines)?,
+        deleted_without_receipt("Inline(retryable)")
+    );
+    Ok(lines)
+}
+
+/// The provider deletes the account and the transaction that would complete the operation fails.
+async fn inline_completion_is_refused(cluster: &Cluster) -> Result<Vec<String>, TestError> {
+    let subject = "user_refused";
+    let replies = [Reply::Deleted, Reply::AlreadyGone];
+    script(&cluster.idp, subject, &replies).await;
+    let auth_time = cluster.login(subject).await?;
+    sqlx::raw_sql(REFUSE_FIRST_COMPLETION)
+        .execute(&cluster.pool)
+        .await?;
+    cluster.erase(subject, auth_time).await?;
+    assert_eq!(cluster.settled(subject).await?, "completed");
+    sqlx::raw_sql("DROP TRIGGER refuse_first_completion ON erasure_operations")
+        .execute(&cluster.pool)
+        .await?;
+    let lines = cluster.lines(subject).await?;
+    assert_eq!(events(&lines)?, deleted_without_receipt("Inline(ok)"));
     Ok(lines)
 }
 
