@@ -874,7 +874,7 @@ boot_warm_pool_slot() {
     touch "$snapshot_ready"
     echo "qa: saved warm pool golden snapshot $snapshot_name"
     python3 "$root/mobile/scripts/qa/android-adb.py" --prune-snapshots "$pool_avd_dir" "$snapshot_name" "$pool_avd"
-    delete_stale_snapshot_tags "$serial"
+    delete_stale_snapshot_tags "$serial" "$pool_avd_dir" "$snapshot_name" "$pool_avd"
   else
     launch_warm_pool_emulator "$slot" "$port" "$pool_avd" "$snapshot_name" "$snapshot_ready"
     await_warm_pool_boot "$slot" "$serial" || { exec 9>&-; return 1; }
@@ -981,7 +981,7 @@ acquire_warm_pool_devices() {
     else
       echo "qa: warm pool emulator $claimed_serial (slot $slot) is not ready; booting fresh" >&2
       warm_pool_stop_slot_emulator "$slot" "$claimed_serial"
-      boot_warm_pool_slot "$slot" "$claimed_serial" || exit 1
+      boot_warm_pool_slot "$slot" "$claimed_serial"
     fi
   done <"$warm_pool_leases"
 }

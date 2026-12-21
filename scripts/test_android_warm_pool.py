@@ -72,6 +72,11 @@ case "$*" in
   *'emu avd snapshot save '*)
     serial="$2"
     mkdir -p "$ANDROID_AVD_HOME/$(<"$(slot_file "running-$serial")").avd/snapshots/${@: -1}" ;;
+  *'emu avd snapshot list')
+    [[ "${FAILURE:-}" != snapshot-list ]] || exit 19
+    printf 'List of snapshots present on all disks:\n'
+    printf 'ID        TAG                 VM SIZE                DATE       VM CLOCK\n'
+    printf -- '--        baukit-clean-0123456789ab  1.2G 2026-01-01 00:00:00   00:01:00.000\nOK\n' ;;
 esac
 exit 0
 """
@@ -312,6 +317,22 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(recovered_ttl.returncode, 0, recovered_ttl.stderr)
         self.assertIn("recovering stale warm-pool lease on slot 0", recovered_ttl.stderr)
         self.assertIn("adb -s emulator-5700 uninstall dev.baukit.expired", self.events_list())
+
+    def test_the_first_boot_of_a_slot_deletes_stale_snapshot_tags(self):
+        start = self.run_script("android-env.sh", "start")
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self.assertNotIn("unbound variable", start.stderr)
+        self.assertIn("deleted stale qcow2 snapshot tag baukit-clean-0123456789ab", start.stdout)
+        self.assertIn(
+            "adb -s emulator-5700 emu avd snapshot delete baukit-clean-0123456789ab",
+            self.events_list(),
+        )
+
+    def test_a_failed_snapshot_cleanup_fails_the_boot(self):
+        boot = self.run_script("android-env.sh", "boot", FAILURE="snapshot-list")
+        self.assertNotEqual(boot.returncode, 0)
+        self.assertNotIn("Android emulators booted", boot.stdout)
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
 
     def test_failed_start_releases_warm_pool_lease_via_trap(self):
         failed = self.run_script("android-env.sh", "start", FAILURE="install")

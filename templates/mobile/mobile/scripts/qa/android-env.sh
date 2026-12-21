@@ -465,12 +465,14 @@ lock_snapshot() {
 }
 
 delete_stale_snapshot_tags() {
-  local serial="$1" listing tag
+  local serial="$1" dir="$2" keep="$3" avd="$4" listing tags tag
   listing="$(adb_bounded -s "$serial" emu avd snapshot list)" || return
+  tags="$(python3 "$root/mobile/scripts/qa/android-adb.py" --stale-snapshot-tags "$dir" "$keep" "$avd" <<<"$listing")" || return
   while IFS= read -r tag; do
+    [[ -n "$tag" ]] || continue
     adb_bounded -s "$serial" emu avd snapshot delete "$tag" >/dev/null || return
     echo "qa: deleted stale qcow2 snapshot tag $tag"
-  done < <(printf '%s\n' "$listing" | python3 "$root/mobile/scripts/qa/android-adb.py" --stale-snapshot-tags "$avd_dir" "$snapshot_name" "$index_avd")
+  done <<<"$tags"
 }
 
 save_snapshot() {
@@ -491,7 +493,7 @@ save_snapshot() {
   touch "$snapshot_ready"
   echo "qa: saved quick-boot snapshot $snapshot_name"
   python3 "$root/mobile/scripts/qa/android-adb.py" --prune-snapshots "$avd_dir" "$snapshot_name" "$index_avd"
-  delete_stale_snapshot_tags "$serial"
+  delete_stale_snapshot_tags "$serial" "$avd_dir" "$snapshot_name" "$index_avd"
 }
 
 # Extra AVDs copy the base snapshot instead of cold-booting one after another, so the first
