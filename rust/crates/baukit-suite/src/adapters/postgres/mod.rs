@@ -173,7 +173,9 @@ fn replay_retry_after(last: Option<Timestamp>, now: Timestamp) -> u64 {
 impl SuiteLinkStore for PostgresSuiteLinkStore {
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn begin_transaction(&self) -> Result<SuiteTransaction, SuiteStoreError> {
-        self.pool.begin().await.map_err(storage)
+        baukit_erasure::begin_fenced_write(&self.pool)
+            .await
+            .map_err(erasure::refused)
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn commit_transaction(&self, tx: SuiteTransaction) -> Result<(), SuiteStoreError> {

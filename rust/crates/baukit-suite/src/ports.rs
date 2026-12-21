@@ -128,6 +128,11 @@ pub struct SuiteCleanupOutcome {
 // One transaction crosses link replacement, inbox, applier and outbox operations.
 #[cfg(feature = "postgres")]
 pub trait SuiteLinkStore: Send + Sync + 'static {
+    /// Opens the transaction for one change. The PostgreSQL adapter opens it with
+    /// [`baukit_erasure::begin_fenced_write`]: inside a request scope it answers
+    /// [`SuiteStoreError::NotFound`] for an erased profile, and it waits for every other fenced
+    /// write of that request. So call the suite services before or after a fenced write of your
+    /// own, not while one is open.
     fn begin_transaction(
         &self,
     ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;

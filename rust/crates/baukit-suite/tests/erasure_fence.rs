@@ -6,11 +6,15 @@ use baukit_erasure::{
     PostgresErasureStore, WriteFence, begin_fenced_write, test_support::started_hash_keys,
     with_write_fence,
 };
-use baukit_suite::platform::{
-    EntitlementEventHandler, EntitlementSnapshot, EntitlementSource, EntitlementSourceError,
-    Entitlements, PLATFORM_MIGRATION_SQL, PlatformEvent, PlatformEventDecoder,
-    PlatformEventHandler, PlatformInbox as _, PostgresEntitlementCache, PostgresPlatformInbox,
-    ReceiptOutcome,
+use baukit_suite::{
+    adapters::postgres::PostgresSuiteLinkStore,
+    platform::{
+        EntitlementEventHandler, EntitlementSnapshot, EntitlementSource, EntitlementSourceError,
+        Entitlements, PLATFORM_MIGRATION_SQL, PlatformEvent, PlatformEventDecoder,
+        PlatformEventHandler, PlatformInbox as _, PostgresEntitlementCache, PostgresPlatformInbox,
+        ReceiptOutcome,
+    },
+    ports::{SuiteLinkStore as _, SuiteStoreError},
 };
 use baukit_telemetry::testing::TraceCapture;
 use baukit_test::PostgresTestContainer;
@@ -162,6 +166,24 @@ impl World {
                 .await?,
         )
     }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_erased_profile_opens_no_suite_transaction() -> TestResult {
+    let world = World::new().await?;
+    let store = PostgresSuiteLinkStore::new(world.pool.clone());
+    let open = || world.request(world.login, store.begin_transaction());
+    open().await?.commit().await?;
+    world.erase().await?;
+    let capture = TraceCapture::install();
+    assert!(matches!(open().await, Err(SuiteStoreError::NotFound)));
+    let line = capture
+        .log_line("suite write refused for a session of an erased profile")
+        .ok_or("the refusal was not logged")?;
+    assert_eq!(line["level"], "INFO");
+    store.begin_transaction().await?.commit().await?;
+    Ok(())
 }
 
 #[tokio::test]
