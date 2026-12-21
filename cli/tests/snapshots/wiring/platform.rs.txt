@@ -42,12 +42,12 @@ use snapshot_app_bin::identity_erasure;
 use snapshot_app_bin::job_trace;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
+use snapshot_app_bin::platform::product_erasure;
 use snapshot_app_bin::register_identity_provider_readiness;
 use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
-use snapshot_app_postgres::PostgresProfileErasure;
 use snapshot_app_postgres::PostgresUserRepository;
 use snapshot_app_services::ItemService;
 use snapshot_app_services::UserService;
@@ -189,7 +189,7 @@ impl Backend {
             auth: auth.clone(),
             erasure: ErasureApi {
                 service: erasure_service,
-                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
+                product: Arc::new(product_erasure(&config.product).with_sync_trace(sync_trace)),
             },
             consent: ConsentService::new(
                 consent_store(pool.clone())?,
@@ -403,16 +403,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
                 .await?
         }
     };
-    let store = deps
-        .rate_limit_store
-        .clone()
-        .or_else(|| redis.clone().map(SharedRateLimitStore::new));
-    let limits = store
-        .filter(|_| rate_limit_options.is_enabled())
-        .map(|store| RateLimits {
-            store,
-            options: rate_limit_options.clone(),
-        });
+    let limits = rate_limits(deps, &rate_limit_options, redis.as_ref());
     let mut http = public_http_options(config)?;
     let mut late = Vec::new();
     let mut late_routes = vec![
@@ -427,7 +418,8 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
     }
-    let platform = crate::platform::compose(deps.pool.clone(), &config.product)?;
+    let erasures = deps.api_state.erasure.service.store().clone();
+    let platform = crate::platform::compose(deps.pool.clone(), &config.product, erasures)?;
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
@@ -457,6 +449,24 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     Ok(ComposedApi {
         router: finalize_with_options(api, http),
         late_routes,
+    })
+}
+
+fn rate_limits<P: ApiPorts, V>(
+    deps: &ApiDependencies<P, V>,
+    options: &RateLimitOptions,
+    redis: Option<&RedisRateLimitStore>,
+) -> Option<RateLimits> {
+    if !options.is_enabled() {
+        return None;
+    }
+    let store = deps
+        .rate_limit_store
+        .clone()
+        .or_else(|| redis.cloned().map(SharedRateLimitStore::new))?;
+    Some(RateLimits {
+        store,
+        options: options.clone(),
     })
 }
 

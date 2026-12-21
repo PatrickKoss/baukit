@@ -74,10 +74,11 @@ pub trait EntitlementCache: Send + Sync + 'static {
         product_id: &str,
     ) -> impl Future<Output = Result<u64, PlatformError>> + Send;
     /// Remove every product snapshot and revision cursor for this subject.
-    /// Late events can recreate rows. Products must filter erased subjects
-    /// before entitlement preparation and before read-through calls.
+    /// A late event can create the row again, unless the cache checks the
+    /// erasure, as `PostgresEntitlementCache::with_erasure_fence` does.
     fn forget(&self, subject: &str) -> impl Future<Output = Result<(), PlatformError>> + Send;
-    /// Ignore older revisions and shorter-lived repeats of the same revision.
+    /// Ignore older revisions and shorter-lived repeats of the same revision. An adapter may
+    /// store nothing for a subject without a row, so do not read the row back.
     fn store(
         &self,
         snapshot: &EntitlementSnapshot,
@@ -399,9 +400,16 @@ impl<C: EntitlementCache, S: EntitlementSource, K: Clock> HubEntitlements<C, S, 
         };
         self.cache.store(&snapshot).await?;
         // A concurrent event may have stored a newer revision during the pull.
-        self.fresh(subject, product_id, now)
-            .await?
-            .ok_or(EntitlementError::Platform(PlatformError::Unavailable))
+        if let Some(read) = self.fresh(subject, product_id, now).await? {
+            return Ok(read);
+        }
+        if self.cache.revision(subject, product_id).await? > snapshot.revision {
+            return Err(EntitlementError::Platform(PlatformError::Unavailable));
+        }
+        Ok(EntitlementRead {
+            snapshot,
+            stale: false,
+        })
     }
     async fn fresh(
         &self,

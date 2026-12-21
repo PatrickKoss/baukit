@@ -114,6 +114,8 @@ pub trait PlatformEventHandler: Send + Sync + 'static {
     }
     /// Return `Unavailable` for a retry, or `Invalid` for permanent rejection.
     /// Use `context.postgres()` for writes that must commit with the receipt.
+    /// Return its database errors. After one, the inbox answers `Unavailable` and the hub sends
+    /// the event again, also when the handler returned `Ok`.
     fn handle(
         &self,
         event: &PlatformEvent,

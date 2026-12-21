@@ -42,7 +42,7 @@ pub use postgres::{ErasureHashRows, PgUnitOfWork, PostgresErasureStore, reject_f
 pub use store::{ErasureService, IdentityRetention, PostgresErasureService};
 pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;
-pub use write_fence::{WriteFence, begin_fenced_write, with_write_fence};
+pub use write_fence::{WriteFence, begin_fenced_write, try_begin_fenced_write, with_write_fence};
 
 /// Reference migration to copy after the baukit-jobs migrations.
 pub const POSTGRES_MIGRATION_SQL: &str = include_str!("../migrations/0001_erasure.sql");

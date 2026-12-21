@@ -38,20 +38,26 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             return Ok(action);
         }
         let link = link.ok_or(SuiteStoreError::NotFound)?;
-        if link.probe_due(now)
+        let peer = self.context.active_peer(&link.peer_app)?;
+        let secret = self.context.link_secret(&link).await?;
+        let envelope = with_current_traceparent(job.envelope);
+        let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
+        let is_probe = link.probe_claimable(now);
+        if is_probe
             && !self
                 .context
                 .store
                 .claim_probe(link.user_id, link.id, now)
                 .await?
         {
-            delivery_metric(DeliveryAction::Disabled);
-            return Ok(DeliveryAction::Disabled);
+            let current = self.context.store.find_link(job.link_id).await?;
+            let action =
+                delivery_preflight(current.as_ref(), now).unwrap_or(DeliveryAction::Deferred {
+                    after: SUITE_PROBE_RESULT_WAIT,
+                });
+            delivery_metric(action);
+            return Ok(action);
         }
-        let peer = self.context.active_peer(&link.peer_app)?;
-        let secret = self.context.link_secret(&link).await?;
-        let envelope = with_current_traceparent(job.envelope);
-        let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
         let response = self
             .context
             .peer
@@ -70,6 +76,12 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             .await;
         let action = peer_action(&response);
         if let DeliveryAction::Deferred { .. } = action {
+            if is_probe {
+                self.context
+                    .store
+                    .record_delivery(link.user_id, link.id, action, now)
+                    .await?;
+            }
             delivery_metric(action);
             return Ok(action);
         }

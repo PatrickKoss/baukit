@@ -28,10 +28,12 @@ return errors. Configure the hub source and optional distinct event prefix in
 
 Use `EntitlementCache::forget(subject)` for erasure, or
 `PostgresEntitlementCache::forget_in_transaction(subject, connection)` within the
-product's erasure transaction. These calls also delete revision cursors. Filter
-late events for erased or unknown subjects before entitlement preparation, and
-check subject existence before read-through calls, to prevent recreating erased
-cache rows. The wrapped product handler does not receive entitlement events.
+product's erasure transaction. These calls also delete revision cursors. Build the
+cache with `with_erasure_fence(erasures)`: an event for a subject that was ever
+erased then creates no row and counts as handled. The suite subject has to be the
+erased subject or one that `ProductErasure::further_subjects` returns. Inside
+`with_write_fence`, the link services and the cache write through the fence. Do not
+call a link service while the request has a fenced write of its own open.
 Keep receipts for at least 30 days, then prune with
 `PostgresPlatformInbox::purge_received_before(cutoff, batch)`. The purge locks the rows it
 deletes, and PostgreSQL asks for the UPDATE right for that. A runtime role without it needs

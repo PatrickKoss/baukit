@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use baukit_audit::{
     AuditAction, Code, ConsentChange as AuditConsentChange, NoAuditEvents, TransactionalAuditEvents,
 };
+use baukit_erasure::begin_fenced_write;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx};
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
@@ -20,6 +21,12 @@ const CONSENT_LOCK_SEED: i64 = 0x0063_6f6e_7365_6e74;
 
 /// [`ConsentStore`] on `consent_records`. With an audit sink, every change also appends a
 /// `consent_changed` entry in the same transaction.
+///
+/// `record` opens its transaction with [`begin_fenced_write`]. Inside
+/// [`baukit_erasure::with_write_fence`] it answers [`ConsentError::Store`] with
+/// [`baukit_erasure::ErasureError::ProfileErased`] for an erased profile, and it waits for every
+/// other fenced write of that request. So record before or after a fenced write of your own, not
+/// while one is open.
 #[derive(Clone, Debug)]
 pub struct PostgresConsentStore<A = NoAuditEvents> {
     pool: PgPool,
@@ -84,7 +91,7 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
         changes: &[ConsentChange],
         at: Timestamp,
     ) -> Result<usize, ConsentError> {
-        let mut transaction = self.pool.begin().await.map_err(store_error)?;
+        let mut transaction = begin_fenced_write(&self.pool).await.map_err(store_error)?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
             .bind(account)
             .bind(CONSENT_LOCK_SEED)

@@ -316,7 +316,10 @@ an opaque subject and the number of units to consume. The budget admits the
 whole amount or leaves the counter unchanged. Call `release` with the
 decision's `window` to return units that the product did not accept after
 reserving a larger amount. Units go back to the window they came from, and a
-release after that window ended changes nothing. Decisions
+release after that window ended changes nothing. Neither does a release with the
+window of a denied consume, or of one the store did not confirm: in fail-open mode
+the budget allows it without knowing whether the units were taken, so units taken
+just before a lost reply stay used until the window ends. Decisions
 include the units left and the UTC reset instant, which callers can convert to
 `Retry-After`.
 

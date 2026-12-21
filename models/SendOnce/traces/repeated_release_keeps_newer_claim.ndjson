@@ -1,9 +1,9 @@
-{"v":1,"model":"SendOnce","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"worker":"w1"},"state":{"held":true,"won":true}}
+{"v":1,"model":"SendOnce","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"guarded":true,"worker":"w1"},"state":{"held":true,"won":true}}
 {"v":1,"model":"SendOnce","seq":2,"clock":2,"node":"w1","event":"SendRefused","args":{"worker":"w1"},"state":{"accepted":0}}
 {"v":1,"model":"SendOnce","seq":3,"clock":3,"node":"w1","event":"Release","args":{"answered":false,"worker":"w1"},"state":{"held":false}}
-{"v":1,"model":"SendOnce","seq":4,"clock":4,"node":"w2","event":"Claim","args":{"worker":"w2"},"state":{"held":true,"won":true}}
+{"v":1,"model":"SendOnce","seq":4,"clock":4,"node":"w2","event":"Claim","args":{"guarded":true,"worker":"w2"},"state":{"held":true,"won":true}}
 {"v":1,"model":"SendOnce","seq":5,"clock":5,"node":"w2","event":"SendAccepted","args":{"worker":"w2"},"state":{"accepted":1}}
 {"v":1,"model":"SendOnce","seq":6,"clock":6,"node":"w1","event":"Release","args":{"answered":true,"worker":"w1"},"state":{"held":true}}
-{"v":1,"model":"SendOnce","seq":7,"clock":7,"node":"w3","event":"Claim","args":{"worker":"w3"},"state":{"held":true,"won":false}}
+{"v":1,"model":"SendOnce","seq":7,"clock":7,"node":"w3","event":"Claim","args":{"guarded":true,"worker":"w3"},"state":{"held":true,"won":false}}
 {"v":1,"model":"SendOnce","seq":8,"clock":8,"node":"clock","event":"EndDay","args":{},"state":{}}
 {"v":1,"model":"SendOnce","seq":9,"clock":9,"node":"maintenance","event":"Purge","args":{},"state":{"held":false}}

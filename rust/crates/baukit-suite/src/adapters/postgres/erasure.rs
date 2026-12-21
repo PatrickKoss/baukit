@@ -3,10 +3,35 @@ use crate::{
     domain::{SUITE_JOB_TYPES, SuiteLink},
     ports::{SuiteErasureLinks, SuiteStoreError},
 };
-use baukit_erasure::{PgUnitOfWork, ProductErasure};
+use baukit_erasure::{ErasureError, PgUnitOfWork, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
 use uuid::Uuid;
+
+/// A fenced transaction that did not open. An erased profile has no suite rows, so its caller gets
+/// the answer for a missing one, and the fence refuses its next request with `profile_erased`.
+pub(super) fn refused(error: ErasureError) -> SuiteStoreError {
+    match error {
+        ErasureError::ProfileErased => {
+            tracing::info!("suite write refused for a session of an erased profile");
+            SuiteStoreError::NotFound
+        }
+        ErasureError::Database(error) => super::storage(error),
+        error => {
+            let causes =
+                std::iter::successors(std::error::Error::source(&error), |cause| cause.source());
+            match causes
+                .filter_map(|cause| cause.downcast_ref())
+                .find(|cause| baukit_jobs::is_database_outage(cause))
+            {
+                Some(cause) => {
+                    SuiteStoreError::Unavailable(baukit_jobs::database_error_without_values(cause))
+                }
+                None => super::storage(error),
+            }
+        }
+    }
+}
 
 /// Product-owned subject lookup. Implement both reads against the same identity mapping.
 pub trait SuiteErasureOwnerLookup: Send + Sync + 'static {

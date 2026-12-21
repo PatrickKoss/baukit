@@ -28,6 +28,7 @@ use snapshot_app_bin::config_loader;
 use snapshot_app_bin::connect_database;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
+use snapshot_app_bin::platform::spawn_erasure_reports;
 use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
@@ -157,11 +158,8 @@ async fn serve(
         let traffic_gate = traffic_gate.clone();
         move || traffic_gate.stop_accepting()
     });
-    let erasure_reports = snapshot_app_bin::platform::spawn_erasure_reports(
-        backend.api.pool.clone(),
-        &config.product,
-        shutdown.clone(),
-    )?;
+    let erasure_reports =
+        spawn_erasure_reports(backend.api.pool.clone(), &config.product, shutdown.clone())?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),

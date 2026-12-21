@@ -146,41 +146,41 @@ const ERASED_CHALLENGE: HeaderValue = HeaderValue::from_static(
     "Bearer error=\"invalid_token\", error_description=\"profile erased\"",
 );
 
-impl IntoResponse for ErasureError {
-    fn into_response(self) -> Response {
-        if let Some(error) = self.outage() {
+impl From<ErasureError> for ApiError {
+    fn from(error: ErasureError) -> Self {
+        if let Some(cause) = error.outage() {
             tracing::error!(
-                class = self.class(),
-                error = database_error_without_values(error),
+                class = error.class(),
+                error = database_error_without_values(cause),
                 "erasure store unavailable"
             );
-            return ApiError::unavailable(DATABASE_RETRY_AFTER)
-                .service_wide()
-                .into_response();
+            return Self::unavailable(DATABASE_RETRY_AFTER).service_wide();
         }
-        match self {
-            Self::InvalidKey => ApiError::new(
+        match error {
+            ErasureError::InvalidKey => Self::new(
                 StatusCode::BAD_REQUEST,
                 "erasure_idempotency_key_invalid",
                 "A valid Idempotency-Key is required",
-            )
-            .into_response(),
-            Self::Conflict => ApiError::new(
+            ),
+            ErasureError::Conflict => Self::new(
                 StatusCode::CONFLICT,
                 "erasure_idempotency_conflict",
                 "The erasure key belongs to another identity",
-            )
-            .into_response(),
-            Self::ProfileErased => ApiError::new(
+            ),
+            ErasureError::ProfileErased => Self::new(
                 StatusCode::UNAUTHORIZED,
                 "profile_erased",
                 "The profile has been erased",
             )
-            .with_header(WWW_AUTHENTICATE, ERASED_CHALLENGE)
-            .into_response(),
-            Self::SubjectsChanged => ApiError::unavailable(SUBJECTS_RETRY_AFTER).into_response(),
-            error => ApiError::internal(error).into_response(),
+            .with_header(WWW_AUTHENTICATE, ERASED_CHALLENGE),
+            ErasureError::SubjectsChanged => Self::unavailable(SUBJECTS_RETRY_AFTER),
+            error => Self::internal(error),
         }
+    }
+}
+impl IntoResponse for ErasureError {
+    fn into_response(self) -> Response {
+        ApiError::from(self).into_response()
     }
 }
 /// Product-owned deletion executed inside the erasure's unit of work.

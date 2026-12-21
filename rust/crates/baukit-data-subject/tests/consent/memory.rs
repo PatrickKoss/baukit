@@ -10,7 +10,7 @@ use jiff::Timestamp;
 #[derive(Clone, Default)]
 pub struct MemoryConsentStore {
     inner: InMemoryConsentStore,
-    failing: Arc<Mutex<bool>>,
+    failure: Arc<Mutex<Option<Failure>>>,
 }
 
 impl MemoryConsentStore {
@@ -19,7 +19,12 @@ impl MemoryConsentStore {
     }
 
     pub fn fail_writes(&self) {
-        *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.fail_with(|| "write refused".into());
+    }
+
+    /// Every later write fails with the error of `failure`.
+    pub fn fail_with(&self, failure: Failure) {
+        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(failure);
     }
 }
 
@@ -30,8 +35,9 @@ impl ConsentStore for MemoryConsentStore {
         changes: &[ConsentChange],
         at: Timestamp,
     ) -> Result<usize, ConsentError> {
-        if *self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
-            return Err(ConsentError::Store("write refused".into()));
+        let failure = *self.failure.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(failure) = failure {
+            return Err(ConsentError::Store(failure()));
         }
         self.inner.record(account, changes, at).await
     }
@@ -41,6 +47,7 @@ impl ConsentStore for MemoryConsentStore {
     }
 }
 
+pub type Failure = fn() -> Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 pub fn purpose(value: &str) -> TestResult<Purpose> {
