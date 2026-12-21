@@ -47,7 +47,8 @@ model has no clock.
 `erase_subject_browser_sessions` waits for the open transactions of the subject, also for one that is open during the
 IdP call, and then deletes the rows (`erasure_tests.rs`). It does not wait for a request that has no transaction open,
 which is one between the commit of its reservation and `hold`, or between two attempts to store. That request finds the
-family ended and stores nothing (`an_erasure_or_purge_takes_the_reservation_along`).
+family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp_call_ends_the_refresh`,
+`an_erasure_or_purge_takes_the_reservation_along`).
 
 ## Invariants
 
