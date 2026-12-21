@@ -19,7 +19,8 @@ use crate::capabilities::{
 };
 use crate::tool_metrics::{self, ToolOutcome};
 use crate::{
-    CancellationToken, McpConfigError, McpServices, Principal, PromptService, ResourceService,
+    CancellationToken, McpConfig, McpConfigError, McpServices, Principal, PromptService,
+    ResourceService,
 };
 
 const MAX_TOOL_NAME_BYTES: usize = 128;
@@ -125,6 +126,7 @@ pub(crate) struct Catalog {
     pub server_info: Implementation,
     pub instructions: Option<String>,
     pub success_text_prefix: Option<String>,
+    pub initial_scopes: Option<BTreeSet<String>>,
     pub definitions: Vec<ScopedTool>,
     pub protocol_tools: Vec<Tool>,
     pub resource_definitions: Vec<ScopedResource>,
@@ -146,6 +148,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
             server_info,
             instructions,
             success_text_prefix,
+            initial_scopes,
             resources,
             prompts,
         } = services;
@@ -162,6 +165,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
             server_info,
             instructions,
             success_text_prefix,
+            initial_scopes,
             resource_definitions,
             templates,
             prompt_definitions,
@@ -178,27 +182,41 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
 }
 
 impl Catalog {
-    pub fn scopes(&self) -> Vec<String> {
+    /// The scopes a client learns about before it has a token.
+    pub fn initial_scopes(&self, config: &McpConfig) -> Result<Vec<String>, McpConfigError> {
+        let all = self.scopes(|_| true);
+        let mut initial = match &self.initial_scopes {
+            Some(configured) if configured.is_subset(&all) => configured.clone(),
+            Some(_) => {
+                return Err(McpConfigError::Invalid(
+                    "initial scopes must belong to registered tools, resources or prompts",
+                ));
+            }
+            None => match self.scopes(is_read_only) {
+                read if read.is_empty() => all,
+                read => read,
+            },
+        };
+        initial.extend(
+            config
+                .required_scopes
+                .iter()
+                .filter(|scope| valid_scope(scope))
+                .cloned(),
+        );
+        Ok(initial.into_iter().collect())
+    }
+
+    fn scopes(&self, include_tool: impl Fn(&ScopedTool) -> bool) -> BTreeSet<String> {
         self.definitions
             .iter()
-            .flat_map(|tool| tool.required_scopes.iter().cloned())
-            .chain(
-                self.resource_definitions
-                    .iter()
-                    .flat_map(|r| r.required_scopes.iter().cloned()),
-            )
-            .chain(
-                self.templates
-                    .iter()
-                    .flat_map(|r| r.required_scopes.iter().cloned()),
-            )
-            .chain(
-                self.prompt_definitions
-                    .iter()
-                    .flat_map(|p| p.required_scopes.iter().cloned()),
-            )
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+            .filter(|tool| include_tool(tool))
+            .map(|tool| &tool.required_scopes)
+            .chain(self.resource_definitions.iter().map(|r| &r.required_scopes))
+            .chain(self.templates.iter().map(|r| &r.required_scopes))
+            .chain(self.prompt_definitions.iter().map(|p| &p.required_scopes))
+            .flatten()
+            .cloned()
             .collect()
     }
 
@@ -294,11 +312,17 @@ fn compile_tools(definitions: &[ScopedTool]) -> Result<Vec<Tool>, McpConfigError
     Ok(protocol_tools)
 }
 
+fn is_read_only(definition: &ScopedTool) -> bool {
+    definition
+        .annotations
+        .read_only_hint
+        .unwrap_or(definition.read_only)
+}
+
 fn tool_annotations(definition: &ScopedTool) -> ToolAnnotations {
     let mut annotations = definition.annotations.clone();
-    let read_only = *annotations
-        .read_only_hint
-        .get_or_insert(definition.read_only);
+    let read_only = is_read_only(definition);
+    annotations.read_only_hint = Some(read_only);
     annotations.destructive_hint.get_or_insert(!read_only);
     annotations.open_world_hint.get_or_insert(false);
     annotations

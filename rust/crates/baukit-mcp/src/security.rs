@@ -39,6 +39,7 @@ struct Security<V, S, A> {
     quota: Quota,
     user_quota: Quota,
     metadata_url: String,
+    initial_scopes: Arc<[String]>,
     policy: Arc<A>,
 }
 
@@ -52,6 +53,7 @@ impl<V, S, A> Clone for Security<V, S, A> {
             quota: self.quota,
             user_quota: self.user_quota,
             metadata_url: self.metadata_url.clone(),
+            initial_scopes: Arc::clone(&self.initial_scopes),
             policy: Arc::clone(&self.policy),
         }
     }
@@ -68,7 +70,8 @@ impl<V, S, A> Clone for Security<V, S, A> {
 /// # Errors
 ///
 /// The errors of [`McpConfig::validate`], [`McpConfigError::Invalid`] for duplicate or invalid
-/// service definitions, and [`McpConfigError::Quota`] for an invalid rate-limit quota.
+/// service definitions or for initial scopes that no definition requires, and
+/// [`McpConfigError::Quota`] for an invalid rate-limit quota.
 pub async fn router<V, S, A, T, R, P>(
     config: McpConfig,
     verifier: V,
@@ -90,7 +93,8 @@ where
     config.validate()?;
     register_request_families();
     let services = Arc::new(RegisteredServices::new(services)?);
-    let metadata = config.metadata(services.catalog.scopes());
+    let initial_scopes = services.catalog.initial_scopes(&config)?;
+    let metadata = config.metadata(initial_scopes.clone());
     let mut transport = StreamableHttpServerConfig::default();
     transport.legacy_session_mode = false;
     transport.json_response = true;
@@ -107,6 +111,7 @@ where
         quota: config.quota()?,
         user_quota: config.user_quota()?,
         metadata_url: config.metadata_url()?,
+        initial_scopes: initial_scopes.into(),
         config,
         verifier: Arc::new(verifier),
         services: Arc::clone(&services.catalog),
@@ -274,7 +279,7 @@ fn invalid_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
         state,
         StatusCode::UNAUTHORIZED,
         "invalid_token",
-        &state.services.scopes(),
+        &state.initial_scopes,
     )
 }
 
@@ -520,12 +525,7 @@ fn policy_denial<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
     denial: PolicyDenial,
 ) -> Response {
     match denial {
-        PolicyDenial::Inactive => challenge(
-            state,
-            StatusCode::UNAUTHORIZED,
-            "invalid_token",
-            &state.services.scopes(),
-        ),
+        PolicyDenial::Inactive => invalid_token(state),
         PolicyDenial::InsufficientScope(scopes) => {
             if scopes.is_empty() || scopes.iter().any(|scope| !valid_scope(scope)) {
                 return error(StatusCode::INTERNAL_SERVER_ERROR, "invalid_policy_scopes");
@@ -559,10 +559,14 @@ fn challenge<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
     code: &str,
     scopes: &[String],
 ) -> Response {
+    let scope = if scopes.is_empty() {
+        String::new()
+    } else {
+        format!(", scope=\"{}\"", scopes.join(" "))
+    };
     let value = format!(
-        "Bearer resource_metadata=\"{}\", error=\"{code}\", scope=\"{}\"",
-        state.metadata_url,
-        scopes.join(" ")
+        "Bearer resource_metadata=\"{}\", error=\"{code}\"{scope}",
+        state.metadata_url
     );
     let mut response = error(status, code);
     match HeaderValue::from_str(&value) {
