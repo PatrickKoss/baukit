@@ -486,6 +486,7 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "metrics-util",
+ "proptest",
  "rcgen",
  "reqwest",
  "rustls",

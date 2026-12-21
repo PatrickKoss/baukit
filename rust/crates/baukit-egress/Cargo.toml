@@ -48,6 +48,7 @@ baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 hyper = { workspace = true, features = ["http2", "server"] }
 metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
+proptest = "1.12.0"
 rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
