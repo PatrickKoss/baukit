@@ -9,10 +9,10 @@ use baukit_erasure::{
 use baukit_suite::{
     adapters::postgres::PostgresSuiteLinkStore,
     platform::{
-        EntitlementEventHandler, EntitlementSnapshot, EntitlementSource, EntitlementSourceError,
-        Entitlements, PLATFORM_MIGRATION_SQL, PlatformEvent, PlatformEventDecoder,
-        PlatformEventHandler, PlatformInbox as _, PostgresEntitlementCache, PostgresPlatformInbox,
-        ReceiptOutcome,
+        EntitlementCache as _, EntitlementEventHandler, EntitlementSnapshot, EntitlementSource,
+        EntitlementSourceError, Entitlements, PLATFORM_MIGRATION_SQL, PlatformEvent,
+        PlatformEventDecoder, PlatformEventHandler, PlatformInbox as _, PostgresEntitlementCache,
+        PostgresPlatformInbox, ReceiptOutcome,
     },
     ports::{SuiteLinkStore as _, SuiteStoreError},
 };
@@ -265,6 +265,24 @@ async fn events_reach_a_person_who_signed_in_again() -> TestResult {
         world.event("revoked", 2, "free").await?,
         ReceiptOutcome::Applied
     );
+    assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
+    assert_eq!(world.read_tier(again).await?, "free");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_late_read_of_the_erased_session_revokes_the_row_of_the_new_login() -> TestResult {
+    let world = World::new().await?;
+    world.erase().await?;
+    let again = Some(Timestamp::now() + SignedDuration::from_secs(1));
+    assert_eq!(world.read_tier(again).await?, "pro");
+
+    *world.hub.0.lock().await = (2, "free");
+    let revoked = world.hub.pull(SUBJECT, PRODUCT).await?;
+    world
+        .request(world.login, world.cache.store(&revoked))
+        .await?;
     assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
     assert_eq!(world.read_tier(again).await?, "free");
     Ok(())
