@@ -379,3 +379,42 @@ async fn the_order_of_the_calls_in_the_erasure_does_not_matter() -> Result<(), T
     assert_eq!(stores.registry.list_for_owner(other).await?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_claim_that_commits_during_an_erasure_of_the_claims_first_goes_with_it()
+-> Result<(), TestError> {
+    let stores = Stores::start().await?;
+    let owner_id = stores.owner_with_device().await?;
+    let mut same_claim = stores.pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
+         VALUES ($1, DATE '2026-09-27', 'daily_reminder', now())",
+    )
+    .bind(owner_id)
+    .execute(&mut *same_claim)
+    .await?;
+    let claimer = tokio::spawn({
+        let store = stores.claims.clone();
+        let claim = reminder(owner_id)?;
+        async move { store.claim(claim, NOW).await }
+    });
+    stores.wait_for_blocked_backends(1).await?;
+    let eraser = tokio::spawn({
+        let pool = stores.pool.clone();
+        async move {
+            let mut erasure = pool.begin().await?;
+            let claims = erase_owner_delivery_claims(&mut *erasure, owner_id).await?;
+            let devices = erase_owner_push_devices(&mut *erasure, owner_id).await?;
+            erasure.commit().await?;
+            Ok::<_, sqlx::Error>((claims, devices))
+        }
+    });
+    stores.wait_for_blocked_backends(2).await?;
+    same_claim.rollback().await?;
+    assert!(claimer.await??.is_some());
+
+    assert_eq!(eraser.await??, (1, 1));
+    assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
+    Ok(())
+}
