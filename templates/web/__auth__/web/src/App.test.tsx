@@ -283,6 +283,37 @@ it('shows a running sign-out and offers no second one', async () => {
   expect(screen.queryByText(/Signed in as/u)).toBeNull();
 });
 
+it('lets the next account sign out while the sign-out of the one before still runs', async () => {
+  await renderProfile('alice-profile');
+  const alice = deferred<boolean>();
+  mocks.signOut.mockClear();
+  mocks.signOut.mockReturnValueOnce(alice.promise);
+  await pressSignOut();
+  mocks.currentUser.mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+  act(() => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+  });
+  await screen.findByText(/Signed in as bob/u);
+  expect(screen.queryByText('Signing out…')).toBeNull();
+
+  const bob = deferred<boolean>();
+  mocks.signOut.mockReturnValueOnce(bob.promise);
+  await pressSignOut();
+  expect(mocks.signOut).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    alice.resolve(false);
+    await flush();
+  });
+
+  expect(screen.getByText('Signing out…')).toBeTruthy();
+  expect(screen.getByText(/Signed in as bob/u)).toBeTruthy();
+  await act(async () => {
+    bob.resolve(true);
+    await flush();
+  });
+  expect(screen.queryByText('Signing out…')).toBeNull();
+});
+
 it('stays signed in when the server does not end the session', async () => {
   const { unmount } = await renderProfile('alice-profile');
   mocks.signOut.mockRejectedValueOnce(new OidcError('logout_failed', { retryable: true }));

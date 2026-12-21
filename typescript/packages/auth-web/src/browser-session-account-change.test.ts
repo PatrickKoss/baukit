@@ -28,9 +28,12 @@ function setupAccounts() {
     client.onSessionExpired(({ reason }) => reasons.push(reason));
     return { client, reasons };
   };
-  const signInAs = (subject: string, accessToken?: string) => {
+  const signInAs = (
+    subject: string,
+    { accessToken, waits = true }: { readonly accessToken?: string; readonly waits?: boolean } = {},
+  ) => {
     server.exchange = () => issue(subject, accessToken);
-    return signIn(browser.tab());
+    return signIn(browser.tab({ waits }));
   };
   return { server, issue, openTab, signInAs };
 }
@@ -96,7 +99,7 @@ describe('BrowserSessionClient when another tab signs in as another account', ()
     const oldCall = alice.client.getAccessToken({ forceRefresh: true });
     await expect.poll(() => sessionCalls(server, 'refresh')).toHaveLength(1);
 
-    await signInAs('bob');
+    await signInAs('bob', { waits: false });
     await Promise.resolve();
     const newCall = alice.client.getAccessToken({ forceRefresh: true });
     refreshed.resolve(issue('alice', 'alice-rotated'));
@@ -131,7 +134,7 @@ describe('BrowserSessionClient when another tab signs in as another account', ()
     const oldCall = alice.client.getAccessToken({ forceRefresh: true });
     await expect.poll(() => sessionCalls(server, 'refresh')).toHaveLength(1);
 
-    const bobsClient = await signInAs('bob');
+    const bobsClient = await signInAs('bob', { waits: false });
     refreshed.resolve(problem(401, 'session_expired'));
     await oldCall;
 
@@ -177,7 +180,7 @@ describe('BrowserSessionClient when the same account signs in again in another t
     const oldCall = client.getAccessToken({ forceRefresh: true });
     await expect.poll(() => sessionCalls(server, 'refresh')).toHaveLength(1);
 
-    await signInAs('alice', 'new-sign-in');
+    await signInAs('alice', { accessToken: 'new-sign-in', waits: false });
     await Promise.resolve();
     refreshed.resolve(answer(issue));
 

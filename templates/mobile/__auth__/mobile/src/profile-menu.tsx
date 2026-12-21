@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAppPreferences } from './app-shell';
 import { useAuth } from './auth';
+import { useNextAccount } from './next-account';
 import { signOutWithPreferenceReset } from './preference-sign-out';
 import type { AppRoute } from './routes';
 
@@ -15,9 +16,10 @@ export function useSignOut(): {
 } {
   const auth = useAuth();
   const { resetPreferenceIdentity } = useAppPreferences();
-  const { run, state } = useAsyncAction(() =>
+  const { run, state, reset } = useAsyncAction(() =>
     signOutWithPreferenceReset({ resetPreferenceIdentity, signOut: auth.signOut }),
   );
+  useNextAccount(auth.subject, reset);
   const signingOut = auth.signingOut === true || state.status === 'running';
   return {
     signOut: () => {

@@ -1,6 +1,7 @@
 import { ignoreFailure } from '@baukit/async';
 
 import { OidcError } from './oidc-errors.js';
+import { withAbort, type Turn } from './session-turns.js';
 
 const LOGOUT_ATTEMPTS = 3;
 /**
@@ -8,8 +9,8 @@ const LOGOUT_ATTEMPTS = 3;
  * deleted the session. A shorter limit reports a failure for a session that has ended.
  */
 const ATTEMPT_TIMEOUT_MS = 20_000;
-/** The wait for the lock and all attempts together. No attempt starts that could not run in full. */
-const TOTAL_TIMEOUT_MS = 45_000;
+/** The wait for the turn and all attempts together. No attempt starts that could not run in full. */
+export const LOGOUT_TIMEOUT_MS = 45_000;
 const DEFAULT_RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 5000;
 const MS_PER_SECOND = 1000;
@@ -29,26 +30,14 @@ function retryDelayMs(response: Response, now: number): number {
   return Number.isNaN(date) ? DEFAULT_RETRY_DELAY_MS : Math.max(0, date - now);
 }
 
-async function attempt(send: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, ATTEMPT_TIMEOUT_MS);
-  try {
-    return await send(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export interface LogoutRequest {
   readonly send: (signal: AbortSignal) => Promise<Response>;
   readonly now: () => number;
-  /** Runs `work` while no other tab uses the session. */
-  readonly exclusively: <T>(work: () => Promise<T>) => Promise<T>;
-  /** Whether the browser holds the session of another account than the one that signs out. */
+  /** Runs `work` while no other tab uses the session, unless that takes longer than the limit. */
+  readonly takeWithin: <T>(milliseconds: number, work: () => Promise<T>) => Promise<Turn<T>>;
+  /** Whether the browser holds another session than the one that signs out. */
   readonly replaced: () => boolean;
-  /** Whether another tab signed this account out since the request began. */
+  /** Whether the backend ended this session for another tab since the request began. */
   readonly endedElsewhere: () => boolean;
   /** Signs every tab out. Runs before another tab gets its turn. */
   readonly end: () => void;
@@ -56,21 +45,30 @@ export interface LogoutRequest {
 
 export type LogoutAnswer =
   | { readonly status: 'ended'; readonly response: Response | undefined }
-  /** Another account signed in meanwhile and stays signed in. */
+  /** Somebody signed in meanwhile and stays signed in. */
   | { readonly status: 'replaced' };
+
+/**
+ * The time since the start, by the clock that ran further. The monotonic one can stand still while the
+ * device sleeps, and the other one can be set back.
+ */
+function stopwatch(now: () => number): () => number {
+  const monotonicStart = performance.now();
+  const wallStart = now();
+  return () => Math.max(performance.now() - monotonicStart, now() - wallStart);
+}
 
 /** Returns the last answer, or `undefined` when there was none. */
 async function sendWithRetries(
   request: LogoutRequest,
-  startedAt: number,
+  elapsed: () => number,
 ): Promise<Response | undefined> {
   const fits = (delay: number): boolean =>
-    performance.now() - startedAt + delay + ATTEMPT_TIMEOUT_MS <= TOTAL_TIMEOUT_MS;
-  if (!fits(0)) return undefined;
+    elapsed() + delay + ATTEMPT_TIMEOUT_MS <= LOGOUT_TIMEOUT_MS;
   let response: Response | undefined;
   for (let remaining = LOGOUT_ATTEMPTS; remaining > 0; remaining -= 1) {
-    if (request.replaced()) return response;
-    response = await attempt(request.send);
+    if (request.replaced() || !fits(0)) return response;
+    response = await withAbort(ATTEMPT_TIMEOUT_MS, request.send);
     if (!isRetryableStatus(response.status) || remaining === 1) return response;
     const delay = retryDelayMs(response, request.now());
     if (delay > MAX_RETRY_DELAY_MS || !fits(delay)) return response;
@@ -99,27 +97,13 @@ function conclude(request: LogoutRequest, response: Response | undefined): Logou
  * for, rejects at once. Another tab that signs out began earlier, so it is done before this one gives up.
  */
 export async function requestLogout(request: LogoutRequest): Promise<LogoutAnswer> {
-  const startedAt = performance.now();
-  let isGivenUp = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => {
-      isGivenUp = true;
-      resolve(undefined);
-    }, TOTAL_TIMEOUT_MS);
-  });
-  const turn = request.exclusively(async () => {
-    if (isGivenUp) return undefined;
-    clearTimeout(timer);
+  const elapsed = stopwatch(request.now);
+  const turn = await request.takeWithin(LOGOUT_TIMEOUT_MS, async () => {
     const response = await ignoreFailure(
-      sendWithRetries(request, startedAt),
+      sendWithRetries(request, elapsed),
       'no answer is a failed logout, which the conclusion reports',
     );
     return conclude(request, response);
   });
-  try {
-    return (await Promise.race([turn, limit])) ?? conclude(request, undefined);
-  } finally {
-    clearTimeout(timer);
-  }
+  return turn.granted ? turn.value : conclude(request, undefined);
 }

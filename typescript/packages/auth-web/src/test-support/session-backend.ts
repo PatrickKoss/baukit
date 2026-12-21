@@ -90,15 +90,24 @@ export function setup(lifetimeMs = LIFETIME_MS): {
   return { browser, server, now };
 }
 
-export async function signIn(
+/** Logs in and comes back from the identity provider with a code. */
+export async function returnFromLogin(
   tab: Tab,
   client = new BrowserSessionClient(CONFIG, tab.environment),
 ): Promise<BrowserSessionClient> {
   await client.login();
   const state = required(new URL(required(tab.navigations.at(-1))).searchParams.get('state'));
   tab.setCurrentUrl(`https://app.example.test/?code=one-time-code&state=${state}`);
-  await expect(client.handleCallback()).resolves.toBe(true);
   return client;
+}
+
+export async function signIn(
+  tab: Tab,
+  client?: BrowserSessionClient,
+): Promise<BrowserSessionClient> {
+  const returned = await returnFromLogin(tab, client);
+  await expect(returned.handleCallback()).resolves.toBe(true);
+  return returned;
 }
 
 export function storageEntries(storage: Storage): [string, string | null][] {

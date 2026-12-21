@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- When another account signs in during a running sign-out, its sign-out button works right away. Before, it stayed disabled until the old sign-out settled.
+
 ### Changed
 
 - Requests are bound to the confirmed profile and unbound in the tick in which the session changes. New text `status.accountChanged` (en, de).

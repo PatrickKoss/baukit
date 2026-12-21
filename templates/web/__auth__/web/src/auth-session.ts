@@ -215,9 +215,9 @@ function partitionOf(
 function useSignInActions(
   setAuthError: (message: string | undefined) => void,
   onSignedOut: () => Promise<void>,
-): Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> {
-  const { runAsync, state } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
-  return {
+) {
+  const { runAsync, state, reset } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
+  const actions: Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> = {
     signingOut: state.status === 'running',
     signIn: async () => {
       setAuthError(undefined);
@@ -237,6 +237,7 @@ function useSignInActions(
       }
     },
   };
+  return { actions, forgetSignOut: reset };
 }
 
 /** Sign-in state, the confirmed user and their local data partition. */
@@ -262,16 +263,26 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     setAuthenticated(false);
     setConfirmed(undefined);
   }, []);
+  const closeAccount = async (): Promise<void> => {
+    markSignedOut();
+    try {
+      await localData.clear();
+    } catch (cause) {
+      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
+    }
+  };
+  const { actions, forgetSignOut } = useSignInActions(setAuthError, closeAccount);
   const endSession = useCallback(
     (event: SessionExpiredEvent): void => {
       if (event.reason === 'account_changed') {
+        forgetSignOut();
         loadNextAccount();
         return;
       }
       setExpired(event);
       markSignedOut();
     },
-    [loadNextAccount, markSignedOut],
+    [forgetSignOut, loadNextAccount, markSignedOut],
   );
   const startSession = useCallback((): void => {
     setExpired(undefined);
@@ -287,15 +298,6 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const userUnavailable = useCurrentUser(authenticated, attempt, setConfirmed);
   const partition = expired === undefined ? partitionOf(localData, user) : undefined;
   useSyncAdoption(partition, user, localData.blockIdentityMismatch, setAuthError);
-  const closeAccount = async (): Promise<void> => {
-    markSignedOut();
-    try {
-      await localData.clear();
-    } catch (cause) {
-      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
-    }
-  };
-  const actions = useSignInActions(setAuthError, closeAccount);
   return {
     authenticated,
     sessionExpiredReason,
