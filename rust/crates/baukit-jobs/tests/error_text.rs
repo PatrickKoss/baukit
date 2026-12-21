@@ -23,6 +23,19 @@ fn a_value_the_client_or_the_store_rejects_stays_out_of_the_text() {
 }
 
 #[test]
+fn a_transaction_that_borrowed_code_ended_has_its_own_text() {
+    let ended = sqlx::Error::Protocol(baukit_core::savepoint::TRANSACTION_ENDED.to_owned());
+    let text = database_error_without_values(&ended);
+    assert!(
+        text.contains(baukit_core::savepoint::TRANSACTION_ENDED),
+        "{text}"
+    );
+    let other = sqlx::Error::Protocol(SUBJECT.to_owned());
+    assert_ne!(database_error_without_values(&other), text);
+    assert!(!database_error_without_values(&other).contains(SUBJECT));
+}
+
+#[test]
 fn a_lost_or_full_connection_is_an_outage_and_a_rejected_value_is_none() {
     let refused = || sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into());
     for error in [

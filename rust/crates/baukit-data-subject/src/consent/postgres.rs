@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::lent::warn_of;
 use baukit_audit::{
     AuditAction, Code, ConsentChange as AuditConsentChange, NoAuditEvents, TransactionalAuditEvents,
 };
-use baukit_core::savepoint::require_open_transaction;
+use baukit_core::savepoint::{lend_transaction, require_lent_transaction};
 use baukit_erasure::begin_fenced_write;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx};
@@ -99,6 +100,9 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
             .execute(&mut *transaction)
             .await
             .map_err(store_error)?;
+        lend_transaction(&mut transaction)
+            .await
+            .map_err(store_error)?;
         let mut appended = 0;
         for change in changes {
             let inserted = sqlx::query(
@@ -137,8 +141,9 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
                 .record_in(&mut transaction, action, at)
                 .await
                 .map_err(store_error)?;
-            require_open_transaction(&mut transaction)
+            require_lent_transaction(&mut transaction)
                 .await
+                .inspect_err(warn_of("TransactionalAuditEvents::record_in"))
                 .map_err(store_error)?;
         }
         transaction.commit().await.map_err(store_error)?;

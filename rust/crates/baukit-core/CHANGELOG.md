@@ -7,7 +7,12 @@ All notable changes to `baukit-core` are documented here.
 ### Added
 
 - `savepoint::Savepoint`, with the feature `sqlx-postgres`: a savepoint that cannot end the transaction around it. When the savepoint of `Transaction::begin` in sqlx 0.9.1 fails or its future is dropped, sqlx also rolls back the caller's transaction, and later writes commit one by one.
-- `savepoint::require_open_transaction`, with the same feature. Call it before the commit of a transaction that you lent to other code. It returns an error when that code hid a database error or ended the transaction. Without it, PostgreSQL rolls back and sqlx 0.9.1 reports a successful commit.
+- `savepoint::lend_transaction`, `take_back_transaction`, `require_lent_transaction` and `BEGIN_LENT`, with the same feature. They mark a transaction before other code gets it and return an error when that code hid a database error or ended the transaction, also with `COMMIT` or `ROLLBACK` as SQL text. Without the check, PostgreSQL rolls back and sqlx 0.9.1 reports a successful commit. What the other code committed stays stored.
+- `savepoint::require_open_transaction` checks a transaction that nobody marked. It does not notice `COMMIT` or `ROLLBACK` as SQL text.
+
+### Fixed
+
+- After `take_back_transaction`, `require_lent_transaction` or `require_open_transaction` reported an ended transaction, the connection goes back to the pool without an open transaction, also when the other code began one as SQL text that sqlx does not count. The caller drops its transaction after such an error and writes nothing more on it.
 
 ## [0.51.3] - 2026-12-20
 

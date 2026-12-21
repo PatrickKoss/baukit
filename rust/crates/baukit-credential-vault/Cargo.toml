@@ -52,7 +52,7 @@ zeroize.workspace = true
 [dev-dependencies]
 baukit-core = { path = "../baukit-core" }
 baukit-runtime = { path = "../baukit-runtime" }
-baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+baukit-test = { path = "../baukit-test", features = ["observability", "sqlx-postgres"] }
 jiff.workspace = true
 jiff-sqlx.workspace = true
 metrics-util.workspace = true

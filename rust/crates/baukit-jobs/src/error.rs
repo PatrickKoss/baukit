@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use baukit_core::savepoint::TRANSACTION_ENDED;
+
 /// A durable job store error.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -105,6 +107,9 @@ pub fn database_error_without_values(error: &sqlx::Error) -> String {
         | sqlx::Error::PoolTimedOut
         | sqlx::Error::PoolClosed
         | sqlx::Error::WorkerCrashed => error.to_string(),
+        sqlx::Error::Protocol(text) if text == TRANSACTION_ENDED => {
+            format!("code that was lent a transaction ended it: {TRANSACTION_ENDED}")
+        }
         _ => "the database client rejected a query or a row".to_owned(),
     }
 }

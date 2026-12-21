@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use baukit_core::{clock::Timestamp, savepoint::require_open_transaction};
+use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
@@ -13,7 +13,7 @@ const LOAD_SQL: &str = "SELECT version, state, wrapped_key, state_changed_at FRO
 const REQUEST_SQL: &str = "UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1";
 const PREPARED_SQL: &str =
     "SELECT EXISTS (SELECT FROM baukit_data_keys WHERE ring = $1 AND state = 'prepared')";
-const BEGIN_SQL: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
+const BEGIN_SQL: &str = "BEGIN ISOLATION LEVEL READ COMMITTED; SAVEPOINT baukit_lent";
 const LIMITS_SQL: [&str; 3] = [
     "SET LOCAL lock_timeout = '10s'",
     "SET LOCAL statement_timeout = '30s'",
@@ -319,12 +319,17 @@ impl KeyRingStep for PostgresKeyRingStep {
         }
     }
 
-    async fn require_open(&mut self) -> Result<(), ManagedKeyError> {
-        Ok(require_open_transaction(&mut self.transaction).await?)
+    async fn require_open(&mut self, hook: &'static str) -> Result<(), ManagedKeyError> {
+        Ok(require_lent_transaction(&mut self.transaction)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(hook, %error, "a hook left a transaction that cannot commit");
+            })?)
     }
 
     async fn commit(mut self) -> Result<(), ManagedKeyError> {
-        self.require_open().await?;
+        self.require_open("KeyChangeLog::record or SealedRows::reseal")
+            .await?;
         Ok(self.transaction.commit().await?)
     }
 }

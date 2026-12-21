@@ -1,6 +1,7 @@
+use crate::lent::warn_of;
 use baukit_core::{
     clock::{Clock, SystemClock},
-    savepoint::{Savepoint, require_open_transaction},
+    savepoint::{BEGIN_LENT, Savepoint, lend_transaction, require_lent_transaction},
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -80,7 +81,7 @@ where
         check_count: u32,
     ) -> Result<(), DataSubjectError> {
         let jobs = PostgresJobStore::new(self.store.pool.clone());
-        let mut transaction = self.store.pool.begin().await?;
+        let mut transaction = self.store.pool.begin_with(BEGIN_LENT).await?;
         if !jobs
             .check_lease_held_in_transaction(
                 &mut transaction,
@@ -181,7 +182,9 @@ where
                     .await?;
             }
             let report = self.product.erase(transaction, subject).await?;
-            require_open_transaction(transaction).await?;
+            require_lent_transaction(transaction)
+                .await
+                .inspect_err(warn_of("DataSubjectProduct::erase"))?;
             operation.categories.extend(report.categories);
             operation.restrictions.extend(report.restrictions);
         }
@@ -319,10 +322,13 @@ where
         mut operation: OperationResource,
         subjects: &[LocalSubject],
     ) -> Result<(), DataSubjectError> {
+        lend_transaction(connection).await?;
         let mut categories = BTreeMap::new();
         for subject in subjects {
             let exported = product.export(connection, subject).await?;
-            require_open_transaction(connection).await?;
+            require_lent_transaction(connection)
+                .await
+                .inspect_err(warn_of("DataSubjectExportProduct::export"))?;
             for category in exported {
                 categories
                     .entry(category.name)
@@ -380,7 +386,9 @@ where
                 .record_in(connection, action, at)
                 .await
                 .map_err(|_| DataSubjectError::Database)?;
-            require_open_transaction(connection).await?;
+            require_lent_transaction(connection)
+                .await
+                .inspect_err(warn_of("TransactionalAuditEvents::record_in"))?;
         }
         Ok(())
     }
