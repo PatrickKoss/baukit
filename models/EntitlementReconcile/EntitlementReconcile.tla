@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-suite/src/platform/postgres.rs
 \* Guards: rust/crates/baukit-suite/src/platform/memory.rs
 \* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `s.rev > cache.rev` -> `s.rev # cache.rev`
-\* Synced: 1cfb24346d60b219823a202943819c7a1ffdfdfd
+\* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* The hub moves a subject's entitlement revision and sends one event per
    revision, which can arrive late, twice and out of order. Reads pull the
    current entitlement on a miss and store it some time later. An event pulls

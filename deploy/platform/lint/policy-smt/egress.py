@@ -13,7 +13,7 @@ address they carry.
 
 Guards: rust/crates/baukit-egress/src/policy.rs
 Mutant: rust/crates/baukit-egress/src/policy.rs: `(Ipv4Addr::new(100, 64, 0, 0), 10),` -> ``
-Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
+Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 """
 
 from __future__ import annotations
