@@ -1270,11 +1270,12 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                 "swiftshader_indirect",
                 "-feature",
                 features,
-                "-no-snapshot-load",
+                "-accel",
+                "off",
             ]
-            window = [*(["-no-window"] if headless == "1" else []), "-accel", "off"]
-            seeded = [*expected_args[4:-1], "-snapshot", snapshot, *window]
-            expected_args.extend(window)
+            window = ["-no-window"] if headless == "1" else []
+            seeded = [*expected_args[4:], "-snapshot", snapshot, *window]
+            expected_args.extend(["-no-snapshot-load", *window])
             *launches, rest = emulator_args.read_text().split("--\n")
             self.assertEqual(rest, "")
             self.assertEqual(
