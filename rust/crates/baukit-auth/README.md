@@ -163,18 +163,30 @@ last error. An issuer mismatch or an invalid document fails at once.
 without contacting the issuer. Use it in production.
 
 A JWKS is fresh for the cache TTL (300 seconds) and then usable for the stale
-grace (one hour, `with_jwks_stale_grace` or `with_jwks_stale_window`). Known key
-ids never wait on a fetch. Past the TTL one request refreshes the set and every
-other request keeps using the stale keys. An unknown key id forces a refresh at
-most once per cooldown across all key ids (30 seconds,
-`with_jwks_refresh_cooldown`) and otherwise fails with `UnknownKeyId`. The
-cooldown counts from the end of the last fetch. A fetch runs in its own task, so
-a client that disconnects does not stop it, and a request that needs its result
-waits for it. When it fails, those waiting requests get an error where
-`is_unavailable()` is true. A verifier shared by several tokio runtimes needs
-the runtime that started a fetch to be driven until that fetch ends, because
-callers on the other runtimes wait for it. Once the grace has passed and the
-issuer is still down, verification fails with an error where `is_unavailable()` is true, which the extractor answers with
+grace (one hour, `with_jwks_stale_grace` or `with_jwks_stale_window`). Past the
+TTL one request waits for the refresh and every other request with a known key
+id keeps using the stale keys. When the refresh fails, that request uses them
+too. An unknown key id forces a refresh at most once per cooldown across all key
+ids (30 seconds, `with_jwks_refresh_cooldown`) and otherwise fails with
+`UnknownKeyId`. The cooldown counts from the end of the last fetch.
+
+A fetch runs in its own task, so a client that disconnects does not stop it, and
+a request that needs its result waits for it. When it fails, every waiting
+request and every request that needs a fetch during the cooldown get that error:
+`is_unavailable()` for a timeout or a 5xx, `is_misconfigured()` for a 404 or an
+invalid document.
+
+At most 256 requests per verifier wait for a fetch, a quarter of the default
+concurrency limit of `baukit-http`. A request above that gets an error where
+`is_unavailable()` is true, so a provider that hangs cannot use up the server's
+concurrency. Keep that limit well above 256 when you lower it. A request waits
+for at most the request timeout plus 5 seconds. A fetch that takes longer counts
+as failed since it started, another fetch may replace it, and its late answer
+never overwrites a newer set. When the runtime that ran a fetch shuts down,
+requests on other runtimes start a new one without a cooldown.
+
+Once the grace has passed and the issuer is still down, verification fails with
+an error where `is_unavailable()` is true, which the extractor answers with
 `503 unavailable`. `auth_key_cache_requests_total{source="oidc",result}`
 counts lookups by `fresh`, `stale`, `fetched` and `failed`.
 
@@ -191,7 +203,11 @@ let key = cache.key_for(&kid).await?;
 
 `KeyLookupError::UnknownKeyId` means no current set has the id,
 `Fetch(error)` means the fetch failed with nothing usable cached, and
-`Unavailable` means a recent failure is still cooling down.
+`Unavailable` means a recent failure is still cooling down. One lookup per failed
+fetch gets the error, the others get `Unavailable`. So does a lookup above the
+bound of 256 waiting ones, or one that waited 15 seconds. The lookup that finds a
+stale key does not wait for the refresh. The cache needs a tokio runtime with
+time enabled.
 
 `Principal::authenticated_at()` returns the verified numeric `auth_time` as a
 UTC timestamp for OIDC, Clerk, and WorkOS tokens. A missing claim returns `None`,
