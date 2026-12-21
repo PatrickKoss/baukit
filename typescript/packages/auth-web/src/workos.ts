@@ -1,7 +1,7 @@
 import { retryableOnce } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { OidcError } from './oidc-errors.js';
-import type { ClearSessionOptions, SessionExpiredEvent } from './session-events.js';
+import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from './session-events.js';
 import { VendorSession } from './vendor-session.js';
 
 export interface WorkOsWebConfig {
@@ -79,9 +79,16 @@ export class WorkOsWebClient {
     this.local.clear(options);
   }
 
-  public async logout(): Promise<boolean> {
-    this.clearSession();
-    await (await this.loading()).signOut({ returnTo: this.config.redirectUri, navigate: false });
+  /**
+   * Signs out at WorkOS, then runs `onSignedOut`. When AuthKit has nothing to end the session with,
+   * it rejects with `logout_failed` and the account stays signed in.
+   */
+  public async logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+    const sdk = await this.loading();
+    await this.local.signOut(async () => {
+      await sdk.signOut({ returnTo: this.config.redirectUri, navigate: false });
+    });
+    await options.onSignedOut?.();
     return true;
   }
 }

@@ -238,12 +238,17 @@ export class NativeOidcClient {
     );
   }
 
-  /** Clears local state first, then makes a best-effort provider logout attempt. */
+  /** Clears local state, then tries the provider logout. Rejects and stays signed in when storage fails. */
   public async signOut(): Promise<SignOutResult> {
     await this.initialize();
     const session = this.currentSession;
     const idToken = session?.idToken;
-    await this.clearSession();
+    try {
+      await this.clearSession();
+    } catch (error) {
+      this.setCurrentSession(session);
+      throw error;
+    }
     await this.setForceLogin();
 
     if (session !== undefined && this.environment.protocol?.logout !== undefined) {

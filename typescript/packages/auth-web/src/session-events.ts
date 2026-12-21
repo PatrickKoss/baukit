@@ -33,6 +33,12 @@ export interface LogoutOptions {
    * control and can start a fresh login, as an account switch does. Defaults to `true`.
    */
   readonly endIdpSession?: boolean;
+  /**
+   * Runs after the session ended and before the page leaves for the sign-out page. Close the
+   * account's local data here, not before `logout()`: when the logout fails, the account is still
+   * signed in and this does not run.
+   */
+  readonly onSignedOut?: () => void | Promise<void>;
 }
 
 export interface SessionExpiredEvent {

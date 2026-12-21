@@ -114,16 +114,19 @@ export class ClerkNativeClient {
     return Promise.resolve();
   }
 
+  /** Ends the session at Clerk first. After `failed` the account is still signed in. */
   public async signOut(): Promise<SignOutResult> {
-    await this.clearSession();
     await this.ready;
-    if (this.port === undefined) return { providerLogout: 'unavailable' };
-    try {
-      await this.port.signOut();
-      return { providerLogout: 'completed' };
-    } catch {
-      return { providerLogout: 'failed' };
+    if (this.port !== undefined) {
+      this.transitions += 1;
+      try {
+        await this.port.signOut();
+      } catch {
+        return { providerLogout: 'failed' };
+      }
     }
+    await this.clearSession();
+    return { providerLogout: this.port === undefined ? 'unavailable' : 'completed' };
   }
 
   private setSession(session: OidcSession | undefined): void {

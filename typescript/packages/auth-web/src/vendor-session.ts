@@ -1,3 +1,4 @@
+import { OidcError } from './oidc-errors.js';
 import {
   sessionExpiredEvent,
   type ClearSessionOptions,
@@ -11,6 +12,7 @@ export class VendorSession {
   /** The user of the SDK session. `undefined` while nobody is signed in or after a local clear. */
   public user: string | undefined;
   public cleared = false;
+  private ending = false;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
   /** Lets the SDK session count again after a local clear. */
@@ -21,11 +23,24 @@ export class VendorSession {
 
   /** Takes the user the SDK reports and tells listeners when the one before is no longer signed in. */
   public follow(user: string | undefined): void {
-    if (this.cleared) return;
+    if (this.cleared || this.ending) return;
     const previous = this.user;
     this.user = user;
     if (previous === undefined || previous === user) return;
     this.notify(user === undefined ? 'signed_out' : 'account_changed');
+  }
+
+  /** Ends the session at the vendor first. When `end` rejects, the session goes on. */
+  public async signOut(end: () => Promise<void>): Promise<void> {
+    this.ending = true;
+    try {
+      await end();
+    } catch {
+      throw new OidcError('logout_failed', { retryable: true });
+    } finally {
+      this.ending = false;
+    }
+    this.clear();
   }
 
   public subscribe(listener: (event: SessionExpiredEvent) => void): () => void {

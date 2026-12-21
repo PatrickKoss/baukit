@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   clerkLoad: vi.fn<() => Promise<void>>(),
   clerkSignIn: vi.fn<() => Promise<void>>(),
   clerkSignOut: vi.fn<() => Promise<void>>(),
+  clerkNavigate: vi.fn<(to: string) => Promise<void>>(),
+  clerkSessions: [] as unknown[],
   getUser: vi.fn<() => { id: string } | undefined>(),
   getAccessToken: vi.fn<() => Promise<string>>(),
   workosSignIn: vi.fn<() => Promise<void>>(),
@@ -44,7 +46,17 @@ vi.mock('@clerk/clerk-js', () => ({
     }
     load = mocks.clerkLoad;
     redirectToSignIn = mocks.clerkSignIn;
-    signOut = mocks.clerkSignOut;
+    navigate = mocks.clerkNavigate;
+    get client() {
+      return { signedInSessions: mocks.clerkSessions };
+    }
+    /** Drops its own reference before it asks the server, as the SDK does. */
+    async signOut(onEnded: () => void) {
+      clerkReports(undefined);
+      await mocks.clerkSignOut();
+      onEnded();
+      clerkReports(null);
+    }
   },
 }));
 vi.mock('@workos-inc/authkit-js', () => ({
@@ -78,6 +90,8 @@ beforeEach(() => {
   });
   mocks.clerkSignIn.mockResolvedValue();
   mocks.clerkSignOut.mockResolvedValue();
+  mocks.clerkNavigate.mockResolvedValue();
+  mocks.clerkSessions = [];
   mocks.getUser.mockReturnValue({ id: 'user_123' });
   mocks.getAccessToken.mockResolvedValue('workos-token');
   mocks.workosSignIn.mockResolvedValue();
@@ -97,7 +111,7 @@ describe('Clerk browser contract', () => {
     await client.login();
     expect(mocks.clerkSignIn).toHaveBeenCalledWith({ signInForceRedirectUrl: 'https://app.test' });
     expect(await client.logout()).toBe(true);
-    expect(mocks.clerkSignOut).toHaveBeenCalledWith({ redirectUrl: 'https://app.test' });
+    expect(mocks.clerkNavigate).toHaveBeenCalledWith('https://app.test');
     expect(client.hasSession()).toBe(false);
     expect(mocks.clerkLoad).toHaveBeenCalledTimes(1);
   });
@@ -288,5 +302,68 @@ describe('another account in the vendor session', () => {
     expect(reasons).toEqual(['account_changed']);
     mocks.getAccessToken.mockResolvedValue('bob-token');
     await expect(client.accessToken()).resolves.toBe('bob-token');
+  });
+});
+
+describe('a vendor sign-out that fails', () => {
+  const clerk = () =>
+    new ClerkWebClient({ publishableKey: 'pk_test', redirectUri: 'https://app.test' });
+
+  async function signedInClerk() {
+    const client = clerk();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    await client.handleCallback();
+    return { client, reasons };
+  }
+
+  it.each([
+    ['answers an error', () => mocks.clerkSignOut.mockRejectedValueOnce(new Error('503'))],
+    ['is unreachable and the SDK hides it', () => mocks.clerkSessions.push('alice-session')],
+  ])('keeps the Clerk account when Clerk %s', async (_what, fail) => {
+    const { client, reasons } = await signedInClerk();
+    const onSignedOut = vi.fn();
+    fail();
+
+    await expect(client.logout({ onSignedOut })).rejects.toMatchObject({
+      code: 'logout_failed',
+      retryable: true,
+    });
+
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(mocks.clerkNavigate).not.toHaveBeenCalled();
+    expect(client.hasSession()).toBe(true);
+    await expect(client.accessToken()).resolves.toBe('clerk-token');
+    expect(reasons).toEqual([]);
+
+    const reloaded = clerk();
+    await expect(reloaded.handleCallback()).resolves.toBe(true);
+
+    mocks.clerkSessions = [];
+    await expect(client.logout({ onSignedOut })).resolves.toBe(true);
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it('forgets the kept Clerk session once Clerk reports nobody', async () => {
+    const { client, reasons } = await signedInClerk();
+    mocks.clerkSignOut.mockRejectedValueOnce(new Error('503'));
+    await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
+
+    clerkReports(null);
+
+    expect(client.hasSession()).toBe(false);
+    expect(reasons).toEqual(['signed_out']);
+  });
+
+  it('keeps the WorkOS account when AuthKit cannot end the session', async () => {
+    const client = new WorkOsWebClient({ clientId: 'client_app', redirectUri: 'https://app.test' });
+    await client.handleCallback();
+    mocks.workosSignOut.mockRejectedValueOnce(new Error('NoSessionError'));
+
+    await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
+
+    expect(client.hasSession()).toBe(true);
+    await expect(client.accessToken()).resolves.toBe('workos-token');
   });
 });

@@ -25,11 +25,27 @@ const accessToken = await auth.getAccessToken(); // send as `Authorization: Bear
 | ------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                   |
 | `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                   |
-| `logout(options?)`              | `POST /auth/session/logout`                                              | Signs out every tab, marks the next `login()` as `prompt=login`, then navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
+| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
 
 After a default `logout()` that resolves `true` the page is leaving for the IdP, so do not call
 `login()` or navigate. To switch accounts, call `logout({ endIdpSession: false })` and then
 `login()`; the forced `prompt=login` keeps the IdP from signing the old user back in.
+
+`logout()` waits as long as `Retry-After` says and repeats a 429 or 5xx twice. When the header is
+missing or hidden by CORS it waits one second, and it does not wait for more than five. A network
+error is not repeated. When the backend session did not end, `logout()` rejects with
+`logout_failed` and the account stays signed in, in every tab and after a reload. Show that, and let
+the person press sign out again. Close the account's local data in `onSignedOut`, never before
+`logout()`:
+
+```ts
+await auth.logout({ onSignedOut: () => localData.clear() });
+```
+
+`ClerkWebClient` and `WorkOsWebClient` follow the same rule. AuthKit forgets its session before it
+asks WorkOS and does not report a failed request, so there the account is signed out on this device
+while the session at WorkOS can go on. `clearSession()` ends only the local state and leaves the
+backend session open.
 
 Session calls are the only calls with `credentials: 'include'`. Each sends `X-Baukit-Session: 1`
 (`BROWSER_SESSION_HEADER`) and `cache: 'no-store'`. API calls should keep the default

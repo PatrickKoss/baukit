@@ -15,6 +15,7 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
+import { isRetryableStatus, sendLogout } from './logout-request.js';
 import { OidcClient, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
 import { requiredUrl } from './oidc-helpers.js';
@@ -41,8 +42,6 @@ const DEFAULT_REFRESH_LEEWAY_SECONDS = 30;
 const MS_PER_SECOND = 1000;
 const HTTP_NO_CONTENT = 204;
 const HTTP_UNAUTHORIZED = 401;
-const HTTP_TOO_MANY_REQUESTS = 429;
-const HTTP_SERVER_ERROR = 500;
 /** How long a tab that waited for the refresh lock waits for the winner's token. */
 export const SESSION_HANDOFF_TIMEOUT_MS = 2000;
 /** The refresh POST is aborted after this long so a hanging backend cannot hold the refresh lock. */
@@ -172,27 +171,23 @@ export class BrowserSessionClient {
   }
 
   /**
-   * Signs out every tab, ends the backend session and makes the next `login()` send
+   * Ends the backend session, then signs out every tab and makes the next `login()` send
    * `prompt=login`. By default it then navigates to the IdP end-session URL the backend returns
    * and resolves `true`; the page is leaving, so the caller must not start another navigation.
    * Pass `{ endIdpSession: false }` to stay on the page, for example before switching accounts.
+   *
+   * Repeats a 429 or 5xx twice. When the backend still did not end the session, it rejects with
+   * `logout_failed` and every tab stays signed in, also offline. A later call tries again.
    */
   public async logout(options: LogoutOptions = {}): Promise<boolean> {
-    this.clearSession();
     this.oidc.requireFreshLogin();
-    let response: Response;
-    try {
-      response = await this.post('logout');
-    } catch {
-      throw new OidcError('logout_failed', { retryable: true });
-    }
-    if (response.status === HTTP_NO_CONTENT) {
-      return false;
-    }
-    if (!response.ok) {
-      throw new OidcError('logout_failed', { status: response.status });
-    }
-    if (options.endIdpSession === false) {
+    const end = () => this.endBackendSession();
+    const locks = this.environment.locks;
+    const response = await (locks === undefined ? end() : locks.request(this.lockName, end));
+    this.countSession();
+    this.clearSession();
+    await options.onSignedOut?.();
+    if (response.status === HTTP_NO_CONTENT || options.endIdpSession === false) {
       return false;
     }
     const endSessionUrl = readEndSessionUrl(await readJson(response));
@@ -238,6 +233,29 @@ export class BrowserSessionClient {
       this.oidc.confirmFreshLogin();
     }
     return true;
+  }
+
+  /** Rejects unless the backend ended the session of the account this tab shows. */
+  private async endBackendSession(): Promise<Response> {
+    const subject = this.subject;
+    const sameAccount = () => this.subject === undefined || this.subject === subject;
+    let response: Response;
+    try {
+      response = await sendLogout({
+        send: (signal) => this.post('logout', undefined, signal),
+        now: () => this.environment.now(),
+        sameAccount,
+      });
+    } catch {
+      throw new OidcError('logout_failed', { retryable: true });
+    }
+    if (!response.ok || !sameAccount()) {
+      throw new OidcError('logout_failed', {
+        status: response.status,
+        retryable: isRetryableStatus(response.status),
+      });
+    }
+    return response;
   }
 
   private coordinatedRefresh(requestedAt: number): Promise<string | undefined> {
@@ -324,10 +342,7 @@ export class BrowserSessionClient {
       subject: issued.subject,
     };
     const accountChanged = this.remember(session);
-    this.environment.localStorage.setItem(
-      this.generationStorageKey,
-      String(this.sessionGeneration() + 1),
-    );
+    this.countSession();
     const hint = this.account();
     if (options.newSignIn || hint?.subject !== session.subject) {
       const next: AccountHint = { subject: session.subject, signedInAt: this.environment.now() };
@@ -377,7 +392,15 @@ export class BrowserSessionClient {
     this.notify(signedOutEvent(message));
   }
 
-  /** Counts sessions issued in any tab; it holds no token or expiry. */
+  /** Tells a tab that waits for the lock that a session message is on its way. */
+  private countSession(): void {
+    this.environment.localStorage.setItem(
+      this.generationStorageKey,
+      String(this.sessionGeneration() + 1),
+    );
+  }
+
+  /** Counts sessions issued or ended in any tab; it holds no token or expiry. */
   private sessionGeneration(): number {
     const value = Number(this.environment.localStorage.getItem(this.generationStorageKey));
     return Number.isSafeInteger(value) ? value : 0;
@@ -458,10 +481,6 @@ function refreshLeewayMs(seconds = DEFAULT_REFRESH_LEEWAY_SECONDS): number {
     throw new RangeError('OIDC refresh leeway must be a non-negative number.');
   }
   return seconds * MS_PER_SECOND;
-}
-
-function isRetryableStatus(status: number): boolean {
-  return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 }
 
 async function readJson(response: Response): Promise<unknown> {

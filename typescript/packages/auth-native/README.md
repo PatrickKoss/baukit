@@ -44,7 +44,7 @@ const cancel = scheduleTokenRenewal({
 
 `subscribeSessionExpired()` reports `refresh_rejected`, `refresh_unavailable`, or `profile_erased`. On a backend 401 with code `profile_erased`, call `clearSession({ reason: 'profile_erased' })`. It clears the local session and emits the reason once per call. Add `erased` with the profile and account of the refused request, and the event carries it to the code that erases local data. Plain `clearSession()` emits nothing. OIDC persists a force-login marker under `storageKeyPrefix`, so the next `signIn()` requests `prompt=login` even after a reload. A failed or cancelled login keeps the marker; a successful sign-in removes it. Fresh authentication gives the provider a new `auth_time` for profile re-onboarding.
 
-`signOut()` deletes the local session before provider interaction. It then attempts the discovered end-session endpoint. A missing, cancelled, or failing provider logout persists a fail-safe flag so the next `signIn()` includes `prompt=login`; that flag is removed only after provider logout or a later successful sign-in. Corrupt secure-storage state, including sessions without `issuedAt`, is deleted and treated as signed out.
+`signOut()` deletes the local session before provider interaction. When secure storage fails, it rejects and the account stays signed in, because the stored refresh token would sign it in again after a restart. It then attempts the discovered end-session endpoint. A missing, cancelled, or failing provider logout persists a fail-safe flag so the next `signIn()` includes `prompt=login`; that flag is removed only after provider logout or a later successful sign-in. Corrupt secure-storage state, including sessions without `issuedAt`, is deleted and treated as signed out.
 
 Use `safeAuthErrorMessage(error)` at UI boundaries. Errors contain only allowlisted library codes/messages and optional HTTP status numbers. Provider bodies, authorization codes, tokens, and adapter exception messages are never copied into errors or logs.
 
@@ -168,6 +168,11 @@ JSON public-client API. It stores refresh tokens in secure storage and clears
 them before ending the provider session. No API key belongs in the app.
 Provider clients share `initialize`, `session`, `subscribe`, `accessToken`,
 `signIn`, `signOut`, `clearSession` and `subscribeSessionExpired` with OIDC.
+
+Clerk keeps its session on its own servers and in the SDK's token cache, so
+`signOut()` ends it there first. When Clerk cannot be reached, the result is
+`{ providerLogout: 'failed' }` and `session()` still returns the account. Show
+the failure and let the person try again.
 
 Native WorkOS uses `NativeOidcClient` and inherits the persisted `prompt=login`
 request. Clerk emits `profile_erased` and clears the local session, but its SDK

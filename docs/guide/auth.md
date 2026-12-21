@@ -109,7 +109,9 @@ The routes live under `/auth/session`:
   sign in again.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
   when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
-  old cookie could not refresh any more, the answer is `204` without the URL.
+  old cookie could not refresh any more, the answer is `204` without the URL. The browser client
+  signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
+  says so.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 
