@@ -4,6 +4,15 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A rotation pass fails when the `KeyChangeLog` or `SealedRows` of the product returned `Ok` after a failed database statement. Before, PostgreSQL rolled the step back unnoticed, so a hidden error in the log made the pass repeat the same key change forever, and one in `reseal` made it count rows that it had not resealed.
+
+### Added
+
+- `PostgresCredentialVault::store_in` stores in the caller's transaction, and `erase_owner_credentials` belongs in the product erasure. A refresh job stores through `PostgresErasureStore::begin_guarded_write` with the time taken before it loaded the credential. It never calls `load` or `store` while that transaction is open, because both take a second connection.
+- The docs of the migration constant show the owner foreign key with `ON DELETE CASCADE` that a product adds in its own migration.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

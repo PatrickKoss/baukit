@@ -254,6 +254,15 @@ the check and a later write. Open product writes with
 `with_write_fence(WriteFence::new(store, subject, authenticated_at), next)` and open
 writes with `begin_fenced_write(&pool)`. Both hold the subject lock until commit.
 
+Commit one fenced write before the same request opens the next. A second one waits for the first,
+and the request waits for itself until `lock_timeout`. baukit logs a warning when it sees that. The
+consent store and the suite services open fenced writes of their own, so the rule covers calls to
+them. `try_begin_fenced_write(&pool)` returns `None` instead of waiting, for a cache that can skip
+its write. `lock_and_check_erased(connection, subject)` tells an event handler whether the subject
+was ever erased and holds the subject lock until its transaction ends.
+
+The [privacy guide](../../../docs/guide/privacy.md) lists the baukit writes that check the fence and shows a job that does.
+
 ## Re-onboarding
 
 A fenced subject is admitted only when its verified `auth_time` is present,

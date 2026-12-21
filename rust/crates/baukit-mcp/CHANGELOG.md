@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- An outage of the key set logs one error line per key fetch, or per minute and cause, with `baukit_auth::VerificationFailureLog`. The single request logs at debug.
+- While the key set answers `404`, every request answers `500` until the next fetch. Before, only the request that fetched did, and the others answered `503`.
+- The first `401` challenge and `scopes_supported` name only the scopes of read-only tools, resources and prompts, plus `McpConfig::required_scopes`. A server with only write tools still names all its scopes, and the `403` for a tool still names that tool's scopes. Call `McpServices::with_initial_scopes` when clients should ask for write access at the first sign-in.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Fixed
+
+- A call for a token never gets the token of a session that began later.
+- `logout()` of `BrowserSessionClient` ends the backend session first and signs out this tab and the others only when that worked. It repeats a 429 or 5xx twice and waits as long as `Retry-After` says, up to 5 seconds. When the session did not end, it rejects with `logout_failed` and the account stays signed in, in this tab, in the other tabs and after a reload. Before, the app looked signed out while the session went on. `ClerkWebClient` and `WorkOsWebClient` follow the same order. AuthKit for WorkOS does not report a failed logout request, so there the session at WorkOS can go on while this device is signed out.
+- A second `logout()` during a running one gets its result, and only the first `onSignedOut` runs. With WorkOS the second call rejected although the account was signed out.
+- When another account signs in before the logout is done, also between two attempts, `logout()` resolves `false` and that account stays signed in. `onSignedOut` does not run then, because the listeners already got `account_changed`. Do not sign the app out after `logout()` returns, only in `onSignedOut`.
+
+### Changed
+
+- One logout attempt lasts 20 seconds at most. `BrowserSessionClient.logout()` settles within 45 seconds, which includes the wait for another tab that refreshes or signs out, but not your `onSignedOut`. The Clerk and WorkOS web clients wait 10 seconds for the SDK to load and 10 for its sign-out. Show that the sign-out is running and disable the button until `logout()` settles.
+- Tests that mock the Clerk web SDK need `addListener`, `navigate` and `client: { signedInSessions: [] }` on the mock.
+- The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+
+### Added
+
+- `logout({ onSignedOut })`. It runs after the session ended and before the page leaves. Close local data and mark the app signed out there, not before `logout()`. A product that keeps the old order looks signed out after a failed logout and is signed in again on reload. Show an error when `logout()` rejects. The changelog of the generated web and mobile apps lists the files to copy.
+- `ClerkWebClient` and `WorkOsWebClient` emit `account_changed`, and Clerk also `signed_out`. Handle `account_changed` by closing the old account's data and loading the profile again, not as a sign-out.
+- `clearSession({ reason: 'profile_erased', erased })`. The event carries `erased`. In `onProfileErased` pass `erased: { profileId: context.subject, account: context.refusedAccount }`, and after an account deletion in the app `erased: { profileId }`. Without `erased`, other tabs now get `signed_out` instead of `profile_erased` and keep their local data.
+
 ## 0.51.3
 
 ### Patch Changes

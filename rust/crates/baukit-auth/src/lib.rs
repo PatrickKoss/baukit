@@ -84,7 +84,9 @@ pub mod browser_session;
 pub mod client_auth;
 mod config;
 mod decision_metrics;
+mod failure_log;
 mod kernels;
+mod key_flight;
 pub mod key_set_cache;
 mod oidc_http;
 #[cfg(feature = "sqlx-postgres")]
@@ -111,6 +113,7 @@ pub use config::{
     CLERK_SIGN_IN_TIME_CLAIM, OidcConfig, OidcConfigError, PrincipalClaimMapping, SigningAlgorithm,
 };
 pub use decision_metrics::AUTH_DECISIONS_TOTAL;
+pub use failure_log::VerificationFailureLog;
 pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
@@ -132,6 +135,10 @@ pub use verifier::{
 /// Copy this SQL into a product migration; do not execute it dynamically during
 /// application startup. Then add the product's owner foreign key with
 /// `ON DELETE CASCADE`, as the file's header describes.
+///
+/// Without this key, a token created by a request that ends after the erasure
+/// stays in the table. Without the key, call `insert_api_token` on the connection
+/// of a `baukit_erasure::begin_fenced_write` transaction.
 pub const POSTGRES_API_TOKENS_MIGRATION_SQL: &str =
     include_str!("../migrations/0001_baukit_auth_api_tokens.sql");
 

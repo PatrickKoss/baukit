@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
 
-/// Claims the due probe of a disabled link. Only one caller wins; the claim
+/// Claims the due or abandoned probe of a disabled link. Only one caller wins; the claim
 /// moves `next_probe_at` before the peer call.
 pub(super) async fn claim(
     store: &PostgresSuiteLinkStore,
@@ -15,7 +15,7 @@ pub(super) async fn claim(
 ) -> Result<bool, SuiteStoreError> {
     let mut tx = store.begin_transaction().await?;
     let link = store.link_for_update(&mut tx, owner, id).await?;
-    if !link.probe_due(now) {
+    if !link.probe_claimable(now) {
         return Ok(false);
     }
     let claimed = claim_probe(DeliveryState::from(&link), now);

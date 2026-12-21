@@ -4,6 +4,10 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Redis Sentinel fixture publishes every node on the host and announces it on `127.0.0.1`, so it works with a rootless Docker daemon.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

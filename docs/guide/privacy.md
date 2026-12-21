@@ -87,6 +87,89 @@ The fence works only when product code checks it:
 Pass `principal.authenticated_at()` to all of them. The template's middleware is the
 working example.
 
+### Which baukit writes check the fence
+
+These writes open with `begin_fenced_write` themselves. Inside `with_write_fence`, one that
+starts after the erasure stores nothing:
+
+| Write | Answer after the erasure |
+|---|---|
+| `PostgresConsentStore::record` | 401 `profile_erased` |
+| suite link, exchange and revoke | 404. The next request gets 401 `profile_erased` from the fence |
+| `PostgresEntitlementCache` in a read | the read returns the entitlements it pulled and stores no new row |
+
+They open a transaction of their own and hold the subject lock until it commits. Do not call the
+consent store or the suite services while a fenced write of the same request is open. The second
+write would wait for the first one until `lock_timeout`. It logs the warning
+`a fenced write waits for another open fenced write of the same request` before it waits. Commit
+your own write first. The entitlement cache never waits: if the lock is taken, it updates an
+existing row and creates none.
+
+The consent, suite and entitlement tables have to be reachable through the pool of the
+`PostgresErasureStore` in the scope, because the write runs on a connection of that pool.
+
+Entitlement events arrive without a request, so they have no scope. Build the cache with
+`PostgresEntitlementCache::new(pool).with_erasure_fence(erasures)`. An event for a subject that
+was ever erased then creates no row and counts as handled. The suite subject has to be the
+erased subject or one that `ProductErasure::further_subjects` returns.
+
+### Jobs and refreshes
+
+A job has no request either. Give it the time it was created as its login time. Then an erasure
+after that moment refuses its writes, also when the user has come back since:
+
+```rust,ignore
+let started = Timestamp::now();
+
+let secrets = vault.load(owner_id, scope_id).await?;
+reject_fenced_subject(&erasures, subject, Some(started)).await?;
+
+let fresh = provider.refresh(&secrets).await?;
+
+vault_keys.active_keys().await?;
+let mut write = erasures.begin_guarded_write(subject, Some(started)).await?;
+vault.store_in(&mut write, owner_id, scope_id, &fresh).await?;
+write.commit().await?;
+```
+
+Check the fence after the load. When it passes, the credentials are from before any erasure, so
+the job never spends a refresh token that the user stored after coming back. The guarded write
+refuses the result when an erasure ran during the provider call.
+
+Take `started` before the job loads the old credentials, and pass the same value both times. With
+`Timestamp::now()` in the second call, a refresh that ends after the erasure would look like a
+login after it. `started` comes from the host and the time of the erasure from the database, so
+keep both clocks in sync. A durable job passes the `created_at` it was enqueued with.
+
+Never call `vault.load` or `vault.store` while a guarded write is open. They take a second
+connection from the pool, and as many parallel jobs as the pool has connections would then wait
+for each other. `store_in` writes on the connection of the transaction. `active_keys` loads the
+vault's keys before it opens, so that `store_in` needs no second connection either.
+
+`PostgresCredentialVault::store` opens its own transaction and does not check the fence.
+
+### Tables that need a foreign key
+
+Some stores do not know the subject, so they cannot check the fence. In your own
+migration, add a foreign key to your owner table with `ON DELETE CASCADE`. The Rust docs of each
+migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
+
+| Table | Without the key |
+|---|---|
+| `baukit_credentials` | the credentials stay unless `ProductErasure` calls `erase_owner_credentials`, and a late `store` writes them again |
+| `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
+| `api_tokens` | a token created by a late request stays in the table |
+
+With the key, the late insert fails because the owner is gone. For API tokens you can also call
+`insert_api_token` on the connection of a `begin_fenced_write` transaction.
+
+`oauth_states` has no owner key, because its `user_id` is text that the product chooses. A row
+that a request starts just before the erasure can outlive it until `expires_at`, 10 minutes by
+default. The maintenance run then deletes it. Until then it holds the user id, the provider, the
+redirect, the PKCE verifier and hashes of the state and the cookie. To remove it with the account,
+run `DELETE FROM oauth_states WHERE user_id = $1` in `ProductErasure`. A callback that completes
+after the erasure has to store its tokens in a guarded write, as above.
+
 `ProductErasure` is the product's callback. `ErasureService::erase` calls it in the
 erasure's unit of work to delete the owned rows. On PostgreSQL that is a `PgUnitOfWork`,
 and `work.connection()` is the erasure transaction. The contract's deletion inventory lists
@@ -118,7 +201,9 @@ hooks, then `eraseServerProfile`, then `eraseLocalPartition` and finally `signOu
 confirmed server failure stops before local deletion. A timeout does not count as a
 failure, because the server may have committed. The client supplies the idempotency key.
 After a `profile_erased` response, shared SSO clients force a fresh login. The auth-web and
-auth-native adapters do that with `clearSession({ reason: 'profile_erased' })`.
+auth-native adapters do that with `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
+refused profile and account, so the device erases only that partition, also after an app restart. See
+[local data ownership](../platform/local-data-ownership-contract.md).
 
 ## Mount the data subject API
 

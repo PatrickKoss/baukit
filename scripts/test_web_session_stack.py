@@ -22,8 +22,24 @@ MCP_SPEC = importlib.util.spec_from_file_location("mcp_remote_smoke_shared", MCP
 assert MCP_SPEC is not None and MCP_SPEC.loader is not None
 MCP = importlib.util.module_from_spec(MCP_SPEC)
 MCP_SPEC.loader.exec_module(MCP)
+SMOKE_TEMPLATE = (
+    SCRIPT.parents[1] / "templates" / "backend" / "__auth__" / "backend" / "image-smoke.env"
+)
 PORTS = STACK.FixturePorts(api=8180, ops=9190, keycloak=8181)
 PG_URL = "postgres://postgres:postgres@127.0.0.1:5432/postgres"
+
+
+def write_smoke_environment(fixture: Path, content: str) -> None:
+    (fixture / "backend").mkdir(parents=True, exist_ok=True)
+    (fixture / "backend" / "image-smoke.env").write_text(content, encoding="utf-8")
+
+
+def render_smoke_environment(template: str, provider: str) -> str:
+    before, conditional = template.split("{% if context.auth_oidc %}")
+    keycloak, rest = conditional.split("{% else %}")
+    hosted, after = rest.split("{% endif %}", 1)
+    branch = keycloak if provider == "oidc" else hosted
+    return (before + branch + after).replace("{{ context.app_env }}", "APP")
 
 
 def _start_fake_keycloak(
@@ -149,7 +165,7 @@ class WebSessionStackTest(unittest.TestCase):
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    image: localhost/baukit-playwright-python:", stack)
         self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:", stack)
-        self.assertIn("--no-install-recommends python3", stack)
+        self.assertIn("COPY --from=docker.io/library/python:", stack)
 
     def test_binaries_follow_the_cargo_target_directory(self) -> None:
         fixture = Path("/repo/fixture")
@@ -162,14 +178,15 @@ class WebSessionStackTest(unittest.TestCase):
 
     def test_only_the_keycloak_flavor_keeps_its_admin_secret_and_completes_erasure(self) -> None:
         cases = (
-            ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed", None),
-            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "pending", "stack-test-placeholder"),
+            ("oidc", "completed", None),
+            ("clerk", "pending", "stack-test-placeholder"),
+            ("workos", "pending", "stack-test-placeholder"),
         )
-        for compose, state, secret in cases:
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+        template = SMOKE_TEMPLATE.read_text(encoding="utf-8")
+        for provider, state, secret in cases:
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as temporary:
                 fixture = Path(temporary) / "app"
-                fixture.mkdir()
-                (fixture / "compose.yaml").write_text(compose)
+                write_smoke_environment(fixture, render_smoke_environment(template, provider))
                 with patch.dict(STACK.os.environ, {}, clear=True):
                     environment = STACK.backend_environment(fixture, PORTS)
                 self.assertEqual(STACK.erasure_state(fixture), state)
@@ -361,10 +378,7 @@ class WebSessionStackTest(unittest.TestCase):
             (web / "dist" / "index.html").write_text("<!doctype html>\n", encoding="utf-8")
             (web / "scripts").mkdir(parents=True)
             (web / "scripts" / "serve-dist.mjs").write_text("// server\n", encoding="utf-8")
-            (fixture / "compose.yaml").write_text(
-                "    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n",
-                encoding="utf-8",
-            )
+            write_smoke_environment(fixture, "APP__AUTH__AUDIENCE=app-backend\n")
             started_commands: list[list[str]] = []
 
             def fake_start(command: list[str], **_kwargs: object) -> MagicMock:
@@ -482,10 +496,7 @@ class WebSessionStackTest(unittest.TestCase):
             temp_root = Path(temporary)
             fixture = temp_root / "demo-app"
             (fixture / "keycloak").mkdir(parents=True)
-            (fixture / "compose.yaml").write_text(
-                "    DEMO_APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n",
-                encoding="utf-8",
-            )
+            write_smoke_environment(fixture, "DEMO_APP__AUTH__AUDIENCE=demo-app-backend\n")
             (fixture / "keycloak" / "realm.json").write_text(
                 json.dumps({"realm": "demo-app", "enabled": True}),
                 encoding="utf-8",

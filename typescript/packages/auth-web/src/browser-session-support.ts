@@ -1,7 +1,13 @@
 import { isRecord } from '@baukit/type-guards';
 
 import { browserOidcEnvironment, type OidcClientEnvironment } from './oidc-client.js';
-import type { SessionExpiredReason } from './session-events.js';
+import {
+  sessionExpiredEvent,
+  type ErasedProfile,
+  type SessionAccount,
+  type SessionExpiredEvent,
+  type SessionExpiredReason,
+} from './session-events.js';
 
 /** The part of the Web Locks API the session client needs. */
 export interface SessionLocks {
@@ -43,9 +49,14 @@ export type SignedOutReason = Exclude<SessionExpiredReason, 'account_changed'>;
 
 export type SignedOutCause = SignedOutReason | 'cleared';
 
-export type SessionMessage =
-  | ({ readonly type: 'session' } & IssuedSession)
-  | { readonly type: 'signed-out'; readonly cause: SignedOutCause };
+export interface SignedOutMessage {
+  readonly type: 'signed-out';
+  readonly cause: SignedOutCause;
+  /** The profile that ended the session. Tabs of an older version ignore it. */
+  readonly erased?: ErasedProfile;
+}
+
+export type SessionMessage = ({ readonly type: 'session' } & IssuedSession) | SignedOutMessage;
 
 const SIGNED_OUT_CAUSES: readonly string[] = [
   'refresh_rejected',
@@ -96,9 +107,59 @@ export function readSessionMessage(value: unknown): SessionMessage | undefined {
   }
   const cause = value['cause'];
   if (value['type'] === 'signed-out' && typeof cause === 'string') {
-    return isSignedOutCause(cause) ? { type: 'signed-out', cause } : undefined;
+    const erased = readErasedProfile(value['erased']);
+    return isSignedOutCause(cause)
+      ? { type: 'signed-out', cause, ...(erased === undefined ? {} : { erased }) }
+      : undefined;
   }
   return undefined;
+}
+
+/**
+ * An erasure goes out as `cleared`. A tab of an older version erases its own last profile on
+ * `profile_erased`, which can be another one than the erased profile.
+ */
+export function signedOutMessage(
+  reason: SignedOutReason,
+  erased?: ErasedProfile,
+): SignedOutMessage {
+  if (reason !== 'profile_erased') return { type: 'signed-out', cause: reason };
+  return { type: 'signed-out', cause: 'cleared', ...(erased === undefined ? {} : { erased }) };
+}
+
+/** Reports an erasure only when the message names the profile. The sending tab erases its data. */
+export function signedOutEvent({ cause, erased }: SignedOutMessage): SessionExpiredEvent {
+  if (erased !== undefined) return sessionExpiredEvent('profile_erased', erased);
+  const isUnnamed = cause === 'cleared' || cause === 'profile_erased';
+  return sessionExpiredEvent(isUnnamed ? 'signed_out' : cause);
+}
+
+function readErasedProfile(value: unknown): ErasedProfile | undefined {
+  if (!isRecord(value)) return undefined;
+  const profileId = readText(value['profileId']);
+  const account = readSessionAccount(value['account']);
+  if (profileId === undefined && account === undefined) return undefined;
+  return {
+    ...(profileId === undefined ? {} : { profileId }),
+    ...(account === undefined ? {} : { account }),
+  };
+}
+
+function readSessionAccount(value: unknown): SessionAccount | undefined {
+  if (!isRecord(value)) return undefined;
+  const issuer = readText(value['issuer']);
+  const subject = readText(value['subject']);
+  const tokenId = readText(value['tokenId']);
+  const tokenIssuedAt = value['tokenIssuedAt'];
+  if (issuer === undefined || subject === undefined || tokenId === undefined) return undefined;
+  if (typeof tokenIssuedAt !== 'number' || !Number.isSafeInteger(tokenIssuedAt)) return undefined;
+  const sessionId = readText(value['sessionId']);
+  const session = sessionId === undefined ? {} : { sessionId };
+  return { issuer, subject, tokenIssuedAt, tokenId, ...session };
+}
+
+function readText(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
 export function readAccountHint(raw: string | null): AccountHint | undefined {

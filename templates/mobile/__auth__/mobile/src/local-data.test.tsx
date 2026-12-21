@@ -1,6 +1,6 @@
 import { act, render, renderHook, waitFor } from '@testing-library/react-native';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import type { PersistenceSession } from '@baukit/data-contracts/react';
 
 const mockSecureStore = new Map<string, string>();
 function mockValidateSecureStoreKey(key: string): void {
@@ -106,11 +106,6 @@ import {
   useAuthenticatedLocalData,
 } from './local-data';
 
-interface Session {
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-}
-
 interface LocalDataProbeProps {
   readonly onRender: (localData: AuthenticatedLocalData) => void;
 }
@@ -120,12 +115,12 @@ function LocalDataProbe({ onRender }: LocalDataProbeProps) {
   return null;
 }
 
-async function renderLocalData(initial: Session) {
+async function renderLocalData(initial: PersistenceSession) {
   let latest: AuthenticatedLocalData | undefined;
   const record = (localData: AuthenticatedLocalData) => {
     latest = localData;
   };
-  const tree = (session: Session) => (
+  const tree = (session: PersistenceSession) => (
     <AuthenticatedLocalDataProvider {...session}>
       <LocalDataProbe onRender={record} />
     </AuthenticatedLocalDataProvider>
@@ -138,13 +133,16 @@ async function renderLocalData(initial: Session) {
         return latest;
       },
     },
-    rerender: (session: Session) => rendered.rerender(tree(session)),
+    rerender: (session: PersistenceSession) => rendered.rerender(tree(session)),
     unmount: rendered.unmount,
   };
 }
 
 async function renderReady(subject: string) {
-  const rendered = await renderLocalData({ profileId: subject, sessionExpiredReason: undefined });
+  const rendered = await renderLocalData({
+    profileId: subject,
+    sessionExpiredReason: undefined,
+  });
   await waitFor(() => {
     expect(rendered.result.current.state.status).toBe('ready');
   });
@@ -263,6 +261,23 @@ describe('authenticated local data', () => {
       expect(registry).not.toContain(state.partition.subject);
     },
   );
+
+  it('keeps the database of the account before when the next one is erased', async () => {
+    const { result, rerender } = await renderReady('profile-before');
+    await rerender({ profileId: undefined, sessionExpiredReason: undefined });
+
+    await rerender({
+      profileId: undefined,
+      sessionExpiredReason: 'profile_erased',
+      erased: { profileId: 'profile-erased' },
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('signed-out');
+    });
+    expect(mockDeleteDatabase).not.toHaveBeenCalled();
+    expect(storedRegistry()).toContain('profile-before');
+  });
 
   it('preserves ownership and reports a failed expiry deletion', async () => {
     const { result, rerender } = await renderReady('profile-delete-failed');

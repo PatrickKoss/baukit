@@ -9,17 +9,19 @@ use axum::{
 
 use tracing::Instrument as _;
 
-use crate::{IdentityVerifier, Principal, VerificationError};
+use crate::{IdentityVerifier, Principal, VerificationError, VerificationFailureLog};
 
 /// Cloneable Axum state holding a provider-neutral identity verifier.
 pub struct AuthState<V> {
     verifier: Arc<V>,
+    failures: Arc<VerificationFailureLog>,
 }
 
 impl<V> Clone for AuthState<V> {
     fn clone(&self) -> Self {
         Self {
             verifier: Arc::clone(&self.verifier),
+            failures: Arc::clone(&self.failures),
         }
     }
 }
@@ -28,17 +30,17 @@ impl<V: IdentityVerifier> AuthState<V> {
     /// Creates extractor state from any identity-verifier adapter.
     #[must_use]
     pub fn new(verifier: V) -> Self {
-        crate::decision_metrics::describe();
-        Self {
-            verifier: Arc::new(verifier),
-        }
+        Self::from_shared(Arc::new(verifier))
     }
 
     /// Creates extractor state from an already shared verifier adapter.
     #[must_use]
     pub fn from_shared(verifier: Arc<V>) -> Self {
         crate::decision_metrics::describe();
-        Self { verifier }
+        Self {
+            verifier,
+            failures: Arc::new(VerificationFailureLog::new()),
+        }
     }
 
     /// Returns the verifier.
@@ -90,7 +92,7 @@ pub async fn establish_principal<V: IdentityVerifier>(
         return next.run(request).await;
     }
     let token = bearer_token(request.headers());
-    match authenticate(auth.verifier.as_ref(), token, AuthRejection::InvalidToken).await {
+    match authenticate(&auth, token, AuthRejection::InvalidToken).await {
         Ok(principal) => {
             baukit_core::capture::record_subject(principal.subject());
             request.extensions_mut().insert(principal);
@@ -189,12 +191,8 @@ impl<S: HasAuthState> FromRequestParts<S> for Principal {
             return Ok(principal.clone());
         }
         let token = bearer_token(&parts.headers);
-        let principal = authenticate(
-            state.auth_state().verifier.as_ref(),
-            token,
-            AuthRejection::Unauthenticated,
-        )
-        .await?;
+        let principal =
+            authenticate(state.auth_state(), token, AuthRejection::Unauthenticated).await?;
         baukit_core::capture::record_subject(principal.subject());
         parts.extensions.insert(principal.clone());
         Ok(principal)
@@ -204,7 +202,7 @@ impl<S: HasAuthState> FromRequestParts<S> for Principal {
 /// Verifies `token` inside an `authenticate` span and records the decision.
 /// `missing` is the rejection for a request without a usable bearer token.
 async fn authenticate<V: IdentityVerifier>(
-    verifier: &V,
+    auth: &AuthState<V>,
     token: Option<&str>,
     missing: AuthRejection,
 ) -> Result<Principal, AuthRejection> {
@@ -216,10 +214,10 @@ async fn authenticate<V: IdentityVerifier>(
     async {
         let result = match token {
             None => Err(missing),
-            Some(token) => verifier
-                .verify(token)
-                .await
-                .map_err(log_verification_failure),
+            Some(token) => auth.verifier.verify(token).await.map_err(|error| {
+                auth.failures.record(&error);
+                AuthRejection::from(error)
+            }),
         };
         crate::decision_metrics::record(&result);
         result
@@ -232,15 +230,6 @@ fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let token = value.strip_prefix("Bearer ")?;
     (!token.is_empty() && !token.contains(char::is_whitespace)).then_some(token)
-}
-
-fn log_verification_failure(error: VerificationError) -> AuthRejection {
-    if error.is_unavailable() || error.is_misconfigured() {
-        tracing::error!(error = %error, "identity verification infrastructure failed");
-    } else {
-        tracing::debug!(error = %error, "bearer authentication failed");
-    }
-    AuthRejection::from(error)
 }
 
 impl From<VerificationError> for AuthRejection {
@@ -304,6 +293,7 @@ mod tests {
                 "expired" => Err(VerificationError::Expired),
                 "unavailable" => Err(VerificationError::Unavailable),
                 "misconfigured" => Err(VerificationError::DiscoveryIssuerMismatch),
+                "key-set-timeout" => Err(VerificationError::JwksTimeout),
                 _ => Err(VerificationError::MalformedToken),
             })
         }
@@ -558,8 +548,8 @@ mod tests {
         assert_eq!(verifier.calls(), 1);
     }
 
-    #[test]
-    fn verification_logs_never_contain_the_bearer_token() {
+    #[tokio::test]
+    async fn a_flood_of_failures_logs_each_infrastructure_cause_once_without_the_token() {
         #[derive(Clone)]
         struct Captured(Arc<Mutex<Vec<u8>>>);
 
@@ -573,6 +563,7 @@ mod tests {
             }
         }
 
+        const REQUESTS: usize = 20;
         let output = Arc::new(Mutex::new(Vec::new()));
         let writer = Captured(Arc::clone(&output));
         let subscriber = tracing_subscriber::fmt()
@@ -582,49 +573,51 @@ mod tests {
             .with_max_level(tracing::Level::DEBUG)
             .with_writer(move || writer.clone())
             .finish();
-        let secret = "sensitive.token.value";
-
-        let rejection = baukit_test::with_capture(subscriber, || {
-            log_verification_failure(VerificationError::MalformedToken)
-        });
-        assert_eq!(rejection, AuthRejection::InvalidToken);
-
-        let output = String::from_utf8(output.lock().expect("capture lock").clone())
-            .expect("UTF-8 tracing output");
-        assert!(output.contains("bearer authentication failed"));
-        assert!(!output.contains(secret));
-
-        let infrastructure = Arc::new(Mutex::new(Vec::new()));
-        let writer = Captured(Arc::clone(&infrastructure));
-        let subscriber = tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_target(false)
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(move || writer.clone())
-            .finish();
-        baukit_test::with_capture(subscriber, || {
-            assert_eq!(
-                AuthRejection::from(VerificationError::Unavailable),
-                AuthRejection::Unavailable
-            );
-            assert!(infrastructure.lock().expect("capture lock").is_empty());
-            assert_eq!(
-                log_verification_failure(VerificationError::Unavailable),
-                AuthRejection::Unavailable
-            );
-            assert_eq!(
-                log_verification_failure(VerificationError::DiscoveryIssuerMismatch),
-                AuthRejection::Misconfigured
-            );
-        });
-        let output = String::from_utf8(infrastructure.lock().expect("capture lock").clone())
-            .expect("UTF-8 tracing output");
-        assert!(output.contains("ERROR identity verification infrastructure failed"));
-        assert!(output.contains("error=identity verification is temporarily unavailable"));
-        assert!(output.contains("error=OIDC discovery issuer did not match configuration"));
-        assert!(!output.contains("bearer authentication failed"));
-        assert!(!output.contains(secret));
+        let _guard = baukit_test::capture_default(subscriber);
+        let app = Router::new()
+            .route("/", get(handler))
+            .with_state(AuthState::new(AcceptFixture::new()));
+        for (token, status, error_line, error_lines) in [
+            (
+                "unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "identity verification is temporarily unavailable",
+                1,
+            ),
+            (
+                "misconfigured",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "OIDC discovery issuer did not match configuration",
+                1,
+            ),
+            (
+                "key-set-timeout",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "JWKS request timed out",
+                0,
+            ),
+            (
+                "sensitive.token.value",
+                StatusCode::UNAUTHORIZED,
+                "access token was malformed",
+                0,
+            ),
+        ] {
+            for _ in 0..REQUESTS {
+                let request = Request::builder()
+                    .uri("/")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("request");
+                let response = app.clone().oneshot(request).await.expect("response");
+                assert_eq!(response.status(), status, "{token}");
+            }
+            let logs = std::mem::take(&mut *output.lock().expect("capture lock"));
+            let logs = String::from_utf8(logs).expect("UTF-8 tracing output");
+            assert_eq!(logs.matches(error_line).count(), REQUESTS, "{logs}");
+            assert_eq!(logs.matches("ERROR").count(), error_lines, "{logs}");
+            assert!(!logs.contains("sensitive.token.value"));
+        }
     }
 
     #[tokio::test]

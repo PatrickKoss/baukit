@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = ["server", "consent"]
-consent = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
+consent = ["baukit-core/sqlx-postgres", "dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-erasure", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
 server = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx", "dep:metrics", "dep:tracing"]
 
 [dependencies]
@@ -47,6 +47,7 @@ zeroize.workspace = true
 [dev-dependencies]
 baukit-credential-vault = { path = "../baukit-credential-vault", features = ["managed-keys"] }
 baukit-erasure = { path = "../baukit-erasure", features = ["test-support"] }
+baukit-jobs = { path = "../baukit-jobs" }
 jsonschema.workspace = true
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "test-support"] }
 metrics-util.workspace = true

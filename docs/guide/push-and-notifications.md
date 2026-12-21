@@ -55,7 +55,9 @@ are dropped.
 
 baukit does not know your owner table. Each file header shows the foreign key to add in a
 product migration, with `ON DELETE CASCADE`, for `push_devices`, `push_delivery_claims` and
-`push_pending_receipts`. With those keys, deleting an owner deletes their tokens. In
+`push_pending_receipts`. With those keys, deleting an owner deletes their tokens, and a
+registration that ends after the erasure fails because the owner is gone. Without them, that late
+registration stores the device token again, and nothing deletes it. In
 `rust/migrations.toml`, `baukit-push` has no `after` entry, so its files do not depend on
 another crate's tables. [Order SQL migrations](../migrations/authoring-sql-migrations.md)
 covers the rules for writing your own.
@@ -179,18 +181,35 @@ reads their receipts, invalidates dead tokens and deletes settled tickets. Loop 
 
 A daily reminder must not go out twice when two workers run. Claim a `DeliveryClaim` keyed
 by owner, local date and `DeliveryKind` before sending. `claim` returns `None` when another
-worker holds it and a `ClaimToken` otherwise. If the send fails before anything went out,
+worker holds it, and a `ClaimToken` otherwise. If the send fails before anything went out,
 `release` the claim with that token. On a `PushSendError` with `outcomes`, keep the claim. Claims grow by
 one row per owner, kind and day, and `baukit_push::purges` deletes them after 30 days. Event-driven pushes need no claims.
 
 ## Erase an owner's push data
 
-With the foreign keys from the migrations, erasing the owner row cascades. Without them,
-call these inside the product's erasure transaction:
+With the foreign keys from the migrations, erasing the owner row cascades. Keep them also when you delete by hand: a request that is still
+running can write after the erasure, and only the key stops it. Without them,
+call these inside the product's `READ COMMITTED` erasure transaction:
 
 - `erase_owner_push_devices`
 - `erase_owner_delivery_claims`
 - `erase_owner_pending_receipts`
+
+Open the transaction with `pool.begin()` and pass `&mut *transaction`. The calls commit a transaction
+that you opened with a plain `BEGIN` statement, because sqlx does not see it.
+
+Call them before you delete the owner row. A running claim or registration holds the lock they
+wait for and waits for the owner row itself, so in the other order PostgreSQL ends one of the two
+with a deadlock error.
+
+A push send may still run during the erasure. The first call waits for a row or registration that
+is being stored, and the calls delete it too. After the erasure:
+
+- `record` skips the ticket, because the owner no longer has the token in `push_devices`.
+- `claim` returns `None` when `push_delivery_claims` has the foreign key to your owner table.
+  Without that key, build the store with `PostgresDeliveryClaimStore::new(pool).with_device_check()`.
+  Then only owners with a row in `push_devices` can claim. Don't turn it on when you also claim for
+  users without such a row, for example users with only a web push subscription.
 
 On the client, unregister the push token as a pre-server hook of `eraseProductProfile`.
 [Erase user data and answer data subject requests](privacy.md) covers the rest.
@@ -261,7 +280,9 @@ plan changes. `outcome.status` is `complete`, `incomplete` or `superseded`.
 
 On the backend, `FakePushSender` records batches and scripts rejections with `reject`,
 `accept_without_receipt`, `settle_receipt` and `fail_with`. `MemoryDeviceRegistry`,
-`MemoryDeliveryClaimStore` and `MemoryPendingReceiptStore` follow the PostgreSQL rules, and
+`MemoryDeliveryClaimStore` and `MemoryPendingReceiptStore` follow the PostgreSQL rules. Give the
+receipt store the registry with `with_registry`, and the claim store with `with_device_check` if
+the PostgreSQL store has that check. The test
 `tests/adapter_vs_fake.rs` in `baukit-push` replays generated command streams against both to keep
 them equal.
 

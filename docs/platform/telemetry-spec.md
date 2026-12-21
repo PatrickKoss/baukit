@@ -126,7 +126,7 @@ outcomes `allowed` or `limited`.
 |---|---|---|
 | `auth_key_cache_requests_total` | counter | `source` (`oidc`, `ticket`), `result` (`fresh`, `stale`, `fetched`, `failed`) |
 
-Each key lookup counts once: `fresh` and `stale` were served from the cache, `fetched` came from a fetch made by that lookup, and `failed` means the lookup got no key set or its own fetch failed while a stale set was served. A background refresh of a stale set also counts once, as `fetched` or `failed`. A rising `stale` or `failed` rate means the issuer's JWKS endpoint is unreachable while verification still runs on cached keys.
+`fresh` and `stale` count lookups served from the cache. `fetched` and `failed` count fetches, once each, however many lookups waited. For `ticket`, `failed` also counts a lookup refused because no usable key set is cached. A rising `stale` or `failed` rate means the issuer's JWKS endpoint is unreachable while verification still runs on cached keys.
 
 ### 2.9 Outbound HTTP (owned by `baukit-egress`)
 

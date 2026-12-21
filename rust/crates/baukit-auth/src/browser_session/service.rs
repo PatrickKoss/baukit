@@ -18,13 +18,13 @@ use zeroize::Zeroizing;
 
 use super::{
     config::normalize_uri,
+    connection_limits::ConnectionLimits,
     crypto::{
         self, CryptoError, GRACE_ACCESS_TOKEN_FIELD, ID_TOKEN_FIELD, REFRESH_TOKEN_FIELD,
         SessionCredential, Tokens,
     },
     idp::{IdentityProvider, IdpError, TokenSet},
-    refresh_limit::RefreshLimit,
-    store::{SessionRow, SessionStore, SessionTransaction},
+    store::{SessionAccess, SessionRow, SessionStore, SessionTransaction},
     trace::{Left, Revoke, SessionTrace, Turn},
 };
 use crate::VerificationError;
@@ -105,9 +105,9 @@ pub(crate) enum SessionError {
     Keys(#[from] ManagedKeyError),
     #[error("the IdP response is invalid")]
     InvalidIdpResponse(#[source] IdpError),
-    #[error("too many session refreshes are waiting for the IdP")]
-    TooManyRefreshes,
-    #[error("the detached session refresh did not complete")]
+    #[error("too many browser session requests are waiting for the IdP or for a lock")]
+    NoTurn,
+    #[error("the detached session task did not complete")]
     Interrupted,
 }
 
@@ -140,7 +140,7 @@ pub(crate) struct SessionService<S, P, C = SystemClock> {
     store: S,
     idp: P,
     clock: C,
-    refresh_limit: RefreshLimit,
+    limits: ConnectionLimits,
     random: SystemRandom,
     checked_refresh_lifetime: AtomicBool,
     trace: SessionTrace,
@@ -201,14 +201,14 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         store: S,
         idp: P,
         clock: C,
-        refresh_limit: RefreshLimit,
+        limits: ConnectionLimits,
     ) -> Self {
         Self {
             settings,
             store,
             idp,
             clock,
-            refresh_limit,
+            limits,
             random: SystemRandom::new(),
             checked_refresh_lifetime: AtomicBool::new(false),
             trace: SessionTrace::disabled(),
@@ -217,7 +217,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
 
     /// Signs in and ends the family of the `previous` cookie, if any.
     pub(crate) async fn exchange(
-        &self,
+        self: &Arc<Self>,
         code: &str,
         code_verifier: &str,
         redirect_uri: &str,
@@ -264,7 +264,11 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         };
         self.load_keys().await?;
         let turn = self.trace.turn().await;
-        let mut transaction = self.store.begin().await?;
+        let access = SessionAccess::SignIn {
+            subject: subject.clone(),
+            previous: previous.map(|previous| previous.id),
+        };
+        let mut transaction = self.begin_in_turn(access).await?;
         let mut ended = None;
         if let Some(previous) = previous
             && let Ok(previous) = locked_match(&mut transaction, previous).await
@@ -296,7 +300,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         self: &Arc<Self>,
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
-        let turn = self.refresh_limit.enter().await?;
+        let turn = self.limits.refresh().await?;
         let service = Arc::clone(self);
         let credential = credential.clone();
         let refresh = async move {
@@ -308,13 +312,38 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .map_err(|_| SessionError::Interrupted)?
     }
 
+    /// Opens a transaction, and takes a turn first when another one holds its locks.
+    ///
+    /// The wait runs in a detached task, because PostgreSQL keeps the connection of an abandoned
+    /// request waiting. The turn has to last as long.
+    async fn begin_in_turn(
+        self: &Arc<Self>,
+        access: SessionAccess,
+    ) -> Result<S::Transaction, SessionError> {
+        if let Some(transaction) = self.store.try_begin(&access).await? {
+            return Ok(transaction);
+        }
+        let turn = self.limits.lock_wait().await?;
+        let service = Arc::clone(self);
+        let begin = async move {
+            let _turn = turn;
+            service.store.begin(&access).await
+        };
+        Ok(tokio::spawn(begin.in_current_span())
+            .await
+            .map_err(|_| SessionError::Interrupted)??)
+    }
+
     async fn refresh_detached(
         &self,
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
         self.load_keys().await?;
         let turn = self.trace.turn().await;
-        let mut transaction = self.store.begin().await?;
+        let mut transaction = self
+            .store
+            .begin(&SessionAccess::Presented(credential.id))
+            .await?;
         let row = locked_match(&mut transaction, credential).await?;
         let now = self.clock.now();
         if let Some(successor) = row.rotated_to {
@@ -391,7 +420,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let mut last_error = SessionError::Interrupted;
         for attempt in 1..STORE_ATTEMPTS {
             tokio::time::sleep(STORE_RETRY_DELAY * attempt).await;
-            let mut transaction = match self.store.begin().await {
+            let mut transaction = match self.store.begin(&SessionAccess::Presented(row.id)).await {
                 Ok(transaction) => transaction,
                 Err(error) => {
                     last_error = SessionError::Store(error);
@@ -469,8 +498,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         })
     }
 
-    /// The refreshed ID token, or `None` when its key cannot be looked up now. The old refresh token
-    /// is dead at the IdP by then, so failing would end the session over a key set outage.
+    /// The refreshed ID token, or `None` when the IdP key set cannot verify any token now. The old
+    /// refresh token is dead at the IdP by then, so failing would end the session over a key set
+    /// outage.
     async fn refreshed_id_token<'t>(
         &self,
         row: &SessionRow,
@@ -486,7 +516,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             ))),
             Err(
                 error @ (IdpError::KeysUnavailable(_)
-                | IdpError::InvalidIdToken(VerificationError::UnknownKeyId)),
+                | IdpError::InvalidIdToken(
+                    VerificationError::UnknownKeyId
+                    | VerificationError::JwksStatus(_)
+                    | VerificationError::JwksRequest(_)
+                    | VerificationError::InvalidJwksDocument(_)
+                    | VerificationError::InvalidJwk,
+                )),
             ) => {
                 tracing::warn!(
                     family_id = %row.family_id,
@@ -622,14 +658,16 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// Ends the presented session's family and returns the end-session URL. A cookie that a
     /// refresh would treat as reuse revokes the family too, without a URL.
     pub(crate) async fn logout(
-        &self,
+        self: &Arc<Self>,
         credential: Option<&SessionCredential>,
     ) -> Result<Option<String>, SessionError> {
         let Some(credential) = credential else {
             return Ok(None);
         };
         let turn = self.trace.turn().await;
-        let mut transaction = self.store.begin().await?;
+        let mut transaction = self
+            .begin_in_turn(SessionAccess::Presented(credential.id))
+            .await?;
         let row = match locked_match(&mut transaction, credential).await {
             Ok(row) => row,
             Err(SessionError::SessionExpired) => return Ok(None),
@@ -654,8 +692,8 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .filter(|head| head.revoked_at.is_none());
         let refresh_token = self.token_to_revoke(head.as_ref()).await;
         let id_token = match &head {
-            Some(head) => self.open_id_token(head).await,
-            None => Ok(None),
+            Some(head) => self.id_token_hint(head).await,
+            None => None,
         };
         transaction.delete_family(row.family_id).await?;
         transaction.commit().await?;
@@ -664,7 +702,6 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             return Ok(None);
         }
         self.revoke_at_idp(refresh_token).await;
-        let id_token = id_token?;
         Ok(self
             .idp
             .end_session_url(id_token.as_ref().map(|token| token.as_str())))
@@ -717,6 +754,17 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                     version,
                 })?;
         Ok(crypto::open(opened_by.cipher(), row, field)?)
+    }
+
+    /// The ID token for the end-session URL. The IdP asks for confirmation without one.
+    async fn id_token_hint(&self, head: &SessionRow) -> Option<Zeroizing<String>> {
+        match self.open_id_token(head).await {
+            Ok(token) => token,
+            Err(error) => {
+                tracing::warn!(error = %error, "could not decrypt ID token for the end-session URL");
+                None
+            }
+        }
     }
 
     async fn open_id_token(

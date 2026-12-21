@@ -1,7 +1,6 @@
 import type { LoginOptions } from './login-options.js';
 import {
   browserSessionEnvironment,
-  isIssuedSession,
   readAccountHint,
   readEndSessionUrl,
   readSessionMessage,
@@ -10,19 +9,23 @@ import {
   type IssuedSession,
   type SessionChannel,
   type SessionMessage,
-  type SignedOutCause,
   type SignedOutReason,
   localExpiry,
+  signedOutEvent,
+  signedOutMessage,
 } from './browser-session-support.js';
+import { isRetryableStatus, requestLogout } from './logout-request.js';
 import { OidcClient, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
 import { requiredUrl } from './oidc-helpers.js';
-import type {
-  ClearSessionOptions,
-  LogoutOptions,
-  SessionExpiredEvent,
-  SessionExpiredListener,
-  SessionExpiredReason,
+import { readIssuedSession, readJson } from './session-response.js';
+import {
+  sessionExpiredEvent,
+  type ClearSessionOptions,
+  type ErasedProfile,
+  type LogoutOptions,
+  type SessionExpiredEvent,
+  type SessionExpiredListener,
 } from './session-events.js';
 
 export interface BrowserSessionClientConfig extends OidcClientConfig {
@@ -39,14 +42,17 @@ const DEFAULT_REFRESH_LEEWAY_SECONDS = 30;
 const MS_PER_SECOND = 1000;
 const HTTP_NO_CONTENT = 204;
 const HTTP_UNAUTHORIZED = 401;
-const HTTP_TOO_MANY_REQUESTS = 429;
-const HTTP_SERVER_ERROR = 500;
 /** How long a tab that waited for the refresh lock waits for the winner's token. */
 export const SESSION_HANDOFF_TIMEOUT_MS = 2000;
 /** The refresh POST is aborted after this long so a hanging backend cannot hold the refresh lock. */
 export const REFRESH_TIMEOUT_MS = 10_000;
 
 type SessionEndpoint = 'exchange' | 'refresh' | 'logout';
+
+interface RunningLogout {
+  readonly subject: string | undefined;
+  readonly result: Promise<boolean>;
+}
 
 interface MemoryToken extends IssuedSession {
   readonly receivedAt: number;
@@ -73,6 +79,7 @@ export class BrowserSessionClient {
   private subject: string | undefined;
   private callbackPromise: Promise<boolean> | undefined;
   private refreshPromise: Promise<string | undefined> | undefined;
+  private runningLogout: RunningLogout | undefined;
   private revision = 0;
 
   public constructor(
@@ -134,15 +141,16 @@ export class BrowserSessionClient {
     if (token !== undefined && options.forceRefresh !== true && this.isFresh(token)) {
       return Promise.resolve(token.accessToken);
     }
-    if (token === undefined && this.account() === undefined) {
+    const hint = this.account();
+    if (token === undefined && hint === undefined) {
       return Promise.resolve(undefined);
     }
     this.refreshPromise ??= this.coordinatedRefresh(this.revision).finally(() => {
       this.refreshPromise = undefined;
     });
-    const { subject } = this;
+    const subject = this.subject ?? hint?.subject;
     return this.refreshPromise.then((accessToken) =>
-      subject === undefined || subject === this.subject ? accessToken : undefined,
+      subject === this.subject ? accessToken : undefined,
     );
   }
 
@@ -154,7 +162,8 @@ export class BrowserSessionClient {
 
   /**
    * Observes sign-out by expiry, erasure or another tab, not this tab's own `clearSession()`.
-   * The reason `account_changed` means that another account signed in in this browser.
+   * The reason `account_changed` means that another account signed in in this browser. After an
+   * erasure other tabs get `profile_erased` only when `clearSession()` named the erased profile.
    */
   public onSessionExpired(listener: SessionExpiredListener): () => void {
     this.listeners.add(listener);
@@ -168,41 +177,34 @@ export class BrowserSessionClient {
   }
 
   /**
-   * Signs out every tab, ends the backend session and makes the next `login()` send
+   * Ends the backend session, then signs out every tab and makes the next `login()` send
    * `prompt=login`. By default it then navigates to the IdP end-session URL the backend returns
    * and resolves `true`; the page is leaving, so the caller must not start another navigation.
    * Pass `{ endIdpSession: false }` to stay on the page, for example before switching accounts.
+   *
+   * Repeats a 429 or 5xx twice, for 45 seconds at most. That includes the wait for another tab that
+   * refreshes or signs out. When the backend still did not end the session, it rejects with
+   * `logout_failed` and every tab stays signed in, also offline. A later call tries again. A call
+   * during a running logout gets the result of that one, and its options do not count.
+   *
+   * When another account signed in before the logout was done, it resolves `false` and that account stays
+   * signed in. `onSignedOut` does not run then, because `account_changed` already told the listeners.
    */
-  public async logout(options: LogoutOptions = {}): Promise<boolean> {
-    this.clearSession();
-    this.oidc.requireFreshLogin();
-    let response: Response;
-    try {
-      response = await this.post('logout');
-    } catch {
-      throw new OidcError('logout_failed', { retryable: true });
-    }
-    if (response.status === HTTP_NO_CONTENT) {
-      return false;
-    }
-    if (!response.ok) {
-      throw new OidcError('logout_failed', { status: response.status });
-    }
-    if (options.endIdpSession === false) {
-      return false;
-    }
-    const endSessionUrl = readEndSessionUrl(await readJson(response));
-    if (endSessionUrl === undefined) {
-      return false;
-    }
-    this.environment.navigate(endSessionUrl);
-    return true;
+  public logout(options: LogoutOptions = {}): Promise<boolean> {
+    const running = this.runningLogout;
+    if (running !== undefined && !this.replaced(running.subject)) return running.result;
+    const { subject } = this;
+    const result = this.endSession(subject, options).finally(() => {
+      if (this.runningLogout?.result === result) this.runningLogout = undefined;
+    });
+    this.runningLogout = { subject, result };
+    return result;
   }
 
   /** Clears local state in every tab without contacting the backend. */
   public clearSession(options: ClearSessionOptions = {}): void {
     if (options.reason !== undefined) {
-      this.expire(options.reason);
+      this.expire(options.reason, options.erased);
       return;
     }
     this.clearLocal();
@@ -236,11 +238,47 @@ export class BrowserSessionClient {
     return true;
   }
 
+  private async endSession(subject: string | undefined, options: LogoutOptions): Promise<boolean> {
+    this.oidc.requireFreshLogin();
+    const hadHint = this.account() !== undefined;
+    const answer = await requestLogout({
+      send: (signal) => this.post('logout', undefined, signal),
+      now: () => this.environment.now(),
+      exclusively: (work) => this.exclusively(work),
+      replaced: () => this.replaced(subject),
+      endedElsewhere: () => hadHint && this.account() === undefined,
+      end: () => {
+        this.countSession();
+        this.clearSession();
+      },
+    });
+    if (answer.status === 'replaced') return false;
+    await options.onSignedOut?.();
+    const { response } = answer;
+    if (response === undefined || response.status === HTTP_NO_CONTENT) return false;
+    if (options.endIdpSession === false) return false;
+    const endSessionUrl = readEndSessionUrl(await readJson(response));
+    if (endSessionUrl === undefined) return false;
+    this.environment.navigate(endSessionUrl);
+    return true;
+  }
+
+  /** Whether this browser holds the session of another account than `subject`. */
+  private replaced(subject: string | undefined): boolean {
+    return [this.subject, this.account()?.subject].some(
+      (current) => current !== undefined && current !== subject,
+    );
+  }
+
   private coordinatedRefresh(requestedAt: number): Promise<string | undefined> {
     const generation = this.sessionGeneration();
-    const run = () => this.refreshUnlessSettled(requestedAt, generation);
-    const locks = this.environment.locks;
-    return locks === undefined ? run() : locks.request(this.lockName, run);
+    return this.exclusively(() => this.refreshUnlessSettled(requestedAt, generation));
+  }
+
+  /** One tab at a time refreshes or ends the session. */
+  private exclusively<T>(work: () => Promise<T>): Promise<T> {
+    const { locks } = this.environment;
+    return locks === undefined ? work() : locks.request(this.lockName, work);
   }
 
   /** Skips the request when another tab refreshed or signed out while this one waited. */
@@ -320,10 +358,7 @@ export class BrowserSessionClient {
       subject: issued.subject,
     };
     const accountChanged = this.remember(session);
-    this.environment.localStorage.setItem(
-      this.generationStorageKey,
-      String(this.sessionGeneration() + 1),
-    );
+    this.countSession();
     const hint = this.account();
     if (options.newSignIn || hint?.subject !== session.subject) {
       const next: AccountHint = { subject: session.subject, signedInAt: this.environment.now() };
@@ -336,7 +371,7 @@ export class BrowserSessionClient {
       subject: session.subject,
     });
     if (accountChanged && !options.newSignIn) {
-      this.notify('account_changed');
+      this.notify(sessionExpiredEvent('account_changed'));
     }
   }
 
@@ -362,7 +397,7 @@ export class BrowserSessionClient {
       const accountChanged = this.remember(message);
       this.releaseSessionWaiters();
       if (accountChanged) {
-        this.notify('account_changed');
+        this.notify(sessionExpiredEvent('account_changed'));
       }
       return;
     }
@@ -370,10 +405,18 @@ export class BrowserSessionClient {
     this.token = undefined;
     this.subject = undefined;
     this.releaseSessionWaiters();
-    this.notify(expiredReason(message.cause));
+    this.notify(signedOutEvent(message));
   }
 
-  /** Counts sessions issued in any tab; it holds no token or expiry. */
+  /** Tells a tab that waits for the lock that a session message is on its way. */
+  private countSession(): void {
+    this.environment.localStorage.setItem(
+      this.generationStorageKey,
+      String(this.sessionGeneration() + 1),
+    );
+  }
+
+  /** Counts sessions issued or ended in any tab; it holds no token or expiry. */
   private sessionGeneration(): number {
     const value = Number(this.environment.localStorage.getItem(this.generationStorageKey));
     return Number.isSafeInteger(value) ? value : 0;
@@ -398,13 +441,13 @@ export class BrowserSessionClient {
     }
   }
 
-  private expire(reason: SignedOutReason): void {
+  private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();
     }
-    this.broadcast({ type: 'signed-out', cause: reason });
-    this.notify(reason);
+    this.broadcast(signedOutMessage(reason, erased));
+    this.notify(sessionExpiredEvent(reason, erased));
   }
 
   private clearLocal(): void {
@@ -415,8 +458,7 @@ export class BrowserSessionClient {
     this.oidc.clearTransaction();
   }
 
-  private notify(reason: SessionExpiredReason): void {
-    const event: SessionExpiredEvent = { type: 'session-expired', reason };
+  private notify(event: SessionExpiredEvent): void {
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -455,28 +497,4 @@ function refreshLeewayMs(seconds = DEFAULT_REFRESH_LEEWAY_SECONDS): number {
     throw new RangeError('OIDC refresh leeway must be a non-negative number.');
   }
   return seconds * MS_PER_SECOND;
-}
-
-function isRetryableStatus(status: number): boolean {
-  return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
-}
-
-function expiredReason(cause: SignedOutCause): SignedOutReason {
-  return cause === 'cleared' ? 'signed_out' : cause;
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  try {
-    return (await response.json()) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-async function readIssuedSession(response: Response): Promise<IssuedSession> {
-  const value = await readJson(response);
-  if (!isIssuedSession(value)) {
-    throw new OidcError('invalid_token_response');
-  }
-  return value;
 }

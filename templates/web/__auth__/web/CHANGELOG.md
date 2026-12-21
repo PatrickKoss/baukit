@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Requests are bound to the confirmed profile and unbound in the tick in which the session changes. New text `status.accountChanged` (en, de).
+- A failed sign-out shows an error and keeps the account, its data and its preferences.
+- A running sign-out shows a status text and disables the button and the menu entry. Two clicks in the same moment send one sign-out. New text `signingOut` (en, de) in `settings/copy.ts`.
+- These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
+  - Web, in `web/src/`: `App.tsx`, `app-panels.tsx`, `api-session.ts`, `auth-session.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`, `profile-menu.ts`, `settings/copy.ts`, `localization/en.ts`, `localization/de.ts`, `sign-in/port.ts`, `sign-in/provider-client.ts`.
+  - Web tests, in `web/src/`: `App.test.tsx`, `account-erasure.test.tsx`, `api-session.test.ts`, `api.test.ts`, `app-panels.test.tsx`, `authenticated-api.test.ts`, `consent-startup.test.tsx`, `local-data.test.tsx`, `profile-menu.test.ts`, with Clerk also `sign-in/production.test.ts`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

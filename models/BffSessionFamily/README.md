@@ -8,7 +8,7 @@ purge deletes it afterwards. Settles F-11 and F-27.
 
 | Model | Code (`rust/crates/baukit-auth/src/browser_session/service.rs`) |
 |---|---|
-| `Begin` | `refresh`: `store.begin()` and `locked_match` (row lock on the cookie's row) |
+| `Begin` | `refresh`: `store.begin()`, which takes the family's advisory lock, and `locked_match` (row lock on the cookie's row) |
 | `Replay` | `replay`: a rotated row gets the head's grace access token and no cookie while the head is within `GRACE_WINDOW` and no newer cookie was used. With a newer cookie used, or past `LOST_RESPONSE_CAP`, the family is revoked, locally and at the IdP. `RecoverHead` is the case in between, see below |
 | `IdpRefresh` | `idp.refresh(refresh_token)` inside the open transaction; `InvalidGrant` revokes the family |
 | `CommitStore` | `rotate`: insert successor, `mark_rotated`, `mark_presented`, commit, `Set-Cookie` |
@@ -32,7 +32,7 @@ The next family after a `SignIn` is a run of its own, so `cookie` becomes 0 and 
 sign-in does not revoke the previous refresh token at the IdP. It stays valid there until the IdP expires it,
 but the revoked rows dropped their sealed copy, so nothing can send it any more.
 
-Not modelled: a presentation that fails because the IdP is down, which the service doesn't mark as used, and the purge of a family whose idle or absolute lifetime ended, because the
+Not modelled: a presentation that fails because the IdP is down, which the service doesn't mark as used, `erase_subject_browser_sessions`, which waits for the open transactions of the subject (`erasure_tests.rs` covers it), and the purge of a family whose idle or absolute lifetime ended, because the
 model has no clock.
 
 ## Invariants

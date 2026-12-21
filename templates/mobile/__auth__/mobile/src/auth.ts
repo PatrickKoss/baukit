@@ -14,10 +14,12 @@ import {
 import * as AuthSession from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
 {% endif %}import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
+import { useAsyncAction } from '@baukit/async/react';
 import {
   appearanceStateDecoration,
   safeAuthErrorMessage,
   scheduleTokenRenewal,
+  type ErasedProfile,
   type OidcSession,
   type SessionExpiredReason,
   type SignOutResult,
@@ -118,6 +120,9 @@ import { signInAdapter } from './sign-in/local';
 {% endif %}
 export const authClient = signInAdapter.client;
 
+/** `anotherSignedIn` says that another account signed in during the sign-out and stays signed in. */
+export type SignOutOutcome = SignOutResult & { readonly anotherSignedIn?: true };
+
 export interface ProductAuth {
   readonly accessToken?: string;
   readonly subject?: string;
@@ -126,12 +131,17 @@ export interface ProductAuth {
   readonly announcement?: string;
   readonly sessionExpired: boolean;
   readonly sessionExpiredReason?: SessionExpiredReason;
+  /** What the server said about the profile when the reason is `profile_erased`. */
+  readonly erased?: ErasedProfile | undefined;
   readonly providerLabel: string;
   /** User and organization read from the access token's claims. */
   readonly session?: SignInSession;
   /** Passes the app's theme to the login page so it opens in the same mode. */
   readonly signIn: (appearance?: ThemePreference) => Promise<SignInOutcome | undefined>;
-  readonly signOut: () => Promise<SignOutResult | undefined>;
+  /** Resolves `undefined` when the account is still signed in or an earlier call still runs. */
+  readonly signOut: () => Promise<SignOutOutcome | undefined>;
+  /** True while `signOut` waits for the provider, which can take most of a minute. */
+  readonly signingOut?: boolean;
 }
 
 const AuthContext = createContext<ProductAuth | undefined>(undefined);
@@ -152,7 +162,7 @@ export function useAuth(): ProductAuth {
   return auth;
 }
 
-type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'sessionExpiredReason'>;
+type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'erased' | 'sessionExpiredReason'>;
 
 interface ClientSessionState {
   readonly session: OidcSession | undefined;
@@ -183,6 +193,7 @@ function useClientSession(): ClientSessionState {
         setNotice((previous) => ({
           ...previous,
           sessionExpiredReason: event.reason,
+          erased: event.erased,
           announcement: 'Your session expired. Sign in again to continue.',
         }));
       }
@@ -232,6 +243,18 @@ function useTokenRenewal(
   }, [session, setNotice]);
 }
 
+async function signOutSubject(subject: string | undefined): Promise<SignOutOutcome | undefined> {
+  const result = await (subject === undefined
+    ? authClient.signOut()
+    : createAccountSession(authClient, subject).signOut());
+  const signedIn = authClient.session();
+  if (result === undefined || signedIn === undefined) return result;
+  if (subject !== undefined && signedIn.subject !== subject) {
+    return { ...result, anotherSignedIn: true };
+  }
+  return result.providerLogout === 'failed' ? undefined : result;
+}
+
 function useAuthState(): ProductAuth {
   const { session, ready, notice, setNotice } = useClientSession();
   useTokenRenewal(session, setNotice);
@@ -257,19 +280,18 @@ function useAuthState(): ProductAuth {
   );
 
   const subject = session?.subject;
-  const signOut = useCallback(async (): Promise<SignOutResult | undefined> => {
-    setNotice(({ sessionExpiredReason: reason }) =>
-      reason === undefined ? {} : { sessionExpiredReason: reason },
-    );
-    try {
-      return await (subject === undefined
-        ? authClient.signOut()
-        : createAccountSession(authClient, subject).signOut());
-    } catch (cause) {
-      setNotice(withError(cause));
-      return undefined;
-    }
-  }, [setNotice, subject]);
+  const { runAsync: runSignOut, state: signOutState } = useAsyncAction(
+    useCallback(() => signOutSubject(subject), [subject]),
+  );
+  const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
+    setNotice(({ erased, sessionExpiredReason }) => ({
+      erased,
+      ...(sessionExpiredReason === undefined ? {} : { sessionExpiredReason }),
+    }));
+    const outcome = await runSignOut();
+    if (outcome.status === 'failed') setNotice(withError(outcome.error));
+    return outcome.status === 'done' ? outcome.value : undefined;
+  }, [runSignOut, setNotice]);
 
   const signInSession =
     session === undefined ? undefined : unverifiedSignInSessionFromJwt(session.accessToken);
@@ -283,5 +305,6 @@ function useAuthState(): ProductAuth {
     sessionExpired: notice.sessionExpiredReason !== undefined,
     signIn,
     signOut,
+    signingOut: signOutState.status === 'running',
   };
 }

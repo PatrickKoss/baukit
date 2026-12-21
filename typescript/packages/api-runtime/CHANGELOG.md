@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- With `sessionSubject`, a request is no longer sent, retried or replayed once another account is signed in. It fails with the code `account_changed`. Test for it with `isAccountChangedError`, show a translated text and load the data again. An unset subject means unknown, not another account. Without `sessionSubject` nothing changes and nothing is protected.
+- `onProfileErased` also runs when the token was renewed or its refresh was rejected before the answer arrived. It does not run once another account is signed in. The first profile request can miss the erasure when its token is renewed meanwhile. The next request reports it.
+
+### Changed
+
+- With `sessionSubject`, the runtime calls `tokenProvider` again after a 401, a second time when it answers none, and compares the unverified `sub` with that of the refused token. When they differ, the request fails with `account_changed` and no hook runs. When the token was renewed while the request ran, the request is replayed with it and `onUnauthorized` is not called. When a token is opaque, the subject must be set and unchanged for a replay. With session cookies and no `tokenProvider`, a 401 is replayed only while the subject is set and unchanged.
+
+### Added
+
+- `context.refusedAccount` for `onProfileErased`, and `unverifiedTokenAccount(token)`.
+- The types `TokenAccount`, `ErasedProfile` and `ClearSessionOptions`. The auth packages and `@baukit/data-contracts` export the same types.
+
 ## 0.51.3
 
 ### Patch Changes

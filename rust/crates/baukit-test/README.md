@@ -364,8 +364,9 @@ let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
 
 `start_postgres` runs PostgreSQL 18.6 Alpine. It, `start_redis`, and `start_redis_sentinel` bind random
 host ports and hand back a container that lives until the value drops, so tests run in parallel
-without fighting over ports. The Sentinel fixture builds a real master/replica/sentinel topology on
-its own network, which is the only way to test failover behavior honestly.
+without fighting over ports. The Sentinel fixture builds a real master/replica/sentinel topology in
+one network namespace and publishes every node on the host port it listens on. Sentinel announces
+`127.0.0.1` addresses, so the test host reaches each node also under rootless Docker.
 
 ### Leaked containers
 

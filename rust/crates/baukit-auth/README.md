@@ -163,13 +163,35 @@ last error. An issuer mismatch or an invalid document fails at once.
 without contacting the issuer. Use it in production.
 
 A JWKS is fresh for the cache TTL (300 seconds) and then usable for the stale
-grace (one hour, `with_jwks_stale_grace` or `with_jwks_stale_window`). Known key
-ids never wait on a fetch. Past the TTL one request refreshes the set and every
-other request keeps using the stale keys. An unknown key id forces a refresh at
-most once per cooldown across all key ids (30 seconds,
-`with_jwks_refresh_cooldown`) and otherwise fails with `UnknownKeyId`. Once the
-grace has passed and the issuer is still down, verification fails with an error
-where `is_unavailable()` is true, which the extractor answers with
+grace (one hour, `with_jwks_stale_grace` or `with_jwks_stale_window`). Past the
+TTL one request waits for the refresh and every other request with a known key
+id keeps using the stale keys. When the refresh fails, that request uses them
+too. An unknown key id forces a refresh at most once per cooldown across all key
+ids (30 seconds, `with_jwks_refresh_cooldown`) and otherwise fails with
+`UnknownKeyId`. The cooldown counts from the end of the last fetch.
+
+A fetch runs in its own task, so a client that disconnects does not stop it, and
+a request that needs its result waits for it. When it fails, every waiting
+request and every request that needs a fetch during the cooldown get that error:
+`is_unavailable()` for a timeout or a 5xx, `is_misconfigured()` for a 404 or an
+invalid document.
+
+At most 256 requests per verifier wait for a fetch, a quarter of the default
+concurrency limit of `baukit-http`. A request above that gets an error where
+`is_unavailable()` is true, so a provider that hangs cannot use up the server's
+concurrency. Keep that limit well above 256 when you lower it. A request waits
+for at most the request timeout plus 5 seconds. A fetch that takes longer counts
+as failed since it started, another fetch may replace it, and its late answer
+never overwrites a newer set. When the runtime that ran a fetch shuts down,
+requests on other runtimes start a new one without a cooldown.
+
+A browser session survives a refresh while the key set cannot be fetched, answers
+with an error status or is invalid. The refresh keeps the previous ID token until a
+later refresh brings one that can be verified. A refreshed ID token with a wrong
+signature or another subject still fails.
+
+Once the grace has passed and the issuer is still down, verification fails with
+an error where `is_unavailable()` is true, which the extractor answers with
 `503 unavailable`. `auth_key_cache_requests_total{source="oidc",result}`
 counts lookups by `fresh`, `stale`, `fetched` and `failed`.
 
@@ -186,7 +208,11 @@ let key = cache.key_for(&kid).await?;
 
 `KeyLookupError::UnknownKeyId` means no current set has the id,
 `Fetch(error)` means the fetch failed with nothing usable cached, and
-`Unavailable` means a recent failure is still cooling down.
+`Unavailable` means a recent failure is still cooling down. One lookup per failed
+fetch gets the error, the others get `Unavailable`. So does a lookup above the
+bound of 256 waiting ones, or one that waited 15 seconds. The lookup that finds a
+stale key does not wait for the refresh. The cache needs a tokio runtime with
+time enabled.
 
 `Principal::authenticated_at()` returns the verified numeric `auth_time` as a
 UTC timestamp for OIDC, Clerk, and WorkOS tokens. A missing claim returns `None`,
@@ -398,12 +424,21 @@ timeouts, connection and body-read failures, and 408, 429, or 5xx responses also
 get this response through `VerificationError::is_unavailable()`. Fully received
 but invalid provider metadata and JWKS documents, other 4xx responses, and server
 configuration errors return HTTP 500 with code `internal` and no `Retry-After`.
-`is_misconfigured()` identifies these failures. Both kinds are logged at error
-level with a safe cause.
+`is_misconfigured()` identifies these failures.
+
+The cause of a failed JWKS fetch is logged once per fetch, at warn level. A fetch
+that runs past its limit or has too many waiting requests gets one warning too.
+The extractor and `baukit-mcp` log every other cause of a 503 or 500, and
+`ApiTokenVerifier` logs store failures, at error level at most once per minute
+and cause. The single request is logged at debug, so a flood of tokens during an
+outage does not flood the logs. Use the 5xx rate for alerts, not the number of
+log lines.
 
 Custom verifiers should return `VerificationError::Unavailable` for temporary
 database, network, or provider failures. Use `AuthRejection::from(error)` to preserve
-this behavior in a product transport. The conversion does not log.
+this behavior in a product transport. The conversion does not log. Keep one
+`VerificationFailureLog` per transport and call `record(&error)` for the log lines
+above.
 `VerificationError` and `AuthRejection` are non-exhaustive; include a wildcard
 arm in downstream matches.
 
@@ -420,6 +455,10 @@ ALTER TABLE api_tokens
     ADD CONSTRAINT api_tokens_owner_fk
     FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE;
 ```
+
+Without this key, a token created by a request that ends after the erasure stays in the table.
+Without the key, call `insert_api_token` on the connection of a `baukit_erasure::begin_fenced_write`
+transaction.
 
 A product that wants the database to reject unknown grants adds its own `CHECK` on `grants`.
 
@@ -641,6 +680,15 @@ A refresh that gets no turn within a second answers `503 unavailable` with `Retr
 keeps the session and its cookie. `@baukit/auth-web` treats that as an outage and does not sign
 the user out. A pool with one connection has none to spare, so a slow IdP still blocks it.
 
+A sign-in or sign-out also holds a connection while it waits for a refresh of the same session or
+for an erasure of its user. A quarter of the pool's connections, and at least one, may wait like
+this. When the refresh limit leaves no room for them, they share its turns. One that gets no turn
+within a second answers the same `503`. A pool of two connections has one turn for all of them, so
+a single sign-out answers `503` when a refresh of the same session waits longer than a second for
+the IdP. With the default refresh limit, sign-ins and sign-outs have a turn of their own from three
+connections on. A sign-out that fails keeps its cookie, so the browser can send it again. A sign-in that fails has used its
+code, so the user starts again at the IdP.
+
 ### Trace validation
 
 With the `trace-validation` feature, `state.with_trace(SessionTrace::from_env("api")?)`
@@ -674,11 +722,24 @@ Run a `KeyRotation` with `BrowserSessionRows` in every process that serves
 sessions. Await `KeyRotation::start` before the router serves a request, because
 the store refuses a session while its ring has no key.
 
-`purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole
-families that were revoked or expired before `cutoff`. Run it from a daily job.
-`erase_subject_browser_sessions(executor, subject)` deletes every session of one
-subject, for erasure or "sign out everywhere". It does not revoke the tokens
-at the IdP.
+`purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole families
+that were revoked or expired before `cutoff`. Run it from a daily job. A family with a row
+that a request holds stays for a later call and does not count towards `limit`.
+`erase_subject_browser_sessions(executor, subject)` deletes every session of one subject,
+for erasure or "sign out everywhere". It does not revoke the tokens at the IdP. It waits
+for each login of the subject that is being stored and each refresh and sign-out that is
+already running, and deletes what they stored, so it can take as long as one IdP request.
+A refresh that comes later waits for the erasure to commit, finds its session gone and
+answers `401`. Pass a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction`. In a
+transaction that sqlx opened the erasure is a part of it, and after an error the caller rolls it
+back. sqlx does not see a transaction that a caller opened with a `BEGIN` statement, so the
+erasure would commit that one. The transaction has to be `READ COMMITTED`. A `REPEATABLE READ` or `SERIALIZABLE` one misses a
+login that commits after its snapshot, and fails with SQLSTATE 40001 when a refresh or
+sign-out changed a session since. Erase one subject per transaction, because two in one
+transaction can deadlock with a login that replaces a session of the one with a session of
+the other. Each waiting call holds a connection, so limit how often a user can start one.
+The wait uses transaction-level advisory locks, so an instance of a release without them
+still races during a rolling update.
 
 ### Refresh rules
 

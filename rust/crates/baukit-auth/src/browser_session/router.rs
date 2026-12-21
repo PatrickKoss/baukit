@@ -21,13 +21,13 @@ use sqlx::PgPool;
 
 use super::{
     config::{BrowserSessionConfig, BrowserSessionConfigError},
+    connection_limits::ConnectionLimits,
     cookie::CookieSettings,
     idp::{IdentityProvider, IdpDiscoveryError, IdpError, OidcTokenClient},
     rate_limit::{
         BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
         RateLimitOutcome, RateLimitSubject,
     },
-    refresh_limit::RefreshLimit,
     service::{Clock, Issued, SessionError, SessionService, SessionSettings, SystemClock},
     store::{PostgresSessionStore, SessionStore},
 };
@@ -42,8 +42,8 @@ const IDP_UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(5);
 /// `Retry-After` while PostgreSQL or its pool cannot serve a session route.
 const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// `Retry-After` for a refresh that found every turn taken.
-const REFRESH_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(1);
+/// `Retry-After` for a request that found every turn taken.
+const NO_TURN_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// Header every browser session request must carry with the value `1`.
 pub const BROWSER_SESSION_HEADER: HeaderName = HeaderName::from_static("x-baukit-session");
@@ -205,8 +205,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             .map(|origin| origin.origin().ascii_serialization())
             .collect();
         let rate_limits = config.rate_limits;
-        let refresh_limit =
-            RefreshLimit::new(config.max_concurrent_refreshes, store.connections())?;
+        let limits = ConnectionLimits::new(config.max_concurrent_refreshes, store.connections())?;
         let cookie = CookieSettings::new(config.cookie_name(), !config.insecure_local_cookie);
         let settings = SessionSettings {
             redirect_uris: config.redirect_uris,
@@ -215,13 +214,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
         };
         Ok(Self {
             inner: Arc::new(StateInner {
-                service: Arc::new(SessionService::new(
-                    settings,
-                    store,
-                    idp,
-                    clock,
-                    refresh_limit,
-                )),
+                service: Arc::new(SessionService::new(settings, store, idp, clock, limits)),
                 cookie,
                 allowed_origins,
                 rate_limiter,
@@ -399,7 +392,7 @@ async fn logout<
     let response = match outcome {
         Ok(Some(end_session_url)) => Json(LogoutResponse { end_session_url }).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => state.error_response(error),
+        Err(error) => return state.error_response(error),
     };
     state.with_cleared_cookie(response)
 }
@@ -537,9 +530,9 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                 .with_retry_after(retry_after_seconds(idp_retry_after(source)))
                 .into_response()
             }
-            SessionError::TooManyRefreshes => {
-                tracing::warn!(error = %error, "browser session refresh got no turn");
-                ApiError::unavailable(REFRESH_LIMIT_RETRY_AFTER).into_response()
+            SessionError::NoTurn => {
+                tracing::warn!(error = %error, "browser session request got no turn");
+                ApiError::unavailable(NO_TURN_RETRY_AFTER).into_response()
             }
             SessionError::InvalidIdpResponse(_) => {
                 tracing::warn!(error = %error, "browser session IdP response failed verification");

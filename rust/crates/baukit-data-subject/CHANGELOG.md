@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `PostgresConsentStore::record` fails when the audit sink returned `Ok` after a failed database statement. Before, it reported the decision as saved although PostgreSQL had rolled it back, so a withdrawn consent stayed granted.
+- A consent decision of a request that ends after the erasure of its profile is refused when the request runs inside `baukit_erasure::with_write_fence`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

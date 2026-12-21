@@ -180,7 +180,13 @@ hour, then after 2, 4, 8 and 16 hours and every 24 hours after that. A
 delivered probe, or reenable, resets the count and the link is healthy again.
 When the egress breaker for the peer is open, or its concurrency limit is
 full, the job is deferred for the breaker's delay. Nothing reaches the peer
-and the attempt does not count. Its outcome is `deferred`.
+and the attempt does not count. Its outcome is `deferred`. A deferred probe of a
+disabled link stays due, so the retried job is the probe.
+
+Other jobs of a disabled link are deferred while a probe is on its way, and end as
+`disabled` when it fails. A probe without a stored result after five minutes is
+abandoned, for example because the worker stopped, and the next job of the link
+probes again. Replay a healthy link to send the events that ended as `disabled`.
 
 A product that must not send an event, for example because the account has not
 consented, wraps the delivery runner and returns `DeliveryAction::Withheld`. The

@@ -45,6 +45,7 @@
 //! ```
 
 mod config;
+mod connection_limits;
 mod cookie;
 mod crypto;
 mod idp;
@@ -55,7 +56,6 @@ mod postgres_rows;
 mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;
-mod refresh_limit;
 mod router;
 mod service;
 mod store;
@@ -85,7 +85,7 @@ pub use router::{
     router,
 };
 pub(crate) use store::purges;
-pub use store::{erase_subject_browser_sessions, purge_browser_sessions};
+pub use store::{SessionErasureTarget, erase_subject_browser_sessions, purge_browser_sessions};
 pub use trace::{SessionTrace, SessionTraceError};
 
 /// Reference PostgreSQL schema for `baukit_auth_browser_sessions`.

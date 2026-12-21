@@ -102,6 +102,7 @@ class AndroidQaTests(unittest.TestCase):
             "android-adb.py",
             "android-host-lock.py",
             "android-app-log.py",
+            "default-build-variant.py",
             "ios-app-crashes.py",
             "maestro-tags.py",
             "maestro-waits.py",

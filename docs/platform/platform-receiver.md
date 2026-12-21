@@ -39,13 +39,15 @@ external call. Erasure remains a product handler responsibility. Call
 `PostgresEntitlementCache::forget_in_transaction(subject, connection).await?` on
 `context.postgres()` during that erasure transaction. Outside a transaction, use
 `EntitlementCache::forget(subject).await?`. Both remove every product snapshot and
-revision cursor for the subject. A late `entitlements.changed` can therefore pull
-and store a fresh row for an erased subject. Check that the subject still exists
-before forwarding to `EntitlementEventHandler::prepare_at`, and acknowledge events
-for unknown or erased subjects without refreshing. A filter inside the wrapped
-product handler runs too late because entitlement events bypass it. Apply the
-same existence check before read-through entitlement calls. The product owns
-this check and its suite-subject mapping. Report the erasure through the hub
+revision cursor for the subject. A late `entitlements.changed` still pulls a
+snapshot. Build the cache with `with_erasure_fence(erasures)`, so that it creates no
+row for a subject that was ever erased. The event is acknowledged and its receipt is
+stored, so the hub does not send it again. The erasure has to fence the suite subject:
+return it from `ProductErasure::further_subjects` when it differs from the login
+subject. A product without `baukit-erasure` checks that the subject still exists
+before it forwards to `EntitlementEventHandler::prepare_at`, and before read-through
+entitlement calls. A filter inside the wrapped product handler runs too late because
+entitlement events bypass it. Report the erasure through the hub
 API after product erasure finishes, with
 `HubClient::report_erasure(erasure_id, ErasureReport::Completed)`, or
 `ErasureReport::Failed { error_code }` when it cannot finish.

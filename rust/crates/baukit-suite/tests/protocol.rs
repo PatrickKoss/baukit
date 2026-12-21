@@ -128,6 +128,8 @@ use url::Url;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
+#[path = "support/delivery_probe.rs"]
+mod delivery_probe;
 #[path = "support/erasure.rs"]
 mod erasure;
 #[cfg(feature = "trace-validation")]
@@ -4571,67 +4573,6 @@ async fn delivery_failures(
         .bind(link)
         .fetch_one(pool)
         .await
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn one_worker_claims_a_due_probe_and_a_delivered_probe_heals_the_link() -> TestResult {
-    let (db, context, owner) = authorizer_fixture().await?;
-    let service = SuiteLinkService::new(Arc::clone(&context));
-    let (link, _) = exchange_link(&service, owner, None, None).await?;
-    let now = Timestamp::now();
-    for _ in 0..SUITE_CIRCUIT_FAILURES {
-        context
-            .store
-            .record_delivery(owner, link.id, DeliveryAction::Retry { after: None }, now)
-            .await?;
-    }
-    let disabled = service.get(owner, link.id).await?;
-    assert_eq!(disabled.delivery_health, DeliveryHealth::Disabled);
-    let due = disabled.next_probe_at.ok_or("probe scheduled")?;
-    assert!(!context.store.claim_probe(owner, link.id, now).await?);
-
-    let mut claims = tokio::task::JoinSet::new();
-    for _ in 0..4 {
-        let store = Arc::clone(&context.store);
-        claims.spawn(async move { store.claim_probe(owner, link.id, due).await });
-    }
-    let mut won = 0;
-    while let Some(claim) = claims.join_next().await {
-        won += usize::from(claim??);
-    }
-    assert_eq!(won, 1);
-    let claimed = service.get(owner, link.id).await?;
-    assert_eq!(claimed.failed_probes, 1);
-    assert_eq!(
-        claimed.next_probe_at,
-        Some(due + SignedDuration::from_hours(2))
-    );
-    let stranger = user(&db.pool, "probe-stranger").await?;
-    assert_eq!(
-        context
-            .store
-            .claim_probe(stranger, link.id, due)
-            .await
-            .err(),
-        Some(SuiteStoreError::NotFound)
-    );
-
-    context
-        .store
-        .record_delivery(owner, link.id, DeliveryAction::Delivered, due)
-        .await?;
-    let healed = service.get(owner, link.id).await?;
-    assert_eq!(healed.delivery_health, DeliveryHealth::Healthy);
-    assert_eq!(
-        (
-            healed.consecutive_failures,
-            healed.next_probe_at,
-            healed.failed_probes
-        ),
-        (0, None, 0)
-    );
-    Ok(())
 }
 
 #[tokio::test]

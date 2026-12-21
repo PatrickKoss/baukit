@@ -46,7 +46,8 @@ class ExpoAndroidPhaseTest(unittest.TestCase):
         self, phase: str | None = None, fail_command: str = ""
     ) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
-        environment.pop("BAUKIT_ANDROID_PHASE", None)
+        for setting in ("BAUKIT_ANDROID_PHASE", "BAUKIT_TYPESCRIPT_BUILT"):
+            environment.pop(setting, None)
         environment.update(EVENTS=str(self.events), FAIL_COMMAND=fail_command)
         if phase is not None:
             environment["BAUKIT_ANDROID_PHASE"] = phase
@@ -139,7 +140,7 @@ expo_android_install
             self.read_events()[0],
             f"gradle -p {self.example}/android --no-daemon --stacktrace --warning-mode all "
             f"--build-cache --init-script {build_cache_init} "
-            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
             "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
             f"--max-workers 2 --init-script {native_jobs_init} "
             "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleDebug",

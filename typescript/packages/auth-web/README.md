@@ -21,15 +21,38 @@ await auth.restore(); // on load: one refresh when this browser signed in before
 const accessToken = await auth.getAccessToken(); // send as `Authorization: Bearer`
 ```
 
-| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                   |
-| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                   |
-| `logout(options?)`              | `POST /auth/session/logout`                                              | Signs out every tab, marks the next `login()` as `prompt=login`, then navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
+| Call                            | Request                                                                  | What the client does                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                |
+| `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                |
+| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
 
 After a default `logout()` that resolves `true` the page is leaving for the IdP, so do not call
 `login()` or navigate. To switch accounts, call `logout({ endIdpSession: false })` and then
 `login()`; the forced `prompt=login` keeps the IdP from signing the old user back in.
+
+`logout()` waits as long as `Retry-After` says and repeats a 429 or 5xx twice. When the header is
+missing or hidden by CORS it waits one second, and it does not wait for more than five. A network
+error is not repeated. One attempt lasts 20 seconds at most. `logout()` settles within 45, which includes the
+wait for another tab that refreshes or signs out, but not your `onSignedOut`. Show that the sign-out is
+running and disable the button. A second call during a running logout gets the result of the
+first, and only the first `onSignedOut` runs. When the backend session did not end, `logout()` rejects with
+`logout_failed` and the account stays signed in, in every tab and after a reload. Show that, and let
+the person press sign out again. Close the account's local data in `onSignedOut`, never before
+`logout()`:
+
+```ts
+await auth.logout({ onSignedOut: () => localData.clear() });
+```
+
+When another account signs in before the logout is done, also between two attempts, `logout()` resolves
+`false` and that account stays signed in. `onSignedOut` does not run, because the listeners already got `account_changed`.
+
+`ClerkWebClient` and `WorkOsWebClient` follow the same rule. They wait 10 seconds for the SDK to load
+and 10 for its sign-out. Without an answer from Clerk, `logout()` rejects and the account stays signed
+in. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
+the account is signed out on this device while the session at WorkOS can go on. `clearSession()` ends only the local state and leaves the
+backend session open.
 
 Session calls are the only calls with `credentials: 'include'`. Each sends `X-Baukit-Session: 1`
 (`BROWSER_SESSION_HEADER`) and `cache: 'no-store'`. API calls should keep the default
@@ -60,13 +83,15 @@ grace window answers the loser. Call `dispose()` to close the channel.
 
 When another tab signs in as another account, this tab takes the new token and emits
 `onSessionExpired` with the reason `account_changed`. The old account's session is over here and the
-new one is active. Close the old account's data, then load the user again or show the sign-in screen.
+new one is active. Close the old account's data and load the profile again. Don't treat it as a sign-out.
 A `getAccessToken()` call that began under the old account resolves `undefined`, so its request never
-carries the new account's token. A refresh for the same account emits nothing. This tab's own
+carries the new account's token. That also holds when this tab knew the old account only from the hint
+another tab stored. A refresh for the same account emits nothing. This tab's own
 sign-in emits nothing either, because `handleCallback()` resolves `true`.
 
 A 401 can still arrive for a request that used the old token. Give `@baukit/api-runtime` a
-`sessionSubject` and clear it in the listener. The runtime then ignores that answer. Without it, the
+`sessionSubject` and clear it in the listener. The runtime then asks for the current token, runs no
+hook for that request and gives the caller `account_changed`. Without it, the
 runtime refreshes the new session and repeats the old request with the new account's token.
 
 ### Failures and offline
@@ -82,7 +107,13 @@ retryable error and open local data from the account hint.
 
 `onSessionExpired()` (alias `subscribeSessionExpired()`) reports `refresh_rejected`,
 `profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
-own `logout()` and plain `clearSession()` emit nothing. `accessToken()` is an alias of
+own `logout()` and plain `clearSession()` emit nothing. Pass `erased` with the profile and account of the
+refused request to `clearSession({ reason: 'profile_erased', erased })`, and the event carries it. Other tabs
+report `profile_erased` only when `erased` names a profile or an account. Without `erased` they report
+`signed_out` and keep their local data, because a tab must not erase its own last profile for another one.
+In `onProfileErased` of `@baukit/api-runtime`, pass
+`erased: { profileId: context.subject, account: context.refusedAccount }`. After an account deletion in the
+app, pass `erased: { profileId }`. `accessToken()` is an alias of
 `getAccessToken()`, so the client fits the same provider contract as the Clerk and WorkOS
 adapters.
 
@@ -121,6 +152,13 @@ URI. Network refresh failures retain the session; terminal rejection emits the
 same session-expired event as `BrowserSessionClient`. Both adapters implement `hasSession`,
 `handleCallback`, `login`, `accessToken`, `clearSession`, `logout` and
 `subscribeSessionExpired`.
+
+A sign-in in another tab can move the SDK session of this tab to another user. Both adapters then emit
+`account_changed` in the same tick, and an `accessToken()` call that began under the old user resolves
+`undefined`. Clerk's SDK learns of the change when it reads its client again, for example when the
+window gets the focus, and AuthKit's SDK when it refreshes the token. `ClerkWebClient` emits
+`signed_out` when its SDK reports that nobody is signed in any more. A test that mocks `Clerk` needs its
+`addListener` method.
 
 Clerk and browser WorkOS emit `profile_erased` and block local token access, but
 do not persist a force-login marker or force fresh provider authentication. Their

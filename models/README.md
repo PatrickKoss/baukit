@@ -13,13 +13,15 @@ interleaving of a small instance.
 | M-04 | [SuiteLink](SuiteLink/README.md) | `rust/crates/baukit-suite/src/services/link.rs` | none | suite link tests |
 | M-05 | [SuiteInbox](SuiteInbox/README.md) | `rust/crates/baukit-suite/src/platform/postgres.rs` | none | suite inbox tests |
 | M-06 | [ErasureSaga](ErasureSaga/README.md) | `rust/crates/baukit-erasure` | F-40, F-42 | P-14, K-22, K-23 |
-| M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime`, `auth-native`, `purchases-core` | F-38, F-53, F-54, account switch | C-02, `account-switch.property.test.ts` |
+| M-07 | [ClientAccountSwitch](ClientAccountSwitch/README.md) | `typescript/packages/data-contracts`, `api-runtime`, `auth-native`, `purchases-core` | F-38, F-53, F-54, F-64, account switch | C-02, `account-switch.property.test.ts` in `auth-native` and `api-runtime` |
 | M-08 | [MembershipCache](MembershipCache/README.md) | `rust/crates/baukit-suite/src/platform/plan_organization.rs` | F-39 | P-15 |
 | M-09 | [KeyRotation](KeyRotation/README.md) | `rust/crates/baukit-credential-vault/src/managed` | none | credential vault tests |
-| M-10 | [SendOnce](SendOnce/README.md) | `rust/crates/baukit-push/src/delivery_claim.rs` | none | `send_once_trace.rs` |
+| M-10 | [SendOnce](SendOnce/README.md) | `rust/crates/baukit-push/src/delivery_claim.rs`, `rust/crates/baukit-push/src/postgres.rs`, `rust/crates/baukit-push/src/memory.rs` | none | `send_once_trace.rs` |
 | M-11 | [ClientSync](ClientSync/README.md) | `typescript/packages/sync-client/src/conformance*.ts` | none | sync conformance cases |
 | M-12 | [EntitlementReconcile](EntitlementReconcile/README.md) | `rust/crates/baukit-suite/src/platform/cache.rs` | none | `entitlement_reconcile_trace.rs` |
 | M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
+| M-14 | [JwksFlight](JwksFlight/README.md) | `rust/crates/baukit-auth/src/key_flight.rs` | F-03 | P-03, `verifier/trace_tests.rs` |
+| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts` and its property test |
 
 ## Config convention
 
@@ -188,9 +190,11 @@ Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` 
 `<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) and the two-worker merge
 (`baukit-jobs:postgres_trace_two_workers`) for JobLease. The second writes its merged trace, which must be
 accepted, and a copy with one claim moved after the job's next event, which must be rejected. The step
-then runs the TypeScript C-02 test in `@baukit/data-contracts`, which writes ClientAccountSwitch traces
-through `@baukit/trace-validation`. A change under `models/`, `rust/crates/`, the template OpenAPI
-documents, `scripts/trace_to_tla.py`, `typescript/packages/data-contracts/` or
+then runs the TypeScript C-02 test in `@baukit/data-contracts` and the account switch tests in
+`@baukit/auth-native` and `@baukit/api-runtime`, which write ClientAccountSwitch traces through
+`@baukit/trace-validation`. A change under `models/`, `rust/crates/`, the template OpenAPI
+documents, `scripts/trace_to_tla.py`, `typescript/packages/data-contracts/`,
+`typescript/packages/auth-native/`, `typescript/packages/api-runtime/` or
 `typescript/packages/trace-validation/` selects the step.
 
 A model of one entity can still check a trace that mixes many. When `<Name>/<Name>Trace.project` names an

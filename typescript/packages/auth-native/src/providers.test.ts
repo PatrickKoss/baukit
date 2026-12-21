@@ -22,6 +22,34 @@ it('rejects missing and malformed scheduling claims without exposing token text'
 });
 
 describe('Clerk native contract', () => {
+  it('stays signed in when Clerk does not end the session, and signs out on the next try', async () => {
+    const signOut = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error('503'));
+    const port = {
+      subject: () => 'user_123',
+      getToken: () => Promise.resolve(token()),
+      signIn: () => Promise.resolve(true),
+      signOut,
+    };
+    const client = new ClerkNativeClient();
+    client.bind(port);
+    await client.initialize();
+    const changes = vi.fn();
+    client.subscribe(changes);
+
+    expect(await client.signOut()).toEqual({ providerLogout: 'failed' });
+
+    expect(client.session()?.subject).toBe('user_123');
+    expect(await client.accessToken()).toBe(token());
+    expect(changes).not.toHaveBeenCalled();
+    const restarted = new ClerkNativeClient();
+    restarted.bind(port);
+    expect((await restarted.initialize())?.subject).toBe('user_123');
+
+    signOut.mockResolvedValueOnce();
+    expect(await client.signOut()).toEqual({ providerLogout: 'completed' });
+    expect(client.session()).toBeUndefined();
+    expect(changes).toHaveBeenCalledWith(undefined);
+  });
   it('records the token receipt time in the session', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
@@ -249,6 +277,7 @@ describe('Clerk native local clearing', () => {
         signOut: () => Promise.resolve(),
       });
       await client.initialize();
+      const erased = { profileId: 'profile' };
       const throwing = vi.fn(() => {
         throw new Error('observer');
       });
@@ -256,14 +285,14 @@ describe('Clerk native local clearing', () => {
       client.subscribeSessionExpired(throwing);
       client.subscribeSessionExpired(expired);
       await expect(
-        client.clearSession(reason === undefined ? undefined : { reason }),
+        client.clearSession(reason === undefined ? undefined : { reason, erased }),
       ).resolves.toBeUndefined();
       expect(client.session()).toBeUndefined();
       expect(await client.accessToken()).toBeUndefined();
       expect(expired).toHaveBeenCalledTimes(reason === undefined ? 0 : 1);
       expect(throwing).toHaveBeenCalledTimes(reason === undefined ? 0 : 1);
       if (reason !== undefined)
-        expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason });
+        expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason, erased });
     },
   );
 });

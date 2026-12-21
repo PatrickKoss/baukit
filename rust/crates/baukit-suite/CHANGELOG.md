@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `PostgresPlatformInbox::receive` answers `Unavailable` when a handler returned `Ok` after a failed database statement. Before, it answered `Applied` although PostgreSQL had rolled the receipt back, so the hub did not send the event again. The same holds for a handler that ended the transaction through sqlx.
+- A deferred delivery, or one that fails before it reaches the peer, no longer uses up the link's probe. The next attempt sends the event instead of failing the job.
+- An event is no longer lost when the process stops during the probe of a disabled link, when the deferral cannot be stored, or when another job holds the probe. Jobs wait for the probe's result, at most `SUITE_PROBE_RESULT_WAIT` (5 minutes).
+- When a savepoint of a suite link function fails or its future is dropped, the caller's transaction stays open. Before, sqlx ended it, and later writes on the same transaction were stored one by one, also after `rollback()`. These functions need an open transaction and return a database error on an idle connection.
+- A late `entitlements.changed` event no longer recreates the row of an erased subject when the cache is built with `PostgresEntitlementCache::with_erasure_fence(erasure_store)`. A product with accounts has to add this call. The entitlement subject must be the erased subject or be returned by `ProductErasure::further_subjects`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

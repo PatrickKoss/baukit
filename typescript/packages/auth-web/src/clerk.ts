@@ -1,10 +1,8 @@
 import { retryableOnce } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
-import type {
-  ClearSessionOptions,
-  SessionExpiredEvent,
-  SessionExpiredReason,
-} from './session-events.js';
+import { OidcError } from './oidc-errors.js';
+import type { LogoutOptions } from './session-events.js';
+import { VendorClient } from './vendor-session.js';
 
 export interface ClerkWebConfig {
   readonly publishableKey: string;
@@ -12,19 +10,29 @@ export interface ClerkWebConfig {
   readonly jwtTemplate?: string;
 }
 
-/** Adapts Clerk's browser SDK to the product authentication contract. */
-export class ClerkWebClient {
+/**
+ * Adapts Clerk's browser SDK to the product authentication contract. It reports `account_changed` or
+ * `signed_out` in the tick in which the SDK changes the user, as after a sign-in in another tab.
+ */
+export class ClerkWebClient extends VendorClient {
   private readonly sdk: Clerk;
   private readonly loaded = retryableOnce(() => this.sdk.load());
-  private cleared = false;
-  private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
+  /** The session of a sign-out that failed. The SDK drops its own reference before it asks Clerk. */
+  private held: Clerk['session'];
 
   public constructor(private readonly config: ClerkWebConfig) {
+    super();
     this.sdk = new Clerk(config.publishableKey);
+    this.sdk.addListener(({ user }) => {
+      const betweenSessions = user === undefined;
+      if (betweenSessions) return;
+      if (user === null) this.held = undefined;
+      this.local.follow(user?.id);
+    });
   }
 
   public hasSession(): boolean {
-    return !this.cleared && this.sdk.session != null;
+    return !this.local.cleared && this.session() != null;
   }
 
   public async handleCallback(): Promise<boolean> {
@@ -34,7 +42,7 @@ export class ClerkWebClient {
 
   public async login(): Promise<void> {
     await this.loaded();
-    this.cleared = false;
+    this.local.reopen(this.sdk.user?.id);
     await this.sdk.redirectToSignIn({ signInForceRedirectUrl: this.config.redirectUri });
   }
 
@@ -43,47 +51,50 @@ export class ClerkWebClient {
   ): Promise<string | undefined> {
     await this.loaded();
     if (!this.hasSession()) return undefined;
-    const token = await this.sdk.session?.getToken({
+    const { user } = this.local;
+    const token = await this.session()?.getToken({
       skipCache: options.forceRefresh ?? false,
       ...(this.config.jwtTemplate === undefined ? {} : { template: this.config.jwtTemplate }),
     });
+    if (this.local.user !== user) return undefined;
     if (token == null) {
-      this.expireSession('refresh_rejected');
+      this.local.expire('refresh_rejected');
       return undefined;
     }
     return token;
   }
 
-  public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+  /**
+   * Signs out at Clerk, then runs `onSignedOut` and opens the redirect URI. When Clerk did not end
+   * the session or does not answer in 10 seconds, it rejects with `logout_failed` and the account stays
+   * signed in. A call during a running logout gets the result of that one.
+   */
+  public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+    return this.local.signOut({
+      load: this.loaded,
+      end: () => {
+        this.held = this.session();
+        return this.sdk.signOut(() => {
+          this.assertEnded();
+        });
+      },
+      ended: () => this.sdk.user === null,
+      leave: async () => {
+        this.held = undefined;
+        await options.onSignedOut?.();
+        await this.sdk.navigate(this.config.redirectUri);
+      },
+    });
   }
 
-  public clearSession(options: ClearSessionOptions = {}): void {
-    if (options.reason !== undefined) {
-      this.expireSession(options.reason);
-      return;
-    }
-    this.cleared = true;
+  private session(): Clerk['session'] {
+    return this.sdk.session ?? this.held;
   }
 
-  public async logout(): Promise<boolean> {
-    this.clearSession();
-    await this.loaded();
-    await this.sdk.signOut({ redirectUrl: this.config.redirectUri });
-    return true;
-  }
-
-  private expireSession(reason: SessionExpiredReason): void {
-    this.clearSession();
-    for (const listener of this.listeners) {
-      try {
-        listener({ type: 'session-expired', reason });
-      } catch {
-        // Observers cannot interrupt session expiry.
-      }
+  /** The SDK reports a sign-out also when it could not reach Clerk, and then keeps its sessions. */
+  private assertEnded(): void {
+    if ((this.sdk.client?.signedInSessions.length ?? 0) > 0) {
+      throw new OidcError('logout_failed', { retryable: true });
     }
   }
 }

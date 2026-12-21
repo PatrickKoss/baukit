@@ -3,10 +3,13 @@
 use std::{
     collections::BTreeMap,
     error::Error,
+    future::poll_fn,
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    task::Poll,
 };
 
 use baukit_credential_vault::managed::{
@@ -709,4 +712,146 @@ fn link(id: Uuid, secret: EncryptedPayload) -> SuiteLink {
         updated_at: now,
         revoked_at: None,
     }
+}
+
+/// Polls `write` at most `polls` times and then drops it. `true` when it ended before that.
+async fn ends_within<F: Future>(polls: usize, write: F) -> bool {
+    let mut write = pin!(write);
+    let mut done = 0;
+    poll_fn(|context| {
+        done += 1;
+        match write.as_mut().poll(context) {
+            Poll::Ready(_) => Poll::Ready(true),
+            Poll::Pending if done >= polls => Poll::Ready(false),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
+}
+
+#[derive(Clone, Copy, Debug)]
+enum GuardedWrite {
+    Request,
+    Exchange,
+    Link,
+}
+
+struct Rows {
+    owner: Uuid,
+    request: LinkRequest,
+    exchange: PreparedExchange,
+    link: SuiteLink,
+}
+
+impl Rows {
+    fn new(keys: &RingKeys, open_request: Uuid, owner: Uuid) -> TestResult<Self> {
+        let id = Uuid::now_v7();
+        Ok(Self {
+            owner,
+            request: request(
+                id,
+                Uuid::now_v7(),
+                seal(keys, id, PKCE_VERIFIER, b"verifier")?,
+            ),
+            exchange: PreparedExchange {
+                link_id: Uuid::now_v7(),
+                secret: seal(keys, open_request, LINK_SECRET, b"secret")?,
+            },
+            link: link(id, seal(keys, id, LINK_SECRET, b"secret")?),
+        })
+    }
+
+    async fn write(
+        &self,
+        kind: GuardedWrite,
+        store: &PostgresSuiteLinkStore,
+        connection: &mut PgConnection,
+        open_request: Uuid,
+    ) -> Result<(), SuiteStoreError> {
+        match kind {
+            GuardedWrite::Request => {
+                store
+                    .create_request_in_transaction(connection, &self.request, Timestamp::now())
+                    .await
+            }
+            GuardedWrite::Exchange => {
+                store
+                    .prepare_exchange_in_transaction(
+                        connection,
+                        open_request,
+                        self.owner,
+                        &self.exchange,
+                    )
+                    .await
+            }
+            GuardedWrite::Link => {
+                store
+                    .insert_link_in_transaction(connection, &self.link)
+                    .await
+            }
+        }
+    }
+}
+
+const CALLER_WRITE: &str = "INSERT INTO caller_writes VALUES ('caller')";
+const LEFT_BEHIND: &str = "SELECT (SELECT count(*) FROM caller_writes) \
+     + (SELECT count(*) FROM suite_links) + (SELECT count(*) - 1 FROM suite_link_requests) \
+     + (SELECT count(*) FROM suite_link_requests WHERE initiator_link_id IS NOT NULL)";
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_failed_or_dropped_write_leaves_the_transaction_to_its_caller() -> TestResult {
+    let database = Postgres::start().await?;
+    let pool = &database.pool;
+    let keys = ring::keys(database.key_store())?;
+    rotation::<Postgres, _>(keys.clone(), database.rows()).await?;
+    sqlx::raw_sql("CREATE TABLE caller_writes (made_by text NOT NULL)")
+        .execute(pool)
+        .await?;
+    let keys = keys.active_keys().await?;
+    let store = database.store();
+    let (open_request, owner) = (Uuid::now_v7(), Uuid::now_v7());
+    let verifier = seal(&keys, open_request, PKCE_VERIFIER, b"verifier")?;
+    let mut setup = store.begin_transaction().await?;
+    store
+        .create_request_in_transaction(
+            &mut setup,
+            &request(open_request, owner, verifier),
+            Timestamp::now(),
+        )
+        .await?;
+    setup.commit().await?;
+    let rows = Rows::new(&keys, open_request, owner)?;
+
+    for kind in [
+        GuardedWrite::Request,
+        GuardedWrite::Exchange,
+        GuardedWrite::Link,
+    ] {
+        let mut aborted = pool.begin().await?;
+        let broken = sqlx::query("SELECT 1 / 0").execute(&mut *aborted).await;
+        assert!(broken.is_err());
+        let written = rows.write(kind, &store, &mut aborted, open_request).await;
+        assert!(written.is_err(), "{kind:?}");
+        let late = sqlx::query(CALLER_WRITE).execute(&mut *aborted).await;
+        assert!(late.is_err(), "{kind:?}");
+        aborted.rollback().await?;
+
+        let mut polls = 1;
+        loop {
+            let mut transaction = pool.begin().await?;
+            let write = rows.write(kind, &store, &mut transaction, open_request);
+            let ended = ends_within(polls, write).await;
+            sqlx::query(CALLER_WRITE).execute(&mut *transaction).await?;
+            transaction.rollback().await?;
+            let left: i64 = sqlx::query_scalar(LEFT_BEHIND).fetch_one(pool).await?;
+            assert_eq!(left, 0, "{kind:?} dropped after {polls} polls");
+            if ended {
+                break;
+            }
+            polls += 1;
+        }
+        assert!(polls > 2, "{kind:?} ended after {polls} polls");
+    }
+    Ok(())
 }

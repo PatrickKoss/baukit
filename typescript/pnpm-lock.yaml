@@ -301,6 +301,9 @@ importers:
         specifier: ^0.17.0
         version: 0.17.0
     devDependencies:
+      '@baukit/trace-validation':
+        specifier: ^0.51.3
+        version: link:../trace-validation
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
@@ -343,6 +346,9 @@ importers:
 
   packages/auth-native:
     dependencies:
+      '@baukit/api-runtime':
+        specifier: ^0.51.3
+        version: link:../api-runtime
       '@baukit/async':
         specifier: ^0.51.3
         version: link:../async
@@ -350,9 +356,6 @@ importers:
         specifier: ^0.51.3
         version: link:../type-guards
     devDependencies:
-      '@baukit/api-runtime':
-        specifier: ^0.51.3
-        version: link:../api-runtime
       '@baukit/purchases-core':
         specifier: ^0.51.3
         version: link:../purchases-core
@@ -420,6 +423,9 @@ importers:
 
   packages/auth-web:
     dependencies:
+      '@baukit/api-runtime':
+        specifier: ^0.51.3
+        version: link:../api-runtime
       '@baukit/async':
         specifier: ^0.51.3
         version: link:../async
@@ -427,9 +433,6 @@ importers:
         specifier: ^0.51.3
         version: link:../type-guards
     devDependencies:
-      '@baukit/api-runtime':
-        specifier: workspace:*
-        version: link:../api-runtime
       '@clerk/clerk-js':
         specifier: 6.38.0
         version: 6.38.0(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@6.0.3)(zod@4.6.6)
@@ -460,6 +463,9 @@ importers:
 
   packages/data-contracts:
     dependencies:
+      '@baukit/api-runtime':
+        specifier: ^0.51.3
+        version: link:../api-runtime
       '@baukit/async':
         specifier: ^0.51.3
         version: link:../async

@@ -4,6 +4,20 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A send that ends after its owner's erasure no longer stores a delivery claim or a receipt ticket. An erased owner no longer drops the tickets of other owners in the same batch, and `record` skips tickets of unregistered tokens.
+- `claim` still answers for owners without a registered device, such as browser-only users. The foreign key from `push_delivery_claims.owner_id` to your owner table refuses a claim after the erasure. A product without that key turns on `with_device_check`, and then `claim` returns `None` for an owner without a device.
+- `erase_owner_push_devices`, `erase_owner_delivery_claims` and `erase_owner_pending_receipts` take the owner's lock before the delete reads its snapshot, so a registration, claim or ticket that commits during the wait is erased too. Inside one `READ COMMITTED` transaction they can run in any order.
+
+### Changed
+
+- The three erase functions take `&PgPool` or `&mut PgConnection`. Calls with `&pool` and `&mut *tx` compile as before. Pass `&mut *connection` for a pooled connection. Code that is generic over `PgExecutor` has to name one of the two types. Call them before you delete the owner row, because the other order can deadlock with a running claim or registration. Open the transaction with `pool.begin()`: sqlx does not see a plain `BEGIN` statement, and the functions then commit it.
+
+### Added
+
+- `PostgresDeliveryClaimStore::with_device_check`, `MemoryDeliveryClaimStore::with_device_check`, `MemoryDeliveryClaimStore::erase_owner` and `MemoryPendingReceiptStore::with_registry`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

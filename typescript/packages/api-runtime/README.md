@@ -54,6 +54,9 @@ a signed-out state after that replay also returns 401. It receives the final
 normalized error with `canRetry: false`; observer failures never replace the
 API failure.
 
+With `sessionSubject`, a token that was renewed while the request ran is replayed without a call of
+`onUnauthorized`, see [a request stays with its account](#a-request-stays-with-its-account).
+
 A 401 whose error code is `profile_erased` means the backend fenced an erased
 profile, so new credentials cannot help. The runtime then skips `onUnauthorized`
 and `onUnauthorizedExhausted` and calls `onProfileErased` once. It awaits the
@@ -336,6 +339,76 @@ The runtime adds `Authorization` and runs `onUnauthorized`, the 401 replay and
 whose path is at or under the base path. Other URLs, `Request` inputs included,
 go out without the token and their 401s fire no hook.
 
-Pass `sessionSubject` to stamp each request with the signed-in subject at send
-time. A 401 whose subject changed before it arrived fires no hook, and the hook
-context carries the stamped `subject`.
+## A request stays with its account
+
+Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for, or `undefined`
+while you don't know it. A confirmed profile ID works as well as the subject of the sign-in session.
+The runtime reads it when a request starts, before each send and after each 401. It knows only what
+`sessionSubject` and the tokens name. An unset subject means unknown, not another account.
+
+- **`sessionSubject` names another account.** The runtime sends nothing more and rejects with a
+  `CodedError` with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a
+  translated text and load the data again for the new account. When a 401 led to it, that 401 is the
+  error's `cause`.
+- **A 401 arrives.** The runtime calls `tokenProvider` again, a second time when it answers none, and
+  compares the unverified `sub` of its token with the one of the refused token. When they differ, no hook
+  runs and the caller gets `account_changed`. When they are equal, `onUnauthorized` runs, also while the
+  subject is unset. So a renewal that unsets the subject until the profile is confirmed again doesn't cost
+  the recovery. When a token is opaque, the subject must be what it was at the start. Otherwise no hook
+  runs and the caller gets the 401.
+- **The token was renewed while the request ran.** The provider then answers with another token of the
+  same `sub`. The runtime replays the request with that token and doesn't call `onUnauthorized`, so one
+  401 costs one refresh. If the server refuses that token as well, `onUnauthorizedExhausted` runs, as
+  after any other replay. Without that hook, the next request asks `onUnauthorized`.
+- **A replay after a 401.** The runtime compares the `sub` of the old and the new token again, whatever
+  `sessionSubject` says. When a token is opaque or there is no new token, both subjects must be set and
+  equal. Otherwise the caller gets the 401. A request that went out without a token is not repeated with
+  one. If your access tokens are opaque, keep the subject set over a refresh. With session cookies and no
+  `tokenProvider` there is no token to compare, so a 401 is replayed only while the subject is set and the
+  same as at the start.
+- **A hook that ends the session.** `onProfileErased` and `onUnauthorizedExhausted` run only when the
+  401 is about the current session, or nobody is signed in. The current session counts as the same when
+  its token is the refused one or names the same `sub`. With opaque tokens both subjects must be set and
+  equal. With renewed opaque tokens and an unset subject neither hook runs, because it could sign out
+  another account. The caller still gets the 401, and the next request with the current token decides.
+- **Which account was erased.** `onProfileErased` gets the subject the request started with. It runs only
+  when that subject was still set when the 401 arrived. The check after the 401 can then renew the token
+  or find its refresh rejected, which unsets the subject, and the hook still runs. It doesn't run when the
+  subject changed or was unset before the 401 arrived, because another account or a new profile can have
+  been confirmed since then. The next request of the current profile decides.
+  `context.refusedAccount` holds the account of the refused token, unless the token is opaque. Pass both on
+  as `erased` of `clearSession()`, and the local data of another profile stays:
+  `{ profileId: subject, account: refusedAccount }`.
+- **The first profile request can miss the erasure.** It starts with an unset subject, so the hook runs
+  with `subject: undefined`, and only while `tokenProvider` still answers with the refused token, or with
+  none when the request had none. When the token was renewed during that request, no hook runs. The next
+  request with the new token runs it.
+- **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
+  `onUnauthorizedExhausted` runs under the same rule.
+
+A 401 with the code `profile_erased` always reaches the caller as an `ApiError`, also after a switch.
+A successful answer that arrives after the switch is returned as well. Check the account before you
+store it.
+
+**This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
+apart. A request of account A that gets a 401 while account B signs in is then sent again with the
+token of B, and a `POST` writes A's body into B's account.
+
+`sessionSubject` must change or become unset in the same tick as the token. A value that React state or
+an effect sets later leaves a gap in which the old subject goes with the new token. In that gap a request
+that needs no replay is not stopped, and with opaque tokens a replay is not stopped either. Read the
+subject from the session client itself, as the generated apps do.
+
+What stays open:
+
+- A request that starts after the switch belongs to the new account, whatever screen started it. A
+  component of A that is still mounted and saves then writes into B's account. Give each account its own
+  session with `createAccountSession` from `@baukit/auth-native`, and unmount the screens of the old one.
+- While the subject is unset or lags, the runtime cannot check the first token of a request.
+  `tokenProvider` must answer for the session it was asked in, or with `null`. `NativeOidcClient`,
+  `BrowserSessionClient`, `ClerkWebClient` and `WorkOsWebClient` do.
+- `tokenProvider` can answer `null` for a call that a switch interrupted. After a 401 the runtime
+  therefore asks a second time and takes a second `null` as "nobody is signed in". Two switches in a row
+  can interrupt both calls, and an ending hook then runs in the newest session.
+- The runtime compares subjects, not sessions. A request that waits while A signs out and in again goes
+  out with A's new token.

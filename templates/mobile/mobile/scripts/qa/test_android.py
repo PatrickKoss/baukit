@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shlex
 import shutil
@@ -470,7 +471,7 @@ touch "$apk"
                 "node scripts/check-data-protection.mjs android",
                 f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
                 f"--init-script {self.scripts}/build-cache.init.gradle "
-                "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+                "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
                 "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
                 "--max-workers 2 -PreactNativeDevServerIp=127.0.0.1 "
                 "-PreactNativeArchitectures=x86_64 assembleRelease",
@@ -568,7 +569,7 @@ touch "$apk"
         common = (
             f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
             f"--init-script {self.scripts}/build-cache.init.gradle "
-            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
             "-XX:ActiveProcessorCount=3 -Pkotlin.compiler.execution.strategy=in-process "
             "--max-workers 3 -PreactNativeDevServerIp=127.0.0.1"
         )
@@ -753,6 +754,31 @@ touch "$apk"
             "-PreactNativeArchitectures=x86_64,arm64-v8a assembleRelease",
             self.events.read_text(),
         )
+
+    def test_an_app_with_the_dev_client_builds_a_release_apk_for_the_emulator(self) -> None:
+        self.fake_build_tools()
+        self.environment.pop("BAUKIT_QA_ANDROID_ARCHITECTURE", None)
+        for field in ("dependencies", "devDependencies"):
+            with self.subTest(field=field):
+                self.events.unlink(missing_ok=True)
+                self.write_package_json({field: {"expo-dev-client": "1.0.0"}})
+                self.run_script("build-android.sh")
+                self.assertIn(
+                    "-PreactNativeArchitectures=x86_64 assembleRelease", self.events.read_text()
+                )
+
+        for variant, built in (
+            ("debug", "=x86_64 assembleDebug"),
+            ("release", "=arm64-v8a assembleRelease"),
+        ):
+            with self.subTest(variant=variant):
+                self.events.unlink()
+                self.environment["BAUKIT_QA_APK_VARIANT"] = variant
+                self.run_script("build-android.sh")
+                self.assertIn(built, self.events.read_text())
+
+    def write_package_json(self, manifest: dict[str, dict[str, str]]) -> None:
+        (self.root / "mobile/package.json").write_text(json.dumps(manifest))
 
     def test_build_cache_init_excludes_local_checkout_paths_and_wires_ccache(self) -> None:
         init_script = (self.scripts / "build-cache.init.gradle").read_text()
@@ -1322,6 +1348,54 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
             r"--device udid-1 --driver-host-port \d+ test --platform ios --env",
         )
         self.assertIn("--exclude-tags kompass .maestro/one.yaml", self.events.read_text())
+
+    def shard_values_of_flows(self, devices: list[str], local_hooks: str = "") -> dict[str, str]:
+        """The BAUKIT_QA_SHARD_ID and BAUKIT_QA_SHARD_INDEX each flow gets, by flow file."""
+        self.prepare_maestro_run(devices, local_hooks)
+        (self.root / "mobile/.maestro/two.yaml").write_text("appId: x\n")
+        self.executable(
+            self.root / "bin/maestro",
+            r"""
+values=""
+for argument in "$@"; do
+  case "$argument" in
+    BAUKIT_QA_SHARD_ID=* | BAUKIT_QA_SHARD_INDEX=*) values+="${argument#BAUKIT_QA_SHARD_} " ;;
+  esac
+done
+printf '%s %s\n' "${*: -1}" "$values" >> "$EVENTS"
+""",
+        )
+        result = self.run_maestro_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = self.events.read_text().splitlines()
+        return {flow: values.strip() for flow, _, values in (line.partition(" ") for line in lines)}
+
+    def test_round_robin_shards_tell_their_flows_which_shard_they_are(self) -> None:
+        self.assertEqual(
+            self.shard_values_of_flows(["emulator-5556", "emulator-5558"]),
+            {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=2 INDEX=1"},
+        )
+
+    def test_an_unsharded_run_is_shard_one(self) -> None:
+        self.assertEqual(
+            self.shard_values_of_flows(["emulator-5556"]),
+            {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=1 INDEX=0"},
+        )
+
+    def test_declared_shards_and_hooked_flows_tell_their_flows_which_shard_they_are(self) -> None:
+        devices = ["emulator-5556", "emulator-5558"]
+        for hooks in (
+            "qa_maestro_shards=(.maestro/one.yaml .maestro/two.yaml)\n",
+            'qa_maestro_flows() { flows=(one two); echo ".maestro/${flows[$1]}.yaml"; }\n',
+        ):
+            with self.subTest(hooks=hooks):
+                self.assertEqual(
+                    self.shard_values_of_flows(devices, hooks),
+                    {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=2 INDEX=1"},
+                )
+                shutil.rmtree(self.root / "mobile/.maestro")
+                shutil.rmtree(self.root / "mobile/.qa")
+                self.events.unlink()
 
     def prepare_maestro_run(self, devices: list[str], local_hooks: str = "") -> None:
         self.executable(

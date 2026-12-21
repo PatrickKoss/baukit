@@ -1,11 +1,8 @@
 import { retryableOnce } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { OidcError } from './oidc-errors.js';
-import type {
-  ClearSessionOptions,
-  SessionExpiredEvent,
-  SessionExpiredReason,
-} from './session-events.js';
+import type { LogoutOptions } from './session-events.js';
+import { VendorClient } from './vendor-session.js';
 
 export interface WorkOsWebConfig {
   readonly clientId: string;
@@ -13,28 +10,34 @@ export interface WorkOsWebConfig {
   readonly apiHostname?: string;
 }
 
-/** Adapts AuthKit's browser SDK, including its refresh failure notification. */
-export class WorkOsWebClient {
+/**
+ * Adapts AuthKit's browser SDK, including its refresh failure notification. It reports
+ * `account_changed` when a refresh returns another user, as after a sign-in in another tab.
+ */
+export class WorkOsWebClient extends VendorClient {
   private sdk: Awaited<ReturnType<typeof createClient>> | undefined;
   private readonly loading = retryableOnce(() => this.createSdk());
-  private cleared = false;
-  private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
-  public constructor(private readonly config: WorkOsWebConfig) {}
+  public constructor(private readonly config: WorkOsWebConfig) {
+    super();
+  }
 
   private async createSdk(): Promise<Awaited<ReturnType<typeof createClient>>> {
     this.sdk = await createClient(this.config.clientId, {
       redirectUri: this.config.redirectUri,
       ...(this.config.apiHostname === undefined ? {} : { apiHostname: this.config.apiHostname }),
+      onRefresh: ({ user }) => {
+        this.local.follow(user.id);
+      },
       onRefreshFailure: () => {
-        this.expireSession('refresh_rejected');
+        this.local.expire('refresh_rejected');
       },
     });
     return this.sdk;
   }
 
   public hasSession(): boolean {
-    return !this.cleared && this.sdk?.getUser() != null;
+    return !this.local.cleared && this.sdk?.getUser() != null;
   }
 
   public async handleCallback(): Promise<boolean> {
@@ -43,8 +46,9 @@ export class WorkOsWebClient {
   }
 
   public async login(): Promise<void> {
-    this.cleared = false;
-    await (await this.loading()).signIn();
+    const sdk = await this.loading();
+    this.local.reopen(sdk.getUser()?.id);
+    await sdk.signIn();
   }
 
   public async accessToken(
@@ -52,49 +56,38 @@ export class WorkOsWebClient {
   ): Promise<string | undefined> {
     const sdk = await this.loading();
     if (!this.hasSession()) return undefined;
+    const { user } = this.local;
     try {
-      return await sdk.getAccessToken(options);
+      const token = await sdk.getAccessToken(options);
+      return this.local.user === user ? token : undefined;
     } catch (cause) {
       if (
         cause instanceof LoginRequiredError ||
         (cause instanceof RefreshError && !cause.isTransient)
       ) {
-        this.expireSession('refresh_rejected');
+        this.local.expire('refresh_rejected');
         return undefined;
       }
       throw new OidcError('refresh_failed', { retryable: true });
     }
   }
 
-  public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  public clearSession(options: ClearSessionOptions = {}): void {
-    if (options.reason !== undefined) {
-      this.expireSession(options.reason);
-      return;
-    }
-    this.cleared = true;
-  }
-
-  public async logout(): Promise<boolean> {
-    this.clearSession();
-    await (await this.loading()).signOut({ returnTo: this.config.redirectUri, navigate: false });
-    return true;
-  }
-
-  private expireSession(reason: SessionExpiredReason): void {
-    this.clearSession();
-    for (const listener of this.listeners) {
-      try {
-        listener({ type: 'session-expired', reason });
-      } catch {
-        // Observers cannot interrupt session expiry.
-      }
-    }
+  /**
+   * Signs out at WorkOS, then runs `onSignedOut`. AuthKit drops its session before it asks WorkOS, so
+   * without an answer in 10 seconds the account is signed out on this device. It rejects with
+   * `logout_failed` only while AuthKit still has the session. A call during a running logout gets the
+   * result of that one.
+   */
+  public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+    return this.local.signOut({
+      load: this.loading,
+      end: async () => {
+        await this.sdk?.signOut({ returnTo: this.config.redirectUri, navigate: false });
+      },
+      ended: () => this.sdk?.getUser() === null,
+      leave: async () => {
+        await options.onSignedOut?.();
+      },
+    });
   }
 }

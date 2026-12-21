@@ -15,7 +15,9 @@ jest.mock('./theme', () => {
 import { useAppPreferences } from './app-shell';
 
 const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
-const signOut = jest.fn(() => Promise.resolve({ providerLogout: 'completed' } as const));
+const signOut = jest.fn<ReturnType<ReturnType<typeof useAuth>['signOut']>, []>(() =>
+  Promise.resolve({ providerLogout: 'completed' }),
+);
 beforeEach(async () => {
   await initializeI18n('en');
   jest.clearAllMocks();
@@ -37,7 +39,7 @@ beforeEach(async () => {
   });
 });
 
-it('shows the profile identity and resets preferences before signing out', async () => {
+it('shows the profile identity and resets preferences after signing out', async () => {
   await render(<ProfileScreen />);
   expect(screen.getByText('Signed in as subject-123')).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
@@ -45,18 +47,56 @@ it('shows the profile identity and resets preferences before signing out', async
     expect(signOut).toHaveBeenCalledTimes(1);
   });
   expect(resetPreferenceIdentity).toHaveBeenCalledTimes(1);
-  expect(resetPreferenceIdentity.mock.invocationCallOrder[0]).toBeLessThan(
-    signOut.mock.invocationCallOrder[0] ?? 0,
+  expect(signOut.mock.invocationCallOrder[0]).toBeLessThan(
+    resetPreferenceIdentity.mock.invocationCallOrder[0] ?? 0,
   );
 });
 
-it('shows a preference reset failure and keeps the user signed in', async () => {
-  resetPreferenceIdentity.mockRejectedValueOnce(new Error('disk I/O error'));
+it('says that the sign-out failed and keeps the preferences of the account', async () => {
+  signOut.mockResolvedValueOnce(undefined);
   await render(<ProfileScreen />);
   await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
   expect(await screen.findByText('Could not sign out. Try again.')).toBeOnTheScreen();
-  expect(screen.queryByText('disk I/O error')).toBeNull();
-  expect(signOut).not.toHaveBeenCalled();
+  expect(resetPreferenceIdentity).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['en', 'Sign out', 'Signing out…'],
+  ['de', 'Abmelden', 'Du wirst abgemeldet…'],
+] as const)(
+  'shows a running sign-out and starts no second one (%s)',
+  async (language, name, running) => {
+    await initializeI18n(language);
+    let finish: (value: { providerLogout: 'completed' }) => void = () => undefined;
+    signOut.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await render(<ProfileScreen />);
+
+    await fireEvent.press(screen.getByRole('button', { name }));
+    const button = screen.getByRole('button', { name: running });
+    expect(button).toBeDisabled();
+    await fireEvent.press(button);
+    expect(signOut).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      finish({ providerLogout: 'completed' });
+    });
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+  },
+);
+
+it('disables the menu entry while another screen signs out', async () => {
+  jest.mocked(useAuth).mockReturnValue({ ...useAuth(), signingOut: true });
+  const { result } = await renderHook(() => useProfileMenu());
+  expect(result.current.signingOut).toBe(true);
+  expect(result.current.profile.menu?.at(-1)).toMatchObject({
+    label: 'Signing out…',
+    disabled: true,
+  });
 });
 
 it('lists the profile and the settings before sign out', async () => {

@@ -1,6 +1,8 @@
 use super::inbox_trace::pre_read_outcome;
 use super::*;
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
+use baukit_core::savepoint::require_open_transaction;
+use baukit_erasure::{ErasureError, PostgresErasureStore, try_begin_fenced_write};
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
@@ -155,6 +157,10 @@ impl PlatformInbox for PostgresPlatformInbox {
         if known {
             let mut context = EventContext::with_postgres(&mut tx);
             handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;
+            require_open_transaction(&mut tx).await.map_err(|error| {
+                tracing::warn!("a platform event handler left a transaction that cannot commit");
+                storage(&error)
+            })?;
         }
         request.committing(&mut tx, "applied").await;
         tx.commit().await.map_err(|error| storage(&error))?;
@@ -168,13 +174,54 @@ fn receipt_outcome(previous: &[u8], body_hash: &[u8]) -> Result<ReceiptOutcome, 
         Err(PlatformError::EventIdConflict)
     }
 }
+/// [`EntitlementCache`] on `platform_entitlement_cache`.
+///
+/// Inside [`baukit_erasure::with_write_fence`] a store passes the erasure fence, and it never
+/// waits for the subject lock. When the fence refuses the session or another write holds the lock,
+/// the store updates the row of the subject if there is one and creates none.
 #[derive(Clone)]
 pub struct PostgresEntitlementCache {
     pool: PgPool,
+    erasures: Option<PostgresErasureStore>,
 }
 impl PostgresEntitlementCache {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            erasures: None,
+        }
+    }
+    /// Keeps a late platform event from creating a row for an erased subject.
+    ///
+    /// The event writes under the subject lock of `erasures`. Once an erasure fenced its subject,
+    /// an event only updates a row that is there. A person who signs in again gets the row from
+    /// the first read that pulls the entitlement, and later events update it. The time of the
+    /// event does not count, because the platform can also send one between the erasure and the
+    /// next sign-in. An event that stores nothing is handled, so the inbox writes its receipt and
+    /// the platform does not send it again.
+    ///
+    /// The subject of the entitlement has to be a subject that the erasure fences. Name it in
+    /// [`baukit_erasure::ProductErasure::further_subjects`] when it is not the login itself.
+    #[must_use]
+    pub fn with_erasure_fence<C: baukit_core::clock::Clock>(
+        mut self,
+        erasures: PostgresErasureStore<C>,
+    ) -> Self {
+        self.erasures = Some(erasures.with_clock(baukit_core::clock::SystemClock));
+        self
+    }
+    /// Stores a newer `snapshot` over the row of its subject, and nothing when there is no row.
+    async fn update_in_transaction(
+        snapshot: &EntitlementSnapshot,
+        connection: &mut PgConnection,
+    ) -> Result<(), PlatformError> {
+        snapshot.validate()?;
+        sqlx::query("UPDATE platform_entitlement_cache SET tier=$3,features=$4,revision=$5,valid_until=$6,grace_until=$7,updated_at=now() WHERE subject=$1 AND product_id=$2 AND (revision < $5 OR (revision=$5 AND valid_until < $6))")
+            .bind(&snapshot.subject).bind(&snapshot.product_id).bind(&snapshot.tier)
+            .bind(sqlx::types::Json(&snapshot.features)).bind(i64::try_from(snapshot.revision).map_err(|_| PlatformError::Invalid)?)
+            .bind(snapshot.valid_until).bind(snapshot.grace_until)
+            .execute(connection).await.map_err(|error| storage(&error))?;
+        Ok(())
     }
     /// Remove all subject snapshots in the caller's erasure transaction.
     ///
@@ -269,19 +316,46 @@ impl EntitlementCache for PostgresEntitlementCache {
         Self::forget_in_transaction(subject, &mut connection).await
     }
     async fn store(&self, snapshot: &EntitlementSnapshot) -> Result<(), PlatformError> {
+        match try_begin_fenced_write(&self.pool).await {
+            Ok(Some(mut transaction)) => {
+                Self::store_in_transaction(snapshot, &mut transaction).await?;
+                return transaction.commit().await.map_err(|error| storage(&error));
+            }
+            Ok(None) => {}
+            Err(ErasureError::ProfileErased) => {
+                tracing::info!("no entitlement row for a session of an erased profile");
+            }
+            Err(error) => return Err(erasure(&error)),
+        }
         let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
-        Self::store_in_transaction(snapshot, &mut connection).await
+        Self::update_in_transaction(snapshot, &mut connection).await
     }
     async fn store_in_context(
         &self,
         snapshot: &EntitlementSnapshot,
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
-        match context.postgres() {
-            Some(connection) => Self::store_in_transaction(snapshot, connection).await,
-            None => self.store(snapshot).await,
+        let Some(connection) = context.postgres() else {
+            return self.store(snapshot).await;
+        };
+        if let Some(erasures) = &self.erasures
+            && erasures
+                .lock_and_check_erased(connection, &snapshot.subject)
+                .await
+                .map_err(|error| erasure(&error))?
+        {
+            tracing::info!("a platform event creates no entitlement row for an erased subject");
+            return Self::update_in_transaction(snapshot, connection).await;
         }
+        Self::store_in_transaction(snapshot, connection).await
     }
+}
+fn erasure(error: &ErasureError) -> PlatformError {
+    if let ErasureError::Database(error) = error {
+        return storage(error);
+    }
+    tracing::warn!(%error, "erasure fence of the platform storage failed");
+    PlatformError::Unavailable
 }
 fn storage(error: &sqlx::Error) -> PlatformError {
     tracing::warn!(

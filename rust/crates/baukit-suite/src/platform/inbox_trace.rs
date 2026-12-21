@@ -138,8 +138,9 @@ pub(crate) mod imp {
 pub(crate) mod imp {
     use std::sync::Arc;
 
+    use baukit_core::savepoint::Savepoint;
     use baukit_trace::{SelectedTraceSink, TraceRecord, TraceRun, database::DatabaseTrace};
-    use sqlx::{Acquire as _, PgConnection, PgPool};
+    use sqlx::{PgConnection, PgPool};
     use tracing::Instrument as _;
 
     use super::super::{PlatformError, PlatformEvent};
@@ -356,9 +357,61 @@ pub(crate) mod imp {
         conn: &mut PgConnection,
         record: &TraceRecord,
     ) -> Result<(), baukit_trace::TraceError> {
-        let mut savepoint = conn.begin().await?;
-        trace.record_next(&mut savepoint, record).await?;
-        savepoint.commit().await?;
-        Ok(())
+        let mut savepoint = Savepoint::open(conn).await?;
+        let recorded = trace.record_next(savepoint.connection(), record).await;
+        savepoint.close(recorded, Into::into).await
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use baukit_test::PostgresTestOptions;
+        use baukit_trace::{SelectedTraceSink, TraceRun};
+        use sqlx::PgPool;
+
+        use super::{Request, Tracer};
+
+        #[tokio::test]
+        #[ignore = "requires Docker PostgreSQL"]
+        async fn a_lost_line_leaves_the_transaction_to_its_owner()
+        -> Result<(), Box<dyn std::error::Error>> {
+            let database = PostgresTestOptions::new().start().await?;
+            let pool = PgPool::connect(database.connection_url()).await?;
+            sqlx::raw_sql("CREATE TABLE receipts (event_id text)")
+                .execute(&pool)
+                .await?;
+            let dir = std::env::temp_dir();
+            let sink =
+                SelectedTraceSink::from_dir(Some(dir.as_os_str()), TraceRun::new("inbox", 0)?);
+            let tracer = Tracer::from_sink(sink);
+            assert!(tracer.active());
+
+            for purge in [true, false] {
+                let mut transaction = pool.begin().await?;
+                let failed = sqlx::query("SELECT 1 / 0").execute(&mut *transaction).await;
+                assert!(failed.is_err());
+                if purge {
+                    tracer.purged(&mut transaction, "e1").await;
+                    tracer.purged(&mut transaction, "e2").await;
+                } else {
+                    let mut request = Request {
+                        trace: tracer.0.clone(),
+                        pool: None,
+                        worker: "w1".to_owned(),
+                        in_flight: true,
+                    };
+                    request.committing(&mut transaction, "applied").await;
+                }
+                let later = sqlx::query("INSERT INTO receipts VALUES ('late')")
+                    .execute(&mut *transaction)
+                    .await;
+                assert!(later.is_err(), "purge={purge}");
+                transaction.rollback().await?;
+            }
+            let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM receipts")
+                .fetch_one(&pool)
+                .await?;
+            assert_eq!(stored, 0);
+            Ok(())
+        }
     }
 }

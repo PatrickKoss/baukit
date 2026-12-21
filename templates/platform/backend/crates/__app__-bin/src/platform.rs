@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use axum::Router;
-use baukit_suite::platform::{
+{% if context.auth_enabled %}use baukit_erasure::PostgresErasureStore;
+{% endif %}use baukit_suite::platform::{
     EitherHandler, EntitlementEventHandler, EntitlementSource, Entitlements,
     PostgresEntitlementCache, PostgresPlatformInbox,
 };
@@ -16,9 +17,11 @@ use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_api::organization_plan;
 {% endif %}{% if not context.auth_enabled %}use {{ context.app_crate }}_ports::ErasureCompletions;
 {% endif %}use {{ context.app_crate }}_ports::PlatformEvents;
-use {{ context.app_crate }}_postgres::ProductPlatformHandler;
-{% if not context.auth_enabled %}use {{ context.app_crate }}_postgres::{ErasedSubjectFilter, PostgresPlatformErasures};
-{% endif %}use {{ context.app_crate }}_services::LoggingPlatformEvents;
+{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% else %}use {{ context.app_crate }}_postgres::ErasedSubjectFilter;
+use {{ context.app_crate }}_postgres::PostgresPlatformErasures;
+{% endif %}use {{ context.app_crate }}_postgres::ProductPlatformHandler;
+use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
 use crate::ProductConfig;
 {% if not context.auth_enabled %}
@@ -40,7 +43,8 @@ pub struct PlatformServices<S = HubTicketSource> {
 pub fn compose(
     pool: PgPool,
     config: &ProductConfig,
-) -> Result<PlatformServices, Box<dyn std::error::Error>> {
+{% if context.auth_enabled %}    erasures: PostgresErasureStore,
+{% endif %}) -> Result<PlatformServices, Box<dyn std::error::Error>> {
     let source = if config.platform.standalone() {
         None
     } else {
@@ -49,18 +53,28 @@ pub fn compose(
             &config.platform_hub,
         )?))
     };
-    compose_with(pool, config, source, LoggingPlatformEvents)
+    compose_with(pool, config, {% if context.auth_enabled %}erasures, {% endif %}source, LoggingPlatformEvents)
 }
 
-/// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
+{% if context.auth_enabled %}/// The product erasure of this configuration. With a hub it also erases and fences the suite
+/// subject, the key of the entitlement rows.
+#[must_use]
+pub fn product_erasure(config: &ProductConfig) -> PostgresProfileErasure {
+    PostgresProfileErasure::default()
+        .with_identity_domain(config.platform_hub.identity_domain.clone())
+}
+
+{% endif %}/// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
 pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
     pool: PgPool,
     config: &ProductConfig,
-    source: Option<Arc<S>>,
+{% if context.auth_enabled %}    erasures: PostgresErasureStore,
+{% endif %}    source: Option<Arc<S>>,
     events: E,
 ) -> Result<PlatformServices<S>, Box<dyn std::error::Error>> {
-    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
-    let inbox = Arc::new(PostgresPlatformInbox::new({% if context.auth_enabled %}pool{% else %}pool.clone(){% endif %}));
+{% if context.auth_enabled %}    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()).with_erasure_fence(erasures));
+{% else %}    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
+{% endif %}    let inbox = Arc::new(PostgresPlatformInbox::new({% if context.auth_enabled %}pool{% else %}pool.clone(){% endif %}));
     let entitlements = config.platform.entitlements(
         Arc::<PostgresEntitlementCache>::clone(&cache),
         source.clone(),

@@ -33,7 +33,8 @@ holds it. When the code changes, the code wins and this page is wrong; fix the p
 | Identity verification unavailable (JWKS gone past the stale window, issuer down) | `503`, `Retry-After: 5` | service | `baukit-auth/src/axum_integration.rs` `UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | MCP token introspection unavailable or its circuit open | `503`, `Retry-After: 5` | route | `baukit-mcp/src/security.rs` `IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS` |
 | Browser-session IdP unavailable or its circuit open | `503 idp_unavailable`, `Retry-After` from the open circuit or full bulkhead, else 5; session kept | route | `baukit-auth/src/browser_session/router.rs` `IDP_UNAVAILABLE_RETRY_AFTER` |
-| Browser-session refresh without a turn within 1 s, because the limit on refreshes is reached | `503`, `Retry-After: 1`; session kept | route | `baukit-auth/src/browser_session/router.rs` `REFRESH_LIMIT_RETRY_AFTER`; wait `refresh_limit.rs` `QUEUE_TIMEOUT` |
+| Browser-session refresh without a turn within 1 s, because the limit on refreshes is reached | `503`, `Retry-After: 1`; session kept | route | `baukit-auth/src/browser_session/router.rs` `NO_TURN_RETRY_AFTER`; wait `connection_limits.rs` `QUEUE_TIMEOUT` |
+| Browser-session sign-in or sign-out that has to wait for a refresh or an erasure, without a turn within 1 s | `503`, `Retry-After: 1`; session and cookie kept | route | the same |
 | Entitlements past `grace_until` while the hub fails | `503`, `Retry-After` from the open breaker or the remaining cooldown (10 s) | route | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
 | Plan entitlements or credits unavailable | `503`, `Retry-After: 5` | route | `baukit-suite/src/platform/plan.rs` `PLAN_RETRY_AFTER_SECONDS` |
 | Suite service unavailable | `503`, `Retry-After: 300` | route | `baukit-suite/src/domain/mod.rs` `SUITE_UNAVAILABLE_RETRY_SECONDS` |
@@ -240,8 +241,9 @@ still ends in `failed`. Deferrals are counted in `worker_job_deferrals_total{job
 | Hub tokens | until 30 s before expiry | no | 5 s | `baukit-suite/src/platform/hub.rs` `TOKEN_REFRESH_MARGIN`, `TOKEN_FAILURE_COOLDOWN` |
 | Entitlements | until `valid_until` | until `grace_until` from the snapshot, marked `stale: true` | 10 s | `baukit-suite/src/platform/cache.rs` `ENTITLEMENT_FAILURE_COOLDOWN` |
 
-A stale key set never verifies a key id it does not contain. One refresh runs at a time, and no request
-with a known key id waits on it. `auth_key_cache_requests_total{source,result}` shows `fresh`, `stale`, `fetched`
+A stale key set never verifies a key id it does not contain. One refresh runs at a time. Only the
+request that starts the refresh of an OIDC set waits for it with a known key id. At most 256 requests wait for
+one fetch. `auth_key_cache_requests_total{source,result}` shows `fresh`, `stale`, `fetched`
 and `failed` lookups for `oidc` and `ticket`.
 
 ## Startup

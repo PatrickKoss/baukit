@@ -1,5 +1,6 @@
 import { type ReactElement, useCallback, useEffect } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { useAsyncData } from '@baukit/async/react';
 import {
   isPersistenceIdentityMismatchError,
@@ -38,7 +39,8 @@ interface AuthenticatedData {
 
 const NO_ITEMS: readonly Item[] = [];
 
-function loadErrorMessage(cause: unknown): string {
+function loadErrorMessage(cause: unknown, accountChanged: string): string {
+  if (isAccountChangedError(cause)) return accountChanged;
   if (isPersistenceIdentityMismatchError(cause)) {
     return 'The server account does not match this local data partition.';
   }
@@ -84,12 +86,14 @@ function useAuthenticatedItems(
     },
     [blockIdentityMismatch, partition],
   );
+  const { t } = useTranslation('status');
   const { state, latest } = useAsyncData(partition === undefined ? undefined : load);
 
   return {
     items: latest?.items ?? NO_ITEMS,
     user: latest?.user,
-    error: state.status === 'failed' ? loadErrorMessage(state.error) : undefined,
+    error:
+      state.status === 'failed' ? loadErrorMessage(state.error, t('accountChanged')) : undefined,
     loading: state.status === 'running',
   };
 }

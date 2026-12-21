@@ -2,12 +2,13 @@
 //! What only PostgreSQL shows about managed keys: locks, the foreign key under concurrent
 //! transactions, and the limits of a step.
 
-use std::{str::FromStr as _, time::Duration};
+use std::{collections::BTreeMap, str::FromStr as _, time::Duration};
 
 use baukit_credential_vault::managed::{
     DATA_KEYS_MIGRATION_SQL, DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep as _,
     KeyRingStore as _, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, PassTime,
-    PostgresKeyRingStep, PostgresKeyRingStore, RotationSchedule, RowWriteError,
+    PostgresKeyRingStep, PostgresKeyRingStore, ResealBatch, RingKeys, RotationSchedule,
+    RowWriteError, SealedRows,
 };
 use baukit_test::{PostgresTestContainer, PostgresTestOptions};
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -37,6 +38,51 @@ impl KeyChangeLog<PostgresKeyRingStep> for ChangeTable {
             .await?;
         Ok(())
     }
+}
+
+/// Loses its entry to a database error and reports success.
+struct SilentLog;
+
+impl KeyChangeLog<PostgresKeyRingStep> for SilentLog {
+    async fn record(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        _: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        hide_an_error(step).await;
+        Ok(())
+    }
+}
+
+/// Reseals like [`PostgresRows`], then hides a database error.
+struct SilentRows(PostgresRows);
+
+impl SealedRows<PostgresKeyRingStep> for SilentRows {
+    type Cursor = String;
+
+    async fn count_by_version(
+        &self,
+        step: &mut PostgresKeyRingStep,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        self.0.count_by_version(step).await
+    }
+
+    async fn reseal(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        keys: &RingKeys,
+        after: Option<&String>,
+        limit: u32,
+    ) -> Result<ResealBatch<String>, ManagedKeyError> {
+        let batch = self.0.reseal(step, keys, after, limit).await?;
+        hide_an_error(step).await;
+        Ok(batch)
+    }
+}
+
+async fn hide_an_error(step: &mut PostgresKeyRingStep) {
+    let failed = sqlx::query("SELECT 1 / 0").execute(step.connection()).await;
+    assert!(failed.is_err());
 }
 
 struct Instance {
@@ -339,5 +385,47 @@ async fn a_dump_from_before_a_root_key_change_needs_the_old_root_key() -> Result
     assert_eq!(with_old_key.value().await?, secret);
     with_old_key.rotation.pass(PassTime::At(at(3))).await?;
     assert_eq!(instance(&restored, root(2)).value().await?, secret);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_pass_stops_when_the_change_log_hides_a_database_error() -> Result<(), TestError> {
+    const PASS_LIMIT: Duration = Duration::from_secs(10);
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        one.rows.clone(),
+        SilentLog,
+        RotationSchedule::default(),
+    )?;
+    let pass = tokio::time::timeout(PASS_LIMIT, rotation.pass(PassTime::At(at(0)))).await?;
+    assert!(pass.is_err());
+    assert_eq!(one.states().await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_pass_does_not_count_rows_whose_reseal_was_lost() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    one.keys
+        .store_row(async |keys| one.rows.put("row", seal(&keys, b"secret")).await)
+        .await?;
+    one.keys.request_rotation().await?;
+    one.rotation.pass(PassTime::At(at(0))).await?;
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        SilentRows(one.rows.clone()),
+        ChangeTable,
+        RotationSchedule::default(),
+    )?;
+    let pass = rotation.pass(PassTime::At(at(FIVE_MINUTES))).await;
+    let row = one.rows.get("row").await?.ok_or("the row is gone")?;
+    assert_eq!(row.key_version, 1);
+    assert!(pass.is_err(), "{pass:?}");
     Ok(())
 }

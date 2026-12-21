@@ -3,7 +3,6 @@ import {
   createElement,
   type PropsWithChildren,
   useContext,
-  useEffect,
   type ReactElement,
 } from 'react';
 import * as Crypto from 'expo-crypto';
@@ -14,12 +13,14 @@ import {
   type OpenScopedPersistenceContext,
   SecureStoreScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
-import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
 import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { Item } from './api';
-import { setApiSessionSubject } from './api-session';
 import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
@@ -80,22 +81,14 @@ export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
 
 const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
 
-interface AuthenticatedLocalDataProviderProps extends PropsWithChildren {
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-}
+type AuthenticatedLocalDataProviderProps = PropsWithChildren<PersistenceSession>;
 
 /** Retain is the generated default; see docs/local-data-retention.md. */
 export function AuthenticatedLocalDataProvider({
   children,
-  profileId,
-  sessionExpiredReason,
+  ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
-  const apiSubject = sessionExpiredReason === undefined ? profileId : undefined;
-  useEffect(() => {
-    setApiSessionSubject(apiSubject);
-  }, [apiSubject]);
-  const localData = useSessionPersistence(localDataLifecycle, { profileId, sessionExpiredReason });
+  const localData = useSessionPersistence(localDataLifecycle, session);
   return createElement(AuthenticatedLocalDataContext.Provider, { value: localData }, children);
 }
 

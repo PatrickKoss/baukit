@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { safeAuthErrorMessage, type SessionExpiredReason } from '@baukit/auth-web';
+import { unverifiedTokenAccount, type TokenAccount } from '@baukit/api-runtime';
+import { ignoreFailure } from '@baukit/async';
+import { useAsyncAction } from '@baukit/async/react';
+import {
+  safeAuthErrorMessage,
+  type SessionExpiredEvent,
+  type SessionExpiredReason,
+} from '@baukit/auth-web';
 import {
   isPersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
@@ -9,7 +16,7 @@ import {
 import { analytics } from './analytics';
 import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
-import { apiSessionSubject, setApiSessionSubject } from './api-session';
+import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
 import { sessionFailure } from './session-failure';
 import {
   useAuthenticatedLocalData,
@@ -35,6 +42,8 @@ export interface AuthSession {
   readonly partition: CachePartition | undefined;
   readonly signIn: () => Promise<void>;
   readonly signOut: () => Promise<void>;
+  /** True while `signOut` waits for the server, which can take most of a minute. */
+  readonly signingOut: boolean;
   readonly markSignedOut: () => void;
 }
 
@@ -45,28 +54,22 @@ function reportedMessage(cause: unknown, message: string): string {
 }
 
 function useSessionEvents(
-  endSession: (reason: SessionExpiredReason) => void,
-  clearReason: () => void,
-  setAuthenticated: (authenticated: boolean) => void,
+  endSession: (event: SessionExpiredEvent) => void,
+  startSession: () => void,
   setAuthError: (message: string) => void,
 ): void {
   useEffect(() => {
-    const unsubscribe = authClient.subscribeSessionExpired((event) => {
-      endSession(event.reason);
-    });
+    const unsubscribe = authClient.subscribeSessionExpired(endSession);
     void authClient
       .handleCallback()
       .then((handled) => {
-        if (handled) {
-          clearReason();
-          setAuthenticated(true);
-        }
+        if (handled) startSession();
       })
       .catch((cause: unknown) => {
         setAuthError(safeAuthErrorMessage(cause));
       });
     return unsubscribe;
-  }, [clearReason, endSession, setAuthError, setAuthenticated]);
+  }, [endSession, setAuthError, startSession]);
 }
 
 interface SignedInIdentity {
@@ -109,11 +112,31 @@ function useSignInSession(
   return { signInSession, sessionUnavailable };
 }
 
+interface ConfirmedUser {
+  readonly user: CurrentUser;
+  readonly account: TokenAccount | undefined;
+}
+
+/** Lets a later start of the app find the local data of this user when the server erased the profile. */
+async function accountOf(user: CurrentUser): Promise<TokenAccount | undefined> {
+  const token = await ignoreFailure(
+    authClient.accessToken(),
+    'the user is confirmed, only the note about the account is missing',
+  );
+  const account = token === undefined ? undefined : unverifiedTokenAccount(token);
+  return account?.subject === user.subject ? account : undefined;
+}
+
+async function confirmedUser(): Promise<ConfirmedUser> {
+  const user = await currentUser();
+  return { user, account: await accountOf(user) };
+}
+
 /** Loads the user and returns whether that failed. */
 function useCurrentUser(
   authenticated: boolean,
   attempt: number,
-  setUser: (user: CurrentUser) => void,
+  setConfirmed: (confirmed: ConfirmedUser) => void,
 ): boolean {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -121,11 +144,12 @@ function useCurrentUser(
       return;
     }
     let active = true;
-    void currentUser()
-      .then((nextUser) => {
-        if (!active) return;
+    const confirm = confirmApiSession();
+    void confirmedUser()
+      .then((next) => {
+        if (!active || !confirm(next.user.id)) return;
         setFailed(false);
-        setUser(nextUser);
+        setConfirmed(next);
       })
       .catch((cause: unknown) => {
         if (!active) return;
@@ -135,8 +159,22 @@ function useCurrentUser(
     return () => {
       active = false;
     };
-  }, [attempt, authenticated, setUser]);
+  }, [attempt, authenticated, setConfirmed]);
   return failed;
+}
+
+/** Counts the loads of the account, so a retry or another account starts a new one. */
+function useAccountLoads(setConfirmed: (confirmed: undefined) => void) {
+  const [attempt, setAttempt] = useState(0);
+  const retrySession = useCallback((): void => {
+    setAttempt((current) => current + 1);
+  }, []);
+  const loadNextAccount = useCallback((): void => {
+    endApiSession();
+    setConfirmed(undefined);
+    retrySession();
+  }, [retrySession, setConfirmed]);
+  return { attempt, retrySession, loadNextAccount };
 }
 
 /** Identifies the user for analytics once the server confirms the partition's subject. */
@@ -165,51 +203,99 @@ function useSyncAdoption(
   }, [blockIdentityMismatch, partition, setAuthError, user]);
 }
 
+function partitionOf(
+  { state }: AuthenticatedLocalData,
+  user: CurrentUser | undefined,
+): CachePartition | undefined {
+  return state.status === 'ready' && state.partition.subject === user?.id
+    ? state.partition
+    : undefined;
+}
+
+function useSignInActions(
+  setAuthError: (message: string | undefined) => void,
+  onSignedOut: () => Promise<void>,
+): Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> {
+  const { runAsync, state } = useAsyncAction(() => authClient.signOut({ onSignedOut }));
+  return {
+    signingOut: state.status === 'running',
+    signIn: async () => {
+      setAuthError(undefined);
+      try {
+        await authClient.signIn();
+      } catch (cause) {
+        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
+      }
+    },
+    signOut: async () => {
+      setAuthError(undefined);
+      const outcome = await runAsync();
+      if (outcome.status === 'failed') {
+        setAuthError(
+          reportedMessage(outcome.error, 'Could not sign out. You are still signed in.'),
+        );
+      }
+    },
+  };
+}
+
 /** Sign-in state, the confirmed user and their local data partition. */
 export function useAuthSession(queryClient: QueryClient): AuthSession {
   const [authenticated, setAuthenticated] = useState(authClient.hasSession());
-  const [sessionExpiredReason, setSessionExpiredReason] = useState<SessionExpiredReason>();
+  const [expired, setExpired] = useState<SessionExpiredEvent>();
+  const sessionExpiredReason = expired?.reason;
   const [authError, setAuthError] = useState<string>();
-  const [user, setUser] = useState<CurrentUser>();
-  const localData = useAuthenticatedLocalData(user?.id, sessionExpiredReason, queryClient);
+  const [confirmed, setConfirmed] = useState<ConfirmedUser>();
+  const user = confirmed?.user;
+  const { attempt, retrySession, loadNextAccount } = useAccountLoads(setConfirmed);
+  const localData = useAuthenticatedLocalData(
+    {
+      profileId: user?.id,
+      sessionExpiredReason,
+      account: confirmed?.account,
+      erased: expired?.erased,
+    },
+    queryClient,
+  );
   const markSignedOut = useCallback((): void => {
+    endApiSession();
     setAuthenticated(false);
-    setUser(undefined);
-  }, []);
-  const [attempt, setAttempt] = useState(0);
-  const retrySession = useCallback((): void => {
-    setAttempt((current) => current + 1);
+    setConfirmed(undefined);
   }, []);
   const endSession = useCallback(
-    (reason: SessionExpiredReason): void => {
-      setApiSessionSubject(undefined);
-      if (reason === 'account_changed') {
-        setUser(undefined);
-        retrySession();
+    (event: SessionExpiredEvent): void => {
+      if (event.reason === 'account_changed') {
+        loadNextAccount();
         return;
       }
-      setSessionExpiredReason(reason);
+      setExpired(event);
       markSignedOut();
     },
-    [markSignedOut, retrySession],
+    [loadNextAccount, markSignedOut],
   );
-  const clearReason = useCallback((): void => {
-    setSessionExpiredReason(undefined);
-  }, []);
-  useSessionEvents(endSession, clearReason, setAuthenticated, setAuthError);
+  const startSession = useCallback((): void => {
+    setExpired(undefined);
+    setAuthenticated(true);
+    loadNextAccount();
+  }, [loadNextAccount]);
+  useSessionEvents(endSession, startSession, setAuthError);
   const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
     attempt,
     setAuthError,
   );
-  const userUnavailable = useCurrentUser(authenticated, attempt, setUser);
-  const partition =
-    localData.state.status === 'ready' &&
-    localData.state.partition.subject === user?.id &&
-    sessionExpiredReason === undefined
-      ? localData.state.partition
-      : undefined;
+  const userUnavailable = useCurrentUser(authenticated, attempt, setConfirmed);
+  const partition = expired === undefined ? partitionOf(localData, user) : undefined;
   useSyncAdoption(partition, user, localData.blockIdentityMismatch, setAuthError);
+  const closeAccount = async (): Promise<void> => {
+    markSignedOut();
+    try {
+      await localData.clear();
+    } catch (cause) {
+      setAuthError(reportedMessage(cause, 'Could not close local account data.'));
+    }
+  };
+  const actions = useSignInActions(setAuthError, closeAccount);
   return {
     authenticated,
     sessionExpiredReason,
@@ -222,23 +308,6 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     localData,
     partition,
     markSignedOut,
-    signIn: async () => {
-      setAuthError(undefined);
-      try {
-        await authClient.signIn();
-      } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
-      }
-    },
-    signOut: async () => {
-      setAuthError(undefined);
-      try {
-        await localData.clear();
-        markSignedOut();
-        await authClient.signOut();
-      } catch (cause) {
-        setAuthError(reportedMessage(cause, 'Could not close local account data.'));
-      }
-    },
+    ...actions,
   };
 }

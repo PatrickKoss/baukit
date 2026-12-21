@@ -1,13 +1,20 @@
 #![cfg(all(feature = "platform", feature = "postgres"))]
 
 use baukit_suite::platform::{
-    EntitlementCache, EntitlementSnapshot, PLATFORM_MIGRATION_SQL, PlatformError,
-    PostgresEntitlementCache, PostgresPlatformInbox, purges,
+    EntitlementCache, EntitlementSnapshot, EventContext, PLATFORM_MIGRATION_SQL, PlatformError,
+    PlatformEvent, PlatformEventDecoder, PlatformEventHandler, PlatformInbox as _,
+    PostgresEntitlementCache, PostgresPlatformInbox, ReceiptOutcome, Unprepared, purges,
 };
 use baukit_telemetry::testing::TraceCapture;
 use baukit_test::PostgresTestOptions;
 use jiff::Timestamp;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{Connection as _, PgPool, postgres::PgPoolOptions};
+
+use std::{
+    future::Future as _,
+    pin::pin,
+    task::{Context, Waker},
+};
 
 const FAILURE: &str = "platform storage failed";
 
@@ -161,6 +168,73 @@ async fn postgres_entitlement_cache_retained_returns_expired_snapshots()
     assert_eq!(
         cache.retained("suite|alice", "hebkit").await?,
         Some(snapshot)
+    );
+    Ok(())
+}
+
+/// Hides a database error from the inbox.
+enum Swallows {
+    Nothing,
+    FailedStatement,
+    FailedSavepoint,
+    DroppedSavepoint,
+}
+
+impl PlatformEventHandler for Swallows {
+    type Prepared = Unprepared;
+    async fn handle(
+        &self,
+        _: &PlatformEvent,
+        context: &mut EventContext<'_>,
+    ) -> Result<(), PlatformError> {
+        let connection = context.postgres().ok_or(PlatformError::Unavailable)?;
+        if matches!(self, Self::FailedStatement | Self::FailedSavepoint) {
+            let failed = sqlx::query("SELECT 1 / 0").execute(&mut *connection).await;
+            assert!(failed.is_err());
+        }
+        if matches!(self, Self::FailedSavepoint) {
+            assert!(connection.begin().await.is_err());
+        }
+        if matches!(self, Self::DroppedSavepoint) {
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(pin!(connection.begin()).poll(&mut context).is_pending());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_event_whose_transaction_was_lost_is_not_acknowledged()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = PostgresTestOptions::new().start().await?;
+    let pool = PgPool::connect(database.connection_url()).await?;
+    sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
+    let now = Timestamp::now();
+    let body = serde_json::to_vec(&serde_json::json!({
+        "eventId": "swallowed",
+        "type": "hub.entitlements.changed",
+        "userId": "user",
+        "occurredAt": format!("{now:.0}"),
+        "sourceApp": "hub",
+        "schemaVersion": 1,
+        "payload": {"suiteSubject": "user", "product": "app", "revision": 1},
+    }))?;
+    let event = PlatformEventDecoder::new("hub".to_owned(), None)?.decode(&body, now)?;
+    let inbox = PostgresPlatformInbox::new(pool);
+    for handler in [
+        Swallows::FailedStatement,
+        Swallows::FailedSavepoint,
+        Swallows::DroppedSavepoint,
+    ] {
+        assert_eq!(
+            inbox.receive(&event, [7; 32], &handler).await,
+            Err(PlatformError::Unavailable)
+        );
+    }
+    assert_eq!(
+        inbox.receive(&event, [7; 32], &Swallows::Nothing).await,
+        Ok(ReceiptOutcome::Applied)
     );
     Ok(())
 }

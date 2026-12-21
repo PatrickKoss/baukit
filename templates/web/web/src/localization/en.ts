@@ -13,6 +13,7 @@ export const englishCatalog = {
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
     itemsFailed: 'Could not load the items.',
+    accountChanged: 'Your account changed. Load this again.',
     retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',

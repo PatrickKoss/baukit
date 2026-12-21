@@ -1,14 +1,22 @@
 {% if context.pwa and not context.web %}import { describe, expect, it } from '@jest/globals';
 
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
+import type { SignInClient } from './port';
 
 function unsignedJwt(payload: unknown): string {
   const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
   return `header.${encoded.replace(/=+$/u, '')}.signature`;
 }
 
-const token = unsignedJwt({ sub: 'user_1', exp: Math.floor(Date.now() / 1000) + 300 });
+const tokenOf = (sub: string) => unsignedJwt({ sub, exp: Math.floor(Date.now() / 1000) + 300 });
+const token = tokenOf('user_1');
 
+const flush = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+type Logout = BrowserProviderClient['logout'];
 type ExpiredListener = Parameters<BrowserProviderClient['subscribeSessionExpired']>[0];
 
 function fakeProvider() {
@@ -23,7 +31,10 @@ function fakeProvider() {
       expired.add(listener);
       return () => expired.delete(listener);
     }),
-    logout: jest.fn<Promise<boolean>, []>(() => Promise.resolve(true)),
+    logout: jest.fn<ReturnType<Logout>, Parameters<Logout>>((options) => {
+      options?.onSignedOut?.();
+      return Promise.resolve(true);
+    }),
     clearSession: jest.fn(),
   };
   const expire = (reason: string) => {
@@ -86,6 +97,134 @@ describe('browserSignInClient', () => {
     expect(sessions).toEqual(['user_1', undefined, undefined, undefined]);
   });
 
+  describe('when another tab signs in another account', () => {
+    async function signedIn() {
+      const { provider, expire } = fakeProvider();
+      const client = browserSignInClient(() => provider);
+      const sessions: unknown[] = [];
+      const reasons: string[] = [];
+      client.subscribe((session) => sessions.push(session?.subject));
+      client.subscribeSessionExpired((event) => reasons.push(event.reason));
+      await client.initialize();
+      return { provider, client, sessions, reasons, expire };
+    }
+
+    it('drops the session at once and publishes the next account without an expiry', async () => {
+      const { provider, client, sessions, reasons, expire } = await signedIn();
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+
+      expire('account_changed');
+      expect(client.session()).toBeUndefined();
+      await flush();
+
+      expect(client.session()).toMatchObject({
+        subject: 'user_2',
+        accessToken: tokenOf('user_2'),
+      });
+      expect(sessions).toEqual(['user_1', undefined, 'user_2']);
+      expect(reasons).toEqual([]);
+    });
+
+    it('keeps the next account when an older token request ends without a token', async () => {
+      const { provider, client, expire } = await signedIn();
+      let finish: (token: undefined) => void = () => undefined;
+      provider.accessToken.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const older = client.accessToken();
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+      expire('account_changed');
+      await flush();
+
+      finish(undefined);
+      await expect(older).resolves.toBeUndefined();
+      expect(client.session()?.subject).toBe('user_2');
+    });
+
+    it('reports an unavailable session when the next account has no token yet', async () => {
+      const { provider, client, reasons, expire } = await signedIn();
+      provider.accessToken.mockRejectedValueOnce(new Error('offline'));
+
+      expire('account_changed');
+      await flush();
+
+      expect(client.session()).toBeUndefined();
+      expect(reasons).toEqual(['refresh_unavailable']);
+    });
+  });
+
+  describe('while a token is on its way', () => {
+    function pendingToken() {
+      const { provider, expire } = fakeProvider();
+      const client = browserSignInClient(() => provider);
+      const reasons: string[] = [];
+      client.subscribeSessionExpired((event) => reasons.push(event.reason));
+      const settle: { resolve?: (token: string) => void; reject?: (error: Error) => void } = {};
+      const hold = () =>
+        provider.accessToken.mockReturnValueOnce(
+          new Promise((resolve, reject) => {
+            Object.assign(settle, { resolve, reject });
+          }),
+        );
+      return { client, reasons, expire, settle, hold };
+    }
+
+    it.each([
+      ['a sign-out', (client: SignInClient) => client.signOut()],
+      ['a clear', (client: SignInClient) => client.clearSession()],
+    ])('reports no expiry of the next account after %s', async (_what, end) => {
+      const { client, reasons, expire, settle, hold } = pendingToken();
+      await client.initialize();
+      hold();
+      expire('account_changed');
+      await end(client);
+
+      settle.reject?.(new Error('offline'));
+      await flush();
+
+      expect(reasons).toEqual([]);
+      expect(client.session()).toBeUndefined();
+    });
+
+    it('reports the expiry of the next account once', async () => {
+      const { client, reasons, expire, settle, hold } = pendingToken();
+      await client.initialize();
+      hold();
+      expire('account_changed');
+      expire('refresh_rejected');
+
+      settle.reject?.(new Error('offline'));
+      await flush();
+
+      expect(reasons).toEqual(['refresh_rejected']);
+    });
+
+    it.each([
+      ['a sign-out', (client: SignInClient) => client.signOut()],
+      ['a clear', (client: SignInClient) => client.clearSession()],
+      [
+        'an expiry',
+        (_client: SignInClient, expire: (reason: string) => void) => {
+          expire('signed_out');
+          return Promise.resolve();
+        },
+      ],
+    ])('publishes no token that arrives after %s', async (_what, end) => {
+      const { client, expire, settle, hold } = pendingToken();
+      await client.initialize();
+      hold();
+      const request = client.accessToken({ forceRefresh: true });
+      await end(client, expire);
+
+      settle.resolve?.(token);
+
+      await expect(request).resolves.toBeUndefined();
+      expect(client.session()).toBeUndefined();
+    });
+  });
+
   it('maps sign-out and clearing onto the provider', async () => {
     const { provider } = fakeProvider();
     const client = browserSignInClient(() => provider);
@@ -94,11 +233,58 @@ describe('browserSignInClient', () => {
     provider.logout.mockResolvedValueOnce(false);
     await expect(client.signOut()).resolves.toEqual({ providerLogout: 'unavailable' });
 
+    const erased = { profileId: 'profile-a' };
+    await client.clearSession({ reason: 'profile_erased', erased });
+    expect(provider.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased', erased });
+  });
+
+  it('keeps the session when the provider could not end it', async () => {
+    const { provider } = fakeProvider();
+    const client = browserSignInClient(() => provider);
+    await client.initialize();
+    const changes = jest.fn();
+    client.subscribe(changes);
     provider.logout.mockRejectedValueOnce(new Error('offline'));
+
     await expect(client.signOut()).resolves.toEqual({ providerLogout: 'failed' });
 
-    await client.clearSession({ reason: 'profile_erased' });
-    expect(provider.clearSession).toHaveBeenCalledWith({ reason: 'profile_erased' });
+    expect(client.session()).toBeDefined();
+    expect(changes).not.toHaveBeenCalled();
+
+    await client.signOut();
+    expect(client.session()).toBeUndefined();
+  });
+
+  it('keeps the account that signed in while the one before was signing out', async () => {
+    const { provider, expire } = fakeProvider();
+    const client = browserSignInClient(() => provider);
+    client.subscribeSessionExpired(jest.fn());
+    await client.initialize();
+    provider.logout.mockImplementationOnce(async () => {
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+      expire('account_changed');
+      await flush();
+      return false;
+    });
+
+    await expect(client.signOut()).resolves.toEqual({ providerLogout: 'unavailable' });
+
+    expect(client.session()?.subject).toBe('user_2');
+  });
+
+  it('names the erased profile of the provider event', () => {
+    const { provider } = fakeProvider();
+    const listener = jest.fn();
+    browserSignInClient(() => provider).subscribeSessionExpired(listener);
+    const event = {
+      type: 'session-expired',
+      reason: 'profile_erased',
+      erased: { profileId: 'profile-a' },
+    } as const;
+
+    provider.subscribeSessionExpired.mock.lastCall?.[0](event);
+
+    expect(listener).toHaveBeenCalledWith(event);
   });
 
   it('clears the published session when the provider no longer has a token', async () => {

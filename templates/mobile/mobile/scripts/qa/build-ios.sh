@@ -28,7 +28,10 @@ ccache_enabled() {
 
 [[ "$(uname -s)" == Darwin ]] || { echo "qa: iOS builds require macOS and Xcode" >&2; exit 1; }
 
-configuration="${BAUKIT_QA_IOS_CONFIGURATION:-Debug}"
+default_configuration=Debug
+default_variant="$(python3 "$root/mobile/scripts/qa/default-build-variant.py" "$root/mobile/package.json")"
+[[ "$default_variant" != release ]] || default_configuration=Release
+configuration="${BAUKIT_QA_IOS_CONFIGURATION:-$default_configuration}"
 case "$configuration" in
   Debug|Release) ;;
   *)

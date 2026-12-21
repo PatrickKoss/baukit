@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `scripts/test-keycloak-theme-patches.sh` starts each check in a process group of its own without job control, so it also works without a terminal, as in CI. Copy the script.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

@@ -10,6 +10,8 @@ export function createClerkExpoClient(
   storage: SecureStoragePort,
 ): { client: ClerkNativeClient; Provider: (props: PropsWithChildren) => ReactElement } {
   const client = new ClerkNativeClient();
+  /** The SDK drops its session before it asks Clerk to end it. Set while a sign-out has not succeeded. */
+  let held: ReturnType<typeof useClerk>['session'];
   function Bridge({ children }: PropsWithChildren) {
     const { isLoaded } = useAuth();
     const clerk = useClerk();
@@ -17,10 +19,21 @@ export function createClerkExpoClient(
     useEffect(() => {
       if (!isLoaded) return;
       client.bind({
-        subject: () => clerk.user?.id,
-        getToken: async (skipCache) => (await clerk.session?.getToken({ skipCache })) ?? null,
-        signIn: async () => (await startHostedAuth()).createdSessionId !== null,
-        signOut: () => clerk.signOut(),
+        subject: () => clerk.user?.id ?? held?.user.id,
+        getToken: async (skipCache) =>
+          (await (clerk.session ?? held)?.getToken({ skipCache })) ?? null,
+        signIn: async () => {
+          const signedIn = (await startHostedAuth()).createdSessionId !== null;
+          if (signedIn) held = undefined;
+          return signedIn;
+        },
+        signOut: async () => {
+          held = clerk.session ?? held;
+          await clerk.signOut();
+          const unreachable = clerk.client.signedInSessions.length > 0;
+          if (unreachable) throw new Error('Clerk did not end the session.');
+          held = undefined;
+        },
       });
     }, [isLoaded, clerk, startHostedAuth]);
     return children;

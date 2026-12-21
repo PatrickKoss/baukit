@@ -195,6 +195,16 @@ class InstallDeployToolsTest(InstallerFixture):
         self.assertFalse((self.tools_dir / "bin" / "demo").exists())
         self.assertFalse((self.tools_dir / "markers" / "demo").exists())
 
+    def test_a_failed_download_names_the_tool_and_the_address(self) -> None:
+        self.archive_tool("demo", "1.2.3")
+        archive = self.downloads / "demo-1.2.3.tar.gz"
+        archive.unlink()
+
+        result = self.run_installer()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"cannot download demo from {archive.as_uri()}", result.stderr)
+
     def test_unknown_platform_fails(self) -> None:
         self.archive_tool("demo", "1.2.3")
 

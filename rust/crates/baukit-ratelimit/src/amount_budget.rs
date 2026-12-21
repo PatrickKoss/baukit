@@ -28,15 +28,19 @@ pub struct AmountBudgetDecision {
     /// Window the decision applied to; `None` when the clock is out of range.
     ///
     /// Pass a consume's window to [`AmountBudget::release`] so the units return
-    /// to the window they were taken from.
+    /// to the window they were taken from. The window of a consume that was denied
+    /// or that the store did not confirm returns nothing.
     pub window: Option<BudgetWindow>,
 }
 
 /// One fixed window, identified by its epoch-aligned index.
+///
+/// It also records whether the store confirmed the consume that returned it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BudgetWindow {
     index: i64,
     reset_at: SystemTime,
+    holds_units: bool,
 }
 
 impl BudgetWindow {
@@ -50,6 +54,13 @@ impl BudgetWindow {
     #[must_use]
     pub const fn reset_at(self) -> SystemTime {
         self.reset_at
+    }
+
+    const fn without_units(self) -> Self {
+        Self {
+            holds_units: false,
+            ..self
+        }
     }
 }
 
@@ -65,7 +76,11 @@ pub trait AmountBudget: Send + Sync + 'static {
     /// Releases `amount` previously consumed for an opaque subject in `window`.
     ///
     /// `window` is the one returned by the matching [`AmountBudget::consume`].
-    /// Releasing into a window that has already ended changes nothing.
+    /// Releasing into a window that has already ended changes nothing. Neither does
+    /// releasing with the window of a denied consume, or of one the store did not
+    /// confirm: a budget in fail-open mode allows that consume without knowing
+    /// whether the units were taken, and returning them could free units another
+    /// caller took.
     fn release(
         &self,
         subject: &str,
@@ -119,6 +134,7 @@ impl FixedWindow {
         Some(BudgetWindow {
             index,
             reset_at: system_time_from_epoch_millis(reset_ms)?,
+            holds_units: true,
         })
     }
 }
@@ -302,7 +318,11 @@ where
                     allowed: decision.allowed,
                     remaining: decision.remaining,
                     reset_at: window.reset_at,
-                    window: Some(window),
+                    window: Some(if decision.allowed {
+                        window
+                    } else {
+                        window.without_units()
+                    }),
                 }
             }
             Err(error) => {
@@ -312,7 +332,7 @@ where
                     error = %error,
                     "amount-budget store decision failed"
                 );
-                self.after_error(window.reset_at, Some(window))
+                self.after_error(window.reset_at, Some(window.without_units()))
             }
         }
     }
@@ -339,11 +359,12 @@ where
                 window: Some(window),
             };
         }
+        let returned = if window.holds_units { amount } else { 0 };
         match self
             .store
             .release_amount(
                 &self.key(subject, window),
-                amount,
+                returned,
                 self.options.limit,
                 now,
                 window.reset_at,
@@ -634,6 +655,145 @@ mod tests {
         }
     }
 
+    mod outage_properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        const LIMIT: u64 = 10;
+
+        #[derive(Clone, Copy, Debug, Default)]
+        enum Reply {
+            #[default]
+            Sent,
+            /// The store fails before it does anything.
+            Refused,
+            /// The store does the work, and its reply is lost.
+            Lost,
+        }
+
+        fn reply() -> impl Strategy<Value = Reply> {
+            prop_oneof![3 => Just(Reply::Sent), 1 => Just(Reply::Refused), 1 => Just(Reply::Lost)]
+        }
+
+        #[derive(Clone)]
+        struct FlakyStore {
+            inner: InMemoryRateLimitStore,
+            next: Arc<Mutex<Reply>>,
+        }
+
+        impl FlakyStore {
+            fn plan(&self, reply: Reply) {
+                *self.next.lock().expect("plan") = reply;
+            }
+
+            async fn answer<T>(
+                &self,
+                work: impl Future<Output = Result<T, RateLimitStoreError>> + Send,
+            ) -> Result<T, RateLimitStoreError> {
+                let reply = std::mem::take(&mut *self.next.lock().expect("plan"));
+                let unavailable = || RateLimitStoreError::unavailable("fixture unavailable");
+                if matches!(reply, Reply::Refused) {
+                    return Err(unavailable());
+                }
+                let answer = work.await?;
+                if matches!(reply, Reply::Lost) {
+                    return Err(unavailable());
+                }
+                Ok(answer)
+            }
+        }
+
+        impl AmountBudgetStore for FlakyStore {
+            async fn check_and_consume_amount(
+                &self,
+                key: &str,
+                amount: u64,
+                limit: u64,
+                now: SystemTime,
+                reset_at: SystemTime,
+            ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+                self.answer(
+                    self.inner
+                        .check_and_consume_amount(key, amount, limit, now, reset_at),
+                )
+                .await
+            }
+
+            async fn release_amount(
+                &self,
+                key: &str,
+                amount: u64,
+                limit: u64,
+                now: SystemTime,
+                reset_at: SystemTime,
+            ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+                self.answer(self.inner.release_amount(key, amount, limit, now, reset_at))
+                    .await
+            }
+        }
+
+        proptest! {
+            /// Whatever the store fails at, a release returns only units its own
+            /// consume was told it took. Units of a consume whose reply was lost stay
+            /// used until the window ends.
+            #[test]
+            fn a_release_never_returns_units_of_another_consume(
+                ops in prop::collection::vec(
+                    (1_u64..6, any::<Option<prop::sample::Index>>(), reply()),
+                    1..60,
+                ),
+            ) {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .expect("runtime");
+                let store = FlakyStore {
+                    inner: InMemoryRateLimitStore::new(8).expect("store"),
+                    next: Arc::default(),
+                };
+                let budget = FixedWindowAmountBudget::with_clock(
+                    store.clone(),
+                    FixedWindowBudgetOptions::new(
+                        "uploads",
+                        FixedWindow::utc_day(),
+                        LIMIT,
+                        RateLimitFailMode::Open,
+                    )
+                    .expect("options"),
+                    TestClock::new(UNIX_EPOCH + Duration::from_secs(1_000)),
+                );
+                let mut used = 0;
+                let mut held: Vec<(u64, u64, BudgetWindow)> = Vec::new();
+                for (amount, release, reply) in ops {
+                    store.plan(reply);
+                    match release {
+                        Some(pick) if !held.is_empty() => {
+                            let (amount, taken, window) = held.swap_remove(pick.index(held.len()));
+                            runtime.block_on(budget.release("subject", amount, window));
+                            if !matches!(reply, Reply::Refused) {
+                                used -= taken;
+                            }
+                        }
+                        _ => {
+                            let fits = used + amount <= LIMIT && !matches!(reply, Reply::Refused);
+                            let decision = runtime.block_on(budget.consume("subject", amount));
+                            let told = fits && !matches!(reply, Reply::Lost);
+                            used += if fits { amount } else { 0 };
+                            held.push((
+                                amount,
+                                if told { amount } else { 0 },
+                                decision.window.expect("window"),
+                            ));
+                        }
+                    }
+                    store.plan(Reply::Sent);
+                    let left = runtime.block_on(budget.consume("subject", 0)).remaining;
+                    prop_assert_eq!(left, LIMIT - used);
+                }
+            }
+        }
+    }
+
     #[test]
     fn utc_day_resets_at_the_next_midnight() {
         let before_midnight = UNIX_EPOCH + Duration::from_secs(1_788_393_599);
@@ -673,7 +833,7 @@ mod tests {
                 allowed: true,
                 remaining: 10,
                 reset_at: UNIX_EPOCH + Duration::from_secs(1_010),
-                window: Some(window_at_1005),
+                window: Some(window_at_1005.without_units()),
             }
         );
         assert_eq!(
@@ -682,7 +842,7 @@ mod tests {
                 allowed: false,
                 remaining: 0,
                 reset_at: UNIX_EPOCH + Duration::from_secs(1_010),
-                window: Some(window_at_1005),
+                window: Some(window_at_1005.without_units()),
             }
         );
         assert_eq!(

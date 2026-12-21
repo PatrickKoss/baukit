@@ -2,35 +2,17 @@
 compiler-cache = true
 
 [gate.remote.rust-tests]
-memory-gib = 14
+memory-gib = 12
+workers = 5
 prepare = []
 
 [gate.remote.platform-e2e]
 memory-gib = 16
 prepare = []
 
-[gate.remote.fixture-1]
-memory-gib = 14
-workers = 6
-prepare = ["ts-install", "fixture-ts-packages", "fixture-cli"]
-
-[gate.remote.fixture-2]
-memory-gib = 14
-workers = 6
-prepare = ["ts-install", "fixture-ts-packages", "fixture-cli"]
-
-[gate.remote.fixture-3]
-memory-gib = 14
-workers = 6
-prepare = ["ts-install", "fixture-ts-packages", "fixture-cli"]
-
-[gate.remote.ts-browser]
-memory-gib = 8
-prepare = ["ts-install", "ts-check"]
-
 [gate.remote.keycloak-browser]
-memory-gib = 8
-prepare = ["ts-install", "ts-check", "fixture-cli"]
+memory-gib = 12
+prepare = ["ts-install", "fixture-cli"]
 
 [gate.remote.fuzz]
 memory-gib = 12
@@ -92,8 +74,6 @@ docs_only = [
 # git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
 # the last full mutation run (mutants, ts-mutants), so they always run.
 [quality.cache]
-# assertion-coverage reads BAUKIT_GATE_RUST_PACKAGES like rust-tests, so its key carries the scope.
-scoped = ["assertion-coverage"]
 never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants"]
 # release-diff reads the previous release tag; only its key carries that tag's commit.
 opt_in_probes = ["previous-release"]
@@ -342,6 +322,8 @@ migrations = 30
 "rust/crates/baukit-sync/**" = ["models", "models-inductive", "model-traces"]
 "rust/crates/baukit-jobs/**" = ["models", "models-inductive", "model-traces"]
 "rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces"]
+"rust/crates/baukit-auth/src/verifier/**" = ["models", "model-traces"]
+"rust/crates/baukit-auth/src/key_flight.rs" = ["models", "model-traces"]
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
 "rust/crates/baukit-credential-vault/**" = ["models", "model-traces"]
@@ -352,6 +334,7 @@ migrations = 30
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
 "typescript/packages/sync-client/**" = ["models", "model-traces"]
 "typescript/packages/auth-native/**" = ["models", "model-traces"]
+"typescript/packages/api-runtime/**" = ["models", "model-traces"]
 "typescript/packages/purchases-core/**" = ["models", "model-traces"]
 "typescript/packages/async/**" = ["models", "model-traces"]
 "typescript/packages/trace-validation/**" = ["model-traces"]
@@ -402,7 +385,7 @@ migrations = 30
 "scripts/aggregate-release-notes.sh" = []
 "scripts/ci-apt-sources.sh" = []
 "scripts/check-version-coherence.py" = ["version-coherence"]
-"scripts/assertion-coverage.py" = ["assertion-coverage"]
+"scripts/assertion-coverage.py" = ["rust-tests"]
 "scripts/check-release-shape.py" = ["workflows"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
@@ -437,7 +420,7 @@ migrations = 30
 "scripts/runbook-queries.sh" = ["runbook-queries"]
 "scripts/runbook_queries.py" = ["runbook-queries"]
 "scripts/release-diff.sh" = ["release-diff"]
-"scripts/release_diff.py" = ["release-diff"]
+"scripts/release_diff.py" = ["release-diff", "migrations"]
 # platform-validate, which every run includes, runs it too.
 "scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e", "platform-e2e-nodes"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.

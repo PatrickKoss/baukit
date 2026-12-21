@@ -12,6 +12,7 @@ use axum::{
 use baukit_auth::Principal;
 use baukit_config::{Environment, HttpConfig, Validate};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
+use baukit_erasure::test_support::started_hash_keys;
 use baukit_suite::platform::{
     AccountEntitlement, AccountPlan, CreditBalance, OrganizationRole, PlanError, PlanMode,
 };
@@ -22,10 +23,12 @@ use uuid::Uuid;
 
 use {{ context.app_crate }}_api::OrganizationApi;
 use {{ context.app_crate }}_api::finalize_api;
+use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_bin::platform::{PlatformServices, compose};
 
 use crate::support::{
+    erasure::erasure_api,
     organization_hub::{Hub, ORGANIZATION, RECEIVER_SECRET, settings},
     telemetry::{CAPTURE_LOCK, prometheus_handle},
 };
@@ -148,7 +151,7 @@ async fn the_route_traces_and_logs_and_a_hub_outage_is_retryable() -> Result<(),
     let _serial = CAPTURE_LOCK.lock().await;
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
-    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
+    let mut document = serde_json::to_value(openapi_document())?;
     document
         .get_mut("paths")
         .and_then(Value::as_object_mut)
@@ -233,7 +236,9 @@ async fn a_hub_event_evicts_only_the_cached_membership_it_names() -> Result<(), 
     hub.set("suite|bob", Some("admin"))?;
     let config = settings(&hub.serve().await?);
     config.validate()?;
-    let services = compose(pool.clone(), &config)?;
+    started_hash_keys(&pool).await?;
+    let erasures = erasure_api(pool.clone())?.service.store().clone();
+    let services = compose(pool.clone(), &config, erasures)?;
     let routes = services.organization_routes.clone();
 
     for subject in ["alice", "alice", "bob", "bob"] {
