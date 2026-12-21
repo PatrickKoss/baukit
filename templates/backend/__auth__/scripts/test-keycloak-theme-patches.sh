@@ -6,29 +6,6 @@ set -eu
 : "${KEYCLOAK_TEST_USERNAME:?Set KEYCLOAK_TEST_USERNAME for the disposable test user}"
 : "${KEYCLOAK_TEST_PASSWORD:?Set KEYCLOAK_TEST_PASSWORD for the disposable test user}"
 
-theme_compose=$(mktemp)
-work_dir=$(mktemp -d)
-cat > "$theme_compose" <<'YAML'
-services:
-  keycloak:
-    environment:
-      KC_HOSTNAME: !reset null
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
-      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
-      JAVA_OPTS_APPEND: "-XX:ActiveProcessorCount=2"
-    cpus: 2
-    mem_limit: 1g
-    ports: !override
-      - "127.0.0.1::8080"
-YAML
-
-project_26_7_5="{{ context.app_name }}-keycloak-theme-$$-26-7-5"
-project_26_8_2="{{ context.app_name }}-keycloak-theme-$$-26-8-2"
-image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
-image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
-active_versions=""
-child_pids=""
-
 compose_for() {
   compose_project=$1
   compose_image=$2
@@ -37,74 +14,9 @@ compose_for() {
     -f compose.yaml -f "$theme_compose" -p "$compose_project" "$@"
 }
 
-down_version() {
-  case "$1" in
-    26.7.5)
-      if ! compose_for "$project_26_7_5" "$image_26_7_5" down --volumes --remove-orphans >/dev/null; then
-        echo "Keycloak theme test: the compose project $project_26_7_5 was not removed" >&2
-        return 1
-      fi
-      ;;
-    26.8.2)
-      if ! compose_for "$project_26_8_2" "$image_26_8_2" down --volumes --remove-orphans >/dev/null; then
-        echo "Keycloak theme test: the compose project $project_26_8_2 was not removed" >&2
-        return 1
-      fi
-      ;;
-  esac
+spawn_pgrp() {
+  exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
 }
-
-cleanup() {
-  cleanup_status=0
-  for pid in $child_pids; do
-    kill -TERM -- "-$pid" 2>/dev/null || true
-    kill -TERM "$pid" 2>/dev/null || true
-  done
-  if [ -n "$child_pids" ]; then
-    wait_tries=0
-    while [ "$wait_tries" -lt 50 ]; do
-      alive=0
-      for pid in $child_pids; do
-        if kill -0 "$pid" 2>/dev/null; then
-          alive=1
-          break
-        fi
-      done
-      [ "$alive" -eq 0 ] && break
-      sleep 0.1
-      wait_tries=$((wait_tries + 1))
-    done
-    for pid in $child_pids; do
-      kill -KILL -- "-$pid" 2>/dev/null || true
-      kill -KILL "$pid" 2>/dev/null || true
-    done
-  fi
-  for pid in $child_pids; do
-    wait "$pid" 2>/dev/null || true
-  done
-  child_pids=""
-  for version in $active_versions; do
-    if ! down_version "$version"; then
-      cleanup_status=1
-    fi
-  done
-  active_versions=""
-  return "$cleanup_status"
-}
-
-finish() {
-  status=$?
-  trap - EXIT INT TERM
-  if ! cleanup; then
-    [ "$status" -ne 0 ] || status=1
-  fi
-  rm -f "$theme_compose"
-  rm -rf "$work_dir"
-  exit "$status"
-}
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 verify_mount_readonly() {
   keycloak_container=$(compose_for "$1" "$2" ps -q keycloak)
@@ -135,14 +47,114 @@ run_suite_for() {
   printf 'PASS Keycloak %s browser suite\n' "$suite_version"
 }
 
+if [ "${1:-}" = "--run-suite" ]; then
+  theme_compose=$2
+  run_suite_for "$3" "$4" "$5" "$6"
+  exit 0
+fi
+
+theme_compose=$(mktemp)
+work_dir=$(mktemp -d)
+cat > "$theme_compose" <<'YAML'
+services:
+  keycloak:
+    environment:
+      KC_HOSTNAME: !reset null
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: !reset null
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+      JAVA_OPTS_APPEND: "-XX:ActiveProcessorCount=2"
+    cpus: 2
+    mem_limit: 1g
+    ports: !override
+      - "127.0.0.1::8080"
+YAML
+
+project_26_7_5="{{ context.app_name }}-keycloak-theme-$$-26-7-5"
+project_26_8_2="{{ context.app_name }}-keycloak-theme-$$-26-8-2"
+image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
+image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
+active_versions=""
+child_pids=""
+
+down_version() {
+  case "$1" in
+    26.7.5)
+      if ! compose_for "$project_26_7_5" "$image_26_7_5" down --volumes --remove-orphans >/dev/null; then
+        echo "Keycloak theme test: the compose project $project_26_7_5 was not removed" >&2
+        return 1
+      fi
+      ;;
+    26.8.2)
+      if ! compose_for "$project_26_8_2" "$image_26_8_2" down --volumes --remove-orphans >/dev/null; then
+        echo "Keycloak theme test: the compose project $project_26_8_2 was not removed" >&2
+        return 1
+      fi
+      ;;
+  esac
+}
+
+cleanup() {
+  cleanup_status=0
+  for pid in $child_pids; do
+    kill -TERM "-$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  if [ -n "$child_pids" ]; then
+    wait_tries=0
+    while [ "$wait_tries" -lt 50 ]; do
+      alive=0
+      for pid in $child_pids; do
+        if kill -0 "$pid" 2>/dev/null; then
+          alive=1
+          break
+        fi
+      done
+      [ "$alive" -eq 0 ] && break
+      sleep 0.1
+      wait_tries=$((wait_tries + 1))
+    done
+    for pid in $child_pids; do
+      kill -KILL "-$pid" 2>/dev/null || true
+      kill -KILL "$pid" 2>/dev/null || true
+    done
+  fi
+  for pid in $child_pids; do
+    wait "$pid" 2>/dev/null || true
+  done
+  child_pids=""
+  for version in $active_versions; do
+    if ! down_version "$version"; then
+      cleanup_status=1
+    fi
+  done
+  active_versions=""
+  return "$cleanup_status"
+}
+
+finish() {
+  status=$?
+  trap - EXIT INT TERM
+  if ! cleanup; then
+    [ "$status" -ne 0 ] || status=1
+  fi
+  rm -f "$theme_compose"
+  rm -rf "$work_dir"
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 active_versions="26.7.5 26.8.2"
 
-set -m
-compose_for "$project_26_7_5" "$image_26_7_5" up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" docker compose \
+  -f compose.yaml -f "$theme_compose" -p "$project_26_7_5" \
+  up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
-compose_for "$project_26_8_2" "$image_26_8_2" up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_2" docker compose \
+  -f compose.yaml -f "$theme_compose" -p "$project_26_8_2" \
+  up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
 pid_up_8=$!
-set +m
 child_pids="$pid_up_7 $pid_up_8"
 
 up_status=0
@@ -163,12 +175,10 @@ if [ "$up_status" -ne 0 ]; then
   exit "$up_status"
 fi
 
-set -m
-run_suite_for "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
+spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
 pid_suite_7=$!
-run_suite_for "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
+spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
 pid_suite_8=$!
-set +m
 child_pids="$pid_suite_7 $pid_suite_8"
 
 suite_status=0
