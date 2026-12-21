@@ -90,7 +90,7 @@
     "expo-linking": "57.0.14",
     "expo-router": "57.0.31",
     "react-native-safe-area-context": "5.7.0",
-    "react-native-screens": "4.26.2",
+    "react-native-screens": "4.31.0",
     "react-router": "8.5.4"
   },
   "peerDependencies": {

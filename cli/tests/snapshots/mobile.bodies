@@ -2882,7 +2882,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3351 mobile/package.json
+=== 3389 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2942,7 +2942,7 @@ export default config;
     "react-native-purchases": "10.14.0",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
-    "react-native-screens": "4.26.2",
+    "react-native-screens": "4.31.0",
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
@@ -2973,7 +2973,9 @@ export default config;
       }
     },
     "install": {
-      "exclude": []
+      "exclude": [
+        "react-native-screens"
+      ]
     }
   },
   "packageManager": "pnpm@12.9.1"
