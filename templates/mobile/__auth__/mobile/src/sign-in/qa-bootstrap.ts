@@ -131,7 +131,7 @@ export function decorateSignInClient(
     signOut: async () => {
       bootstrapped = undefined;
       const result = await base.signOut();
-      emit(undefined);
+      emit(base.session());
       return result;
     },
     clearSession: async (clearOptions) => {

@@ -9,12 +9,13 @@ const PROFILE_HREF = '/#identity-title';
 
 /** The menu behind the avatar. The app's own entries go before sign out, which stays last. */
 export function profileMenu(
-  labels: SettingsLabels['menu'],
-  session: Pick<AuthSession, 'authenticated' | 'signOut'>,
+  { menu: labels, signingOut }: Pick<SettingsLabels, 'menu'> & { readonly signingOut: string },
+  session: Pick<AuthSession, 'authenticated' | 'signOut' | 'signingOut'>,
 ): NavigationProfile<AppRoute> {
   const signOut = {
     id: 'sign-out',
-    label: labels.signOut,
+    label: session.signingOut ? signingOut : labels.signOut,
+    disabled: session.signingOut,
     onSelect: () => {
       void session.signOut();
     },

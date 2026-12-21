@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
@@ -81,13 +82,14 @@ export function ItemsFailure({
   readonly onRetry: () => Promise<unknown>;
 }): ReactElement | null {
   if (error === null) return null;
+  const { accountChanged, itemsFailed } = statusCopy();
   return (
     <LoadFailure
       onRetry={() => {
         void onRetry();
       }}
     >
-      {statusCopy().itemsFailed}
+      {isAccountChangedError(error) ? accountChanged : itemsFailed}
     </LoadFailure>
   );
 }

@@ -6,6 +6,7 @@ import { COLOR_NAMES } from './accent-presets';
 const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
+  signingOut: 'Signing out…',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -28,6 +29,7 @@ const english = {
 const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
+  signingOut: 'Du wirst abgemeldet…',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

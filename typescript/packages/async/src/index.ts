@@ -6,3 +6,4 @@ export {
 } from './background.js';
 export { createCallQueue, type CallQueue } from './call-queue.js';
 export { retryableOnce, type RetryableOnce } from './retryable-once.js';
+export { withTimeLimit } from './time-limit.js';

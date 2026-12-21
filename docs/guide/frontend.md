@@ -206,6 +206,8 @@ function subject(claims: unknown): string | undefined {
 
 Throw `CodedError` for a failure that callers tell apart, test for it with `hasErrorCode` and map the code to a translated text. Do not compare `error.message` or show it to users.
 
+`@baukit/api-runtime` throws `CodedError('account_changed')` once `sessionSubject` names another account than at the start of the request. The runtime then doesn't send or repeat the request. A successful answer that arrives after the switch is still returned, and a late `profile_erased` stays an `ApiError`. The generated web and mobile apps pass this option and change its value in the same tick as the session. After a 401 the runtime asks `tokenProvider` for the current token again. A request is repeated only when the old and the new token name the same `sub`, also while the subject is unset after a token renewal. When a token names none, the subject must be set and unchanged. A component of the old account that starts a new request after the switch still gets the new account's token. `createAccountSession` from `@baukit/auth-native` refuses that token. Test for it with `isAccountChangedError`, show the translated `status.accountChanged` text and load the data again. The auth-web reason `account_changed` isn't a sign-out. Another account is already signed in, so close the old account's data and load the profile again.
+
 ## Handle promises with `@baukit/async`
 
 - `runInBackground(promise, onError)` runs work you do not await and passes a rejection to `onError`.

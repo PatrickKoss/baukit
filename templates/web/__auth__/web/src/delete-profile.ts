@@ -104,7 +104,10 @@ export function deleteProfile(options: {
       if (keyCleanupError !== undefined) throw keyCleanupError;
     },
     signOut: () => {
-      authClient.clearSession({ reason: 'profile_erased' });
+      authClient.clearSession({
+        reason: 'profile_erased',
+        ...(options.profileId === undefined ? {} : { erased: { profileId: options.profileId } }),
+      });
       options.onSignedOut();
       return Promise.resolve();
     },

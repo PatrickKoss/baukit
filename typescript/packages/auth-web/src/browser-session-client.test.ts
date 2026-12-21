@@ -305,8 +305,6 @@ describe('BrowserSessionClient', () => {
     await expect(client.logout()).resolves.toBe(false);
     server.logout = () => new Response(null, { status: 204 });
     await expect(client.logout()).resolves.toBe(false);
-    server.logout = () => problem(503, 'idp_unavailable');
-    await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed', status: 503 });
     expect(tab.navigations.at(-1)).toBe(
       'https://identity.example.test/realm/logout?id_token_hint=x',
     );

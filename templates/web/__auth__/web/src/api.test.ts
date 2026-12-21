@@ -111,7 +111,10 @@ describe('currentUser', () => {
 
     await expect(api.currentUser()).rejects.toMatchObject({ code: 'profile_erased' });
 
-    expect(clear).toHaveBeenCalledWith({ reason: 'profile_erased' });
+    expect(clear).toHaveBeenCalledWith({
+      reason: 'profile_erased',
+      erased: { profileId: undefined, account: undefined },
+    });
     expect(replace).not.toHaveBeenCalled();
   });
 });

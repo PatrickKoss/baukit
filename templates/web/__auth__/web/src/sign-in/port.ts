@@ -1,5 +1,5 @@
 import type { SignInSession } from '@baukit/api-runtime';
-import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
 export type { SignInSession } from '@baukit/api-runtime';
 
@@ -9,7 +9,8 @@ export interface SignInPort {
   readonly hasSession: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
   readonly signIn: () => Promise<void>;
-  readonly signOut: () => Promise<boolean>;
+  /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
+  readonly signOut: (options?: Pick<LogoutOptions, 'onSignedOut'>) => Promise<boolean>;
   readonly accessToken: (options?: {
     readonly forceRefresh?: boolean;
   }) => Promise<string | undefined>;

@@ -533,10 +533,12 @@ when a session fails its subject fence. `@baukit/api-runtime` calls
 with an `ApiError` whose code is `profile_erased`. The response body remains
 available to the handler. Handler failures do not replace the API error.
 
-Authenticated templates call `clearSession({ reason: 'profile_erased' })`.
+Authenticated templates call `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
+profile and the account of the refused request.
 The session-expired listener calls `ScopedPersistenceLifecycle.handleProfileErased(subject)`
-to block local access, erase the last selected partition, and remove its registry
-entry. The lifecycle keeps that context after token clearing closes the store.
+to block local access, erase the partition of the erased profile, and remove its registry
+entry. After a restart no profile is confirmed. `handleAccountErased(erased)` then finds the partition by
+the account of the refused token. Another tab gets `erased` with the broadcast and erases only that profile. The lifecycle keeps that context after token clearing closes the store.
 Web shows its signed-out page; mobile's auth guard
 shows its sign-in screen. OIDC forces fresh authentication on the next login.
 The deletion client keeps its receipt reconciliation flow and local erasure order.
@@ -549,8 +551,7 @@ profile out of the new profile, including on a device that missed the erasure.
 Recheck that same profile ID before sync adoption or an outbox push.
 
 A partition on a device that never sees `profile_erased` remains on that device's
-disk until the product cleans up partitions of unknown profiles. Data-contracts
-has active-partition erasure and removal of a known registry entry, but no public
-API to enumerate or purge other profiles. `LocalDataRetention` only names logout
-policies. Products need an inventory and cleanup policy for retained partitions.
+disk until the product cleans up partitions of unknown profiles, with
+`listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions`.
+`LocalDataRetention` only names logout policies.
 See the [local-data ownership contract](./local-data-ownership-contract.md).

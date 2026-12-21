@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react-native';
+import { render{% if context.auth_enabled %}, screen{% endif %} } from '@testing-library/react-native';
 import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,8 +21,9 @@ jest.mock('./theme', () => ({
   }),
 }));
 {% if context.auth_enabled %}
+const mockSignOut = { signOutFailed: false, signingOut: false };
 jest.mock('./profile-menu', () => ({
-  useProfileMenu: () => ({ profile: { label: 'Profile', initials: 'A' }, signOutFailed: false }),
+  useProfileMenu: () => ({ profile: { label: 'Profile', initials: 'A' }, ...mockSignOut }),
 }));
 {% endif %}
 beforeEach(async () => {
@@ -36,3 +37,16 @@ it.each([0, 36])('places tab scenes below the %s dp top inset', async (top) => {
     screenOptions: { sceneStyle: { paddingTop: top } },
   });
 });
+{% if context.auth_enabled %}
+it('says on every tab that the sign-out runs or failed', async () => {
+  jest.mocked(useSafeAreaInsets).mockReturnValue({ top: 0, bottom: 0, left: 0, right: 0 });
+  mockSignOut.signingOut = true;
+  const { rerender } = await render(<TabLayout />);
+  expect(screen.getByText('Signing out…')).toBeOnTheScreen();
+
+  Object.assign(mockSignOut, { signOutFailed: true, signingOut: false });
+  await rerender(<TabLayout />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not sign out. Try again.');
+  mockSignOut.signOutFailed = false;
+});
+{% endif %}

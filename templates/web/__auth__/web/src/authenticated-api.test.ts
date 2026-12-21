@@ -104,6 +104,31 @@ describe('createAuthenticatedApiRuntime', () => {
   });
 });
 
+it('never repeats a write with the token of the account that signed in meanwhile', async () => {
+  const fetch = new MockFetch().enqueueJson(unauthorized, { status: 401 }).enqueueJson({});
+  let account = 'account-a';
+  const runtime = createAuthenticatedApiRuntime({
+    auth: {
+      accessToken: (options) => {
+        if (options?.forceRefresh === true) account = 'account-b';
+        return Promise.resolve(`token of ${account}`);
+      },
+      clearSession: () => undefined,
+    },
+    sessionSubject: () => account,
+    baseUrl: 'https://api.example.test',
+    environment: 'test',
+    fetch: fetch.fetch,
+  });
+
+  await expect(runtime.fetch('/items', { method: 'POST', body: '{}' })).rejects.toMatchObject({
+    code: 'account_changed',
+  });
+  expect(fetch.requests.map((request) => request.headers.get('authorization'))).toEqual([
+    'Bearer token of account-a',
+  ]);
+});
+
 it('clears an erased profile session and uses the signed-out route without refresh', async () => {
   const fetch = new MockFetch().enqueueJson(
     {
@@ -128,7 +153,10 @@ it('clears an erased profile session and uses the signed-out route without refre
   });
   await expect(runtime.fetch('/me')).rejects.toMatchObject({ code: 'profile_erased' });
   expect(clearSession).toHaveBeenCalledTimes(1);
-  expect(clearSession).toHaveBeenCalledWith({ reason: 'profile_erased' });
+  expect(clearSession).toHaveBeenCalledWith({
+    reason: 'profile_erased',
+    erased: { profileId: undefined, account: undefined },
+  });
   expect(onProfileErased).toHaveBeenCalledTimes(1);
   expect(order).toEqual(['clear', 'signed-out']);
   expect(accessToken).toHaveBeenCalledTimes(1);

@@ -295,6 +295,48 @@ describe('useAuth', () => {
     expect(result.current.error).toBe('OIDC login failed.');
   });
 
+  it('tells a failed provider logout apart from an account that is still signed in', async () => {
+    client.signOut.mockResolvedValue({ providerLogout: 'failed' });
+    const { result } = await renderAuth();
+
+    client.session.mockReturnValue(undefined);
+    const locallyEnded = await act(() => result.current.signOut());
+    client.session.mockReturnValue(session());
+    const stillSignedIn = await act(() => result.current.signOut());
+
+    expect(locallyEnded).toEqual({ providerLogout: 'failed' });
+    expect(stillSignedIn).toBeUndefined();
+  });
+
+  it('shows a running sign-out and an account that signed in meanwhile', async () => {
+    client.initialize.mockResolvedValue(session());
+    client.session.mockReturnValue(session());
+    const { result } = await renderAuth();
+    let answer: (value: { providerLogout: 'unavailable' }) => void = () => undefined;
+    client.signOut.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    let signOut: ReturnType<typeof result.current.signOut> = Promise.resolve(undefined);
+
+    await act(() => {
+      signOut = result.current.signOut();
+    });
+    expect(result.current.signingOut).toBe(true);
+    client.session.mockReturnValue(session({ subject: 'subject-456' }));
+    await act(() => {
+      answer({ providerLogout: 'unavailable' });
+    });
+
+    await expect(signOut).resolves.toEqual({
+      providerLogout: 'unavailable',
+      anotherSignedIn: true,
+    });
+    expect(result.current.signingOut).toBe(false);
+  });
+
   it('keeps an account that signed in while the old one was signing out', async () => {
     client.initialize.mockResolvedValue(session());
     const { result } = await renderAuth();

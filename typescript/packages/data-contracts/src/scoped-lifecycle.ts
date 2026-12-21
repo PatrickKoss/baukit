@@ -1,18 +1,28 @@
 import { ignoreFailure } from '@baukit/async';
 
-import type { MaybePromise } from './contracts.js';
-import type { ProfileErasureMarkerStore } from './erasure.js';
-import type { PersistenceIdentityMismatchError } from './identity-error.js';
-import { isPersistenceIdentityMismatchError, requiredIdentityPart } from './identity-error.js';
+import { closeAndResetState } from './close-persistence.js';
 import {
-  listScopedPersistenceRegistryEntries,
-  recordScopedPersistenceErasure,
-  recordScopedPersistenceUse,
-  removeScopedPersistenceRegistryEntry,
-  resolveScopedStore,
-  type ResolveScopedStoreOptions,
-  type ScopedPersistenceResolver,
-} from './identity.js';
+  erasureFailure,
+  missingEraseHook,
+  openingFailure,
+  profileErasedError,
+} from './erasure-errors.js';
+import type { PersistenceIdentityMismatchError } from './identity-error.js';
+import { requiredIdentityPart } from './identity-error.js';
+import { resolveScopedStore } from './identity.js';
+import { PartitionRegistry } from './partition-registry.js';
+import type {
+  ClosableScopedPersistence,
+  ErasedProfile,
+  ErasedProfileOutcome,
+  FailedErasure,
+  OpenScopedPersistenceContext,
+  ProfileErasureCleanup,
+  ScopedPersistenceLifecycleOptions,
+  ScopedPersistenceLifecycleState,
+  ScopedPersistencePartition,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
 import {
   deleteSignedOut,
   listSignedOut,
@@ -26,66 +36,17 @@ import {
   type SignedOutPartitionAccess,
 } from './signed-out-partitions.js';
 
-export interface ClosableScopedPersistence {
-  close(): Promise<void>;
-}
-
-export interface OpenScopedPersistenceContext {
-  readonly subject: string;
-  readonly storeName: string;
-}
-
-export interface ScopedPersistencePartition<
-  TPersistence extends ClosableScopedPersistence,
-> extends OpenScopedPersistenceContext {
-  readonly persistence: TPersistence;
-}
-
-export type ProfileErasureCleanup = 'pending' | 'complete' | 'failed';
-
-interface ErasedProfileOutcome {
-  readonly cleanup: ProfileErasureCleanup;
-  readonly error: Error;
-}
-
-export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedPersistence> =
-  | { readonly status: 'signed-out' }
-  | { readonly status: 'initializing'; readonly subject: string }
-  | {
-      readonly status: 'ready';
-      readonly partition: ScopedPersistencePartition<TPersistence>;
-    }
-  | {
-      readonly status: 'blocked';
-      readonly reason: 'identity-mismatch' | 'initialization-failed' | 'session-expired';
-      readonly error: Error;
-    }
-  | {
-      readonly status: 'blocked';
-      readonly reason: 'profile-erased';
-      readonly cleanup: ProfileErasureCleanup;
-      readonly error: Error;
-    };
-
-export interface ScopedPersistenceLifecycleOptions<
-  TPersistence extends ClosableScopedPersistence,
-> extends Omit<ResolveScopedStoreOptions, 'subject'> {
-  /** Overrides registry resolution while retaining lifecycle transition guarantees. */
-  readonly resolveStore?: ScopedPersistenceResolver;
-  readonly open: (context: OpenScopedPersistenceContext) => Promise<TPersistence>;
-  /** Deletes a closed partition. Every method that erases local data requires it. */
-  readonly erase?: ScopedPartitionStorage['erase'];
-  /** Without it every signed-out partition counts as unreadable, so a purge keeps them all. */
-  readonly countUnsentChanges?: ScopedPartitionStorage['countUnsentChanges'];
-  readonly resetUserScopedState: () => MaybePromise<void>;
-  /**
-   * After a crash mid-erasure, the first transition erases every marked account's partition, whoever
-   * signs in, also with unsent changes. A marked account's partition never reopens.
-   */
-  readonly erasureMarker?: ProfileErasureMarkerStore;
-  /** Milliseconds since the epoch. Defaults to `Date.now`. */
-  readonly now?: () => number;
-}
+export type {
+  ClosableScopedPersistence,
+  ErasedProfile,
+  FailedErasure,
+  OpenScopedPersistenceContext,
+  ProfileErasureCleanup,
+  ScopedPersistenceLifecycleOptions,
+  ScopedPersistenceLifecycleState,
+  ScopedPersistencePartition,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
 
 /**
  * Serializes identity transitions, hides stale handles immediately, and only
@@ -97,15 +58,27 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private readonly erasedProfiles = new Map<string, ErasedProfileOutcome>();
   /** Erasures an earlier process or a failed attempt left behind. Undefined until read. */
   private unfinishedErasures: Map<string, OpenScopedPersistenceContext> | undefined;
+  private readonly failures = new Map<string, Error>();
   private transitionTail: Promise<void> = Promise.resolve();
   private revision = 0;
   private currentState: ScopedPersistenceLifecycleState<TPersistence> = { status: 'signed-out' };
   private readonly listeners = new Set<() => void>();
+  private readonly registry: PartitionRegistry;
 
-  public constructor(private readonly options: ScopedPersistenceLifecycleOptions<TPersistence>) {}
+  public constructor(private readonly options: ScopedPersistenceLifecycleOptions<TPersistence>) {
+    this.registry = new PartitionRegistry(options);
+  }
 
   public get state(): ScopedPersistenceLifecycleState<TPersistence> {
     return this.currentState;
+  }
+
+  /**
+   * Partitions of erased accounts whose last deletion attempt failed. Every transition tries again and
+   * calls the `subscribe` listeners when an entry comes or goes.
+   */
+  public get failedErasures(): readonly FailedErasure[] {
+    return Array.from(this.failures, ([subject, error]) => ({ subject, error }));
   }
 
   /** Calls `listener` after every state change. Returns a function that stops it. */
@@ -121,8 +94,14 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.lifecycleState.status === 'ready' ? this.activePartition : undefined;
   }
 
+  /**
+   * Opens `subject`'s partition. `account` is the account of the token that confirmed `subject`. The
+   * registry keeps a digest of it, so `handleAccountErased` finds the partition after a restart.
+   * Leave it out when one profile has several logins, or when a login can move to another profile.
+   */
   public selectSubject(
     subject: string,
+    account?: TokenAccount,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     requiredIdentityPart(subject, 'Authenticated subject');
     if (this.lifecycleState.status === 'ready' && this.activePartition?.subject === subject) {
@@ -130,7 +109,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     }
     const revision = ++this.revision;
     this.lifecycleState = { status: 'initializing', subject };
-    return this.enqueue(() => this.selectSubjectLocked(subject, revision));
+    return this.enqueue(() => this.selectSubjectLocked(subject, account, revision));
   }
 
   public clear(): Promise<void> {
@@ -155,7 +134,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     this.activePartition = undefined;
     this.lifecycleState = { status: 'signed-out' };
     return this.enqueue(async () => {
-      await this.closePartitionAndReset(partition);
+      await closeAndResetState(partition.persistence, this.options.resetUserScopedState);
       await this.erasePartition(partition, erase);
       if (revision === this.revision) this.lifecycleState = { status: 'signed-out' };
       return true;
@@ -179,19 +158,41 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         this.lastSelectedPartition?.subject === subject ? this.lastSelectedPartition : undefined;
       if (partition !== undefined) this.erasedProfiles.set(subject, { cleanup, error });
       try {
-        if (partition !== undefined) await this.closeAndReset();
+        if (partition !== undefined) await this.eraseLastPartition(partition);
         if (erase === undefined) {
           throw missingEraseHook();
         }
-        if (partition !== undefined) await this.erasePartition(partition, erase);
         cleanup = 'complete';
       } catch (cause) {
         cleanup = 'failed';
-        error = cause instanceof Error ? cause : new Error('Local profile erasure failed.');
+        error = erasureFailure(cause);
         throw cause;
       } finally {
         if (partition !== undefined) this.erasedProfiles.set(subject, { cleanup, error });
         if (revision === this.revision) this.blockErasedProfile({ cleanup, error });
+      }
+    });
+  }
+
+  /**
+   * Erases the partitions that `erased.account` owns, also when this process never opened them. With a
+   * `profileId` only that one. It never touches the selected partition, one without a recorded owner,
+   * or one that a newer token confirmed. When it fails, it rejects, the state reports `cleanup: 'failed'`
+   * unless another profile is selected, and the next transition tries again. A failure of an earlier
+   * account is only in `failedErasures`.
+   */
+  public handleAccountErased(erased: ErasedProfile): Promise<void> {
+    const revision = this.revision;
+    return this.enqueue(async () => {
+      try {
+        await this.eraseAccount(erased);
+      } catch (cause) {
+        const { status } = this.lifecycleState;
+        const isAnotherSelected = status === 'ready' || status === 'initializing';
+        if (revision === this.revision && !isAnotherSelected) {
+          this.blockErasedProfile({ cleanup: 'failed', error: erasureFailure(cause) });
+        }
+        throw cause;
       }
     });
   }
@@ -248,13 +249,17 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
 
   private set lifecycleState(next: ScopedPersistenceLifecycleState<TPersistence>) {
     this.currentState = next;
+    this.notify();
+  }
+
+  private notify(): void {
     for (const listener of this.listeners) listener();
   }
 
   private signedOutAccess(): SignedOutPartitionAccess {
-    const { namespace, registry, countUnsentChanges, erase } = this.options;
+    const { countUnsentChanges, erase } = this.options;
     return {
-      entries: () => listScopedPersistenceRegistryEntries({ namespace, registry }),
+      entries: () => this.registry.entries(),
       isSelected: (subject) => this.isSelected(subject),
       countUnsentChanges,
       erase: (context) => {
@@ -278,12 +283,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.options.now?.() ?? Date.now();
   }
 
-  private recordUse(subject: string): Promise<void> {
-    const { namespace, registry } = this.options;
-    return ignoreFailure(
-      recordScopedPersistenceUse({ namespace, registry, subject, usedAt: this.now() }),
-      'an old or missing time only delays the purge',
-    );
+  private recordUse(subject: string, account?: TokenAccount): Promise<void> {
+    return this.registry.recordUse(subject, this.now(), account);
   }
 
   private anotherSubjectSelected(subject: string): boolean {
@@ -318,6 +319,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
 
   private async selectSubjectLocked(
     subject: string,
+    account: TokenAccount | undefined,
     revision: number,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     try {
@@ -341,7 +343,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       };
       this.lastSelectedPartition = context;
       if (await this.finishMarkedErasure(context, revision)) return undefined;
-      await this.recordUse(subject);
+      await this.recordUse(subject, account);
       if (revision !== this.revision) return undefined;
       const persistence = await this.options.open(context);
       if (revision !== this.revision) {
@@ -353,17 +355,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       this.publish(partition);
       return partition;
     } catch (cause) {
-      if (revision === this.revision) {
-        const error =
-          cause instanceof Error ? cause : new Error('Local data initialization failed.');
-        this.lifecycleState = {
-          status: 'blocked',
-          reason: isPersistenceIdentityMismatchError(cause)
-            ? 'identity-mismatch'
-            : 'initialization-failed',
-          error,
-        };
-      }
+      if (revision === this.revision) this.lifecycleState = openingFailure(cause);
       throw cause;
     }
   }
@@ -399,7 +391,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
 
   private async readUnfinishedErasures(): Promise<Map<string, OpenScopedPersistenceContext>> {
     const unfinished = new Map<string, OpenScopedPersistenceContext>();
-    for (const { subject, storeName, erasing } of await this.signedOutAccess().entries()) {
+    for (const { subject, storeName, erasing } of await this.registry.entries()) {
       if (erasing === true || (await this.isMarkedErased(subject))) {
         unfinished.set(subject, { subject, storeName });
       }
@@ -407,15 +399,45 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return unfinished;
   }
 
+  private async eraseAccount(refused: ErasedProfile): Promise<void> {
+    if (refused.account === undefined) return;
+    if (this.options.erase === undefined) throw missingEraseHook();
+    this.unfinishedErasures ??= await this.readUnfinishedErasures();
+    const erased = await this.registry.markAccountErased(refused, (subject) =>
+      this.isSelected(subject),
+    );
+    for (const context of erased) this.unfinishedErasures.set(context.subject, context);
+    await this.finishErasures();
+    for (const { subject } of erased) {
+      const failure = this.failures.get(subject);
+      if (failure !== undefined) throw failure;
+    }
+  }
+
+  /** The mark starts first, so the next start finishes what stops here. No deletion depends on it. */
+  private async eraseLastPartition(partition: OpenScopedPersistenceContext): Promise<void> {
+    const { erase, resetUserScopedState } = this.options;
+    const marking = this.registry.markErased(partition.subject);
+    const marked = ignoreFailure(marking, 'reported below, after the deletion');
+    const active = this.activePartition;
+    this.activePartition = undefined;
+    await closeAndResetState(active?.persistence, resetUserScopedState);
+    await marked;
+    const marker = this.isMarkedErased(partition.subject);
+    if ((await ignoreFailure(marker, 'the registry also names the erasure')) === true) {
+      this.unfinishedErasures?.set(partition.subject, partition);
+    }
+    if (erase !== undefined) await this.deletePartition(partition, erase);
+    await marking;
+  }
+
+  /** Tries every unfinished erasure. The next transition tries the failed ones again. */
   private async finishErasures(): Promise<void> {
-    const { erase, erasureMarker } = this.options;
-    if (erase === undefined || erasureMarker === undefined) return;
+    const erase = this.options.erase;
+    if (erase === undefined) return;
     this.unfinishedErasures ??= await this.readUnfinishedErasures();
     for (const context of [...this.unfinishedErasures.values()]) {
-      await ignoreFailure(
-        this.finishErasure(context, erase),
-        'the next transition tries again, and a failed deletion must not block another account',
-      );
+      await ignoreFailure(this.finishErasure(context, erase), 'kept in failedErasures');
     }
   }
 
@@ -423,26 +445,43 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     context: OpenScopedPersistenceContext,
     erase: ScopedPartitionStorage['erase'],
   ): Promise<ErasedProfileOutcome> {
-    await this.erasePartition(context, erase);
+    try {
+      await this.erasePartition(context, erase);
+    } catch (cause) {
+      this.failures.set(context.subject, erasureFailure(cause));
+      this.notify();
+      throw cause;
+    }
     const erased = { cleanup: 'complete', error: profileErasedError() } as const;
     this.erasedProfiles.set(context.subject, erased);
     return erased;
   }
 
-  /** Every step can stop and run again. The registry entry goes last, because it names the rest. */
   private async erasePartition(
+    context: OpenScopedPersistenceContext,
+    erase: ScopedPartitionStorage['erase'],
+  ): Promise<void> {
+    const { subject } = context;
+    if (await this.isMarkedErased(subject)) {
+      this.unfinishedErasures?.set(subject, context);
+      await ignoreFailure(
+        this.registry.markErased(subject),
+        'the erasure marker already names this partition',
+      );
+    }
+    await this.deletePartition(context, erase);
+  }
+
+  /** Every step can stop and run again. The registry entry goes last, because it names the rest. */
+  private async deletePartition(
     { subject, storeName }: OpenScopedPersistenceContext,
     erase: ScopedPartitionStorage['erase'],
   ): Promise<void> {
-    const { namespace, registry, erasureMarker } = this.options;
-    if (await this.isMarkedErased(subject)) {
-      this.unfinishedErasures?.set(subject, { subject, storeName });
-      await recordScopedPersistenceErasure({ namespace, subject, registry });
-    }
     await erase({ subject, storeName });
-    await erasureMarker?.clear(subject);
-    await removeScopedPersistenceRegistryEntry({ namespace, subject, registry });
+    await this.options.erasureMarker?.clear(subject);
+    await this.registry.remove(subject);
     this.unfinishedErasures?.delete(subject);
+    if (this.failures.delete(subject)) this.notify();
     if (this.lastSelectedPartition?.subject === subject) {
       this.lastSelectedPartition = undefined;
     }
@@ -451,37 +490,11 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private async closeAndReset(): Promise<void> {
     const partition = this.activePartition;
     this.activePartition = undefined;
-    await this.closePartitionAndReset(partition);
+    await closeAndResetState(partition?.persistence, this.options.resetUserScopedState);
     if (partition !== undefined) await this.recordUse(partition.subject);
     await ignoreFailure(
       this.finishErasures(),
       'an unreadable registry fails the next account that opens',
     );
   }
-
-  private async closePartitionAndReset(
-    partition: ScopedPersistencePartition<TPersistence> | undefined,
-  ): Promise<void> {
-    let closeFailure: unknown;
-    try {
-      await partition?.persistence.close();
-    } catch (cause) {
-      closeFailure = cause;
-    } finally {
-      await this.options.resetUserScopedState();
-    }
-    if (closeFailure !== undefined) {
-      throw closeFailure instanceof Error
-        ? closeFailure
-        : new Error('Closing the active local-data partition failed.');
-    }
-  }
-}
-
-function missingEraseHook(): Error {
-  return new Error('Active partition erasure requires a configured persistence erase hook.');
-}
-
-function profileErasedError(): Error {
-  return new Error('The server profile was erased; sign in again to continue.');
 }

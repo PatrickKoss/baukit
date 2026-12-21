@@ -446,7 +446,34 @@ context after `clear()` or `handleSessionExpired(subject)`, so token clearing ca
 before the erasure event. Cleanup failures retain the registry entry. Selecting
 the erased subject again preserves its cleanup outcome and error. Concurrent
 selection cannot reopen the erased profile; a new profile ID opens a fresh
-partition after cleanup.
+partition after cleanup. The registry entry is marked before anything is deleted, so the next start
+finishes a deletion that failed or that the end of the app cut off. When the mark cannot be written, the
+deletion still runs, and `cleanup` is `failed`.
+
+After a restart no profile is confirmed, so a `profile_erased` answer names only the account of its token.
+Pass `account` and `erased` to `useSessionPersistence`, or `selectSubject(profileId, account)` and
+`handleAccountErased(erased)` to the lifecycle:
+
+```ts
+useSessionPersistence(lifecycle, {
+  profileId,
+  sessionExpiredReason,
+  account: unverifiedTokenAccount(accessToken),
+  erased: sessionExpiredEvent?.erased,
+});
+```
+
+`unverifiedTokenAccount` comes from `@baukit/api-runtime`, `erased` from the session event of the auth
+packages. The registry entry then records which account and token confirmed the profile, as a digest of the
+issuer and the subject. A partition without such an owner is never erased this way, so accounts erased
+before the product passed `account` stay until `purgeSignedOutPartitions` removes them. When the deletion
+fails, `handleAccountErased` rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless
+another profile is selected by then. The next transition tries again. A partition of another account that
+can't be deleted does not reject this call. `failedErasures` lists it with its `subject` and `error`, and
+the listeners of `subscribe` hear when an entry comes or goes. Leave `account` out
+when a profile has several linked logins or a login can move to another profile. The rules are in the
+[local data contract](https://github.com/PatrickKoss/baukit/blob/main/docs/platform/local-data-ownership-contract.md).
+
 Products that keep an identity account after erasure must key partitions by the
 server profile ID, rather than the identity provider's subject.
 

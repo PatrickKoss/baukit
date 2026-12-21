@@ -62,11 +62,16 @@ function AccountNavigation({
   readonly session: AuthSession;
   readonly onLocationChange: () => void;
 }): ReactElement {
+  const copy = settingsCopy[useLanguage()];
   return (
-    <NavigationShell
-      onLocationChange={onLocationChange}
-      profile={profileMenu(settingsCopy[useLanguage()].menu, session)}
-    />
+    <>
+      <NavigationShell onLocationChange={onLocationChange} profile={profileMenu(copy, session)} />
+      {session.signingOut ? (
+        <p className="muted" role="status">
+          {copy.signingOut}
+        </p>
+      ) : null}
+    </>
   );
 }
 

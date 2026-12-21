@@ -13,22 +13,23 @@ import { useTheme } from '../../src/theme';
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
   const { t } = useTranslation('settings');
-  const { profile, signOutFailed } = useProfileMenu();
+  const { profile, signOutFailed, signingOut } = useProfileMenu();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
     <>
-      {signOutFailed ? (
+      {signingOut || signOutFailed ? (
         <Text
-          accessibilityRole="alert"
+          accessibilityRole={signingOut ? undefined : 'alert'}
+          accessibilityLiveRegion="polite"
           style={{
             backgroundColor: theme.color.background,
-            color: theme.color.error,
+            color: signingOut ? theme.color.text : theme.color.error,
             padding: theme.space.medium,
             paddingTop: insets.top + theme.space.medium,
           }}
         >
-          {t('signOutFailed')}
+          {signingOut ? t('signingOut') : t('signOutFailed')}
         </Text>
       ) : null}
       <Tabs

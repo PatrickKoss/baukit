@@ -68,6 +68,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
+    "@baukit/trace-validation": "^0.51.3",
     "@types/node": "26.6.4",
     "fast-check": "catalog:",
     "typescript": "6.0.3",

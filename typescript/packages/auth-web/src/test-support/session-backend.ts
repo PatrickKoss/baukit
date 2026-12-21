@@ -29,7 +29,15 @@ export interface Backend {
   readonly calls: { readonly url: string; readonly init: RequestInit | undefined }[];
   exchange: () => Response;
   refresh: () => Response | Promise<Response>;
-  logout: () => Response;
+  logout: () => Response | Promise<Response>;
+}
+
+function aborted(signal: AbortSignal | null | undefined): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => {
+      reject(new DOMException('aborted', 'AbortError'));
+    });
+  });
 }
 
 export function backend(browserNow: () => number, lifetimeMs = LIFETIME_MS): Backend {
@@ -61,7 +69,7 @@ export function backend(browserNow: () => number, lifetimeMs = LIFETIME_MS): Bac
         return Promise.resolve(state.refresh());
       }
       if (url === `${API}/auth/session/logout`) {
-        return Promise.resolve(state.logout());
+        return Promise.race([state.logout(), aborted(init?.signal)]);
       }
       return Promise.resolve(new Response('{}', { status: 200 }));
     },

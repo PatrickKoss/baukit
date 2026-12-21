@@ -6,6 +6,7 @@ import type { Client, ClientOptions } from 'openapi-fetch';
 import type { CooldownOptions, OriginCooldown } from './cooldown.js';
 import type { ApiError, HttpError } from './errors.js';
 import { fetchSettings, runFetch } from './fetch.js';
+import type { TokenAccount } from './token-account.js';
 
 export {
   unverifiedDisplayIdentityHintsFromJwt,
@@ -27,6 +28,8 @@ export {
   type DeviceNetworkState,
   type NetworkConnectivity,
 } from './network-connectivity.js';
+export { unverifiedTokenAccount, type TokenAccount } from './token-account.js';
+export { isAccountChangedError, type AccountChangedError } from './account.js';
 export {
   ApiError,
   ApiUnavailableError,
@@ -126,6 +129,8 @@ export interface UnauthorizedContext {
   readonly canRetry: boolean;
   /** `sessionSubject()` when the request was sent, if the option is configured. */
   readonly subject?: string;
+  /** The account of the refused token. Unset for an opaque token or a request without one. */
+  readonly refusedAccount?: TokenAccount;
 }
 
 /** Explicit outcome of a 401 hook. `handled` preserves the original normalized rejection. */
@@ -155,8 +160,14 @@ export interface ApiRuntimeOptions extends ApiEnvironmentConfig {
   readonly onUnauthorizedExhausted?: UnauthorizedExhaustedHandler;
   readonly onProfileErased?: ProfileErasedHandler;
   /**
-   * Current session subject, read at send time and again on a 401. A 401 whose
-   * subject changed in between fires no signal, so it cannot affect a newer session.
+   * Subject of the session that `tokenProvider` answers for, or `undefined` while it is unknown. The
+   * runtime reads it when a request starts, before each send and after each 401. Once it names another
+   * account, the request fails with the code `account_changed` and is not sent again.
+   * After a 401 the runtime also asks `tokenProvider` for the current token. When it names another
+   * `sub` than the refused one, no hook runs and nothing is replayed. When it names the same one, the
+   * 401 is recovered, also while this value is unset. When a token names none, both values must be set
+   * and equal. Change the value in the same tick as the token. Without this option
+   * a request can be repeated with the token of another account.
    */
   readonly sessionSubject?: () => string | undefined;
   readonly retry?: RetryOptions | false;

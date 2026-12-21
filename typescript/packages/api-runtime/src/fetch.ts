@@ -1,4 +1,12 @@
 import { ignoreFailure } from '@baukit/async';
+import {
+  accountChangedError,
+  bearer,
+  isAccountChangedError,
+  RequestAccount,
+  type RefusedRequest,
+  type RefusedSession,
+} from './account.js';
 import { OriginCooldown } from './cooldown.js';
 import {
   ApiError,
@@ -9,13 +17,8 @@ import {
   normalizeResponseError,
 } from './errors.js';
 import { REQUEST_ID_HEADER, UNAVAILABLE_SCOPE_HEADER } from './headers.js';
-import type {
-  ApiRuntimeOptions,
-  FetchImplementation,
-  UnauthorizedContext,
-  UnauthorizedHandler,
-  UnauthorizedRecovery,
-} from './index.js';
+import type { ApiRuntimeOptions, FetchImplementation, UnauthorizedContext } from './index.js';
+import { cloneRequest, createRequest, createUuid, isApiRequest } from './request.js';
 import {
   isAbortError,
   networkError,
@@ -29,6 +32,8 @@ import {
   type NormalizedRetryOptions,
 } from './retry.js';
 import { attemptSignal } from './timeout.js';
+import { refusedAccount } from './token-account.js';
+import { askForRecovery, notifyObserver } from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
 const SERVICE_UNAVAILABLE_STATUS = 503;
@@ -50,8 +55,7 @@ export interface FetchSettings {
 
 interface FetchContext extends FetchSettings {
   readonly requestId: string;
-  /** Session subject at send time; 401 signals from an older session are dropped. */
-  readonly sessionSubject: string | undefined;
+  readonly account: RequestAccount;
 }
 
 interface AttemptState {
@@ -95,7 +99,7 @@ export async function runFetch(
   const context: FetchContext = {
     ...settings,
     requestId: settings.requestIdFactory(),
-    sessionSubject: settings.options.sessionSubject?.(),
+    account: new RequestAccount(settings.options.sessionSubject),
   };
   const request = await prepareRequest(context, input, init);
   const state: AttemptState = {
@@ -125,7 +129,7 @@ async function prepareRequest(
     const request = createRequest(input, init, context.baseUrl, context.requestConstructor);
     return await decorateRequest(context, request);
   } catch (cause) {
-    if (cause instanceof NetworkError) {
+    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
       throw cause;
     }
     throw networkError(cause, context.requestId, init?.signal ?? null);
@@ -180,6 +184,7 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
   if (attempt === undefined) {
     throw new TypeError('API request body cannot be replayed');
   }
+  if (isApiRequest(attempt.url, context.baseUrl)) context.account.requireSame();
   state.useOriginalRequest = false;
   state.timedOut = false;
   const scope = attemptSignal(state.request.signal, context.requestTimeoutMs);
@@ -223,7 +228,10 @@ async function handleResponse(
     return response;
   }
   const error = await normalizeResponseError(response);
-  if (response.status !== UNAUTHORIZED_STATUS || !acceptsSessionSignals(context, state.request)) {
+  if (
+    response.status !== UNAUTHORIZED_STATUS ||
+    !isApiRequest(state.request.url, context.baseUrl)
+  ) {
     throw error;
   }
   return handleUnauthorized(context, state, { response, error });
@@ -239,76 +247,136 @@ async function handleUnauthorized(
   state: AttemptState,
   failure: UnauthorizedResponse,
 ): Promise<AttemptOutcome> {
-  const { options, requestId } = context;
+  const { options, requestId, account } = context;
   const { error } = failure;
-  const unauthorizedContext = (canRetry: boolean): UnauthorizedContext => ({
-    ...failure,
-    request: state.replaySource?.clone() ?? state.request,
-    canRetry,
-    ...(context.sessionSubject === undefined ? {} : { subject: context.sessionSubject }),
-  });
   if (isApiError(error, 'profile_erased')) {
-    await notifyObserver(() => options.onProfileErased?.(unauthorizedContext(false)));
-    throwIfAborted(state.request.signal, requestId);
-    throw error;
+    return failErased(context, state, failure);
   }
   if (state.unauthorizedReplayUsed) {
-    if (options.onUnauthorizedExhausted !== undefined) {
-      const onExhausted = options.onUnauthorizedExhausted;
-      await notifyObserver(() => onExhausted(unauthorizedContext(false)));
-      throwIfAborted(state.request.signal, requestId);
-    }
-    throw error;
+    return failExhausted(context, state, failure);
   }
+  account.requireSame(error);
+  const { match, renewedToken } = await refusedSession(context, state);
+  account.requireSame(error);
+  if (match === 'other') throw accountChangedError(error);
+  if (match === 'unknown' && !account.isUnchanged()) throw error;
   if (options.onUnauthorized === undefined) {
     throw error;
   }
+  if (renewedToken !== undefined && state.replaySource !== undefined) {
+    await replayWithFreshCredentials(
+      withToken(context, renewedToken),
+      state,
+      state.replaySource,
+      failure,
+    );
+    return RETRY;
+  }
   const recovery = await askForRecovery(
     options.onUnauthorized,
-    unauthorizedContext(state.replaySource !== undefined),
+    unauthorizedContext(context, state, failure, state.replaySource !== undefined),
   );
   throwIfAborted(state.request.signal, requestId);
+  account.requireSame(error);
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
-  await replayWithFreshCredentials(context, state, state.replaySource, error);
+  await replayWithFreshCredentials(context, state, state.replaySource, failure);
   return RETRY;
 }
 
-/** Observer failures must not replace the normalized API failure. */
-async function notifyObserver(notify: () => void | Promise<void>): Promise<void> {
-  try {
-    await notify();
-  } catch {
-    // The caller rethrows the original normalized error.
-  }
+function withToken(context: FetchContext, token: string): FetchContext {
+  const tokenProvider = () => Promise.resolve(token);
+  return { ...context, options: { ...context.options, tokenProvider } };
 }
 
-async function askForRecovery(
-  onUnauthorized: UnauthorizedHandler,
-  context: UnauthorizedContext,
-): Promise<UnauthorizedRecovery | undefined> {
-  try {
-    const recovery: unknown = await onUnauthorized(context);
-    return recovery === 'retry-once' || recovery === 'handled' ? recovery : undefined;
-  } catch {
-    return undefined;
+/** Reports an erased profile, unless the 401 can be about another profile than the current one. */
+async function failErased(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+): Promise<never> {
+  const { account, options } = context;
+  const isCurrent = await account.isRefusalOfCurrentProfile(
+    state.request.headers.get('authorization'),
+    options.tokenProvider,
+  );
+  throwIfAborted(state.request.signal, context.requestId);
+  if (isCurrent) {
+    await runEndingHook(context, state, failure, options.onProfileErased);
   }
+  throw failure.error;
+}
+
+/** Reports that no credentials are left, unless another account can be signed in. */
+async function failExhausted(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+): Promise<never> {
+  const { match } = await refusedSession(context, state);
+  context.account.requireSame(failure.error);
+  if (match === 'other') throw accountChangedError(failure.error);
+  if (match === 'same') {
+    await runEndingHook(context, state, failure, context.options.onUnauthorizedExhausted);
+  }
+  throw failure.error;
+}
+
+async function runEndingHook(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+  hook: ApiRuntimeOptions['onProfileErased'],
+): Promise<void> {
+  await notifyObserver(() => hook?.(unauthorizedContext(context, state, failure, false)));
+  throwIfAborted(state.request.signal, context.requestId);
+}
+
+async function refusedSession(context: FetchContext, state: AttemptState): Promise<RefusedSession> {
+  const session = await context.account.refusedSession(
+    state.request.headers.get('authorization'),
+    context.options.tokenProvider,
+  );
+  throwIfAborted(state.request.signal, context.requestId);
+  return session;
+}
+
+function unauthorizedContext(
+  context: FetchContext,
+  state: AttemptState,
+  failure: UnauthorizedResponse,
+  canRetry: boolean,
+): UnauthorizedContext {
+  const { subject } = context.account;
+  const refused = refusedAccount(state.request);
+  return {
+    ...failure,
+    request: state.replaySource?.clone() ?? state.request,
+    canRetry,
+    ...(subject === undefined ? {} : { subject }),
+    ...(refused === undefined ? {} : { refusedAccount: refused }),
+  };
 }
 
 async function replayWithFreshCredentials(
   context: FetchContext,
   state: AttemptState,
   replaySource: Request,
-  error: ApiError | HttpError,
+  failure: UnauthorizedResponse,
 ): Promise<void> {
+  const { error } = failure;
   state.unauthorizedReplayUsed = true;
   try {
-    state.request = await decorateRequest(context, replaySource.clone());
+    const authorization = state.request.headers.get('authorization');
+    state.request = await decorateRequest(context, replaySource.clone(), { authorization, error });
   } catch (cause) {
     throwIfAborted(state.request.signal, context.requestId);
-    if (cause instanceof NetworkError) {
+    if (cause instanceof NetworkError || isAccountChangedError(cause)) {
       throw cause;
+    }
+    if (cause === error) {
+      return failExhausted(context, state, failure);
     }
     throw error;
   }
@@ -328,7 +396,8 @@ async function handleFailure(
   if (
     cause instanceof ApiError ||
     cause instanceof HttpError ||
-    cause instanceof ApiUnavailableError
+    cause instanceof ApiUnavailableError ||
+    isAccountChangedError(cause)
   ) {
     throw cause;
   }
@@ -371,7 +440,11 @@ async function backOff(
   state.retries += 1;
 }
 
-async function decorateRequest(context: FetchContext, request: Request): Promise<Request> {
+async function decorateRequest(
+  context: FetchContext,
+  request: Request,
+  refused?: RefusedRequest,
+): Promise<Request> {
   const { options, requestId } = context;
   throwIfAborted(request.signal, requestId);
   const headers = new Headers(request.headers);
@@ -380,10 +453,13 @@ async function decorateRequest(context: FetchContext, request: Request): Promise
   if (options.tokenProvider !== undefined && isApiRequest(request.url, context.baseUrl)) {
     const token = await options.tokenProvider();
     throwIfAborted(request.signal, requestId);
+    if (refused !== undefined) context.account.requireSameForReplay(token, refused);
     headers.delete('authorization');
     if (token !== null) {
-      headers.set('authorization', `Bearer ${token}`);
+      headers.set('authorization', bearer(token));
     }
+  } else if (refused?.authorization === null) {
+    context.account.requireSameForReplay(null, refused);
   }
 
   if (options.traceparentProvider !== undefined) {
@@ -395,77 +471,4 @@ async function decorateRequest(context: FetchContext, request: Request): Promise
   }
 
   return new context.requestConstructor(request, { headers });
-}
-
-function cloneRequest(request: Request): Request | undefined {
-  try {
-    return request.clone();
-  } catch {
-    return undefined;
-  }
-}
-
-function createRequest(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-  baseUrl: string,
-  requestConstructor: typeof Request,
-): Request {
-  if (typeof input === 'string' || input instanceof URL) {
-    return new requestConstructor(resolveApiUrl(input, baseUrl), init);
-  }
-  return new requestConstructor(input, init);
-}
-
-const BASE_RELATIVE_PATH = /^\/(?![/\\])/u;
-
-/** Paths starting with a single `/` stay under the base path; `//host` and `/\host` do not. */
-export function resolveApiUrl(input: string | URL, baseUrl: string): URL {
-  if (input instanceof URL) return input;
-  if (BASE_RELATIVE_PATH.test(input)) return new URL(`${baseUrl}${input}`);
-  return new URL(input, `${baseUrl}/`);
-}
-
-/** True when `url` has the base origin and sits at or under the base path. */
-export function isApiRequest(url: string, baseUrl: string): boolean {
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return false;
-  }
-  const base = new URL(baseUrl);
-  if (target.origin !== base.origin) return false;
-  const basePath = base.pathname.replace(/\/$/u, '');
-  return (
-    basePath === '' || target.pathname === basePath || target.pathname.startsWith(`${basePath}/`)
-  );
-}
-
-function acceptsSessionSignals(context: FetchContext, request: Request): boolean {
-  if (!isApiRequest(request.url, context.baseUrl)) return false;
-  const currentSubject = context.options.sessionSubject;
-  return currentSubject === undefined || currentSubject() === context.sessionSubject;
-}
-
-function createUuid(): string {
-  // Runtime probe: React Native and older runtimes may lack `crypto` despite the DOM lib typing.
-  const runtime: { readonly crypto?: Crypto } = globalThis;
-  const cryptoApi = runtime.crypto;
-  if (typeof cryptoApi?.randomUUID === 'function') {
-    return cryptoApi.randomUUID();
-  }
-
-  const bytes = new Uint8Array(16);
-  if (typeof cryptoApi?.getRandomValues === 'function') {
-    cryptoApi.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

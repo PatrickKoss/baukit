@@ -3,7 +3,7 @@
 One device with several tabs sharing a session token, the lifecycle of the tab under test, a partition with
 an outbox per subject, server-side erasure, and this device's own erasure flow. Settles F-38, F-53 and F-54.
 A second specification covers the services that keep a user of their own: the store, the push server and
-analytics.
+analytics. A third one covers the API requests that api-runtime repeats after a 401 or a 503.
 
 ## What maps to what
 
@@ -21,6 +21,14 @@ analytics.
 | `Prepare`, `Refuse` | the entitlement, the device token or the analytics client arrives, or the account session refuses the token |
 | `Send`, `Finish`, `Drop` | `createCallQueue` (`async/src/call-queue.ts`): a call leaves, the service has done it, or its account no longer owns the service |
 | `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for |
+| `ShowSubject`, `HideSubject` | the app sets the value of `sessionSubject`, or unsets it while the session changed or a renewed token waits for its confirmation |
+| `BeginRequest`, `TakeToken`, `SendRequest` | `runFetch`, `decorateRequest` and `sendAttempt` (`api-runtime/src/fetch.ts`): `sessionSubject` read at the start, the token provider's answer, the request leaves |
+| `RetryRequest` | a 503, a wait, and the same request again |
+| `DenyRequest`, `RecoverRequest`, `ReplayRequest`, `FailRequest` | a 401, `onUnauthorized` runs and answers `retry-once`, the runtime replays once, or the caller gets the 401 |
+| `ReplayRenewed` | the check after the 401 already has a renewed token of the same account, so the runtime replays with it and calls no hook |
+| `AboutCurrent`, `Interrupted` | `RequestAccount.refusedSession` and the check after it in `handleUnauthorized` (`api-runtime/src/fetch.ts`) |
+| `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens |
+| `Another`, `AskTokens` | `RequestAccount.requireSame` and `requireSameForReplay` (`api-runtime/src/account.ts`) |
 
 Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime stamps each
 request with the session generation and drops signals from an older one; adopt is bound to the generation
@@ -34,6 +42,28 @@ when it is ready, with the token of whoever is signed in, and calls finish in an
 
 The services share only the session with each other and with the partitions. `ServiceSpec` therefore runs
 without the partition actions, one service per config.
+
+`BindRequests` is the option `sessionSubject`. The runtime sees only that value, `shown` in the model. It
+stops a request when two set values differ, and an unset value means unknown. The value can lag behind the
+session and still name the account before, until `HideSubject` or `ShowSubject`. A replay therefore always
+compares the new token with the old one. Without a new token both values must be set and equal. Without the option every step goes on with
+whoever is signed in.
+
+`TokensDecide` is the rule after a first 401. The runtime asks for the current token and compares it with the
+refused one. When they name the same account, or nobody is signed in, `onUnauthorized` runs, also while the
+value is unset. When that token was renewed meanwhile, the runtime can replay with it at once. The model does
+not count renewals, so both ways are open to a request. With `FALSE` the value alone decides: a token renewal unsets it, so the caller gets a 401 that a
+refresh recovers. Every app in the model passes `onUnauthorized`. `RequestSpec` runs one request without the partitions and the services, since
+requests share only the session.
+
+The model assumes one thing of the token provider. The runtime asks it for the first token in the tick in
+which the request starts. Unless the subjects name two accounts, the provider answers for the session it was
+asked in or with none, as `NativeOidcClient` does. If it answered with the token of the next session, the runtime could
+not tell. In every other case the provider may answer with the token of whoever is signed in. The model has
+one 503 before and one after the replay. A network failure passes the same check before the send. Every token
+in the model names its account. With opaque tokens the runtime has only the subjects, so a subject that lags
+is outside the model. So are the hooks that end a session, `onProfileErased` and `onUnauthorizedExhausted`:
+`api-runtime/src/account-hooks.test.ts` tests them.
 
 The recheck in the model compares the token with the partition's subject on the client. The real recheck
 also asks the server, whose fence would reject an erased subject's token, so the F-54 trace below shows
@@ -51,6 +81,9 @@ accepting it.
 - `ServiceFollowsAccount`: once a service has nothing left to do, it acts for the account that started it
   last, or for nobody after that account ended it. Excluded is a push server that an unregister could not
   reach, because the session had already ended. It keeps the device until the next registration.
+- `RequestCarriesOwnToken`: no request that started for one account carries another account's token.
+- `RecoversOwnAccount`: no caller gets a first 401 while the current token is the one of the request's account.
+- `RequestSettles`: every request that starts ends with an answer, a 401 or `account_changed`.
 
 ## Configs
 
@@ -65,8 +98,11 @@ accepting it.
 | `ClientAccountSwitch_{store,push,analytics}_current.cfg` | violation of `ServiceFollowsAccount` |
 | `ClientAccountSwitch_token_current.cfg` | violation of `CallCarriesOwnToken` |
 | `ClientAccountSwitch_signout_current.cfg` | violation of `SignOutEndsOwnSession` |
+| `ClientAccountSwitch_request_fixed.cfg` | pass, `BindRequests = TRUE`, `RequestCarriesOwnToken`, `RequestSettles` and `RecoversOwnAccount` |
+| `ClientAccountSwitch_request_current.cfg` | violation of `RequestCarriesOwnToken`, `BindRequests = FALSE` |
+| `ClientAccountSwitch_recovery_current.cfg` | violation of `RecoversOwnAccount`, `TokensDecide = FALSE` |
 
-Subjects A and B, at most 3 session generations, and at most 3 open starts and calls of a service.
+Subjects A and B, at most 3 session generations, and at most 3 open starts and calls of a service. The request configs have one request and at most 4 session generations.
 
 ## Counterexamples on today's code
 
@@ -87,11 +123,19 @@ Store: A signs in and the store's `identify` for A starts. A signs out, and `res
 
 Deletion: A asks to delete the profile. B signs in before the request reads its token. The server erases B.
 
+Request: A's request gets a 401. B signs in while the runtime refreshes. The replay reads B's token and
+writes A's body into B's account.
+
+Recovery: A's request is on the way. Its token enters the renewal window, a renewal replaces it, and the app
+unsets the subject. The request gets a 401. The caller gets that 401, although A is still signed in.
+
 ## Paired tests
 
 - C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
 - `auth-native/src/account-switch.property.test.ts` drives the real `createAccountSession`,
   `PurchaseSession`, `PushRegistration` and `AccountAnalytics` over services that answer in random order.
+- `api-runtime/src/account-switch.property.test.ts` drives the real `createApiFetch` over a token provider
+  and a server that answer in random order.
 
 ## Trace validation
 
@@ -138,3 +182,28 @@ the session or their own service. The traces `store_identifies_previous_account`
 `analytics_identifies_previous_account`, `deletion_hits_next_account` and
 `late_sign_out_ends_next_session` show the behavior without the account session. The check rejects each at
 the line in its name.
+
+The request test in api-runtime writes `request_switch-<run>.ndjson` into the same directory:
+
+| Event | Emission point (in the test) | Action | Checked |
+|---|---|---|---|
+| `SignedIn`, `SignedOut` | the device has a new session, or lost it | `SignIn`, `SignOut` | the account |
+| `RequestStarted` | a caller calls the fetch function | `BeginRequest` | `subject` is signed in |
+| `SubjectShown`, `SubjectHidden` | the device sets or unsets the value of `sessionSubject` | `ShowSubject`, `HideSubject` | `subject` is signed in; a session line changes nothing of the shown subject |
+| `RequestSent` | the request arrives at the fake server | `SendRequest` | `token` is the account of its token, or `none`, and no other account is shown |
+| `RequestServed`, `RequestDenied`, `RequestUnavailable` | the fake server answers 200, 401 or 503 | `ServeRequest`, `DenyRequest`, `RetryRequest` | the request was open |
+| `RecoveryAsked` | the runtime calls `onUnauthorized` | `RecoverRequest` | the shown subject is what it was at the start, or the request's account or nobody is signed in |
+| `RequestFailed`, `RequestRefused` | the caller got the 401, or `account_changed` | `FailRequest`, `RefuseRequest` | whether another account is shown or signed in; a first 401 fails only when nothing assigns it to the current session |
+
+`TakeToken`, `ReplayRequest` and `ReplayRenewed` stay on the device, so the trace spec fires them silently before a line that
+says how the request went on. `traces/request_switch_refused.ndjson` shows a retry, a replay while the
+subject is unset, a 401 that runs no hook because of the current token, and three refused requests. The check rejects these traces at the
+line in their name:
+
+- `request_replayed_with_other_token`, `request_replayed_with_other_token_while_unset` and
+  `request_replayed_with_other_token_while_stale`: the replay carries the next account's token.
+- `request_retried_after_switch`: the retry leaves while another account is shown. It still carries its own
+  account's token, so `RequestCarriesOwnToken` does not see a missing check before the send. The guard of
+  `SendRequest` does, and only on a trace.
+- `request_recovered_after_switch`: `onUnauthorized` runs although another account signed in.
+- `request_lost_after_renewal`: the caller gets the 401 after a renewal of its own account's token.

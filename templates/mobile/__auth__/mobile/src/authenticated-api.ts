@@ -4,10 +4,20 @@ import type {
   ApiRuntime,
   ApiRuntimeOptions,
   FetchImplementation,
+  TokenAccount,
 } from '@baukit/api-runtime';
 
+/** The profile the server erased, as the refused request knew it. */
+export interface ErasedProfile {
+  readonly profileId?: string | undefined;
+  readonly account?: TokenAccount | undefined;
+}
+
 export interface AuthTokenClient {
-  clearSession(options?: { readonly reason?: 'profile_erased' }): void | Promise<void>;
+  clearSession(options?: {
+    readonly reason?: 'profile_erased';
+    readonly erased?: ErasedProfile;
+  }): void | Promise<void>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
 }
 
@@ -16,7 +26,7 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
-  /** Confirmed profile ID; a 401 from an earlier profile's request fires no signal. */
+  /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject?: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }
@@ -33,8 +43,11 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
       ? {}
       : { traceparentProvider: options.traceparentProvider }),
     tokenProvider: async () => (await options.auth.accessToken()) ?? null,
-    onProfileErased: async () => {
-      await options.auth.clearSession({ reason: 'profile_erased' });
+    onProfileErased: async ({ subject, refusedAccount }) => {
+      await options.auth.clearSession({
+        reason: 'profile_erased',
+        erased: { profileId: subject, account: refusedAccount },
+      });
       await options.onProfileErased?.();
     },
     onUnauthorized: async ({ canRetry }) => {

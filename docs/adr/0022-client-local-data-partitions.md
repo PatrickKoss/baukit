@@ -16,7 +16,7 @@ Apps also need to tell "nothing synced yet" from "you have no data". An empty qu
 The rules live in the [local-data ownership contract](../platform/local-data-ownership-contract.md) and the [offline readiness contract](../platform/offline-readiness-contract.md).
 
 ## Enforced by
-- TLA+ model [M-07 ClientAccountSwitch](../../models/ClientAccountSwitch/README.md): `ClientAccountSwitch.cfg` must pass and the three `_current.cfg` configs must fail. Gate step `models`.
+- TLA+ model [M-07 ClientAccountSwitch](../../models/ClientAccountSwitch/README.md): `ClientAccountSwitch.cfg` must pass and every `_current.cfg` config must fail. Gate step `models`.
 - C-02 `keeps one open handle, honours the last request and erases only signalled subjects` in `typescript/packages/data-contracts/src/scoped-lifecycle.property.test.ts`.
 - `fenced sync adoption` cases in `typescript/packages/data-contracts/src/sync-adoption.test.ts`, and `SyncStatusStore` cases in `typescript/packages/sync-client/src/store.test.ts`. Gate step `ts-check`.
 

@@ -202,7 +202,8 @@ boundary. The wrong account must not read another account's local data before sy
   inconsistent entry.
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
-  `handleProfileErased` handle the terminal cases.
+  `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an
+  account when no profile is confirmed, such as after a restart.
 - `listSignedOutPartitions`, `deleteSignedOutPartition` and `purgeSignedOutPartitions` on the lifecycle
   clean up after signed-out accounts. They never drop unsent changes without an explicit confirmation.
 - `recheckServerSubjectBeforeSyncAdoption` runs right before an outbox push.
