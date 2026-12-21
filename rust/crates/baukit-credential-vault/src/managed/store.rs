@@ -143,6 +143,7 @@ pub trait KeyRingStep: Send {
         version: i32,
     ) -> impl Future<Output = Result<DeleteOutcome, ManagedKeyError>> + Send;
 
-    /// Commits the step and releases the ring.
+    /// Commits the step and releases the ring. It fails when the store has lost the changes of the
+    /// step, for example because a [`KeyChangeLog`](super::KeyChangeLog) hid a database error.
     fn commit(self) -> impl Future<Output = Result<(), ManagedKeyError>> + Send;
 }

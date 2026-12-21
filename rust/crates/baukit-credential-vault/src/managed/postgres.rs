@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use baukit_core::clock::Timestamp;
+use baukit_core::{clock::Timestamp, savepoint::require_open_transaction};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
@@ -319,7 +319,8 @@ impl KeyRingStep for PostgresKeyRingStep {
         }
     }
 
-    async fn commit(self) -> Result<(), ManagedKeyError> {
+    async fn commit(mut self) -> Result<(), ManagedKeyError> {
+        require_open_transaction(&mut self.transaction).await?;
         Ok(self.transaction.commit().await?)
     }
 }
