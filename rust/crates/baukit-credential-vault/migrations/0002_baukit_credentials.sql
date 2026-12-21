@@ -1,9 +1,4 @@
 -- Credentials that `PostgresCredentialVault` seals. Copy it after 0001 when the product uses that adapter.
---
--- Add the foreign key to the product's owner table in the product's migration:
---   ALTER TABLE baukit_credentials ADD CONSTRAINT baukit_credentials_owner
---       FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE;
--- Without it, a token refresh that ends after an erasure stores a working credential of the erased person.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';

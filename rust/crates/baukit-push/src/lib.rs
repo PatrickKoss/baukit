@@ -142,14 +142,18 @@ pub use sign_off::{PUSH_SIGN_OFF_ROUTE, push_sign_off_router};
 ///
 /// Copy this SQL into a product migration; do not execute it dynamically during
 /// application startup. Then add the product's owner foreign key with
-/// `ON DELETE CASCADE`, as the file's header describes.
+/// `ON DELETE CASCADE`, as the file's header describes. Without that key, a
+/// registration that ends after the erasure stores the device token again, and
+/// nothing deletes it for the erased owner.
 pub const POSTGRES_PUSH_DEVICES_MIGRATION_SQL: &str =
     include_str!("../migrations/0001_baukit_push_devices.sql");
 
 /// Reference PostgreSQL schema for the `sqlx-postgres` feature's `PostgresDeliveryClaimStore`.
 ///
 /// Only products that send scheduled pushes need it. Copy it into a product
-/// migration and add the owner foreign key the file's header describes.
+/// migration and add the owner foreign key the file's header describes. Without
+/// that key, a claim that ends after the erasure stores a row with the owner ID
+/// again, and nothing deletes it for the erased owner.
 pub const POSTGRES_PUSH_DELIVERY_CLAIMS_MIGRATION_SQL: &str =
     include_str!("../migrations/0002_baukit_push_delivery_claims.sql");
 
@@ -165,7 +169,8 @@ pub const POSTGRES_PUSH_PENDING_RECEIPTS_MIGRATION_SQL: &str =
 ///
 /// Apply it after [`POSTGRES_PUSH_PENDING_RECEIPTS_MIGRATION_SQL`] and add the
 /// owner foreign key the file's header describes, so erasing an owner removes
-/// the device tokens their pending tickets hold.
+/// the device tokens their pending tickets hold. Without that key, a send that
+/// ends after the erasure stores the device token again.
 pub const POSTGRES_PUSH_PENDING_RECEIPT_OWNERS_MIGRATION_SQL: &str =
     include_str!("../migrations/0004_baukit_push_pending_receipt_owners.sql");
 

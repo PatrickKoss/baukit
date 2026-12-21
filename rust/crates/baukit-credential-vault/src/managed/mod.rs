@@ -92,5 +92,15 @@ pub const DATA_KEYS_MIGRATION_SQL: &str =
 
 /// The reference migration for the table of [`PostgresCredentialVault`]. It applies after
 /// [`DATA_KEYS_MIGRATION_SQL`].
+///
+/// Add the foreign key to the product's owner table in the product's migration:
+///
+/// ```sql
+/// ALTER TABLE baukit_credentials ADD CONSTRAINT baukit_credentials_owner
+///     FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE;
+/// ```
+///
+/// Without it, a token refresh that ends after an erasure stores a working credential of the
+/// erased person.
 pub const CREDENTIALS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0002_baukit_credentials.sql");
