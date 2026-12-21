@@ -340,33 +340,52 @@ go out without the token and their 401s fire no hook.
 
 Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for, or `undefined`
 while you don't know it. A confirmed profile ID works as well as the subject of the sign-in session.
-The runtime reads it when a request starts, before each send and after each 401. An unset subject means
-unknown, not another account.
+The runtime reads it when a request starts, before each send and after each 401. It knows only what
+`sessionSubject` and the tokens name. An unset subject means unknown, not another account.
 
-- **Two subjects are set and differ.** The runtime sends nothing more and rejects with a `CodedError`
-  with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a translated text
-  and load the data again for the new account. When a 401 led to it, that 401 is the error's `cause`.
-- **A 401 arrives and the subject is not what it was at the start.** No hook runs. The caller gets
-  `account_changed` when both subjects are set, otherwise the 401. A 401 with the code
-  `profile_erased` stays an `ApiError` in both cases.
-- **A replay after a 401, while the subject is or was unset.** The runtime compares the unverified
-  `sub` of the old and the new token. When they differ, the caller gets `account_changed`. When one of
-  them is missing or is not a JWT with a `sub`, the caller gets the 401. The runtime replays only when
-  both name the same account. Opaque tokens therefore need a subject that stays set over a refresh.
+- **`sessionSubject` names another account.** The runtime sends nothing more and rejects with a
+  `CodedError` with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a
+  translated text and load the data again for the new account. When a 401 led to it, that 401 is the
+  error's `cause`.
+- **A 401 arrives.** The runtime asks `tokenProvider` for the current token and compares its unverified
+  `sub` with the one of the refused token. When they differ, no hook runs and the caller gets
+  `account_changed`. When the subject was set or unset since the start, no hook runs either and the
+  caller gets the 401.
+- **A replay after a 401.** The runtime compares the `sub` of the old and the new token again, whatever
+  `sessionSubject` says. When a token is opaque or there is no new token, both subjects must be set and
+  equal. Otherwise the caller gets the 401. A request that went out without a token is not repeated with
+  one. If your access tokens are opaque, keep the subject set over a refresh.
+- **A hook that ends the session.** `onProfileErased` and `onUnauthorizedExhausted` run only when the
+  401 is about the current session, or nobody is signed in. The current session counts as the same when
+  its token is the refused one or names the same `sub`. With opaque tokens both subjects must be set and
+  equal. With renewed opaque tokens and an unset subject neither hook runs, because it could sign out
+  another account. The caller still gets the 401, and the next request with the current token decides.
+- **A replay that cannot go out because its new token is missing.** The credentials are exhausted, so
+  `onUnauthorizedExhausted` runs under the same rule.
+
+A 401 with the code `profile_erased` always reaches the caller as an `ApiError`, also after a switch.
+A successful answer that arrives after the switch is returned as well. Check the account before you
+store it.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the
 token of B, and a `POST` writes A's body into B's account.
 
 `sessionSubject` must change or become unset in the same tick as the token. A value that React state or
-an effect sets later leaves a gap in which the old subject goes with the new token.
+an effect sets later leaves a gap in which the old subject goes with the new token. In that gap a request
+that needs no replay is not stopped, and with opaque tokens a replay is not stopped either. Read the
+subject from the session client itself, as the generated apps do.
 
 What stays open:
 
 - A request that starts after the switch belongs to the new account, whatever screen started it. A
   component of A that is still mounted and saves then writes into B's account. Give each account its own
   session with `createAccountSession` from `@baukit/auth-native`, and unmount the screens of the old one.
-- While the subject is unset the runtime cannot check the first token of a request. `tokenProvider` must
-  answer for the session it was asked in, or with `null`. `NativeOidcClient` and `BrowserSessionClient` do.
+- While the subject is unset or lags, the runtime cannot check the first token of a request.
+  `tokenProvider` must answer for the session it was asked in, or with `null`. `NativeOidcClient`,
+  `BrowserSessionClient`, `ClerkWebClient` and `WorkOsWebClient` do.
+- `tokenProvider` can answer `null` for a call that a switch interrupted. After a 401 the runtime
+  therefore asks a second time and takes a second `null` as "nobody is signed in". Two switches in a row
+  can interrupt both calls, and an ending hook then runs in the newest session.
 - The runtime compares subjects, not sessions. A request that waits while A signs out and in again goes
   out with A's new token.

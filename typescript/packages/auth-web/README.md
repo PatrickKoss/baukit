@@ -62,12 +62,14 @@ When another tab signs in as another account, this tab takes the new token and e
 `onSessionExpired` with the reason `account_changed`. The old account's session is over here and the
 new one is active. Close the old account's data, then load the user again or show the sign-in screen.
 A `getAccessToken()` call that began under the old account resolves `undefined`, so its request never
-carries the new account's token. A refresh for the same account emits nothing. This tab's own
+carries the new account's token. That also holds when this tab knew the old account only from the hint
+another tab stored. A refresh for the same account emits nothing. This tab's own
 sign-in emits nothing either, because `handleCallback()` resolves `true`.
 
 A 401 can still arrive for a request that used the old token. Give `@baukit/api-runtime` a
 `sessionSubject` and clear it in the listener. The runtime then runs no hook for that
-request and gives the caller the 401, or `account_changed` once the new subject is set. Without it, the
+request and gives the caller the 401, or `account_changed` once `sessionSubject` or the current token names another
+account. Without it, the
 runtime refreshes the new session and repeats the old request with the new account's token.
 
 ### Failures and offline
