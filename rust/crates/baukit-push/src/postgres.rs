@@ -248,7 +248,8 @@ impl DeviceRegistry for PostgresDeviceRegistry {
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
-/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`.
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`. sqlx does not see a
+/// transaction opened with a plain `BEGIN` statement, and this call would commit it.
 ///
 /// # Errors
 ///
@@ -402,7 +403,8 @@ impl DeliveryClaimStore for PostgresDeliveryClaimStore {
 /// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
 /// would end one of the two with a deadlock error.
 ///
-/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`.
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`. sqlx does not see a
+/// transaction opened with a plain `BEGIN` statement, and this call would commit it.
 ///
 /// # Errors
 ///
@@ -688,7 +690,8 @@ impl PendingReceiptStore for PostgresPendingReceiptStore {
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
-/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`.
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`. sqlx does not see a
+/// transaction opened with a plain `BEGIN` statement, and this call would commit it.
 ///
 /// # Errors
 ///

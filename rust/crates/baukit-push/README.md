@@ -169,7 +169,7 @@ baukit-push = { workspace = true, features = ["sqlx-postgres"] }
 
 The token is the primary key. `register` and `rotate` run in one transaction
 under a per-owner advisory lock, so concurrent registrations cannot overshoot
-the cap. `erase_owner_push_devices` takes any `PgExecutor` and runs inside the
+the cap. `erase_owner_push_devices` takes `&PgPool` or `&mut PgConnection` and runs inside the
 product's erasure transaction when the owner row stays or no foreign key
 exists.
 
@@ -271,6 +271,10 @@ enough. Without them, call `erase_owner_push_devices`, `erase_owner_delivery_cla
 and `erase_owner_pending_receipts` in one `READ COMMITTED` transaction, in any order.
 The first call waits for a registration, claim or ticket that is being stored, and the
 calls delete it too. In separate transactions, call `erase_owner_push_devices` first.
+
+Open that transaction with sqlx, for example `pool.begin()`, and pass `&mut *transaction`.
+sqlx does not see a transaction that you opened with a plain `BEGIN` statement. On such a
+connection the functions begin and commit their own, and that commit ends yours.
 
 If the same transaction deletes the owner row, call the three functions before that
 delete. A running claim, ticket or registration holds the lock the functions wait for

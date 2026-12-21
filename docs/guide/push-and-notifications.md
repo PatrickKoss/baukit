@@ -195,6 +195,9 @@ call these inside the product's `READ COMMITTED` erasure transaction:
 - `erase_owner_delivery_claims`
 - `erase_owner_pending_receipts`
 
+Open the transaction with `pool.begin()` and pass `&mut *transaction`. The calls commit a transaction
+that you opened with a plain `BEGIN` statement, because sqlx does not see it.
+
 Call them before you delete the owner row. A running claim or registration holds the lock they
 wait for and waits for the owner row itself, so in the other order PostgreSQL ends one of the two
 with a deadlock error.
