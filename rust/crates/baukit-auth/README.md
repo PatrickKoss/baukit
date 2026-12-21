@@ -683,8 +683,11 @@ the user out. A pool with one connection has none to spare, so a slow IdP still 
 A sign-in or sign-out also holds a connection while it waits for a refresh of the same session or
 for an erasure of its user. A quarter of the pool's connections, and at least one, may wait like
 this. When the refresh limit leaves no room for them, they share its turns. One that gets no turn
-within a second answers the same `503`. A sign-out that fails keeps its cookie, so the browser can
-send it again. A sign-in that fails has used its code, so the user starts again at the IdP.
+within a second answers the same `503`. A pool of two connections has one turn for all of them, so
+a single sign-out answers `503` when a refresh of the same session waits longer than a second for
+the IdP. With the default refresh limit, sign-ins and sign-outs have a turn of their own from three
+connections on. A sign-out that fails keeps its cookie, so the browser can send it again. A sign-in that fails has used its
+code, so the user starts again at the IdP.
 
 ### Trace validation
 
@@ -719,20 +722,23 @@ Run a `KeyRotation` with `BrowserSessionRows` in every process that serves
 sessions. Await `KeyRotation::start` before the router serves a request, because
 the store refuses a session while its ring has no key.
 
-`purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole
-families that were revoked or expired before `cutoff`. Run it from a daily job.
-A family with a row that a request holds stays for a later call.
-`erase_subject_browser_sessions(executor, subject)` deletes every session of one
-subject, for erasure or "sign out everywhere". It does not revoke the tokens
-at the IdP. It waits for each login of the subject that is being stored and each
-refresh and sign-out that is already running, and deletes what they stored, so it can
-take as long as one IdP request. A refresh that comes later waits for the erasure to
-commit, finds its session gone and answers `401`. Pass a pool, or a connection or
-transaction that is `READ COMMITTED`. Erase one subject per transaction, because two in
-one transaction can deadlock with a login that replaces a session of the one with a
-session of the other. Each waiting call holds a connection, so limit how often a user can
-start one. The wait uses transaction-level advisory locks, so an instance of a
-release without them still races during a rolling update.
+`purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole families
+that were revoked or expired before `cutoff`. Run it from a daily job. A family with a row
+that a request holds stays for a later call and does not count towards `limit`.
+`erase_subject_browser_sessions(executor, subject)` deletes every session of one subject,
+for erasure or "sign out everywhere". It does not revoke the tokens at the IdP. It waits
+for each login of the subject that is being stored and each refresh and sign-out that is
+already running, and deletes what they stored, so it can take as long as one IdP request.
+A refresh that comes later waits for the erasure to commit, finds its session gone and
+answers `401`. Pass a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction`. In a
+transaction the erasure is a part of it, and after an error the caller rolls it back. The
+transaction has to be `READ COMMITTED`. A `REPEATABLE READ` or `SERIALIZABLE` one misses a
+login that commits after its snapshot, and fails with SQLSTATE 40001 when a refresh or
+sign-out changed a session since. Erase one subject per transaction, because two in one
+transaction can deadlock with a login that replaces a session of the one with a session of
+the other. Each waiting call holds a connection, so limit how often a user can start one.
+The wait uses transaction-level advisory locks, so an instance of a release without them
+still races during a rolling update.
 
 ### Refresh rules
 

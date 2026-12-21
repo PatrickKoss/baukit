@@ -7,11 +7,11 @@ All notable changes to `baukit-auth` are documented here.
 ### Fixed
 
 - `erase_subject_browser_sessions`, which "sign out everywhere" and data-subject erasure call, could leave a session alive when a refresh or login of the same subject ran at the same moment. Every session request now holds an advisory lock on its subject, and the erasure waits for these locks and deletes what the requests stored. It can take as long as one IdP request. A refresh that comes later answers `401`. During a rolling update an instance of an older release still races, so the fix holds once every instance runs this release.
-- `erase_subject_browser_sessions` takes `sqlx::Acquire` instead of `PgExecutor`. A `&PgPool`, `&mut PgConnection` and `&mut *transaction` compile as before. A caller that is itself generic over `PgExecutor` changes its bound. In a transaction it needs `READ COMMITTED`, and one transaction erases one subject.
+- `erase_subject_browser_sessions` takes a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction` (the sealed trait `SessionErasureTarget`) instead of any `PgExecutor`. A pooled connection is passed as `&mut *connection`, and a caller that is itself generic over `PgExecutor` changes its bound. In a caller's transaction the erasure runs without a savepoint. The transaction has to be `READ COMMITTED` and erases one subject.
 - Two requests with an older and the newest cookie of one session could deadlock in PostgreSQL and answer `503`.
 - Sign-ins and sign-outs that wait for a refresh of the same session or for an erasure could take every connection of the pool. At most a quarter of the pool waits now, and the rest answer `503 unavailable` with `Retry-After: 1` after a second.
 - A sign-out that fails with `5xx` keeps the session cookie. Before, it cleared the cookie while the session lived on, and a second try answered `204`. A sign-out whose stored ID token cannot be decrypted returns the end-session URL without the hint instead of `500`.
-- `purge_browser_sessions` skips a family with a locked row instead of waiting for it. A skipped family no longer ends the run of the maintenance job early.
+- `purge_browser_sessions` steps over a family with a locked row instead of waiting for it. Such a family does not count towards the limit, so it neither ends the run of the maintenance job early nor makes its batches small.
 - A browser session survives a refresh while the IdP's key set answers with an error status or an invalid document. The refresh keeps the previous ID token.
 - A client that disconnects no longer cancels the JWKS fetch that other requests wait for. Every request that waits for one fetch gets the same answer, and a fetch that takes too long no longer holds them.
 
