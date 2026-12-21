@@ -1,3 +1,4 @@
+import { isRecord } from '@baukit/type-guards';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BrowserSessionClient } from './index.js';
@@ -17,8 +18,12 @@ function gate() {
   return { opened, open };
 }
 
-/** Holds back the messages to this tab, as a browser can while the tab gets an answer. */
-function slowMessages(tab: Tab) {
+function isSession(message: unknown): boolean {
+  return isRecord(message) && message['type'] === 'session';
+}
+
+/** Holds back messages to this tab, as a browser can while the tab gets an answer. */
+function slowMessages(tab: Tab, isSlow: (message: unknown) => boolean = () => true) {
   const { opened, open } = gate();
   const { openChannel } = tab.environment;
   if (openChannel === undefined) throw new Error('Expected a tab with a channel.');
@@ -30,6 +35,10 @@ function slowMessages(tab: Tab) {
         ...channel,
         subscribe: (listener: (message: unknown) => void) => {
           channel.subscribe((message) => {
+            if (!isSlow(message)) {
+              listener(message);
+              return;
+            }
             void opened.then(() => {
               listener(message);
             });
@@ -212,6 +221,47 @@ describe('BrowserSessionClient messages about an earlier session', () => {
 
     await expect(first.accessToken()).resolves.toBe('user-2-token');
   });
+
+  it('does not take back an erased session of a restarted counter', async () => {
+    const { browser, openTab, signInAs, first } = await twoTabs();
+    await signInAs('user-1');
+    const messages = slowMessages(openTab(), isSession);
+    const late = new BrowserSessionClient(CONFIG, messages.tab.environment);
+    late.clearSession();
+    browser.localStorage.clear();
+
+    await signInAs('user-2');
+    await vi.advanceTimersByTimeAsync(1);
+    first.clearSession(ERASED);
+    await vi.advanceTimersByTimeAsync(1);
+    messages.deliver();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(late.hasSession()).toBe(false);
+    await expect(late.accessToken()).resolves.toBeUndefined();
+  });
+
+  it.each(['-5', '1e999', 'NaN', '2.5', String(Number.MAX_SAFE_INTEGER), '9007199254740993'])(
+    'counts again from the start when the stored numbers are %s',
+    async (stored) => {
+      const { browser, signInAs, openTab } = await twoTabs();
+      for (const name of ['generation', 'sign-in', 'ended']) {
+        browser.localStorage.setItem(`product:session-${name}`, stored);
+      }
+      const tab = new BrowserSessionClient(CONFIG, openTab().environment);
+
+      const other = await signInAs('user-2');
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(tab.accessToken()).resolves.toBe('user-2-token');
+      other.clearSession(ERASED);
+      await signInAs('user-1');
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(tab.accessToken()).resolves.toBe('user-1-token');
+      await expect(other.accessToken()).resolves.toBe('user-1-token');
+      expect(browser.localStorage.getItem('product:session-sign-in')).toBe('2');
+    },
+  );
 });
 
 describe('BrowserSessionClient sign-in that stops', () => {
@@ -290,6 +340,25 @@ describe('BrowserSessionClient sign-in that stops', () => {
 });
 
 describe('BrowserSessionClient logout from onSignedOut', () => {
+  it('signs out the person who signed in again in another tab meanwhile', async () => {
+    const { server, first, signInAs, deleteCookie, jar } = await twoTabs();
+    server.logout = deleteCookie;
+    const closing = gate();
+    const logout = first.logout({ onSignedOut: () => closing.opened });
+    await vi.advanceTimersByTimeAsync(1);
+    const again = await signInAs('user-1');
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(first.logout()).resolves.toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(sessionCalls(server, 'logout')).toHaveLength(2);
+    expect(again.hasSession()).toBe(false);
+    expect(jar.cookie).toBeUndefined();
+    closing.open();
+    await logout;
+  });
+
   it('does not wait for itself', async () => {
     const { server, first } = await twoTabs();
     server.logout = ended;

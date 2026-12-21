@@ -113,6 +113,10 @@ the sign-in finishes. The client drops the code when it takes the callback, so a
 on with it. The next `handleCallback()` rejects once with `token_exchange_failed`, and the account from before stays
 signed in. `clearSession()` in the same tab stops the waiting sign-in, and `handleCallback()` resolves `false`.
 
+The tabs keep the account hint and three counters in `localStorage`. Product code that clears `localStorage` signs
+each tab out at its next refresh with the reason `signed_out`, while the backend session stays. Use `logout()` to end
+the session and `clearSession()` to drop only the local state.
+
 When another tab signs in as another account, this tab takes the new token and emits
 `onSessionExpired` with the reason `account_changed`. The old account's session is over here and the
 new one is active. Close the old account's data and load the profile again. Don't treat it as a sign-out.

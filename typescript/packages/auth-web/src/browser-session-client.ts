@@ -206,7 +206,7 @@ export class BrowserSessionClient {
    * refreshes or signs out. When the backend still did not end the session, it rejects with
    * `logout_failed` and every tab stays signed in, also offline. A later call tries again. A call
    * during a running logout gets the result of that one, and its options do not count. Once the session
-   * ended, as in `onSignedOut`, a call resolves `false` at once.
+   * ended, as in `onSignedOut`, a call resolves `false` at once, unless somebody signed in again.
    *
    * It rejects also when another tab called only `clearSession()` meanwhile. The tabs then have no token,
    * but the backend session can go on. It succeeds without its own answer only when another tab learned from
@@ -218,7 +218,8 @@ export class BrowserSessionClient {
   public logout(options: LogoutOptions = {}): Promise<boolean> {
     const running = this.runningLogout;
     if (running !== undefined && !this.replaced(running.subject)) {
-      return running.isEnded() ? Promise.resolve(false) : running.result;
+      if (!running.isEnded()) return running.result;
+      if (!this.hasSession()) return Promise.resolve(false);
     }
     const { subject } = this;
     let isEnded = false;

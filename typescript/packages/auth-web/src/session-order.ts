@@ -23,8 +23,10 @@ export class SessionOrder {
     this.ended = undefined;
   }
 
+  /** A late message about an earlier sign-in changes nothing, unless the counter started again since. */
   public end(signIn = this.latest()): void {
-    this.ended = signIn;
+    const known = this.ended ?? signIn;
+    this.ended = known > this.record.signIn() ? signIn : Math.max(signIn, known);
   }
 
   /** The counter in the storage starts again when the browser clears it, so the smaller number counts. */

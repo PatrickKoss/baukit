@@ -15,7 +15,8 @@
 - A refresh in one tab no longer brings back a session that another tab ended in the meantime with `clearSession()`, an expiry or `profile_erased`. When the account hint is gone after the answer, the tab follows the message of the other tab. If no message comes within 2 seconds, it signs out with the reason `signed_out`. Before, the account came back in every tab, also after an erasure.
 - `clearSession()` stops a sign-in of the same tab that still waits for another tab. `handleCallback()` then resolves `false`.
 - A sign-in that a reload stopped is reported once. The next `handleCallback()` rejects with `token_exchange_failed`. Before, the page showed the account from before without a word. Show an error, and keep that account.
-- `logout()` called inside its own `onSignedOut` resolves `false`. Before, it waited for itself forever. This also holds for the Clerk and WorkOS web clients.
+- `logout()` called inside its own `onSignedOut` resolves `false`. Before, it waited for itself forever. This also holds for the Clerk and WorkOS web clients. When the same person signed in again in another tab meanwhile, `BrowserSessionClient.logout()` ends that new session.
+- A counter in `localStorage` that is negative, larger than the other tabs can have written or too large to count on starts again.
 
 ### Changed
 
@@ -23,6 +24,7 @@
 - `localStorage` has the new key `<storageKeyPrefix>:session-ended`, a counter without account data. So is the new key `<storageKeyPrefix>:session-sign-in`.
 - `sessionStorage` has the new key `<storageKeyPrefix>:unfinished-sign-in` while the backend has not answered a sign-in. Its value is a flag, not the code or the verifier.
 - One logout attempt lasts 20 seconds at most. `BrowserSessionClient.logout()` settles within 45 seconds, which includes the wait for another tab that refreshes or signs out, but not your `onSignedOut`. The Clerk and WorkOS web clients wait 10 seconds for the SDK to load and 10 for its sign-out. Show that the sign-out is running and disable the button until `logout()` settles.
+- Product code that clears `localStorage` signs each tab out at its next refresh, because the account hint is gone. The backend session stays. Call `logout()` to end it.
 - Tests that mock the Clerk web SDK need `addListener`, `navigate` and `client: { signedInSessions: [] }` on the mock.
 - The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
 

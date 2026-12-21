@@ -121,7 +121,9 @@ export function readSessionMessage(value: unknown): SessionMessage | undefined {
 }
 
 function readGeneration(value: unknown): Pick<SessionMessage, 'generation'> {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? { generation: value } : {};
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? { generation: value }
+    : {};
 }
 
 /**
