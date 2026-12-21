@@ -30,7 +30,8 @@ use crate::key_flight::{FetchPolicy, FetchSet, KeyFlights, LookupResult, Miss};
 const UNKNOWN_KEY_TTL: Duration = Duration::from_secs(30);
 const MAX_UNKNOWN_KEYS: usize = 128;
 /// Half of the default request timeout of baukit-http, so a waiting request can
-/// still answer, and more than the 13 seconds an egress client takes by default.
+/// still answer, and more than the 10 seconds an egress request takes at most by
+/// default, name lookup included.
 const FETCH_WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 /// A fetched key set that can look up a key by its id.

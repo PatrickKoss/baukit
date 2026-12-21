@@ -15,8 +15,8 @@ use crate::oidc_http::{self, Document};
 use crate::{OidcConfig, SigningAlgorithm};
 
 const OIDC_SOURCE: &str = "oidc";
-/// Time for the name lookup, which the request timeout does not cover, and for
-/// handing the answer to the lookups that wait.
+/// Time to hand an answer that used the whole request timeout, which covers the
+/// name lookup too, to the lookups that wait.
 const FETCH_MARGIN: Duration = Duration::from_secs(5);
 
 /// Fetches the provider's current key set.
