@@ -5,10 +5,7 @@ use sqlx::{Connection as _, PgConnection};
 
 use super::{
     super::{
-        super::{
-            session_locks::subject_key,
-            store::{SessionAccess, SessionRow, SessionStore, SessionTransaction},
-        },
+        super::store::{SessionAccess, SessionRow, SessionStore, SessionTransaction, subject_key},
         refresh::CapturedLogs,
     },
     *,
