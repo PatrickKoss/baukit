@@ -27,3 +27,4 @@ mod operator_requeue;
 mod postgres;
 mod postgres_inline_timeout;
 mod postgres_protocol_events;
+mod write_scopes;
