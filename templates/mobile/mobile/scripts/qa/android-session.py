@@ -34,13 +34,12 @@ class Session:
     terminal_shell: int | None
 
 
-def alive(pid: int) -> bool:
-    command = ["ps", "-o", "stat=", "-p", str(pid)]
-    listing = subprocess.run(  # noqa: S603 -- fixed ps command, no shell
-        command, capture_output=True, text=True, check=False
+def running_processes() -> set[int]:
+    listing = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,stat="], capture_output=True, text=True, check=True
     )
-    state = listing.stdout.strip()
-    return bool(state) and not state.startswith("Z")
+    processes = (line.split() for line in listing.stdout.splitlines())
+    return {int(pid) for pid, state, *_ in processes if not state.startswith("Z")}
 
 
 def terminal_shell() -> int | None:
@@ -54,10 +53,11 @@ def terminal_shell() -> int | None:
 
 def user_gone(session: Session) -> bool:
     pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
-    if pids and not any(alive(pid) for pid in pids):
+    running = running_processes()
+    if pids and running.isdisjoint(pids):
         return True
     if session.terminal_shell is not None:
-        return not alive(session.terminal_shell)
+        return session.terminal_shell not in running
     return time.time() - session.file.stat().st_mtime > session.idle_seconds
 
 

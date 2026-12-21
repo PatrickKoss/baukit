@@ -61,6 +61,17 @@ def write_holder(lock: TextIO, holder: dict[str, str]) -> None:
     lock.flush()
 
 
+def listed_process(pid: int) -> str:
+    listing = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,stat=,lstart="], capture_output=True, text=True, check=False
+    )
+    for line in listing.stdout.splitlines():
+        listed, _, process = line.strip().partition(" ")
+        if listed == str(pid):
+            return process.strip()
+    return ""
+
+
 def start_of(pid: int) -> str | None:
     """When the process started, or None once it ended. A reused pid has another start."""
     stat = Path(f"/proc/{pid}/stat")
@@ -71,11 +82,7 @@ def start_of(pid: int) -> str | None:
             return None
         state, started = fields[STAT_STATE], fields[STAT_START_TICKS]
     else:
-        command = ["ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)]
-        listing = subprocess.run(  # noqa: S603 -- fixed ps command, no shell
-            command, capture_output=True, text=True, check=False
-        )
-        state, _, started = listing.stdout.strip().partition(" ")
+        state, _, started = listed_process(pid).partition(" ")
     return None if not state or state.startswith(ENDED_STATES) else started.strip()
 
 
