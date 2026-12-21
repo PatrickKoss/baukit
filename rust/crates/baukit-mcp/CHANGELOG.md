@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- An outage of the key set logs one error line per key fetch, or per minute and cause, with `baukit_auth::VerificationFailureLog`. The single request logs at debug.
+- While the key set answers `404`, every request answers `500` until the next fetch. Before, only the request that fetched did, and the others answered `503`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

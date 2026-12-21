@@ -456,6 +456,10 @@ ALTER TABLE api_tokens
     FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE;
 ```
 
+Without this key, a token created by a request that ends after the erasure stays in the table.
+Without the key, call `insert_api_token` on the connection of a `baukit_erasure::begin_fenced_write`
+transaction.
+
 A product that wants the database to reject unknown grants adds its own `CHECK` on `grants`.
 
 ```rust,no_run
@@ -676,6 +680,12 @@ A refresh that gets no turn within a second answers `503 unavailable` with `Retr
 keeps the session and its cookie. `@baukit/auth-web` treats that as an outage and does not sign
 the user out. A pool with one connection has none to spare, so a slow IdP still blocks it.
 
+A sign-in or sign-out also holds a connection while it waits for a refresh of the same session or
+for an erasure of its user. A quarter of the pool's connections, and at least one, may wait like
+this. When the refresh limit leaves no room for them, they share its turns. One that gets no turn
+within a second answers the same `503`. A sign-out that fails keeps its cookie, so the browser can
+send it again. A sign-in that fails has used its code, so the user starts again at the IdP.
+
 ### Trace validation
 
 With the `trace-validation` feature, `state.with_trace(SessionTrace::from_env("api")?)`
@@ -711,14 +721,17 @@ the store refuses a session while its ring has no key.
 
 `purge_browser_sessions(executor, cutoff, limit)` deletes at most `limit` whole
 families that were revoked or expired before `cutoff`. Run it from a daily job.
-A family with a row that a request holds stays for the next run.
+A family with a row that a request holds stays for a later call.
 `erase_subject_browser_sessions(executor, subject)` deletes every session of one
 subject, for erasure or "sign out everywhere". It does not revoke the tokens
-at the IdP. It waits for every login, refresh and sign-out of the subject that is
-already running and deletes what they stored, so it can take as long as one IdP
-request. A refresh that comes later waits for the erasure to commit, finds its
-session gone and answers `401`. Run it on a pool or in a `READ COMMITTED`
-transaction. The wait uses transaction-level advisory locks, so an instance of a
+at the IdP. It waits for each login of the subject that is being stored and each
+refresh and sign-out that is already running, and deletes what they stored, so it can
+take as long as one IdP request. A refresh that comes later waits for the erasure to
+commit, finds its session gone and answers `401`. Pass a pool, or a connection or
+transaction that is `READ COMMITTED`. Erase one subject per transaction, because two in
+one transaction can deadlock with a login that replaces a session of the one with a
+session of the other. Each waiting call holds a connection, so limit how often a user can
+start one. The wait uses transaction-level advisory locks, so an instance of a
 release without them still races during a rolling update.
 
 ### Refresh rules
