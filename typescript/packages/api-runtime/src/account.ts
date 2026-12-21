@@ -26,6 +26,13 @@ export interface RefusedRequest {
 /** Whether two sessions belong to one account. `same` also covers a device without a session. */
 export type SessionMatch = 'same' | 'other' | 'unknown';
 
+/** What the check after a 401 found out about the current session. */
+export interface RefusedSession {
+  readonly match: SessionMatch;
+  /** A token of the same account that replaced the refused one, so no refresh is needed. */
+  readonly renewedToken?: string;
+}
+
 /** The account a request started for. An unset subject is unknown, not another account. */
 export class RequestAccount {
   /** Subject of the session when the request started. */
@@ -74,9 +81,13 @@ export class RequestAccount {
   async refusedSession(
     authorization: string | null,
     tokenProvider: TokenProvider | undefined,
-  ): Promise<SessionMatch> {
-    if (this.#currentSubject === undefined) return 'same';
-    return this.#match(authorization, await currentToken(tokenProvider));
+  ): Promise<RefusedSession> {
+    if (this.#currentSubject === undefined) return { match: 'same' };
+    const token = await currentToken(tokenProvider);
+    const match = this.#match(authorization, token);
+    if (match !== 'same' || typeof token !== 'string') return { match };
+    const isRenewed = authorization !== null && namesSameAccount(authorization, bearer(token));
+    return isRenewed ? { match, renewedToken: token } : { match };
   }
 
   /**
@@ -134,6 +145,11 @@ async function currentToken(
 
 export function bearer(token: string): string {
   return `Bearer ${token}`;
+}
+
+function namesSameAccount(refused: string, current: string): boolean {
+  const account = unverifiedAccount(refused);
+  return refused !== current && account !== undefined && account === unverifiedAccount(current);
 }
 
 function unverifiedAccount(authorization: string): string | undefined {

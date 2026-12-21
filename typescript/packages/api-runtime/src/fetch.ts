@@ -5,7 +5,7 @@ import {
   isAccountChangedError,
   RequestAccount,
   type RefusedRequest,
-  type SessionMatch,
+  type RefusedSession,
 } from './account.js';
 import { OriginCooldown } from './cooldown.js';
 import {
@@ -255,12 +255,21 @@ async function handleUnauthorized(
     return failExhausted(context, state, failure);
   }
   account.requireSame(error);
-  const match = await refusedSession(context, state);
+  const { match, renewedToken } = await refusedSession(context, state);
   account.requireSame(error);
   if (match === 'other') throw accountChangedError(error);
   if (match === 'unknown' && !account.isUnchanged()) throw error;
   if (options.onUnauthorized === undefined) {
     throw error;
+  }
+  if (renewedToken !== undefined && state.replaySource !== undefined) {
+    await replayWithFreshCredentials(
+      withToken(context, renewedToken),
+      state,
+      state.replaySource,
+      failure,
+    );
+    return RETRY;
   }
   const recovery = await askForRecovery(
     options.onUnauthorized,
@@ -273,6 +282,11 @@ async function handleUnauthorized(
   }
   await replayWithFreshCredentials(context, state, state.replaySource, failure);
   return RETRY;
+}
+
+function withToken(context: FetchContext, token: string): FetchContext {
+  const tokenProvider = () => Promise.resolve(token);
+  return { ...context, options: { ...context.options, tokenProvider } };
 }
 
 /** Reports an erased profile, unless the 401 can be about another profile than the current one. */
@@ -299,7 +313,7 @@ async function failExhausted(
   state: AttemptState,
   failure: UnauthorizedResponse,
 ): Promise<never> {
-  const match = await refusedSession(context, state);
+  const { match } = await refusedSession(context, state);
   context.account.requireSame(failure.error);
   if (match === 'other') throw accountChangedError(failure.error);
   if (match === 'same') {
@@ -318,13 +332,13 @@ async function runEndingHook(
   throwIfAborted(state.request.signal, context.requestId);
 }
 
-async function refusedSession(context: FetchContext, state: AttemptState): Promise<SessionMatch> {
-  const match = await context.account.refusedSession(
+async function refusedSession(context: FetchContext, state: AttemptState): Promise<RefusedSession> {
+  const session = await context.account.refusedSession(
     state.request.headers.get('authorization'),
     context.options.tokenProvider,
   );
   throwIfAborted(state.request.signal, context.requestId);
-  return match;
+  return session;
 }
 
 function unauthorizedContext(

@@ -69,7 +69,7 @@ function device(options: { readonly rejected?: boolean } & Partial<ApiRuntimeOpt
 
 describe('a 401 of an account whose token was renewed meanwhile', () => {
   it('is recovered when the token enters its renewal window before the 401', async () => {
-    const { fetch, transport, enterRenewalWindow, tokens } = device();
+    const { fetch, transport, hooks, enterRenewalWindow, tokens } = device();
     transport
       .enqueue(() => {
         enterRenewalWindow();
@@ -78,11 +78,12 @@ describe('a 401 of an account whose token was renewed meanwhile', () => {
       .enqueue(new Response('{}'));
 
     await expect(fetch('/items', create)).resolves.toBeInstanceOf(Response);
-    expect(tokens()).toEqual([bearer(jwt('a', 1)), bearer(jwt('a', 3))]);
+    expect(tokens()).toEqual([bearer(jwt('a', 1)), bearer(jwt('a', 2))]);
+    expect(hooks.onUnauthorized).not.toHaveBeenCalled();
   });
 
   it('is recovered when the token enters its renewal window during the wait after a 503', async () => {
-    const { fetch, transport, enterRenewalWindow, tokens } = device({
+    const { fetch, transport, hooks, enterRenewalWindow, tokens } = device({
       retry: {
         sleep: () => {
           enterRenewalWindow();
@@ -96,7 +97,8 @@ describe('a 401 of an account whose token was renewed meanwhile', () => {
       .enqueue(new Response('{}'));
 
     await expect(fetch('/items')).resolves.toBeInstanceOf(Response);
-    expect(tokens()).toEqual([bearer(jwt('a', 1)), bearer(jwt('a', 1)), bearer(jwt('a', 3))]);
+    expect(tokens()).toEqual([bearer(jwt('a', 1)), bearer(jwt('a', 1)), bearer(jwt('a', 2))]);
+    expect(hooks.onUnauthorized).not.toHaveBeenCalled();
   });
 
   it('is recovered when it arrives before the profile is confirmed again', async () => {
@@ -109,6 +111,68 @@ describe('a 401 of an account whose token was renewed meanwhile', () => {
       .enqueue(new Response('{}'));
 
     await expect(fetch('/items', create)).resolves.toBeInstanceOf(Response);
+  });
+});
+
+describe('a renewed token that the check after a 401 returns', () => {
+  const refuseInWindow = ({ transport, enterRenewalWindow }: ReturnType<typeof device>) =>
+    transport.enqueue(() => {
+      enterRenewalWindow();
+      return new Response(null, { status: UNAUTHORIZED });
+    });
+
+  it('reports exhausted credentials when the server refuses it too', async () => {
+    const renewing = device();
+    refuseInWindow(renewing).enqueue(new Response(null, { status: UNAUTHORIZED }));
+
+    await expect(renewing.fetch('/items')).rejects.toMatchObject({ status: UNAUTHORIZED });
+    expect(renewing.transport.requests).toHaveLength(2);
+    expect(renewing.hooks.onUnauthorized).not.toHaveBeenCalled();
+    expect(renewing.hooks.onUnauthorizedExhausted).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an app that ignores that hook its recovery on the next request', async () => {
+    const renewing = device({ onUnauthorizedExhausted: () => undefined });
+    refuseInWindow(renewing)
+      .enqueue(new Response(null, { status: UNAUTHORIZED }))
+      .enqueue(new Response(null, { status: UNAUTHORIZED }))
+      .enqueue(new Response('{}'));
+
+    await expect(renewing.fetch('/items')).rejects.toMatchObject({ status: UNAUTHORIZED });
+    await expect(renewing.fetch('/items')).resolves.toBeInstanceOf(Response);
+    expect(renewing.hooks.onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the recovery when the body cannot be sent again', async () => {
+    class NonCloneableRequest extends Request {
+      public override clone(): Request {
+        throw new TypeError('body cannot be cloned');
+      }
+    }
+    const renewing = device({ requestConstructor: NonCloneableRequest });
+    refuseInWindow(renewing);
+
+    await expect(renewing.fetch('/items', create)).rejects.toMatchObject({ status: UNAUTHORIZED });
+    expect(renewing.hooks.onUnauthorized).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ canRetry: false }),
+    );
+  });
+
+  it('does not go out after another account was confirmed', async () => {
+    let checks = 0;
+    const renewing = device({
+      tokenProvider: () => {
+        checks += 1;
+        if (checks === 2) renewing.session({ token: jwt('b', 1), profile: 'profile-b' });
+        return Promise.resolve(jwt('a', checks));
+      },
+    });
+    renewing.transport.enqueue(new Response(null, { status: UNAUTHORIZED }));
+
+    await expect(renewing.fetch('/items', create)).rejects.toMatchObject({
+      code: 'account_changed',
+    });
+    expect(renewing.transport.requests).toHaveLength(1);
   });
 });
 

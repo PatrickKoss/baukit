@@ -227,7 +227,7 @@ SilentRequestStep ==
     /\ l \in 1..Len(TraceLog)
     /\ LET r == logline.args.request IN
        \/ /\ logline.event \in {"RequestSent", "RequestFailed", "RequestRefused"}
-          /\ Silent(ReplayRequest(r))
+          /\ Silent(ReplayRequest(r) \/ ReplayRenewed(r))
        \/ /\ logline.event = "RequestSent"
           /\ Silent(TakeToken(r))
 

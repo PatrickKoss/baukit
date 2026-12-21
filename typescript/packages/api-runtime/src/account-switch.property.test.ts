@@ -56,13 +56,14 @@ function nameOf(request: Request): string {
  */
 class Device {
   readonly foreignTokens: string[] = [];
-  /** Requests with a token that failed with a 401, unrecovered, while their account was signed in. */
+  /** Requests whose one token failed with a 401, unrecovered, while their account was signed in. */
   readonly lostRecoveries: string[] = [];
   readonly sends = new Map<string, number>();
   readonly #owners = new Map<string, string>();
   readonly #unavailable = new Set<string>();
   readonly #recoveries = new Set<string>();
   readonly #withoutToken = new Set<string>();
+  readonly #sentTokens = new Map<string, Set<string | null>>();
   readonly #waiting: ((answer: Answer) => void)[] = [];
   readonly #running: Promise<void>[] = [];
   readonly #sink: TraceSink;
@@ -162,7 +163,8 @@ class Device {
     return (
       this.#session?.subject === this.#owners.get(request) &&
       !this.#withoutToken.has(request) &&
-      !this.#recoveries.has(request)
+      !this.#recoveries.has(request) &&
+      this.#sentTokens.get(request)?.size === 1
     );
   }
 
@@ -196,6 +198,8 @@ class Device {
 
   async #serve(request: string, headers: Headers): Promise<Response> {
     const token = accountOf(headers.get('authorization'));
+    const sent = this.#sentTokens.get(request) ?? new Set();
+    this.#sentTokens.set(request, sent.add(headers.get('authorization')));
     if (token === NOBODY) this.#withoutToken.add(request);
     if (token !== NOBODY && token !== this.#owners.get(request)) {
       this.foreignTokens.push(`${request} sent ${token}`);

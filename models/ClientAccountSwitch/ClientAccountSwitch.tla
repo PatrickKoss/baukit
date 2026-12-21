@@ -487,6 +487,16 @@ ReplayRequest(r) ==
     /\ req' = [req EXCEPT ![r].phase = "asking", ![r].replayed = TRUE, ![r].retried = FALSE]
     /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
+\* The check after a first 401 finds a renewed token of the same account. The
+\* runtime replays with that token and calls no hook.
+\* trace: not observed (nothing leaves the device; SilentRequestStep takes it)
+ReplayRenewed(r) ==
+    /\ req[r].phase = "denied" /\ ~req[r].replayed /\ ~Another(r)
+    /\ BindRequests /\ TokensDecide
+    /\ token # None /\ token = req[r].carries
+    /\ req' = [req EXCEPT ![r].phase = "ready", ![r].replayed = TRUE, ![r].retried = FALSE]
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
+
 \* The caller gets the 401: one that nothing assigns to the current session, a
 \* second one, no replay, or a replay whose old or new token names no account.
 FailRequest(r) ==
@@ -510,6 +520,7 @@ RefuseRequest(r) ==
 RequestStep(r) ==
     \/ TakeToken(r) \/ SendRequest(r) \/ ServeRequest(r) \/ RetryRequest(r)
     \/ DenyRequest(r) \/ RecoverRequest(r) \/ ReplayRequest(r)
+    \/ ReplayRenewed(r)
     \/ FailRequest(r) \/ RefuseRequest(r)
 
 \* The subject stays stale until HideSubject or ShowSubject, which follow at once

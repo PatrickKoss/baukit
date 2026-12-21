@@ -54,6 +54,9 @@ a signed-out state after that replay also returns 401. It receives the final
 normalized error with `canRetry: false`; observer failures never replace the
 API failure.
 
+With `sessionSubject`, a token that was renewed while the request ran is replayed without a call of
+`onUnauthorized`, see [a request stays with its account](#a-request-stays-with-its-account).
+
 A 401 whose error code is `profile_erased` means the backend fenced an erased
 profile, so new credentials cannot help. The runtime then skips `onUnauthorized`
 and `onUnauthorizedExhausted` and calls `onProfileErased` once. It awaits the
@@ -353,6 +356,10 @@ The runtime reads it when a request starts, before each send and after each 401.
   subject is unset. So a renewal that unsets the subject until the profile is confirmed again doesn't cost
   the recovery. When a token is opaque, the subject must be what it was at the start. Otherwise no hook
   runs and the caller gets the 401.
+- **The token was renewed while the request ran.** The provider then answers with another token of the
+  same `sub`. The runtime replays the request with that token and doesn't call `onUnauthorized`, so one
+  401 costs one refresh. If the server refuses that token as well, `onUnauthorizedExhausted` runs, as
+  after any other replay. Without that hook, the next request asks `onUnauthorized`.
 - **A replay after a 401.** The runtime compares the `sub` of the old and the new token again, whatever
   `sessionSubject` says. When a token is opaque or there is no new token, both subjects must be set and
   equal. Otherwise the caller gets the 401. A request that went out without a token is not repeated with

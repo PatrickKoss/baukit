@@ -25,6 +25,7 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `BeginRequest`, `TakeToken`, `SendRequest` | `runFetch`, `decorateRequest` and `sendAttempt` (`api-runtime/src/fetch.ts`): `sessionSubject` read at the start, the token provider's answer, the request leaves |
 | `RetryRequest` | a 503, a wait, and the same request again |
 | `DenyRequest`, `RecoverRequest`, `ReplayRequest`, `FailRequest` | a 401, `onUnauthorized` runs and answers `retry-once`, the runtime replays once, or the caller gets the 401 |
+| `ReplayRenewed` | the check after the 401 already has a renewed token of the same account, so the runtime replays with it and calls no hook |
 | `AboutCurrent`, `Interrupted` | `RequestAccount.refusedSession` and the check after it in `handleUnauthorized` (`api-runtime/src/fetch.ts`) |
 | `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens |
 | `Another`, `AskTokens` | `RequestAccount.requireSame` and `requireSameForReplay` (`api-runtime/src/account.ts`) |
@@ -50,7 +51,8 @@ whoever is signed in.
 
 `TokensDecide` is the rule after a first 401. The runtime asks for the current token and compares it with the
 refused one. When they name the same account, or nobody is signed in, `onUnauthorized` runs, also while the
-value is unset. With `FALSE` the value alone decides: a token renewal unsets it, so the caller gets a 401 that a
+value is unset. When that token was renewed meanwhile, the runtime can replay with it at once. The model does
+not count renewals, so both ways are open to a request. With `FALSE` the value alone decides: a token renewal unsets it, so the caller gets a 401 that a
 refresh recovers. Every app in the model passes `onUnauthorized`. `RequestSpec` runs one request without the partitions and the services, since
 requests share only the session.
 
@@ -193,7 +195,7 @@ The request test in api-runtime writes `request_switch-<run>.ndjson` into the sa
 | `RecoveryAsked` | the runtime calls `onUnauthorized` | `RecoverRequest` | the shown subject is what it was at the start, or the request's account or nobody is signed in |
 | `RequestFailed`, `RequestRefused` | the caller got the 401, or `account_changed` | `FailRequest`, `RefuseRequest` | whether another account is shown or signed in; a first 401 fails only when nothing assigns it to the current session |
 
-`TakeToken` and `ReplayRequest` stay on the device, so the trace spec fires them silently before a line that
+`TakeToken`, `ReplayRequest` and `ReplayRenewed` stay on the device, so the trace spec fires them silently before a line that
 says how the request went on. `traces/request_switch_refused.ndjson` shows a retry, a replay while the
 subject is unset, a 401 that runs no hook because of the current token, and three refused requests. The check rejects these traces at the
 line in their name:
