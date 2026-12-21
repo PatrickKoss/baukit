@@ -46,7 +46,8 @@ class ExpoAndroidPhaseTest(unittest.TestCase):
         self, phase: str | None = None, fail_command: str = ""
     ) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
-        environment.pop("BAUKIT_ANDROID_PHASE", None)
+        for setting in ("BAUKIT_ANDROID_PHASE", "BAUKIT_TYPESCRIPT_BUILT"):
+            environment.pop(setting, None)
         environment.update(EVENTS=str(self.events), FAIL_COMMAND=fail_command)
         if phase is not None:
             environment["BAUKIT_ANDROID_PHASE"] = phase
