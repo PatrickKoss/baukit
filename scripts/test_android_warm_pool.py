@@ -21,6 +21,7 @@ ADB_SCAN_SCRIPTS = (
 
 WARM_POOL_ADB = r"""
 printf 'adb %s\n' "$*" >> "$EVENTS"
+[[ "$*" != *' shell '* ]] || cat >/dev/null
 slot_file() {
   echo "$POOL_STATE/$1"
 }
@@ -352,6 +353,25 @@ class AndroidWarmPoolTests(unittest.TestCase):
         third = self.start_in_project("project-c", BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS="0")
         self.assertEqual(third.returncode, 3, third.stderr)
         self.assertIn("had no 1 free slot(s) of 2", third.stderr)
+
+    def test_a_start_with_two_emulators_boots_and_releases_both(self):
+        serials = ["emulator-5700", "emulator-5702"]
+        for _ in range(2):
+            start = self.run_script(
+                "android-env.sh",
+                "start",
+                BAUKIT_QA_ANDROID_EMULATORS="2",
+                BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600",
+            )
+            self.assertEqual(start.returncode, 0, start.stderr)
+            running = sorted(path.name for path in self.pool_state.glob("running-*"))
+            self.assertEqual(running, [f"running-{serial}" for serial in serials])
+            self.assertEqual(len(list(self.pool_dir.glob("slot-*.lease"))), 2)
+
+            stop = self.run_script("android-env.sh", "stop")
+            self.assertEqual(stop.returncode, 0, stop.stderr)
+            self.assertIn(f"released warm pool emulator(s) {' '.join(serials)}", stop.stdout)
+            self.assertEqual(list(self.pool_dir.glob("slot-*.lease")), [])
 
     def test_a_released_emulator_that_is_offline_is_stopped(self):
         self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)

@@ -79,7 +79,7 @@ class Emulator:
 
 def run_command(command: list[str], **options) -> subprocess.CompletedProcess:
     return subprocess.run(  # noqa: S603 -- fixed adb program or the caller's argv list, no shell
-        command, check=False, **options
+        command, check=False, stdin=subprocess.DEVNULL, **options
     )
 
 

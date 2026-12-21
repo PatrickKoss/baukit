@@ -42,7 +42,7 @@ class AndroidAdbTimeoutTest(unittest.TestCase):
             ) as run,
         ):
             self.assertEqual(android_adb.main(), 7)
-        run.assert_called_once_with(command, timeout=10, check=False)
+        run.assert_called_once_with(command, timeout=10, check=False, stdin=subprocess.DEVNULL)
 
 
 class EmulatorPortTests(unittest.TestCase):
@@ -102,7 +102,14 @@ class AndroidHealthTests(unittest.TestCase):
         dumpsys = ["adb", "-s", "emulator-5556", "shell", "dumpsys", "activity", "lastanr"]
         result = subprocess.CompletedProcess(command, code, stdout=output)
         results = [subprocess.TimeoutExpired(command, 10) if timeout else result]
-        calls = [call(command, capture_output=True, text=True, check=False, timeout=10)]
+        options = {
+            "capture_output": True,
+            "text": True,
+            "check": False,
+            "stdin": subprocess.DEVNULL,
+            "timeout": 10,
+        }
+        calls = [call(command, **options)]
         if not timeout and code == 0:
             if not isinstance(diagnostics, Diagnostics):
                 diagnostics = Diagnostics(stdout=diagnostics or "")
@@ -112,7 +119,7 @@ class AndroidHealthTests(unittest.TestCase):
             results.append(
                 subprocess.TimeoutExpired(dumpsys, 10) if diagnostics.timed_out else details
             )
-            calls.append(call(dumpsys, capture_output=True, text=True, check=False, timeout=10))
+            calls.append(call(dumpsys, **options))
         with (
             patch.object(android_adb.subprocess, "run", side_effect=results) as run,
             contextlib.redirect_stderr(stderr),
