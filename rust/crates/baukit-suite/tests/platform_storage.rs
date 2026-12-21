@@ -10,6 +10,12 @@ use baukit_test::PostgresTestOptions;
 use jiff::Timestamp;
 use sqlx::{Connection as _, PgPool, postgres::PgPoolOptions};
 
+use std::{
+    future::Future as _,
+    pin::pin,
+    task::{Context, Waker},
+};
+
 const FAILURE: &str = "platform storage failed";
 
 async fn purge(pool: &PgPool) -> Result<u64, PlatformError> {
@@ -171,6 +177,7 @@ enum Swallows {
     Nothing,
     FailedStatement,
     FailedSavepoint,
+    DroppedSavepoint,
 }
 
 impl PlatformEventHandler for Swallows {
@@ -181,12 +188,16 @@ impl PlatformEventHandler for Swallows {
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
         let connection = context.postgres().ok_or(PlatformError::Unavailable)?;
-        if !matches!(self, Self::Nothing) {
+        if matches!(self, Self::FailedStatement | Self::FailedSavepoint) {
             let failed = sqlx::query("SELECT 1 / 0").execute(&mut *connection).await;
             assert!(failed.is_err());
         }
         if matches!(self, Self::FailedSavepoint) {
             assert!(connection.begin().await.is_err());
+        }
+        if matches!(self, Self::DroppedSavepoint) {
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(pin!(connection.begin()).poll(&mut context).is_pending());
         }
         Ok(())
     }
@@ -211,7 +222,11 @@ async fn an_event_whose_transaction_was_lost_is_not_acknowledged()
     }))?;
     let event = PlatformEventDecoder::new("hub".to_owned(), None)?.decode(&body, now)?;
     let inbox = PostgresPlatformInbox::new(pool);
-    for handler in [Swallows::FailedStatement, Swallows::FailedSavepoint] {
+    for handler in [
+        Swallows::FailedStatement,
+        Swallows::FailedSavepoint,
+        Swallows::DroppedSavepoint,
+    ] {
         assert_eq!(
             inbox.receive(&event, [7; 32], &handler).await,
             Err(PlatformError::Unavailable)

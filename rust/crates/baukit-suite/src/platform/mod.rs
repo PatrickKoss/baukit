@@ -116,6 +116,7 @@ pub trait PlatformEventHandler: Send + Sync + 'static {
     /// Use `context.postgres()` for writes that must commit with the receipt.
     /// Return its database errors. After one, the inbox answers `Unavailable` and the hub sends
     /// the event again, also when the handler returned `Ok`.
+    /// Never send `COMMIT` or `ROLLBACK` as SQL text: the inbox does not notice it.
     fn handle(
         &self,
         event: &PlatformEvent,
