@@ -261,6 +261,8 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     use baukit_erasure::ProductErasure;
     use baukit_suite::platform::EntitlementCache;
 
+    use {{ context.app_crate }}_bin::platform::product_erasure;
+
     let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
     {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
         .erase(&mut tx, SUBJECT)
@@ -268,8 +270,9 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     tx.into_transaction().rollback().await?;
     assert_eq!(cache.revision(SUBJECT, PRODUCT).await?, 7);
 
-    let product = {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
-        .with_identity_domain(Some("suite".into()));
+    let mut hub = ProductConfig::default();
+    hub.platform_hub.identity_domain = Some("suite".into());
+    let product = product_erasure(&hub);
     let login = SUBJECT.strip_prefix("suite|").ok_or("no suite subject")?;
     erasures
         .service

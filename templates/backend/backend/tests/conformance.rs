@@ -44,7 +44,7 @@ use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::UserService;
 {% else %}use {{ context.app_crate }}_services::ItemService;
 {% endif %}
-{% if context.auth_enabled %}const AUDIENCE: &str = "{{ context.app_name }}-backend";
+{% if context.auth_enabled %}pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
 {% endif %}const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 
 #[tokio::test]
@@ -423,7 +423,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
 }
 
 /// The router the binary serves, so the probes cover every layer in front of the handlers.
-async fn composed_router(
+pub async fn composed_router(
     issuer: &baukit_test::MockOidcServer,
     erasure: erasure::FixtureErasureApi,
     product: ProductConfig,

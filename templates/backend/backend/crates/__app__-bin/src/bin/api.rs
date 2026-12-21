@@ -43,13 +43,14 @@ use {{ context.app_crate }}_bin::connect_database;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
+{% if context.platform and context.auth_enabled %}use {{ context.app_crate }}_bin::platform::product_erasure;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
 use {{ context.app_crate }}_bin::sync_trace;
 use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
-{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-use {{ context.app_crate }}_postgres::PostgresUserRepository;
+{% if context.auth_enabled and not context.platform %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
 {% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
@@ -192,11 +193,7 @@ impl Backend {
             auth: auth.clone(),
             erasure: ErasureApi {
                 service: erasure_service,
-{% if context.platform %}                product: Arc::new(
-                    PostgresProfileErasure::default()
-                        .with_sync_trace(sync_trace)
-                        .with_identity_domain(config.product.platform_hub.identity_domain.clone()),
-                ),
+{% if context.platform %}                product: Arc::new(product_erasure(&config.product).with_sync_trace(sync_trace)),
 {% else %}                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
 {% endif %}            },
             consent: ConsentService::new(

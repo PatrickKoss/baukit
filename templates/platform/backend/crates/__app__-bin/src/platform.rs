@@ -17,9 +17,11 @@ use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_api::organization_plan;
 {% endif %}{% if not context.auth_enabled %}use {{ context.app_crate }}_ports::ErasureCompletions;
 {% endif %}use {{ context.app_crate }}_ports::PlatformEvents;
-use {{ context.app_crate }}_postgres::ProductPlatformHandler;
-{% if not context.auth_enabled %}use {{ context.app_crate }}_postgres::{ErasedSubjectFilter, PostgresPlatformErasures};
-{% endif %}use {{ context.app_crate }}_services::LoggingPlatformEvents;
+{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% else %}use {{ context.app_crate }}_postgres::ErasedSubjectFilter;
+use {{ context.app_crate }}_postgres::PostgresPlatformErasures;
+{% endif %}use {{ context.app_crate }}_postgres::ProductPlatformHandler;
+use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
 use crate::ProductConfig;
 {% if not context.auth_enabled %}
@@ -54,7 +56,15 @@ pub fn compose(
     compose_with(pool, config, {% if context.auth_enabled %}erasures, {% endif %}source, LoggingPlatformEvents)
 }
 
-/// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
+{% if context.auth_enabled %}/// The product erasure of this configuration. With a hub it also erases and fences the suite
+/// subject, the key of the entitlement rows.
+#[must_use]
+pub fn product_erasure(config: &ProductConfig) -> PostgresProfileErasure {
+    PostgresProfileErasure::default()
+        .with_identity_domain(config.platform_hub.identity_domain.clone())
+}
+
+{% endif %}/// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
 pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
     pool: PgPool,
     config: &ProductConfig,
