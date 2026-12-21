@@ -228,7 +228,7 @@ describe('a failed erasure of an account', () => {
     expect(await disk.left()).toEqual(['profile-a']);
     expect(app.state).toEqual({ status: 'signed-out' });
     expect(app.failedErasures).toMatchObject([
-      { subject: 'profile-a', error: { message: 'stuck partition' } },
+      { subject: 'profile-a', error: { message: 'stuck partition' }, dataDeleted: false },
     ]);
 
     isStuck = false;
@@ -236,6 +236,23 @@ describe('a failed erasure of an account', () => {
     expect(await disk.left()).toEqual([]);
     expect(app.failedErasures).toEqual([]);
     expect(notified).toHaveBeenCalled();
+  });
+
+  it('is told apart from data that is still there when only its registry entry is left', async () => {
+    const { partitions, start } = await deviceWithTwoAccounts();
+    const app = start({
+      erasureMarker: {
+        mark: () => Promise.resolve(),
+        isMarked: () => Promise.resolve(false),
+        clear: () => Promise.reject(new Error('read-only storage')),
+      },
+    });
+
+    const erasure = app.handleAccountErased({ account: account('a', DAY + 1) });
+
+    await expect(erasure).rejects.toThrow('read-only storage');
+    expect([...partitions.values()]).toEqual(['profile-b']);
+    expect(app.failedErasures).toMatchObject([{ subject: 'profile-a', dataDeleted: true }]);
   });
 
   it('is reported when the registry cannot be read', async () => {

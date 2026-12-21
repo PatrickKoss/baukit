@@ -470,7 +470,7 @@ before the product passed `account` stay until `purgeSignedOutPartitions` remove
 fails, `handleAccountErased` rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless
 another profile is selected by then. The next transition tries again. A partition of another account that
 can't be deleted does not reject this call. `failedErasures` lists it with its `subject` and `error`, and
-the listeners of `subscribe` hear when an entry comes or goes. Leave `account` out
+`dataDeleted: true` when the data is gone and only the registry entry is left. The listeners of `subscribe` hear when an entry comes or goes. Leave `account` out
 when a profile has several linked logins or a login can move to another profile. The rules are in the
 [local data contract](https://github.com/PatrickKoss/baukit/blob/main/docs/platform/local-data-ownership-contract.md).
 
@@ -509,10 +509,13 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
 - `listSignedOutPartitions()` returns each account's `subject`, `storeName`, `lastUsedAt` and
   `unsentChanges`. `unsentChanges` is a count, or `unreadable` with the cause.
 - `deleteSignedOutPartition(subject)` refuses with `unsent-changes` or `unreadable`. Pass
-  `discardUnsentChanges: true` only after the person agreed to lose those changes.
+  `discardUnsentChanges: true` only after the person agreed to lose those changes. It rejects only when the
+  data could not be deleted. `deleted` with an `entryError` means that the data is gone and the registry
+  entry stayed, for example because the storage did not answer within 5 seconds. The account stays listed
+  until a later deletion or purge removes the entry.
 - `purgeSignedOutPartitions({ unusedForMs })` deletes partitions without unsent changes that nobody used
   for that long. `kept` names every other one with the reason `recent`, `unsent-changes`, `unreadable` or
-  `delete-failed`. The purge never deletes an unreadable partition.
+  `delete-failed`. An entry of `deleted` can have an `entryError` too. The purge never deletes an unreadable partition.
 - The lifecycle records the time when a partition opens and when it closes. A partition from an older
   version has no time yet, so the first purge starts it.
 - Without `countUnsentChanges` every partition is `unreadable`. Don't return 0 from the hook unless the

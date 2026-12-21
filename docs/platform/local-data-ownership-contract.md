@@ -99,8 +99,9 @@ When this deletion fails, the method rejects and the state is `profile-erased` w
 unless another profile is selected by then. The next transition or start tries again.
 
 A partition of another account that can't be deleted does not make the call reject. The lifecycle lists
-it in `failedErasures`, each entry with the `subject` and the `error`, and tells the listeners of
-`subscribe` when an entry comes or goes.
+it in `failedErasures`, each entry with the `subject`, the `error` and `dataDeleted`, and tells the
+listeners of `subscribe` when an entry comes or goes. `dataDeleted: true` means that the data is gone and
+only the registry entry or the erasure marker is left.
 
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
 the refused request belonged to. That is the behaviour of products that don't pass it yet.
@@ -129,6 +130,8 @@ Data of a signed-out account with unsent changes is never deleted without asking
 the person. `deleteSignedOutPartition` refuses until the caller passes
 `discardUnsentChanges: true`, and the purge always keeps such a partition. Both
 also keep a partition whose unsent changes cannot be counted and report the cause.
+Both report `deleted` with an `entryError` when the data is gone but its registry entry
+could not be removed. Show that as deleted. A later purge removes the entry.
 The selected account is never a candidate.
 
 There is one exception. When a person deleted the account and the app stopped before the
