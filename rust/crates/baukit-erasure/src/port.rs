@@ -55,7 +55,8 @@ pub trait ErasureStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), ErasureError>> + Send;
 
     /// Fails when `work` can no longer commit what was written in it. The service calls it after
-    /// every product or audit call that received `work`, before the next statement of its own.
+    /// the product and audit calls that received `work`, before the next write of its own. `hook`
+    /// names the last of these calls for a log.
     ///
     /// The default accepts every unit of work. A store whose unit of work can end early or hide a
     /// failed statement overrides it.
@@ -66,6 +67,7 @@ pub trait ErasureStore: Send + Sync + 'static {
     fn require_open(
         &self,
         _work: &mut Self::UnitOfWork,
+        _hook: &'static str,
     ) -> impl Future<Output = Result<(), ErasureError>> + Send {
         ready(Ok(()))
     }

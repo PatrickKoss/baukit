@@ -2,8 +2,10 @@
 
 use std::{any::Any, io};
 
-use baukit_core::savepoint::require_open_transaction;
+use crate::lent::warn_of;
+use baukit_core::savepoint::{lend_transaction, take_back_transaction};
 use baukit_http::capture::CaptureLayer;
+use sqlx::PgConnection;
 
 use crate::{PgUnitOfWork, ProductErasure};
 
@@ -39,10 +41,26 @@ impl<E> CassetteErasure<E> {
     }
 }
 
-/// The erasure service checks a unit of work only after the whole wrapped call.
-async fn require_open<U: Send + 'static>(work: &mut U) -> Result<(), sqlx::Error> {
-    match (work as &mut (dyn Any + Send)).downcast_mut::<PgUnitOfWork>() {
-        Some(work) => require_open_transaction(work.connection()).await,
+/// The connection of a PostgreSQL unit of work. The erasure service checks its transaction only after
+/// the whole wrapped call, which is too late for the files.
+fn connection<U: Send + 'static>(work: &mut U) -> Option<&mut PgConnection> {
+    (work as &mut (dyn Any + Send))
+        .downcast_mut::<PgUnitOfWork>()
+        .map(PgUnitOfWork::connection)
+}
+
+async fn lend<U: Send + 'static>(work: &mut U) -> Result<(), sqlx::Error> {
+    match connection(work) {
+        Some(connection) => lend_transaction(connection).await,
+        None => Ok(()),
+    }
+}
+
+async fn take_back<U: Send + 'static>(work: &mut U, hook: &'static str) -> Result<(), sqlx::Error> {
+    match connection(work) {
+        Some(connection) => take_back_transaction(connection)
+            .await
+            .inspect_err(warn_of(hook)),
         None => Ok(()),
     }
 }
@@ -52,11 +70,13 @@ impl<U: Send + 'static, E: ProductErasure<U>> ProductErasure<U> for CassetteEras
         let Some(capture) = self.capture.clone() else {
             return self.product.erase(work, subject).await;
         };
+        lend(work).await?;
         let mut subjects = self.product.further_subjects(work, subject).await?;
-        require_open(work).await?;
+        take_back(work, "ProductErasure::further_subjects").await?;
         subjects.push(subject.to_owned());
+        lend(work).await?;
         self.product.erase(work, subject).await?;
-        require_open(work).await?;
+        take_back(work, "ProductErasure::erase").await?;
         tokio::task::spawn_blocking(move || {
             subjects
                 .iter()

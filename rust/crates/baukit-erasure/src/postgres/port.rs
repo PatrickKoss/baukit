@@ -1,5 +1,9 @@
+use crate::lent::warn_of;
 use baukit_audit::{AuditAction, AuditError, TransactionalAuditEvents};
-use baukit_core::{clock::Clock, savepoint::require_open_transaction};
+use baukit_core::{
+    clock::Clock,
+    savepoint::{BEGIN_LENT, lend_transaction, require_lent_transaction, require_open_transaction},
+};
 use baukit_jobs::{JobLease, NewJob, PostgresJobStore};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -12,24 +16,30 @@ use crate::port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 use crate::{ErasureError, ErasureOutcome};
 
 /// The PostgreSQL unit of work: one `sqlx` transaction.
-pub struct PgUnitOfWork(Transaction<'static, Postgres>);
+pub struct PgUnitOfWork {
+    transaction: Transaction<'static, Postgres>,
+    lent: bool,
+}
 
 impl PgUnitOfWork {
     /// Wraps a transaction the caller already began.
     #[must_use]
     pub const fn new(transaction: Transaction<'static, Postgres>) -> Self {
-        Self(transaction)
+        Self {
+            transaction,
+            lent: false,
+        }
     }
 
     /// The transaction's connection, for the product's SQL.
     pub fn connection(&mut self) -> &mut PgConnection {
-        &mut self.0
+        &mut self.transaction
     }
 
     /// The transaction, to commit or roll back outside the erasure store.
     #[must_use]
     pub fn into_transaction(self) -> Transaction<'static, Postgres> {
-        self.0
+        self.transaction
     }
 }
 
@@ -75,15 +85,32 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
     }
 
     async fn begin(&self) -> Result<PgUnitOfWork, ErasureError> {
-        Ok(PgUnitOfWork(self.pool.begin().await?))
+        Ok(PgUnitOfWork {
+            transaction: self.pool.begin_with(BEGIN_LENT).await?,
+            lent: true,
+        })
     }
 
     async fn commit(&self, work: PgUnitOfWork) -> Result<(), ErasureError> {
-        Ok(work.0.commit().await?)
+        Ok(work.transaction.commit().await?)
     }
 
-    async fn require_open(&self, work: &mut PgUnitOfWork) -> Result<(), ErasureError> {
-        Ok(require_open_transaction(work.connection()).await?)
+    async fn require_open(
+        &self,
+        work: &mut PgUnitOfWork,
+        hook: &'static str,
+    ) -> Result<(), ErasureError> {
+        if work.lent {
+            return Ok(require_lent_transaction(work.connection())
+                .await
+                .inspect_err(warn_of(hook))?);
+        }
+        require_open_transaction(work.connection())
+            .await
+            .inspect_err(warn_of(hook))?;
+        lend_transaction(work.connection()).await?;
+        work.lent = true;
+        Ok(())
     }
 
     async fn lock_key(&self, work: &mut PgUnitOfWork, key: &str) -> Result<(), ErasureError> {
@@ -179,7 +206,7 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         job: NewJob,
     ) -> Result<Uuid, ErasureError> {
         let outcome = PostgresJobStore::new(self.pool.clone())
-            .enqueue_in_transaction(&mut work.0, job)
+            .enqueue_in_transaction(&mut work.transaction, job)
             .await?;
         Ok(outcome.job.id)
     }
@@ -207,7 +234,7 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         lease: &JobLease,
     ) -> Result<bool, ErasureError> {
         Ok(PostgresJobStore::new(self.pool.clone())
-            .complete_lease_in_transaction(&mut work.0, lease, self.clock.now())
+            .complete_lease_in_transaction(&mut work.transaction, lease, self.clock.now())
             .await?)
     }
 
