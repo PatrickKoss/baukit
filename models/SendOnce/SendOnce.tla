@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-push/src/postgres.rs
 \* Guards: rust/crates/baukit-push/src/memory.rs
 \* Mutant: models/SendOnce/SendOnce.tla: `Design = "current" \/ held = tok[w]` -> `TRUE`
-\* Synced: e5c81f62de66a7ab51ca9e20578ee7dcf121815d
+\* Synced: 3b1591f35f1360175e50997553766388a0ae80ae
 (* Several workers evaluate the same owner, date and kind. A worker claims the
    key, sends, and releases the claim only when the provider certainly did not
    take the message, so a later run may try again. A release whose answer got
