@@ -208,7 +208,8 @@ expo_android_boot() {
       [[ -z "$snapshot_lock_fd" ]] || exec {snapshot_lock_fd}>&-
       cd "$renderer_dir" || exit
       export LP_NUM_THREADS=2
-      exec "$ANDROID_SDK_ROOT/emulator/emulator" "${emulator_args[@]}"
+      exec bash "$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/android-emulator.sh" \
+        "$ANDROID_SDK_ROOT/emulator/emulator" "${emulator_args[@]}"
     ) >"$artifacts/emulator.log" 2>&1 &
   elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then
     if [[ "${BAUKIT_CONFORMANCE_WIPE:-0}" == 1 || ! -f "$snapshot_ready" ]]; then
@@ -222,7 +223,7 @@ expo_android_boot() {
     docker_emulator="baukit-conformance-emulator-$$"
     (
       [[ -z "${emulator_port_lock_fd:-}" ]] || exec {emulator_port_lock_fd}>&-
-      exec docker run --rm \
+      exec bash "$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/android-emulator.sh" docker run --rm \
         --name "$docker_emulator" \
         --device /dev/kvm \
         --user "$(id -u):$(stat -c %g /dev/kvm)" \
@@ -236,6 +237,7 @@ expo_android_boot() {
         -e LP_NUM_THREADS=2 \
         -e ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
         -e ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
+        -e ANDROID_ADB_SERVER_PORT \
         ubuntu:24.04 \
         "$ANDROID_SDK_ROOT/emulator/emulator" \
         "${emulator_args[@]}"

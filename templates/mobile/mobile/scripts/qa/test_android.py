@@ -79,6 +79,7 @@ class AndroidScriptsTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.scripts = self.root / "mobile/scripts/qa"
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("local.sh"))
+        (self.scripts / "android-emulator.sh").write_text('exec "$@"\n')
         (self.scripts / "local.sh").write_text("# shellcheck shell=bash\n")
         shutil.copyfile(SCRIPTS.parent / "android-java.sh", self.scripts.parent / "android-java.sh")
         self.sdk = self.root / "sdk"

@@ -146,6 +146,13 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertFalse([event for event in self.events_list() if event.startswith("emulator ")])
         self.assertFalse((self.pool_dir / "slot-0.lease").exists())
 
+    def test_pool_emulators_start_behind_the_adb_relay(self):
+        (self.scripts / "android-emulator.sh").write_text('echo "$1" > "$RELAYED"\nexec "$@"\n')
+        relayed = self.root / "relayed"
+        start = self.run_script("android-env.sh", "start", RELAYED=str(relayed))
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self.assertEqual(relayed.read_text().strip(), str(self.sdk / "emulator/emulator"))
+
     def start_in_project(self, name, **overrides):
         return self.run_script(
             "android-env.sh",

@@ -388,7 +388,7 @@ launch_emulator() {
     close_inherited_fds
     cd "$state_dir/renderer"
     export LP_NUM_THREADS="$renderer_threads"
-    exec nohup "$emulator" "${emulator_args[@]}"
+    exec nohup bash "$root/mobile/scripts/qa/android-emulator.sh" "$emulator" "${emulator_args[@]}"
   ) >"$log" 2>&1 &
   printf '%s\n' "$!" > "$state_dir/android-emulator-$port.pid"
   [[ -n "$relaunch" ]] || printf 'emulator-%s\n' "$port" >> "$state_dir/android-serial"

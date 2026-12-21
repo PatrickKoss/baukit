@@ -838,7 +838,8 @@ launch_warm_pool_emulator() {
   (
     close_inherited_fds
     cd "$warm_pool_dir/renderer" || exit
-    exec env LP_NUM_THREADS="$renderer_threads" nohup "${emulator:?}" "${emulator_args[@]}"
+    exec env LP_NUM_THREADS="$renderer_threads" nohup \
+      bash "${root:?}/mobile/scripts/qa/android-emulator.sh" "${emulator:?}" "${emulator_args[@]}"
   ) >"$log" 2>&1 &
   printf '%s\n' "$!" > "$warm_pool_dir/slot-$slot.pid"
 }

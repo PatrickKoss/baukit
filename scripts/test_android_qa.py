@@ -110,6 +110,7 @@ class AndroidQaTests(unittest.TestCase):
             (self.scripts / name).write_text(
                 render((TEMPLATES / "scripts/qa" / name).read_text(), True)
             )
+        (self.scripts / "android-emulator.sh").write_text('exec "$@"\n')
         self.state = self.mobile / ".qa"
         self.state.mkdir()
         self.sdk = self.root / "sdk"

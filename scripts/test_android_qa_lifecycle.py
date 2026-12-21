@@ -94,6 +94,14 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertFalse(self.process_running(pid))
         self.assertEqual(list(self.state.glob("android-emulator-*.pid")), [])
 
+    def test_the_emulator_starts_behind_the_adb_relay(self):
+        self.prepare_start()
+        (self.scripts / "android-emulator.sh").write_text('echo "$1" > "$RELAYED"\nexec "$@"\n')
+        relayed = self.root / "relayed"
+        result = self.run_script("android-env.sh", "boot", RELAYED=str(relayed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(relayed.read_text().strip(), str(self.sdk / "emulator/emulator"))
+
     def test_a_successful_boot_leaves_the_emulator_running(self):
         self.prepare_start()
         pid_file = self.root / "emulator.pid"
