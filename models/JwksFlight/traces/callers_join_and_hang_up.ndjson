@@ -1,7 +1,7 @@
 {"v":1,"model":"JwksFlight","seq":1,"clock":1,"node":"clock","event":"Tick","args":{},"state":{"now":1}}
 {"v":1,"model":"JwksFlight","seq":2,"clock":2,"node":"r1","event":"Lead","args":{"kid":2,"request":"r1"},"state":{}}
 {"v":1,"model":"JwksFlight","seq":3,"clock":3,"node":"clock","event":"Tick","args":{},"state":{"now":2}}
-{"v":1,"model":"JwksFlight","seq":4,"clock":4,"node":"provider","event":"Finish","args":{"ok":true},"state":{"answers":{"r1":"unknown"}}}
+{"v":1,"model":"JwksFlight","seq":4,"clock":4,"node":"provider","event":"Finish","args":{"kid":1,"ok":true},"state":{"answers":{"r1":"unknown"}}}
 {"v":1,"model":"JwksFlight","seq":5,"clock":5,"node":"r2","event":"Answer","args":{"kid":1,"request":"r2"},"state":{"answer":"key"}}
 {"v":1,"model":"JwksFlight","seq":6,"clock":6,"node":"clock","event":"Tick","args":{},"state":{"now":3}}
 {"v":1,"model":"JwksFlight","seq":7,"clock":7,"node":"r1","event":"Answer","args":{"kid":1,"request":"r1"},"state":{"answer":"key"}}
@@ -13,7 +13,7 @@
 {"v":1,"model":"JwksFlight","seq":13,"clock":13,"node":"r2","event":"Join","args":{"kid":2,"request":"r2"},"state":{}}
 {"v":1,"model":"JwksFlight","seq":14,"clock":14,"node":"r2","event":"Cancel","args":{"request":"r2"},"state":{}}
 {"v":1,"model":"JwksFlight","seq":15,"clock":15,"node":"r1","event":"Cancel","args":{"request":"r1"},"state":{}}
-{"v":1,"model":"JwksFlight","seq":16,"clock":16,"node":"provider","event":"Finish","args":{"ok":true},"state":{"answers":{"r3":"unknown"}}}
+{"v":1,"model":"JwksFlight","seq":16,"clock":16,"node":"provider","event":"Finish","args":{"kid":2,"ok":true},"state":{"answers":{"r3":"unknown"}}}
 {"v":1,"model":"JwksFlight","seq":17,"clock":17,"node":"r1","event":"Answer","args":{"kid":2,"request":"r1"},"state":{"answer":"key"}}
 {"v":1,"model":"JwksFlight","seq":18,"clock":18,"node":"r3","event":"Answer","args":{"kid":1,"request":"r3"},"state":{"answer":"key"}}
 {"v":1,"model":"JwksFlight","seq":19,"clock":19,"node":"r1","event":"Answer","args":{"kid":3,"request":"r1"},"state":{"answer":"unknown"}}
@@ -26,7 +26,7 @@
 {"v":1,"model":"JwksFlight","seq":26,"clock":26,"node":"clock","event":"Tick","args":{},"state":{"now":9}}
 {"v":1,"model":"JwksFlight","seq":27,"clock":27,"node":"r3","event":"Lead","args":{"kid":3,"request":"r3"},"state":{}}
 {"v":1,"model":"JwksFlight","seq":28,"clock":28,"node":"r1","event":"Join","args":{"kid":1,"request":"r1"},"state":{}}
-{"v":1,"model":"JwksFlight","seq":29,"clock":29,"node":"provider","event":"Finish","args":{"ok":true},"state":{"answers":{"r1":"key","r3":"unknown"}}}
+{"v":1,"model":"JwksFlight","seq":29,"clock":29,"node":"provider","event":"Finish","args":{"kid":2,"ok":true},"state":{"answers":{"r1":"key","r3":"unknown"}}}
 {"v":1,"model":"JwksFlight","seq":30,"clock":30,"node":"r3","event":"Answer","args":{"kid":2,"request":"r3"},"state":{"answer":"key"}}
 {"v":1,"model":"JwksFlight","seq":31,"clock":31,"node":"r2","event":"Answer","args":{"kid":3,"request":"r2"},"state":{"answer":"unknown"}}
 {"v":1,"model":"JwksFlight","seq":32,"clock":32,"node":"clock","event":"Tick","args":{},"state":{"now":10}}

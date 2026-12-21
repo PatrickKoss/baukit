@@ -13,7 +13,7 @@ TraceSchema ==
      Join |-> [args |-> {"kid", "request"}, state |-> {}],
      Lead |-> [args |-> {"kid", "request"}, state |-> {}],
      Cancel |-> [args |-> {"request"}, state |-> {}],
-     Finish |-> [args |-> {"ok"}, state |-> {"answers"}]]
+     Finish |-> [args |-> {"kid", "ok"}, state |-> {"answers"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -52,9 +52,9 @@ IsCancel ==
 \* The fetch ended and every request that waited for it returned.
 IsFinish ==
     /\ IsEvent("Finish")
-    /\ Finish(logline.args.ok)
+    /\ Finish(logline.args.ok, logline.args.kid)
     /\ Logged(logline.state, "answers",
-              [r \in {q \in Requests : pc[q] # "idle"} |-> Hears(r, logline.args.ok)])
+              [r \in {q \in Requests : pc[q] # "idle"} |-> Hears(r, logline.args.ok, logline.args.kid)])
 
 TraceNext ==
     \/ IsTick
