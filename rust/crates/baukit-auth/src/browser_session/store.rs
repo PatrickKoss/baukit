@@ -9,10 +9,14 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{Acquire as _, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{
-    crypto::SealedTokens,
-    session_locks::{SessionErasureTarget, lock_sessions, try_lock_sessions},
-};
+use super::crypto::SealedTokens;
+use session_locks::{lock_sessions, try_lock_sessions};
+
+mod session_locks;
+
+pub use session_locks::SessionErasureTarget;
+#[cfg(test)]
+pub(super) use session_locks::subject_key;
 
 /// The foreign key of the sealed tokens to their data key.
 const FOREIGN_KEY: &str = "baukit_auth_browser_sessions_data_key";

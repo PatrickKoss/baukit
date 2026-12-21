@@ -158,17 +158,20 @@ async fn waits_in_another_database_do_not_count() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let mine = PgPool::connect(postgres.connection_url()).await?;
-    let name = format!("foreign_{}", Uuid::now_v7().simple());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+    drop_foreign_database(&mine).await?;
+    sqlx::query("CREATE DATABASE baukit_auth_foreign_waits")
         .execute(&mine)
         .await?;
-    let counted = count_beside_a_waiter_in(&mine, &name).await;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DROP DATABASE {name} WITH (FORCE)"
-    )))
-    .execute(&mine)
-    .await?;
+    let counted = count_beside_a_waiter_in(&mine, "baukit_auth_foreign_waits").await;
+    drop_foreign_database(&mine).await?;
     assert_eq!(counted?, 0);
+    Ok(())
+}
+
+async fn drop_foreign_database(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("DROP DATABASE IF EXISTS baukit_auth_foreign_waits WITH (FORCE)")
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

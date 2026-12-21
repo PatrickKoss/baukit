@@ -2,7 +2,7 @@ use aws_lc_rs::digest;
 use sqlx::{Connection as _, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::store::SessionAccess;
+use super::SessionAccess;
 
 const SUBJECT_NAMESPACE: &str = "baukit_auth.browser_sessions.subject:";
 const FAMILY_NAMESPACE: &str = "baukit_auth.browser_sessions.family:";
@@ -167,7 +167,7 @@ async fn lock_and_erase(connection: &mut PgConnection, subject: &str) -> Result<
     )
 }
 
-pub(super) fn subject_key(subject: &str) -> i64 {
+pub(in crate::browser_session) fn subject_key(subject: &str) -> i64 {
     lock_key(SUBJECT_NAMESPACE, subject.as_bytes())
 }
 
