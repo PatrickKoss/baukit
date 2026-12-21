@@ -33,8 +33,9 @@ After a default `logout()` that resolves `true` the page is leaving for the IdP,
 
 `logout()` waits as long as `Retry-After` says and repeats a 429 or 5xx twice. When the header is
 missing or hidden by CORS it waits one second, and it does not wait for more than five. A network
-error is not repeated. One attempt lasts 20 seconds at most and all of them 45, so show that the
-sign-out is running and disable the button. A second call during a running logout gets the result of the
+error is not repeated. One attempt lasts 20 seconds at most. `logout()` settles within 45, which includes the
+wait for another tab that refreshes or signs out, but not your `onSignedOut`. Show that the sign-out is
+running and disable the button. A second call during a running logout gets the result of the
 first, and only the first `onSignedOut` runs. When the backend session did not end, `logout()` rejects with
 `logout_failed` and the account stays signed in, in every tab and after a reload. Show that, and let
 the person press sign out again. Close the account's local data in `onSignedOut`, never before
@@ -44,8 +45,8 @@ the person press sign out again. Close the account's local data in `onSignedOut`
 await auth.logout({ onSignedOut: () => localData.clear() });
 ```
 
-When another account signs in during the request, `logout()` resolves `false` and that account stays
-signed in. `onSignedOut` does not run, because the listeners already got `account_changed`.
+When another account signs in before the logout is done, also between two attempts, `logout()` resolves
+`false` and that account stays signed in. `onSignedOut` does not run, because the listeners already got `account_changed`.
 
 `ClerkWebClient` and `WorkOsWebClient` follow the same rule. They wait 10 seconds for the SDK to load
 and 10 for its sign-out. Without an answer from Clerk, `logout()` rejects and the account stays signed

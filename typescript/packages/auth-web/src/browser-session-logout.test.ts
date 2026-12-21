@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BrowserSessionClient } from './index.js';
 import { jsonResponse, problem, required, type Tab } from './test-support/browser-session.js';
-import { CONFIG, sessionCalls, setup, signIn } from './test-support/session-backend.js';
+import {
+  CONFIG,
+  sessionCalls,
+  setup,
+  signIn,
+  type Backend,
+} from './test-support/session-backend.js';
 
 const END_SESSION_URL = 'https://identity.example.test/realm/logout?id_token_hint=x';
 
@@ -67,7 +73,7 @@ function busy(retryAfter?: string): Response {
 }
 
 /** Answers with each response in turn and repeats the last one. */
-function answers(...responses: (() => Response)[]): () => Response {
+function answers(...responses: Backend['logout'][]): Backend['logout'] {
   let next = 0;
   return () => {
     const response = responses[Math.min(next, responses.length - 1)];
@@ -297,32 +303,92 @@ describe('BrowserSessionClient logout at a busy or unreachable backend', () => {
       jsonResponse({ accessToken: 'next', expiresAt: now() + 300_000, subject: 'user-2' });
     const refresh = client.getAccessToken({ forceRefresh: true });
 
-    const failed = expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
+    const onSignedOut = vi.fn();
+    const logout = client.logout({ onSignedOut });
     await vi.advanceTimersByTimeAsync(500);
     await signIn(browser.tab());
     await vi.advanceTimersByTimeAsync(500);
 
-    await failed;
+    await expect(logout).resolves.toBe(false);
+    expect(onSignedOut).not.toHaveBeenCalled();
     await refresh;
     expect(sessionCalls(server, 'logout')).toHaveLength(0);
     await expect(client.accessToken()).resolves.toBe('next');
   });
 
-  it('does not sign out the account that another tab signed in during the wait', async () => {
-    const { browser, server, client, now } = await twoTabs();
-    server.logout = answers(() => busy('2'), ended);
-    server.exchange = () =>
-      jsonResponse({ accessToken: 'next', expiresAt: now() + 300_000, subject: 'user-2' });
+  it.each([
+    ['the wait', () => busy('2')],
+    ['the last attempt', () => after(1500, busy('60'))],
+  ])(
+    'does not sign out the account that another tab signed in during %s',
+    async (_when, answer) => {
+      const { browser, server, client, now } = await twoTabs();
+      server.logout = answer;
+      server.exchange = () =>
+        jsonResponse({ accessToken: 'next', expiresAt: now() + 300_000, subject: 'user-2' });
 
-    const failed = expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
-    await vi.advanceTimersByTimeAsync(1000);
-    await signIn(browser.tab());
-    await vi.advanceTimersByTimeAsync(1000);
+      const onSignedOut = vi.fn();
+      const logout = client.logout({ onSignedOut });
+      await vi.advanceTimersByTimeAsync(1000);
+      await signIn(browser.tab());
+      await vi.advanceTimersByTimeAsync(1000);
 
+      await expect(logout).resolves.toBe(false);
+      expect(onSignedOut).not.toHaveBeenCalled();
+      expect(sessionCalls(server, 'logout')).toHaveLength(1);
+      expect(client.account()?.subject).toBe('user-2');
+      await expect(client.accessToken()).resolves.toBe('next');
+    },
+  );
+
+  it('gives up when another tab holds the lock and never answers', async () => {
+    const { browser, server, client } = await twoTabs();
+    let release: () => void = () => undefined;
+    void browser.locks.request(
+      'product:refresh',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const settled = vi.fn();
+
+    const failed = expect(client.logout().finally(settled)).rejects.toMatchObject({
+      code: 'logout_failed',
+      retryable: true,
+    });
+    await vi.advanceTimersByTimeAsync(TOTAL_MS - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     await failed;
-    expect(sessionCalls(server, 'logout')).toHaveLength(1);
-    expect(client.account()?.subject).toBe('user-2');
-    await expect(client.accessToken()).resolves.toBe('next');
+    release();
+    await vi.advanceTimersByTimeAsync(TOTAL_MS);
+
+    expect(sessionCalls(server, 'logout')).toHaveLength(0);
+    expect(client.hasSession()).toBe(true);
+    const again = client.logout();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(again).resolves.toBe(false);
+  });
+
+  it('waits for a sign-out that another tab finishes too late for an own attempt', async () => {
+    const { server, client, otherTab } = await twoTabs();
+    server.logout = answers(
+      () => after(SLOWEST_BACKEND_MS, busy('5')),
+      () => after(SLOWEST_BACKEND_MS, ended()),
+    );
+    const onSignedOut = vi.fn();
+
+    const first = client.logout();
+    await vi.advanceTimersByTimeAsync(1000);
+    const second = otherTab.logout({ onSignedOut });
+    await vi.advanceTimersByTimeAsync(TOTAL_MS);
+
+    await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(sessionCalls(server, 'logout')).toHaveLength(2);
+    expect(otherTab.hasSession()).toBe(false);
   });
 
   it('lets a refresh that waited for the sign-out end quietly', async () => {

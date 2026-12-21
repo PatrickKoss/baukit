@@ -182,11 +182,11 @@ export class BrowserSessionClient {
    * and resolves `true`; the page is leaving, so the caller must not start another navigation.
    * Pass `{ endIdpSession: false }` to stay on the page, for example before switching accounts.
    *
-   * Repeats a 429 or 5xx twice, for 45 seconds at most. When the backend still did not end the session,
-   * it rejects with `logout_failed` and every tab stays signed in, also offline. A later call tries
-   * again. A call during a running logout gets the result of that one, and its options do not count.
+   * Repeats a 429 or 5xx twice, for 45 seconds at most. That includes the wait for another tab that
+   * refreshes or signs out. When the backend still did not end the session, it rejects with
+   * `logout_failed` and every tab stays signed in, also offline. A later call tries again. A call during a running logout gets the result of that one, and its options do not count.
    *
-   * When another account signed in during the request, it resolves `false` and that account stays
+   * When another account signed in before the logout was done, it resolves `false` and that account stays
    * signed in. `onSignedOut` does not run then, because `account_changed` already told the listeners.
    */
   public logout(options: LogoutOptions = {}): Promise<boolean> {
@@ -239,20 +239,23 @@ export class BrowserSessionClient {
 
   private async endSession(subject: string | undefined, options: LogoutOptions): Promise<boolean> {
     this.oidc.requireFreshLogin();
-    const replaced = () => this.replaced(subject);
-    const end = () =>
-      requestLogout({
-        send: (signal) => this.post('logout', undefined, signal),
-        now: () => this.environment.now(),
-        replaced,
-      });
-    const locks = this.environment.locks;
-    const response = await (locks === undefined ? end() : locks.request(this.lockName, end));
-    if (replaced()) return false;
-    this.countSession();
-    this.clearSession();
+    const hadHint = this.account() !== undefined;
+    const answer = await requestLogout({
+      send: (signal) => this.post('logout', undefined, signal),
+      now: () => this.environment.now(),
+      exclusively: (work) => this.exclusively(work),
+      replaced: () => this.replaced(subject),
+      endedElsewhere: () => hadHint && this.account() === undefined,
+      end: () => {
+        this.countSession();
+        this.clearSession();
+      },
+    });
+    if (answer.status === 'replaced') return false;
     await options.onSignedOut?.();
-    if (response.status === HTTP_NO_CONTENT || options.endIdpSession === false) return false;
+    const { response } = answer;
+    if (response === undefined || response.status === HTTP_NO_CONTENT) return false;
+    if (options.endIdpSession === false) return false;
     const endSessionUrl = readEndSessionUrl(await readJson(response));
     if (endSessionUrl === undefined) return false;
     this.environment.navigate(endSessionUrl);
@@ -268,9 +271,13 @@ export class BrowserSessionClient {
 
   private coordinatedRefresh(requestedAt: number): Promise<string | undefined> {
     const generation = this.sessionGeneration();
-    const run = () => this.refreshUnlessSettled(requestedAt, generation);
-    const locks = this.environment.locks;
-    return locks === undefined ? run() : locks.request(this.lockName, run);
+    return this.exclusively(() => this.refreshUnlessSettled(requestedAt, generation));
+  }
+
+  /** One tab at a time refreshes or ends the session. */
+  private exclusively<T>(work: () => Promise<T>): Promise<T> {
+    const { locks } = this.environment;
+    return locks === undefined ? work() : locks.request(this.lockName, work);
   }
 
   /** Skips the request when another tab refreshed or signed out while this one waited. */
