@@ -817,10 +817,7 @@ impl OidcVerifier {
     }
 
     async fn key_for(&self, key_id: &str) -> Result<Jwk, VerificationError> {
-        self.inner
-            .jwks
-            .key_for(&self.inner.source, key_id, self.inner.jwks.now())
-            .await
+        self.inner.jwks.key_for(&self.inner.source, key_id).await
     }
 
     #[cfg(test)]

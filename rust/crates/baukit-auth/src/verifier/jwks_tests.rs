@@ -1,7 +1,8 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use baukit_resilience::ManualClock;
 use proptest::prelude::*;
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, task::JoinHandle};
 
 use super::*;
 
@@ -9,42 +10,58 @@ const TTL: Duration = Duration::from_secs(300);
 const COOLDOWN: Duration = Duration::from_secs(30);
 const GRACE: Duration = Duration::from_secs(600);
 const KNOWN: &str = "known";
+const ROTATED: &str = "rotated";
 
 struct FakeSource {
-    set: JwkSet,
+    set: Mutex<JwkSet>,
     fetches: AtomicU64,
     down: AtomicBool,
-    gate: Option<Arc<Semaphore>>,
+    panics: AtomicBool,
+    gate: Semaphore,
 }
 
 impl FakeSource {
-    fn new() -> Self {
-        Self {
-            set: key_set(&[KNOWN]),
+    fn open() -> Arc<Self> {
+        Self::with_permits(Semaphore::MAX_PERMITS)
+    }
+
+    /// Every fetch waits for a permit.
+    fn gated() -> Arc<Self> {
+        Self::with_permits(0)
+    }
+
+    fn with_permits(permits: usize) -> Arc<Self> {
+        Arc::new(Self {
+            set: Mutex::new(key_set(&[KNOWN])),
             fetches: AtomicU64::new(0),
             down: AtomicBool::new(false),
-            gate: None,
-        }
+            panics: AtomicBool::new(false),
+            gate: Semaphore::new(permits),
+        })
     }
 
     fn fetches(&self) -> u64 {
         self.fetches.load(Ordering::SeqCst)
     }
+
+    fn rotate(&self) {
+        *self.set.lock().expect("set") = key_set(&[KNOWN, ROTATED]);
+    }
 }
 
-impl FetchKeys for FakeSource {
+impl FetchKeys for Arc<FakeSource> {
     async fn fetch(&self) -> Result<JwkSet, VerificationError> {
         self.fetches.fetch_add(1, Ordering::SeqCst);
-        if let Some(gate) = &self.gate {
-            let _permit = gate
-                .acquire()
-                .await
-                .map_err(|_| VerificationError::Unavailable)?;
-        }
+        self.gate
+            .acquire()
+            .await
+            .map_err(|_| VerificationError::Unavailable)?
+            .forget();
+        assert!(!self.panics.load(Ordering::SeqCst), "scripted fetch panic");
         if self.down.load(Ordering::SeqCst) {
-            return Err(VerificationError::Unavailable);
+            return Err(VerificationError::JwksTimeout);
         }
-        Ok(self.set.clone())
+        Ok(self.set.lock().expect("set").clone())
     }
 }
 
@@ -56,12 +73,59 @@ fn key_set(kids: &[&str]) -> JwkSet {
     serde_json::from_value(serde_json::json!({ "keys": keys })).expect("key set")
 }
 
-fn cache() -> JwksCache {
-    JwksCache::new(JwksPolicy {
-        ttl: TTL,
-        cooldown: COOLDOWN,
-        stale_grace: GRACE,
-    })
+/// A cache on a clock that only moves when a test sets it.
+#[derive(Clone)]
+struct Fixture {
+    source: Arc<FakeSource>,
+    cache: Arc<JwksCache<Arc<ManualClock>>>,
+    clock: Arc<ManualClock>,
+}
+
+impl Fixture {
+    fn new(source: Arc<FakeSource>) -> Self {
+        let policy = JwksPolicy {
+            ttl: TTL,
+            cooldown: COOLDOWN,
+            stale_grace: GRACE,
+        };
+        Self::with_policy(source, policy)
+    }
+
+    fn with_policy(source: Arc<FakeSource>, policy: JwksPolicy) -> Self {
+        let clock = Arc::new(ManualClock::new());
+        Self {
+            source,
+            cache: Arc::new(JwksCache::with_clock(policy, Arc::clone(&clock))),
+            clock,
+        }
+    }
+
+    fn set_time(&self, now: Duration) {
+        self.clock
+            .advance(now.saturating_sub(self.cache.shared.now()));
+    }
+
+    async fn key_for(&self, kid: &str, now: Duration) -> Result<Jwk, VerificationError> {
+        self.set_time(now);
+        self.cache.key_for(&self.source, kid).await
+    }
+
+    /// Starts a lookup and lets it run until it finishes or waits on a fetch.
+    async fn start(
+        &self,
+        kid: &'static str,
+        now: Duration,
+    ) -> JoinHandle<Result<Jwk, VerificationError>> {
+        let fixture = self.clone();
+        let call = tokio::spawn(async move { fixture.key_for(kid, now).await });
+        settle().await;
+        call
+    }
+}
+
+/// Paused tokio time moves only when no task can run.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
 fn at(seconds: u64) -> Duration {
@@ -70,74 +134,179 @@ fn at(seconds: u64) -> Duration {
 
 #[tokio::test]
 async fn thousand_unknown_kids_within_the_cooldown_fetch_at_most_once() {
-    let source = FakeSource::new();
-    let cache = cache();
-    cache.key_for(&source, KNOWN, at(0)).await.expect("prime");
+    let fixture = Fixture::new(FakeSource::open());
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
     for index in 0..1000_u64 {
-        let result = cache
-            .key_for(&source, &format!("random-{index}"), at(40 + index % 20))
+        let result = fixture
+            .key_for(&format!("random-{index}"), at(40 + index % 20))
             .await;
         assert!(matches!(result, Err(VerificationError::UnknownKeyId)));
     }
-    assert_eq!(source.fetches(), 2);
+    assert_eq!(fixture.source.fetches(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn known_kid_verifies_while_an_unknown_kid_fetch_is_in_flight() {
-    let gate = Arc::new(Semaphore::new(0));
-    let source = Arc::new(FakeSource {
-        gate: Some(Arc::clone(&gate)),
-        ..FakeSource::new()
-    });
-    let cache = Arc::new(cache());
-    gate.add_permits(1);
-    cache.key_for(&*source, KNOWN, at(0)).await.expect("prime");
-    let pending = {
-        let (source, cache) = (Arc::clone(&source), Arc::clone(&cache));
-        tokio::spawn(async move { cache.key_for(&*source, "rotated", at(60)).await })
-    };
-    while source.fetches() < 2 {
-        tokio::task::yield_now().await;
-    }
-    let known = tokio::time::timeout(
-        Duration::from_secs(1),
-        cache.key_for(&*source, KNOWN, at(61)),
-    )
-    .await;
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.gate.add_permits(1);
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    let pending = fixture.start("missing", at(60)).await;
+    assert_eq!(fixture.source.fetches(), 2);
+    let known = tokio::time::timeout(at(1), fixture.key_for(KNOWN, at(61))).await;
     assert!(matches!(known, Ok(Ok(_))), "known kid waited on the fetch");
-    gate.add_permits(1);
+    fixture.source.gate.add_permits(1);
     assert!(matches!(
         pending.await.expect("task"),
         Err(VerificationError::UnknownKeyId)
     ));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_dropped_first_fetch_still_delivers_the_key() {
+    let fixture = Fixture::new(FakeSource::gated());
+    let first = fixture.start(KNOWN, at(0)).await;
+    first.abort();
+    settle().await;
+    let next = fixture.start(KNOWN, at(1)).await;
+    fixture.source.gate.add_permits(1);
+    next.await.expect("task").expect("key");
+    assert_eq!(fixture.source.fetches(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_lookups_of_a_new_kid_share_one_fetch() {
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.gate.add_permits(1);
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    fixture.source.rotate();
+    let first = fixture.start(ROTATED, at(60)).await;
+    let second = fixture.start(ROTATED, at(61)).await;
+    fixture.source.gate.add_permits(1);
+    first.await.expect("task").expect("first");
+    second.await.expect("task").expect("second");
+    assert_eq!(fixture.source.fetches(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn random_kids_that_hang_up_share_one_fetch_per_cooldown() {
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.gate.add_permits(1);
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    for index in 0..100 {
+        let kid = format!("random-{index}");
+        let lookup = fixture.key_for(&kid, at(40));
+        assert!(tokio::time::timeout(at(1), lookup).await.is_err());
+    }
+    assert_eq!(fixture.source.fetches(), 2);
+    fixture.set_time(at(65));
+    fixture.source.gate.add_permits(2);
+    settle().await;
+    let late = fixture.key_for("random", at(94)).await;
+    assert!(matches!(late, Err(VerificationError::UnknownKeyId)));
+    assert_eq!(
+        fixture.source.fetches(),
+        2,
+        "the cooldown counts from the end"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_first_fetch_answers_every_caller_and_blocks_retries() {
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.down.store(true, Ordering::SeqCst);
+    let leader = fixture.start(KNOWN, at(0)).await;
+    let joined = fixture.start(KNOWN, at(1)).await;
+    fixture.source.gate.add_permits(2);
+    assert!(matches!(
+        leader.await.expect("task"),
+        Err(VerificationError::JwksTimeout)
+    ));
+    assert!(matches!(
+        joined.await.expect("task"),
+        Err(VerificationError::Unavailable)
+    ));
+    for second in 2..31 {
+        let refused = fixture.key_for(KNOWN, at(second)).await;
+        assert!(matches!(refused, Err(VerificationError::Unavailable)));
+    }
+    assert_eq!(fixture.source.fetches(), 1);
+    fixture.source.down.store(false, Ordering::SeqCst);
+    fixture.key_for(KNOWN, at(31)).await.expect("recovered");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_fetch_answers_every_caller_and_the_next_one_works() {
+    let fixture = Fixture::new(FakeSource::gated());
+    fixture.source.panics.store(true, Ordering::SeqCst);
+    let leader = fixture.start(KNOWN, at(0)).await;
+    let joined = fixture.start(KNOWN, at(0)).await;
+    fixture.source.gate.add_permits(2);
+    for call in [leader, joined] {
+        assert!(matches!(
+            call.await.expect("task"),
+            Err(VerificationError::Unavailable)
+        ));
+    }
+    fixture.source.panics.store(false, Ordering::SeqCst);
+    fixture.key_for(KNOWN, COOLDOWN).await.expect("recovered");
+}
+
+#[test]
+fn a_runtime_shutdown_ends_the_fetch_it_ran() {
+    let fixture = Fixture::new(FakeSource::gated());
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime")
+    };
+    let first = runtime();
+    let call = first.block_on(fixture.start(KNOWN, at(0)));
+    drop(first);
+    assert_eq!(fixture.source.fetches(), 1);
+    fixture.source.gate.add_permits(1);
+    let next = runtime().block_on(fixture.key_for(KNOWN, COOLDOWN));
+    assert!(next.is_ok(), "{next:?}");
+    drop(call);
+}
+
+#[test]
+fn a_lookup_without_a_tokio_runtime_fetches_in_the_caller() {
+    let fixture = Fixture::new(FakeSource::open());
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let mut lookup = std::pin::pin!(fixture.key_for(KNOWN, at(0)));
+    assert!(matches!(
+        lookup.as_mut().poll(&mut context),
+        std::task::Poll::Ready(Ok(_))
+    ));
+}
+
 #[tokio::test]
 async fn known_kid_survives_an_outage_within_the_grace_only() {
-    let source = FakeSource::new();
-    let cache = cache();
-    cache.key_for(&source, KNOWN, at(0)).await.expect("prime");
-    source.down.store(true, Ordering::SeqCst);
+    let fixture = Fixture::new(FakeSource::open());
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    fixture.source.down.store(true, Ordering::SeqCst);
     let stale = TTL + at(1);
-    assert!(cache.key_for(&source, KNOWN, stale).await.is_ok());
-    assert!(cache.key_for(&source, KNOWN, stale + at(1)).await.is_ok());
-    assert_eq!(source.fetches(), 2, "stale refreshes respect the cooldown");
+    assert!(fixture.key_for(KNOWN, stale).await.is_ok());
+    assert!(fixture.key_for(KNOWN, stale + at(1)).await.is_ok());
+    assert_eq!(
+        fixture.source.fetches(),
+        2,
+        "stale refreshes respect the cooldown"
+    );
     let expired = TTL + GRACE;
-    assert!(cache.key_for(&source, KNOWN, expired).await.is_err());
+    assert!(fixture.key_for(KNOWN, expired).await.is_err());
 }
 
 #[tokio::test]
 async fn refresh_after_the_ttl_replaces_the_set() {
-    let source = FakeSource::new();
-    let cache = cache();
-    cache.key_for(&source, KNOWN, at(0)).await.expect("prime");
-    cache.key_for(&source, KNOWN, TTL).await.expect("refresh");
-    assert_eq!(source.fetches(), 2);
-    cache
-        .key_for(&source, KNOWN, TTL + at(1))
-        .await
-        .expect("fresh");
-    assert_eq!(source.fetches(), 2);
+    let fixture = Fixture::new(FakeSource::open());
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    fixture.key_for(KNOWN, TTL).await.expect("refresh");
+    assert_eq!(fixture.source.fetches(), 2);
+    fixture.key_for(KNOWN, TTL + at(1)).await.expect("fresh");
+    assert_eq!(fixture.source.fetches(), 2);
 }
 
 #[test]
@@ -167,26 +336,25 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     /// P-03: fetches per cooldown window stay bounded for any kid stream, and
     /// the known kid verifies throughout cooldowns and outages within the grace.
-    /// Guards: baukit_auth::verifier::jwks::JwksCache::claim_refresh
-    /// Mutant: crates/baukit-auth/src/verifier/jwks.rs: `*last = Some(now);` -> `*last = last.or(Some(now));`
+    /// Guards: baukit_auth::verifier::jwks::Flight::drop
+    /// Mutant: crates/baukit-auth/src/verifier/jwks.rs: `state.last_attempt = Some(ended);` -> `state.last_attempt = state.last_attempt.or(Some(ended));`
     #[test]
     fn fetches_are_bounded_and_known_kids_keep_verifying(steps in prop::collection::vec(step(), 1..200)) {
         let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
         runtime.block_on(async {
-            let source = FakeSource::new();
-            let cache = cache();
+            let fixture = Fixture::new(FakeSource::open());
             let mut now = Duration::ZERO;
-            cache.key_for(&source, KNOWN, now).await.expect("prime");
+            fixture.key_for(KNOWN, now).await.expect("prime");
             let mut last_success = now;
             for step in steps {
                 match step {
-                    Step::Outage(down) => source.down.store(down, Ordering::SeqCst),
+                    Step::Outage(down) => fixture.source.down.store(down, Ordering::SeqCst),
                     Step::Lookup { kid, advance } => {
                         now += Duration::from_secs(advance);
                         let kid = if kid % 4 == 0 { KNOWN.to_owned() } else { format!("k{kid}") };
-                        let before = source.fetches();
-                        let result = cache.key_for(&source, &kid, now).await;
-                        if source.fetches() > before && !source.down.load(Ordering::SeqCst) {
+                        let before = fixture.source.fetches();
+                        let result = fixture.key_for(&kid, now).await;
+                        if fixture.source.fetches() > before && !fixture.source.down.load(Ordering::SeqCst) {
                             last_success = now;
                         }
                         if kid == KNOWN && now < last_success + TTL + GRACE {
@@ -196,7 +364,7 @@ proptest! {
                 }
             }
             let windows = now.as_secs() / COOLDOWN.as_secs() + 1;
-            prop_assert!(source.fetches() <= 1 + windows, "{} fetches over {windows} windows", source.fetches());
+            prop_assert!(fixture.source.fetches() <= 1 + windows, "{} fetches over {windows} windows", fixture.source.fetches());
             Ok(())
         })?;
     }
@@ -204,19 +372,15 @@ proptest! {
 
 #[tokio::test]
 async fn expired_set_during_an_outage_refetches_once_per_cooldown() {
-    let source = FakeSource::new();
-    let cache = cache();
-    cache
-        .key_for(&source, KNOWN, Duration::ZERO)
-        .await
-        .expect("prime");
-    source.down.store(true, Ordering::SeqCst);
+    let fixture = Fixture::new(FakeSource::open());
+    fixture.key_for(KNOWN, Duration::ZERO).await.expect("prime");
+    fixture.source.down.store(true, Ordering::SeqCst);
     let expired = TTL + GRACE + Duration::from_secs(1);
     for offset in 0..5 {
         let now = expired + Duration::from_secs(offset);
-        assert!(cache.key_for(&source, KNOWN, now).await.is_err());
+        assert!(fixture.key_for(KNOWN, now).await.is_err());
     }
-    assert_eq!(source.fetches(), 2);
+    assert_eq!(fixture.source.fetches(), 2);
 }
 
 #[tokio::test]
@@ -225,32 +389,27 @@ async fn a_ttl_shorter_than_the_cooldown_still_refreshes_on_expiry() {
         .expect("config")
         .with_jwks_cache_ttl(Duration::from_secs(1))
         .expect("ttl");
-    let source = FakeSource::new();
-    let cache = JwksCache::new(JwksPolicy::from_config(&config));
-    cache.key_for(&source, KNOWN, at(0)).await.expect("prime");
-    cache.key_for(&source, KNOWN, at(2)).await.expect("stale");
-    assert_eq!(source.fetches(), 2);
+    let fixture = Fixture::with_policy(FakeSource::open(), JwksPolicy::from_config(&config));
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    fixture.key_for(KNOWN, at(2)).await.expect("stale");
+    assert_eq!(fixture.source.fetches(), 2);
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn fresh_cache_hit_after_cooldown_skips_fetch_records_metrics_and_tracks_time() {
+async fn fresh_cache_hit_after_cooldown_skips_fetch_records_metrics() {
     use metrics_util::debugging::DebuggingRecorder;
 
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let _guard = metrics::set_default_local_recorder(&recorder);
 
-    let source = FakeSource::new();
-    let cache = cache();
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    assert!(cache.now() > Duration::ZERO);
-
-    cache.key_for(&source, KNOWN, at(0)).await.expect("prime");
-    cache
-        .key_for(&source, KNOWN, COOLDOWN + at(1))
+    let fixture = Fixture::new(FakeSource::open());
+    fixture.key_for(KNOWN, at(0)).await.expect("prime");
+    fixture
+        .key_for(KNOWN, COOLDOWN + at(1))
         .await
         .expect("fresh hit past cooldown");
-    assert_eq!(source.fetches(), 1);
+    assert_eq!(fixture.source.fetches(), 1);
 
     let metrics = snapshotter.snapshot().into_vec();
     let results: std::collections::BTreeSet<String> = metrics

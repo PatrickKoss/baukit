@@ -559,8 +559,8 @@ impl OidcConfig {
 
     /// Sets the minimum time between JWKS refetches caused by an unknown `kid`.
     ///
-    /// The cooldown is global, so a stream of random key IDs costs at most one
-    /// fetch per cooldown. Defaults to 30 seconds.
+    /// The cooldown is global and counts from the end of the last fetch, so a
+    /// stream of random key IDs costs at most one fetch per cooldown. Defaults to 30 seconds.
     ///
     /// # Errors
     ///

@@ -167,7 +167,11 @@ grace (one hour, `with_jwks_stale_grace` or `with_jwks_stale_window`). Known key
 ids never wait on a fetch. Past the TTL one request refreshes the set and every
 other request keeps using the stale keys. An unknown key id forces a refresh at
 most once per cooldown across all key ids (30 seconds,
-`with_jwks_refresh_cooldown`) and otherwise fails with `UnknownKeyId`. Once the
+`with_jwks_refresh_cooldown`) and otherwise fails with `UnknownKeyId`. The
+cooldown counts from the end of the last fetch. A fetch runs in its own task, so
+a client that disconnects does not stop it, and a request that needs its result
+waits for it. When it fails, those waiting requests get an error where
+`is_unavailable()` is true. Once the
 grace has passed and the issuer is still down, verification fails with an error
 where `is_unavailable()` is true, which the extractor answers with
 `503 unavailable`. `auth_key_cache_requests_total{source="oidc",result}`
