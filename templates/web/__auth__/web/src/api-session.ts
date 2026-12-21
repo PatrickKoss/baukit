@@ -1,6 +1,6 @@
 let confirmedProfileId: string | undefined;
 
-/** Stamps API requests with the confirmed profile so stale 401s cannot sign out a newer one. */
+/** Binds API requests to the confirmed profile, so none goes out with the token of a newer one. */
 export function setApiSessionSubject(profileId: string | undefined): void {
   confirmedProfileId = profileId;
 }

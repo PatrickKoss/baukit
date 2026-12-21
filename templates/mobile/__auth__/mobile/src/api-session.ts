@@ -1,6 +1,6 @@
 let confirmedProfileId: string | undefined;
 
-/** Stamps API requests with the confirmed profile so stale 401s cannot sign out a newer one. */
+/** Remembers the confirmed profile that local data must match before it syncs. */
 export function setApiSessionSubject(profileId: string | undefined): void {
   confirmedProfileId = profileId;
 }
