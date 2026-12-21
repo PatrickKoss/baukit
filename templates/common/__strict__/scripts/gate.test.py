@@ -1439,6 +1439,32 @@ class ProcessTreeTests(unittest.TestCase):
             shell.wait(timeout=5)
             self.assertTrue(cleaned.exists())
 
+    def test_end_process_trees_signals_each_process_of_a_group_once(self):
+        def react_after(send):
+            def send_and_let_the_process_react(pid, signum):
+                send(pid, signum)
+                time.sleep(0.1)
+
+            return send_and_let_the_process_react
+
+        with tempfile.TemporaryDirectory() as directory:
+            ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
+            script = (
+                f"trap 'trap - TERM; sleep 1; touch {cleaned}; exit 143' TERM; "
+                f"touch {ready}; while :; do sleep 0.05; done"
+            )
+            shell = subprocess.Popen(["sh", "-c", script], start_new_session=True)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.05)
+            with (
+                unittest.mock.patch.object(gate.os, "kill", react_after(os.kill)),
+                unittest.mock.patch.object(gate.os, "killpg", react_after(os.killpg)),
+            ):
+                gate.end_process_trees([shell.pid], 10)
+            self.assertEqual(shell.wait(timeout=5), 143)
+            self.assertTrue(cleaned.exists())
+
     def test_end_process_trees_kills_a_cleanup_that_outlives_the_grace(self):
         with tempfile.TemporaryDirectory() as directory:
             ready, pid = Path(directory) / "ready", Path(directory) / "pid"

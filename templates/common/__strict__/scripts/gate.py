@@ -1738,19 +1738,31 @@ def signal_all(pids: list[int], signum: int) -> None:
             os.kill(pid, signum)
 
 
+@contextlib.contextmanager
+def stopped(groups: set[int]) -> Iterator[None]:
+    """Stop the process groups, so that no process forks away or reacts between two signals."""
+    signal_groups(groups, signal.SIGSTOP)
+    try:
+        yield
+    finally:
+        signal_groups(groups, signal.SIGCONT)
+
+
 def end_process_trees(roots: list[int], grace: float) -> None:
     """SIGTERM every process under the roots and their process groups, then SIGKILL stragglers.
 
     A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
     trap, so it gets the whole grace. A shell gets its signal before its child: once the child is
-    gone, the shell may exit without having run its trap.
+    gone, the shell may exit without having run its trap. Each process gets one SIGTERM, because a
+    second one kills a trap that put the default action back before it cleans up.
     """
     own_pgrp = os.getpgrp()
-    parents, pgids = live_processes()
+    _, pgids = live_processes()
     groups = {root for root in roots if pgids.get(root) == root and root != own_pgrp}
-    tree = tree_of(roots, parents) | group_members(groups, pgids)
-    signal_groups(groups, signal.SIGTERM)
-    signal_all(parents_first(tree, parents), signal.SIGTERM)
+    with stopped(groups):
+        parents, pgids = live_processes()
+        tree = tree_of(roots, parents) | group_members(groups, pgids)
+        signal_all(parents_first(tree, parents), signal.SIGTERM)
     deadline = time.monotonic() + grace
     parents, pgids = live_processes()
     tree = tree_of(list(tree), parents) | group_members(groups, pgids)
