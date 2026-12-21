@@ -69,23 +69,57 @@ pub struct Product {
     pub mutate_export: AtomicBool,
     pub fail_resolve: AtomicBool,
     pub fail_subject: AtomicBool,
-    /// The next hook call ends the lent transaction and returns `Ok`.
-    pub end_transaction: AtomicBool,
+    /// This hook call, counted from the next one as 1, ends the lent transaction and returns `Ok`.
+    end_on_call: std::sync::Mutex<Option<(usize, End)>>,
 }
 
 impl Product {
-    fn end_when_told(&self, connection: &mut PgConnection) {
-        if self.end_transaction.swap(false, Ordering::SeqCst) {
-            end_lent_transaction(connection);
+    pub fn end_on_call(&self, call: usize, end: End) {
+        *self.end_on_call.lock().expect("no test panicked") = Some((call, end));
+    }
+
+    async fn end_when_told(&self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+        let told = {
+            let mut slot = self.end_on_call.lock().expect("no test panicked");
+            match *slot {
+                Some((1, end)) => {
+                    *slot = None;
+                    Some(end)
+                }
+                Some((calls, end)) => {
+                    *slot = Some((calls - 1, end));
+                    None
+                }
+                None => None,
+            }
+        };
+        match told {
+            Some(end) => end.run(connection).await,
+            None => Ok(()),
         }
     }
 }
 
-/// Drops a nested `begin` before its answer, as a timeout does. sqlx then rolls back twice.
-pub fn end_lent_transaction(connection: &mut PgConnection) {
-    let mut context = Context::from_waker(Waker::noop());
-    while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
-        assert!(answered.is_ok());
+/// How a hook ends the transaction it was lent.
+#[derive(Clone, Copy, Debug)]
+pub enum End {
+    /// Drops a nested `begin` before its answer, as a timeout does. sqlx then rolls back twice.
+    DroppedBegin,
+    Sql(&'static str),
+}
+
+impl End {
+    pub async fn run(self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+        match self {
+            Self::DroppedBegin => {
+                let mut context = Context::from_waker(Waker::noop());
+                while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
+                    assert!(answered.is_ok());
+                }
+                Ok(())
+            }
+            Self::Sql(sql) => sqlx::raw_sql(sql).execute(connection).await.map(drop),
+        }
     }
 }
 
@@ -109,7 +143,7 @@ impl DataSubjectProduct for Product {
         .bind(hashes)
         .fetch_all(&mut *connection)
         .await?;
-        self.end_when_told(connection);
+        self.end_when_told(connection).await?;
         Ok(rows
             .into_iter()
             .map(|(subject_id, authentication_subject)| LocalSubject {
@@ -135,7 +169,7 @@ impl DataSubjectProduct for Product {
             .execute(&mut *connection)
             .await?
             .rows_affected();
-        self.end_when_told(connection);
+        self.end_when_told(connection).await?;
         if self.fail_subject.load(Ordering::SeqCst) && subject.subject_id == "internal-restricted" {
             return Err(sqlx::Error::Protocol("restricted@example.invalid".into()));
         }
@@ -185,7 +219,7 @@ impl DataSubjectExportProduct for Product {
         if self.fail_export.load(Ordering::SeqCst) && subject.subject_id == "internal-restricted" {
             return Err(sqlx::Error::Protocol("restricted@example.invalid".into()));
         }
-        self.end_when_told(connection);
+        self.end_when_told(connection).await?;
         let Some(id) = id else {
             return Ok(vec![]);
         };

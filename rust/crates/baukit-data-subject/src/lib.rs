@@ -6,6 +6,8 @@
 
 pub mod codes;
 pub mod consent;
+#[cfg(any(feature = "consent", feature = "server"))]
+mod lent;
 mod portable;
 mod receipt;
 #[cfg(feature = "server")]
