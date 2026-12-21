@@ -41,6 +41,8 @@ export interface AuthSession {
   readonly partition: CachePartition | undefined;
   readonly signIn: () => Promise<void>;
   readonly signOut: () => Promise<void>;
+  /** True while `signOut` waits for the server, which can take most of a minute. */
+  readonly signingOut: boolean;
   readonly markSignedOut: () => void;
 }
 
@@ -209,11 +211,13 @@ function partitionOf(
     : undefined;
 }
 
-function signInActions(
+function useSignInActions(
   setAuthError: (message: string | undefined) => void,
   onSignedOut: () => Promise<void>,
-): Pick<AuthSession, 'signIn' | 'signOut'> {
+): Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> {
+  const [signingOut, setSigningOut] = useState(false);
   return {
+    signingOut,
     signIn: async () => {
       setAuthError(undefined);
       try {
@@ -224,10 +228,13 @@ function signInActions(
     },
     signOut: async () => {
       setAuthError(undefined);
+      setSigningOut(true);
       try {
         await authClient.signOut({ onSignedOut });
       } catch (cause) {
         setAuthError(reportedMessage(cause, 'Could not sign out. You are still signed in.'));
+      } finally {
+        setSigningOut(false);
       }
     },
   };
@@ -289,6 +296,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
       setAuthError(reportedMessage(cause, 'Could not close local account data.'));
     }
   };
+  const actions = useSignInActions(setAuthError, closeAccount);
   return {
     authenticated,
     sessionExpiredReason,
@@ -301,6 +309,6 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     localData,
     partition,
     markSignedOut,
-    ...signInActions(setAuthError, closeAccount),
+    ...actions,
   };
 }

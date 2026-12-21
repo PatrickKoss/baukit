@@ -16,6 +16,7 @@ const flush = () =>
     setTimeout(resolve, 0);
   });
 
+type Logout = BrowserProviderClient['logout'];
 type ExpiredListener = Parameters<BrowserProviderClient['subscribeSessionExpired']>[0];
 
 function fakeProvider() {
@@ -30,7 +31,10 @@ function fakeProvider() {
       expired.add(listener);
       return () => expired.delete(listener);
     }),
-    logout: jest.fn<Promise<boolean>, []>(() => Promise.resolve(true)),
+    logout: jest.fn<ReturnType<Logout>, Parameters<Logout>>((options) => {
+      options?.onSignedOut?.();
+      return Promise.resolve(true);
+    }),
     clearSession: jest.fn(),
   };
   const expire = (reason: string) => {
@@ -249,6 +253,23 @@ describe('browserSignInClient', () => {
 
     await client.signOut();
     expect(client.session()).toBeUndefined();
+  });
+
+  it('keeps the account that signed in while the one before was signing out', async () => {
+    const { provider, expire } = fakeProvider();
+    const client = browserSignInClient(() => provider);
+    client.subscribeSessionExpired(jest.fn());
+    await client.initialize();
+    provider.logout.mockImplementationOnce(async () => {
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+      expire('account_changed');
+      await flush();
+      return false;
+    });
+
+    await expect(client.signOut()).resolves.toEqual({ providerLogout: 'unavailable' });
+
+    expect(client.session()?.subject).toBe('user_2');
   });
 
   it('names the erased profile of the provider event', () => {

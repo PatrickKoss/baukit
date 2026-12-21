@@ -60,6 +60,42 @@ it('says that the sign-out failed and keeps the preferences of the account', asy
   expect(resetPreferenceIdentity).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['en', 'Sign out', 'Signing out…'],
+  ['de', 'Abmelden', 'Du wirst abgemeldet…'],
+] as const)('shows a running sign-out and starts no second one (%s)', async (language, name, running) => {
+  await initializeI18n(language);
+  let finish: (value: { providerLogout: 'completed' }) => void = () => undefined;
+  signOut.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await render(<ProfileScreen />);
+
+  await fireEvent.press(screen.getByRole('button', { name }));
+  const button = screen.getByRole('button', { name: running });
+  expect(button).toBeDisabled();
+  await fireEvent.press(button);
+  expect(signOut).toHaveBeenCalledTimes(1);
+
+  await act(() => {
+    finish({ providerLogout: 'completed' });
+  });
+  expect(screen.getByRole('button', { name })).toBeEnabled();
+});
+
+it('disables the menu entry while another screen signs out', async () => {
+  jest.mocked(useAuth).mockReturnValue({ ...useAuth(), signingOut: true });
+  const { result } = await renderHook(() => useProfileMenu());
+  expect(result.current.signingOut).toBe(true);
+  expect(result.current.profile.menu?.at(-1)).toMatchObject({
+    label: 'Signing out…',
+    disabled: true,
+  });
+});
+
 it('lists the profile and the settings before sign out', async () => {
   const { result } = await renderHook(() => useProfileMenu());
   expect(result.current.profile.menu?.map(({ label }) => label)).toEqual([

@@ -119,6 +119,9 @@ import { signInAdapter } from './sign-in/local';
 {% endif %}
 export const authClient = signInAdapter.client;
 
+/** `anotherSignedIn` says that another account signed in during the sign-out and stays signed in. */
+export type SignOutOutcome = SignOutResult & { readonly anotherSignedIn?: true };
+
 export interface ProductAuth {
   readonly accessToken?: string;
   readonly subject?: string;
@@ -135,7 +138,9 @@ export interface ProductAuth {
   /** Passes the app's theme to the login page so it opens in the same mode. */
   readonly signIn: (appearance?: ThemePreference) => Promise<SignInOutcome | undefined>;
   /** Resolves `undefined` when the account is still signed in. */
-  readonly signOut: () => Promise<SignOutResult | undefined>;
+  readonly signOut: () => Promise<SignOutOutcome | undefined>;
+  /** True while `signOut` waits for the provider, which can take most of a minute. */
+  readonly signingOut?: boolean;
 }
 
 const AuthContext = createContext<ProductAuth | undefined>(undefined);
@@ -262,7 +267,9 @@ function useAuthState(): ProductAuth {
   );
 
   const subject = session?.subject;
-  const signOut = useCallback(async (): Promise<SignOutResult | undefined> => {
+  const [signingOut, setSigningOut] = useState(false);
+  const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
+    setSigningOut(true);
     setNotice(({ erased, sessionExpiredReason }) => ({
       erased,
       ...(sessionExpiredReason === undefined ? {} : { sessionExpiredReason }),
@@ -271,12 +278,17 @@ function useAuthState(): ProductAuth {
       const result = await (subject === undefined
         ? authClient.signOut()
         : createAccountSession(authClient, subject).signOut());
-      const stillSignedIn =
-        result?.providerLogout === 'failed' && authClient.session() !== undefined;
-      return stillSignedIn ? undefined : result;
+      const signedIn = authClient.session();
+      if (result === undefined || signedIn === undefined) return result;
+      if (subject !== undefined && signedIn.subject !== subject) {
+        return { ...result, anotherSignedIn: true };
+      }
+      return result.providerLogout === 'failed' ? undefined : result;
     } catch (cause) {
       setNotice(withError(cause));
       return undefined;
+    } finally {
+      setSigningOut(false);
     }
   }, [setNotice, subject]);
 
@@ -292,5 +304,6 @@ function useAuthState(): ProductAuth {
     sessionExpired: notice.sessionExpiredReason !== undefined,
     signIn,
     signOut,
+    signingOut,
   };
 }

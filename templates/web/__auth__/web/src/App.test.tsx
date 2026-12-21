@@ -256,6 +256,30 @@ it('unbinds the requests before the page leaves at sign-out', async () => {
   expect(screen.queryByText(/Signed in as/u)).toBeNull();
 });
 
+it('shows a running sign-out and offers no second one', async () => {
+  await renderProfile('alice-profile');
+  const server = deferred<undefined>();
+  mocks.signOut.mockImplementation(async (options) => {
+    await server.promise;
+    await options?.onSignedOut?.();
+    return true;
+  });
+  const entry = () =>
+    mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
+
+  await pressSignOut();
+  expect(screen.getByText('Signing out…').getAttribute('role')).toBe('status');
+  expect(entry()).toMatchObject({ label: 'Signing out…', disabled: true });
+  expect(screen.getByText(/Signed in as/u)).toBeTruthy();
+
+  await act(async () => {
+    server.resolve(undefined);
+    await flush();
+  });
+  expect(screen.queryByText('Signing out…')).toBeNull();
+  expect(screen.queryByText(/Signed in as/u)).toBeNull();
+});
+
 it('stays signed in when the server does not end the session', async () => {
   const { unmount } = await renderProfile('alice-profile');
   mocks.signOut.mockRejectedValueOnce(new OidcError('logout_failed', { retryable: true }));

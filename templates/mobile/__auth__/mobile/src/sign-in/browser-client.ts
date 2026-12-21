@@ -11,7 +11,7 @@ export interface BrowserProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
-  logout(): Promise<boolean>;
+  logout(options?: { readonly onSignedOut?: () => void }): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
 
@@ -122,8 +122,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     },
     signOut: async () => {
       try {
-        const leaving = await provider().logout();
-        endSession();
+        const leaving = await provider().logout({ onSignedOut: endSession });
         return { providerLogout: leaving ? 'completed' : 'unavailable' };
       } catch {
         return { providerLogout: 'failed' };

@@ -32,4 +32,15 @@ describe('preference sign-out', () => {
 
     expect(resetPreferenceIdentity).not.toHaveBeenCalled();
   });
+
+  it('keeps the preferences of an account that signed in meanwhile', async () => {
+    const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
+
+    await signOutWithPreferenceReset({
+      resetPreferenceIdentity,
+      signOut: () => Promise.resolve({ providerLogout: 'unavailable', anotherSignedIn: true }),
+    });
+
+    expect(resetPreferenceIdentity).not.toHaveBeenCalled();
+  });
 });

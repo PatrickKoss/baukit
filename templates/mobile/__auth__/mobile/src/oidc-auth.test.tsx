@@ -308,6 +308,35 @@ describe('useAuth', () => {
     expect(stillSignedIn).toBeUndefined();
   });
 
+  it('shows a running sign-out and an account that signed in meanwhile', async () => {
+    client.initialize.mockResolvedValue(session());
+    client.session.mockReturnValue(session());
+    const { result } = await renderAuth();
+    let answer: (value: { providerLogout: 'unavailable' }) => void = () => undefined;
+    client.signOut.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    let signOut: ReturnType<typeof result.current.signOut> = Promise.resolve(undefined);
+
+    await act(() => {
+      signOut = result.current.signOut();
+    });
+    expect(result.current.signingOut).toBe(true);
+    client.session.mockReturnValue(session({ subject: 'subject-456' }));
+    await act(() => {
+      answer({ providerLogout: 'unavailable' });
+    });
+
+    await expect(signOut).resolves.toEqual({
+      providerLogout: 'unavailable',
+      anotherSignedIn: true,
+    });
+    expect(result.current.signingOut).toBe(false);
+  });
+
   it('keeps an account that signed in while the old one was signing out', async () => {
     client.initialize.mockResolvedValue(session());
     const { result } = await renderAuth();
