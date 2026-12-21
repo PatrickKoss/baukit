@@ -26,6 +26,10 @@ TraceSchema ==
      RequestStarted |-> [args |-> {"request", "subject"}, state |-> {}],
      RequestSent |-> [args |-> {"request", "token"}, state |-> {}],
      RequestServed |-> [args |-> {"request"}, state |-> {}],
+     RequestUnavailable |-> [args |-> {"request"}, state |-> {}],
+     RecoveryAsked |-> [args |-> {"request"}, state |-> {}],
+     SubjectShown |-> [args |-> {"subject"}, state |-> {}],
+     SubjectHidden |-> [args |-> {}, state |-> {}],
      RequestDenied |-> [args |-> {"request"}, state |-> {}],
      RequestFailed |-> [args |-> {"request"}, state |-> {}],
      RequestRefused |-> [args |-> {"request"}, state |-> {}],
@@ -177,6 +181,15 @@ IsRequestStarted ==
     /\ token = logline.args.subject
     /\ BeginRequest(logline.args.request)
 
+IsSubjectShown ==
+    /\ IsEvent("SubjectShown")
+    /\ token = logline.args.subject
+    /\ ShowSubject
+
+IsSubjectHidden ==
+    /\ IsEvent("SubjectHidden")
+    /\ HideSubject
+
 \* The request arrived at the server with the token of this account.
 IsRequestSent ==
     /\ IsEvent("RequestSent")
@@ -191,6 +204,15 @@ IsRequestDenied ==
     /\ IsEvent("RequestDenied")
     /\ DenyRequest(logline.args.request)
 
+IsRequestUnavailable ==
+    /\ IsEvent("RequestUnavailable")
+    /\ RetryRequest(logline.args.request)
+
+\* The runtime called onUnauthorized for the request.
+IsRecoveryAsked ==
+    /\ IsEvent("RecoveryAsked")
+    /\ RecoverRequest(logline.args.request)
+
 \* The caller got the 401, or account_changed.
 IsRequestFailed ==
     /\ IsEvent("RequestFailed")
@@ -200,22 +222,31 @@ IsRequestRefused ==
     /\ IsEvent("RequestRefused")
     /\ RefuseRequest(logline.args.request)
 
-\* The steps on the device before a request leaves it.
+\* The steps on the device before a request leaves it or its caller gets an error.
 SilentRequestStep ==
-    /\ Next1("RequestSent")
-    /\ LET r == logline.args.request IN Silent(ReplayRequest(r) \/ TakeToken(r))
+    /\ l \in 1..Len(TraceLog)
+    /\ LET r == logline.args.request IN
+       \/ /\ logline.event \in {"RequestSent", "RequestFailed", "RequestRefused"}
+          /\ Silent(ReplayRequest(r))
+       \/ /\ logline.event = "RequestSent"
+          /\ Silent(TakeToken(r))
 
 RequestTraceNext ==
     \/ IsRequestStarted
     \/ IsRequestSent
     \/ IsRequestServed
     \/ IsRequestDenied
+    \/ IsRequestUnavailable
+    \/ IsRecoveryAsked
+    \/ IsSubjectShown
+    \/ IsSubjectHidden
     \/ IsRequestFailed
     \/ IsRequestRefused
     \/ SilentRequestStep
 
 TraceNext ==
-    \/ (LifecycleNext \/ AccountNext) /\ UNCHANGED <<Following, Asked>>
+    \/ LifecycleNext /\ UNCHANGED <<Following, Asked>>
+    \/ AccountNext /\ shown' = None /\ UNCHANGED <<Following, req, badRequest>>
     \/ ServiceTraceNext
     \/ RequestTraceNext
 

@@ -6,13 +6,14 @@
 \* Guards: typescript/packages/purchases-core
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `IF Design = "fixed" THEN s ELSE lastSel` -> `IF Design = "fixed" THEN lastSel ELSE lastSel`
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Design = "fixed" => i = 1 /\ Allowed` -> `Design = "fixed" => Allowed`
-\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `BindRequests => token = req[r].owner` -> `BindRequests => TRUE`
-\* Synced: a6ef6c947140a502db0f3f04ddbbc767017c4f40
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `Another(r) == BindRequests /\` -> `Another(r) == FALSE /\`
+\* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) => t # None /\ t = req[r].carries` -> `AskTokens(r) => t # None`
+\* Synced: a198f37bb4e0ef52b86a7054656cd59f30950e76
 (* One device, several tabs sharing a session token, a lifecycle in the tab
    under test, per-subject partitions with an outbox, and server-side erasure.
    Next to it the services that follow the signed-in account: the store user,
    the push registration and the analytics identity. And the API requests that
-   a screen starts for an account and api-runtime repeats after a 401.
+   a screen starts for an account and api-runtime repeats after a 401 or a 503.
    See README.md for the mapping to the TypeScript packages. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -31,7 +32,8 @@ ASSUME BindRequests \in BOOLEAN
 
 None == "none"
 NoReq == [subj |-> None, gen |-> 0]
-Idle == [owner |-> None, phase |-> "idle", carries |-> None, replayed |-> FALSE]
+Idle == [owner |-> None, seen |-> None, phase |-> "idle", carries |-> None,
+         retried |-> FALSE, replayed |-> FALSE]
 
 VARIABLES
     token,        \* the shared session: subject or None (other tabs replace it)
@@ -59,11 +61,12 @@ VARIABLES
     orphan,       \* service -> an unregister could not remove the user
     badCall,      \* a call of one account carried another account's token
     badSignOut,   \* the sign-out of one account ended another account's session
-    req,          \* request -> [owner, phase, carries, replayed], see BeginRequest
+    shown,        \* the subject the app gives api-runtime: token, or None
+    req,          \* request -> [owner, seen, phase, carries, ...], see BeginRequest
     badRequest    \* a request went out with another account's token
 
 Following == <<owner, user, starting, calls, started, orphan, badCall>>
-Asked == <<req, badRequest>>
+Asked == <<shown, req, badRequest>>
 Device == <<token, gen, active, lastSel, pending, partition, outbox, serverErased,
             erasedMark, erasingMem, erasedByMe, inflight, adopt, badPush, badErase,
             pushAfterErase, badDelete, badSignOut>>
@@ -72,7 +75,7 @@ local == <<Device, Asked>>
 vars == <<token, gen, active, lastSel, pending, partition, outbox, serverErased,
           erasedMark, erasingMem, erasedByMe, inflight, adopt, badPush, badErase,
           pushAfterErase, badDelete, owner, user, starting, calls, started,
-          orphan, badCall, badSignOut, req, badRequest>>
+          orphan, badCall, badSignOut, shown, req, badRequest>>
 
 Init ==
     /\ token = None /\ gen = 0
@@ -93,7 +96,7 @@ Init ==
     /\ started = [v \in Services |-> {}]
     /\ orphan = [v \in Services |-> FALSE]
     /\ badCall = FALSE /\ badSignOut = FALSE
-    /\ req = [r \in Requests |-> Idle] /\ badRequest = FALSE
+    /\ shown = None /\ req = [r \in Requests |-> Idle] /\ badRequest = FALSE
 
 Flags == <<badPush, badErase, pushAfterErase, badDelete, badSignOut>>
 Erasure == <<erasingMem, erasedByMe>>
@@ -387,70 +390,114 @@ ServiceNext ==
 ServiceSpec == Init /\ [][ServiceNext]_vars
 
 (* The API requests share only the token with the other parts, so RequestSpec
-   checks them alone. A bound request goes on only while its account is signed
-   in. *)
+   checks them alone. The runtime sees shown, never token. The app unsets it
+   while it does not know whose token it has. A bound request stops when
+   another account is shown. While nothing was or is shown, only the tokens of
+   a replay can tell the accounts apart. *)
 
-MayGoOn(r) == BindRequests => token = req[r].owner
+Another(r) == BindRequests /\ shown \notin {None, req[r].seen} /\ req[r].seen # None
+Unknown(r) == shown = None \/ req[r].seen = None
+AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)
 Move(r, phase) == req' = [req EXCEPT ![r].phase = phase]
+
+\* The app shows the subject of the session, or unsets it when a renewed token
+\* needs a new confirmation.
+ShowSubject ==
+    /\ token # None /\ shown = None
+    /\ shown' = token
+    /\ UNCHANGED <<Following, Device, req, badRequest>>
+
+HideSubject ==
+    /\ shown # None
+    /\ shown' = None
+    /\ UNCHANGED <<Following, Device, req, badRequest>>
 
 \* A screen starts request r for the signed-in account.
 BeginRequest(r) ==
     /\ req[r].phase = "idle" /\ token # None
-    /\ req' = [req EXCEPT ![r].owner = token, ![r].phase = "asking"]
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ req' = [req EXCEPT ![r].owner = token, ![r].seen = shown, ![r].phase = "asking"]
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The token provider answers with the token of the signed-in account, or with
-\* none when the session it was asked for has ended.
+\* What the token provider may answer. The runtime asks for the first token in
+\* the tick in which the request starts. When no subject can tell the accounts
+\* apart, the provider has to answer for the session it was asked in.
+Answers(r) == IF ~req[r].replayed /\ Unknown(r) THEN {req[r].owner, None} ELSE {token, None}
+
 \* trace: not observed (nothing leaves the device; SilentRequestStep takes it)
 TakeToken(r) ==
-    /\ req[r].phase = "asking" /\ MayGoOn(r)
-    /\ \E t \in {token, None} :
-           req' = [req EXCEPT ![r].carries = t, ![r].phase = "ready"]
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ req[r].phase = "asking" /\ ~Another(r)
+    /\ \E t \in Answers(r) :
+           /\ AskTokens(r) => t # None /\ t = req[r].carries
+           /\ req' = [req EXCEPT ![r].carries = t, ![r].phase = "ready"]
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
 SendRequest(r) ==
-    /\ req[r].phase = "ready" /\ MayGoOn(r)
+    /\ req[r].phase = "ready" /\ ~Another(r)
     /\ Move(r, "sent")
     /\ badRequest' = (badRequest \/ req[r].carries \notin {None, req[r].owner})
-    /\ UNCHANGED <<Following, Device>>
+    /\ UNCHANGED <<Following, Device, shown>>
 
 ServeRequest(r) ==
     /\ req[r].phase = "sent"
     /\ Move(r, "served")
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
+
+\* The server answers 503. The runtime sends the same request again after a wait.
+RetryRequest(r) ==
+    /\ req[r].phase = "sent" /\ ~req[r].retried
+    /\ req' = [req EXCEPT ![r].phase = "ready", ![r].retried = TRUE]
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
 \* The server answers 401, because the token has expired.
 DenyRequest(r) ==
     /\ req[r].phase = "sent"
     /\ Move(r, "denied")
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* onUnauthorized refreshed the token and asks for the one replay.
+\* The runtime calls onUnauthorized, only while the subject is what it was.
+RecoverRequest(r) ==
+    /\ req[r].phase = "denied" /\ ~req[r].replayed
+    /\ BindRequests => shown = req[r].seen
+    /\ Move(r, "recovering")
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
+
+\* onUnauthorized asks for the one replay.
 \* trace: not observed (nothing leaves the device; SilentRequestStep takes it)
 ReplayRequest(r) ==
-    /\ req[r].phase = "denied" /\ ~req[r].replayed /\ MayGoOn(r)
-    /\ req' = [req EXCEPT ![r].phase = "asking", ![r].replayed = TRUE]
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ req[r].phase = "recovering" /\ ~Another(r)
+    /\ req' = [req EXCEPT ![r].phase = "asking", ![r].replayed = TRUE, ![r].retried = FALSE]
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
-\* The replay was denied too, or onUnauthorized has no new token. The caller
-\* gets the 401.
+\* The caller gets the 401: no recovery, a second 401, or a replay whose old or
+\* new token names no account.
 FailRequest(r) ==
-    /\ req[r].phase = "denied" /\ MayGoOn(r)
+    /\ ~Another(r)
+    /\ \/ req[r].phase \in {"denied", "recovering"}
+       \/ req[r].phase = "asking" /\ AskTokens(r)
     /\ Move(r, "failed")
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
 \* The caller gets account_changed.
 RefuseRequest(r) ==
-    /\ req[r].phase \in {"asking", "ready", "denied"} /\ ~MayGoOn(r)
+    /\ \/ req[r].phase \in {"asking", "ready", "denied", "recovering"} /\ Another(r)
+       \/ /\ req[r].phase = "asking" /\ AskTokens(r)
+          /\ None \notin {token, req[r].carries} /\ token # req[r].carries
     /\ Move(r, "refused")
-    /\ UNCHANGED <<Following, Device, badRequest>>
+    /\ UNCHANGED <<Following, Device, shown, badRequest>>
 
 RequestStep(r) ==
-    \/ TakeToken(r) \/ SendRequest(r) \/ ServeRequest(r) \/ DenyRequest(r)
-    \/ ReplayRequest(r) \/ FailRequest(r) \/ RefuseRequest(r)
+    \/ TakeToken(r) \/ SendRequest(r) \/ ServeRequest(r) \/ RetryRequest(r)
+    \/ DenyRequest(r) \/ RecoverRequest(r) \/ ReplayRequest(r)
+    \/ FailRequest(r) \/ RefuseRequest(r)
+
+\* The app unsets the subject in the tick in which the session changes.
+SwitchSession ==
+    /\ (\E s \in Subjects : SignIn(s)) \/ SignOut
+    /\ shown' = None
+    /\ UNCHANGED <<Following, req, badRequest>>
 
 RequestNext ==
-    \/ ((\E s \in Subjects : SignIn(s)) \/ SignOut) /\ UNCHANGED <<Following, Asked>>
+    \/ SwitchSession \/ ShowSubject \/ HideSubject
     \/ \E r \in Requests : BeginRequest(r) \/ RequestStep(r)
 
 RequestSpec ==
