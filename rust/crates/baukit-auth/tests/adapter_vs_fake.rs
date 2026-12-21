@@ -15,9 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-#[path = "support/migrations.rs"]
-mod merged;
-use merged::migrations;
+use crate::merged::migrations;
 
 type TestError = Box<dyn Error + Send + Sync>;
 
