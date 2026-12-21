@@ -4918,7 +4918,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.9.1"
 }
 
-=== 376 web/pnpm-workspace.yaml
+=== 394 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -4929,6 +4929,7 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
@@ -7103,7 +7104,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1783 web/src/settings/copy.ts
+=== 2441 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -7113,6 +7114,11 @@ const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
   signingOut: 'Signing out…',
+  signOutFailed: 'Could not sign out. You are still signed in.',
+  signOutUnconfirmed:
+    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -7136,6 +7142,11 @@ const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
   signingOut: 'Du wirst abgemeldet…',
+  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
+  signOutUnconfirmed:
+    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

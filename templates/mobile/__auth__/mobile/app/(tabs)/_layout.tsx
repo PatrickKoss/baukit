@@ -13,12 +13,13 @@ import { useTheme } from '../../src/theme';
 export default function TabLayout(): ReactElement {
   const { theme } = useTheme();
   const { t } = useTranslation('settings');
-  const { profile, signOutFailed, signingOut } = useProfileMenu();
+  const { profile, signInStopped, signOutFailed, signingOut } = useProfileMenu();
+  const failure = signOutFailed ? 'signOutFailed' : 'signInStopped';
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
     <>
-      {signingOut || signOutFailed ? (
+      {signingOut || signOutFailed || signInStopped ? (
         <Text
           accessibilityRole={signingOut ? undefined : 'alert'}
           accessibilityLiveRegion="polite"
@@ -29,7 +30,7 @@ export default function TabLayout(): ReactElement {
             paddingTop: insets.top + theme.space.medium,
           }}
         >
-          {signingOut ? t('signingOut') : t('signOutFailed')}
+          {t(signingOut ? 'signingOut' : failure)}
         </Text>
       ) : null}
       <Tabs

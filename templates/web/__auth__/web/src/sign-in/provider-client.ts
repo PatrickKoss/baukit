@@ -7,6 +7,8 @@ import type { SignInPort } from './port';
 export interface ProviderClient {
   hasSession(): boolean;
   login(): Promise<void>;
+  /** Left out by the vendor SDKs, which do not tell. */
+  hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
@@ -25,6 +27,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
   return {
     providerLabel,
     hasSession: () => inBrowser() && client().hasSession(),
+    hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
     signIn: () => client().login(),
     signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),

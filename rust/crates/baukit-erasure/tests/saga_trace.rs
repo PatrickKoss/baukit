@@ -318,15 +318,9 @@ impl<'a> Saga<'a> {
     }
 
     fn enabled(&self) -> Vec<Step> {
-        let in_transaction = matches!(self.phase, Phase::Locked(..) | Phase::Erased(..));
         let mut steps = vec![Step::Erase];
-        // The model's fence time is the commit; the code's erased_at is the transaction
-        // start (now()). A login inside the transaction is not driven (README).
-        if !in_transaction {
-            steps.push(Step::Login);
-        }
         if self.parked.is_none() {
-            steps.push(Step::Request);
+            steps.extend([Step::Login, Step::Request]);
         }
         if self.worker_call.is_some() {
             steps.push(Step::Worker);

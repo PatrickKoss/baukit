@@ -1,13 +1,16 @@
 {% if context.pwa and not context.web %}import type { ClearSessionOptions, OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
+import { ignoreFailure } from '@baukit/async';
 
-import type { SignInClient } from './port';
+import { SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
 
 /** The calls shared by the `@baukit/auth-web` browser clients (OIDC session, Clerk, WorkOS). */
 export interface BrowserProviderClient {
   login(): Promise<void>;
+  /** Left out by the vendor SDKs, which do not tell. */
+  hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
@@ -87,8 +90,14 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
 
   return {
     session: current,
+    hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
     initialize: async () => {
-      await provider().handleCallback();
+      try {
+        await provider().handleCallback();
+      } catch (cause) {
+        await ignoreFailure(accessToken(), 'the stopped sign-in is the failure to report');
+        throw new SignInStoppedError({ cause });
+      }
       await accessToken();
       return current();
     },

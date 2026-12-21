@@ -53,8 +53,7 @@ async fn shared_server_fixtures_get_their_own_migrated_database()
 
     let name = database_name(first.connection_url())?;
     drop(first);
-    assert!(!database_exists(server.connection_url(), &name).await?);
-    Ok(())
+    wait_until_dropped(server.connection_url(), &name).await
 }
 
 #[cfg(feature = "sqlx-postgres")]
@@ -491,6 +490,17 @@ async fn database_exists(admin_url: &str, name: &str) -> Result<bool, sqlx::Erro
 }
 
 #[cfg(feature = "sqlx-postgres")]
+async fn wait_until_dropped(admin_url: &str, name: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let dropped = async {
+        while database_exists(admin_url, name).await? {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        Ok(())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), dropped).await?
+}
+
+#[cfg(feature = "sqlx-postgres")]
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn creates_and_drops_a_database_per_test() -> Result<(), Box<dyn std::error::Error>> {
@@ -515,7 +525,7 @@ async fn creates_and_drops_a_database_per_test() -> Result<(), Box<dyn std::erro
     let second_name = second.name().to_owned();
     let _open = sqlx::PgPool::connect(first.connection_url()).await?;
     first.drop_database().await?;
-    drop(second);
+    second.drop_database().await?;
 
     assert!(!database_exists(fixture.connection_url(), &first_name).await?);
     assert!(!database_exists(fixture.connection_url(), &second_name).await?);
@@ -535,7 +545,73 @@ async fn external_server_databases_are_dropped() -> Result<(), Box<dyn std::erro
 
     drop(database);
 
-    assert!(!database_exists(server.connection_url(), &name).await?);
+    wait_until_dropped(server.connection_url(), &name).await
+}
+
+#[cfg(feature = "sqlx-postgres")]
+fn stalled_login(database_url: &str) -> Result<std::net::TcpStream, Box<dyn std::error::Error>> {
+    use std::io::{Read as _, Write as _};
+
+    let url = reqwest::Url::parse(database_url)?;
+    let address = (
+        url.host_str().ok_or("missing host")?,
+        url.port().ok_or("missing port")?,
+    );
+    let mut stream = std::net::TcpStream::connect(address)?;
+    let mut startup = 196_608_u32.to_be_bytes().to_vec();
+    for text in [
+        "user",
+        url.username(),
+        "database",
+        url.path().trim_start_matches('/'),
+        "",
+    ] {
+        startup.extend_from_slice(text.as_bytes());
+        startup.push(0);
+    }
+    stream.write_all(&u32::try_from(startup.len() + 4)?.to_be_bytes())?;
+    stream.write_all(&startup)?;
+    let mut request = [0_u8; 1];
+    stream.read_exact(&mut request)?;
+    assert_eq!(&request, b"R", "the server asks for a password");
+    Ok(stream)
+}
+
+#[cfg(feature = "sqlx-postgres")]
+#[test]
+#[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
+fn a_background_login_does_not_hold_up_the_drop_of_a_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+    };
+    let outer = runtime()?;
+    let server = outer.block_on(own_postgres())?;
+
+    let test = runtime()?;
+    let (name, started) = test.block_on(async {
+        let database = PostgresTestDatabases::new(server.connection_url())
+            .create()
+            .await?;
+        let login = stalled_login(database.connection_url())?;
+        tokio::spawn(async move {
+            std::future::pending::<()>().await;
+            drop(login);
+        });
+        tokio::task::yield_now().await;
+        Ok::<_, Box<dyn std::error::Error>>((database.name().to_owned(), std::time::Instant::now()))
+    })?;
+    drop(test);
+
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "took {elapsed:?}"
+    );
+    assert!(!outer.block_on(database_exists(server.connection_url(), &name))?);
+    outer.block_on(async { drop(server) });
     Ok(())
 }
 

@@ -16,6 +16,7 @@ jest.mock('./theme', () => {
 });
 
 import SignInScreen from '../app/(auth)/sign-in';
+import { initializeI18n } from './localization/i18n';
 import { useSignInReturn } from './sign-in-return';
 
 const stored = new Map<string, string>();
@@ -43,7 +44,8 @@ async function startSignIn(url: string): Promise<void> {
   await page.unmount();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await initializeI18n('en');
   stored.clear();
   mockSignIn.mockResolvedValue({ status: 'redirecting' });
   jest.replaceProperty(Platform, 'OS', 'web');

@@ -57,7 +57,9 @@ while a key is prepared and keeps it, so the code takes a subset of the model's 
 
 A step can also end without a commit and without a crash: a database error, or a `KeyChangeLog` or `SealedRows`
 that ended the transaction. PostgreSQL releases the ring's row and the next pass reads the ring again. The key
-table and the rows are as before the step, so this leads to no state that the model does not reach.
+table and the rows are as before the step, so this leads to no state that the model does not reach. When the
+product sent `COMMIT` as SQL text, its step is committed, for a reseal with the rows done so far. The pass then
+stops as after a `Crash` that follows the commit.
 
 ## Transactions the code must use
 

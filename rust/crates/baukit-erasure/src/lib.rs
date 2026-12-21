@@ -10,6 +10,7 @@ mod hash;
 pub mod kernel;
 #[cfg(feature = "keycloak")]
 mod keycloak;
+mod lent;
 #[cfg(feature = "test-support")]
 mod memory;
 mod metrics;

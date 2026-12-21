@@ -25,6 +25,7 @@ export class ClerkNativeClient {
   private cleared = false;
   /** Counts sign-ins and clearings, so a token requested before one is dropped. */
   private transitions = 0;
+  private signIns = 0;
   private readonly listeners = new Set<(session: OidcSession | undefined) => void>();
   private readonly expired = new Set<(event: SessionExpiredEvent) => void>();
   private readonly ready: Promise<void>;
@@ -101,6 +102,7 @@ export class ClerkNativeClient {
     if (!(await this.port.signIn())) return { status: 'cancelled', reason: 'cancel' };
     this.cleared = false;
     this.transitions += 1;
+    this.signIns += 1;
     await this.accessToken({ forceRefresh: true });
     if (this.current === undefined) throw new OidcError('authorization_failed');
     return { status: 'success', subject: this.current.subject };
@@ -114,19 +116,28 @@ export class ClerkNativeClient {
     return Promise.resolve();
   }
 
-  /** Ends the session at Clerk first. After `failed` the account is still signed in. */
+  /**
+   * Ends the session at Clerk first. After `failed` the account is still signed in. An account that
+   * signs in before Clerk answers stays signed in, whatever the result is.
+   */
   public async signOut(): Promise<SignOutResult> {
     await this.ready;
-    if (this.port !== undefined) {
-      this.transitions += 1;
-      try {
-        await this.port.signOut();
-      } catch {
-        return { providerLogout: 'failed' };
-      }
+    if (this.port === undefined) {
+      await this.clearSession();
+      return { providerLogout: 'unavailable' };
     }
-    await this.clearSession();
-    return { providerLogout: this.port === undefined ? 'unavailable' : 'completed' };
+    const { signIns } = this;
+    const subject = this.port.subject();
+    this.transitions += 1;
+    try {
+      await this.port.signOut();
+    } catch {
+      return { providerLogout: 'failed' };
+    }
+    const isReplaced =
+      this.signIns !== signIns || (this.current !== undefined && this.current.subject !== subject);
+    if (!isReplaced) await this.clearSession();
+    return { providerLogout: 'completed' };
   }
 
   private setSession(session: OidcSession | undefined): void {

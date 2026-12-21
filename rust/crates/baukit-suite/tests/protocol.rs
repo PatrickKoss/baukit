@@ -2048,7 +2048,7 @@ impl SuiteReplaySource for History {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let events: Vec<(String, String, jiff_sqlx::Timestamp, Value)> = sqlx::query_as("SELECT event_type,natural_key,occurred_at,payload FROM history_events WHERE owner_id=$1 AND occurred_at::date >= $2 ORDER BY occurred_at,natural_key")
             .bind(owner).bind(since.to_sqlx()).fetch_all(&mut *connection).await.map_err(|error| SuiteStoreError::Storage(error.to_string()))?;
-        self.ending.end(connection);
+        self.ending.stop(connection).await?;
         events
             .into_iter()
             .map(|(event_type, natural_key, occurred_at, payload)| {

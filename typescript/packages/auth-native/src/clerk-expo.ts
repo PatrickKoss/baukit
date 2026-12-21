@@ -28,11 +28,12 @@ export function createClerkExpoClient(
           return signedIn;
         },
         signOut: async () => {
-          held = clerk.session ?? held;
+          const leaving = clerk.session ?? held;
+          held = leaving;
           await clerk.signOut();
           const unreachable = clerk.client.signedInSessions.length > 0;
           if (unreachable) throw new Error('Clerk did not end the session.');
-          held = undefined;
+          if (held === leaving) held = undefined;
         },
       });
     }, [isLoaded, clerk, startHostedAuth]);

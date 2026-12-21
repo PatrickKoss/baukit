@@ -9,9 +9,10 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 
 | Model | Code (`typescript/packages`) |
 |---|---|
-| `SignIn`, `SignOut` | a sign-in or sign-out in any tab; the token changes now and the broadcast arrives later |
+| `SignIn`, `SignOut` | a sign-in or sign-out in any tab; the token changes now and the broadcast arrives later. A sign-out counts once the client dropped its session. One that failed leaves the account signed in and takes no step |
 | `Deliver` | the tab applying the broadcast: `ScopedPersistenceLifecycle.selectSubject` or `clear` (`data-contracts/src/scoped-lifecycle.ts`) |
-| `Request`, `Respond` | `api-runtime/src/fetch.ts`; a 401 `profile_erased` fires `onProfileErased`, the template calls `handleProfileErased` and `clearSession` |
+| `Request`, `Respond` | `api-runtime/src/fetch.ts`; a 401 `profile_erased` fires `onProfileErased`, the template calls `clearSession` with the erased profile, and the event of the ended session leads to `handleProfileErased` |
+| the stale check of `Respond` | `RequestAccount.isRefusalOfCurrentProfile` (`api-runtime/src/account.ts`) |
 | `handleProfileErased` (current) | erases `lastSelectedPartition`, with no subject and no session check |
 | `Recheck`, `Push` | `recheckServerSubjectBeforeSyncAdoption` then `adopt()` (`data-contracts/src/identity.ts`); the push reads the token at send time |
 | `EraseStart`, `EraseServerCall`, `EraseLocalDelete` | `data-contracts/src/erasure.ts`: stop sync, server erase, local delete; today the erased flag lives in memory |
@@ -20,7 +21,7 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `Start`, `End` | `PurchaseSession.start` and `end` (`purchases-core/src/session.ts`), `PushRegistration.register` and `unregister`, `AccountAnalytics.identify` and `reset` (`auth-native/src`) |
 | `Prepare`, `Refuse` | the entitlement, the device token or the analytics client arrives, or the account session refuses the token |
 | `Send`, `Finish`, `Drop` | `createCallQueue` (`async/src/call-queue.ts`): a call leaves, the service has done it, or its account no longer owns the service |
-| `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for |
+| `LateSignOut` | `AuthClient.signOut` or `clearSession` that the previous account asked for, and the late answer to `ClerkNativeClient.signOut` (`auth-native/src/clerk.ts`) |
 | `ShowSubject`, `HideSubject` | the app sets the value of `sessionSubject`, or unsets it while the session changed or a renewed token waits for its confirmation |
 | `BeginRequest`, `TakeToken`, `SendRequest` | `runFetch`, `decorateRequest` and `sendAttempt` (`api-runtime/src/fetch.ts`): `sessionSubject` read at the start, the token provider's answer, the request leaves |
 | `RetryRequest` | a 503, a wait, and the same request again |
@@ -30,8 +31,8 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens |
 | `Another`, `AskTokens` | `RequestAccount.requireSame` and `requireSameForReplay` (`api-runtime/src/account.ts`) |
 
-Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime stamps each
-request with the session generation and drops signals from an older one; adopt is bound to the generation
+Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime drops an
+erasure signal when another account is signed in; adopt is bound to the generation
 at recheck, so a switch in between aborts the push; a durable erased marker is written before the server
 call, cleared after the local delete, and blocks reopening the partition. `createAccountSession` refuses a
 token, a deletion and a sign-out for an account that is no longer signed in.
@@ -69,6 +70,11 @@ The recheck in the model compares the token with the partition's subject on the 
 also asks the server, whose fence would reject an erased subject's token, so the F-54 trace below shows
 data leaving the device's control (the partition reopens and tries to sync) rather than the server
 accepting it.
+
+The model keeps a marked partition closed. The code also deletes it at the next transition
+(`finishErasures`), which is outside the model. So is a refused token whose profile this process never
+confirmed: `handleAccountErased` looks up the partition by its owner, see
+[ErasedPartitionOwner](../ErasedPartitionOwner/README.md).
 
 ## Invariants
 

@@ -232,6 +232,10 @@ each API call. Only a 401 from refresh signs the browser out. Network errors, 42
 with a retryable error and keep the account hint, so an offline reload still opens the right local
 data. Session calls are the only requests sent with `credentials: 'include'`.
 
+A sign-in can wait up to 45 seconds for another tab and then up to 20 for the backend. The generated app reads
+`hasCallback()` and shows "Finishing sign-in" meanwhile. When a reload stops it, the next page load says that the
+sign-in did not finish.
+
 When another tab signs in as another account, the client ends the old account's session in this tab and
 emits `onSessionExpired` with the reason `account_changed`. `getAccessToken()` resolves `undefined` for a
 call that began under the old account. `useSessionEvents` in the generated `web/src/auth-session.ts` closes

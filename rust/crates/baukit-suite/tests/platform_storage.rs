@@ -172,12 +172,21 @@ async fn postgres_entitlement_cache_retained_returns_expired_snapshots()
     Ok(())
 }
 
+fn lines_of_the_hook(capture: &TraceCapture) -> Vec<serde_json::Value> {
+    capture
+        .log_lines()
+        .into_iter()
+        .filter(|line| line.to_string().contains("PlatformEventHandler::handle"))
+        .collect()
+}
+
 /// Hides a database error from the inbox.
 enum Swallows {
     Nothing,
     FailedStatement,
     FailedSavepoint,
     DroppedSavepoint,
+    Sql(&'static str),
 }
 
 impl PlatformEventHandler for Swallows {
@@ -200,6 +209,12 @@ impl PlatformEventHandler for Swallows {
             while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
                 assert!(answered.is_ok());
             }
+        }
+        if let Self::Sql(sql) = self {
+            sqlx::raw_sql(*sql)
+                .execute(connection)
+                .await
+                .map_err(|_| PlatformError::Unavailable)?;
         }
         Ok(())
     }
@@ -228,11 +243,16 @@ async fn an_event_whose_transaction_was_lost_is_not_acknowledged()
         Swallows::FailedStatement,
         Swallows::FailedSavepoint,
         Swallows::DroppedSavepoint,
+        Swallows::Sql("ROLLBACK"),
+        Swallows::Sql("ROLLBACK; BEGIN"),
     ] {
+        let capture = TraceCapture::install();
         assert_eq!(
             inbox.receive(&event, [7; 32], &handler).await,
             Err(PlatformError::Unavailable)
         );
+        let warnings = lines_of_the_hook(&capture);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
     assert_eq!(
         inbox.receive(&event, [7; 32], &Swallows::Nothing).await,

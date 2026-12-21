@@ -16,6 +16,7 @@ vi.mock('./api', () => ({
 {% if context.auth_enabled %}vi.mock('./auth', () => ({
   authClient: {
     hasSession: vi.fn().mockReturnValue(false),
+    hasCallback: () => false,
     handleCallback: vi.fn().mockResolvedValue(false),
     subscribeSessionExpired: () => () => undefined,
     providerLabel: 'local Keycloak',

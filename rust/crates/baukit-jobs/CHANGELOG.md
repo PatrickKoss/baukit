@@ -4,6 +4,10 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A job whose code ended a lent transaction has its own error text, `code that was lent a transaction ended it`. Before, it read `the database client rejected a query or a row`, which hid the cause.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

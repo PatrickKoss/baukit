@@ -18,6 +18,10 @@ const screens = {
   '/library': 'Library',
   '/library/7': 'Item 7',
   '/library/8': 'Item 8',
+  '/orders': 'Orders',
+  '/orders/history': 'Order history',
+  '/orders/receipt': 'Receipt',
+  '/orders/gift': 'Gift',
   '/plans': 'Plans',
   '/settings': 'Settings',
 } as const;
@@ -172,6 +176,55 @@ describe('useGoUp', () => {
     await act('Open /library', '/library');
     await act('Open /settings', '/settings');
     await act('Up', '/');
+  });
+});
+
+describe('useGoUp on a screen of the tabs without a stack of its own', () => {
+  it('opens the destination after a cold deep link', async () => {
+    await start('/orders/history');
+    const entries = app.window.history.length;
+    await act('Up', '/orders');
+    expect(app.window.history.length).toBe(entries);
+  });
+
+  it('returns to the list as the user left it', async () => {
+    await start('/');
+    await act('Open /orders', '/orders');
+    writeNote(app, 'kept');
+    await act('Open /orders/history', '/orders/history');
+    await act('Up', '/orders');
+    expect(note(app)).toBe('kept');
+    await browserBack('/');
+  });
+
+  it('replaces the screen when another tab linked to it', async () => {
+    await start('/plans');
+    await act('Open /orders/history', '/orders/history');
+    await act('Up', '/orders');
+    await browserBack('/plans');
+  });
+
+  it('opens the destination when the stack around the tabs has a screen below', async () => {
+    await start('/settings');
+    await act('Open /orders/history', '/orders/history');
+    await act('Up', '/orders');
+    await browserBack('/settings');
+  });
+
+  it('opens a destination with parameters', async () => {
+    await start('/plans');
+    await act('Open /orders/receipt', '/orders/receipt');
+    press(app, 'Up');
+    await expectScreen(app, 'Orders open', '/orders');
+    expect(app.window.location.search).toBe('?filter=open');
+    await browserBack('/plans');
+  });
+
+  it('opens the destination above the screen where the user left another section', async () => {
+    await start('/library/7');
+    await act('Open /orders/gift', '/orders/gift');
+    await act('Up', '/library');
+    await browserBack('/library/7');
   });
 });
 

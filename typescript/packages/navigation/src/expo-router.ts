@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { Platform } from 'react-native';
 
 import { browserNavigation } from './back-or-replace.js';
+import { ignoresDismissTo } from './expo-pop-target.js';
 
 export { pressSection, type SectionTabs } from './expo-section.js';
 export { fullTabHistory } from './expo-tab-history.js';
@@ -30,11 +31,13 @@ export function useGoBack(fallback: Href): () => void {
  * Returns the action of a button that names where it goes, such as "Back to items". It always arrives
  * at `destination`, on every platform. When a screen below in the stack shows `destination`, it pops
  * back to it, so that screen keeps its state. Otherwise it replaces the current screen with
- * `destination`. It never follows browser history.
+ * `destination`, also on a screen of `Tabs` without a stack of its own, where `router.dismissTo` does
+ * nothing. It never follows browser history.
  */
 export function useGoUp(destination: Href): () => void {
   const router = useRouter();
   return useCallback(() => {
-    router.dismissTo(destination);
+    if (ignoresDismissTo(destination)) router.replace(destination);
+    else router.dismissTo(destination);
   }, [router, destination]);
 }

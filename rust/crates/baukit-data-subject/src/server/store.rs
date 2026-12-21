@@ -1,9 +1,10 @@
 pub(super) mod worker;
 
+use crate::lent::warn_of;
 use baukit_core::{
     clock::{Clock, SystemClock},
     maintenance::{PURGE_BATCH, PurgeBatch, Purges},
-    savepoint::require_open_transaction,
+    savepoint::{BEGIN_LENT, take_back_transaction},
 };
 use jiff_sqlx::ToSqlx;
 use std::sync::Arc;
@@ -170,7 +171,7 @@ impl<D, X, A, C: Clock> PostgresDataSubjectStore<D, X, A, C> {
         );
         let normalized = Zeroizing::new(serde_json::to_vec(request)?);
         let request_hash = self.hash(b"data-subject-request\0", &[&normalized]);
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.pool.begin_with(BEGIN_LENT).await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(advisory_lock_key(&key_hash)?)
             .execute(&mut *transaction)
@@ -186,7 +187,9 @@ impl<D, X, A, C: Clock> PostgresDataSubjectStore<D, X, A, C> {
         let mut subjects = product
             .resolve(&mut transaction, request.identifiers())
             .await?;
-        require_open_transaction(&mut transaction).await?;
+        take_back_transaction(&mut transaction)
+            .await
+            .inspect_err(warn_of("DataSubjectProduct::resolve"))?;
         subjects.sort_by(|left, right| {
             (&left.authentication_subject, &left.subject_id)
                 .cmp(&(&right.authentication_subject, &right.subject_id))

@@ -10,7 +10,18 @@ import {
   useWebHistorySnapshot,
 } from '../expo-router.js';
 
-const HREFS = ['/', '/library', '/library/7', '/library/8', '/plans', '/settings'] as const;
+const HREFS = [
+  '/',
+  '/library',
+  '/library/7',
+  '/library/8',
+  '/orders',
+  '/orders/history',
+  '/orders/receipt',
+  '/orders/gift',
+  '/plans',
+  '/settings',
+] as const;
 
 function Press({ name, onPress }: { readonly name: string; readonly onPress: () => void }) {
   return (
@@ -55,6 +66,13 @@ function Item() {
   return <Screen name={`Item ${id}`} parent="/library" />;
 }
 
+function Orders() {
+  const { filter } = useLocalSearchParams<{ filter?: string }>();
+  return <Screen name={filter === undefined ? 'Orders' : `Orders ${filter}`} />;
+}
+
+const openOrders: Href = { pathname: '/orders', params: { filter: 'open' } };
+
 const hiddenHeader = { headerShown: false };
 
 function RootLayout() {
@@ -93,6 +111,12 @@ const routes: Record<string, { default: ComponentType; unstable_settings?: objec
   },
   './(tabs)/library/index.tsx': { default: () => <Screen name="Library" /> },
   './(tabs)/library/[id].tsx': { default: Item },
+  './(tabs)/orders/index.tsx': { default: Orders },
+  './(tabs)/orders/history.tsx': {
+    default: () => <Screen name="Order history" parent="/orders" />,
+  },
+  './(tabs)/orders/receipt.tsx': { default: () => <Screen name="Receipt" parent={openOrders} /> },
+  './(tabs)/orders/gift.tsx': { default: () => <Screen name="Gift" parent="/library" /> },
   './(tabs)/plans.tsx': { default: () => <Screen name="Plans" /> },
   './settings.tsx': { default: () => <Screen name="Settings" /> },
 };
@@ -102,7 +126,10 @@ export const expoRoutes = Object.fromEntries(
   Object.entries(routes).map(([file, module]) => [file.slice(2, -'.tsx'.length), module]),
 );
 
-/** Three tabs, a stack inside the second tab, and a screen above the tabs. */
+/**
+ * Tabs with a stack inside `library`, a folder `orders` without a layout, whose screens are therefore
+ * tabs themselves, and a screen above the tabs.
+ */
 export const expoTree = Object.assign((id: string): unknown => routes[id], {
   keys: () => Object.keys(routes),
   resolve: (id: string) => id,

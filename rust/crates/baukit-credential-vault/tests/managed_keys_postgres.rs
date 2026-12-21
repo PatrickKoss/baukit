@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     pin::pin,
     str::FromStr as _,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll, Waker},
     time::Duration,
 };
@@ -17,7 +17,7 @@ use baukit_credential_vault::managed::{
     PostgresKeyRingStep, PostgresKeyRingStore, ResealBatch, RingKeys, RotationSchedule,
     RowWriteError, SealedRows,
 };
-use baukit_test::{PostgresTestContainer, PostgresTestOptions};
+use baukit_test::{PostgresTestContainer, PostgresTestOptions, TraceCapture};
 use sqlx::{Connection as _, PgPool, postgres::PgConnectOptions};
 use testcontainers::core::{CmdWaitFor, ExecCommand};
 
@@ -437,22 +437,60 @@ async fn a_pass_does_not_count_rows_whose_reseal_was_lost() -> Result<(), TestEr
     Ok(())
 }
 
-/// Ends the transaction of the step once, through a nested `begin` that a timeout dropped.
-struct Once(AtomicBool);
+/// How a hook ends the transaction of the step.
+#[derive(Clone, Copy, Debug)]
+enum End {
+    /// Drops a nested `begin` before its answer, as a timeout does. sqlx then rolls back twice.
+    DroppedBegin,
+    Sql(&'static str),
+}
+
+const ROLLED_BACK: [End; 3] = [
+    End::DroppedBegin,
+    End::Sql("ROLLBACK"),
+    End::Sql("ROLLBACK; BEGIN"),
+];
+
+struct Once {
+    end: End,
+    calls_before: AtomicUsize,
+}
 
 impl Once {
-    fn new() -> Self {
-        Self(AtomicBool::new(true))
-    }
-
-    fn end(&self, step: &mut PostgresKeyRingStep) {
-        if self.0.swap(false, Ordering::SeqCst) {
-            let mut context = Context::from_waker(Waker::noop());
-            while let Poll::Ready(answered) = pin!(step.connection().begin()).poll(&mut context) {
-                assert!(answered.is_ok());
-            }
+    const fn on_call(call: usize, end: End) -> Self {
+        Self {
+            end,
+            calls_before: AtomicUsize::new(call),
         }
     }
+
+    async fn end(&self, step: &mut PostgresKeyRingStep) -> Result<(), ManagedKeyError> {
+        if self.calls_before.fetch_sub(1, Ordering::SeqCst) != 1 {
+            return Ok(());
+        }
+        match self.end {
+            End::DroppedBegin => {
+                let mut context = Context::from_waker(Waker::noop());
+                while let Poll::Ready(answered) = pin!(step.connection().begin()).poll(&mut context)
+                {
+                    assert!(answered.is_ok());
+                }
+            }
+            End::Sql(sql) => {
+                sqlx::raw_sql(sql).execute(step.connection()).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The names of the hooks that a warning blames.
+fn blamed(capture: &TraceCapture) -> Vec<String> {
+    capture
+        .log_lines()
+        .iter()
+        .filter_map(|line| Some(line.get("hook")?.as_str()?.to_owned()))
+        .collect()
 }
 
 struct EndingLog(Once);
@@ -464,8 +502,7 @@ impl KeyChangeLog<PostgresKeyRingStep> for EndingLog {
         change: &KeyChange,
     ) -> Result<(), ManagedKeyError> {
         ChangeTable.record(step, change).await?;
-        self.0.end(step);
-        Ok(())
+        self.0.end(step).await
     }
 }
 
@@ -482,7 +519,7 @@ impl SealedRows<PostgresKeyRingStep> for EndingRows {
         step: &mut PostgresKeyRingStep,
     ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
         let counted = self.inner.count_by_version(step).await?;
-        self.once.end(step);
+        self.once.end(step).await?;
         Ok(counted)
     }
 
@@ -506,53 +543,92 @@ async fn logged(pool: &PgPool) -> Result<Vec<(i32, String)>, sqlx::Error> {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn no_change_is_logged_when_the_change_log_ended_the_step() -> Result<(), TestError> {
-    let (_fixture, pool) = database().await?;
-    let one = instance(&pool, root(1));
-    one.rotation.start(PassTime::At(at(0))).await?;
-    one.keys.request_rotation().await?;
-    one.rotation.pass(PassTime::At(at(0))).await?;
-    let before = logged(&pool).await?;
-    let rotation = KeyRotation::new(
-        one.keys.clone(),
-        one.rows.clone(),
-        EndingLog(Once::new()),
-        RotationSchedule::default(),
-    )?;
-    let time = PassTime::At(at(FIVE_MINUTES));
-    let pass = rotation.pass(time).await;
-    assert_eq!(logged(&pool).await?, before, "answered {pass:?}");
-    assert!(pass.is_err(), "{pass:?}");
-    assert_eq!(rotation.pass(time).await?.changes.len(), 2);
-    assert_eq!(logged(&pool).await?.len(), before.len() + 2);
+    for (call, end) in [1, 2]
+        .into_iter()
+        .flat_map(|call| ROLLED_BACK.map(|end| (call, end)))
+    {
+        let (_fixture, pool) = database().await?;
+        let one = instance(&pool, root(1));
+        one.rotation.start(PassTime::At(at(0))).await?;
+        one.keys.request_rotation().await?;
+        one.rotation.pass(PassTime::At(at(0))).await?;
+        let before = logged(&pool).await?;
+        let rotation = KeyRotation::new(
+            one.keys.clone(),
+            one.rows.clone(),
+            EndingLog(Once::on_call(call, end)),
+            RotationSchedule::default(),
+        )?;
+        let time = PassTime::At(at(FIVE_MINUTES));
+        let pass = rotation.pass(time).await;
+        assert_eq!(logged(&pool).await?, before, "answered {pass:?}");
+        assert!(pass.is_err(), "{pass:?}");
+        assert_eq!(rotation.pass(time).await?.changes.len(), 2);
+        assert_eq!(logged(&pool).await?.len(), before.len() + 2);
+    }
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn no_key_is_deleted_when_the_row_count_ended_the_step() -> Result<(), TestError> {
+    for end in ROLLED_BACK {
+        let (_fixture, pool) = database().await?;
+        let one = instance(&pool, root(1));
+        one.rotation.start(PassTime::At(at(0))).await?;
+        one.keys.request_rotation().await?;
+        for seconds in [0, FIVE_MINUTES] {
+            one.rotation.pass(PassTime::At(at(seconds))).await?;
+        }
+        let both = [(1, KeyState::Retiring), (2, KeyState::Active)];
+        assert_eq!(one.states().await?, both);
+        let rotation = KeyRotation::new(
+            one.keys.clone(),
+            EndingRows {
+                inner: one.rows.clone(),
+                once: Once::on_call(1, end),
+            },
+            ChangeTable,
+            RotationSchedule::default(),
+        )?;
+        let time = PassTime::At(at(FIVE_MINUTES + DAY));
+        let capture = TraceCapture::install();
+        let pass = rotation.pass(time).await;
+        assert_eq!(blamed(&capture), ["SealedRows::count_by_version"]);
+        assert_eq!(one.states().await?, both, "answered {pass:?}");
+        assert!(pass.is_err(), "{pass:?}");
+        rotation.pass(time).await?;
+        assert_eq!(one.states().await?, [(2, KeyState::Active)]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_step_that_the_change_log_committed_is_not_reported() -> Result<(), TestError> {
     let (_fixture, pool) = database().await?;
     let one = instance(&pool, root(1));
     one.rotation.start(PassTime::At(at(0))).await?;
     one.keys.request_rotation().await?;
-    for seconds in [0, FIVE_MINUTES] {
-        one.rotation.pass(PassTime::At(at(seconds))).await?;
-    }
-    let both = [(1, KeyState::Retiring), (2, KeyState::Active)];
-    assert_eq!(one.states().await?, both);
+    let before = logged(&pool).await?.len();
     let rotation = KeyRotation::new(
         one.keys.clone(),
-        EndingRows {
-            inner: one.rows.clone(),
-            once: Once::new(),
-        },
-        ChangeTable,
+        one.rows.clone(),
+        EndingLog(Once::on_call(1, End::Sql("COMMIT"))),
         RotationSchedule::default(),
     )?;
-    let time = PassTime::At(at(FIVE_MINUTES + DAY));
-    let pass = rotation.pass(time).await;
-    assert_eq!(one.states().await?, both, "answered {pass:?}");
+    let pass = rotation.pass(PassTime::At(at(0))).await;
     assert!(pass.is_err(), "{pass:?}");
-    rotation.pass(time).await?;
-    assert_eq!(one.states().await?, [(2, KeyState::Active)]);
+    assert_eq!(
+        logged(&pool).await?.len(),
+        before + 1,
+        "the COMMIT of the hook is durable"
+    );
+    rotation.pass(PassTime::At(at(0))).await?;
+    assert_eq!(
+        logged(&pool).await?.len(),
+        before + 1,
+        "the next pass repeats nothing"
+    );
     Ok(())
 }

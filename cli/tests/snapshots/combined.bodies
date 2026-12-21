@@ -6710,7 +6710,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 536 mobile/pnpm-workspace.yaml
+=== 589 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
   unrs-resolver: true
@@ -6727,6 +6727,9 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  parse5@7: 8.1.1
+  parse5@8: 8.1.1
+  plist@3: 5.2.2
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
@@ -9986,7 +9989,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2141 mobile/src/settings/copy.ts
+=== 2384 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -9998,6 +10001,8 @@ export const englishSettings = {
   saveFailed: 'Could not save your choice. Try again.',
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -10026,6 +10031,8 @@ export const germanSettings = {
   saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
@@ -10620,7 +10627,7 @@ later. `APALACHE_JAR` points it at another jar.
 `BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
 not copy them here.
 
-=== 1387 osv-scanner.toml
+=== 985 osv-scanner.toml
 # Add an [[IgnoredVulns]] entry only for an advisory without a fix, with an ignoreUntil date at most
 # 90 days out and a reason that names the dependency path.
 
@@ -10638,11 +10645,6 @@ reason = "No compatible fix: expo-router requires query-string 7.1.3, which call
 id = "GHSA-vcc3-ghjq-m6fr"
 ignoreUntil = 2027-02-05
 reason = "No compatible fix: expo-router requires query-string 7.1.3, which calls require('decode-uri-component') as a function; the fixed 0.5.x is ESM-only with a default export, so an override breaks URL parsing."
-
-[[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-03-05
-reason = "No compatible fix: jest 29 (required by jest-expo 57 and the template's jest 29.7.0 pin) loads glob 7.2.3 through @jest/reporters, jest-config, jest-runtime and test-exclude 6; glob is fixed only in 14.0.6, which has no callable or default export, so test-exclude's promisify(require('glob')) throws and coverage breaks."
 
 === 341 postgres/initdb/10-owner.sql
 -- The app connects and migrates as `app`, the owner a CNPG cluster creates: not a superuser,
@@ -13876,7 +13878,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.9.1"
 }
 
-=== 376 web/pnpm-workspace.yaml
+=== 394 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -13887,6 +13889,7 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
@@ -16061,7 +16064,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1783 web/src/settings/copy.ts
+=== 2441 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -16071,6 +16074,11 @@ const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
   signingOut: 'Signing out…',
+  signOutFailed: 'Could not sign out. You are still signed in.',
+  signOutUnconfirmed:
+    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -16094,6 +16102,11 @@ const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
   signingOut: 'Du wirst abgemeldet…',
+  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
+  signOutUnconfirmed:
+    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

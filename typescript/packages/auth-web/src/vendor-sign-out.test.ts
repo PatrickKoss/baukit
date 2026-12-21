@@ -1,3 +1,4 @@
+import { LoginRequiredError } from '@workos-inc/authkit-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ClerkWebClient } from './clerk.js';
@@ -11,6 +12,7 @@ const vendor = vi.hoisted(() => ({
   report: undefined as (() => void) | undefined,
   answer: () => Promise.resolve(),
   load: () => Promise.resolve(),
+  token: () => Promise.resolve('token'),
   requests: 0,
   navigations: [] as string[],
 }));
@@ -30,6 +32,7 @@ vi.mock('@clerk/clerk-js', () => ({
         listener({ user: vendor.user });
       };
     }
+    redirectToSignIn = () => Promise.resolve();
     navigate = (to: string) => {
       vendor.navigations.push(to);
       return Promise.resolve();
@@ -47,11 +50,17 @@ vi.mock('@clerk/clerk-js', () => ({
 
 /** AuthKit drops its session before it asks WorkOS and rejects when it has none. */
 vi.mock('@workos-inc/authkit-js', () => ({
-  createClient: async () => {
+  createClient: async (
+    _clientId: string,
+    options: { onRefresh: (response: { user: { id: string } }) => void },
+  ) => {
     await vendor.load();
+    vendor.report = () => {
+      if (vendor.user != null) options.onRefresh({ user: vendor.user });
+    };
     return {
       getUser: () => vendor.user ?? null,
-      getAccessToken: () => Promise.resolve('token'),
+      getAccessToken: () => vendor.token(),
       signOut: () => {
         if (vendor.user == null) return Promise.reject(new Error('NoSessionError'));
         vendor.requests += 1;
@@ -80,6 +89,7 @@ beforeEach(() => {
   vendor.user = { id: 'alice' };
   vendor.answer = () => Promise.resolve();
   vendor.load = () => Promise.resolve();
+  vendor.token = () => Promise.resolve('token');
   vendor.requests = 0;
   vendor.navigations = [];
 });
@@ -108,6 +118,22 @@ describe.each([
     expect(vendor.requests).toBe(1);
     expect(onSignedOut).toHaveBeenCalledOnce();
     expect(client.hasSession()).toBe(false);
+  });
+
+  it('does not wait for itself when onSignedOut signs out again', async () => {
+    const client = create();
+    await client.handleCallback();
+    const nested: boolean[] = [];
+
+    const logout = client.logout({
+      onSignedOut: async () => {
+        nested.push(await client.logout());
+      },
+    });
+
+    await expect(logout).resolves.toBe(true);
+    expect(nested).toEqual([false]);
+    expect(vendor.requests).toBe(1);
   });
 
   it('can run again for the next account', async () => {
@@ -193,6 +219,125 @@ describe('Clerk sign-out while another account signs in', () => {
     await vi.advanceTimersByTimeAsync(LIMIT_MS);
     await expect(first).resolves.toBe(false);
     expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Clerk sign-in after the local session ended', () => {
+  async function signedInAsAlice() {
+    const client = clerk();
+    await client.handleCallback();
+    vendor.report?.();
+    return client;
+  }
+  async function signInAs(client: ClerkWebClient, id: string) {
+    await client.login();
+    vendor.user = { id };
+    vendor.report?.();
+  }
+
+  it.each(['alice', 'bob'])('lets %s sign out while onSignedOut still runs', async (next) => {
+    const client = await signedInAsAlice();
+    const closing = pending();
+    const first = client.logout({ onSignedOut: () => closing.promise });
+    await vi.advanceTimersByTimeAsync(1);
+    await signInAs(client, next);
+    expect(client.hasSession()).toBe(true);
+
+    await expect(client.logout()).resolves.toBe(true);
+
+    expect(client.hasSession()).toBe(false);
+    closing.settle();
+    await expect(first).resolves.toBe(true);
+    expect(vendor.requests).toBe(2);
+  });
+
+  it('keeps the next account when the answer to the old sign-out arrives', async () => {
+    const client = await signedInAsAlice();
+    const request = pending();
+    vendor.answer = () => request.promise;
+    const onSignedOut = vi.fn();
+    const first = client.logout({ onSignedOut });
+    await vi.advanceTimersByTimeAsync(1);
+    client.clearSession();
+    await signInAs(client, 'bob');
+    vendor.report = undefined;
+
+    await vi.advanceTimersByTimeAsync(LIMIT_MS);
+
+    await expect(first).resolves.toBe(false);
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(client.hasSession()).toBe(true);
+  });
+});
+
+describe('WorkOS token call that is refused late', () => {
+  it('keeps the account that signed in meanwhile', async () => {
+    const client = workos();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    const refusal = pending();
+    vendor.token = async () => {
+      await refusal.promise;
+      throw new LoginRequiredError();
+    };
+    const late = client.accessToken();
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.user = { id: 'bob' };
+    vendor.report?.();
+
+    refusal.settle();
+
+    await expect(late).resolves.toBeUndefined();
+    expect(client.hasSession()).toBe(true);
+    expect(reasons).toEqual(['account_changed']);
+  });
+});
+
+describe('Clerk sign-outs of two accounts at the same time', () => {
+  /** Bob signs in and out while the request for alice still runs. */
+  async function twoSignOuts() {
+    const client = clerk();
+    await client.handleCallback();
+    vendor.report?.();
+    const reasons: string[] = [];
+    client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+    const [alice, bob] = [pending(), pending()];
+    vendor.answer = () => alice.promise;
+    const first = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    vendor.user = { id: 'bob' };
+    vendor.report?.();
+    vendor.answer = () => bob.promise;
+    const second = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    return { client, reasons, alice, bob, first, second };
+  }
+
+  it('sends one request for a double click after the earlier one ended', async () => {
+    const { client, alice, bob, first, second } = await twoSignOuts();
+    vendor.report = undefined;
+    alice.settle();
+    await expect(first).resolves.toBe(false);
+
+    const again = client.logout();
+    await vi.advanceTimersByTimeAsync(1);
+    bob.settle();
+
+    await expect(Promise.all([second, again])).resolves.toEqual([true, true]);
+    expect(vendor.requests).toBe(2);
+  });
+
+  it('does not report the own sign-out as one from outside', async () => {
+    const { client, reasons, alice, bob, first, second } = await twoSignOuts();
+    alice.settle();
+    await expect(first).resolves.toBe(false);
+    bob.settle();
+
+    await expect(second).resolves.toBe(true);
+    expect(reasons).toEqual(['account_changed']);
+    expect(client.hasSession()).toBe(false);
   });
 });
 
