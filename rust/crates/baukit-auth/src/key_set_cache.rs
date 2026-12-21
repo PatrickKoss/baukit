@@ -1,33 +1,37 @@
 //! A signing-key cache that keeps verifying known key ids while the key source is down.
 //!
-//! [`KeySetCache`] wraps a [`KeySource`] in a [`StaleCache`]:
+//! [`KeySetCache`] caches the sets of a [`KeySource`] under a [`StalePolicy`]:
 //!
-//! - Within `fresh_for` a known key id is served without any lock held across a fetch.
+//! - Within `fresh_for` a known key id is served without a fetch.
 //! - Within `stale_for` after that, a known key id is still served while one
 //!   background task refreshes the set, so no lookup waits for the fetch.
-//! - An unknown key id forces a refresh, at most once per `failure_cooldown`,
-//!   and never verifies against a stale set.
-//! - Every lookup counts once in `auth_key_cache_requests_total{source, result}`.
+//! - An unknown key id waits for the running fetch or starts one, at most once
+//!   per `failure_cooldown`, and never verifies against a stale set.
+//! - A fetch runs in its own task on the tokio runtime of the lookup that started
+//!   it, which needs a timer. A lookup that is dropped does not stop it.
+//! - At most 256 lookups wait, for at most 15 seconds. A slower fetch counts as
+//!   failed, and a later lookup replaces it.
+//! - Every fetch counts as `fetched` or `failed` in
+//!   `auth_key_cache_requests_total{source, result}`, and every lookup that a
+//!   cached set answers as `fresh` or `stale`.
 
 use std::{
     collections::BTreeMap,
     future::Future,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
-use tracing::Instrument as _;
 
 use aws_lc_rs::digest;
-use baukit_resilience::{
-    CacheRead, Clock, Freshness, StaleCache, StaleCacheError, StalePolicy, SystemClock,
-};
+use baukit_resilience::{Clock, StalePolicy, SystemClock};
+
+use crate::key_flight::{FetchPolicy, FetchSet, KeyFlights, LookupResult, Miss};
 
 const UNKNOWN_KEY_TTL: Duration = Duration::from_secs(30);
 const MAX_UNKNOWN_KEYS: usize = 128;
-const AUTH_KEY_CACHE_REQUESTS_TOTAL: &str = "auth_key_cache_requests_total";
+/// Half of the default request timeout of baukit-http, so a waiting request can
+/// still answer, and more than the 13 seconds an egress client takes by default.
+const FETCH_WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 /// A fetched key set that can look up a key by its id.
 pub trait KeySet: Send + Sync + 'static {
@@ -60,54 +64,50 @@ pub trait KeySource: Send + Sync + 'static {
 /// Why [`KeySetCache::key_for`] returned no key.
 #[derive(Debug)]
 pub enum KeyLookupError<E> {
-    /// No current key set has the id. Also returned during a refresh or
-    /// cooldown, which keeps unknown ids from hammering the source.
+    /// No current key set has the id. Also returned during a cooldown, which
+    /// keeps unknown ids from hammering the source.
     UnknownKeyId,
-    /// The fetch failed and no usable set is cached.
+    /// The fetch failed and no usable set is cached. One lookup per fetch gets the
+    /// error, the others get [`Self::Unavailable`].
     Fetch(E),
-    /// No usable set is cached and a recent failure blocks fetching.
+    /// No usable set is cached and a recent failure blocks fetching, or the
+    /// running fetch has too many waiting lookups or takes too long.
     Unavailable {
         /// Time until the next fetch is allowed.
         retry_after: Duration,
     },
 }
 
-/// Label value of `auth_key_cache_requests_total{result}`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LookupResult {
-    Fresh,
-    Stale,
-    Fetched,
-    Failed,
-}
+/// The key sets of a [`KeySource`], as [`KeyFlights`] shares them. The first lookup
+/// that needs a failed fetch takes its error out of the cell.
+struct SourceKeys<S>(S);
 
-impl LookupResult {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fresh => "fresh",
-            Self::Stale => "stale",
-            Self::Fetched => "fetched",
-            Self::Failed => "failed",
-        }
+type SharedFailure<E> = Arc<Mutex<Option<E>>>;
+
+impl<S: KeySource> FetchSet for SourceKeys<S> {
+    type Set = S::Set;
+    type Failure = SharedFailure<S::Error>;
+
+    async fn fetch(&self) -> Result<S::Set, Self::Failure> {
+        self.0
+            .fetch()
+            .await
+            .map_err(|error| Arc::new(Mutex::new(Some(error))))
     }
 
-    fn of<T>(read: &CacheRead<T>) -> Self {
-        if read.refresh_failed {
-            return Self::Failed;
-        }
-        match read.freshness {
-            Freshness::Fresh => Self::Fresh,
-            Freshness::Stale => Self::Stale,
-            Freshness::Fetched => Self::Fetched,
-        }
+    fn has_key(set: &S::Set, key_id: &str) -> bool {
+        set.key(key_id).is_some()
     }
 }
-
-type Read<S> = CacheRead<Arc<<S as KeySource>::Set>>;
 
 /// See the module docs. Cloning shares the cache.
 pub struct KeySetCache<S: KeySource, C = SystemClock> {
     inner: Arc<Inner<S, C>>,
+}
+
+struct Inner<S: KeySource, C> {
+    flights: KeyFlights<SourceKeys<S>, C>,
+    unknown_keys: Mutex<UnknownKeys>,
 }
 
 impl<S: KeySource, C> Clone for KeySetCache<S, C> {
@@ -122,18 +122,9 @@ impl<S: KeySource, C> std::fmt::Debug for KeySetCache<S, C> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("KeySetCache")
-            .field("metric_source", &self.inner.metric_source)
+            .field("metric_source", &self.inner.flights.metric_source())
             .finish_non_exhaustive()
     }
-}
-
-struct Inner<S: KeySource, C> {
-    source: S,
-    metric_source: &'static str,
-    clock: C,
-    cache: StaleCache<Arc<S::Set>, C>,
-    unknown_keys: Mutex<UnknownKeys>,
-    refreshing: AtomicBool,
 }
 
 impl<S: KeySource> KeySetCache<S> {
@@ -155,14 +146,18 @@ impl<S: KeySource, C: Clock + Clone + 'static> KeySetCache<S, C> {
         metric_source: &'static str,
         clock: C,
     ) -> Self {
+        let policy = FetchPolicy {
+            fresh_for: policy.fresh_for,
+            stale_for: policy.stale_for,
+            cooldown: policy.failure_cooldown,
+            wait_limit: FETCH_WAIT_LIMIT,
+            known_ids_start_cooldown: false,
+            refresh_in_background: true,
+        };
         Self {
             inner: Arc::new(Inner {
-                source,
-                metric_source,
-                cache: StaleCache::with_clock(policy, clock.clone()),
-                clock,
+                flights: KeyFlights::new(SourceKeys(source), policy, metric_source, clock),
                 unknown_keys: Mutex::new(UnknownKeys::default()),
-                refreshing: AtomicBool::new(false),
             }),
         }
     }
@@ -170,19 +165,19 @@ impl<S: KeySource, C: Clock + Clone + 'static> KeySetCache<S, C> {
     /// The key source.
     #[must_use]
     pub fn source(&self) -> &S {
-        &self.inner.source
+        &self.inner.flights.source().0
     }
 
     /// The clock this cache reads.
     #[must_use]
     pub fn clock(&self) -> &C {
-        &self.inner.clock
+        self.inner.flights.clock()
     }
 
-    /// Whether a background refresh is running.
+    /// Whether a fetch is running.
     #[must_use]
     pub fn is_refreshing(&self) -> bool {
-        self.inner.refreshing.load(Ordering::Acquire)
+        self.inner.flights.is_fetching()
     }
 
     /// Returns the key with id `key_id`.
@@ -191,138 +186,65 @@ impl<S: KeySource, C: Clock + Clone + 'static> KeySetCache<S, C> {
     ///
     /// [`KeyLookupError::UnknownKeyId`] when no current set has the id,
     /// [`KeyLookupError::Fetch`] or [`KeyLookupError::Unavailable`] when no
-    /// usable set is cached and none could be fetched.
+    /// usable set is cached and none could be fetched, and
+    /// [`KeyLookupError::Unavailable`] when the running fetch has too many
+    /// waiting lookups or takes more than 15 seconds.
     pub async fn key_for(
         &self,
         key_id: &str,
     ) -> Result<<S::Set as KeySet>::Key, KeyLookupError<S::Error>> {
-        let read = match self.inner.cache.current() {
-            Some(read) => read,
-            None => self.load(key_id).await?,
-        };
-        if let Some(key) = read.value.key(key_id).cloned() {
-            self.inner.record(LookupResult::of(&read));
-            self.inner.lock_unknown().forget(key_id);
-            if read.freshness == Freshness::Stale {
-                self.refresh_in_background();
-            }
-            return Ok(key);
-        }
-        self.unknown_key(key_id).await
-    }
-
-    async fn load(&self, key_id: &str) -> Result<Read<S>, KeyLookupError<S::Error>> {
         let inner = &self.inner;
-        let read = inner
-            .cache
-            .get_or_refresh(|| inner.fetch_noting_unknown(key_id))
-            .await;
-        inner.observed(read)
+        let skip_fetch = inner
+            .lock_unknown()
+            .contains(key_id, self.clock().instant());
+        match inner.flights.set_with(key_id, skip_fetch).await {
+            Ok(set) => {
+                inner.lock_unknown().forget(key_id);
+                set.key(key_id).cloned().ok_or(KeyLookupError::UnknownKeyId)
+            }
+            Err(miss) => Err(self.refusal(key_id, miss)),
+        }
     }
 
-    async fn unknown_key(
+    fn refusal(
         &self,
         key_id: &str,
-    ) -> Result<<S::Set as KeySet>::Key, KeyLookupError<S::Error>> {
+        miss: Miss<SharedFailure<S::Error>>,
+    ) -> KeyLookupError<S::Error> {
         let inner = &self.inner;
-        if inner.is_known_unknown(key_id) || self.is_refreshing() {
-            return Err(KeyLookupError::UnknownKeyId);
-        }
-        let read = inner.observed(
-            inner
-                .cache
-                .force_refresh(|| inner.fetch_noting_unknown(key_id))
-                .await,
-        )?;
-        let fetched = read.freshness == Freshness::Fetched && !read.refresh_failed;
-        match read.value.key(key_id) {
-            Some(key) if fetched => Ok(key.clone()),
-            _ => Err(KeyLookupError::UnknownKeyId),
-        }
-    }
-
-    fn refresh_in_background(&self) {
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        if self.inner.refreshing.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let inner = Arc::clone(&self.inner);
-        runtime.spawn(
-            async move {
-                let guard = RefreshGuard(Arc::clone(&inner));
-                let read = inner.cache.get_or_refresh(|| inner.fetch()).await;
-                drop(guard);
-                match read {
-                    Ok(read) if read.freshness == Freshness::Fetched => {
-                        inner.record(LookupResult::of(&read));
-                    }
-                    Ok(_) => {}
-                    Err(_) => inner.record(LookupResult::Failed),
+        let (failure, retry_after) = match miss {
+            Miss::Unknown { fetched } => {
+                if fetched {
+                    inner
+                        .lock_unknown()
+                        .remember(key_id, self.clock().instant());
                 }
+                return KeyLookupError::UnknownKeyId;
             }
-            .in_current_span(),
-        );
+            Miss::Failed { .. } if inner.flights.has_usable_set() => {
+                return KeyLookupError::UnknownKeyId;
+            }
+            Miss::Failed {
+                failure,
+                retry_after,
+            } => (failure, retry_after),
+            Miss::Busy { retry_after } => (None, retry_after),
+        };
+        let taken =
+            failure.and_then(|cell| cell.lock().unwrap_or_else(PoisonError::into_inner).take());
+        if let Some(error) = taken {
+            return KeyLookupError::Fetch(error);
+        }
+        LookupResult::Failed.record(inner.flights.metric_source());
+        KeyLookupError::Unavailable { retry_after }
     }
 }
 
-impl<S: KeySource, C: Clock + Clone + 'static> Inner<S, C> {
-    async fn fetch(&self) -> Result<Arc<S::Set>, S::Error> {
-        self.source.fetch().await.map(Arc::new)
-    }
-
-    /// Remembers `key_id` as unknown before the new set is published, so
-    /// callers waiting on the same fetch do not refetch for it.
-    async fn fetch_noting_unknown(&self, key_id: &str) -> Result<Arc<S::Set>, S::Error> {
-        let set = self.fetch().await?;
-        if set.key(key_id).is_none() {
-            self.lock_unknown().remember(key_id, self.clock.instant());
-        }
-        Ok(set)
-    }
-
-    fn observed(
-        &self,
-        read: Result<Read<S>, StaleCacheError<S::Error>>,
-    ) -> Result<Read<S>, KeyLookupError<S::Error>> {
-        read.map_err(|error| {
-            self.record(LookupResult::Failed);
-            match error {
-                StaleCacheError::Fetch(error) => KeyLookupError::Fetch(error),
-                StaleCacheError::CoolingDown { retry_after } => {
-                    KeyLookupError::Unavailable { retry_after }
-                }
-            }
-        })
-    }
-
-    fn is_known_unknown(&self, key_id: &str) -> bool {
-        self.lock_unknown().contains(key_id, self.clock.instant())
-    }
-
-    fn record(&self, result: LookupResult) {
-        metrics::counter!(
-            AUTH_KEY_CACHE_REQUESTS_TOTAL,
-            "source" => baukit_telemetry::MetricLabel::fixed(self.metric_source).as_label(),
-            "result" => result.as_str()
-        )
-        .increment(1);
-    }
-
+impl<S: KeySource, C> Inner<S, C> {
     fn lock_unknown(&self) -> MutexGuard<'_, UnknownKeys> {
         self.unknown_keys
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Clears the refresh flag even when the refresh task is cancelled.
-struct RefreshGuard<S: KeySource, C>(Arc<Inner<S, C>>);
-
-impl<S: KeySource, C> Drop for RefreshGuard<S, C> {
-    fn drop(&mut self) {
-        self.0.refreshing.store(false, Ordering::Release);
     }
 }
 

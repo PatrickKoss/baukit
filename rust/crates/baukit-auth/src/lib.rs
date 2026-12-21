@@ -85,6 +85,7 @@ pub mod client_auth;
 mod config;
 mod decision_metrics;
 mod kernels;
+mod key_flight;
 pub mod key_set_cache;
 mod oidc_http;
 #[cfg(feature = "sqlx-postgres")]
