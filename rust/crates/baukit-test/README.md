@@ -538,6 +538,9 @@ waits until `pg_isready` or `redis-cli ping` passes. `pause` freezes the server,
 get no answer until `resume`. Docker gives a restarted container a new random port, so start the
 fixture with `PostgresTestOptions::with_stable_host_port` or `start_redis_with_stable_port` when the
 test restarts it. `start` fails with `FaultError::PortChanged` otherwise.
+`start_with_stable_ports` does this for any container request. When the Docker daemon refuses a port
+as taken, it removes that container and starts another on other ports. Stable ports come from
+20000-29999, so keep the ephemeral port range of a rootless daemon's network namespace outside it.
 `RedisSentinelTestContainer::master_fault` does the same for the Sentinel master.
 
 ```rust,no_run

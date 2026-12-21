@@ -5,7 +5,7 @@ use baukit_ratelimit::{
     Quota, RateLimitStore as _, RateLimitStoreError, RedisConnectionSettings, RedisRateLimitStore,
     StartupError,
 };
-use baukit_test::{REDIS_IMAGE_TAG, StartContainer as _, container_labels, reserve_host_port};
+use baukit_test::{REDIS_IMAGE_TAG, container_labels, start_with_stable_ports};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::{
     ServerConfig,
@@ -14,7 +14,7 @@ use rustls::{
 };
 use tempfile::NamedTempFile;
 use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt as _,
+    ContainerAsync, ContainerRequest, GenericImage, ImageExt as _,
     core::{ExecCommand, IntoContainerPort as _, WaitFor},
 };
 use tokio::{net::TcpListener, time::Instant};
@@ -145,13 +145,13 @@ async fn ca_file_with_a_plain_url_is_refused() -> TestResult {
     Ok(())
 }
 
-async fn start_redis_tls(
+fn redis_tls_request(
     ca: &TestCa,
     certificate: &ServerCertificate,
     ports: &[u16],
     configs: Vec<(&str, String)>,
     command: &str,
-) -> TestResult<ContainerAsync<GenericImage>> {
+) -> ContainerRequest<GenericImage> {
     let image = ports.iter().fold(
         GenericImage::new("redis", REDIS_IMAGE_TAG),
         |image, port| image.with_exposed_port(port.tcp()),
@@ -169,7 +169,7 @@ async fn start_redis_tls(
     for (path, config) in configs {
         request = request.with_copy_to(path, config.into_bytes());
     }
-    Ok(request.start_container().await?)
+    request
 }
 
 /// A master, a replica and a Sentinel in one container.
@@ -189,9 +189,23 @@ impl TlsSentinel {
         certificate: &ServerCertificate,
         announced_host: &str,
     ) -> TestResult<Self> {
-        let master_port = reserve_host_port()?;
-        let replica_port = reserve_host_port()?;
-        let sentinel_port = reserve_host_port()?;
+        let ([master_port, replica_port, sentinel_port], container) =
+            start_with_stable_ports(|ports| Self::request(ca, certificate, announced_host, ports))
+                .await?;
+        Ok(Self {
+            container,
+            master_port,
+            replica_port,
+            sentinel_port,
+        })
+    }
+
+    fn request(
+        ca: &TestCa,
+        certificate: &ServerCertificate,
+        announced_host: &str,
+        [master_port, replica_port, sentinel_port]: [u16; 3],
+    ) -> ContainerRequest<GenericImage> {
         let node = |port: u16| {
             format!(
                 "{TLS_OPTIONS}tls-port {port}\nsave \"\"\nreplica-announce-ip {announced_host}\n"
@@ -208,7 +222,7 @@ impl TlsSentinel {
              sentinel down-after-milliseconds {MASTER_NAME} 5000\n\
              sentinel failover-timeout {MASTER_NAME} 60000\n"
         );
-        let container = start_redis_tls(
+        redis_tls_request(
             ca,
             certificate,
             &[master_port, replica_port, sentinel_port],
@@ -220,13 +234,6 @@ impl TlsSentinel {
             "redis-server /conf/master.conf & redis-server /conf/replica.conf & \
              exec redis-sentinel /conf/sentinel.conf",
         )
-        .await?;
-        Ok(Self {
-            container,
-            master_port,
-            replica_port,
-            sentinel_port,
-        })
     }
 
     fn url(&self, host: &str) -> String {
@@ -286,17 +293,19 @@ impl TlsSentinel {
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn direct_tls_verifies_the_ca_and_the_host_name() -> TestResult {
     let ca = TestCa::new("server CA")?;
-    let port = reserve_host_port()?;
-    let _container = start_redis_tls(
-        &ca,
-        &ca.issue("localhost")?,
-        &[port],
-        vec![(
-            "/conf/redis.conf",
-            format!("{TLS_OPTIONS}tls-port {port}\n"),
-        )],
-        "exec redis-server /conf/redis.conf",
-    )
+    let certificate = ca.issue("localhost")?;
+    let ([port], _container) = start_with_stable_ports(|[port]| {
+        redis_tls_request(
+            &ca,
+            &certificate,
+            &[port],
+            vec![(
+                "/conf/redis.conf",
+                format!("{TLS_OPTIONS}tls-port {port}\n"),
+            )],
+            "exec redis-server /conf/redis.conf",
+        )
+    })
     .await?;
     let url = format!("rediss://localhost:{port}/");
 
