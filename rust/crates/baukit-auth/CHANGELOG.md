@@ -17,6 +17,10 @@ All notable changes to `baukit-auth` are documented here.
 - At most 256 lookups per key cache wait for a key fetch, for at most the request timeout plus 5 seconds (`OidcVerifier`) or 15 seconds (`KeySetCache`). The others get an unavailable error, so a provider that hangs cannot use up the server's concurrency. Tokens with a known key keep working.
 - A failed JWKS fetch gives every request that needed it the same error, also during the cooldown. An unknown key ID gets that failure instead of `UnknownKeyId`.
 - A login or refresh whose session insert is abandoned halfway leaves the transaction open. Before, sqlx ended it, and later writes on the same transaction were stored one by one. No caller in this crate reuses a transaction after that.
+- A database error while a refresh stores the new refresh token no longer signs the user out when another tab refreshes at the same moment. The refresh reserves the session in the database before it calls the IdP, and other refreshes of that session wait for it. After a second they answer `503 unavailable` with `Retry-After: 1` and keep the cookie.
+- A refresh that cannot store the new token answers `503` and tries again in the background for up to 5 minutes, so a session survives a short database outage. A session that a sign-out, a sign-in or an erasure ends meanwhile stays ended, and the new token is revoked at the IdP.
+- A commit that went through although the database reported an error no longer ends the session.
+- Each refresh makes one more commit. No migration is needed. Instances of older releases ignore the reservation, so the fix holds once every instance runs this release.
 
 ### Changed
 

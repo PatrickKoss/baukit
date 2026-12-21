@@ -27,16 +27,15 @@ use super::{
     store::{SessionAccess, SessionRow, SessionStore, SessionTransaction},
     trace::{Left, Revoke, SessionTrace, Turn},
 };
-use crate::VerificationError;
+
+mod rotation;
+
+use rotation::{Rotation, Step};
 
 /// How long a rotated secret may still fetch its successor's access token.
 pub(crate) const GRACE_WINDOW: Duration = Duration::from_secs(10);
 /// How long after a cookie was replaced it may recover the responses lost since.
 const LOST_RESPONSE_CAP: Duration = Duration::from_secs(5 * 60);
-/// Attempts to persist a rotated refresh token before giving up.
-const STORE_ATTEMPTS: u32 = 3;
-const STORE_RETRY_DELAY: Duration = Duration::from_millis(50);
-
 pub use baukit_core::clock::{Clock, SystemClock};
 
 /// Where the presented cookie's row stands in its family.
@@ -105,6 +104,10 @@ pub(crate) enum SessionError {
     Keys(#[from] ManagedKeyError),
     #[error("the IdP response is invalid")]
     InvalidIdpResponse(#[source] IdpError),
+    #[error("the rotation of a browser session could not be reserved")]
+    Reservation(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("another request rotates the refresh token of this browser session")]
+    RotationPending,
     #[error("too many browser session requests are waiting for the IdP or for a lock")]
     NoTurn,
     #[error("the detached session task did not complete")]
@@ -294,24 +297,6 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         })
     }
 
-    /// Refreshes in a detached task, so a dropped request cannot lose a rotated token. The
-    /// task holds its turn until it ends, because its transaction stays open during the IdP call.
-    pub(crate) async fn refresh(
-        self: &Arc<Self>,
-        credential: &SessionCredential,
-    ) -> Result<Issued, SessionError> {
-        let turn = self.limits.refresh().await?;
-        let service = Arc::clone(self);
-        let credential = credential.clone();
-        let refresh = async move {
-            let _turn = turn;
-            service.refresh_detached(&credential).await
-        };
-        tokio::spawn(refresh.in_current_span())
-            .await
-            .map_err(|_| SessionError::Interrupted)?
-    }
-
     /// Opens a transaction, and takes a turn first when another one holds its locks.
     ///
     /// The wait runs in a detached task, because PostgreSQL keeps the connection of an abandoned
@@ -334,238 +319,55 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .map_err(|_| SessionError::Interrupted)??)
     }
 
-    async fn refresh_detached(
+    /// Decides what a refresh with the cookie of `row` does, and answers when the IdP has no part
+    /// in it.
+    async fn step(
         &self,
-        credential: &SessionCredential,
-    ) -> Result<Issued, SessionError> {
-        self.load_keys().await?;
-        let turn = self.trace.turn().await;
-        let mut transaction = self
-            .store
-            .begin(&SessionAccess::Presented(credential.id))
-            .await?;
-        let row = locked_match(&mut transaction, credential).await?;
+        turn: &Turn<'_>,
+        mut transaction: S::Transaction,
+        row: SessionRow,
+    ) -> Result<Step<S::Transaction>, SessionError> {
         let now = self.clock.now();
         if let Some(successor) = row.rotated_to {
-            return self.replay(&turn, transaction, &row, successor, now).await;
+            return self.replay(turn, transaction, row, successor, now).await;
         }
         if now >= row.absolute_expires_at || now >= row.idle_expires_at {
             transaction.revoke_family(row.family_id, now).await?;
             transaction.commit().await?;
             return Err(SessionError::SessionExpired);
         }
-        let refresh_token = self.open(&row, REFRESH_TOKEN_FIELD).await?;
-        let tokens = match self.idp.refresh(&refresh_token).await {
-            Ok(tokens) => tokens,
-            Err(IdpError::InvalidGrant) => {
-                return Err(self
-                    .end_refused(&turn, transaction, &row, now, Revoke::Idp)
-                    .await);
-            }
-            Err(error) => return Err(idp_error(error)),
-        };
-        self.trace.idp_rotated(&turn, row.family_id, row.id).await;
-        let outcome = match self
-            .rotate(transaction, &row, row.id, &refresh_token, &tokens, now)
-            .await
-        {
-            Err(error @ (SessionError::Store(_) | SessionError::Keys(_))) => {
-                tracing::warn!(error = %error, "storing a rotated refresh token failed; retrying");
-                self.retry_rotation(&row, &refresh_token, &tokens, now)
-                    .await
-            }
-            outcome => outcome,
-        };
-        if let Ok(Issued {
-            cookie: Some((successor, _)),
-            ..
-        }) = &outcome
-        {
-            self.trace
-                .committed(&turn, row.family_id, successor.id)
-                .await;
-        }
-        outcome
-    }
-
-    /// Ends the family of the `presented` row after the IdP refused its refresh token.
-    async fn end_refused(
-        &self,
-        turn: &Turn<'_>,
-        mut transaction: S::Transaction,
-        presented: &SessionRow,
-        now: Timestamp,
-        revoke: Revoke,
-    ) -> SessionError {
-        let family = presented.family_id;
-        if let Err(error) = transaction.revoke_family(family, now).await {
-            return error.into();
-        }
-        if let Err(error) = transaction.commit().await {
-            return error.into();
-        }
-        self.trace.revoked(turn, family, presented.id, revoke).await;
-        SessionError::SessionExpired
-    }
-
-    /// Stores the IdP's new tokens after a failed commit. The old token is dead
-    /// at the IdP once it rotated, so keeping it would end the session.
-    async fn retry_rotation(
-        &self,
-        row: &SessionRow,
-        refresh_token: &str,
-        tokens: &TokenSet,
-        now: Timestamp,
-    ) -> Result<Issued, SessionError> {
-        let mut last_error = SessionError::Interrupted;
-        for attempt in 1..STORE_ATTEMPTS {
-            tokio::time::sleep(STORE_RETRY_DELAY * attempt).await;
-            let mut transaction = match self.store.begin(&SessionAccess::Presented(row.id)).await {
-                Ok(transaction) => transaction,
-                Err(error) => {
-                    last_error = SessionError::Store(error);
-                    continue;
-                }
-            };
-            let current = match transaction.lock(row.id).await {
-                Ok(Some(current)) => current,
-                Ok(None) => return Err(SessionError::SessionExpired),
-                Err(error) => {
-                    last_error = SessionError::Store(error);
-                    continue;
-                }
-            };
-            if current.rotated_to.is_some() || current.revoked_at.is_some() {
-                return Err(SessionError::SessionExpired);
-            }
-            match self
-                .rotate(transaction, &current, row.id, refresh_token, tokens, now)
-                .await
-            {
-                Err(error @ (SessionError::Store(_) | SessionError::Keys(_))) => {
-                    last_error = error;
-                }
-                outcome => return outcome,
-            }
-        }
-        tracing::error!(family_id = %row.family_id, "rotated refresh token could not be stored");
-        Err(last_error)
-    }
-
-    /// Replaces the head `row` for a browser that presented the cookie of row `presented`.
-    async fn rotate(
-        &self,
-        mut transaction: S::Transaction,
-        row: &SessionRow,
-        presented: Uuid,
-        refresh_token: &str,
-        tokens: &TokenSet,
-        now: Timestamp,
-    ) -> Result<Issued, SessionError> {
-        let verified_id_token = self.refreshed_id_token(row, tokens).await?;
-        let previous_id_token = self.open_id_token(row).await?;
-        let id_token = verified_id_token.or(previous_id_token.as_ref());
-        let refresh_token = tokens
-            .refresh_token
-            .as_ref()
-            .map_or(refresh_token, |token| token.as_str());
-        let credential = SessionCredential::generate(&self.random)?;
-        let lifetimes = self.lifetimes(now, row.absolute_expires_at, tokens.refresh_expires_in);
-        let expires_at = after(now, tokens.expires_in);
-        let successor = NewRow {
-            credential: &credential,
-            family_id: row.family_id,
-            subject: &row.subject,
-            tokens: Tokens {
-                refresh_token,
-                id_token: id_token.map(|token| token.as_str()),
-                grace_access_token: Some(tokens.access_token.as_str()),
-            },
-            grace_expires_at: Some(expires_at),
-            now,
-            lifetimes: &lifetimes,
-        };
-        self.insert(&mut transaction, &successor).await?;
-        transaction.mark_rotated(row.id, credential.id).await?;
-        transaction.mark_presented(presented, now).await?;
-        transaction.commit().await?;
-        Ok(Issued {
-            access_token: tokens.access_token.clone(),
-            expires_at,
-            expires_in: tokens.expires_in,
-            subject: row.subject.clone(),
-            cookie: Some((credential, lifetimes.max_age)),
-        })
-    }
-
-    /// The refreshed ID token, or `None` when the IdP key set cannot verify any token now. The old
-    /// refresh token is dead at the IdP by then, so failing would end the session over a key set
-    /// outage.
-    async fn refreshed_id_token<'t>(
-        &self,
-        row: &SessionRow,
-        tokens: &'t TokenSet,
-    ) -> Result<Option<&'t Zeroizing<String>>, SessionError> {
-        let Some(id_token) = &tokens.id_token else {
-            return Ok(None);
-        };
-        match self.idp.subject(id_token).await {
-            Ok(subject) if subject == row.subject => Ok(Some(id_token)),
-            Ok(_) => Err(SessionError::InvalidIdpResponse(IdpError::InvalidResponse(
-                "refreshed ID token names another subject",
-            ))),
-            Err(
-                error @ (IdpError::KeysUnavailable(_)
-                | IdpError::InvalidIdToken(
-                    VerificationError::UnknownKeyId
-                    | VerificationError::JwksStatus(_)
-                    | VerificationError::JwksRequest(_)
-                    | VerificationError::InvalidJwksDocument(_)
-                    | VerificationError::InvalidJwk,
-                )),
-            ) => {
-                tracing::warn!(
-                    family_id = %row.family_id,
-                    error = %ErrorChain(&error),
-                    "the refreshed ID token cannot be verified yet; keeping the previous one"
-                );
-                Ok(None)
-            }
-            Err(error) => Err(idp_error(error)),
-        }
+        Ok(Step::Rotate(
+            transaction,
+            Box::new(Rotation::of_head(row, now)),
+        ))
     }
 
     async fn replay(
         &self,
         turn: &Turn<'_>,
         mut transaction: S::Transaction,
-        row: &SessionRow,
+        row: SessionRow,
         successor: Uuid,
         now: Timestamp,
-    ) -> Result<Issued, SessionError> {
+    ) -> Result<Step<S::Transaction>, SessionError> {
         let unused = unused_head(&mut transaction, successor).await?;
-        if let Some(unused) = &unused {
+        let lapsed = unused.is_some();
+        if let Some(unused) = unused {
             if let Some(expires_at) = unused.grace(now) {
                 return self
-                    .serve_grace(turn, transaction, row, unused, expires_at, now)
-                    .await;
+                    .serve_grace(turn, transaction, &row, &unused, expires_at, now)
+                    .await
+                    .map(Step::Served);
             }
             if unused.may_recover(now) {
-                return self
-                    .rotate_unused_head(turn, transaction, row, &unused.row, now)
-                    .await;
+                tracing::info!(family_id = %row.family_id, "re-issuing an unused session head");
+                let rotation = Rotation::of_unused_head(row, unused.row, now);
+                return Ok(Step::Rotate(transaction, Box::new(rotation)));
             }
         }
-        let refresh_token = self.revoke_reused(transaction, row, now).await?;
+        let refresh_token = self.revoke_reused(transaction, &row, now).await?;
         self.trace
-            .revoked(
-                turn,
-                row.family_id,
-                row.id,
-                Revoke::Replay {
-                    lapsed: unused.is_some(),
-                },
-            )
+            .revoked(turn, row.family_id, row.id, Revoke::Replay { lapsed })
             .await;
         self.revoke_at_idp(refresh_token).await;
         Err(SessionError::SessionExpired)
@@ -613,46 +415,6 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             subject: head.row.subject.clone(),
             cookie: None,
         })
-    }
-
-    async fn rotate_unused_head(
-        &self,
-        turn: &Turn<'_>,
-        transaction: S::Transaction,
-        presented: &SessionRow,
-        head: &SessionRow,
-        now: Timestamp,
-    ) -> Result<Issued, SessionError> {
-        tracing::info!(family_id = %head.family_id, "re-issuing an unused session head");
-        let refresh_token = self.open(head, REFRESH_TOKEN_FIELD).await?;
-        let tokens = match self.idp.refresh(&refresh_token).await {
-            Ok(tokens) => tokens,
-            Err(IdpError::InvalidGrant) => {
-                return Err(self
-                    .end_refused(turn, transaction, presented, now, Revoke::UnusedHead)
-                    .await);
-            }
-            Err(error) => return Err(idp_error(error)),
-        };
-        self.trace
-            .head_recovered(turn, head.family_id, presented.id)
-            .await;
-        let issued = self
-            .rotate(
-                transaction,
-                head,
-                presented.id,
-                &refresh_token,
-                &tokens,
-                now,
-            )
-            .await?;
-        if let Some((successor, _)) = &issued.cookie {
-            self.trace
-                .committed(turn, head.family_id, successor.id)
-                .await;
-        }
-        Ok(issued)
     }
 
     /// Ends the presented session's family and returns the end-session URL. A cookie that a

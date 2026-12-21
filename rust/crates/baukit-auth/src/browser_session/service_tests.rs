@@ -10,7 +10,6 @@ use std::{
 use baukit_credential_vault::managed::{ManagedKeys, MemoryKeyRingStore, RowWriteError};
 use jiff::SignedDuration;
 use tracing_subscriber::layer::SubscriberExt as _;
-use zeroize::Zeroizing;
 
 use super::super::{
     idp::{IdpError, TokenSet},
@@ -74,6 +73,10 @@ impl SessionTransaction for StubTx {
 
     async fn lock(&mut self, _id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
         Ok(self.locked.clone())
+    }
+
+    async fn delete(&mut self, _subject: &str, _id: Uuid) -> Result<(), sqlx::Error> {
+        Ok(())
     }
 
     async fn mark_rotated(&mut self, _id: Uuid, _successor: Uuid) -> Result<(), sqlx::Error> {
@@ -195,34 +198,6 @@ async fn stub_service(
         FixedClock(now),
         ConnectionLimits::new(None, 4).expect("limit"),
     )
-}
-
-#[tokio::test(start_paused = true)]
-async fn retry_rotation_stops_when_row_was_either_rotated_or_revoked() {
-    let now = Timestamp::from_second(1_800_000_000).expect("timestamp");
-    let tokens = TokenSet {
-        access_token: Zeroizing::new("a".to_owned()),
-        refresh_token: Some(Zeroizing::new("r".to_owned())),
-        id_token: None,
-        expires_in: Duration::from_secs(300),
-        refresh_expires_in: None,
-    };
-
-    let mut rotated = sample_row(now);
-    rotated.rotated_to = Some(Uuid::now_v7());
-    let service = stub_service(Some(rotated.clone()), now).await;
-    assert!(matches!(
-        service.retry_rotation(&rotated, "r", &tokens, now).await,
-        Err(SessionError::SessionExpired)
-    ));
-
-    let mut revoked = sample_row(now);
-    revoked.revoked_at = Some(now);
-    let service = stub_service(Some(revoked.clone()), now).await;
-    assert!(matches!(
-        service.retry_rotation(&revoked, "r", &tokens, now).await,
-        Err(SessionError::SessionExpired)
-    ));
 }
 
 struct WarnCounter(Arc<AtomicUsize>);

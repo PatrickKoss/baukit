@@ -166,7 +166,7 @@ async fn an_erasure_between_a_failed_commit_and_its_retry_ends_the_session() -> 
         .await?;
         assert!(ended);
         if let Some(erasure) = erasure {
-            assert_eq!(erasure.await??, 1);
+            assert_eq!(erasure.await??, 2, "the row and its reservation");
         }
         sessions.idp.release();
 

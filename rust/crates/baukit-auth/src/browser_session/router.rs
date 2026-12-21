@@ -530,8 +530,8 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                 .with_retry_after(retry_after_seconds(idp_retry_after(source)))
                 .into_response()
             }
-            SessionError::NoTurn => {
-                tracing::warn!(error = %error, "browser session request got no turn");
+            SessionError::NoTurn | SessionError::RotationPending => {
+                tracing::warn!(error = %error, "browser session request has to wait");
                 ApiError::unavailable(NO_TURN_RETRY_AFTER).into_response()
             }
             SessionError::InvalidIdpResponse(_) => {
@@ -542,7 +542,9 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                     "The identity provider returned an invalid response.",
                 )
             }
-            SessionError::Store(_) | SessionError::Keys(ManagedKeyError::Storage(_)) => {
+            SessionError::Store(_)
+            | SessionError::Reservation(_)
+            | SessionError::Keys(ManagedKeyError::Storage(_)) => {
                 tracing::error!(
                     error = &error as &dyn std::error::Error,
                     "browser session store unavailable"

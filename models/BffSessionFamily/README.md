@@ -2,17 +2,23 @@
 
 One BFF session family, the IdP's refresh-token family with reuse detection, and an honest browser with
 three tabs sharing one cookie jar. The browser can leave the family by a logout or a second sign-in, and a
-purge deletes it afterwards. Settles F-11 and F-27.
+purge deletes it afterwards. The commit of a rotated token can fail and the process can die
+before it. Settles F-11 and F-27.
 
 ## What maps to what
 
-| Model | Code (`rust/crates/baukit-auth/src/browser_session/service.rs`) |
+| Model | Code (`rust/crates/baukit-auth/src/browser_session/service.rs` and `service/rotation.rs`) |
 |---|---|
-| `Begin` | `refresh`: `store.begin()`, which takes the family's advisory lock, and `locked_match` (row lock on the cookie's row) |
+| `Begin` | `reserve`: `store.begin()`, which takes the family's advisory lock, and `locked_match` (row lock on the cookie's row) |
 | `Replay` | `replay`: a rotated row gets the head's grace access token and no cookie while the head is within `GRACE_WINDOW` and no newer cookie was used. With a newer cookie used, or past `LOST_RESPONSE_CAP`, the family is revoked, locally and at the IdP. `RecoverHead` is the case in between, see below |
-| `IdpRefresh` | `idp.refresh(refresh_token)` inside the open transaction; `InvalidGrant` revokes the family |
-| `CommitStore` | `rotate`: insert successor, `mark_rotated`, `mark_presented`, commit, `Set-Cookie` |
-| `CancelAfterRotate` | the request future dropped (client disconnect) or the commit failing after the IdP rotated |
+| `IdpRefresh` | `rotate_at_idp`: `reserve` commits the reservation, `hold` takes the locks again, and `idp.refresh(refresh_token)` runs inside that transaction; `InvalidGrant` revokes the family (`end_refused`) |
+| `pending`, `MayReserve` | the reservation row of the head: `crypto::reservation_id`, `Reservation`. `Lost` is one whose process is gone, which lapses `CHALLENGE_WINDOW` (10 s) after a challenge |
+| `BackOff` | `reserve` finds another request's reservation: it ends its transaction and looks again, for up to a second, and then answers `503` |
+| `CommitStore` | `store`: insert successor, `mark_rotated`, `mark_presented`, delete the reservation, commit, `Set-Cookie`. After a failure `store_again` runs it, once `hold` took the locks and found the family alive |
+| `StoreFailed` | the commit or a statement before it fails after the IdP rotated. The request keeps the new token and tries again |
+| `StoreAbandoned` | `store_again` finds the family ended (`Held::Ended`), stores nothing and revokes the new token at the IdP |
+| `Crash` | the process dies between the IdP rotation and the commit, or gives up after `LOST_RESPONSE_CAP` |
+| `CancelAfterRotate` | the request future dropped (client disconnect) after the IdP rotated |
 | `GraceLapse` | the 10 s grace passing |
 | `used` | `was_presented` of a row: a refresh with its cookie got an access token |
 | `LaterUnused` | `unused_head`: the walk from the presented row to the head finds no presented row |
@@ -25,8 +31,8 @@ purge deletes it afterwards. Settles F-11 and F-27.
 | IdP | rotates on each refresh and revokes the family when a rotated token comes back (Keycloak, Auth0, Okta reuse detection) |
 
 Fixed design, which is the code since commit `fc8e89c7`: `refresh` runs the IdP call and the store in a
-`tokio::spawn` task that survives cancellation, and a failed commit retries with the new token up to
-`STORE_ATTEMPTS` (3) times. `CancelAfterRotate` does not exist there.
+`tokio::spawn` task that survives cancellation. `CancelAfterRotate` does not exist there. The reservation came
+later, see "Failed commit after the IdP rotated".
 
 The next family after a `SignIn` is a run of its own, so `cookie` becomes 0 and this family ends there. A
 sign-in does not revoke the previous refresh token at the IdP. It stays valid there until the IdP expires it,
@@ -41,13 +47,16 @@ model has no clock.
 - `NoAccessForRevokedFamily`: no access token is issued for a revoked family.
 - `NoAccessForOlderCookie`: once a cookie got an access token, no older cookie gets one. This is the reuse
   detection that lost responses must not weaken.
-- `StoreTracksIdp` (fixed config): with no refresh in flight, the stored token is the IdP's current one.
+- `StoreTracksIdp` (fixed configs): with no refresh in flight and no reservation, the stored token is the IdP's current one.
 - `HonestNeverLoggedOut`: an honest browser that only retries is never logged out. The plan lists this as a
   liveness property; "never" makes it a safety property, so TLC checks it as an invariant.
 
 - `SignInEndsFamily`: after a second sign-in the first family is revoked or deleted.
 - `LogoutEndsFamily`: after a logout with any cookie of the family, the family is revoked or deleted, and the
-  IdP refuses its token. See "Logout after a lost response".
+  IdP refuses its token. While a reservation stands, only the request that made it knows the live token, and
+  `StoreAbandoned` revokes it. See "Logout after a lost response".
+- `EndedStaysEnded`: no row is stored after the family ended, also when a sign-out or a second sign-in falls
+  between a failed commit and its retry.
 - `PurgeKeepsLiveFamily`: rows go only after a revocation or a logout.
 
 ## Configs
@@ -61,9 +70,12 @@ model has no clock.
 | `BffSessionFamily_lostresponse_fixed.cfg` | pass: every invariant with `ResponseLoss` and `GraceCanLapse` on, so `RecoverHead` runs after any number of losses in a row |
 | `BffSessionFamily_cap_fixed.cfg` | pass: the same with `CapCanLapse` on, without `HonestNeverLoggedOut` |
 | `BffSessionFamily_copied_cookie_fixed.cfg` | pass: the same with `CopiedCookies` on, so somebody refreshes with copies of any cookie. Without `HonestNeverLoggedOut`, because a thief who takes over the head makes the browser's cookie a reuse |
+| `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
+| `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
+| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut` |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
 
-Tabs t1 to t3, up to 5 rows. `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass.
+Tabs t1 to t3, up to 5 rows, or 4 with a failed commit or a crash. `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass.
 `BffSessionFamily.cfg` and `BffSessionFamily_current.cfg` assume the browser receives every response it waits for and
 retries within the grace window.
 
@@ -73,11 +85,34 @@ retries within the grace window.
 transaction rolls back and the row still holds token 1. t2 retries with the same cookie, the server sends
 token 1 to the IdP, reuse detection revokes the family, and the user is logged out.
 
+## Failed commit after the IdP rotated
+
+`Design = "unreserved"` models the code before the reservation. Tab t1 refreshes and the IdP rotates token 1 to
+token 2. The commit fails, which also ends the transaction's locks. Before t1 tries again, t2 locks the row,
+finds token 1 and sends it. Reuse detection revokes the family, and the user is logged out.
+
+Only t1 knows token 2 until it is stored, so the lock has to outlive the transaction. `reserve` commits a row
+for that before the IdP call. While it stands, no other request calls the IdP for that head. The owner looks at
+the family again before each attempt, so `CommitStore` from `retrying` needs a live family.
+
+A process that dies there takes token 2 with it. Its reservation (`Lost`) lapses, and the next refresh sends
+token 1. If the IdP had rotated, that refresh logs the user out, so `BffSessionFamily_crash_fixed.cfg` leaves
+`HonestNeverLoggedOut` out. After a crash and a logout, token 2 stays valid at the IdP until it expires, but
+nobody has it.
+
+Not modelled: an owner that is alive but cannot reach the database for the 10 seconds after a challenge. It
+finds its reservation taken over and gives up, as after a `Crash`. The model has no clock and no `503`: a tab
+that backed off is `idle` and may begin again.
+
+`pending_rotation_tests.rs` checks the same in the code, in memory and on PostgreSQL.
+`tabs_that_race_a_failed_commit_stay_signed_in_at_keycloak` runs the schedule against Keycloak.
+
 ## Lost response after commit
 
 The detached store commits the new row, but the browser never sees the `Set-Cookie`. Its cookie now points at
 a rotated row. A retry within the 10 s grace gets the grace access token but no new cookie. After the grace,
-`replay` calls `rotate_unused_head`, which refreshes the head at the IdP and issues a new cookie.
+`replay` returns the unused head as the row to rotate, and the refresh rotates it at the IdP and issues a new
+cookie.
 
 That response can get lost too, so the rule covers any number of losses in a row. `unused_head` follows
 `rotated_to` from the presented row to the head and gives up at the first row that is revoked or whose cookie
@@ -107,7 +142,8 @@ What is still a residual:
   directory.
 - Once the browser has used a newer cookie, the old one revokes the family, as reuse detection intends.
   `previous_cookie_after_the_head_was_used_still_revokes_the_family` checks this. A late response that puts an
-  old cookie back after a newer one was used therefore logs the browser out. `LateDelivery` leaves it out.
+  old cookie back after a newer one was used, or sent in a refresh that is still retried, therefore logs the
+  browser out. `LateDelivery` leaves it out.
 - Somebody who copied the old cookie can refresh with it until a newer cookie is used or the cap passes.
 
 ## Logout after a lost response
@@ -165,7 +201,9 @@ which the driver calls too. Lines carry the family id in `args.family`, and
 | `Logout` | `Logout(t)`, or `CopiedCookieLogout(k)` when the cookie is not the browser's | `logout`, after the commit: `gone` when it deleted the rows, `revoked` when a reused cookie revoked them; `GraceLapse` comes first when the head is unused and past its grace window | `family`, `tab` | `cookie`, `gone`, `revoked` |
 | `SignIn` | `SignIn(t)` | `exchange`, after the commit that revoked the previous cookie's family | `family`, `tab` | `cookie`, `revoked` |
 | `Purge` | `Purge` | a test that runs `purge_browser_sessions` and reads the rows back | `family` | `gone` |
-| `RecoverHead` | `RecoverHead(t)` | `rotate_unused_head`, after the IdP rotated the head, or after `invalid_grant` revoked the family (`loggedOut`) | `family`, `tab` | `loggedOut` |
+| `StoreFailed` | `StoreFailed(t)` | `refresh_detached`, once per refresh, after the first attempt to store failed | `family`, `tab` | none |
+| `StoreAbandoned` | `StoreAbandoned(t)` | `store_again`, when the family ended before the retry | `family`, `tab` | none |
+| `RecoverHead` | `RecoverHead(t)` | `rotate_at_idp`, after the IdP rotated the head, or after `invalid_grant` revoked the family (`loggedOut`) | `family`, `tab` | `loggedOut` |
 
 `Begin`, `CommitStore` and the revoking `Replay` and `IdpRefresh` follow a database commit. `revoked` and
 `committed` in `trace.rs` are the only places that log them.
@@ -173,10 +211,10 @@ which the driver calls too. Lines carry the family id in `args.family`, and
 The service cannot tell browser tabs apart. Each refresh takes the lowest free tab of t1 to t3 when it
 starts and frees it when it ends, so refreshes in flight at once log different tabs. The pool is per
 process, not per family, because the family is known only after the row lock, and taking a tab there could
-deadlock with a revoke. A fourth concurrent refresh logs tab `overflow`, which is not in `Tabs`, so the
+deadlock with a revoke. A refresh that waits for a retry or a reservation keeps its tab. A fourth concurrent refresh logs tab `overflow`, which is not in `Tabs`, so the
 trace spec rejects it instead of matching it to a wrong tab. The service numbers a family's rows in commit
-order in process memory. A refresh holds a trace lock from start to end, so lines from one process never
-interleave. Two processes, or an API with more than one replica, give lines in no common order.
+order in process memory. A refresh holds a trace lock from start to end, except while it sleeps between two
+attempts or polls for a reservation, so the lines of two steps never interleave. Two processes, or an API with more than one replica, give lines in no common order.
 Families the process never saw exchanged are skipped.
 
 A product turns it on with the `trace-validation` feature and
@@ -194,6 +232,9 @@ recovers again. No seed lets the IdP refuse the recovery: the model has no actio
 IdP that ends its own session. `a_recovery_that_the_idp_refuses_ends_the_session` tests that path.
 `bff_session_concurrent_refreshes_take_two_tabs` sends two refreshes of one cookie at once, and checks that
 the trace has tabs t1 and t2. The trace config sets `GraceCanLapse = TRUE`.
+
+`bff_session_failed_commit_trace_matches_the_model` lets the commit after the IdP rotation fail while a second
+tab waits. Seed 1 fails a refresh, seed 2 a recovery, and in seed 3 the second tab logs out before the retry.
 
 `bff_session_end_trace_matches_the_model` ends a family in every way a browser can, one per seed, and
 `bff_session_purge_trace_matches_the_model` runs the purge on PostgreSQL after a second sign-in.
@@ -222,3 +263,8 @@ the first schedule with today's code, followed by a purge. `stale_logout_revokes
 and the next cookie still refreshed.
 `logout_after_lost_response_ends_family.ndjson` is seed 3, a logout 30 s after a lost response.
 `purge_of_live_family_rejected_at_4.ndjson` is a purge that deletes a family in use.
+`service_failed_commit_keeps_session.ndjson`, `service_failed_recovery_commit_keeps_session.ndjson` and
+`service_failed_commit_then_logout_stores_nothing.ndjson` are failed-commit seeds 1 to 3. Two more are seeds 1 and 3
+edited by hand: in `failed_commit_second_tab_refreshes_rejected_at_5.ndjson` the second tab reaches the IdP before
+the retry, as without the reservation, and in `failed_commit_restores_ended_session_rejected_at_5.ndjson` the retry
+stores its row after the logout.

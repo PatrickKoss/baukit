@@ -557,6 +557,44 @@ async fn reusing_a_rotated_cookie_after_the_grace_window_revokes_the_session() -
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn tabs_that_race_a_failed_commit_stay_signed_in_at_keycloak() -> TestResult {
+    let fixture = fixture(false).await?;
+    let (first, _) = exchange(&fixture).await?;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE commits;
+         CREATE FUNCTION fail_first_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('commits') = 1 THEN RAISE EXCEPTION 'the commit fails'; END IF;
+             RETURN NULL;
+         END $$;
+         CREATE CONSTRAINT TRIGGER fail_first_commit AFTER INSERT ON baukit_auth_browser_sessions
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+             WHEN (NEW.refresh_token IS NOT NULL) EXECUTE FUNCTION fail_first_commit();",
+    )
+    .execute(&fixture.pool)
+    .await?;
+
+    let (one, other) = tokio::join!(refresh(&fixture, &first), refresh(&fixture, &first));
+
+    let (one, other) = (one?, other?);
+    assert_eq!(
+        (one.status(), other.status()),
+        (StatusCode::OK, StatusCode::OK)
+    );
+    let newest = [&one, &other]
+        .into_iter()
+        .find_map(|response| cookie_of(response).ok())
+        .ok_or("one tab got the new cookie")?;
+    assert_eq!(refresh(&fixture, &newest).await?.status(), StatusCode::OK);
+    let failed: bool = sqlx::query_scalar("SELECT last_value > 1 FROM commits")
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert!(failed, "the first commit failed");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn issued_access_token_is_rejected_by_the_verifier_after_expiry() -> TestResult {
     let fixture = fixture(false).await?;
     let (_, issued) = exchange(&fixture).await?;

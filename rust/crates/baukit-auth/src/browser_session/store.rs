@@ -170,6 +170,12 @@ pub trait SessionTransaction: Send {
         &mut self,
         row: &SessionRow,
     ) -> impl Future<Output = Result<(), RowWriteError>> + Send;
+    /// Deletes a row of the subject that no other row points at, if it exists.
+    fn delete(
+        &mut self,
+        subject: &str,
+        id: Uuid,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
     /// Points a row at its successor and drops its tokens.
     fn mark_rotated(
         &mut self,
@@ -383,6 +389,15 @@ impl SessionTransaction for PostgresSessionTransaction {
         .map(drop)
         .map_err(refused);
         savepoint.close(inserted, refused).await
+    }
+
+    async fn delete(&mut self, subject: &str, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1 AND id = $2")
+            .bind(subject)
+            .bind(id)
+            .execute(&mut *self.transaction)
+            .await?;
+        Ok(())
     }
 
     async fn mark_rotated(&mut self, id: Uuid, successor: Uuid) -> Result<(), sqlx::Error> {

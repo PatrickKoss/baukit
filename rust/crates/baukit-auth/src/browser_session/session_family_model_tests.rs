@@ -408,11 +408,16 @@ impl Browser {
         Ok(Seen::Nothing)
     }
 
+    /// The rows without the reservation of a running rotation.
     async fn row_count(&self) -> Result<usize, TestError> {
-        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM baukit_auth_browser_sessions")
-            .fetch_one(&self.pool)
-            .await?;
-        Ok(usize::try_from(rows)?)
+        let rows: Vec<(Uuid, Option<Uuid>)> =
+            sqlx::query_as("SELECT id, rotated_to FROM baukit_auth_browser_sessions")
+                .fetch_all(&self.pool)
+                .await?;
+        let reserves = |(id, head): &&(Uuid, Option<Uuid>)| {
+            head.is_some_and(|head| crypto::reservation_id(head) == *id)
+        };
+        Ok(rows.len() - rows.iter().filter(reserves).count())
     }
 
     /// The row count, the live heads and the revoked rows must match the model.

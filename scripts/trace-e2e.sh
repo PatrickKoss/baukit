@@ -62,10 +62,9 @@ revert_joblease_attempt() {
 }
 
 revert_bff_inline_refresh() {
-  local service=$1/crates/baukit-auth/src/browser_session/service.rs
-  perl -0pi -e 's/let turn = (self\.limits\.refresh\(\)\.await\?;\n\s*)let service = Arc::clone\(self\);\n\s*let credential = credential\.clone\(\);\n\s*let refresh = async move \{\n\s*let _turn = turn;\n\s*service\.refresh_detached\(&credential\)\.await\n\s*\};\n\s*tokio::spawn\(refresh\.in_current_span\(\)\)\n\s*\.await\n\s*\.map_err\(\|_\| SessionError::Interrupted\)\?/let _turn = $1self.refresh_detached(credential).await/' \
-    "$service"
-  grep -q 'self.refresh_detached(credential).await' "$service"
+  local rotation=$1/crates/baukit-auth/src/browser_session/service/rotation.rs
+  perl -0pi -e 's/tokio::spawn\(refresh\.in_current_span\(\)\);/refresh.in_current_span().await;/' "$rotation"
+  grep -q 'refresh.in_current_span().await;' "$rotation"
 }
 
 # F-40: a bare 404 from the IdP counts as a deleted account.

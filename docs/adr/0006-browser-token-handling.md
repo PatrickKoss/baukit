@@ -39,7 +39,12 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   record, and a foreign key from `(ring, key_version)` keeps that key until no row uses it. Rotated and
   revoked rows drop their tokens.
 - Refresh locks the row, rotates it and runs in a detached task, so a dropped request cannot lose a
-  token the IdP already rotated. An old secret works while no newer secret
+  token the IdP already rotated. Before it calls the IdP it commits a reservation row for the family's
+  newest row, because the locks end with a transaction that fails. No other request sends the old
+  refresh token while the reservation stands. The task retries a failed commit for up to 5 minutes. The
+  reservation of a dead process lapses 10 seconds after another request challenged it. Session-level
+  advisory locks were rejected: they end with the connection, which is what fails in an outage, and
+  they do not work through a transaction pooler. An old secret works while no newer secret
   of the family got an access token. Inside the newest row's 10-second `GRACE_WINDOW` it gets that row's
   grace access token and no new cookie. After it, the old secret rotates the newest row, for up to
   5 minutes after its own replacement (`LOST_RESPONSE_CAP`). This recovers responses lost after commit,
@@ -76,6 +81,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   `rate_limits_use_the_ip_and_session_buckets`.
 - `rust/crates/baukit-auth/src/browser_session/refresh_tests.rs`: `dropped_refresh_request_still_stores_the_rotated_token`,
   `lost_refresh_response_is_recovered_by_the_previous_cookie`, `refresh_response_carries_relative_expiry`.
+- `rust/crates/baukit-auth/src/browser_session/pending_rotation_tests.rs`: `a_rotated_token_outlives_a_database_outage`,
+  `a_second_tab_does_not_end_the_session_while_a_failed_commit_is_retried`,
+  `a_session_that_ends_during_the_retries_stays_ended`.
 - `rust/crates/baukit-auth/src/browser_session/record_tests.rs`:
   `v2_rows_reject_tampering_and_v1_rows_written_before_the_migration_still_open`.
 - `rust/crates/baukit-ratelimit/src/browser_session.rs`: `missing_peer_is_limited_instead_of_sharing_an_unknown_bucket`.

@@ -746,10 +746,32 @@ still races during a rolling update.
 Each refresh rotates the row: it calls the IdP, inserts a successor with a new
 cookie secret and marks the old row rotated. The IdP call and the store run in
 a spawned task, so a client that disconnects mid-refresh cannot lose the
-rotated token. A failed commit retries up to 3 times with the new token. An
+rotated token. An
 IdP `invalid_grant` or an expired session revokes the family. While the key set
 is unreachable or lacks the key of the new ID token, the refresh keeps the
 previous ID token and logs a warning.
+
+An IdP that detects reuse ends the session when an old refresh token comes back,
+and until the commit only one request knows the new one. So the refresh commits
+a reservation row before it calls the IdP, and no other request sends the
+session's token while that row stands:
+
+- When the commit fails, the refresh tries twice more. If that fails too, it
+  answers `503` and goes on in the background about once a second, for up to
+  5 minutes. It holds no connection between the attempts. A browser that comes
+  back with the old cookie gets the stored result.
+- Another refresh of the session waits up to a second for the result and then
+  answers `503` with `Retry-After: 1`. The browser keeps its cookie.
+- A sign-out, a sign-in or an erasure ends the session at any time. The refresh
+  then stores nothing and revokes the new token at the IdP.
+- When the process that made the reservation is gone, the reservation lapses
+  10 seconds after another request waited for it in vain. If the IdP had rotated
+  by then, the new token is lost and the user signs in again. The same happens
+  when the database stays away for the whole 5 minutes.
+
+The reservation has `rotated_to` set and no tokens, like a replaced row, and
+needs no migration. An instance of a release before 0.51.4 ignores it during a
+rolling update.
 
 A rotated cookie that comes back works while no newer cookie of the family got
 an access token, because every response since may be lost:

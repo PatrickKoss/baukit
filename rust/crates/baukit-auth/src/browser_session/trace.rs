@@ -155,7 +155,7 @@ impl SessionTrace {
         self.0.step(turn, family, presented, Step::IdpRotated)
     }
 
-    /// `rotate_unused_head` refreshed the family's head at the IdP after the
+    /// A recovery refreshed the family's head at the IdP after the
     /// head's grace passed: `Begin`, `GraceLapse` of the head, `RecoverHead`.
     pub(crate) fn head_recovered<'a>(
         &'a self,
@@ -199,6 +199,40 @@ impl SessionTrace {
         self.0.committed(turn, family, successor)
     }
 
+    /// The rotated successor was not stored, and the transaction and its locks are gone:
+    /// `StoreFailed`. `CommitStore` or `StoreAbandoned` follows once a later attempt ends.
+    pub(crate) fn store_failed<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::store_failed();
+        self.0.unstored(turn, family, Unstored::Failed)
+    }
+
+    /// The family ended before the successor was stored: `StoreAbandoned`.
+    pub(crate) fn store_abandoned<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::store_abandoned();
+        self.0.unstored(turn, family, Unstored::Abandoned)
+    }
+
+    /// Lets other refreshes log while this one waits without a lock. It keeps its tab.
+    pub(crate) fn pause(&self, turn: &mut Turn<'_>) {
+        self.0.pause(turn);
+    }
+
+    /// Ends a [`Self::pause`].
+    pub(crate) fn resume<'a>(
+        &'a self,
+        turn: &'a mut Turn<'_>,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        self.0.resume(turn)
+    }
+
     /// The browser gave up the cookie of `presented`: `Logout` or `SignIn`, after the commit.
     pub(crate) fn left<'a>(
         &'a self,
@@ -210,6 +244,13 @@ impl SessionTrace {
         protocol::left(left);
         self.0.left(turn, family, presented, left)
     }
+}
+
+/// Why a rotated successor is not in the store.
+#[derive(Clone, Copy, Debug)]
+enum Unstored {
+    Failed,
+    Abandoned,
 }
 
 /// How the browser left a family.
@@ -292,6 +333,14 @@ mod protocol {
         protocol_event!(MODEL, REFRESH, "CommitStore");
     }
 
+    pub(super) fn store_failed() {
+        protocol_event!(MODEL, REFRESH, "StoreFailed");
+    }
+
+    pub(super) fn store_abandoned() {
+        protocol_event!(MODEL, REFRESH, "StoreAbandoned");
+    }
+
     pub(super) fn left(left: Left) {
         match left {
             Left::Logout => logout(true, false),
@@ -332,7 +381,7 @@ mod imp {
 
     use uuid::Uuid;
 
-    use super::{Left, SessionTraceError, Step};
+    use super::{Left, SessionTraceError, Step, Unstored};
 
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
@@ -354,6 +403,21 @@ mod imp {
         }
 
         pub(crate) const fn first_row(&self, _family: Uuid, _row: Uuid) {}
+
+        pub(crate) const fn pause(&self, _turn: &mut Turn<'_>) {}
+
+        pub(crate) fn resume(&self, _turn: &mut Turn<'_>) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
+
+        pub(crate) fn unstored(
+            &self,
+            _turn: &Turn<'_>,
+            _family: Uuid,
+            _unstored: Unstored,
+        ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
 
         pub(crate) fn step(
             &self,
@@ -396,7 +460,7 @@ mod imp {
     use baukit_trace::{SelectedTraceSink, TraceRun};
     use uuid::Uuid;
 
-    use super::{Left, SessionTraceError, Step, lines};
+    use super::{Left, SessionTraceError, Step, Unstored, lines};
 
     /// `Tabs` in `BffSessionFamilyTrace.cfg`.
     const TABS: [&str; 3] = ["t1", "t2", "t3"];
@@ -427,7 +491,7 @@ mod imp {
     #[derive(Debug, Default)]
     pub(crate) struct Turn<'a> {
         slot: Option<(&'a Inner, Option<usize>)>,
-        _guard: Option<tokio::sync::MutexGuard<'a, ()>>,
+        guard: Option<tokio::sync::MutexGuard<'a, ()>>,
     }
 
     impl Turn<'_> {
@@ -510,10 +574,29 @@ mod imp {
                     Some((inner, _)) => Some(inner.turn.lock().await),
                     None => None,
                 };
-                Turn {
-                    slot,
-                    _guard: guard,
-                }
+                Turn { slot, guard }
+            }
+        }
+
+        pub(crate) fn pause(&self, turn: &mut Turn<'_>) {
+            turn.guard = None;
+        }
+
+        pub(crate) async fn resume(&self, turn: &mut Turn<'_>) {
+            if let Some((inner, _)) = turn.slot {
+                turn.guard = Some(inner.turn.lock().await);
+            }
+        }
+
+        pub(crate) async fn unstored(&self, turn: &Turn<'_>, family: Uuid, unstored: Unstored) {
+            let Some(inner) = self.0.as_ref() else { return };
+            if self.with_family(family, |_| Some(())).is_none() {
+                return;
+            }
+            let (sink, tab) = (&inner.sink, turn.tab());
+            match unstored {
+                Unstored::Failed => lines::store_failed(sink, tab, family).await,
+                Unstored::Abandoned => lines::store_abandoned(sink, tab, family).await,
             }
         }
 
@@ -834,6 +917,26 @@ pub(crate) mod lines {
             TraceRecord::new(MODEL, "maintenance", "Purge")
                 .arg("family", family.to_string())
                 .state("gone", gone),
+        )
+        .await;
+    }
+
+    /// `StoreFailed(tab)`.
+    pub(crate) async fn store_failed<S: TraceSink + Sync>(sink: &S, tab: &str, family: Uuid) {
+        sink.emit(
+            TraceRecord::new(MODEL, tab, "StoreFailed")
+                .arg("family", family.to_string())
+                .arg("tab", tab),
+        )
+        .await;
+    }
+
+    /// `StoreAbandoned(tab)`.
+    pub(crate) async fn store_abandoned<S: TraceSink + Sync>(sink: &S, tab: &str, family: Uuid) {
+        sink.emit(
+            TraceRecord::new(MODEL, tab, "StoreAbandoned")
+                .arg("family", family.to_string())
+                .arg("tab", tab),
         )
         .await;
     }
