@@ -16,6 +16,8 @@
 - `clearSession()` stops a sign-in of the same tab that still waits for another tab. `handleCallback()` then resolves `false`.
 - A sign-in that a reload stopped is reported once. The next `handleCallback()` rejects with `token_exchange_failed`. Before, the page showed the account from before without a word. Show an error, and keep that account.
 - `logout()` called inside its own `onSignedOut` resolves `false`. Before, it waited for itself forever. This also holds for the Clerk and WorkOS web clients. When the same person signed in again in another tab meanwhile, `BrowserSessionClient.logout()` ends that new session.
+- With Clerk and WorkOS, `logout()` during the `onSignedOut` of an earlier logout works for somebody who signed in since. Before, it resolved `false` and that session went on.
+- With Clerk and WorkOS, an account that signs in after `clearSession()` or an expiry stays signed in when the answer to an older logout arrives. A WorkOS token call that is refused late no longer ends the session of the next account.
 - A counter in `localStorage` that is negative, larger than the other tabs can have written or too large to count on starts again.
 
 ### Changed

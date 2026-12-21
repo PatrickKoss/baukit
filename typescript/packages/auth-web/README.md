@@ -57,7 +57,7 @@ logout or by a rejected refresh.
 `ClerkWebClient` and `WorkOsWebClient` follow the same rule. They wait 10 seconds for the SDK to load
 and 10 for its sign-out. Without an answer from Clerk, `logout()` rejects and the account stays signed
 in. When another account signs in during the sign-out, `logout()` resolves `false`, and a `logout()` of the
-new account runs on its own. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
+new account runs on its own, also while the `onSignedOut` of the old one still runs. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
 the account is signed out on this device while the session at WorkOS can go on. `clearSession()` ends only the local state and leaves the
 backend session open.
 
