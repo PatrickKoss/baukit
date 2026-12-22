@@ -26,6 +26,10 @@ ANY_DAY = date(2026, 12, 12)
 CYCLE = [ANY_DAY + timedelta(days=night) for night in range(mutants.NIGHTS)]
 JOBS = range(1, mutants.NIGHT_JOBS + 1)
 # Mutants that fail the run, by package, when the shards were sized.
+# One shard of baukit-auth on a workstation: until its first mutant, and the caught mutants' tests
+# without them.
+MEASURED_START_SECONDS = 191
+MEASURED_CHECK_SECONDS = 132
 CRITICAL_MUTANTS = {
     "baukit-suite": 470,
     "baukit-auth": 405,
@@ -258,7 +262,10 @@ class CriticalShardTest(MutationRun):
         return Counter({package: len(arguments) for package, arguments in shards.items()})
 
     def test_every_shard_has_a_mutant(self) -> None:
-        for counts, total in ((CRITICAL_MUTANTS, 126), ({"store": 10, "api": 9}, 14)):
+        for counts, total in (
+            (CRITICAL_MUTANTS, mutants.CRITICAL_NIGHT_SHARDS),
+            ({"store": 10, "api": 9}, 14),
+        ):
             with self.subTest(total=total):
                 for package, shards in self.shards(counts, total).items():
                     size = -(-counts[package] // shards)
@@ -276,6 +283,13 @@ class CriticalShardTest(MutationRun):
                 largest = -(-count // shards[package])
                 seconds = mutants.critical_seconds(package, largest)
                 self.assertLess(seconds, 0.85 * mutants.CRITICAL_NIGHT_LIMIT_SECONDS)
+
+    def test_the_estimate_of_a_shard_holds_the_run_without_the_mutants(self) -> None:
+        start, each = mutants.CRITICAL_SECONDS["baukit-auth"]
+        check = start * MEASURED_CHECK_SECONDS / MEASURED_START_SECONDS
+        self.assertGreaterEqual(
+            mutants.critical_seconds("baukit-auth", 7), int(start + 7 * each + check)
+        )
 
     def test_a_night_warns_when_its_largest_shard_does_not_fit(self) -> None:
         counts = {"store": 30 * mutants.CRITICAL_NIGHT_SHARDS}

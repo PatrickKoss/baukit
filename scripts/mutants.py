@@ -111,8 +111,8 @@ FULL_SHARDS = 2
 NIGHT_JOBS = 12
 NIGHT_SHARDS = 144
 NIGHTS = NIGHT_SHARDS // NIGHT_JOBS
-CRITICAL_NIGHT_JOBS = 6
-CRITICAL_NIGHT_SHARDS = 126
+CRITICAL_NIGHT_JOBS = 9
+CRITICAL_NIGHT_SHARDS = 189
 CRITICAL_NIGHTS = CRITICAL_NIGHT_SHARDS // CRITICAL_NIGHT_JOBS
 # Ends before the 360 minutes of the nightly job, so the run can still say what it left out.
 NIGHT_LIMIT_SECONDS = 330 * 60
@@ -130,8 +130,9 @@ CRITICAL_SECONDS = {
     "baukit-sync": (130, 15),
 }
 CRITICAL_SECONDS_ELSEWHERE = (165, 36)
-# The caught mutants' tests run again without them. That takes at most as long as this many mutants.
-MUTANTS_PER_CONFIRMATION = 2
+# The caught mutants' tests run again without them, once next to every test of the package. That
+# takes up to this share of the seconds until the first mutant.
+CONFIRMATION_SHARE = 0.7
 # cargo-mutants skips #[cfg(test)], not #[cfg(kani)]; proof-mutants.py tests Kani proofs.
 KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
@@ -1193,7 +1194,7 @@ def package_timing(shards: list[ShardRun]) -> dict:
 def critical_seconds(package: str, mutants: int) -> int:
     """How long a critical shard with this many mutants of the package takes on a hosted runner."""
     start, each = CRITICAL_SECONDS.get(package, CRITICAL_SECONDS_ELSEWHERE)
-    return start + (mutants + MUTANTS_PER_CONFIRMATION) * each
+    return round(start * (1 + CONFIRMATION_SHARE)) + mutants * each
 
 
 def largest_shard(count: int, shards: int) -> int:
