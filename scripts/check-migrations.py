@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -136,7 +137,7 @@ def docker(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[
 
 @contextmanager
 def postgres(image: str) -> Iterator[str]:
-    container = f"baukit-check-migrations-{os.getpid()}"
+    container = f"baukit-check-migrations-{os.getpid()}-{secrets.token_hex(4)}"
     try:
         started = docker(
             "run",

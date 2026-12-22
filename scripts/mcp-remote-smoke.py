@@ -9,6 +9,7 @@ import http.cookiejar
 import importlib.util
 import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -407,7 +408,7 @@ def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> Non
     ports = fixture_ports(fixture)
     if ports.keycloak is None:
         raise SystemExit(f"{fixture} has no Keycloak service")
-    project = f"baukit-mcp-smoke-{os.getpid()}"
+    project = f"baukit-mcp-smoke-{os.getpid()}-{secrets.token_hex(4)}"
     with tempfile.TemporaryDirectory(prefix="baukit-mcp-compose-") as temporary:
         override = Path(temporary) / "compose.yaml"
         mounts = [f"{repository}:{repository}:ro", f"{fixture}:{fixture}:ro"]

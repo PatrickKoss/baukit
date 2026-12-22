@@ -48,6 +48,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -588,7 +589,8 @@ class CargoRun:
 
 
 def shared_postgres() -> SharedPostgres:
-    command = ["sh", "scripts/shared-postgres.sh", f"baukit-mutants-postgres-{os.getpid()}"]
+    name = f"baukit-mutants-postgres-{os.getpid()}-{secrets.token_hex(4)}"
+    command = ["sh", "scripts/shared-postgres.sh", name]
     return SharedPostgres(command, ROOT)
 
 

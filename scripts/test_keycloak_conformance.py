@@ -59,9 +59,9 @@ class StoppedRunTest(unittest.TestCase):
                 time.sleep(0.05)
             process.send_signal(stop)
             self.assertEqual(process.wait(WAIT_SECONDS), 128 + stop)
-        self.assertEqual(
+        self.assertRegex(
             calls.read_text().splitlines()[-1],
-            f"rm --force baukit-auth-node-keycloak-{process.pid}",
+            rf"^rm --force baukit-auth-node-keycloak-{process.pid}-[0-9a-f]{{8}}$",
         )
         self.assertEqual(list(temporary.iterdir()), [])
 

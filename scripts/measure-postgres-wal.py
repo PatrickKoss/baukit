@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -113,7 +114,7 @@ def redo_seconds(log: str) -> float:
 
 class Server:
     def __init__(self, variant: str, image: str, settings: dict[str, str]) -> None:
-        self.name = f"baukit-measure-wal-{os.getpid()}-{variant}"
+        self.name = f"baukit-measure-wal-{os.getpid()}-{secrets.token_hex(4)}-{variant}"
         self.image = image
         self.settings = settings
 

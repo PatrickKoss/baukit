@@ -619,7 +619,7 @@ def run(fixture: Path, repository: Path, keep_stack_info: Path | None = None) ->
     if services is not None and keep_stack_info is None:
         run_shared(fixture, binaries, ports, services)
         return
-    project = f"baukit-web-session-{os.getpid()}"
+    project = f"baukit-web-session-{os.getpid()}-{secrets.token_hex(4)}"
     if keep_stack_info is None:
         with tempfile.TemporaryDirectory(prefix="baukit-web-session-") as temporary:
             override = Path(temporary) / "compose.yaml"
