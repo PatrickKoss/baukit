@@ -126,6 +126,7 @@ enum Expected {
     Nothing,
     Claimed(Option<usize>),
     Completed(bool),
+    Extended(bool),
     Released(Option<FailureDisposition>),
     Cancellation {
         requested: bool,
@@ -148,6 +149,7 @@ enum Transition {
     Fail { slot: usize, retryable: bool },
     Tick(i64),
     Cancel(usize),
+    Extend(usize),
 }
 
 impl Model {
@@ -241,6 +243,28 @@ impl Model {
             job.release(Status::Succeeded);
         }
         Expected::Completed(owned)
+    }
+
+    /// A refused renewal ends the attempt, like the runner does.
+    fn extend(&mut self, slot: usize) -> Expected {
+        let now = self.now;
+        let held = self.slots.get_mut(slot).zip(WORKERS.get(slot));
+        let Some((held, worker)) = held else {
+            return Expected::Nothing;
+        };
+        let Some(lease) = *held else {
+            return Expected::Nothing;
+        };
+        let Some(job) = self.jobs.get_mut(lease.job) else {
+            return Expected::Nothing;
+        };
+        let owned = job.owned_by(worker, lease.attempt, now);
+        if owned {
+            job.locked_until = now + LEASE_MS;
+        } else {
+            *held = None;
+        }
+        Expected::Extended(owned)
     }
 
     fn fail(&mut self, slot: usize, retryable: bool) -> Expected {
@@ -340,6 +364,7 @@ impl ReferenceStateMachine for JobMachine {
             1 => Just(Transition::Tick(MINUTE_MS)),
             1 => (0..JOBS).prop_map(Transition::Cancel),
             1 => Just(Transition::Tick(SECOND_MS)),
+            1 => (0..SLOTS).prop_map(Transition::Extend),
         ]
         .boxed()
     }
@@ -355,6 +380,7 @@ impl ReferenceStateMachine for JobMachine {
                 Expected::Nothing
             }
             Transition::Cancel(pick) => model.cancel(pick),
+            Transition::Extend(slot) => model.extend(slot),
         };
         model
     }
@@ -470,6 +496,16 @@ async fn apply(
         },
         Transition::Tick(_) => Expected::Nothing,
         Transition::Cancel(pick) => cancel(system, pick, now).await?,
+        Transition::Extend(slot) => match take(system, slot) {
+            Some(lease) => {
+                let owned = system.store.heartbeat(&lease, LEASE, now).await?;
+                if let Some(held) = system.slots.get_mut(slot) {
+                    *held = owned.then_some(lease);
+                }
+                Expected::Extended(owned)
+            }
+            None => Expected::Nothing,
+        },
     };
     if found != model.expected {
         return Err(format!("store answered {found:?}, model {:?}", model.expected).into());

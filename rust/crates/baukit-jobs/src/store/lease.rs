@@ -32,23 +32,24 @@ pub(super) fn lease_deadline(now: Timestamp, lease_for: Duration) -> Result<Time
         .map_err(|_| StoreError::InvalidInput("lease deadline is out of range".to_owned()))
 }
 
+/// Returns the renewed row, or `None` when the lease no longer owns the job.
 pub(super) async fn heartbeat_on(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     key: LeaseKey<'_>,
     locked_until: Timestamp,
     now: Timestamp,
-) -> Result<bool, StoreError> {
-    sqlx::query(
-        "UPDATE job_outbox SET locked_until = $4 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND attempts = $5",
-    )
+) -> Result<Option<PgRow>, StoreError> {
+    sqlx::query(concat!(
+        "UPDATE job_outbox SET locked_until = $4 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $3 AND attempts = $5 RETURNING ",
+        lease_state_columns!()
+    ))
     .bind(key.job_id)
     .bind(key.worker_id)
     .bind(now.to_sqlx())
     .bind(locked_until.to_sqlx())
     .bind(key.attempt)
-    .execute(pool)
+    .fetch_optional(connection)
     .await
-    .map(|result| result.rows_affected() == 1)
     .map_err(StoreError::database)
 }
 

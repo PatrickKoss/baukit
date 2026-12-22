@@ -241,6 +241,7 @@ impl Tracer {
         let event = match write {
             LeaseWrite::Complete => "Complete",
             LeaseWrite::Cancel => "Cancel",
+            LeaseWrite::Extend => "Extend",
         };
         self.owned_write(conn, event, None, lease, row).await
     }

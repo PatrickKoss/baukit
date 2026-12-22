@@ -807,7 +807,15 @@ impl JobStore for PostgresJobStore {
     ) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
         let locked_until = lease_deadline(now, lease_for)?;
-        heartbeat_on(&self.pool, LeaseKey::attempt(lease)?, locked_until, now).await
+        let key = LeaseKey::attempt(lease)?;
+        self.tracer.prepare(&self.pool).await?;
+        let mut transaction = self.tracer.begin(&self.pool).await?;
+        let row = heartbeat_on(transaction.conn(), key, locked_until, now).await?;
+        self.tracer
+            .lease_write(transaction.conn(), LeaseWrite::Extend, lease, row.as_ref())
+            .await?;
+        transaction.commit().await?;
+        Ok(row.is_some())
     }
 
     async fn release<'a>(
