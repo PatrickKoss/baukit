@@ -2,7 +2,9 @@
 set -euo pipefail
 
 # Runs the generated Keycloak login theme and the device sign-in of @baukit/auth-node in Chromium
-# against real Keycloak containers. Needs Docker.
+# against real Keycloak containers. Needs Docker. Both browsers run through loopback_relay.py, because
+# Chromium aborts requests with ERR_NETWORK_CHANGED when another lane or gate creates or removes a
+# Docker network.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 auth_node=typescript/packages/auth-node
@@ -96,14 +98,13 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
     KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin \
         KEYCLOAK_TEST_USERNAME=test KEYCLOAK_TEST_PASSWORD=development-password \
         KEYCLOAK_KEEP_26_8_2_INFO="$keep_info" \
+        KEYCLOAK_BROWSER_RUNNER="$repo_root/scripts/loopback_relay.py" \
         sh scripts/test-keycloak-theme-patches.sh
 ) | tee "$log"
 
 # shellcheck source=/dev/null
 source "$keep_info"
 
-# Chromium aborts requests with ERR_NETWORK_CHANGED when another lane or gate creates or removes a
-# Docker network, so this browser gets a network of its own.
 BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_2_URL" \
 BAUKIT_KEYCLOAK_ADMIN=admin \
 BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \

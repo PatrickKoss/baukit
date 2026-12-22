@@ -31,6 +31,13 @@ if theme is None or theme["RW"]:
 '
 }
 
+run_browser() {
+  if [ -n "${KEYCLOAK_BROWSER_RUNNER:-}" ]; then
+    set -- "$KEYCLOAK_BROWSER_RUNNER" --port "${KEYCLOAK_BASE_URL##*:}" -- "$@"
+  fi
+  "$@"
+}
+
 run_suite_for() {
   suite_version=$1
   suite_project=$2
@@ -39,11 +46,11 @@ run_suite_for() {
   verify_mount_readonly "$suite_project" "$suite_image"
   keycloak_binding=$(compose_for "$suite_project" "$suite_image" port keycloak 8080)
   printf '%s\n' "$keycloak_binding" > "$suite_binding_file"
-  KEYCLOAK_BASE_URL="http://$keycloak_binding" \
-  KEYCLOAK_REALM="{{ context.app_name }}" \
-  KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web" \
-  KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}" \
-  node scripts/keycloak-theme.browser.mjs
+  export KEYCLOAK_BASE_URL="http://$keycloak_binding"
+  export KEYCLOAK_REALM="{{ context.app_name }}"
+  export KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web"
+  export KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}"
+  run_browser node scripts/keycloak-theme.browser.mjs
   printf 'PASS Keycloak %s browser suite\n' "$suite_version"
 }
 
