@@ -9,6 +9,7 @@ import stack from './playwright.stack.config';
 export default defineConfig({
   ...stack,
   testDir: './faults',
+  globalSetup: './faults/global-setup.ts',
   fullyParallel: false,
   workers: 1,
 });

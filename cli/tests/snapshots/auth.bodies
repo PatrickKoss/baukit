@@ -16467,6 +16467,16 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
+=== 311 web/e2e/faults/global-setup.ts
+import type { FullConfig } from '@playwright/test';
+
+import { allowAppOrigin } from '../stack/keycloak';
+
+/** Sends no session refresh, because the fault proxy holds the answer to the first one. */
+export default async function globalSetup(config: FullConfig): Promise<void> {
+  await allowAppOrigin(config);
+}
+
 === 1409 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
@@ -16656,7 +16666,7 @@ export default defineConfig({
   },
 });
 
-=== 367 web/e2e/playwright.faults.config.ts
+=== 410 web/e2e/playwright.faults.config.ts
 import { defineConfig } from '@playwright/test';
 
 import stack from './playwright.stack.config';
@@ -16668,6 +16678,7 @@ import stack from './playwright.stack.config';
 export default defineConfig({
   ...stack,
   testDir: './faults',
+  globalSetup: './faults/global-setup.ts',
   fullyParallel: false,
   workers: 1,
 });
@@ -16881,11 +16892,10 @@ for (const theme of THEMES) {
   });
 }
 
-=== 2224 web/e2e/stack/global-setup.ts
+=== 1992 web/e2e/stack/global-setup.ts
 import { chromium, expect, type Browser, type FullConfig } from '@playwright/test';
-import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
-import { stack } from './keycloak';
+import { allowAppOrigin } from './keycloak';
 import { ACCOUNT_KEY, savedSession, writeSavedSession, type SavedSession } from './saved-state';
 import { recordIssuedTokens, signedIn, signInNewUser } from './session';
 
@@ -16929,12 +16939,7 @@ function requireSession(session: SavedSession | undefined): SavedSession {
 }
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
-  const baseURL = config.projects[0]?.use.baseURL;
-  if (baseURL === undefined) {
-    throw new Error('The stack config must set a baseURL.');
-  }
-  await allowKeycloakWebOrigin(stack, new URL(baseURL).origin);
-
+  const baseURL = await allowAppOrigin(config);
   const browser = await chromium.launch();
   try {
     const session = await signIn(browser, baseURL);
@@ -16960,8 +16965,9 @@ export default function globalTeardown(): void {
   process.stdout.write(`${checkTraces(check, spawnRun)}\n`);
 }
 
-=== 346 web/e2e/stack/keycloak.ts
-import { keycloakStack } from '@baukit/auth-node/keycloak-testing';
+=== 832 web/e2e/stack/keycloak.ts
+import type { FullConfig } from '@playwright/test';
+import { allowKeycloakWebOrigin, keycloakStack } from '@baukit/auth-node/keycloak-testing';
 
 import { PRODUCT_NAME } from '../../src/product';
 
@@ -16971,6 +16977,16 @@ export const stack = keycloakStack({
   realm: PRODUCT_NAME,
   webClientId: `${PRODUCT_NAME}-web`,
 });
+
+/** Registers the origin that serves the app with the realm's web client and returns the base URL. */
+export async function allowAppOrigin(config: FullConfig): Promise<string> {
+  const baseURL = config.projects[0]?.use.baseURL;
+  if (baseURL === undefined) {
+    throw new Error('The stack config must set a baseURL.');
+  }
+  await allowKeycloakWebOrigin(stack, new URL(baseURL).origin);
+  return baseURL;
+}
 
 === 2198 web/e2e/stack/saved-state.test.ts
 import { describe, expect, it } from 'vitest';

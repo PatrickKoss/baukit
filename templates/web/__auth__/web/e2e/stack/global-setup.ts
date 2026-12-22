@@ -1,7 +1,6 @@
 import { chromium, expect, type Browser, type FullConfig } from '@playwright/test';
-import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
-import { stack } from './keycloak';
+import { allowAppOrigin } from './keycloak';
 import { ACCOUNT_KEY, savedSession, writeSavedSession, type SavedSession } from './saved-state';
 import { recordIssuedTokens, signedIn, signInNewUser } from './session';
 
@@ -45,12 +44,7 @@ function requireSession(session: SavedSession | undefined): SavedSession {
 }
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
-  const baseURL = config.projects[0]?.use.baseURL;
-  if (baseURL === undefined) {
-    throw new Error('The stack config must set a baseURL.');
-  }
-  await allowKeycloakWebOrigin(stack, new URL(baseURL).origin);
-
+  const baseURL = await allowAppOrigin(config);
   const browser = await chromium.launch();
   try {
     const session = await signIn(browser, baseURL);
