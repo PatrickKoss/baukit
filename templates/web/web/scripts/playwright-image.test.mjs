@@ -8,7 +8,10 @@ import { test } from 'node:test';
 
 const script = new URL('./playwright-image.sh', import.meta.url);
 
-async function checkout(t, { version = '1.66.0', securityOptions = '["name=seccomp"]' } = {}) {
+async function checkout(
+  t,
+  { version = '1.66.0', securityOptions = '["name=seccomp"]', cpus = 16 } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'baukit-playwright-image-'));
   t.after(() => rm(root, { recursive: true }));
   const web = join(root, 'web');
@@ -24,7 +27,7 @@ async function checkout(t, { version = '1.66.0', securityOptions = '["name=secco
   await mkdir(bin);
   await writeFile(
     join(bin, 'docker'),
-    `#!/bin/sh\nif [ "$1" = info ]; then echo '${securityOptions}'; exit 0; fi\nprintf '%s\\0' "$@" > "${join(root, 'docker-arguments')}"
+    `#!/bin/sh\nif [ "$1" = info ]; then echo '${cpus} ${securityOptions}'; exit 0; fi\nprintf '%s\\0' "$@" > "${join(root, 'docker-arguments')}"
 while [ "\${1#*@sha256:}" = "$1" ]; do shift; done; shift; exec "$@"\n`,
   );
   await chmod(join(bin, 'docker'), 0o755);
@@ -157,6 +160,20 @@ test('limits processes and CPUs by the workers of the run', async (t) => {
     const label = `${args.join(' ')} ${JSON.stringify(env)}`;
     assert.ok(options.includes(`--pids-limit=${pids}`), label);
     assert.ok(options.includes(`--cpus=${cpus}`), label);
+  }
+});
+
+test('asks for no more CPUs than the Docker host has, unless they are set explicitly', async (t) => {
+  const { run, dockerArguments } = await checkout(t, { cpus: 8 });
+  for (const [args, env, cpus] of [
+    [['test', '--workers=16'], {}, '8'],
+    [['test'], { E2E_WORKERS: '16' }, '8'],
+    [['test'], { E2E_WORKERS: '16', BAUKIT_PLAYWRIGHT_CPUS: '12' }, '12'],
+  ]) {
+    run(args, env);
+    const options = await dockerArguments();
+    assert.ok(options.includes(`--cpus=${cpus}`), `${args.join(' ')} ${JSON.stringify(env)}`);
+    assert.ok(options.includes('--pids-limit=8448'));
   }
 });
 

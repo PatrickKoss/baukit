@@ -61,12 +61,19 @@ arguments=$#
 workers=$(worker_count "$@")
 pids_limit=$((pids_base + pids_per_worker * ${workers:-$assumed_workers}))
 user="$(id -u):$(id -g)"
+daemon=$(docker info --format '{% raw %}{{.NCPU}} {{json .SecurityOptions}}{% endraw %}')
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
 # write the checkout.
-case "$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')" in
+case "$daemon" in
   *rootless*) user=0:0 ;;
 esac
-cpus="${BAUKIT_PLAYWRIGHT_CPUS:-${workers:-2}}"
+cpus=${workers:-2}
+daemon_cpus=${daemon%% *}
+# Docker refuses to start a container with more CPUs than its host has.
+if [ "$cpus" -gt "$daemon_cpus" ]; then
+  cpus=$daemon_cpus
+fi
+cpus=${BAUKIT_PLAYWRIGHT_CPUS:-$cpus}
 set -- "$@" --rm --init --shm-size=512m --pids-limit="$pids_limit" --cpus="$cpus" --network none --platform linux/amd64 \
   --user "$user" --env HOME=/tmp --env TINI_KILL_PROCESS_GROUP=1 --volume "$root:$root" --workdir "$web"
 if [ -n "${BAUKIT_DOCKER_CGROUP_PARENT:-}" ]; then
