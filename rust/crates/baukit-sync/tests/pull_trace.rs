@@ -18,7 +18,8 @@
 //! for two devices of one owner, each with its own cursor and replica; their lines name the
 //! device in `args.client`, and `SyncPullTrace.project` checks each device as the model's one
 //! client. `pull_failures` fails some pulls before a table query and logs
-//! `Abort`, as a pull does when its database goes away mid-pull. Table `notes`
+//! `Abort`, as a pull does when its database goes away mid-pull. `pull_erase` deletes the
+//! owner's rows between pulls and logs `Erase`. Table `notes`
 //! is the model's table 1, `tags` table 2.
 use std::{
     collections::BTreeMap,
@@ -49,6 +50,7 @@ const PAGE_50: NonZeroUsize = NonZeroUsize::new(50).expect("fifty is not zero");
 const PURGE_LIMIT: NonZeroU32 = NonZeroU32::new(50).expect("fifty is not zero");
 const SEEDS: u64 = 8;
 const FAILURE_ODDS: usize = 4;
+const ERASE_ODDS: usize = 8;
 const STEPS: usize = 40;
 
 const PURGEABLE: [TombstoneTable; 2] = [
@@ -125,6 +127,23 @@ async fn sync_pull_trace_failed_pulls_match_the_model() -> Result<(), TestError>
     Ok(())
 }
 
+/// An erase deletes every row of the owner without a tombstone, so the device
+/// must resync before its replica matches again.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_trace_erases_match_the_model() -> Result<(), TestError> {
+    let (_fixture, pool) = fixture().await?;
+    for seed in 1..=SEEDS {
+        let run = TraceRun::new("pull_erase", seed)?;
+        let trace = SyncTrace::from_sink(SelectedTraceSink::from_env(run));
+        let mut machine = Machine::new(&pool, seed, &trace, Ids::V7, PAGE_3, &[]).await?;
+        machine.erases = true;
+        machine.run().await?;
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
 /// Two devices of one owner pull in turns while the writer and purger run.
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -177,6 +196,8 @@ struct Machine<'a> {
     next_value: i64,
     /// Some pulls fail after their window opened.
     failures: bool,
+    /// Now and then the owner's rows are erased.
+    erases: bool,
 }
 
 /// One device's trace, replica and cursor.
@@ -243,11 +264,15 @@ impl<'a> Machine<'a> {
             devices,
             next_value: 0,
             failures: false,
+            erases: false,
         })
     }
 
     async fn run(mut self) -> Result<(), TestError> {
         for _ in 0..STEPS {
+            if self.erases && self.random.below(ERASE_ODDS) == 0 {
+                self.erase().await?;
+            }
             match self.random.below(10) {
                 0..=4 => {
                     let writes = self.writes();
@@ -341,6 +366,32 @@ impl<'a> Machine<'a> {
         self.trace
             .purge_tombstones(self.pool, &PURGEABLE, cutoff, PURGE_LIMIT)
             .await?;
+        Ok(())
+    }
+
+    async fn erase(&mut self) -> Result<(), TestError> {
+        let mut transaction = self.pool.begin().await?;
+        let revision = baukit_sync::next_revision(&mut transaction, self.owner).await?;
+        for table in TABLES {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE owner_id = $1"
+            )))
+            .bind(self.owner)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        sqlx::query(
+            "INSERT INTO sync_purge_horizons (owner_id, horizon_revision) VALUES ($1, $2)
+             ON CONFLICT (owner_id) DO UPDATE SET horizon_revision = EXCLUDED.horizon_revision",
+        )
+        .bind(self.owner)
+        .bind(revision)
+        .execute(&mut *transaction)
+        .await?;
+        self.trace.erased(self.owner, revision).await;
+        transaction.commit().await?;
+        self.ids.clear();
+        self.reference.clear();
         Ok(())
     }
 

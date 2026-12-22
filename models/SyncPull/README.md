@@ -120,13 +120,15 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 seeds of 40 steps and only takes the steps the model has: one-row writes (live or tombstone), two live rows
 at one revision, purges between pulls, and pulls with page size 1, 3 or 50 at `RC` or `RR`, where a writer may commit
 between the two table reads. P-11 itself also writes three rows per revision, mixes tombstones into
-multi-row writes, erases the owner and pages two rows at a time; the model has none of those. After every
+multi-row writes and pages two rows at a time; the model has none of those. After every
 full pull the replica must equal the reference, as in P-11. With `--features trace-validation` and
 `BAUKIT_TRACE_DIR` set, each seed writes `SyncPull/pull_trace-<seed>.ndjson`, and `make model-traces`
 checks all eight. `sync_pull_v7_ids_trace_matches_the_model` runs the same machine with `Uuid::now_v7()` ids
 and writes `SyncPull/pull_v7-<seed>.ndjson`. `sync_pull_trace_pages_of_three_match_the_model` and
 `sync_pull_trace_pages_of_fifty_match_the_model` run it with `LIMIT 3` and `LIMIT 50` and write
 `SyncPull/pull_trace_page3-<seed>.ndjson` and `pull_trace_page50-<seed>.ndjson`.
+`sync_pull_trace_erases_match_the_model` also deletes every row of the owner now and then, as an erasure does,
+and writes `SyncPull/pull_erase-<seed>.ndjson`. The device then has to resync.
 
 The model's `PageSize` constant is the `LIMIT` of the fixed design. `ReadTable` returns the `PageSize`
 smallest keys of a table, and `Finish` cuts the page at the smallest last key of the tables that filled
