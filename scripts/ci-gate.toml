@@ -406,6 +406,7 @@ migrations = 30
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]
 "scripts/expo-android-conformance.sh" = ["expo-device"]
+"scripts/expo-android-stop.sh" = ["expo-device"]
 "scripts/expo-conformance.sh" = ["expo-device"]
 "scripts/expo-ios-conformance.sh" = ["expo-device"]
 "templates/mobile/mobile/scripts/qa/ios-app-crashes.py" = ["expo-device"]

@@ -3,6 +3,7 @@
 import concurrent.futures
 import fcntl
 import json
+import shutil
 import sys
 import time
 import unittest
@@ -27,8 +28,10 @@ def await_true(test, condition, message):
         time.sleep(0.05)
 
 
-def sleeper(test, *arguments):
-    process = start_process(["sh", "-c", "while :; do sleep 0.2; done", "sleeper", *arguments])
+def sleeper(test, *arguments, cwd=None):
+    process = start_process(
+        ["sh", "-c", "while :; do sleep 0.2; done", "sleeper", *arguments], cwd=cwd
+    )
     test.addCleanup(process.wait)
     test.addCleanup(process.kill)
     return process
@@ -255,6 +258,39 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         self.assertTrue(qa.process_running(emulator))
         self.lock.unlink()
         await_true(self, lambda: not qa.process_running(holder), "the holder runs on")
+
+    def emulator_in(self, state_dir):
+        renderer = state_dir / "renderer"
+        renderer.mkdir(parents=True, exist_ok=True)
+        return sleeper(self, "-avd", "project-avd", "-port", "5556", cwd=renderer)
+
+    def test_a_deleted_project_ends_its_emulators_while_the_owner_lives(self):
+        self.boot()
+        project = self.root / "project-a"
+        ours, other = self.emulator_in(project), self.emulator_in(self.root / "project-ab")
+        no_emulator = sleeper(self, cwd=project / "renderer")
+        shutil.rmtree(self.scripts)
+        shutil.rmtree(project)
+        shutil.rmtree(self.root / "project-ab")
+        recreated = self.emulator_in(project)
+        await_true(self, lambda: lock_is_free(self.lock), "the lock stays held")
+        self.assertFalse(qa.process_running(ours.pid))
+        self.assertIsNone(self.owner.poll())
+        for process in (other, no_emulator, recreated):
+            self.assertTrue(qa.process_running(process.pid))
+
+    def test_a_moved_state_directory_keeps_the_lock_and_the_emulators(self):
+        self.boot()
+        project = self.root / "project-a"
+        emulator = self.emulator_in(project)
+        self.scripts.rename(self.scripts.with_name("gone"))
+        project.rename(self.root / "moved")
+        self.stop_owner()
+        await_true(
+            self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
+        )
+        self.assertFalse(lock_is_free(self.lock))
+        self.assertTrue(qa.process_running(emulator.pid))
 
     def test_the_stop_of_the_lock_holder_leaves_the_lock_to_it(self):
         self.boot()

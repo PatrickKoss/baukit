@@ -10,7 +10,8 @@ Every project on a host shares one adb server, and Maestro always talks to the s
 `acquire` leaves a background process that holds the lock until `release` stops it. When OWNER_PID
 exits first, that process runs `android-env.sh stop` in STOP_DIRECTORY and frees the lock only after
 that succeeded. When repeated runs fail, it keeps the lock until `release` or until the lock file
-is gone, and the lock file names the command to run.
+is gone, and the lock file names the command to run. Once STATE_DIR was deleted, no script knows the
+emulators anymore, so on Linux that process kills those that ran in it.
 
 `started` prints when a process started and fails once it ended. A pid file keeps that next to the
 pid, because another process may have the pid later.
@@ -39,6 +40,11 @@ ENDED_STATES = ("Z", "X")
 RELEASE_TIMEOUT_SECONDS = 10
 STOP_ATTEMPTS = 3
 STOP_TIMEOUT_SECONDS = 300
+TERM_SECONDS = 30
+KILL_SECONDS = 10
+PROC = Path("/proc")
+PROC_SELF_FD = PROC / "self/fd"
+DELETED = " (deleted)"
 STOP_LOG = "android-host-lock.log"
 MANUAL_STOP = "make qa-android-down"
 
@@ -178,19 +184,56 @@ def stop_once(directory: str, state_dir: str) -> bool:
 
 def stop_emulators(directory: str, state_dir: str) -> bool:
     for _ in range(STOP_ATTEMPTS):
-        if not directory or stop_once(directory, state_dir):
+        if stop_once(directory, state_dir):
             return True
         time.sleep(POLL_SECONDS)
     return False
 
 
+class StateDirectory:
+    """The project's state directory, held open so that a deletion differs from a move."""
+
+    def __init__(self, path: str):
+        Path(path).mkdir(parents=True, exist_ok=True)
+        self.descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+
+    def deleted(self) -> bool:
+        return PROC_SELF_FD.is_dir() and os.stat(self.descriptor).st_nlink == 0
+
+    def emulators(self) -> list[int]:
+        """The processes that run an AVD from a directory that was deleted with this one."""
+        inside = os.readlink(PROC_SELF_FD / str(self.descriptor)).removesuffix(DELETED)
+        found = []
+        for entry in PROC.iterdir():
+            if entry.name.isdigit():
+                with contextlib.suppress(OSError):
+                    directory = os.readlink(entry / "cwd")
+                    ours = directory.startswith(f"{inside}/") and directory.endswith(DELETED)
+                    if ours and b"\0-avd\0" in (entry / "cmdline").read_bytes():
+                        found.append(int(entry.name))
+        return found
+
+    def killed_after_deletion(self) -> bool:
+        if not self.deleted():
+            return False
+        for signum, seconds in ((signal.SIGTERM, TERM_SECONDS), (signal.SIGKILL, KILL_SECONDS)):
+            for pid in self.emulators():
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signum)
+            deadline = time.monotonic() + seconds
+            while self.emulators() and time.monotonic() < deadline:
+                time.sleep(POLL_SECONDS)
+        return not self.emulators()
+
+
 def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_directory: str) -> bool:
     """Returns whether the background process took over the lock."""
+    state = StateDirectory(state_dir) if stop_directory else None
     ready, started = os.pipe()
     if os.fork():
         os.close(started)
         return bool(os.read(ready, 1))
-    detach(lock.fileno(), started)
+    detach(lock.fileno(), started, *([state.descriptor] if state else []))
     pid = os.getpid()
     holder = {"pid": str(pid), "started": start_of(pid) or "", "state_dir": state_dir}
     write_holder(lock, holder)
@@ -198,11 +241,13 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_director
     os.close(started)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        while owner.alive():
+        while owner.alive() and not (state and state.deleted()):
             time.sleep(POLL_SECONDS)
-        if not stop_emulators(stop_directory, state_dir):
+        if state and not (
+            state.killed_after_deletion() or stop_emulators(stop_directory, state_dir)
+        ):
             write_holder(lock, {**holder, "command": MANUAL_STOP})
-            while guards_its_path(lock):
+            while guards_its_path(lock) and not state.killed_after_deletion():
                 time.sleep(POLL_SECONDS)
     finally:
         os._exit(0)
