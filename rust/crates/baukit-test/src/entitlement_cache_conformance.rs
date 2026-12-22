@@ -6,6 +6,7 @@ use baukit_suite::platform::{EntitlementCache, EntitlementSnapshot, EventContext
 
 const STORED_REVISION: u64 = 5;
 const HUB_REVISION: u64 = 1;
+const NO_REVISION: u64 = 0;
 const VALID_UNTIL: i64 = 4_000_000_000;
 
 /// An entitlement-cache contract violation.
@@ -38,7 +39,8 @@ pub async fn assert_entitlement_cache_conformance(
 }
 
 /// Checks which hub answer wins in `store_after` and `store_after_in_context`: an answer replaces
-/// the free row its pull began with at any revision, and no late answer replaces a newer row.
+/// the free row its pull began with at any revision, no late answer replaces a newer row, and a free
+/// and a paid answer that nobody can order leave a row that makes the next read ask the hub.
 ///
 /// Every scenario forgets `subject` first. `cache` has to create a row for it, so leave out an
 /// erasure fence. For a PostgreSQL cache, `context` wraps a connection without an open
@@ -53,65 +55,22 @@ pub async fn check_entitlement_cache_conformance(
     subject: &str,
     product_id: &str,
 ) -> Result<(), EntitlementCacheConformanceError> {
-    let snapshot = |tier: &str, features: &[&str], revision, valid_until| EntitlementSnapshot {
-        subject: subject.into(),
-        product_id: product_id.into(),
-        tier: tier.into(),
-        features: features.iter().map(ToString::to_string).collect(),
-        revision,
-        valid_until,
-        grace_until: None,
+    let answers = Answers {
+        subject,
+        product_id,
     };
-    let free = snapshot("free", &[], STORED_REVISION, VALID_UNTIL);
-    let later_free = snapshot("free", &[], STORED_REVISION, VALID_UNTIL + 1);
-    let paid = snapshot("premium", &["conformance"], HUB_REVISION, VALID_UNTIL);
-    let newer = snapshot("premium", &["conformance"], HUB_REVISION + 1, VALID_UNTIL);
-    let ended = snapshot(
-        "premium",
-        &["conformance"],
-        STORED_REVISION - 1,
-        VALID_UNTIL,
-    );
-    let late_paid = snapshot(
-        "premium",
-        &["conformance"],
-        STORED_REVISION - 1,
-        VALID_UNTIL + 1,
-    );
-    let scenarios = [
-        (
-            "purchase after a free row with a higher revision",
-            &free,
-            vec![&paid],
-            &paid,
-        ),
-        (
-            "late free answer after a purchase",
-            &free,
-            vec![&paid, &later_free],
-            &paid,
-        ),
-        (
-            "late paid answer after a newer one",
-            &free,
-            vec![&newer, &paid],
-            &newer,
-        ),
-        (
-            "late paid answer after a free one",
-            &ended,
-            vec![&free, &late_paid],
-            &free,
-        ),
-    ];
-    for (scenario, first, answers, expected) in scenarios {
+    for scenario in scenarios(answers) {
         for in_context in [false, true] {
-            let scoped = in_context.then_some(&mut *context);
-            kept_after(cache, scoped, first, &answers)
+            let mut pulls = Pulls {
+                cache,
+                context: in_context.then_some(&mut *context),
+                answers,
+            };
+            pulls
+                .check(&scenario)
                 .await
-                .and_then(|kept| expect_row(kept.as_ref(), expected))
                 .map_err(|detail| EntitlementCacheConformanceError {
-                    scenario,
+                    scenario: scenario.name,
                     detail: format!(
                         "store_after{}: {detail}",
                         if in_context { "_in_context" } else { "" }
@@ -119,42 +78,217 @@ pub async fn check_entitlement_cache_conformance(
                 })?;
         }
     }
-    Ok(())
+    cache
+        .forget(subject)
+        .await
+        .map_err(|error| EntitlementCacheConformanceError {
+            scenario: "forget",
+            detail: storage(error),
+        })
 }
 
-async fn kept_after(
-    cache: &impl EntitlementCache,
-    mut context: Option<&mut EventContext<'_>>,
-    first: &EntitlementSnapshot,
-    answers: &[&EntitlementSnapshot],
-) -> Result<Option<EntitlementSnapshot>, String> {
-    let storage = |error: PlatformError| format!("the cache failed: {error}");
-    let (subject, product_id) = (&first.subject, &first.product_id);
-    cache.forget(subject).await.map_err(storage)?;
-    cache.store(first).await.map_err(storage)?;
-    let seen = cache.retained(subject, product_id).await.map_err(storage)?;
-    expect_row(seen.as_ref(), first)?;
-    for answer in answers.iter().copied() {
-        match context.as_deref_mut() {
+#[derive(Clone, Copy)]
+struct Answers<'a> {
+    subject: &'a str,
+    product_id: &'a str,
+}
+impl Answers<'_> {
+    fn snapshot(
+        self,
+        tier: &str,
+        features: &[&str],
+        revision: u64,
+        valid_until: i64,
+    ) -> EntitlementSnapshot {
+        EntitlementSnapshot {
+            subject: self.subject.into(),
+            product_id: self.product_id.into(),
+            tier: tier.into(),
+            features: features.iter().map(ToString::to_string).collect(),
+            revision,
+            valid_until,
+            grace_until: None,
+        }
+    }
+    fn paid(self, revision: u64, valid_until: i64) -> EntitlementSnapshot {
+        self.snapshot("premium", &["conformance"], revision, valid_until)
+    }
+    fn free(self, revision: u64, valid_until: i64) -> EntitlementSnapshot {
+        self.snapshot("free", &[], revision, valid_until)
+    }
+}
+
+enum Expected {
+    Row(EntitlementSnapshot),
+    /// Free, expired for every clock, and at least at this revision.
+    Contested(u64),
+}
+
+/// Pulls that all began with the row `first`, or without one, and store in the order of `answers`.
+struct Scenario {
+    name: &'static str,
+    first: Option<EntitlementSnapshot>,
+    answers: Vec<EntitlementSnapshot>,
+    expected: Expected,
+}
+
+fn scenarios(answers: Answers<'_>) -> Vec<Scenario> {
+    let paid = |revision| answers.paid(revision, VALID_UNTIL);
+    let free = |revision| answers.free(revision, VALID_UNTIL);
+    let later_paid = answers.paid(STORED_REVISION - 1, VALID_UNTIL + 1);
+    let later_free = answers.free(STORED_REVISION, VALID_UNTIL + 1);
+    let scenario = |name, first, answers, expected| Scenario {
+        name,
+        first,
+        answers,
+        expected,
+    };
+    vec![
+        scenario(
+            "purchase after a free row with a higher revision",
+            Some(free(STORED_REVISION)),
+            vec![paid(HUB_REVISION)],
+            Expected::Row(paid(HUB_REVISION)),
+        ),
+        scenario(
+            "late free answer after a purchase",
+            Some(free(STORED_REVISION)),
+            vec![paid(HUB_REVISION), later_free.clone()],
+            Expected::Contested(STORED_REVISION),
+        ),
+        scenario(
+            "late paid answer after a newer one",
+            Some(free(STORED_REVISION)),
+            vec![paid(HUB_REVISION + 1), paid(HUB_REVISION)],
+            Expected::Row(paid(HUB_REVISION + 1)),
+        ),
+        scenario(
+            "late paid answer after a free one",
+            Some(paid(STORED_REVISION - 1)),
+            vec![free(STORED_REVISION), later_paid],
+            Expected::Contested(STORED_REVISION),
+        ),
+        scenario(
+            "paid answer after a free one, both without a row",
+            None,
+            vec![free(NO_REVISION), paid(HUB_REVISION)],
+            Expected::Contested(HUB_REVISION),
+        ),
+        scenario(
+            "free answer after a paid one, both without a row",
+            None,
+            vec![paid(HUB_REVISION), free(NO_REVISION)],
+            Expected::Contested(HUB_REVISION),
+        ),
+        scenario(
+            "two equal free answers without a row",
+            None,
+            vec![free(NO_REVISION), free(NO_REVISION)],
+            Expected::Contested(NO_REVISION),
+        ),
+        scenario(
+            "two free answers without a row",
+            None,
+            vec![free(STORED_REVISION), later_free.clone()],
+            Expected::Row(later_free),
+        ),
+        scenario(
+            "two paid answers without a row",
+            None,
+            vec![paid(HUB_REVISION + 1), paid(HUB_REVISION)],
+            Expected::Row(paid(HUB_REVISION + 1)),
+        ),
+    ]
+}
+
+struct Pulls<'a, 'c, C> {
+    cache: &'a C,
+    context: Option<&'a mut EventContext<'c>>,
+    answers: Answers<'a>,
+}
+impl<C: EntitlementCache> Pulls<'_, '_, C> {
+    async fn check(&mut self, scenario: &Scenario) -> Result<(), String> {
+        self.cache
+            .forget(self.answers.subject)
+            .await
+            .map_err(storage)?;
+        if let Some(first) = &scenario.first {
+            self.cache.store(first).await.map_err(storage)?;
+        }
+        let seen = self.row().await?;
+        expect_row(seen.as_ref(), scenario.first.as_ref())?;
+        for answer in &scenario.answers {
+            self.store_after(seen.as_ref(), answer).await?;
+        }
+        match &scenario.expected {
+            Expected::Row(expected) => expect_row(self.row().await?.as_ref(), Some(expected)),
+            Expected::Contested(revision) => self.check_contested(*revision).await,
+        }
+    }
+
+    /// A pull that began with a contested row decides it, unless another one was stored since.
+    async fn check_contested(&mut self, revision: u64) -> Result<(), String> {
+        let first = self.contested_row(revision).await?;
+        let paid = self.answers.paid(HUB_REVISION, VALID_UNTIL);
+        self.store_after(None, &paid).await?;
+        let second = self.contested_row(revision).await?;
+        self.store_after(Some(&first), &paid).await?;
+        let third = self.contested_row(revision).await?;
+        if first == second || second == third {
+            return Err(format!("two contested rows are equal: {second:?}"));
+        }
+        self.store_after(Some(&third), &paid).await?;
+        expect_row(self.row().await?.as_ref(), Some(&paid))
+    }
+
+    async fn contested_row(&self, revision: u64) -> Result<EntitlementSnapshot, String> {
+        let row = self.row().await?;
+        row.clone()
+            .filter(|row| {
+                row.tier == "free"
+                    && row.features.is_empty()
+                    && row.valid_until < 0
+                    && row.grace_until.is_none()
+                    && row.revision >= revision
+            })
+            .ok_or_else(|| {
+                format!("the cache holds {row:?}, not a contested row at revision {revision}")
+            })
+    }
+
+    async fn row(&self) -> Result<Option<EntitlementSnapshot>, String> {
+        self.cache
+            .retained(self.answers.subject, self.answers.product_id)
+            .await
+            .map_err(storage)
+    }
+
+    async fn store_after(
+        &mut self,
+        seen: Option<&EntitlementSnapshot>,
+        answer: &EntitlementSnapshot,
+    ) -> Result<(), String> {
+        match self.context.as_deref_mut() {
             Some(context) => {
-                cache
-                    .store_after_in_context(seen.as_ref(), answer, context)
+                self.cache
+                    .store_after_in_context(seen, answer, context)
                     .await
             }
-            None => cache.store_after(seen.as_ref(), answer).await,
+            None => self.cache.store_after(seen, answer).await,
         }
-        .map_err(storage)?;
+        .map_err(storage)
     }
-    let kept = cache.retained(subject, product_id).await.map_err(storage)?;
-    cache.forget(subject).await.map_err(storage)?;
-    Ok(kept)
+}
+
+fn storage(error: PlatformError) -> String {
+    format!("the cache failed: {error}")
 }
 
 fn expect_row(
     row: Option<&EntitlementSnapshot>,
-    expected: &EntitlementSnapshot,
+    expected: Option<&EntitlementSnapshot>,
 ) -> Result<(), String> {
-    if row == Some(expected) {
+    if row == expected {
         return Ok(());
     }
     Err(format!("the cache holds {row:?}, not {expected:?}"))

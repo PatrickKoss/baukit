@@ -10,7 +10,7 @@ use baukit_suite::{
     adapters::postgres::PostgresSuiteLinkStore,
     platform::{
         EntitlementCache as _, EntitlementEventHandler, EntitlementSnapshot, EntitlementSource,
-        EntitlementSourceError, Entitlements, PLATFORM_MIGRATION_SQL, PlatformEvent,
+        EntitlementSourceError, Entitlements, EventContext, PLATFORM_MIGRATION_SQL, PlatformEvent,
         PlatformEventDecoder, PlatformEventHandler, PlatformInbox as _, PostgresEntitlementCache,
         PostgresPlatformInbox, ReceiptOutcome,
     },
@@ -283,6 +283,39 @@ async fn a_late_read_of_the_erased_session_revokes_the_row_of_the_new_login() ->
     world
         .request(world.login, world.cache.store(&revoked))
         .await?;
+    assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
+    assert_eq!(world.read_tier(again).await?, "free");
+    Ok(())
+}
+
+/// Two answers "pro" that were pulled before the erasure and arrive after it, by a read of the
+/// erased session and by an event.
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn held_answers_create_no_row_after_the_erasure_and_undo_no_later_one() -> TestResult {
+    let world = World::new().await?;
+    let held = world.hub.pull(SUBJECT, PRODUCT).await?;
+    world.erase().await?;
+    let arrive = async || -> TestResult {
+        world
+            .request(world.login, world.cache.store_after(None, &held))
+            .await?;
+        let mut inbox = world.pool.begin().await?;
+        let mut context = EventContext::with_postgres(&mut inbox);
+        world
+            .cache
+            .store_after_in_context(None, &held, &mut context)
+            .await?;
+        inbox.commit().await?;
+        Ok(())
+    };
+    arrive().await?;
+    assert_eq!(world.stored().await?, None);
+
+    *world.hub.0.lock().await = (2, "free");
+    let again = Some(Timestamp::now() + SignedDuration::from_secs(1));
+    assert_eq!(world.read_tier(again).await?, "free");
+    arrive().await?;
     assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
     assert_eq!(world.read_tier(again).await?, "free");
     Ok(())

@@ -1,3 +1,4 @@
+use super::cache::{Origin, contested_valid_until};
 use super::inbox_trace::pre_read_outcome;
 use super::*;
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
@@ -219,29 +220,107 @@ impl PostgresEntitlementCache {
     /// Stores `snapshot` over the row of its subject by the rule of
     /// [`EntitlementCache::store_after`], and nothing when there is no row.
     async fn update_in_transaction(
-        seen: Option<&EntitlementSnapshot>,
+        origin: Origin<'_>,
         snapshot: &EntitlementSnapshot,
         connection: &mut PgConnection,
     ) -> Result<(), PlatformError> {
-        Self::write("UPDATE platform_entitlement_cache AS cached SET tier=$3,features=$4,revision=$5,valid_until=$6,grace_until=$7,updated_at=now() WHERE cached.subject=$1 AND cached.product_id=$2 AND ((cached.tier='free' AND cached.features='[]'::jsonb AND cached.revision=$8 AND cached.valid_until=$9 AND cached.grace_until IS NOT DISTINCT FROM $10) OR (NOT $11 AND (cached.revision < $5 OR (cached.revision=$5 AND cached.valid_until < $6))))", seen, snapshot, connection).await
+        Self::write(Self::statements().1, origin, snapshot, connection).await
     }
     async fn upsert_in_transaction(
-        seen: Option<&EntitlementSnapshot>,
+        origin: Origin<'_>,
         snapshot: &EntitlementSnapshot,
         connection: &mut PgConnection,
     ) -> Result<(), PlatformError> {
-        Self::write("INSERT INTO platform_entitlement_cache(subject,product_id,tier,features,revision,valid_until,grace_until) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(subject,product_id) DO UPDATE SET tier=EXCLUDED.tier,features=EXCLUDED.features,revision=EXCLUDED.revision,valid_until=EXCLUDED.valid_until,grace_until=EXCLUDED.grace_until,updated_at=now() WHERE (platform_entitlement_cache.tier='free' AND platform_entitlement_cache.features='[]'::jsonb AND platform_entitlement_cache.revision=$8 AND platform_entitlement_cache.valid_until=$9 AND platform_entitlement_cache.grace_until IS NOT DISTINCT FROM $10) OR (NOT $11 AND (platform_entitlement_cache.revision < EXCLUDED.revision OR (platform_entitlement_cache.revision=EXCLUDED.revision AND platform_entitlement_cache.valid_until < EXCLUDED.valid_until)))", seen, snapshot, connection).await
+        Self::write(Self::statements().0, origin, snapshot, connection).await
     }
-    /// Runs a statement that follows `EntitlementSnapshot::replaces`. `$8` to `$10` are the free
-    /// row that the pull began with, and `$11` says that the snapshot repeats it.
+    /// The upsert and the update that follow `EntitlementSnapshot::merged`. `$8` to `$12` are the
+    /// row that the pull began with, `$13` says that there was a pull, `$14` that the snapshot is
+    /// free, and `$15` is the `valid_until` of a contested row.
+    const fn statements() -> (&'static str, &'static str) {
+        macro_rules! unchanged {
+            () => {
+                "(cached.tier, cached.features, cached.revision, cached.valid_until, cached.grace_until) \
+                 IS NOT DISTINCT FROM ($8::text, $9::jsonb, $10::bigint, $11::bigint, $12::bigint)"
+            };
+        }
+        macro_rules! cached_free {
+            () => {
+                "(cached.tier = 'free' AND cached.features = '[]'::jsonb)"
+            };
+        }
+        macro_rules! replaces {
+            () => {
+                concat!(
+                    "((",
+                    unchanged!(),
+                    " AND ",
+                    cached_free!(),
+                    ") \
+                     OR ((cached.revision < $5 \
+                          OR (cached.revision = $5 AND cached.valid_until < $6)) \
+                         AND (NOT $13 OR ",
+                    unchanged!(),
+                    " OR ",
+                    cached_free!(),
+                    " = $14)))"
+                )
+            };
+        }
+        macro_rules! merge {
+            () => {
+                concat!(
+                    "SET (tier, features, revision, valid_until, grace_until) = (\
+                     SELECT $3::text, $4::jsonb, $5::bigint, $6::bigint, $7::bigint WHERE ",
+                    replaces!(),
+                    " UNION ALL \
+                     SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $15::bigint, NULL \
+                     WHERE NOT ",
+                    replaces!(),
+                    "), updated_at = now() WHERE ",
+                )
+            };
+        }
+        macro_rules! changes {
+            () => {
+                concat!(
+                    "(",
+                    replaces!(),
+                    " OR ($13 AND NOT ",
+                    unchanged!(),
+                    " AND (",
+                    cached_free!(),
+                    " OR $14)))"
+                )
+            };
+        }
+        (
+            concat!(
+                "INSERT INTO platform_entitlement_cache AS cached \
+                 (subject, product_id, tier, features, revision, valid_until, grace_until) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                 ON CONFLICT (subject, product_id) DO UPDATE ",
+                merge!(),
+                changes!()
+            ),
+            concat!(
+                "UPDATE platform_entitlement_cache AS cached ",
+                merge!(),
+                "cached.subject = $1 AND cached.product_id = $2 AND ",
+                changes!()
+            ),
+        )
+    }
     async fn write(
         statement: &'static str,
-        seen: Option<&EntitlementSnapshot>,
+        origin: Origin<'_>,
         snapshot: &EntitlementSnapshot,
         connection: &mut PgConnection,
     ) -> Result<(), PlatformError> {
         snapshot.validate()?;
-        let seen = seen.filter(|seen| seen.is_free());
+        let seen = match origin {
+            Origin::Direct => None,
+            Origin::Pull(seen) => seen,
+        };
         let revision = |revision| i64::try_from(revision).map_err(|_| PlatformError::Invalid);
         sqlx::query(statement)
             .bind(&snapshot.subject)
@@ -251,14 +330,57 @@ impl PostgresEntitlementCache {
             .bind(revision(snapshot.revision)?)
             .bind(snapshot.valid_until)
             .bind(snapshot.grace_until)
+            .bind(seen.map(|seen| &seen.tier))
+            .bind(seen.map(|seen| sqlx::types::Json(&seen.features)))
             .bind(seen.map(|seen| revision(seen.revision)).transpose()?)
             .bind(seen.map(|seen| seen.valid_until))
             .bind(seen.and_then(|seen| seen.grace_until))
-            .bind(seen.is_some_and(|seen| snapshot.repeats(seen)))
+            .bind(matches!(origin, Origin::Pull(_)))
+            .bind(snapshot.is_free())
+            .bind(contested_valid_until())
             .execute(connection)
             .await
             .map_err(|error| storage(&error))?;
         Ok(())
+    }
+    async fn store_from(
+        &self,
+        origin: Origin<'_>,
+        snapshot: &EntitlementSnapshot,
+    ) -> Result<(), PlatformError> {
+        match try_begin_fenced_write(&self.pool).await {
+            Ok(Some(mut transaction)) => {
+                Self::upsert_in_transaction(origin, snapshot, &mut transaction).await?;
+                return transaction.commit().await.map_err(|error| storage(&error));
+            }
+            Ok(None) => {}
+            Err(ErasureError::ProfileErased) => {
+                tracing::info!("no entitlement row for a session of an erased profile");
+            }
+            Err(error) => return Err(erasure(&error)),
+        }
+        let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
+        Self::update_in_transaction(origin, snapshot, &mut connection).await
+    }
+    async fn store_from_in_context(
+        &self,
+        origin: Origin<'_>,
+        snapshot: &EntitlementSnapshot,
+        context: &mut EventContext<'_>,
+    ) -> Result<(), PlatformError> {
+        let Some(connection) = context.postgres() else {
+            return self.store_from(origin, snapshot).await;
+        };
+        if let Some(erasures) = &self.erasures
+            && erasures
+                .lock_and_check_erased(connection, &snapshot.subject)
+                .await
+                .map_err(|error| erasure(&error))?
+        {
+            tracing::info!("a platform event creates no entitlement row for an erased subject");
+            return Self::update_in_transaction(origin, snapshot, connection).await;
+        }
+        Self::upsert_in_transaction(origin, snapshot, connection).await
     }
     /// Remove all subject snapshots in the caller's erasure transaction.
     ///
@@ -285,7 +407,7 @@ impl PostgresEntitlementCache {
         snapshot: &EntitlementSnapshot,
         connection: &mut PgConnection,
     ) -> Result<(), PlatformError> {
-        Self::upsert_in_transaction(None, snapshot, connection).await
+        Self::upsert_in_transaction(Origin::Direct, snapshot, connection).await
     }
 }
 #[derive(sqlx::FromRow)]
@@ -347,33 +469,22 @@ impl EntitlementCache for PostgresEntitlementCache {
         Self::forget_in_transaction(subject, &mut connection).await
     }
     async fn store(&self, snapshot: &EntitlementSnapshot) -> Result<(), PlatformError> {
-        self.store_after(None, snapshot).await
+        self.store_from(Origin::Direct, snapshot).await
     }
     async fn store_after(
         &self,
         seen: Option<&EntitlementSnapshot>,
         snapshot: &EntitlementSnapshot,
     ) -> Result<(), PlatformError> {
-        match try_begin_fenced_write(&self.pool).await {
-            Ok(Some(mut transaction)) => {
-                Self::upsert_in_transaction(seen, snapshot, &mut transaction).await?;
-                return transaction.commit().await.map_err(|error| storage(&error));
-            }
-            Ok(None) => {}
-            Err(ErasureError::ProfileErased) => {
-                tracing::info!("no entitlement row for a session of an erased profile");
-            }
-            Err(error) => return Err(erasure(&error)),
-        }
-        let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
-        Self::update_in_transaction(seen, snapshot, &mut connection).await
+        self.store_from(Origin::Pull(seen), snapshot).await
     }
     async fn store_in_context(
         &self,
         snapshot: &EntitlementSnapshot,
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
-        self.store_after_in_context(None, snapshot, context).await
+        self.store_from_in_context(Origin::Direct, snapshot, context)
+            .await
     }
     async fn store_after_in_context(
         &self,
@@ -381,19 +492,8 @@ impl EntitlementCache for PostgresEntitlementCache {
         snapshot: &EntitlementSnapshot,
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
-        let Some(connection) = context.postgres() else {
-            return self.store_after(seen, snapshot).await;
-        };
-        if let Some(erasures) = &self.erasures
-            && erasures
-                .lock_and_check_erased(connection, &snapshot.subject)
-                .await
-                .map_err(|error| erasure(&error))?
-        {
-            tracing::info!("a platform event creates no entitlement row for an erased subject");
-            return Self::update_in_transaction(seen, snapshot, connection).await;
-        }
-        Self::upsert_in_transaction(seen, snapshot, connection).await
+        self.store_from_in_context(Origin::Pull(seen), snapshot, context)
+            .await
     }
 }
 fn erasure(error: &ErasureError) -> PlatformError {
