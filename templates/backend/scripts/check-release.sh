@@ -26,7 +26,18 @@ if [[ -z ${BAUKIT_ROOT:-} ]]; then
   if [[ ! -d $BAUKIT_ROOT ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
-    trap 'rm -rf "$staging"' EXIT
+    clean_up() {
+      rm -rf "$staging"
+    }
+    clean_up_and_exit() {
+      clean_up
+      trap - EXIT
+      exit "$1"
+    }
+    trap clean_up EXIT
+    trap 'clean_up_and_exit 129' HUP
+    trap 'clean_up_and_exit 130' INT
+    trap 'clean_up_and_exit 143' TERM
     git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
     require_commit "$staging/checkout" "$published" "the Baukit tag $version"
     python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||

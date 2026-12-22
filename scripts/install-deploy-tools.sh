@@ -68,7 +68,18 @@ sha256_of() {
 
 platform=${BAUKIT_TOOLS_PLATFORM:-$(detect_platform)}
 work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT
+clean_up() {
+  rm -rf -- "$work_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 plan=$(python3 - "$manifest" "$platform" "$only" "$work_dir" <<'PY'
 import hashlib

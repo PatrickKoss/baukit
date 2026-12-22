@@ -30,6 +30,43 @@ esac
 """
 
 
+FAKE_PROGRAM = "#!/bin/sh\nsignal_at\n"
+
+FAKE_K3D = """#!/bin/sh
+signal_at
+case "$1 $2" in
+  *" create") touch "$FAKE_STATE/left-$1" ;;
+  *" delete") /bin/rm -f "$FAKE_STATE/left-$1" ;;
+esac
+signal_at
+"""
+
+PLATFORM_E2E = """#!/usr/bin/env bash
+source deploy/platform/e2e/run.sh
+for replaced in require_tools hold_heavy_slot registry_mirrors_start registry_mirrors_detach \\
+  wait_for_node_registration platform_label_system_namespaces premint_assertion_expiring_token \\
+  push_built_echo_images check_pod_security_default apply_runtime_identity \\
+  apply_keycloak_identity install_flux wait_for_platform run_tests kube_bench_report kubectl \\
+  collect_artifacts; do
+  eval "$replaced() { :; }"
+done
+platform_k3s_image() { echo k3s; }
+registry_mirrors_k3s_config() { :; }
+registry_mirrors_cluster_args() { :; }
+k3d_create_local_cluster() { k3d cluster create; }
+free_subnet() { echo 10.0.0.0/24; }
+free_port() { echo 1; }
+prepare_snapshot() { waited-for || true; }
+build_echo_images() { waited-for || true; }
+sample_stats() { exec waited-for; }
+start_snapshot() {
+  snapshot_container=git
+  docker run -d --name git image >/dev/null
+}
+main --suite smoke
+"""
+
+
 def platform_validate(sandbox: Sandbox) -> list[str]:
     sandbox.copy("deploy/platform/validate.sh")
     deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno")
@@ -73,11 +110,81 @@ def restore_test(sandbox: Sandbox) -> list[str]:
     return ["sh", "restore.sh"]
 
 
+def verify_observability(sandbox: Sandbox) -> list[str]:
+    sandbox.copy("deploy/observability/verify/verify-observability.sh")
+    program(sandbox.root / "deploy/observability/lint/check-rules.sh", FAKE_PROGRAM)
+    sandbox.fake("python3", FAKE_PROGRAM)
+    sandbox.fake("curl", '#!/bin/sh\nsignal_at\ncase "$*" in *write-out*) printf 404 ;; esac\n')
+    program(sandbox.root / "api.log", "")
+    program(sandbox.root / "forbidden", "")
+    sandbox.environment |= {
+        "SMOKE_VERIFY_LOG_FILES": "api.log",
+        "SMOKE_VERIFY_FORBIDDEN_VALUES_FILE": "forbidden",
+    }
+    return ["sh", "deploy/observability/verify/verify-observability.sh", "SMOKE"]
+
+
+def k3d_smoke(sandbox: Sandbox) -> list[str]:
+    sandbox.copy("deploy/smoke/k3d-smoke.sh")
+    program(
+        sandbox.root / "deploy/platform/local-git-http.sh",
+        "platform_k3s_image() { echo k3s; }\n"
+        "platform_local_kubelet_args() { :; }\n"
+        "platform_require_cgroup_v2() { :; }\n",
+    )
+    program(
+        sandbox.root / "deploy/platform/registry-mirrors.sh",
+        "registry_mirrors_running() { return 1; }\nregistry_mirrors_detach() { :; }\n",
+    )
+    program(sandbox.root / "deploy/smoke/kyverno-enforce.sh", FAKE_PROGRAM)
+    for chart in ("chart/baukit-app", "observability"):
+        program(sandbox.root / "deploy" / chart / "Chart.yaml", "name: chart\n")
+    program(sandbox.root / "values.yaml", "{}\n")
+    sandbox.fake("k3d", FAKE_K3D)
+    sandbox.fake("helm", FAKE_PROGRAM)
+    sandbox.fake("curl", FAKE_PROGRAM)
+    sandbox.fake(
+        "kubectl",
+        '#!/bin/sh\nsignal_at\ncase "$*" in\n'
+        "  *port-forward*) exec waited-for ;;\n"
+        "  *jsonpath*) echo 1 ;;\nesac\n",
+    )
+    sandbox.environment |= {
+        "BAUKIT_SMOKE_PRODUCT": "product",
+        "BAUKIT_SMOKE_VALUES_FILE": "values.yaml",
+        "BAUKIT_SMOKE_IMAGES": "product:1",
+        "BAUKIT_SMOKE_TOKEN_COMMAND": "none",
+        "BAUKIT_SMOKE_K3D_API_PORT": "127.0.0.1:1",
+    }
+    return ["sh", "deploy/smoke/k3d-smoke.sh"]
+
+
+def platform_e2e(sandbox: Sandbox) -> list[str]:
+    sandbox.copy(
+        "deploy/lib/tools.sh",
+        "deploy/platform/flux-lockdown.sh",
+        "deploy/platform/local-git-http.sh",
+        "deploy/platform/registry-mirrors.sh",
+        "deploy/platform/runtime-identity.sh",
+        "deploy/platform/e2e/k3s-checks.sh",
+        "deploy/platform/e2e/run.sh",
+    )
+    program(sandbox.root / "deploy/platform/e2e/tests/smoke/chainsaw-test.yaml", "")
+    program(sandbox.root / "run.sh", PLATFORM_E2E)
+    sandbox.fake("k3d", FAKE_K3D)
+    sandbox.fake("curl", FAKE_PROGRAM)
+    sandbox.environment["BAUKIT_E2E_STATE_DIR"] = str(sandbox.temporary)
+    return ["bash", "run.sh"]
+
+
 SCRIPTS: dict[str, Script] = {
     "validate.sh": platform_validate,
     "check-rules.sh": observability_rules,
     "observe-forward.sh": observe_forward,
     "restore-test.yaml": restore_test,
+    "verify-observability.sh": verify_observability,
+    "k3d-smoke.sh": k3d_smoke,
+    "platform/e2e/run.sh": platform_e2e,
 }
 
 

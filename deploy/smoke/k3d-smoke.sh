@@ -47,10 +47,8 @@ api_forward_pid=""
 api_ops_forward_pid=""
 worker_ops_forward_pid=""
 
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    for pid in "$worker_ops_forward_pid" "$api_ops_forward_pid" "$api_forward_pid"; do
+clean_up() {
+    for pid in "$worker_ops_forward_pid" "$api_ops_forward_pid" "$api_forward_pid" "${!:-}"; do
         if [ -n "$pid" ]; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
@@ -61,10 +59,17 @@ cleanup() {
             "$registry_mirrors" "k3d-$cluster_name" || true
         k3d cluster delete "$cluster_name" >/dev/null 2>&1 || true
     fi
-    rm -r -- "$temporary_dir"
-    exit "$status"
+    rm -rf -- "$temporary_dir"
 }
-trap cleanup EXIT INT TERM
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 for command_name in curl docker helm k3d kubectl python3; do
     command -v "$command_name" >/dev/null 2>&1 || {

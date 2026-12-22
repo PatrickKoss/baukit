@@ -27,10 +27,18 @@ with open(sys.argv[1], "rb") as manifest:
   printf 'docker.io/%s@%s\n' "${image%%:*}" "${image##*@}"
 }
 
-cleanup() {
+clean_up() {
   docker rm -f "$run_id-prometheus" "$run_id-loki" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 start() {
   local name=$1 image=$2 port=$3

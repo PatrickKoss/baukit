@@ -40,7 +40,18 @@ fi
 
 cache_dir=${BAUKIT_TRIVY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/trivy}
 work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT INT TERM
+clean_up() {
+  rm -rf -- "$work_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 if [[ -z $rendered_dir ]]; then
   rendered_dir="$work_dir/rendered"

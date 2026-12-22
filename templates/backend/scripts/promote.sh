@@ -21,7 +21,18 @@ production_file=deploy/gitops/production/release.yaml
 source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
-trap gitops_cleanup_key EXIT
+clean_up() {
+  gitops_cleanup_key
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker)

@@ -7,23 +7,34 @@ web=${1:?usage: check-web-headers.sh WEB_DIR}
 port=${WEB_HEADERS_PORT:-4173}
 headers=$(mktemp)
 log=$(mktemp)
-preview=
 stop() {
-    [ -z "$preview" ] || kill "$preview" 2>/dev/null || true
-    [ -z "$preview" ] || wait "$preview" 2>/dev/null || true
-    preview=
+    if [ -n "${!:-}" ]; then
+        kill "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
+    fi
 }
-trap 'stop; rm -f "$headers" "$log"' EXIT
+clean_up() {
+    stop
+    rm -f "$headers" "$log"
+}
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 # Usage: serve ENV_ARGUMENT..., which env(1) applies to vite.
 serve() {
     stop
     (cd "$web" && exec env "$@" node node_modules/vite/bin/vite.js preview --port "$port" --strictPort) >"$log" 2>&1 &
-    preview=$!
     attempt=0
     until curl -sfI "http://localhost:$port/" >"$headers"; do
         attempt=$((attempt + 1))
-        if [ "$attempt" -ge 100 ] || ! kill -0 "$preview" 2>/dev/null; then
+        if [ "$attempt" -ge 100 ] || ! kill -0 "$!" 2>/dev/null; then
             cat "$log" >&2
             echo "vite preview did not serve $web" >&2
             exit 1

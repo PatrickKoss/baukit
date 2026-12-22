@@ -11,6 +11,7 @@ from signal_sandbox import (
     Script,
     assert_cleaned_up,
     assert_names_of_its_own,
+    deploy_tools,
     program,
 )
 from test_rust_tests import FAKE_CARGO, PACKAGES, pinned_nextest
@@ -22,6 +23,41 @@ case "$2" in
   boot) exit 1 ;;
   delete) /bin/rm -f "$FAKE_STATE/left-simulator" ;;
 esac
+signal_at
+"""
+
+
+FAKE_DATABASE = """import os, signal, sys
+from pathlib import Path
+left = Path(os.environ["FAKE_STATE"], "left-database")
+stops = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+def stop(number, _):
+    for name in stops:
+        signal.signal(name, signal.SIG_IGN)
+    sys.exit(128 + number)
+for name in stops:
+    signal.signal(name, stop)
+try:
+    left.touch()
+    print("postgres://url", flush=True)
+    sys.stdin.read()
+finally:
+    left.unlink()
+"""
+
+FAKE_GIT_WORKTREE = """#!/bin/sh
+signal_at
+case "$1 ${2:-}" in
+  "describe "*) echo v1.0.0 ;;
+  "worktree add") touch "$FAKE_STATE/left-worktree"; mkdir "$4" ;;
+  "worktree remove") /bin/rm -f "$FAKE_STATE/left-worktree" ;;
+esac
+signal_at
+"""
+
+FAKE_RENDER = """#!/bin/sh
+signal_at
+mkdir "$2"
 signal_at
 """
 
@@ -119,6 +155,31 @@ expo_ios_start_simulator
     return ["bash", "run-ios.sh"]
 
 
+def migrations_old_binary(sandbox: Sandbox) -> list[str]:
+    sandbox.copy("scripts/migrations-old-binary.sh")
+    program(sandbox.root / "rust/migrations.toml", '[old_binary]\ntests = ["store:postgres"]\n')
+    program(sandbox.root / "scripts/check-migrations.py", FAKE_DATABASE)
+    sandbox.fake("git", FAKE_GIT_WORKTREE)
+    sandbox.fake("cargo", "#!/bin/sh\nsignal_at\n")
+    return ["sh", "scripts/migrations-old-binary.sh"]
+
+
+def kyverno_policies(sandbox: Sandbox) -> list[str]:
+    sandbox.copy("scripts/kyverno-policies.sh")
+    deploy_tools(sandbox, "helm", "kyverno")
+    program(sandbox.root / "deploy/platform/validate.sh", FAKE_RENDER)
+    program(sandbox.root / "deploy/platform/lint/ci-policies/run_cluster_policies.py", "")
+    return ["sh", "scripts/kyverno-policies.sh", "apply"]
+
+
+def platform_images(sandbox: Sandbox) -> list[str]:
+    sandbox.copy("scripts/platform-images.sh", "deploy/platform/registry-mirrors.sh")
+    deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno", "trivy")
+    program(sandbox.root / "deploy/platform/validate.sh", FAKE_RENDER)
+    program(sandbox.root / "deploy/platform/lint/platform_images.py", "")
+    return ["bash", "scripts/platform-images.sh"]
+
+
 SCRIPTS: dict[str, Script] = {
     "rust-tests.sh": rust_tests,
     "cli-tests.sh": cli_tests,
@@ -128,6 +189,9 @@ SCRIPTS: dict[str, Script] = {
     "schemathesis-nightly.sh": schemathesis,
     "ts-browser.sh": ts_browser,
     "expo-ios-conformance.sh": expo_ios,
+    "migrations-old-binary.sh": migrations_old_binary,
+    "kyverno-policies.sh": kyverno_policies,
+    "platform-images.sh": platform_images,
 }
 NAMES_OF_THEIR_OWN = ("rust-tests.sh", "generated-fixture-gate.sh", "schemathesis-nightly.sh")
 

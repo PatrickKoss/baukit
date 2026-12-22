@@ -26,6 +26,12 @@ signal_at
 """
 
 
+FAKE_UNPACK = """#!/bin/sh
+signal_at
+mkdir -p "$4/${5%/*}"
+touch "$4/$5"
+"""
+
 FRONTEND = '"web" if context.web else "mobile"'
 
 
@@ -88,6 +94,27 @@ def end_to_end_recipe(platform: str) -> Script:
     return recipe
 
 
+def models_inductive(sandbox: Sandbox) -> list[str]:
+    script = "scripts/models-inductive.sh"
+    sandbox.copy(f"templates/common/{script}")
+    definitions = "IndInv == TRUE\nIndInit == TRUE\nSafety == TRUE\nIndInitIsEmpty == TRUE\n"
+    program(sandbox.root / "models/Spec/Spec.tla", f"CInit == TRUE\n{definitions}")
+    sandbox.fake("java", "#!/bin/sh\nsignal_at\n")
+    sandbox.fake("curl", '#!/bin/sh\nsignal_at\n: >"$6"\nsignal_at\n')
+    sandbox.fake("tar", FAKE_UNPACK)
+    sha256 = next(
+        line.partition("=")[2]
+        for line in (ROOT / "templates/common" / script).read_text().splitlines()
+        if line.startswith("apalache_sha256=")
+    )
+    sandbox.fake("sha256sum", f"#!/bin/sh\necho {sha256}\n")
+    sandbox.environment |= {
+        "MODELS_DIR": str(sandbox.root / "models"),
+        "MODELS_TOOLS_DIR": str(sandbox.root / "tools"),
+    }
+    return ["sh", f"templates/common/{script}"]
+
+
 SCRIPTS: dict[str, Script] = {
     "quality-gate.sh": quality_gate,
     "backend-image-smoke.sh": backend_image_smoke,
@@ -95,6 +122,7 @@ SCRIPTS: dict[str, Script] = {
     "test-keycloak-theme-patches.sh": keycloak_theme,
     "make e2e-android": end_to_end_recipe("android"),
     "make e2e-ios": end_to_end_recipe("ios"),
+    "models-inductive.sh": models_inductive,
 }
 NAMES_OF_THEIR_OWN = (
     "quality-gate.sh",

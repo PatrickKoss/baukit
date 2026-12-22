@@ -41,8 +41,6 @@ fi
     echo "OpenAPI client generation requires current Node.js LTS with corepack or npx." >&2
     exit 1
   fi
-  marked=$(mktemp)
-  { echo '/** @generated */'; cat "$output"; } >"$marked"
-  cat "$marked" >"$output"
-  rm "$marked"
+  client=$(cat "$output")
+  printf '%s\n' '/** @generated */' "$client" >"$output"
 done

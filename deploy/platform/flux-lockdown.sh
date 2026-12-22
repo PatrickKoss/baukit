@@ -19,11 +19,15 @@ flux_lockdown_expected_args=(
 )
 
 # Usage: flux_lockdown_render <platform-dir> <flux-version>. Prints the patched install manifests.
-flux_lockdown_render() {
+flux_lockdown_render() (
   local platform_dir=$1
   local version=$2
   local work
   work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  trap 'rm -rf -- "$work"; trap - EXIT; exit 129' HUP
+  trap 'rm -rf -- "$work"; trap - EXIT; exit 130' INT
+  trap 'rm -rf -- "$work"; trap - EXIT; exit 143' TERM
   flux install --version="$version" --components="$flux_lockdown_components" \
     --network-policy=false --export >"$work/gotk-components.yaml"
   cp -R "$platform_dir/components/flux-lockdown" "$work/flux-lockdown"
@@ -35,11 +39,8 @@ resources:
 components:
   - flux-lockdown
 YAML
-  local status=0
-  kustomize build "$work" || status=$?
-  rm -rf -- "$work"
-  return "$status"
-}
+  kustomize build "$work"
+)
 
 # Usage: flux_lockdown_wait. Waits for every installed controller to roll out.
 flux_lockdown_wait() {

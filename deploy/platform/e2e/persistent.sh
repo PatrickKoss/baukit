@@ -72,7 +72,7 @@ yaml.safe_dump_all(kept, sys.stdout)
 }
 
 cleanup() {
-  local status=$?
+  local status=$1
   set +e
   helm uninstall echo -n "$echo_namespace" --wait >/dev/null 2>&1
   kubectl delete namespace "$echo_namespace" --ignore-not-found --wait=true
@@ -81,6 +81,7 @@ cleanup() {
   kubectl -n kyverno get configmap "$allowlist_configmap" -o jsonpath='{.data.registries}' |
     grep -q baukit-e2e && printf 'ERROR: %s still admits localhost/baukit-e2e/\n' "$allowlist_configmap" >&2 && status=1
   [[ -n $state_dir ]] && rm -rf -- "$state_dir"
+  trap - EXIT
   exit "$status"
 }
 
@@ -96,7 +97,10 @@ main() {
   parse_args "$@"
   baukit_use_tools "$repo_root" chainsaw flux helm k3d kubectl kustomize
   pin_context
-  trap cleanup EXIT
+  trap 'cleanup "$?"' EXIT
+  trap 'cleanup 129' HUP
+  trap 'cleanup 130' INT
+  trap 'cleanup 143' TERM
   admit_echo_registry
   install_echo
   run_suites

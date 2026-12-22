@@ -7,25 +7,32 @@ set -euo pipefail
 namespace=$1
 e2e_dir=$(cd "$(dirname "$0")/../.." && pwd)
 dir=$(mktemp -d)
-cleanup() {
-  local pid_file
-  for pid_file in "$dir"/*.pid; do
-    [[ -e $pid_file ]] && kill "$(cat "$pid_file")" 2>/dev/null || true
-  done
+clean_up() {
+  local running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
+  wait 2>/dev/null || true
   rm -rf "$dir"
 }
-trap cleanup EXIT
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
+# Usage: forward NAMESPACE TARGET PORT NAME. Sets $forwarded_port.
 forward() {
-  local log="$dir/$4.log" port deadline
+  local log="$dir/$4.log" deadline
   kubectl -n "$1" port-forward "$2" ":$3" >"$log" 2>&1 &
-  echo $! >"$dir/$4.pid"
   deadline=$((SECONDS + 30))
-  until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -n 1) && [[ -n $port ]]; do
+  until forwarded_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -n 1) && [[ -n $forwarded_port ]]; do
     ((SECONDS < deadline)) || { echo "port-forward to $2 never started" >&2; cat "$log" >&2; return 1; }
     sleep 1
   done
-  printf '%s\n' "$port"
 }
 
 ready_pod() {
@@ -40,11 +47,14 @@ ready_pod() {
 }
 
 collector_ip=$(kubectl -n observability get service otel-collector -o jsonpath='{.spec.clusterIP}')
-tempo_port=$(forward observability svc/tempo 3200 tempo)
+forward observability svc/tempo 3200 tempo
+tempo_port=$forwarded_port
 canary_pod=$(ready_pod echo-api)
 primary_pod=$(ready_pod echo-api-primary)
-canary_port=$(forward "$namespace" "pod/$canary_pod" 8080 canary)
-primary_port=$(forward "$namespace" "pod/$primary_pod" 8080 primary)
+forward "$namespace" "pod/$canary_pod" 8080 canary
+canary_port=$forwarded_port
+forward "$namespace" "pod/$primary_pod" 8080 primary
+primary_port=$forwarded_port
 check() {
   python3 "$e2e_dir/canary_trace.py" --echo-url "http://127.0.0.1:$2" \
     --tempo-url "http://127.0.0.1:$tempo_port" --collector-ip "$collector_ip" --workload "$1"

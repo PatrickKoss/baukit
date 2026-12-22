@@ -17,13 +17,18 @@ script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 observability=$(CDPATH='' cd -- "$script_dir/.." && pwd)
 temporary_dir=$(mktemp -d)
 
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    rm -r -- "$temporary_dir"
-    exit "$status"
+clean_up() {
+    rm -rf -- "$temporary_dir"
 }
-trap cleanup EXIT INT TERM
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 setting() {
     variable_name="${product_prefix}_VERIFY_$1"

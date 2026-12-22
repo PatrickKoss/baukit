@@ -32,12 +32,23 @@ scratch=$(mktemp -d)
 worktree=$scratch/release
 fifo=$scratch/stdin
 mkfifo "$fifo"
-cleanup() {
-  exec 3>&- 2>/dev/null || true
+clean_up() {
+  if [ -n "${!:-}" ]; then
+    kill "$!" 2>/dev/null || true
+    wait "$!" 2>/dev/null || true
+  fi
   git worktree remove --force "$worktree" 2>/dev/null || true
   rm -rf "$scratch"
 }
-trap cleanup EXIT INT TERM
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
 python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" &

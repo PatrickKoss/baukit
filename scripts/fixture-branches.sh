@@ -115,7 +115,8 @@ install_fixture_node_modules() {
     seed_dir="$seed_root/$key"
     lock_file="$seed_root/$key.lock"
     mkdir -p "$seed_root"
-    status_file=$(mktemp)
+    status_file=$client_dir/.node-modules-seeded
+    rm -f "$status_file"
     (
         flock 9
         if [[ -f "$seed_dir/.ready" && -d "$seed_dir/node_modules" ]]; then
