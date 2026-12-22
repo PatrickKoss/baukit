@@ -84,6 +84,11 @@ Work through the parts in order. The numbers run through all of them.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
    - `mobile/pnpm-workspace.yaml`: `parse5@7: 8.1.1`, `parse5@8: 8.1.1` and `plist@3: 5.2.2`
 
+   Set 12.30.1 everywhere the product names a pnpm version, also in a `mise.toml` pin and in the
+   `packageManagerDependencies` of every `pnpm-lock.yaml`. `git grep -nE 'pnpm(@| = |.*: )' -- '*package.json' '*mise.toml'`
+   and `git grep -nA6 packageManagerDependencies` list them. osv-scanner stays green with an old version there. Only
+   the install with `--frozen-lockfile` fails, and the `tool-versions` step in a product that has it.
+
    If a config plugin of yours calls `simple-plist`, a `<data>` value now reads as a `Uint8Array` instead of a
    `Buffer`, and writing skips `null` and `undefined` values.
 5. Mobile: three edits outside the template-owned files.
