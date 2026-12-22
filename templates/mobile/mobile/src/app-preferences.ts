@@ -132,6 +132,16 @@ export class AppPreferenceRuntime {
     return this.#controller.switchIdentity(store);
   }
 
+  /** False while the preferences of a new identity are read. */
+  public get ready(): boolean {
+    return this.#controller.getState().status === 'ready';
+  }
+
+  /** Shows what something else wrote to the record, such as a sync. */
+  public refresh(): Promise<AppPreferences> {
+    return this.#controller.refresh();
+  }
+
   public update(patch: Partial<AppPreferences>): Promise<AppPreferences> {
     return this.#controller.update(patch);
   }
