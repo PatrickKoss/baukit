@@ -23,6 +23,14 @@ model guards the protocol against regressions.
 - `CompletionIdempotent`: every `complete` that returns a link returns the same one.
 - `InitiatorImpliesAuthorizer`: an active initiator link implies A created its side.
 
+## Not modelled
+
+No invariant says that a revoke reaches the peer. The outbox delivers it at most once per `DeliverRevoke`, and
+the code gives up after `SUITE_MAX_ATTEMPTS`. An erasure sends one revoke per link before it deletes the link
+and its secret. A peer that misses it keeps an active link until its next event gets a 401, which sets
+`needs_attention`, or until its user disconnects. `tests/support/lost_link.rs` in `baukit-suite` checks what both sides show after a
+cleanup and after an erasure.
+
 ## Configs
 
 | Config | Expect |

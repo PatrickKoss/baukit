@@ -12,6 +12,9 @@ enum Fault {
     KeepsHorizonOnErasure,
     ServesStaleCursor,
     SkipsPause,
+    IgnoresPassHorizon,
+    AcceptsEveryPass,
+    PurgesByClientTime,
 }
 
 #[derive(Debug)]
@@ -104,6 +107,7 @@ impl FakeStore {
 
 impl PurgeHorizonAdapter for FakeStore {
     type Owner = u64;
+    type Position = (i64, Option<i64>);
     type Error = FakeError;
 
     async fn create_owner(&self) -> Result<u64, FakeError> {
@@ -134,6 +138,14 @@ impl PurgeHorizonAdapter for FakeStore {
             });
             entry.counter
         })
+    }
+
+    async fn push_deletion(&self, owner: &u64, client_time: Timestamp) -> Result<i64, FakeError> {
+        let deleted_at = match self.fault {
+            Fault::PurgesByClientTime => client_time,
+            _ => Timestamp::now(),
+        };
+        self.write_tombstone(owner, deleted_at).await
     }
 
     async fn purge_batch(&self, cutoff: Timestamp, limit: NonZeroU32) -> Result<u64, FakeError> {
@@ -187,6 +199,34 @@ impl PurgeHorizonAdapter for FakeStore {
             snapshot
         };
         Ok(PurgeHorizonPull::Page { revisions })
+    }
+
+    async fn pull_page(
+        &self,
+        owner: &u64,
+        after: Option<&(i64, Option<i64>)>,
+        limit: NonZeroU32,
+    ) -> Result<PurgeHorizonPage<(i64, Option<i64>)>, FakeError> {
+        let (cursor, pass) = after.copied().unwrap_or((0, None));
+        let horizon = self.purge_horizon(owner).await?.unwrap_or_default();
+        let in_pass = match self.fault {
+            Fault::IgnoresPassHorizon => false,
+            Fault::AcceptsEveryPass => true,
+            _ => pass == Some(horizon),
+        };
+        if !in_pass && self.check_cursor(*owner, cursor)?.is_some() {
+            return Ok(PurgeHorizonPage::ResyncRequired);
+        }
+        let mut revisions = self.rows_above(*owner, cursor)?;
+        let limit = usize::try_from(limit.get()).map_err(|_| FakeError)?;
+        revisions.truncate(limit);
+        let more = revisions.len() == limit;
+        let reached = revisions.last().copied().unwrap_or(horizon.max(cursor));
+        Ok(PurgeHorizonPage::Page {
+            revisions,
+            next: (reached, (reached < horizon).then_some(horizon)),
+            more,
+        })
     }
 
     async fn purge_horizon(&self, owner: &u64) -> Result<Option<i64>, FakeError> {
@@ -280,6 +320,31 @@ async fn a_stale_cursor_served_as_a_page_is_reported() {
 #[tokio::test]
 async fn a_pull_without_the_pause_point_is_reported() {
     assert_detects(Fault::SkipsPause, "never called PullPause::reached").await;
+}
+
+#[tokio::test]
+async fn a_resync_that_restarts_at_every_page_is_reported() {
+    assert_detects(Fault::IgnoresPassHorizon, "so it never finishes").await;
+}
+
+#[tokio::test]
+async fn a_resync_that_goes_on_after_a_purge_is_reported() {
+    assert_detects(
+        Fault::AcceptsEveryPass,
+        "so a client keeps a deleted row that an earlier page returned",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_purge_by_the_time_of_the_client_is_reported() {
+    assert_eq!(
+        violations(Fault::PurgesByClientTime).await,
+        [
+            "client clock: a deletion that just arrived from a client 90 days behind was purged at once",
+            "client clock: an expired deletion from a client 90 days ahead was not purged",
+        ]
+    );
 }
 
 #[test]

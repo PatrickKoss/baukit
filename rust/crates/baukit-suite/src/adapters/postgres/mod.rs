@@ -926,7 +926,12 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
         let mut tx = self.begin_transaction().await?;
-        let outcome = cleanup_in_transaction(&mut tx, now).await?;
+        let outcome = cleanup_in_transaction(
+            &mut tx,
+            &baukit_jobs::PostgresJobStore::new(self.pool.clone()),
+            now,
+        )
+        .await?;
         self.commit_transaction(tx).await?;
         Ok(outcome)
     }
