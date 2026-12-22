@@ -15,7 +15,8 @@ HANG_WATCHDOG_SECONDS = 120
 FIRST_TEST_CONSOLE_PORT = 5600
 LAST_EMULATOR_CONSOLE_PORT = 5682
 PORTS_PER_EMULATOR = 2
-DEVICE_BROKER_PREFIXES = ("BAUKIT_QA_DEVICE_", "PRUEFSTAND_")
+CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
+CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
 
 
 def port_in_use(port: int) -> bool:
@@ -98,7 +99,6 @@ def process_running(pid):
     return bool(state) and not state.startswith("Z")
 
 
-def fake_emulator(test, avd, port):
 def until_the_runner_ends():
     """A program that sleeps while the process that starts it runs the tests."""
     return f"import os, time\nwhile os.getppid() == {os.getpid()}: time.sleep(0.1)"
@@ -111,6 +111,7 @@ def start_sleeper(test, *arguments, **options):
     return process
 
 
+def fake_emulator(test, avd, port):
     """A process with the command line of an emulator, until the fake adb gets `emu kill`."""
     alive = Path(f"{test.events}.alive-{port}")
     alive.touch()
@@ -159,15 +160,15 @@ class AndroidQaTests(unittest.TestCase):
             **{
                 name: value
                 for name, value in os.environ.items()
-                if not name.startswith(DEVICE_BROKER_PREFIXES)
+                if not name.startswith(CALLER_SETTING_PREFIXES) and name not in CALLER_SETTINGS
             },
             "PATH": f"{self.tools}:{os.environ['PATH']}",
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
             "ANDROID_AVD_HOME": str(self.root / "avd"),
             "EVENTS": str(self.events),
-            "ATTACHED": str(self.attached),
             "TEST_RUNNER_PID": str(os.getpid()),
+            "ATTACHED": str(self.attached),
             "FOREIGN": str(self.root / "foreign"),
             "QA_STATE": str(self.state),
             "FAILURE": "",
@@ -184,8 +185,6 @@ class AndroidQaTests(unittest.TestCase):
         }
         (self.root / "proc").mkdir()
         (self.root / "proc/loadavg").write_text("0.00 0.00 0.00 1/100 1\n")
-        self.environment.pop("BAUKIT_QA_RENDERER_THREADS", None)
-        self.environment.pop("BAUKIT_QA_APK_VARIANT", None)
         base_avd = self.root / "avd/test-qa.avd"
         base_avd.mkdir(parents=True)
         (base_avd / "config.ini").write_text("hw.device.name=pixel_6\nhw.ramSize=4096\n")

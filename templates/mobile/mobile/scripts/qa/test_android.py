@@ -19,7 +19,8 @@ SCRIPTS = Path(__file__).resolve().parent
 AUTH_ENABLED: bool = "{{ context.auth_enabled }}".lower() == "true"
 AUTH_OIDC: bool = "{{ context.auth_oidc }}".lower() == "true"
 HAS_BACKEND: bool = "{{ context.backend }}".lower() == "true"
-DEVICE_BROKER_PREFIXES = ("BAUKIT_QA_DEVICE_", "PRUEFSTAND_")
+CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
+CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
 BROKER = "https://pruefstand.invalid"
 LEASE_DEADLINE_SECONDS = 30
 POLL_INTERVAL_SECONDS = 0.05
@@ -38,7 +39,7 @@ def caller_environment() -> dict[str, str]:
     return {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(DEVICE_BROKER_PREFIXES)
+        if not name.startswith(CALLER_SETTING_PREFIXES) and name not in CALLER_SETTINGS
     }
 
 
@@ -89,9 +90,9 @@ class AndroidScriptsTest(unittest.TestCase):
         self.events = self.root / "events"
         self.environment = {
             **caller_environment(),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
-            "TEST_RUNNER_PID": str(os.getpid()),
             "ANDROID_AVD_HOME": str(self.avds),
             "BAUKIT_QA_ANDROID_AVD": "test-qa",
             "BAUKIT_QA_ANDROID_ARCHITECTURE": "x86_64",
@@ -102,20 +103,6 @@ class AndroidScriptsTest(unittest.TestCase):
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
             "BAUKIT_QA_DEVICE_OWNER_PID": str(os.getpid()),
         }
-        for name in (
-            "BAUKIT_QA_AVD_CONFIG",
-            "BAUKIT_QA_GRADLE_WORKERS",
-            "BAUKIT_QA_NATIVE_JOBS",
-            "BAUKIT_GATE_EMULATOR_CORES_GRANTED",
-            "BAUKIT_QA_APK_VARIANT",
-            "BAUKIT_ANDROID_ARCH",
-            "BAUKIT_FORCE_PREBUILD",
-            "BAUKIT_QA_GRADLE_BUILD_CACHE",
-            "BAUKIT_NO_CCACHE",
-            "CCACHE_DIR",
-            "CCACHE_BASEDIR",
-        ):
-            self.environment.pop(name, None)
         self.environment["BAUKIT_QA_PROC_ROOT"] = str(write_proc(self.root / "proc", "0.00 1/100"))
         node_dir = self.root / "node-bin"
         self.executable(node_dir / "node", 'printf "node %s\\n" "$*" >> "$EVENTS"\n')
@@ -166,12 +153,20 @@ esac
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_device_broker_settings_of_the_caller_do_not_reach_the_scripts(self) -> None:
+    def test_settings_of_the_caller_do_not_reach_the_scripts(self) -> None:
         leaked = {
             "BAUKIT_QA_DEVICE_BROKER": BROKER,
             "BAUKIT_QA_DEVICE_PORT_FORWARD": "k3d-lab",
             "PRUEFSTAND_URL": BROKER,
             "PRUEFSTAND_TOKEN": "test-token",
+            "BAUKIT_QA_ANDROID_EMULATORS": "1",
+            "BAUKIT_GATE_EMULATOR_CORES_GRANTED": "2",
+            "BAUKIT_GATE_STEP": "scripts-tests",
+            "BAUKIT_FORCE_PREBUILD": "1",
+            "APP_VARIANT": "preview",
+            "EXPO_PUBLIC_API_URL": BROKER,
+            "CCACHE_DIR": "/nonexistent",
+            "pnpm_config_verify_deps_before_run": "error",
         }
         with patch.dict(os.environ, leaked):
             self.setUp()
