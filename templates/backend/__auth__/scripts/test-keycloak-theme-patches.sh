@@ -14,6 +14,14 @@ compose_for() {
     -f compose.yaml -f "$theme_compose" -p "$compose_project" "$@"
 }
 
+# Outside the process group of the script, because the docker client stops at a signal such as the
+# next Ctrl-C even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+compose_down() (
+  spawn_pgrp env KEYCLOAK_IMAGE="$2" docker compose \
+    -f compose.yaml -f "$theme_compose" -p "$1" down --volumes --remove-orphans
+)
+
 spawn_pgrp() {
   exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
 }
@@ -76,8 +84,9 @@ services:
       - "127.0.0.1::8080"
 YAML
 
-project_26_7_5="{{ context.app_name }}-keycloak-theme-$$-26-7-5"
-project_26_8_2="{{ context.app_name }}-keycloak-theme-$$-26-8-2"
+run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+project_26_7_5="{{ context.app_name }}-keycloak-theme-$run_id-26-7-5"
+project_26_8_2="{{ context.app_name }}-keycloak-theme-$run_id-26-8-2"
 image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
 image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
 active_versions=""
@@ -86,13 +95,13 @@ child_pids=""
 down_version() {
   case "$1" in
     26.7.5)
-      if ! compose_for "$project_26_7_5" "$image_26_7_5" down --volumes --remove-orphans >/dev/null; then
+      if ! compose_down "$project_26_7_5" "$image_26_7_5" >/dev/null; then
         echo "Keycloak theme test: the compose project $project_26_7_5 was not removed" >&2
         return 1
       fi
       ;;
     26.8.2)
-      if ! compose_for "$project_26_8_2" "$image_26_8_2" down --volumes --remove-orphans >/dev/null; then
+      if ! compose_down "$project_26_8_2" "$image_26_8_2" >/dev/null; then
         echo "Keycloak theme test: the compose project $project_26_8_2 was not removed" >&2
         return 1
       fi
@@ -139,18 +148,20 @@ cleanup() {
 }
 
 finish() {
-  status=$?
-  trap - EXIT INT TERM
+  trap '' HUP INT TERM
+  status=$1
   if ! cleanup; then
     [ "$status" -ne 0 ] || status=1
   fi
   rm -f "$theme_compose"
   rm -rf "$work_dir"
+  trap - EXIT
   exit "$status"
 }
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'finish "$?"' EXIT
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
 active_versions="26.7.5 26.8.2"
 

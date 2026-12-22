@@ -74,6 +74,7 @@ clean_up_on_failure() {
 }
 
 end_with_cleanup() {
+  trap '' HUP INT TERM
   (($1 == 0)) || "$failure_cleanup" || true
   trap - EXIT
   exit "$1"

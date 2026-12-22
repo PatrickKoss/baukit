@@ -52,7 +52,19 @@ if [[ ! -x "$sdkmanager" ]]; then
   command -v curl >/dev/null || { echo "qa: curl is required" >&2; exit 1; }
   command -v unzip >/dev/null || { echo "qa: unzip is required" >&2; exit 1; }
   download_dir="$(mktemp -d)"
-  trap 'rm -rf "$download_dir"' EXIT
+  clean_up() {
+    trap '' HUP INT TERM
+    rm -rf "$download_dir"
+  }
+  clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+  }
+  trap clean_up EXIT
+  trap 'clean_up_and_exit 129' HUP
+  trap 'clean_up_and_exit 130' INT
+  trap 'clean_up_and_exit 143' TERM
   curl --fail --location --retry 3 \
     --output "$download_dir/command-line-tools.zip" "$command_tools_url"
   unzip -q "$download_dir/command-line-tools.zip" -d "$download_dir/unpacked"

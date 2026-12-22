@@ -19,6 +19,17 @@ except OSError as error:
     sys.exit(0)
 sys.exit("connected")
 """
+LOOKUP_PROBE = """
+import socket, sys, time
+
+started = time.monotonic()
+try:
+    addresses = socket.getaddrinfo(sys.argv[1], 443)
+except socket.gaierror:
+    print(f"{time.monotonic() - started:.3f}")
+    sys.exit(0)
+sys.exit(f"the lookup left the namespace: {addresses}")
+"""
 LOCALHOST_PROBE = """
 import socket
 
@@ -51,12 +62,20 @@ class WithLoopbackNetworkTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("default dev", result.stdout)
 
-    def test_outside_addresses_and_names_fail_at_once(self):
-        for outside in ("203.0.113.9", "192.0.2.77", "2001:db8::1", "example.com"):
+    def test_outside_addresses_fail_at_once(self):
+        for outside in ("203.0.113.9", "192.0.2.77", "2001:db8::1"):
             with self.subTest(outside=outside):
                 result = run(sys.executable, "-c", OUTSIDE_PROBE, outside)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertLess(float(result.stdout), FAILS_AT_ONCE_SECONDS)
+
+    def test_a_name_lookup_asks_no_resolver_of_the_host(self):
+        result = run(sys.executable, "-c", LOOKUP_PROBE, "example.com")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(float(result.stdout), FAILS_AT_ONCE_SECONDS)
+        if Path("/etc/nsswitch.conf").exists():
+            sources = run("grep", "^hosts:", "/etc/nsswitch.conf")
+            self.assertEqual(sources.stdout.split(), ["hosts:", "files", "myhostname", "dns"])
 
     def test_localhost_works_over_ipv6(self):
         result = run(sys.executable, "-c", LOCALHOST_PROBE)
@@ -137,7 +156,8 @@ exit 0
             self.assertTrue(any("--mount-proc" in line for line in fallback_lines))
             self.assertTrue(
                 any(
-                    line.startswith("--user --map-root-user --net sh -c") for line in fallback_lines
+                    line.startswith("--user --map-root-user --net --mount sh -c")
+                    for line in fallback_lines
                 ),
                 fallback_lines,
             )

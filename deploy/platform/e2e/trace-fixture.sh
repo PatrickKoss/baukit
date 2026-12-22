@@ -571,35 +571,48 @@ collect() {
   check_traces "$release" "$out"
 }
 
-# Usage: forward NAMESPACE TARGET PORT LOG. Starts a port-forward and prints its PID and local port.
+# Usage: forward NAMESPACE TARGET PORT LOG. Starts a port-forward and sets $forwarded_port.
 forward() {
-  local namespace=$1 target=$2 port=$3 log=$4 pid local_port deadline
+  local namespace=$1 target=$2 port=$3 log=$4 pid deadline
   kubectl -n "$namespace" port-forward "$target" ":$port" >"$log" 2>&1 &
   pid=$!
   deadline=$((SECONDS + 30))
-  until local_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -n 1) && [[ -n $local_port ]]; do
+  until forwarded_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -n 1) && [[ -n $forwarded_port ]]; do
     if ! kill -0 "$pid" 2>/dev/null || ((SECONDS >= deadline)); then
-      kill "$pid" 2>/dev/null || true
       cat "$log" >&2
       return 1
     fi
     sleep 1
   done
-  printf '%s %s\n' "$pid" "$local_port"
 }
 
 otlp() {
-  local namespace=$1 release=$2 dir api tempo status=0
+  local namespace=$1 release=$2 api_port
   kubectl -n "$namespace" scale deployment "$release-api" --replicas=1 >/dev/null
   kubectl -n "$namespace" rollout status deployment "$release-api" --timeout="$evict_timeout"
-  dir=$(mktemp -d)
-  api=$(forward "$namespace" "deployment/$release-api" 8080 "$dir/api.log") || { rm -rf "$dir"; return 1; }
-  tempo=$(forward observability svc/tempo 3200 "$dir/tempo.log") || { kill "${api% *}"; rm -rf "$dir"; return 1; }
-  python3 "$e2e_dir/otlp_trace.py" --api-url "http://127.0.0.1:${api#* }" --tempo-url "http://127.0.0.1:${tempo#* }" \
-    --timeout "$otlp_timeout_seconds" || status=$?
-  kill "${api% *}" "${tempo% *}" 2>/dev/null || true
-  rm -rf "$dir"
-  return "$status"
+  otlp_dir=$(mktemp -d)
+  clean_up() {
+    trap '' HUP INT TERM
+    local running
+    mapfile -t running < <(jobs -p)
+    ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
+    wait 2>/dev/null || true
+    rm -rf "$otlp_dir"
+  }
+  clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+  }
+  trap clean_up EXIT
+  trap 'clean_up_and_exit 129' HUP
+  trap 'clean_up_and_exit 130' INT
+  trap 'clean_up_and_exit 143' TERM
+  forward "$namespace" "deployment/$release-api" 8080 "$otlp_dir/api.log"
+  api_port=$forwarded_port
+  forward observability svc/tempo 3200 "$otlp_dir/tempo.log"
+  python3 "$e2e_dir/otlp_trace.py" --api-url "http://127.0.0.1:$api_port" --tempo-url "http://127.0.0.1:$forwarded_port" \
+    --timeout "$otlp_timeout_seconds"
 }
 
 uninstall() {

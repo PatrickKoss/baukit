@@ -28,7 +28,19 @@ for name in "${settings[@]}"; do
 done
 
 out_dir=$(mktemp -d)
-trap 'rm -rf "$out_dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$out_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 status=0
 docker run --rm --network host --user "$(id -u):$(id -g)" -v "$smoke_dir:/smoke:ro" -v "$out_dir:/out" \

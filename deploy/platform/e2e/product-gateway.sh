@@ -9,7 +9,19 @@ set -euo pipefail
 namespace=$1 api_host=$2 web_host=$3
 component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../components/product-gateway" && pwd)
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 cp -R "$component" "$dir/product-gateway"
 certificate=$(kubectl -n traefik get gateway platform -o jsonpath='{.spec.listeners[0].tls.certificateRefs[0].name}')
 cat >"$dir/kustomization.yaml" <<YAML

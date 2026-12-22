@@ -13,6 +13,8 @@ source "$platform_dir/flux-lockdown.sh"
 source "$platform_dir/runtime-identity.sh"
 # shellcheck source=deploy/platform/registry-mirrors.sh
 source "$platform_dir/registry-mirrors.sh"
+# shellcheck source=scripts/own-session.sh
+source "$repo_root/scripts/own-session.sh"
 # shellcheck source=deploy/lib/tools.sh
 . "$repo_root/deploy/lib/tools.sh"
 # shellcheck source=deploy/platform/e2e/k3s-checks.sh
@@ -305,44 +307,39 @@ failover_pg_pid=
 trace_build_pid=
 snapshot_build_pid=
 echo_build_pid=
-stats_pid=
 cluster_created=false
+artifacts_collected=false
 started=
 
 cleanup() {
-  local status=$? bg_pid
-  trap - EXIT INT TERM
-  for bg_pid in "$trace_build_pid" "$snapshot_build_pid" "$echo_build_pid" "$shared_pg_pid" "$failover_pg_pid" "$stats_pid"; do
-    if [[ -n $bg_pid ]]; then
-      kill "$bg_pid" 2>/dev/null || true
-      wait "$bg_pid" 2>/dev/null || true
-    fi
-  done
-  if [[ $cluster_created == true ]] && { ((status != 0)) || [[ ${BAUKIT_E2E_ALWAYS_COLLECT:-0} == 1 ]]; }; then
+  trap '' HUP INT TERM
+  local status=$1 running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
+  wait 2>/dev/null || true
+  if [[ $cluster_created == true && $artifacts_collected == false ]] && { ((status != 0)) || [[ ${BAUKIT_E2E_ALWAYS_COLLECT:-0} == 1 ]]; }; then
+    artifacts_collected=true
     collect_artifacts || printf 'WARNING: artifact collection failed\n' >&2
   fi
   if [[ $keep_cluster == true ]]; then
     printf 'Kept cluster %s. KUBECONFIG=%s\n' "$cluster_name" "$kubeconfig"
   else
     if [[ $cluster_created == true ]]; then
-      registry_mirrors_detach "k3d-$cluster_name"
-      k3d cluster delete "$cluster_name" >/dev/null
+      in_own_session bash "$platform_dir/registry-mirrors.sh" detach "k3d-$cluster_name" || true
+      in_own_session k3d cluster delete "$cluster_name" >/dev/null || ((status)) || status=1
     fi
     if [[ $local_registry_created == true && -n $local_registry_name ]]; then
-      k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+      in_own_session k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
     fi
-    [[ -n $snapshot_container ]] && docker rm -f -v "$snapshot_container" >/dev/null 2>&1
+    [[ -n $snapshot_container ]] && in_own_session docker rm -f -v "$snapshot_container" >/dev/null 2>&1 || true
     [[ -n $state_dir ]] && rm -rf -- "$state_dir"
   fi
   printf 'Artifacts: %s\n' "$artifacts_dir"
   if [[ -n $started ]]; then
     printf 'platform-e2e cluster time %ss, exit %s\n' "$((SECONDS - started))" "$status"
   fi
+  trap - EXIT
   exit "$status"
-}
-
-interrupted() {
-  exit 130
 }
 
 cluster_exists() {
@@ -406,10 +403,10 @@ create_local_registry() {
   local_registry_name="${cluster_name}-reg"
   local_registry_port=$(free_port)
   k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+  local_registry_created=true
   k3d registry create "$local_registry_name" \
     --image "$registry_mirror_image" \
     --port "127.0.0.1:${local_registry_port}" >/dev/null
-  local_registry_created=true
   local attempt
   for ((attempt = 0; attempt < 150; attempt++)); do
     curl -fsS "http://127.0.0.1:${local_registry_port}/v2/" >/dev/null 2>&1 && return 0
@@ -860,8 +857,10 @@ main() {
   export BAUKIT_E2E_CLUSTER=$cluster_name
   export BAUKIT_E2E_ARTIFACTS=$artifacts_dir
   export BAUKIT_E2E_NODES=$node_count
-  trap cleanup EXIT
-  trap interrupted INT TERM
+  trap 'cleanup "$?"' EXIT
+  trap 'cleanup 129' HUP
+  trap 'cleanup 130' INT
+  trap 'cleanup 143' TERM
 
   build_observe_cli
   started=$SECONDS
@@ -893,7 +892,6 @@ main() {
   echo_build_pid=
   premint_assertion_expiring_token
   sample_stats &
-  stats_pid=$!
   start_snapshot
   push_built_echo_images
   check_pod_security_default

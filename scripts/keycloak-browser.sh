@@ -7,6 +7,8 @@ set -euo pipefail
 # Docker network.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 auth_node=typescript/packages/auth-node
 workspace=$repo_root/.generated-fixture/keycloak-browser
 product=$workspace/keycloak-theme-fixture
@@ -56,8 +58,8 @@ if ! chromium_present; then
 fi
 
 cleanup() {
-    local status=$?
-    trap - EXIT INT TERM
+    trap '' HUP INT TERM
+    local status=$1
     if [[ -f "$keep_info" ]]; then
         local KEYCLOAK_26_8_2_URL=""
         local KEYCLOAK_26_8_2_PROJECT=""
@@ -68,7 +70,7 @@ cleanup() {
         if [[ -n "$KEYCLOAK_26_8_2_PROJECT" && -n "$KEYCLOAK_26_8_2_COMPOSE" && -d "$product" ]]; then
             if ! (
                 cd "$product"
-                KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
+                in_own_session env KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
                     -f compose.yaml -f "$KEYCLOAK_26_8_2_COMPOSE" \
                     -p "$KEYCLOAK_26_8_2_PROJECT" down --volumes --remove-orphans >/dev/null
             ); then
@@ -78,11 +80,13 @@ cleanup() {
         fi
         rm -f "$keep_info" "${KEYCLOAK_26_8_2_COMPOSE:-}"
     fi
+    trap - EXIT
     exit "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'cleanup "$?"' EXIT
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 # The product has no web/, like a product whose web app is the Expo build, and keeps Playwright
 # in e2e/.
