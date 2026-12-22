@@ -59,12 +59,28 @@ expo_android_init() {
   trap 'expo_android_cleanup || true; trap - EXIT; exit 143' TERM
 }
 
+# A signal can arrive before the run keeps the pid of the job it just started. The emulator is the
+# first job and Metro the second.
+expo_android_keep_last_job() {
+  local last_job=${!:-}
+  if [[ -z "$emulator_pid" ]]; then
+    emulator_pid=$last_job
+  elif [[ -z "$metro_pid" && "$last_job" != "$emulator_pid" ]]; then
+    metro_pid=$last_job
+  fi
+}
+
 # Invoked indirectly by the traps.
 # shellcheck disable=SC2329
 expo_android_cleanup() {
   trap '' HUP INT TERM
-  if [[ -n "$metro_pid" ]]; then kill -- "-$metro_pid" 2>/dev/null || true; fi
+  expo_android_keep_last_job
+  # Metro has no group of its own until setsid ran.
+  if [[ -n "$metro_pid" ]]; then
+    kill -- "-$metro_pid" 2>/dev/null || kill "$metro_pid" 2>/dev/null || true
+  fi
   if [[ -e "$EMULATOR_CONTAINERS/$emulator_session" ]]; then
+    if [[ -n "$emulator_pid" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi
     # The process that holds the host lock tries again once this run ended.
     expo_android_stop_containers "$emulator_session" || return 1
   elif [[ -n "$emulator_pid" ]]; then

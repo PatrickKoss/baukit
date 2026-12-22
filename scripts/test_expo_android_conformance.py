@@ -37,6 +37,11 @@ echo device-phase >> "$EVENTS"
 """
 
 
+def end_if_running(pid: int) -> None:
+    if process_running(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
 class ExpoAndroidPhaseTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -496,6 +501,47 @@ esac
                 self.assertEqual((self.containers(), self.sessions()), ([], []))
                 self.await_free_host_lock()
                 self.assertEqual(self.events.read_text().count("docker rm "), 1, "started again")
+
+    def stop_before_kept(self, pid: str, started: str, before: str = "", after: str = "") -> int:
+        """Stops the run once `started` holds, right before it keeps the pid of that job."""
+        waits = f"trap - DEBUG; until {started}; do sleep 0.02; done"
+        stop = f'{waits}; jobs -p | tail -n 1 > "$EVENTS.job"; kill $$'
+        at_the_gap = f"set -T\ntrap '[[ $BASH_COMMAND != {pid}=* ]] || {{ {stop}; }}' DEBUG\n"
+        stopped = self.boot("OK", before + at_the_gap, after, trap="expo_android_cleanup")
+        self.assertEqual(stopped.returncode, 128 + signal.SIGTERM, stopped.stderr)
+        self.await_free_host_lock()
+        return int(Path(f"{self.events}.job").read_text())
+
+    def test_a_stop_before_the_run_keeps_the_pid_ends_the_emulator(self) -> None:
+        for name, started, before in (
+            ("process", 'grep -q "^emulator " "$EVENTS"', "EMULATOR_EXIT_SECONDS=1\n"),
+            ("container", 'compgen -G "$EVENTS.containers/*" >/dev/null', self.WITHOUT_KVM),
+            ("container client that starts", "true", self.WITHOUT_KVM),
+        ):
+            with self.subTest(name):
+                emulator = self.stop_before_kept("emulator_pid", started, before)
+                self.assertFalse(process_running(emulator))
+                self.assertEqual(list(Path(f"{self.events}.containers").glob("*")), [])
+
+    def test_a_stop_before_the_run_keeps_the_pid_ends_metro(self) -> None:
+        metro = self.root / "sdk/bin/corepack"
+        metro.write_text('#!/bin/sh\ntouch "$EVENTS.metro"\nexec sleep 60\n')
+        without_a_group = self.root / "sdk/bin/setsid"
+        without_a_group.write_text(metro.read_text())
+        for path in (metro, without_a_group):
+            path.chmod(0o755)
+        for name in ("before it has a group of its own", "in its own group"):
+            with self.subTest(name):
+                Path(f"{self.events}.metro").unlink(missing_ok=True)
+                pid = self.stop_before_kept(
+                    "metro_pid",
+                    '[[ -e "$EVENTS.metro" ]]',
+                    "EMULATOR_EXIT_SECONDS=1\n",
+                    "expo_android_start_metro\n",
+                )
+                self.addCleanup(end_if_running, pid)
+                self.assertFalse(process_running(pid))
+            without_a_group.unlink(missing_ok=True)
 
     def test_a_container_that_does_not_stop_keeps_the_host_lock(self) -> None:
         stubborn = Path(f"{self.events}.stubborn")
