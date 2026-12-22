@@ -8,6 +8,7 @@
 - `PostgresConsentStore::record` fails when the audit sink returned `Ok` after a failed database statement. Before, it reported the decision as saved although PostgreSQL had rolled it back, so a withdrawn consent stayed granted.
 - A consent decision of a request that ends after the erasure of its profile is refused when the request runs inside `baukit_erasure::with_write_fence`.
 - A decimal with 16 or 17 digits keeps its exact value when an exported document is read. Before, a build without `baukit-test` could read it one step off.
+- `InMemoryConsentStore` records `recorded_at` to the microsecond, as `PostgresConsentStore` does. `tests/adapter_vs_fake.rs` holds both stores equal on generated command streams.
 
 ## [0.51.3] - 2026-12-20
 

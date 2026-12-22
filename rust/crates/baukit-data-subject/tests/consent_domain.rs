@@ -423,3 +423,24 @@ async fn in_memory_record_skips_a_repeated_decision() -> TestResult {
     assert_eq!(store.rows().len(), 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_memory_store_records_to_the_microsecond_like_postgres() -> TestResult {
+    let store = InMemoryConsentStore::default();
+    let change = ConsentChange {
+        purpose: purpose("analytics")?,
+        decision: ConsentDecision::Granted,
+        policy_version: version("2026-12")?,
+        source: ConsentSource::User,
+    };
+    let at = Timestamp::new(1_800_000_000, 123_456_789)?;
+    store.record("account-1", &[change], at).await?;
+
+    let history = store.history("account-1").await?;
+    let recorded: Vec<i32> = history
+        .iter()
+        .map(|record| record.recorded_at.subsec_nanosecond())
+        .collect();
+    assert_eq!(recorded, vec![123_456_000]);
+    Ok(())
+}

@@ -569,7 +569,8 @@ async fn start_redis_container(
         .await?;
         container
     } else {
-        redis_server_request().start_container().await?
+        let ([], container) = start_with_stable_ports(|[]| redis_server_request()).await?;
+        container
     };
     let host = container.inspect_host().await?;
     let port = container.inspect_host_port_ipv4(REDIS_PORT).await?;

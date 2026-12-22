@@ -24,6 +24,7 @@
 pub mod capture;
 pub mod clock;
 pub mod export;
+pub mod fake;
 pub mod limits;
 pub mod maintenance;
 #[cfg(feature = "media-grants")]

@@ -131,10 +131,11 @@ fn store_error(error: &sqlx::Error) -> OAuthStateError {
 
 impl OAuthStateStore for PostgresOAuthStateStore {
     async fn insert(&self, flow: PendingOAuthFlow) -> Result<(), OAuthStateError> {
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT INTO oauth_states
              (state_hash, binding_hash, user_id, provider, redirect, pkce_verifier, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+             SELECT $1, $2, $3, $4, $5, $6, $7
+             WHERE NOT EXISTS (SELECT 1 FROM oauth_states_used WHERE state_hash = $1)",
         )
         .bind(flow.state_hash.0.as_slice())
         .bind(flow.binding_hash.0.as_slice())
@@ -145,7 +146,11 @@ impl OAuthStateStore for PostgresOAuthStateStore {
         .bind(flow.expires_at.to_sqlx())
         .execute(&self.pool)
         .await
-        .map_err(|error| store_error(&error))?;
+        .map_err(|error| store_error(&error))?
+        .rows_affected();
+        if inserted == 0 {
+            return Err(OAuthStateError::Store("oauth state was used before".into()));
+        }
         Ok(())
     }
 
