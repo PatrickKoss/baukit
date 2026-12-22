@@ -27,9 +27,16 @@ Pass each route that comes from outside the app through `parseAppRoute`. That co
 Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the user is signed in, and nothing reports it.
 
 The native app keeps a link that arrives while nobody is signed in and opens it after the next sign-in, once. It
-keeps the link in memory only, so one case stays open: Android ends the process after a sign-out, and the user
-reopens the app from the list of recent apps. Android can then report the old link again, and the next account
-starts on that screen, with its own data.
+drops the link when a session ends, and when the user goes to a screen that needs no session, such as an invitation.
+The link stays in memory only. When Android ends the process during the sign-in, the user signs in again and lands on
+the start screen.
+
+Android keeps the link that first started the app and reports it again when it creates the activity anew after the
+process ended. The config plugin `mobile/plugins/with-fresh-start-link.cjs` changes `MainActivity` so that such a start
+opens the start screen, and a link tapped at that moment still opens. The prebuild stops when it finds a `MainActivity`
+that it cannot change. If you keep your own `mobile/android` directory or another plugin writes `onNewIntent`, add the
+two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before
+`super.onCreate`, and remove the plugin from `app.config.ts`.
 
 A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
 

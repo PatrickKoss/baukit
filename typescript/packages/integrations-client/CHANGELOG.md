@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- `OAuthSessionCoordinator` opens no sign-in window after the authorization timed out.
+
 ## 0.51.3
 
 ### Patch Changes

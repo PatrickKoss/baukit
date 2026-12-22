@@ -12,7 +12,7 @@ import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
-import { useSignInReturn } from '../src/sign-in-return';
+import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
@@ -31,6 +31,7 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
+  useLinkForOneAccount(signedIn);
   const persistence = {
     profileId: profile?.id,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),

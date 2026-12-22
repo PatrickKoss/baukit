@@ -31,7 +31,7 @@ async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
     return (
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={!session.signedIn}>
-          <Stack.Screen name="sign-in" />
+          <Stack.Screen name="(auth)/sign-in" />
         </Stack.Protected>
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="index" />
@@ -46,7 +46,7 @@ async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
     {
       _layout: Layout,
       index: () => <Text>Start screen</Text>,
-      'sign-in': () => <Text>Sign-in screen</Text>,
+      '(auth)/sign-in': () => <Text>Sign-in screen</Text>,
       'delete-profile': () => <Text>Delete profile screen</Text>,
       profile: () => <Text>Profile screen</Text>,
       linked: LinkedScreen,

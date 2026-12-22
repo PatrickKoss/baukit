@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A follow-up that is requested while a run ends starts a run. Before, the edit waited for the next interval, up to 5 minutes by default.
 - `createExpoSyncEnvironment` syncs as soon as the device has a connection again. Only `isConnected: false` counts as offline. Before, `isInternetReachable: false` did too, but on Android that value is false whenever the system cannot reach its own probe hosts, also while your server answers. An unknown state is not offline either. A sync still starts when `isInternetReachable` goes from false to true on an open connection, at most once per 30 seconds. A mock of `expo-network` in your tests needs `addNetworkStateListener`.
 
 ## 0.51.3

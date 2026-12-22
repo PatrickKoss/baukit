@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 {% if context.pwa and not context.web %}import { Platform } from 'react-native';
-{% endif %}import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
+{% endif %}import { useGlobalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
 
 import {
   consumeOpenedLink,
@@ -14,6 +14,7 @@ import {
 {% endif %}import { parseAppRoute, type AppRoute } from './routes';
 
 const START_ROUTE = '/';
+const SIGN_IN_GROUP = '(auth)';
 {% if context.pwa and not context.web %}const RETURN_ROUTE_KEY = `${PRODUCT_NAME}.return-route`;
 
 /** Keeps `returnTo` across the page load that ends a sign-in in the browser. */
@@ -78,6 +79,39 @@ function startRoute(
 }
 
 /**
+ * Drops a link that waits for the sign-in once the user goes to a screen that needs no session,
+ * such as an invitation. A sign-in there stays on that screen.
+ */
+function useNavigationDropsLink(
+  signedIn: boolean,
+  pathname: string,
+  link: OpenedLink | null,
+): void {
+  const onSignInScreen = useSegments()[0] === SIGN_IN_GROUP;
+  const before = useRef({ pathname, link });
+  useEffect(() => {
+    const { current } = before;
+    const isOlder = link === current.link && pathname !== current.pathname;
+    before.current = { pathname, link };
+    if (signedIn || onSignInScreen || pathname === START_ROUTE) return;
+    if (link === null || link.route === pathname) return;
+    if (isOlder || link.missed) endOpenedLink();
+  }, [link, onSignInScreen, pathname, signedIn]);
+}
+
+/**
+ * Drops the opened link when the session ends. Call it above every screen that can hide the
+ * navigation, such as an onboarding, because `useSignInReturn` sees no session end behind one.
+ */
+export function useLinkForOneAccount(signedIn: boolean): void {
+  const hadSession = useRef(false);
+  useEffect(() => {
+    if (hadSession.current && !signedIn) endOpenedLink();
+    hadSession.current = signedIn;
+  }, [signedIn]);
+}
+
+/**
  * Opens the `returnTo` route of the sign-in screen once the user has signed in, or the link that
  * opened the native app meanwhile. The newer of the two wins. When the app restores the session at
  * its start, it opens the route of that start, which the route guard left meanwhile.
@@ -87,6 +121,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const { returnTo } = useGlobalSearchParams();
   const pathname = usePathname();
   const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
+  useNavigationDropsLink(signedIn, pathname, link);
   const pending = useRef<AppRoute | null>(null);
   const linkBeforeReturnTo = useRef<OpenedLink | null>(null);
   const opened = useRef(pathname);
