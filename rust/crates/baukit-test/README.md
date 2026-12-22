@@ -544,6 +544,10 @@ as taken, it removes that container and starts another on other ports. Stable po
 20000-29999, so keep the ephemeral port range of a rootless daemon's network namespace outside it.
 `RedisSentinelTestContainer::master_fault` does the same for the Sentinel master.
 
+For a dependency that is down from the start, take a `RefusingPort`. It refuses connections and keeps its
+port until you drop it, and `listen` brings the dependency up on the same port. A port from a listener that
+you bound and dropped can go to a server in another test, which then answers.
+
 ```rust,no_run
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 let postgres = baukit_test::PostgresTestOptions::new()
