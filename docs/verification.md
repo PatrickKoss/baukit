@@ -121,8 +121,10 @@ where paths are relative to `backend/`.
 Each model and each check in `deploy/platform/lint/policy-smt` carries the same header with an `M-` or
 `S-` plan id. A model is `models/<Name>/<Name>.tla` or another module in that directory that declares
 variables. Trace specs and `models/lib` are none. Paths there are relative to the repo root,
-`Guards:` names a file or directory, and `Mutant:` names a change to the model, the policy or the
-guarded code. A model puts the header in `\*` comments, a check in its module docstring. Both parsers
+`Guards:` names a file or directory, and `Mutant:` names a change to the model, the check or the
+guarded code. A model's mutant runs against `<Name>.cfg`. If another config catches it, name that one at
+the end of the line, without `.cfg`: ``Mutant: models/Lease/Lease.tla: `old` -> `new` with Lease_two_fixed``.
+A model puts the header in `\*` comments, a check in its module docstring. Both parsers
 report a missing header. A product's models need the header too, without a plan id.
 
 A model may have more lines, each in one `\*` comment:
@@ -157,6 +159,13 @@ mutant doesn't compile, when no test matches the proof, and when a run times out
 - The gate step `proof-mutants` uses `--changed-since` with the base of `--affected` or of the pull
   request. A gate run without a base compares with the merge base of `HEAD` and `origin/main`, as the
   pull request would. The nightly `proof-mutants-full` runs them all.
+- Each model and SMT check runs too. `M-01` runs the mutants of one model, and `--changed-since`
+  selects a model when a file in its directory or `models/check.sh` changed. It selects an SMT check
+  when a file next to it, a guarded file, a mutated file or the exported egress tables changed.
+- A model catches a mutant only with a violated invariant or property and TLC's exit status 12 or 13.
+  A deadlock, a parse error, a crash and a timeout are errors. An SMT check catches one only with a
+  counterexample. A changed policy pin is none, because it says nothing about the property.
+- A mutant of `baukit-egress` runs the crate's table export first, because the check reads the tables.
 - If a test proof writes traces, `models/trace-check.sh` must accept them. P-15 fails only there.
 
 Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps
