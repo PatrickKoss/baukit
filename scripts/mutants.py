@@ -1165,15 +1165,29 @@ def largest_shard(count: int, shards: int) -> int:
 
 
 def shards_by_time(counts: list[tuple[str, int]], total_shards: int) -> list[int]:
-    """Splits the package with the slowest shard again until every shard is used."""
+    """Splits the package with the slowest shard again until every shard is used.
+
+    cargo-mutants fills each shard of a package up to the size of the largest, so one more shard can
+    leave the last one empty. A split therefore adds as many as make the largest smaller.
+    """
     shards = [1] * len(counts)
+    spare = total_shards - len(counts)
 
     def slowest(index: int) -> int:
         package, count = counts[index]
         return critical_seconds(package, largest_shard(count, shards[index]))
 
-    for _ in range(total_shards - len(counts)):
-        shards[max(range(len(counts)), key=slowest)] += 1
+    def next_split(index: int) -> int:
+        count = counts[index][1]
+        size = largest_shard(count, shards[index])
+        return largest_shard(count, size - 1) - shards[index] if size > 1 else spare + 1
+
+    while spare:
+        by_time = sorted(range(len(counts)), key=slowest, reverse=True)
+        chosen = next((index for index in by_time if next_split(index) <= spare), None)
+        more = spare if chosen is None else next_split(chosen)
+        shards[by_time[0] if chosen is None else chosen] += more
+        spare -= more
     return shards
 
 

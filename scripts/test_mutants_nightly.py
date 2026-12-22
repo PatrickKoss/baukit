@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import sys
 import unittest
 from collections import Counter
 from datetime import date, timedelta
@@ -38,6 +39,9 @@ CRITICAL_MUTANTS = {
     "baukit-data-subject": 27,
     "baukit-integrations": 26,
 }
+SERVER_STOP_SECONDS = sys.modules["shared_postgres"].STOP_SECONDS
+# From the start of a critical job on a hosted runner to its first mutation command.
+SLOWEST_SETUP_SECONDS = 306
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 RUST_MUTANTS = re.compile(r"--step mutants(-full)?$", re.MULTILINE)
 
@@ -106,6 +110,17 @@ class WorkflowTest(unittest.TestCase):
             with self.subTest(job=name):
                 numbers = jobs[name]["strategy"]["matrix"]["job"]
                 self.assertEqual(numbers, list(range(1, count + 1)))
+
+    def test_a_critical_job_ends_before_its_runner_does(self) -> None:
+        job = workflow_jobs("nightly")["mutants-critical"]
+        seconds = (
+            SLOWEST_SETUP_SECONDS
+            + mutants.CRITICAL_NIGHT_LIMIT_SECONDS
+            + mutants.UNMUTATED_GRACE_SECONDS
+            + 2 * mutants.STOP_GRACE_SECONDS
+            + SERVER_STOP_SECONDS
+        )
+        self.assertLess(seconds, 60 * job["timeout-minutes"])
 
 
 class NightlyRunTest(MutationRun):
@@ -241,6 +256,13 @@ class CriticalShardTest(MutationRun):
         for arguments in shards.values():
             self.assertEqual(arguments, [f"{n}/{len(arguments)}" for n in range(len(arguments))])
         return Counter({package: len(arguments) for package, arguments in shards.items()})
+
+    def test_every_shard_has_a_mutant(self) -> None:
+        for counts, total in ((CRITICAL_MUTANTS, 126), ({"store": 10, "api": 9}, 14)):
+            with self.subTest(total=total):
+                for package, shards in self.shards(counts, total).items():
+                    size = -(-counts[package] // shards)
+                    self.assertEqual(shards, -(-counts[package] // size), package)
 
     def test_a_package_with_slow_tests_gets_smaller_shards(self) -> None:
         slow, fast = "baukit-auth", "baukit-core"

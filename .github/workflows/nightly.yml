@@ -246,7 +246,7 @@ jobs:
     name: Critical Rust mutants, job ${{ matrix.job }}
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.full_mutants == true) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read # checkout
     strategy:
