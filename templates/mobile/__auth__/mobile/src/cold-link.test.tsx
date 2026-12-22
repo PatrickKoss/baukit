@@ -1,7 +1,7 @@
 import { StrictMode, type PropsWithChildren, type ReactElement } from 'react';
 import { Linking, Platform, Text } from 'react-native';
 import { act, screen } from '@testing-library/react-native';
-import { router, Slot, useLocalSearchParams } from 'expo-router';
+import { router, Slot, useLocalSearchParams, type Href } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import type { ProductAuth } from './auth';
@@ -90,6 +90,7 @@ const app = {
   '(tabs)/settings': showing('Settings screen'),
   '(tabs)/workspace/privacy': showing('Privacy screen'),
   'delete-profile': DeleteProfile,
+  invitation: showing('Invitation screen'),
 };
 
 async function pass(milliseconds: number): Promise<void> {
@@ -113,7 +114,14 @@ function setSession(session: Session): Promise<void> {
   });
 }
 
-function open(route: Parameters<typeof router.replace>[0]): Promise<void> {
+/** The app shell shows its own screen instead of the routes, as it does for the consent. */
+function setOnboarding(shown: boolean): Promise<void> {
+  return change(() => {
+    mockShellReady = !shown;
+  });
+}
+
+function open(route: Href): Promise<void> {
   return act(() => {
     router.replace(route);
   });
@@ -223,6 +231,39 @@ describe.each(['android', 'ios'] as const)('a link that starts the app on %s', (
     await open('/sign-in?returnTo=%2Fsettings');
     await setSession(SIGNED_IN);
     expect(screen.getByText('Settings screen')).toBeOnTheScreen();
+  });
+
+  it('is dropped by a sign-in on a screen that the user opened later', async () => {
+    await startApp(os, PRIVACY_LINK);
+    await setSession(SIGNED_OUT);
+    await open('/invitation' as Href);
+    await setSession(SIGNED_IN);
+    expect(screen.getByText('Invitation screen')).toBeOnTheScreen();
+    await open('/');
+    expect(screen.getByText('Start screen')).toBeOnTheScreen();
+    await setSession(SIGNED_OUT);
+    await setSession(SECOND_ACCOUNT);
+    expect(screen.getByText('Start screen')).toBeOnTheScreen();
+  });
+
+  it('opens when the user tapped it on a screen that needs no session', async () => {
+    await startApp(os, null);
+    await setSession(SIGNED_OUT);
+    await open('/invitation' as Href);
+    await tapLink(PRIVACY_LINK);
+    await setSession(SIGNED_IN);
+    expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
+  });
+
+  it('is gone when its account signed out during the onboarding', async () => {
+    await startApp(os, PRIVACY_LINK);
+    await setSession(SIGNED_OUT);
+    await setOnboarding(true);
+    await setSession(SIGNED_IN);
+    await setSession(SIGNED_OUT);
+    await setOnboarding(false);
+    await setSession(SECOND_ACCOUNT);
+    expect(screen.getByText('Start screen')).toBeOnTheScreen();
   });
 
   it('opens in strict mode', async () => {
@@ -338,6 +379,16 @@ describe('a start link that Android reports after Expo Router stopped waiting', 
     await pass(LATE_MS);
     await setSession(SIGNED_IN);
     expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
+  });
+
+  it('stays closed when another account followed its account directly during the onboarding', async () => {
+    mockShellReady = false;
+    await startApp('android', PRIVACY_LINK, LATE_MS);
+    await setSession(SIGNED_IN);
+    await pass(LATE_MS);
+    await setSession(SECOND_ACCOUNT);
+    await setOnboarding(false);
+    expect(screen.getByText('Start screen')).toBeOnTheScreen();
   });
 
   it('stays closed when its account signed out before', async () => {

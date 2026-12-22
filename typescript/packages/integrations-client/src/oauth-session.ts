@@ -91,6 +91,11 @@ const DEFAULT_PLACEHOLDER_URL = 'about:blank';
 const DEFAULT_WINDOW_NAME = 'baukit-integration-oauth';
 const TIMED_OUT = Symbol('timed_out');
 
+interface OAuthAttempt {
+  readonly stateNonce: string;
+  readonly hasTimedOut: () => boolean;
+}
+
 export class OAuthSessionCoordinator {
   readonly #options: OAuthSessionCoordinatorOptions;
 
@@ -108,8 +113,11 @@ export class OAuthSessionCoordinator {
     if (stateNonce.length === 0) throw new TypeError('OAuth state nonce must not be empty.');
 
     const popup = request.platform === 'web' ? this.openBrowserPopup(request.returnUrl) : null;
-    const operation = this.performAuthorization(request, stateNonce, popup);
+    let timedOut = false;
+    const attempt: OAuthAttempt = { stateNonce, hasTimedOut: () => timedOut };
+    const operation = this.performAuthorization(request, attempt, popup);
     const result = await this.withTimeout(operation, () => {
+      timedOut = true;
       popup?.close();
       if (request.platform === 'native') this.#options.native?.cancel();
     });
@@ -144,42 +152,52 @@ export class OAuthSessionCoordinator {
 
   private async performAuthorization(
     request: OAuthAuthorizationRequest,
-    stateNonce: string,
+    attempt: OAuthAttempt,
     popup: BrowserPopupSession | null,
   ): Promise<OAuthSessionOutcome> {
+    const { stateNonce } = attempt;
     await this.discardStaleSession();
+    if (attempt.hasTimedOut()) return { type: 'timed_out' };
     await this.#options.storage.save({
       stateNonce,
       returnUrl: request.returnUrl,
       createdAt: this.#options.clock.now(),
     });
+    if (attempt.hasTimedOut()) {
+      await this.clearIfCurrent(stateNonce);
+      return { type: 'timed_out' };
+    }
     const authorizationUrl = await request.createAuthorizationUrl({
       stateNonce,
       returnUrl: request.returnUrl,
     });
+    if (attempt.hasTimedOut()) return { type: 'timed_out' };
 
-    let sessionResult: OAuthSessionResult;
-    if (request.platform === 'native') {
-      const native = this.#options.native;
-      if (native === undefined) throw new TypeError('Native OAuth runner is required.');
-      sessionResult = await native.run({ authorizationUrl, returnUrl: request.returnUrl });
-    } else if (popup !== null) {
-      popup.navigate(authorizationUrl);
-      sessionResult = await popup.result;
-    } else {
-      const redirect = this.#options.redirect;
-      if (redirect === undefined) throw new TypeError('Browser OAuth handler is required.');
-      sessionResult = await redirect.authorize({
-        authorizationUrl,
-        returnUrl: request.returnUrl,
-      });
-    }
-
+    const sessionResult = await this.openSignIn(request, authorizationUrl, popup);
     if (sessionResult.type === 'cancelled') {
       await this.clearIfCurrent(stateNonce);
       return { type: 'cancelled' };
     }
     return this.completeReturn(sessionResult.returnUrl, stateNonce);
+  }
+
+  private async openSignIn(
+    request: OAuthAuthorizationRequest,
+    authorizationUrl: string,
+    popup: BrowserPopupSession | null,
+  ): Promise<OAuthSessionResult> {
+    if (request.platform === 'native') {
+      const native = this.#options.native;
+      if (native === undefined) throw new TypeError('Native OAuth runner is required.');
+      return native.run({ authorizationUrl, returnUrl: request.returnUrl });
+    }
+    if (popup !== null) {
+      popup.navigate(authorizationUrl);
+      return popup.result;
+    }
+    const redirect = this.#options.redirect;
+    if (redirect === undefined) throw new TypeError('Browser OAuth handler is required.');
+    return redirect.authorize({ authorizationUrl, returnUrl: request.returnUrl });
   }
 
   private async completeReturn(

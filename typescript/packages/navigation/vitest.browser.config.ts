@@ -21,12 +21,14 @@ globalThis.global = globalThis;`;
 /**
  * Notes the time of every history update of the app on the top page, which every test file shares.
  * `expectScreen` reads it to stay under WebKit's limit of 100 updates in 10 seconds for a page.
+ * `expectStarted` reads whether this page load has written yet.
  */
 const HISTORY_LEDGER = `const ledger = (top.historyUpdates ??= []);
 for (const method of ['pushState', 'replaceState']) {
   const update = History.prototype[method];
   History.prototype[method] = function (...args) {
     ledger.push(Date.now());
+    window.hasWrittenHistory = true;
     return update.apply(this, args);
   };
 }`;

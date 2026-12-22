@@ -31,7 +31,8 @@ Work through the parts in order. The numbers run through all of them.
      `android-emulator.sh`, `android-host-lock.py`, `android-session.py`, `build-dependencies.sh` and
      `default-build-variant.py`, and the changed `android-adb.py`, `android-broker.sh`, `android-env.sh`,
      `android-sdk.sh`, `build-android.sh`, `build-ios.sh`, `install-maestro.sh`, `local.sh.example`,
-     `run-maestro.sh` and `test_android.py`.
+     `run-maestro.sh` and `test_android.py`. Also the new `mobile/scripts/fresh-start-link.test.mjs`, together with
+     step 29.
    - Strict: `docs/quality-gate.md`, `docs/gate-remote-hosts.md`, and in `scripts/` the files `quality-gate.sh`,
      `gate.py`, `gate.test.py`, `gate_admission.py`, `gate_counts.py`, `gate_counts.test.py`, the new
      `gate_keeper.py` and `gate_keeper.test.py`, `gate_locks.py`, `gate_locks.test.py`, the new `gate_processes.py`
@@ -72,6 +73,10 @@ Work through the parts in order. The numbers run through all of them.
      `mobile/src/web-sign-in-storage.test.ts`. Without them the sign-in page follows the device and not the mode of
      the app. If the product has its own web client, call
      `client.login({ stateDecoration: appearanceStateDecoration({ mode }) })` with the mode the app shows.
+     The new `provider-client.ts` reads the mode from `web/src/settings/appearance.ts`. If your app keeps it
+     elsewhere, leave that import out and pass the mode from your own store in `signIn`. If your app has only a
+     light look, pass `mode: 'light'`, so that a device set to dark does not get a dark sign-in page. Without such
+     a file, change the import in `appearance.test.ts` too.
 4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
    osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
@@ -259,11 +264,23 @@ Work through the parts in order. The numbers run through all of them.
     rows. Code that reads only the cache calls `Entitlements::current` once after a new onboarding. Until then the
     cache has no row for a user who was erased before, and events create none.
 
+21. Products in hub mode with an `EntitlementCache` of their own: implement `store_after` and
+    `store_after_in_context`. The defaults compile and keep the old behaviour, so an account that buys after a time
+    without a plan stays without it: reads answer `503` until the hub's revision catches up. To find such a cache, run
+    `git grep -nE 'EntitlementCache for' -- backend`. [Implement `store_after` in your own
+    cache](../platform/platform-receiver.md#implement-store_after-in-your-own-cache) has the rules and the SQL. A
+    cache that wraps another one passes both calls on. Then enable the `platform-conformance` feature of
+    `baukit-test` in your dev-dependencies and call `check_entitlement_cache_conformance` with your cache in a
+    database test.
+
+    With `PostgresEntitlementCache` or `InMemoryEntitlementCache` there is nothing to do. A stuck account gets its
+    plan with the next event, or with the first read after its free snapshot expires, at most 60 seconds later.
+
 ### Behaviour
 
 These steps fail no check when you leave them out, except where the step says so.
 
-21. Web apps with sign-in: copy the sign-in files. With the old files a sign-out that the server refuses still looks
+22. Web apps with sign-in: copy the sign-in files. With the old files a sign-out that the server refuses still looks
     done, and the account is signed in again after a reload. A deleted account can also leave its local data behind.
     The files call each other, so take all of them from the fresh render in one commit and merge your own changes
     back into the screens and the text files.
@@ -276,8 +293,8 @@ These steps fail no check when you leave them out, except where the step says so
       `sign-in/production.test.ts`.
     - `web/docs/local-data-retention.md`. With a backend also `web/e2e/faults/refresh-cancel.spec.ts`. Its old
       version reloads once and can meet a `503` that the session now answers while a refresh is reserved.
-22. Mobile apps with sign-in: copy the sign-in files, for the same reasons and in the same way as in step
-    21.
+23. Mobile apps with sign-in: copy the sign-in files, for the same reasons and in the same way as in step
+    22.
     - In `mobile/app/`: `_layout.tsx`, `(auth)/sign-in.tsx`, `(tabs)/_layout.tsx`, `(tabs)/index.tsx` and
       `(tabs)/profile.tsx`.
     - In `mobile/src/`: `api-session.ts`, `auth.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`,
@@ -291,7 +308,7 @@ These steps fail no check when you leave them out, except where the step says so
       `sign-in/qa-bootstrap.test.ts`. With Clerk also `sign-in/production.test.tsx`. With
       `sign-in/browser-client.ts` also `sign-in/browser-client.test.ts` and `web-sign-in-return.test.tsx`.
     - `mobile/docs/local-data-retention.md`.
-23. Web and mobile apps with sign-in code or tests of their own: search them for these calls.
+24. Web and mobile apps with sign-in code or tests of their own: search them for these calls.
     - Close local data and mark the app signed out in `logout({ onSignedOut })`, not before or after `logout()`.
       `logout()` rejects with `logout_failed` when the session goes on. Show an error then and keep the account. It
       can take 45 seconds, so show that it runs and disable the button.
@@ -311,17 +328,17 @@ These steps fail no check when you leave them out, except where the step says so
       backend goes on.
     - Mocks: a mocked `./auth` in the web app needs `hasCallback: () => false`. A mocked Clerk web SDK needs
       `addListener`, `navigate` and `client: { signedInSessions: [] }`, and a mocked Expo `useClerk` needs `client`.
-24. Products with MCP: decide whether clients ask for write access at the first sign-in. The first `401` and
+25. Products with MCP: decide whether clients ask for write access at the first sign-in. The first `401` and
     `scopes_supported` now name only the scopes of read-only tools, resources and prompts, plus
     `mcp.required_scopes`. A client then does not see your write tools until it signs in with their scopes. To ask
     for them from the start, call `with_initial_scopes(["items:read", "items:write"])` on `McpServices` with your
     scopes. The router does not start when one belongs to no tool, resource or prompt. With Keycloak, add each write
     scope to the optional client scopes of the MCP client. [Scopes at first
     contact](../guide/mcp.md#scopes-at-first-contact) explains the rule.
-25. Backends with own job handlers: a handler that wraps another one forwards
+26. Backends with own job handlers: a handler that wraps another one forwards
     `JobHandler::finishes_despite_cancellation`. Without it, a cancelled account deletion is cut off although the
     provider may already have deleted the account. Copy `backend/tests/support/outbound_job.rs`, which does it.
-26. Backends with own transaction, erasure or credential code:
+27. Backends with own transaction, erasure or credential code:
     - Put own authenticated routes inside `with_write_fence`, as the generated router does. Consent decisions, suite
       links and entitlement rows are fenced only there. The database user of the erasure store's pool needs write
       rights on those tables. Do not call `PostgresConsentStore::record` or a suite link function while a fenced
@@ -335,14 +352,25 @@ These steps fail no check when you leave them out, except where the step says so
       foreign key. A refresh job stores with `store_in` inside `begin_guarded_write`, as in [Jobs and
       refreshes](../guide/privacy.md#jobs-and-refreshes).
     - `KeySetCache` needs a Tokio runtime with time enabled, or the first fetch panics. `#[tokio::main]` enables it.
-27. Backends with alerts on log lines: "JWKS fetch failed" replaces "JWKS refresh failed; serving the stale key
+28. Backends with alerts on log lines: "JWKS fetch failed" replaces "JWKS refresh failed; serving the stale key
     set". An outage of the key set now logs one error line per fetch, or per minute and cause. Before, each request
     logged one. Alert on the rate of `5xx` answers, not on the number of lines.
 
 ### Links and tabs in the mobile app
 
-28. Mobile apps with sign-in: open the link that starts the app. Without this step a link that starts the Android app
-    can end on the start screen, and a link that arrives while nobody is signed in is lost.
+29. Mobile apps: open the link that starts the app, and only once. Without this step a link that starts the Android app
+    can end on the start screen, and a link that arrives while nobody is signed in is lost. Android can also open an old
+    link again after it ended the app in the background, even for the next account.
+
+    All mobile apps:
+    - Copy `mobile/plugins/with-fresh-start-link.cjs` and `mobile/scripts/fresh-start-link.test.mjs`. Add
+      `'./plugins/with-fresh-start-link.cjs'` after `with-data-protection.cjs` in `mobile/app.config.ts` and the test to
+      `test:scripts` in `mobile/package.json`. Then prebuild again.
+    - If the prebuild stops, or you keep your own `mobile/android`, add the import and the two methods of the plugin to
+      your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before `super.onCreate`, and remove the
+      plugin.
+
+    Mobile apps with sign-in:
     - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx` and `session-restore.test.tsx`.
     - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
       another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
@@ -356,13 +384,24 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
+    - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(showsScreens)` in `AuthGate`, as in the render. Tests that mock
+      `./sign-in-return` need `useLinkForOneAccount: jest.fn()`.
 
     To check, run `corepack pnpm exec jest src/cold-link src/opened-link src/session-restore src/native-intent`
     in `mobile/`.
 
+30. Mobile apps with sign-in: close the screens of one account before the next one sees them. When another account
+    signs in and the one before never signed out, its screens stay open with their parameters. Copy `useAccountGuard`
+    from `mobile/src/next-account.ts` and `mobile/src/account-switch.test.tsx`. In `AuthGate` in
+    `mobile/app/_layout.tsx`, pass `showsScreens` to `useLinkForOneAccount` and as `signedIn` to `AppNavigator`, as in
+    the render. Keep `signedIn` for the consent and the profile. If your route guard lives elsewhere, use the hook
+    there. To check, run `corepack pnpm exec jest src/account-switch src/cold-link` in `mobile/`.
+
+    The fixes for Back between tabs come with the new version of `@baukit/navigation`.
+
 ### Database connections
 
-29. Backends that build a PostgreSQL pool of their own: give it the rule for connections that no longer answer. When a
+31. Backends that build a PostgreSQL pool of their own: give it the rule for connections that no longer answer. When a
     timeout or a disconnected client drops a query, a pool from `baukit_ops` now closes its connection after
     `statement_timeout` plus 5 seconds. That is 34 seconds by default, and 605 in the generated worker, whose
     `statement_timeout` is the job timeout. In a pool of your own, a connection that the network dropped can keep its
@@ -397,13 +436,13 @@ These steps fail no check when you leave them out, except where the step says so
 `baukit check` does not compare `compose.yaml`. Merge these parts from a fresh render of your own `baukit.toml`,
 so that the ports are yours.
 
-30. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
+32. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
     `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
     Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
-31. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
+33. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
-32. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
+34. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
     network of `trace-net`, which publishes its ports. With the old services, `docker compose --profile backend up`
     starts the API without a migrated database.
     - With sign-in, clear `<APP>__AUTH__IDENTITY_ADMIN_BASE_URL` in `.env` if it names the host `keycloak`. The API
@@ -411,16 +450,16 @@ so that the ports are yours.
     - To check, run `docker compose --profile backend up --build` and wait until `backend` is healthy.
     - After `trace-net` restarts, run `docker compose up --force-recreate` with the same profile. The other services
       stay in its old network until then.
-33. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
+35. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
     `<APP>__OPS__PORT` in `backend` and `trace-api` to the container ports. A worker in `compose.yaml` takes the ops
     port plus 1, a second one plus 2. Publish `host:container` on `trace-net`. `baukit doctor` fails when the API
     does not listen on the port that `compose.yaml` publishes for it.
-34. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
+36. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
     `InvalidName` hold a `TextFault` in place of the rejected text. Change the patterns, or the build fails.
 
 ### Browser sessions
 
-35. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
+37. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
     product still builds, but a stop while the database is away can sign users out. Merge these parts from the fresh
     render:
     - `crates/<app>-bin/src/browser_session.rs`: call `state.pending_rotations()` before
@@ -436,7 +475,7 @@ so that the ports are yours.
 
     [Sessions during a database outage](../guide/auth.md#sessions-during-a-database-outage) lists what still signs a
     user out.
-36. Backends with browser sessions: check these settings and your own code. Requests and purges on a dead connection
+38. Backends with browser sessions: check these settings and your own code. Requests and purges on a dead connection
     now fail instead of waiting without an end.
     - Give the API's pool at least 2 connections, better 5. With one, a database outage can sign users out.
     - Leave room in `max_connections` of PostgreSQL. A process with a pool of 10 can leave 18 more connections behind
@@ -453,16 +492,16 @@ so that the ports are yours.
 
 ### Optional
 
-37. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
+39. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
     `localization/en.ts` and `de.ts` differ from the fresh render, because they share the texts of the sign-in. The
     app works the same without them. Merging them keeps the next comparison with a render short.
-38. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
+40. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
     `KEYCLOAK_BROWSER_RUNNER=<baukit>/scripts/loopback_relay.py make keycloak-theme-browser-test`, where `<baukit>`
     is a checkout of baukit 0.51.4. The browser then runs in a network of its own. This needs Linux with
     unprivileged user namespaces.
-39. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
+41. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
     `Tabs`. The new `@baukit/navigation` works without it.
-40. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
+42. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
     and decimals keep their last digit without a change of yours. If you compare a stored fingerprint of a parsed
     body for idempotent requests, a retry that was sent before the upgrade and repeated after it can get one `409`
     when it holds a long decimal.
@@ -471,7 +510,7 @@ so that the ports are yours.
 
 These steps are for the people who run them, not for products.
 
-41. Hosts and platforms, not products:
+43. Hosts and platforms, not products:
     - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail there.
       See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`

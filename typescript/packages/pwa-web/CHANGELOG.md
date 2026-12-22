@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- The network response reaches the page also when the cache refuses to store it, for example because it is full. `onRevalidateError` gets the cache error.
+- An older response that arrives late no longer replaces a newer one in the cache.
+
 ## 0.51.3
 
 ### Patch Changes

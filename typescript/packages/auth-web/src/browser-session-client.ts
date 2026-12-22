@@ -258,7 +258,7 @@ export class BrowserSessionClient {
     const isCleared = () => this.clearings !== clearings;
     const exchange = () => this.exchange(callback, isCleared);
     const turn = await this.turns.takeWithin(LOGOUT_TIMEOUT_MS, exchange);
-    return turn.granted ? turn.value : exchange();
+    return turn.granted ? turn.value && this.hasSession() : exchange();
   }
 
   /** Returns whether the account is signed in. A clearing in this tab stops the sign-in. */

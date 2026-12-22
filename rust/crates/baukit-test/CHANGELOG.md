@@ -15,6 +15,7 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `check_entitlement_cache_conformance` (feature `platform-conformance`) checks which hub answer wins in an `EntitlementCache`.
 - `start_with_stable_ports` starts a container on host ports that the Docker daemon accepted.
 
 ## [0.51.3] - 2026-12-20
