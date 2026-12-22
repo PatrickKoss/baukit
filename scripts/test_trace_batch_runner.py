@@ -248,9 +248,9 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
         work_root: Path,
         rows: list[str],
         *,
-        workers: int = 1,
         timeout: int = 60,
         classes_dir: Path | None = None,
+        worker_jvm_opts: tuple[str, ...] = (),
     ) -> None:
         assert TLA2TOOLS_JAR is not None
         manifest = work_root / "manifest.tsv"
@@ -267,7 +267,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 "--manifest",
                 str(manifest),
                 "--workers",
-                str(workers),
+                "1",
                 "--timeout",
                 str(timeout),
                 "--lib",
@@ -280,6 +280,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 str(work_root / "workers"),
                 "--worker-jvm-opt",
                 "-XX:TieredStopAtLevel=1",
+                *(arg for opt in worker_jvm_opts for arg in ("--worker-jvm-opt", opt)),
             ],
             capture_output=True,
             text=True,
@@ -326,7 +327,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 rows.append(row)
                 outputs.append((job_id, log_file, result_file))
 
-            self._run_batch_manifest(work, rows, workers=1)
+            self._run_batch_manifest(work, rows)
             pids = set()
             for job_id, log_file, result_file in outputs:
                 code, pid = self._read_result(result_file)
@@ -335,6 +336,24 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 self.assertNotEqual(code, 0, f"{job_id} unexpectedly returned 0:\n{log_text}")
                 self.assertIn("Invariant TraceIncomplete is violated", log_text, job_id)
             self.assertEqual(len(pids), 1, f"expected 1 persistent worker JVM, saw PIDs {pids}")
+
+    def test_a_warning_from_the_worker_jvm_does_not_replace_its_handshake(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            counter = MODELS / "smoke/Counter"
+            row, log_file, result_file = self._prepare_trace_job(
+                work, "j1", counter, counter / "traces/counts_after_reset.ndjson"
+            )
+            new_size_above_heap = ("-Xmx128m", "-XX:MaxNewSize=256m")
+
+            self._run_batch_manifest(work, [row], worker_jvm_opts=new_size_above_heap)
+
+            self._read_result(result_file)
+            self.assertIn(
+                "Invariant TraceIncomplete is violated", log_file.read_text(encoding="utf-8")
+            )
+            stderr = "".join(p.read_text() for p in (work / "workers").rglob("worker.stderr.log"))
+            self.assertIn("MaxNewSize", stderr)
 
     def test_corrupted_trace_fails_with_path_and_tlc_diagnostic(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -386,7 +405,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 rows.append(row)
                 meta[job_id] = (log_file, result_file)
 
-            self._run_batch_manifest(work, rows, workers=1)
+            self._run_batch_manifest(work, rows)
             pids = set()
             for job_id, (log_file, result_file) in meta.items():
                 code, pid = self._read_result(result_file)
@@ -447,7 +466,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 counter,
                 counter / "traces/skips_a_value_rejected_at_2.ndjson",
             )
-            self._run_batch_manifest(work, [r1, r2], workers=1)
+            self._run_batch_manifest(work, [r1, r2])
             code1, pid1 = self._read_result(res1)
             code2, pid2 = self._read_result(res2)
             self.assertEqual(pid1, pid2)
@@ -548,7 +567,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 )
                 results.append((job_id, log_file, res_file))
 
-            self._run_batch_manifest(work, rows, workers=1, classes_dir=classes)
+            self._run_batch_manifest(work, rows, classes_dir=classes)
             pids = set()
             for job_id, log_file, res_file in results:
                 code, pid = self._read_result(res_file)

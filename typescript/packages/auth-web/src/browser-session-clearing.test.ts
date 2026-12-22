@@ -9,6 +9,7 @@ import { after, ended, twoTabs } from './test-support/two-tabs.js';
 const ERASED = { reason: 'profile_erased', erased: { profileId: 'profile-1' } } as const;
 const ACCOUNT_KEY = 'product:account';
 const HANDOFF_MS = 2000;
+const LOCK_RELEASE_MS = 10;
 
 function gate() {
   let open: () => void = () => undefined;
@@ -281,6 +282,34 @@ describe('BrowserSessionClient sign-in that stops', () => {
     expect(sessionCalls(server, 'exchange')).toHaveLength(1);
     expect(second.hasSession()).toBe(false);
   });
+
+  /** Web Locks answers in a task of its own after it released the lock. */
+  function withLateRelease(tab: Tab): Tab {
+    const { locks } = tab.environment;
+    if (locks === undefined) throw new Error('Expected a tab with locks.');
+    const request = async <T>(name: string, callback: () => Promise<T>): Promise<T> => {
+      const value = await locks.request(name, callback);
+      return after(LOCK_RELEASE_MS, () => value);
+    };
+    return { ...tab, environment: { ...tab.environment, locks: { request } } };
+  }
+
+  it.each(['this', 'another'] as const)(
+    'reports no sign-in when %s tab clears the session before the lock is free',
+    async (clearing) => {
+      const { first, openTab } = await twoTabs();
+      const second = await returnFromLogin(withLateRelease(openTab()));
+      const signingIn = second.handleCallback();
+      await vi.advanceTimersByTimeAsync(LOCK_RELEASE_MS / 2);
+      await expect(second.accessToken()).resolves.toBe('user-1-token');
+
+      (clearing === 'this' ? second : first).clearSession();
+      await vi.advanceTimersByTimeAsync(LOCK_RELEASE_MS);
+
+      expect(second.hasSession()).toBe(false);
+      await expect(signingIn).resolves.toBe(false);
+    },
+  );
 
   /** The page was reloaded: the same tab without the code in its URL. */
   function reload(tab: Tab): BrowserSessionClient {

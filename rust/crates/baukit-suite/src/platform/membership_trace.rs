@@ -333,11 +333,12 @@ mod imp {
     use std::{
         collections::HashSet,
         ffi::{OsStr, OsString},
-        sync::{Arc, Mutex},
+        sync::{Arc, Mutex, MutexGuard, PoisonError},
     };
 
     use baukit_trace::{
         LamportClock, SelectedTraceSink, TRACE_DIR_ENV, TraceRecord, TraceRun, TraceSink as _,
+        report_lost_events,
     };
     use uuid::Uuid;
 
@@ -376,6 +377,11 @@ mod imp {
         key
     }
 
+    /// A panic of another holder leaves these states usable: each change is one assignment or insert.
+    fn locked<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+        state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn hub_seq(clock: u64) -> u64 {
         clock.saturating_mul(2)
     }
@@ -405,17 +411,13 @@ mod imp {
     impl ReplicaInner {
         /// Raises the seen hub clock and returns the `seq` of a local line.
         fn observe(&self, hub_clock: Option<u64>) -> u64 {
-            let Ok(mut state) = self.state.lock() else {
-                return replica_seq(hub_clock.unwrap_or_default());
-            };
+            let mut state = locked(&self.state);
             state.seen = state.seen.max(hub_clock.unwrap_or_default());
             replica_seq(state.seen)
         }
 
         fn first_delivery(&self, event_id: &str) -> bool {
-            self.state
-                .lock()
-                .is_ok_and(|mut state| state.delivered.insert(event_id.to_owned()))
+            locked(&self.state).delivered.insert(event_id.to_owned())
         }
     }
 
@@ -535,7 +537,8 @@ mod imp {
 
         pub(super) fn tick(&self) -> Option<u64> {
             let inner = self.0.as_ref()?;
-            inner.clock.lock().ok()?.tick().ok()
+            let ticked = locked(&inner.clock).tick();
+            ticked.inspect_err(|error| report_lost_events(error)).ok()
         }
 
         pub(super) async fn change(

@@ -44,9 +44,6 @@ IGNORES_STOP_SIGNALS = re.compile(
     r"\s*(?:local status=(?:\$\?|\"\$1\").*\n\s*)?trap '' HUP INT TERM[;\n]"
 )
 CLIENT = re.compile(r"^\s*(?:if )?(?:! )?(?:docker|k3d|helm|kubectl|flux)\b", re.MULTILINE)
-INTERRUPTIBLE_CLEANUPS = {
-    "scripts/trace-e2e.sh": ["end_background_jobs", 'rm -f -- "${bake_file:-}"'],
-}
 
 
 def tracked(*suffixes: str) -> dict[str, str]:
@@ -136,7 +133,7 @@ class SignalTrapsTest(unittest.TestCase):
             for name, text in tracked(".sh", ".mk").items()
             if not signals_without_a_trap(text) and (cleanups := interruptible_cleanups(text))
         }
-        self.assertEqual(found, INTERRUPTIBLE_CLEANUPS)
+        self.assertEqual(found, {})
 
     def test_the_guard_sees_a_cleanup_that_a_signal_can_cut_off(self) -> None:
         ignores = "trap '' HUP INT TERM"

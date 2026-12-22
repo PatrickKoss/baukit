@@ -7988,7 +7988,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1157 scripts/openapi-client.sh
+=== 1158 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
 
@@ -8020,7 +8020,7 @@ if [ -z "$consumers" ]; then
   exit 1
 fi
 
-pnpm_package=pnpm@12.9.1
+pnpm_package=pnpm@12.30.1
 for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then

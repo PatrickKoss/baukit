@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Patch Changes
+
+- `baukit-format` and `baukit-lint-audit` also check files that are not added to Git yet, unless Git ignores them. Before, a new file passed until it was committed, and the step failed only then.
+
 ## 0.51.3
 
 ### Patch Changes

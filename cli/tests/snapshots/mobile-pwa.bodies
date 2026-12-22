@@ -2700,7 +2700,7 @@ function RootNavigator() {
   );
 }
 
-=== 2693 mobile/app.config.ts
+=== 2736 mobile/app.config.ts
 import {
   buildVariantFrom,
   isolateVariantEnvironment,
@@ -2761,6 +2761,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
     ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
+    './plugins/with-fresh-start-link.cjs',
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
@@ -2925,7 +2926,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3597 mobile/package.json
+=== 3632 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2947,7 +2948,7 @@ export default config;
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
@@ -3026,8 +3027,57 @@ export default config;
       ]
     }
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
+
+=== 1842 mobile/plugins/with-fresh-start-link.cjs
+const { withMainActivity } = require('expo/config-plugins');
+
+const CREATE = /^( *)super\.onCreate\(.*\)$/mu;
+const BUNDLE_IMPORT = /^import android\.os\.Bundle$/mu;
+const LAST_BRACE = /\}\s*$/u;
+const MARKER = 'dropUsedStartLink';
+
+const METHODS = `
+  private fun ${MARKER}(savedInstanceState: Bundle?) {
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState != null || fromHistory) intent = Intent(intent).setData(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+}
+`;
+
+/** Changes the Kotlin source of the `MainActivity` that `expo prebuild` writes. */
+function dropUsedStartLink(source) {
+  if (source.includes(MARKER)) return source;
+  const isKnown = CREATE.test(source) && BUNDLE_IMPORT.test(source);
+  if (!isKnown || source.includes('fun onNewIntent')) {
+    throw new Error(
+      'with-fresh-start-link.cjs cannot change this MainActivity. Merge the code of the plugin into yours by hand.',
+    );
+  }
+  return source
+    .replace(BUNDLE_IMPORT, 'import android.content.Intent\n$&')
+    .replace(CREATE, `$1${MARKER}(savedInstanceState)\n$&`)
+    .replace(LAST_BRACE, METHODS);
+}
+
+/**
+ * Android keeps the intent that first started the app. When it creates the activity again after the
+ * process ended, `getIntent()` returns that intent, so the app would open a link that was used long
+ * ago. A link tapped at such a start comes through `onNewIntent`, before the app asks for its link.
+ * https://developer.android.com/reference/android/app/Activity#onNewIntent(android.content.Intent)
+ */
+module.exports = (config) =>
+  withMainActivity(config, (mod) => {
+    mod.modResults.contents = dropUsedStartLink(mod.modResults.contents);
+    return mod;
+  });
+module.exports.dropUsedStartLink = dropUsedStartLink;
 
 === 662 mobile/plugins/with-qa-local-network.cjs
 const { withAndroidManifest, withInfoPlist } = require('expo/config-plugins');
@@ -3792,6 +3842,51 @@ test('the policy of a variant ignores .env, the one of a plain build reads it', 
     assert.equal(await apiOrigin({}), 'https://local.example.test');
     assert.notEqual(await apiOrigin({ APP_VARIANT: 'lab' }), 'https://local.example.test');
   });
+});
+
+=== 1858 mobile/scripts/fresh-start-link.test.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { dropUsedStartLink } = require('../plugins/with-fresh-start-link.cjs');
+
+function prebuildActivity() {
+  const template = join(dirname(require.resolve('expo/package.json')), 'template.tgz');
+  const file = 'package/android/app/src/main/java/com/helloworld/MainActivity.kt';
+  return execFileSync('tar', ['-xzOf', template, file], { encoding: 'utf8' });
+}
+
+test('the activity drops a used link before React Native starts', () => {
+  const lines = dropUsedStartLink(prebuildActivity())
+    .split('\n')
+    .map((line) => line.trim());
+  const drop = lines.indexOf('dropUsedStartLink(savedInstanceState)');
+  assert.ok(drop > lines.indexOf('override fun onCreate(savedInstanceState: Bundle?) {'));
+  assert.equal(lines[drop + 1], 'super.onCreate(null)');
+});
+
+test('the activity keeps a link that arrives while it starts again', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.match(activity, /override fun onNewIntent\(intent: Intent\) \{\s+setIntent\(intent\)/u);
+  assert.match(activity, /^import android\.content\.Intent$/mu);
+});
+
+test('a second prebuild changes nothing', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.equal(dropUsedStartLink(activity), activity);
+});
+
+test('an activity with its own onNewIntent stops the prebuild', () => {
+  const activity = prebuildActivity().replace(
+    /\}\s*$/u,
+    '  override fun onNewIntent(intent: Intent) {}\n}\n',
+  );
+  assert.throws(() => dropUsedStartLink(activity), /by hand/u);
+  assert.throws(() => dropUsedStartLink('class MainActivity : ReactActivity()'), /by hand/u);
 });
 
 === 238 mobile/scripts/generate-tokens.mjs

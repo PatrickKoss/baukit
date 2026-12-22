@@ -1,12 +1,20 @@
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import {
+  appearanceStateDecoration,
+  type ClearSessionOptions,
+  type LoginOptions,
+  type LogoutOptions,
+  type SessionExpiredEvent,
+} from '@baukit/auth-web';
 
+import { appearance } from '../settings/appearance';
 import type { SignInPort } from './port';
 
 /** The calls shared by the OIDC, Clerk and WorkOS browser clients. */
 export interface ProviderClient {
   hasSession(): boolean;
-  login(): Promise<void>;
+  /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take none. */
+  login(options?: Pick<LoginOptions, 'stateDecoration'>): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
@@ -29,7 +37,10 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: () => client().login(),
+    signIn: () => {
+      const { mode } = appearance.get();
+      return client().login({ stateDecoration: appearanceStateDecoration({ mode }) });
+    },
     signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
     accessToken,
     session: async () => {

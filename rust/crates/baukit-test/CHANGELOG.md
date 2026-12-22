@@ -11,9 +11,11 @@ All notable changes to `baukit-test` are documented here.
 - Fixtures with stable host ports, among them Redis Sentinel, take other ports when the Docker daemon refuses one as already in use. A rootless daemon can hold a port that looks free on the host.
 - Dropping a `PostgresTestDatabase` inside a Tokio runtime no longer blocks the runtime's thread. A background task that was still logging in to PostgreSQL could not finish, `DROP DATABASE` waited for it, and every test on the same server stalled for up to 30 s. The database is now gone when the runtime has shut down. Await `drop_database()` to have it gone earlier.
 - A `PostgresTestDatabase` that cannot drop its database logs an error.
+- The Keycloak fixture waits 300 s instead of 180 s for the server, which starts slowly on a busy host.
 
 ### Added
 
+- `check_entitlement_cache_conformance` (feature `platform-conformance`) checks which hub answer wins in an `EntitlementCache`.
 - `start_with_stable_ports` starts a container on host ports that the Docker daemon accepted.
 
 ## [0.51.3] - 2026-12-20

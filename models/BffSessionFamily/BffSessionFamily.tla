@@ -2,17 +2,22 @@
 \* M-03: one BFF session family, its refresh rotation and the ways it ends.
 \* Guards: rust/crates/baukit-auth/src/browser_session/service.rs
 \* Guards: rust/crates/baukit-auth/src/browser_session/service/rotation.rs
+\* Guards: rust/crates/baukit-auth/src/browser_session/service/rotation/owned.rs
 \* Guards: rust/crates/baukit-auth/src/browser_session/store.rs
+\* Guards: rust/crates/baukit-auth/src/browser_session/store/answers.rs
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN "detached" ELSE "rotated"` -> `THEN "rotated" ELSE "rotated"`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows` with BffSessionFamily_failed_commit_fixed
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE` with BffSessionFamily_crash_fixed
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design = "fixed"` -> `Reserves == FALSE` with BffSessionFamily_failed_commit_fixed
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE` with BffSessionFamily_failed_commit_fixed
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE` with BffSessionFamily_failed_commit_fixed
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves` with BffSessionFamily_failed_commit_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design \in {"fixed", "one_look"}` -> `Reserves == FALSE` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `SecondLookRevokes == Design = "one_look"` -> `SecondLookRevokes == TRUE`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ pc[t] = "again" \* it arrived earlier` -> `/\ Looking(t)` with BffSessionFamily_copied_cookie_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves` with BffSessionFamily_outages_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Proves == Min(age, 1)` -> `Proves == age` with BffSessionFamily_outages_fixed
 \* Omits: rust/crates/baukit-auth/src/browser_session/store.rs::erase_subject_browser_sessions (waits for the open transactions of the subject, erasure_tests.rs covers it)
-\* Synced: 4e4d5bd2ff5d38516c4beb172239ea5983a3edff
+\* Synced: 6f6618d97152f4b0ce54a60439acf0cb297f6abd
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
    See README.md for the mapping to baukit-auth browser_session. *)
@@ -22,19 +27,23 @@ CONSTANTS
     Tabs,
     MaxRows,        \* bound on session rows (rotations + 1)
     Design,         \* "current", "second_family", "one_recovery",
-                    \* "unreserved" or "fixed"
+                    \* "unreserved", "one_look" or "fixed"
     ResponseLoss,   \* the browser may lose a response after the store committed
     GraceCanLapse,  \* the 10 s replay grace may pass before the browser retries
     CapCanLapse,    \* so may the 5 minutes of LOST_RESPONSE_CAP
     CopiedCookies,  \* somebody who copied cookies refreshes with them
     CommitFails,    \* the commit of a rotated token may fail and is retried
-    ProcessDies     \* the process may end before it stored a rotated token, or
-                    \* lose the database for longer than its reservation lasts
+    ProcessDies,    \* the process may end before it stored a rotated token
+    Window,         \* how many looks a challenge stands
+    Outages,        \* how often the database goes away
+    AnswerTicks     \* ticks of a reachable database that an owner needs to answer
 
-ASSUME Design \in {"current", "second_family", "one_recovery", "unreserved", "fixed"}
+ASSUME Design \in {"current", "second_family", "one_recovery", "unreserved",
+                  "one_look", "fixed"}
 ASSUME /\ ResponseLoss \in BOOLEAN /\ GraceCanLapse \in BOOLEAN
        /\ CapCanLapse \in BOOLEAN /\ CopiedCookies \in BOOLEAN
        /\ CommitFails \in BOOLEAN /\ ProcessDies \in BOOLEAN
+ASSUME Window \in Nat \ {0} /\ Outages \in Nat /\ AnswerTicks \in Nat \ {0}
 
 Rows == 1..MaxRows
 None == "none"
@@ -43,7 +52,11 @@ None == "none"
 Lost == "lost"
 
 \* The service commits a reservation before it calls the IdP.
-Reserves == Design = "fixed"
+Reserves == Design \in {"fixed", "one_look"}
+
+\* A request that was held up treats its cookie as if it had just arrived, so a
+\* newer cookie that was used meanwhile makes it a reuse.
+SecondLookRevokes == Design = "one_look"
 
 VARIABLES
     idpCur,       \* the IdP's only valid refresh token (tokens are 1, 2, ...)
@@ -55,8 +68,8 @@ VARIABLES
     famRevoked,   \* revoked_at set on the family (the user is logged out)
     lock,         \* tab holding the row lock (FOR UPDATE), or None
     cookie,       \* row the cookie jar points at, 0 for none of this family
-    pc,           \* tab -> "idle", "locked", "rotated", "detached",
-                  \* "retrying"
+    pc,           \* tab -> "idle", "locked", "waiting", "again", "rotated",
+                  \* "detached", "retrying"
     newTok,       \* tab -> token the IdP returned to this request
     loggedOut,    \* set when a refresh is refused and the family ends
     accessAfterRevoke,
@@ -71,6 +84,17 @@ VARIABLES
     nextFam       \* the user's next family: "none", "live", or "ended" when
                   \* this one ended the IdP session that the two share
 
+VARIABLES
+    away,         \* the database answers nobody
+    outages,      \* how often it went away
+    window,       \* what the last look left of the challenge, Calm without one
+    age,          \* ticks since the last look
+    waited        \* ticks in which the owner could have answered
+
+challenge == <<window, age, waited>>
+database == <<away, outages>>
+Calm == Window + 1
+
 ending == <<gone, left, storedAfterEnd, nextFam>>
 rotation == <<presented, pending>>
 grants == <<used, newestUsed, staleAccess>>
@@ -78,7 +102,17 @@ grants == <<used, newestUsed, staleAccess>>
 vars == <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked, lock,
           cookie, pc, newTok, loggedOut, accessAfterRevoke, used, newestUsed,
           staleAccess, gone, left, presented, pending, storedAfterEnd,
-          nextFam>>
+          nextFam, away, outages, window, age, waited>>
+
+\* VIEW of the large configurations: no action reads the cookie that an ended
+\* request brought, or a new token that is stored or given up.
+Relevant ==
+    <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked, lock, cookie,
+      pc, loggedOut, accessAfterRevoke, grants, ending, pending, database,
+      challenge,
+      [t \in Tabs |-> IF pc[t] = "idle" THEN 0 ELSE presented[t]],
+      [t \in Tabs |-> IF pc[t] \in {"rotated", "detached", "retrying"}
+                      THEN newTok[t] ELSE 0]>>
 
 Init ==
     /\ idpCur = 1
@@ -102,6 +136,11 @@ Init ==
     /\ pending = None
     /\ storedAfterEnd = FALSE
     /\ nextFam = "none"
+    /\ away = FALSE
+    /\ outages = 0
+    /\ window = Calm
+    /\ age = 0
+    /\ waited = 0
 
 Ended == famRevoked \/ gone
 
@@ -110,7 +149,7 @@ Rotated(k) == k < nrows
 \* unused_head: no cookie issued after row k got an access token, so every one
 \* of those responses may be lost. Before, only the direct successor counted.
 LaterUnused(k) ==
-    IF Design \in {"fixed", "unreserved"}
+    IF Design \in {"fixed", "one_look", "unreserved"}
     THEN \A j \in (k + 1)..nrows : ~used[j]
     ELSE k + 1 = nrows
 
@@ -136,12 +175,30 @@ RefusedByIdp ==
     /\ idpRevoked' = TRUE
     /\ loggedOut' = TRUE
 
+Min(a, b) == IF a < b THEN a ELSE b
+
+\* How much of the window a look proves: the time since the last one, but no
+\* more than one tick, because the database may have been away in between.
+Proves == Min(age, 1)
+
+Challenged == window # Calm
+Lapsed == Challenged /\ window <= Proves
+
 \* No other request's reservation of the head stands.
-MayReserve == pending \in {None, Lost}
+MayReserve == pending = None \/ Lapsed
+
+\* The look of a refresh that just arrived, or of one that waited.
+Looking(t) == pc[t] \in {"locked", "again"}
+
+\* The tab can send its next request. The one that waits may end with a 503.
+Free(t) == pc[t] \in {"idle", "waiting"}
+
+\* step: a refresh with row k's cookie wants the IdP to rotate the head.
+WantsRotation(k) == ~Rotated(k) \/ (LaterUnused(k) /\ ~graceOpen[nrows])
 
 \* refresh: begin, locked_match (FOR UPDATE on the cookie's row).
 Begin(t) ==
-    /\ pc[t] = "idle"
+    /\ Free(t)
     /\ lock = None
     /\ cookie # 0
     /\ ~famRevoked
@@ -153,30 +210,103 @@ Begin(t) ==
                    cookie, newTok, loggedOut, accessAfterRevoke, pending,
                    grants, ending>>
 
+\* A refresh arrives and is held up before its first look, because it waits for a
+\* connection, for its turn or for the lock. The service keeps the time of the
+\* arrival. A cookie that is a reuse by then takes Begin.
+\* trace: not observed (a refresh logs its first line when it looks)
+Arrive(t) ==
+    /\ pc[t] = "idle"
+    /\ cookie # 0
+    /\ ~Ended
+    /\ ~Rotated(cookie) \/ LaterUnused(cookie)
+    /\ pc' = [pc EXCEPT ![t] = "waiting"]
+    /\ presented' = [presented EXCEPT ![t] = cookie]
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   lock, cookie, newTok, loggedOut, accessAfterRevoke, pending,
+                   grants, ending>>
+
 Unlock(t) == lock' = None /\ pc' = [pc EXCEPT ![t] = "idle"]
 
 \* reserve: another request's reservation of the head stands. The refresh gives
-\* its locks back and looks again, or answers 503 with the cookie kept.
-\* trace: not observed (the service logs Begin when it logs what followed)
+\* its locks back and waits.
 BackOff(t) ==
-    /\ pc[t] = "locked"
+    /\ Looking(t)
+    /\ WantsRotation(presented[t])
     /\ ~MayReserve
+    /\ lock' = None
+    /\ pc' = [pc EXCEPT ![t] = "waiting"]
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending>>
+
+\* The next look of a refresh that waits, or the first one if it was held up. Its cookie stays the one it brought,
+\* although the browser may have got a newer one since.
+LookAgain(t) ==
+    /\ pc[t] = "waiting"
+    /\ lock = None
+    /\ ~Ended
+    /\ lock' = t
+    /\ pc' = [pc EXCEPT ![t] = "again"]
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending>>
+
+\* The refresh arrived while its cookie could still rotate, and now it cannot,
+\* because a newer one was used or the cap passed. So it proves no theft. It answers 503 without a token and leaves the family alone.
+GiveWay(t) ==
+    /\ ~SecondLookRevokes
+    /\ pc[t] = "again" \* it arrived earlier
+    /\ Rotated(presented[t])
+    /\ \/ ~LaterUnused(presented[t])
+       \/ CapCanLapse /\ ~graceOpen[nrows]
     /\ Unlock(t)
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
                    cookie, newTok, loggedOut, accessAfterRevoke, rotation,
                    grants, ending>>
 
+\* The same request at the end of its polls. It challenges the reservation, or
+\* takes the time that the look proves off the window, and commits that.
+\* trace: not observed (the traced process always answers, and a look logs nothing)
+Look(t) ==
+    /\ Looking(t)
+    /\ WantsRotation(presented[t])
+    /\ ~MayReserve
+    /\ Unlock(t)
+    /\ window' = IF Challenged THEN window - Proves ELSE Window
+    /\ age' = 0
+    /\ waited' = IF Challenged THEN waited ELSE 0
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending, database>>
+
+\* release: the IdP did not get the token of the request that took over. The
+\* reservation is its earlier owner's again, with a new challenge, so an owner
+\* that is alive after all can still answer.
+\* trace: not observed (no traced reservation lapses)
+PutBack(t) ==
+    /\ Looking(t)
+    /\ Lapsed
+    /\ ~Rotated(presented[t]) \/ LaterUnused(presented[t])
+    /\ Unlock(t)
+    /\ window' = Window
+    /\ age' = 0
+    /\ waited' = 0
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending, database>>
+
 \* row.rotated_to is set: replay. While no later cookie was used, the head's
 \* access token is served within its grace, with no cookie. The family is
 \* revoked when a later cookie was used, or past the cap.
 Replay(t) ==
-    /\ pc[t] = "locked"
-    /\ Rotated(cookie)
-    /\ IF LaterUnused(cookie) /\ graceOpen[nrows]
+    /\ Looking(t)
+    /\ Rotated(presented[t])
+    /\ IF LaterUnused(presented[t]) /\ graceOpen[nrows]
        THEN /\ accessAfterRevoke' = (accessAfterRevoke \/ famRevoked)
-            /\ Grant(cookie)
+            /\ Grant(presented[t])
             /\ UNCHANGED <<famRevoked, idpRevoked, loggedOut>>
-       ELSE /\ CapCanLapse \/ ~LaterUnused(cookie)
+       ELSE /\ pc[t] = "locked" \/ SecondLookRevokes
+            /\ CapCanLapse \/ ~LaterUnused(presented[t])
             /\ RevokeFamily
             /\ UNCHANGED <<accessAfterRevoke, grants>>
     /\ Unlock(t)
@@ -201,8 +331,8 @@ AtIdp(t, rotated) ==
 
 \* idp.refresh(stored token) of the presented head.
 IdpRefresh(t) ==
-    /\ pc[t] = "locked"
-    /\ ~Rotated(cookie)
+    /\ Looking(t)
+    /\ ~Rotated(presented[t])
     /\ nrows < MaxRows
     /\ MayReserve
     /\ AtIdp(t, IF Design # "current" THEN "detached" ELSE "rotated")
@@ -262,17 +392,57 @@ StoreAbandoned(t) ==
                    newTok, loggedOut, accessAfterRevoke, presented, grants,
                    gone, left, storedAfterEnd>>
 
-\* A request that cannot reach the database does not answer a challenge, and its
-\* reservation lapses while it still has the new token.
-\* trace: not observed (a lapse is no step of the service)
-Lapse(t) ==
-    /\ ProcessDies
-    /\ pc[t] = "retrying"
-    /\ pending = t
-    /\ pending' = Lost
+\* The task of the owner's process withdraws the challenge. It takes no lock of
+\* the family, so nothing but an outage keeps it from that.
+\* trace: not observed (the answering task logs nothing)
+Answer ==
+    /\ pending \in Tabs
+    /\ Challenged
+    /\ window' = Calm
+    /\ age' = 0
+    /\ waited' = 0
+    /\ UNCHANGED <<lock, pc, idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending, database>>
+
+\* Time passes while a challenge stands. An owner whose process lives answers
+\* within AnswerTicks in which the database is there without a break.
+\* trace: not observed (time is no step of the service)
+Tick ==
+    /\ Challenged
+    /\ age < Window
+    /\ ~away /\ pending \in Tabs => waited < AnswerTicks
+    /\ age' = age + 1
+    /\ waited' = IF away THEN 0 ELSE Min(waited + 1, AnswerTicks)
+    /\ UNCHANGED <<lock, pc, idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending, window, database>>
+
+\* The database goes away. It ends the open transactions, or it only stops and
+\* they go on later. An owner that rotated keeps its token.
+\* trace: not observed (an outage is no step of the service)
+GoAway ==
+    /\ ~away
+    /\ outages < Outages
+    /\ away' = TRUE
+    /\ outages' = outages + 1
+    /\ waited' = 0
+    /\ \/ UNCHANGED <<lock, pc>>
+       \/ /\ lock' = None
+          /\ pc' = [t \in Tabs |-> CASE Looking(t) -> "idle"
+                                     [] pc[t] = "detached" -> "retrying"
+                                     [] OTHER -> pc[t]]
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
-                   lock, cookie, pc, newTok, loggedOut, accessAfterRevoke,
-                   presented, grants, ending>>
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending, window, age>>
+
+\* trace: not observed (the end of an outage is no step of the service)
+ComeBack ==
+    /\ away
+    /\ away' = FALSE
+    /\ UNCHANGED <<lock, pc, idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   cookie, newTok, loggedOut, accessAfterRevoke, rotation,
+                   grants, ending, challenge, outages>>
 
 \* The process ends before it stored the token, or it gives up. The database
 \* releases the locks. The reservation stays and lapses once another request
@@ -309,9 +479,9 @@ CancelAfterRotate(t) ==
 \* An IdP refusal revokes the family, as in IdpRefresh.
 RecoverHead(t) ==
     /\ Design # "current"
-    /\ pc[t] = "locked"
-    /\ Rotated(cookie)
-    /\ LaterUnused(cookie)
+    /\ Looking(t)
+    /\ Rotated(presented[t])
+    /\ LaterUnused(presented[t])
     /\ ~graceOpen[nrows]
     /\ nrows < MaxRows
     /\ MayReserve
@@ -340,7 +510,7 @@ LateDelivery(k) ==
     /\ k <= nrows
     /\ k # cookie
     /\ \A j \in (k + 1)..nrows : ~used[j]
-    /\ \A t \in Tabs : pc[t] = "retrying" => presented[t] <= k
+    /\ \A t \in Tabs : pc[t] \in {"waiting", "retrying"} => presented[t] <= k
     /\ cookie' = k
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
                    lock, pc, newTok, loggedOut, accessAfterRevoke, rotation,
@@ -348,7 +518,8 @@ LateDelivery(k) ==
 
 \* Somebody refreshes with a copy of row k's cookie. The whole refresh is one
 \* step, because it holds the locks until it commits. It waits for the
-\* reservation of another request, as a tab does.
+\* reservation of another request, as a tab does. When it gives way after that,
+\* it got nothing and changed nothing, which is no step.
 \* trace: not observed (the driver refreshes with the browser's cookie only)
 CopiedCookieRefresh(k) ==
     /\ CopiedCookies
@@ -403,7 +574,7 @@ EndByLogout(k, inCap) ==
 
 Logout(t, inCap) ==
     /\ inCap \/ CapCanLapse
-    /\ pc[t] = "idle"
+    /\ Free(t)
     /\ lock = None
     /\ cookie # 0
     /\ ~famRevoked
@@ -434,7 +605,7 @@ CopiedCookieLogout(k, inCap) ==
 \* this one in the same transaction. The token stays valid at the IdP, but no
 \* row holds it any more.
 SignIn(t) ==
-    /\ pc[t] = "idle"
+    /\ Free(t)
     /\ lock = None
     /\ cookie # 0
     /\ ~famRevoked
@@ -468,19 +639,44 @@ Purge ==
                    lock, cookie, pc, newTok, loggedOut, accessAfterRevoke,
                    rotation, grants, left, storedAfterEnd, nextFam>>
 
+\* A step of the service. Without the database there is none, and a reservation
+\* that goes or changes its owner takes its challenge along.
+\* trace: not observed (it wraps the steps that Next names, and each of them is mapped or excused)
+Served(action) ==
+    /\ ~away
+    /\ action
+    /\ UNCHANGED database
+    /\ IF pending' = pending \/ pending' = Lost
+       THEN UNCHANGED challenge
+       ELSE window' = Calm /\ age' = 0 /\ waited' = 0
+
 Next ==
     \/ \E t \in Tabs :
-        \/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
-        \/ CancelAfterRotate(t) \/ SignIn(t) \/ BackOff(t)
-        \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t) \/ Lapse(t)
-        \/ \E d \in BOOLEAN : CommitStore(t, d) \/ Logout(t, d)
+        \/ Served(\/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
+                  \/ CancelAfterRotate(t) \/ SignIn(t) \/ BackOff(t)
+                  \/ Arrive(t) \/ LookAgain(t) \/ GiveWay(t)
+                  \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t))
+        \/ \E d \in BOOLEAN : Served(CommitStore(t, d) \/ Logout(t, d))
+        \/ ~away /\ (Look(t) \/ PutBack(t))
     \/ \E k \in Rows :
-        \/ GraceLapse(k) \/ LateDelivery(k) \/ CopiedCookieRefresh(k)
-        \/ \E inCap \in BOOLEAN : CopiedCookieLogout(k, inCap)
-    \/ SignInAgain
-    \/ Purge
+        \/ Served(GraceLapse(k) \/ LateDelivery(k) \/ CopiedCookieRefresh(k))
+        \/ \E inCap \in BOOLEAN : Served(CopiedCookieLogout(k, inCap))
+    \/ Served(SignInAgain \/ Purge)
+    \/ ~away /\ Answer
+    \/ Tick \/ GoAway \/ ComeBack
 
 Spec == Init /\ [][Next]_vars
+
+\* For DeadOwnerIsReplaced: browsers go on asking, time passes, and the
+\* database stays away for a bounded number of times.
+FairSpec ==
+    /\ Spec
+    /\ WF_vars(ComeBack) /\ WF_vars(Tick)
+    /\ \A t \in Tabs :
+        /\ SF_vars(Served(Begin(t))) /\ SF_vars(~away /\ Look(t))
+        /\ SF_vars(Served(IdpRefresh(t) \/ RecoverHead(t)))
+        /\ SF_vars(Served(Replay(t)))
+    /\ \A k \in Rows : SF_vars(Served(GraceLapse(k)))
 
 (* Invariants *)
 
@@ -522,4 +718,19 @@ EndedStaysEnded == ~storedAfterEnd
 PurgeKeepsLiveFamily ==
     gone => famRevoked \/ left \in {"logout", "copied_logout"}
 
+\* The reservation of a dead process does not keep the browser out for good.
+DeadOwnerIsReplaced ==
+    pending = Lost ~> (pending # Lost \/ Ended \/ cookie = 0)
+
+\* A cookie that arrives after a newer one was used ends the family, also when
+\* its earlier request was held up and gave way.
+ReuseEndsFamily ==
+    [][\A t \in Tabs :
+        (/\ pc[t] = "locked" /\ pc'[t] # "locked" /\ ~away'
+         /\ Rotated(presented[t]) /\ ~LaterUnused(presented[t]))
+        => famRevoked']_vars
+
+\* Nobody takes the head from an owner whose process lives.
+LiveOwnerKeepsHead ==
+    \A t \in Tabs : pc[t] \in {"detached", "retrying"} => pending = t \/ Ended
 =============================================================================

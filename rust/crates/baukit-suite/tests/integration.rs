@@ -8,6 +8,8 @@ mod ring;
 mod compose;
 #[cfg(feature = "jobs")]
 mod delivery_withheld;
+#[cfg(feature = "platform")]
+mod entitlement_cache_conformance;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod erasure_fence;
 #[cfg(feature = "platform")]
@@ -18,6 +20,8 @@ mod peer_breaker;
 mod platform;
 #[cfg(feature = "platform")]
 mod platform_custom_inbox;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_free_answers;
 #[cfg(feature = "platform")]
 mod platform_hub;
 #[cfg(feature = "platform")]

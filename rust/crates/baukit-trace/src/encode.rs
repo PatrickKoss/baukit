@@ -1,4 +1,4 @@
-use crate::error::TraceError;
+use crate::error::{TextFault, TraceError};
 use crate::record::TraceRecord;
 use crate::value::{TraceMap, TraceValue};
 
@@ -36,7 +36,7 @@ pub fn encode_line(seq: u64, clock: u64, record: &TraceRecord) -> Result<String,
     if record.node.is_empty() {
         return Err(TraceError::InvalidName {
             field: "node",
-            value: String::new(),
+            fault: TextFault::Empty,
         });
     }
     write_string(&mut line, &record.node);
@@ -51,22 +51,14 @@ pub fn encode_line(seq: u64, clock: u64, record: &TraceRecord) -> Result<String,
 }
 
 /// TLA+-compatible identifier: `^[A-Za-z][A-Za-z0-9_]*$`.
-pub(crate) fn is_name(value: &str) -> bool {
-    let mut chars = value.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn checked_name<'a>(field: &'static str, value: &'a str) -> Result<&'a str, TraceError> {
-    if is_name(value) {
-        Ok(value)
-    } else {
-        Err(TraceError::InvalidName {
-            field,
-            value: value.to_owned(),
-        })
+pub(crate) fn checked_name<'a>(field: &'static str, value: &'a str) -> Result<&'a str, TraceError> {
+    let allowed = |index: usize, character: char| {
+        character.is_ascii_alphabetic()
+            || (index > 0 && (character.is_ascii_digit() || character == '_'))
+    };
+    match TextFault::find(value, allowed) {
+        None => Ok(value),
+        Some(fault) => Err(TraceError::InvalidName { field, fault }),
     }
 }
 
@@ -74,11 +66,8 @@ fn in_range(field: &'static str, value: u64) -> Result<i64, TraceError> {
     i64::try_from(value).map_err(|_| TraceError::OutOfRange { field, value })
 }
 
-fn is_key(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+const fn is_key_character(character: char) -> bool {
+    character.is_ascii_graphic() && character != '"' && character != '\\'
 }
 
 fn separate(line: &mut String, index: usize) {
@@ -88,8 +77,8 @@ fn separate(line: &mut String, index: usize) {
 }
 
 fn write_key(line: &mut String, key: &str) -> Result<(), TraceError> {
-    if !is_key(key) {
-        return Err(TraceError::InvalidKey(key.to_owned()));
+    if let Some(fault) = TextFault::find(key, |_, character| is_key_character(character)) {
+        return Err(TraceError::InvalidKey(fault));
     }
     write_string(line, key);
     line.push(':');

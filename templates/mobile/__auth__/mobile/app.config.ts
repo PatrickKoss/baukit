@@ -71,6 +71,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
     ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
+    './plugins/with-fresh-start-link.cjs',
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),

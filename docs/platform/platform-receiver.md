@@ -143,7 +143,8 @@ the product handler. A pull with the wrong subject or product, or a revision
 below the notification, fails and the hub retries. Invalid pull responses also return 503, since the signed
 notification itself may be valid. Delayed events cannot overwrite a newer cache
 revision.
-Equal revisions only replace snapshots when their deadline increases. Refresh
+Equal revisions only replace snapshots when their deadline increases. A cached free
+snapshot without features is the exception, see below. Refresh
 once a day as well as on events, and pull current state after enabling a receiver
 because the hub does not backfill notifications emitted while it was disabled.
 
@@ -157,13 +158,70 @@ do not block each other. A newer revision arriving during the pull wins.
 `has_entitlement(subject, feature, now)` checks a feature key;
 `has_tier(subject, tier, now)` compares the tier exactly. Neither method infers a
 tier hierarchy. When the source reports `NoEntitlements`, the API caches a
-`free` tier with no features for `FREE_CACHE_TTL_SECONDS` (60 seconds), keeping
-the previous revision cursor. A missing hub snapshot therefore grants the free
-tier on first use. Other source or storage failures fail closed: the read returns
+`free` tier with no features for `FREE_CACHE_TTL_SECONDS` (60 seconds). It takes the
+revision after that of a cached paid snapshot, so a paid answer that was under way
+cannot replace it, and keeps the revision of a cached free one. A missing hub
+snapshot therefore grants the free tier on first use. Other source or storage failures fail closed: the read returns
 an error and never serves an expired paid grant or silently substitutes free.
 Expired rows retain revision cursors so older grants cannot return.
 `EntitlementCache::revision(subject, product_id)` reads that cursor without
 returning an expired grant.
+
+The hub counts its revision per account and does not count these free answers, so a
+cached free snapshot can have a higher revision than the hub's next plan. The hub's
+answer therefore replaces it at any revision when the pull began after the snapshot
+was stored and nothing else was stored since. 
+### Implement `store_after` in your own cache
+
+`store_after` and `store_after_in_context` of `EntitlementCache` have defaults that call
+`store`, so a cache of your own still compiles. An account that buys after free answers
+then stays without its plan until the hub's revision passes the cached one. Reads answer
+503, and the receiver rejects `entitlements.changed`. Implement both methods when you
+implement the trait. A wrapper around another cache passes both calls on.
+
+Both take `seen`, the row that `retained` returned before the pull, and the new `snapshot`.
+Call `seen` free when its tier is `free` and it has no features. Write the snapshot in one
+statement by these rules, in this order:
+
+1. When `seen` is free and the stored row still equals it, write the snapshot at any revision.
+2. When `seen` is free and the snapshot is also free at the revision of `seen`, change nothing.
+3. Otherwise write a higher revision, or the same revision with a later `valid_until`. This
+   is the rule of `store`, and it covers a `seen` that is paid or `None`.
+
+`PostgresEntitlementCache` puts the rules in the condition of its upsert:
+
+```sql
+INSERT INTO platform_entitlement_cache AS cached
+  (subject, product_id, tier, features, revision, valid_until, grace_until)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (subject, product_id) DO UPDATE
+SET tier = EXCLUDED.tier, features = EXCLUDED.features, revision = EXCLUDED.revision,
+    valid_until = EXCLUDED.valid_until, grace_until = EXCLUDED.grace_until, updated_at = now()
+WHERE (cached.tier = 'free' AND cached.features = '[]'::jsonb
+       AND cached.revision = $8 AND cached.valid_until = $9
+       AND cached.grace_until IS NOT DISTINCT FROM $10)
+   OR (NOT $11
+       AND (cached.revision < EXCLUDED.revision
+            OR (cached.revision = EXCLUDED.revision
+                AND cached.valid_until < EXCLUDED.valid_until)))
+```
+
+`$8`, `$9` and `$10` are `revision`, `valid_until` and `grace_until` of a free `seen`. Bind
+`NULL` to all three when `seen` is paid or `None`, so the first branch never matches. `$11`
+is true when rule 2 applies, else false. Don't read the row and compare in Rust, because
+another replica can write between the two steps. `store_after_in_context` runs the same
+statement on `context.postgres()`, so the row commits with the receipt, and calls
+`store_after` when the context has no connection.
+
+`check_entitlement_cache_conformance` in `baukit-test` (feature `platform-conformance`)
+runs both methods through a purchase after a free row with a higher revision, and through
+free and paid answers that arrive late:
+
+```rust,ignore
+let mut connection = pool.acquire().await?;
+let mut context = EventContext::with_postgres(&mut connection);
+check_entitlement_cache_conformance(&cache, &mut context, "subject", "product").await?;
+```
 
 Without `hub_issuer`, the same API returns `standalone_default` for every subject
 and makes no hub calls. Use `settings.platform.entitlements(cache, None)?`. Set

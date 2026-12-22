@@ -47,7 +47,8 @@ Copy these two changes from a fresh render:
 
 - Products with auth: `supervise_erasure` in the API's `src/bin/api.rs` starts the erasure runner on the
   `TaskSupervisor`. Before, a panic there ended erasure while the API stayed ready. Now it stops the
-  process. Remove the old `erasure_task` and its wait during the drain.
+  process. Remove the old `erasure_task`. With browser sessions, copy `end_background_work` with its test from
+  `src/browser_session.rs` too. It no longer takes the erasure task, because the supervisor waits for it.
 - Products with the platform and without auth: `spawn_erasure_reports` in `src/platform.rs` takes
   `&mut TaskSupervisor` and `&ShutdownToken`, and returns `Result<(), _>`. It starts the reporter again up to
   three times. Remove the old handle and its wait from `api.rs`.

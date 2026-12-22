@@ -10427,7 +10427,7 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
-=== 2102 web/e2e/faults/refresh-cancel.spec.ts
+=== 2240 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
@@ -10438,9 +10438,11 @@ const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
 // The detached refresh stored the new token by then, so the first reload is signed in. The wait is for an
 // inline refresh. The deadline cuts it off after the IdP rotated, and its reservation makes every other
-// refresh answer 503 until 10 s after the first of them. The next one then sends the old refresh token.
+// refresh answer 503 while it stands. It lapses after 10 s without an answer from its owner, and each
+// refresh counts at most 1.6 s of them, so the page has to keep asking for about 14 s. The next refresh
+// then sends the old refresh token.
 const RESERVATION_LAPSE_MS = 30_000;
-const RELOAD_INTERVAL_MS = 5_000;
+const RELOAD_INTERVAL_MS = 250;
 
 test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
   page,
@@ -12036,7 +12038,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2597 web/package.json
+=== 2598 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -12102,7 +12104,7 @@ add_header Referrer-Policy "no-referrer" always;
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
 
 === 452 web/pnpm-workspace.yaml
@@ -15455,6 +15457,77 @@ it('has no serious or critical axe violations', async () => {
   );
 });
 
+=== 2273 web/src/sign-in/appearance.test.ts
+// @vitest-environment jsdom
+import { BrowserSessionClient } from '@baukit/auth-web';
+import type { ColorMode } from '@baukit/preferences-core';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { appearance, DEFAULT_APPEARANCE } from '../settings/appearance';
+import { createSignInPort } from './provider-client';
+
+const ISSUER = 'https://login.example.test/realms/product';
+
+/** The `state` that the provider, and so the theme of its sign-in page, receives. */
+async function sentState(createPort: typeof createSignInPort): Promise<string | null> {
+  const navigations: string[] = [];
+  const port = createPort(
+    'test provider',
+    () =>
+      new BrowserSessionClient(
+        {
+          apiBaseUrl: 'https://api.example.test',
+          issuer: ISSUER,
+          clientId: 'product-web',
+          redirectUri: 'https://app.example.test/',
+        },
+        {
+          fetch: () =>
+            Promise.resolve(
+              Response.json({
+                issuer: ISSUER,
+                authorization_endpoint: `${ISSUER}/auth`,
+                token_endpoint: `${ISSUER}/token`,
+              }),
+            ),
+          crypto: globalThis.crypto,
+          localStorage,
+          sessionStorage,
+          currentUrl: () => 'https://app.example.test/',
+          navigate: (url) => {
+            navigations.push(url);
+          },
+          replaceUrl: () => undefined,
+          now: () => Date.now(),
+        },
+      ),
+  );
+  await port.signIn();
+  return new URL(navigations[0] ?? '').searchParams.get('state');
+}
+
+afterEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+});
+
+it.each<[ColorMode, RegExp]>([
+  ['light', /^ap1\.l\.[\da-f]{64}$/u],
+  ['dark', /^ap1\.d\.[\da-f]{64}$/u],
+  ['system', /^ap1\.s\.[\da-f]{64}$/u],
+])('opens the sign-in page in the %s mode of the app', async (mode, state) => {
+  appearance.set({ ...DEFAULT_APPEARANCE, mode });
+
+  await expect(sentState(createSignInPort)).resolves.toMatch(state);
+});
+
+it('opens the sign-in page of the next visit in the last used mode', async () => {
+  appearance.set({ ...DEFAULT_APPEARANCE, mode: 'dark' });
+  vi.resetModules();
+  const nextVisit = await import('./provider-client');
+
+  await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
+});
+
 === 1181 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
@@ -15479,16 +15552,24 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 2077 web/src/sign-in/provider-client.ts
+=== 2461 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import {
+  appearanceStateDecoration,
+  type ClearSessionOptions,
+  type LoginOptions,
+  type LogoutOptions,
+  type SessionExpiredEvent,
+} from '@baukit/auth-web';
 
+import { appearance } from '../settings/appearance';
 import type { SignInPort } from './port';
 
 /** The calls shared by the OIDC, Clerk and WorkOS browser clients. */
 export interface ProviderClient {
   hasSession(): boolean;
-  login(): Promise<void>;
+  /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take none. */
+  login(options?: Pick<LoginOptions, 'stateDecoration'>): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
@@ -15511,7 +15592,10 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: () => client().login(),
+    signIn: () => {
+      const { mode } = appearance.get();
+      return client().login({ stateDecoration: appearanceStateDecoration({ mode }) });
+    },
     signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
     accessToken,
     session: async () => {

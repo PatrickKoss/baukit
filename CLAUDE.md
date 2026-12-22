@@ -181,7 +181,8 @@ flavors run their tests with cargo-nextest and every ignored test, against one P
 per fixture-gate run (named after `BAUKIT_FIXTURE_BUILD_NAME`), removed on exit or interrupt. The auth flavor
 adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
 Keycloak token. It also builds its backend images and starts the API image until `/readyz` answers,
-in a branch of its own beside the other checks. `make mcp-fixture-gate` runs only that flavor.
+in a branch of its own beside the other checks. With those images `scripts/backend-profile-smoke.py` starts the
+`backend` profile of `compose.yaml` with its defaults and deletes an account. `make mcp-fixture-gate` runs only that flavor.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.

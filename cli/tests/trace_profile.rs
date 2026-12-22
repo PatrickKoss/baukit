@@ -121,14 +121,30 @@ fn every_backend_flavor_has_the_trace_profile() -> Result<()> {
             redis.is_some() == auth.is_some() && depends_on(net, "keycloak") == auth.is_some(),
             "{name}: trace auth wiring does not follow --auth"
         );
-        let forwards_keycloak = net
-            .get("entrypoint")
-            .and_then(Value::as_sequence)
-            .is_some_and(|entrypoint| entrypoint.contains(&Value::from("keycloak")));
+        let forwarder = serde_yaml_ng::to_string(net.get("entrypoint").context("no entrypoint")?)?;
         ensure!(
-            forwards_keycloak == auth.is_some(),
+            forwarder.contains("new Socket(\"keycloak\", 8080)") == auth.is_some(),
             "{name}: trace-net forwards Keycloak only with --auth"
         );
+        let waits_for_forwarder = api
+            .get("depends_on")
+            .and_then(|services| services.get("trace-net"))
+            .and_then(|condition| condition.get("condition"))
+            == Some(&Value::from("service_healthy"));
+        ensure!(
+            waits_for_forwarder == auth.is_some()
+                && net.get("healthcheck").is_some() == auth.is_some(),
+            "{name}: trace-api must start after the Keycloak forwarder listens"
+        );
+        for (service_name, definition) in &services {
+            let command = serde_yaml_ng::to_string(definition)?;
+            ensure!(
+                !command
+                    .split(|character: char| !character.is_alphanumeric())
+                    .any(|word| ["nc", "ncat", "netcat"].contains(&word)),
+                "{name}: {service_name:?} runs netcat, which Falco reports when it executes a program"
+            );
+        }
     }
     Ok(())
 }

@@ -16,7 +16,13 @@ function visible(frame: AppFrame, selector: string): readonly Element[] {
   return [...frame.window.document.querySelectorAll(selector)].filter(isVisible);
 }
 
+/**
+ * Opens an app in a frame of its own. All frames share the history of the page, and a removed frame can
+ * leave entries ahead. WebKit then forgets the `history.state` of the first entry of the next frame, so
+ * each frame starts behind an entry of its own.
+ */
 export function openFrame(url: string): AppFrame {
+  window.history.pushState(null, '');
   const element = document.createElement('iframe');
   element.src = url;
   document.body.append(element);
@@ -68,12 +74,17 @@ export async function expectScreen(frame: AppFrame, name: string, path: string):
 
 /**
  * Waits for the first screen and for the router to write its state to the entry. A press before that
- * reaches the router before its effects ran, and it then replaces the entry instead of adding one.
+ * reaches the router before its effects ran, and it then replaces the entry instead of adding one. The
+ * router misses a browser Back that early. An entry the user returns to has a state from before, so
+ * only a write of this page load counts.
  */
 export async function expectStarted(frame: AppFrame, name: string, path: string): Promise<void> {
   await expectScreen(frame, name, path);
   await expect
-    .poll(() => [frame.window.document.readyState, frame.window.history.state !== null])
+    .poll(() => [
+      frame.window.document.readyState,
+      Reflect.get(frame.window, 'hasWrittenHistory') === true,
+    ])
     .toEqual(['complete', true]);
   await new Promise((resolve) => frame.window.requestAnimationFrame(resolve));
 }

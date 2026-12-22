@@ -135,10 +135,15 @@ def await_command_line(process):
 
 
 def start_sleeper(test, *arguments, **options):
-    process = start_process([sys.executable, "-c", until_the_runner_ends(), *arguments], **options)
+    """A process that runs its own code by now: Python does not start in a deleted directory."""
+    program = f"print('up', flush=True)\n{until_the_runner_ends()}"
+    command = [sys.executable, "-c", program, *arguments]
+    process = start_process(command, stdout=subprocess.PIPE, text=True, **options)
     test.addCleanup(process.wait)
     test.addCleanup(process.kill)
-    return await_command_line(process)
+    with process.stdout as output:
+        test.assertEqual(output.readline(), "up\n")
+    return process
 
 
 def fake_emulator(test, avd, port):

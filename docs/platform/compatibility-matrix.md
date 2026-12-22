@@ -18,7 +18,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | Java | Temurin 25.0.4.1+1 | `mise.toml`, every Android CI job and the TLA+ models job pin the same build as `25.0.4+101.0.LTS`, the Adoptium API version. Generated builds and Expo conformance builds grant native access to Android's Prefab tool. |
 | Swift | 6.4.0 | pinned via `mise.toml`; compiler version checked on Linux |
 | xtool | 1.20.1 | pinned via `mise.toml`; version checked on Linux, without a Darwin SDK or simulator |
-| pnpm | 12.9.1 | pinned via `packageManager`; fresh generated web, mobile, and MCP lockfiles pass `--frozen-lockfile` |
+| pnpm | 12.30.1 | pinned via `packageManager`; fresh generated web, mobile, and MCP lockfiles pass `--frozen-lockfile` |
 | Turbo | 2 | |
 | cargo-fuzz | 0.13.2 | pinned via `mise.toml`; the `fuzz` gate step runs each target with its oracle on nightly |
 | Kani | 0.68.0 | pinned via `mise.toml`; `kani` runs on pull requests, `kani-full` nightly |

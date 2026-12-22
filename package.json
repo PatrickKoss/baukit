@@ -1,5 +1,5 @@
 {
   "name": "baukit-repository",
   "private": true,
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }

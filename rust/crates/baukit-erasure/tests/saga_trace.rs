@@ -459,11 +459,14 @@ impl<'a> Saga<'a> {
         Ok(())
     }
 
+    /// The rollback releases the lock, so a parked request may write its row before the rows are
+    /// read. That row belongs to its own step.
     async fn erase_crash(
         &mut self,
         gate: oneshot::Sender<Verdict>,
         task: EraseTask,
     ) -> Result<(), TestError> {
+        let before = self.rows().await?;
         send(gate, Verdict::Crash)?;
         let result = tokio::time::timeout(WAIT, task).await??;
         assert!(
@@ -471,7 +474,10 @@ impl<'a> Saga<'a> {
             "a crashed erase rolls back"
         );
         self.crashed = true;
-        let rows = self.rows().await?;
+        let mut rows = self.rows().await?;
+        if self.parked.is_some() && !before.contains(&self.auth_at) {
+            rows.retain(|tag| *tag != self.auth_at);
+        }
         trace_event!(self.sink, model: MODEL, node: "erase", event: "EraseCrash",
             args: { subject: self.subject.as_str() }, state: { rows: rows });
         self.phase = Phase::Idle;

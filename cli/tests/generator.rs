@@ -6164,8 +6164,19 @@ fn remote_mcp_compose_keeps_public_issuers_and_fetches_internal_keys() -> anyhow
         );
         assert!(!compose["services"]["keycloak"].is_null());
         assert_eq!(
-            environment["CONTAINER_AUTH__AUTH__IDENTITY_ADMIN_BASE_URL"].is_null(),
-            provider != AuthProvider::Oidc
+            environment["CONTAINER_AUTH__AUTH__IDENTITY_ADMIN_BASE_URL"].as_str(),
+            (provider == AuthProvider::Oidc).then_some(
+                "${CONTAINER_AUTH__AUTH__IDENTITY_ADMIN_BASE_URL:-http://localhost:8081}"
+            )
+        );
+        assert_eq!(backend["network_mode"], "service:trace-net");
+        assert_eq!(
+            compose["services"]["trace-net"]["profiles"],
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>("[backend, trace]")?
+        );
+        assert_eq!(
+            backend["depends_on"]["backend-migrate"]["condition"],
+            "service_completed_successfully"
         );
     }
     Ok(())
@@ -6711,7 +6722,7 @@ fn both_quality_profiles_run_baukit_doctor() -> anyhow::Result<()> {
     assert!(workflow["jobs"].get("baukit-doctor").is_none());
     let gate = fs::read_to_string(strict_root.join("scripts/quality-gate.sh"))?;
     assert!(gate.contains("\nbaukit-doctor fast - always -\n"));
-    assert!(gate.contains("--bin baukit -- \"$@\""));
+    assert!(gate.contains("python3 scripts/baukit_cli.py \"$baukit_root\""));
     assert!(gate.contains("\n  run_baukit_cli doctor\n"));
     Ok(())
 }
