@@ -18,6 +18,7 @@ mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
+mod login_theme;
 mod maintenance;
 mod markup_comments;
 mod models;
@@ -175,6 +176,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(proofs::Proofs),
         Box::new(protocols::Protocols),
         Box::new(overflow::Overflow),
+        Box::new(login_theme::LoginTheme),
         Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
         Box::new(flags::Flags),

@@ -169,6 +169,26 @@ version = "1.23.8"
 url = "https://maven-central.storage-download.googleapis.com/maven2/io/gitlab/arturbosch/detekt/detekt-cli/{version}/detekt-cli-{version}-all.jar"
 sha256 = { linux-amd64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", linux-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", darwin-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245" }
 
+# Tools that only the baukit CLI installs, on first use (cli/src/tools.rs). `members` are the files to take
+# out of a tar or zip archive; they land side by side in .tools/unpacked/<name>/<sha256>/.
+# scripts/install-deploy-tools.sh does not read this table.
+
+# Draws the Mermaid diagrams of the docs as pictures. The sha256 values come from the upstream checksum files.
+[cli-tools.merman-cli]
+version = "0.13.1"
+url = "https://github.com/Latias94/merman/releases/download/v{version}/merman-cli-{platform}.tar.xz"
+members = ["merman-cli-{platform}/merman-cli"]
+platform_names = { linux-amd64 = "x86_64-unknown-linux-gnu", linux-arm64 = "aarch64-unknown-linux-gnu", darwin-arm64 = "aarch64-apple-darwin" }
+sha256 = { linux-amd64 = "7533fb2392f937e91654a2630dac7d5d700a66a6cf7ab28538be7a0507a2a741", linux-arm64 = "327294e5839f488ebbfc06bcd5d4d7f3881a7af8b43e0d5ce0edf80cc6401cf3", darwin-arm64 = "f1af834407d1862ff7d34d0688a2183eaf2979bd3dd4a6a8dcaa2c1bf3d670b3" }
+
+# The font of those pictures, one archive for every platform. Upstream publishes no checksum file, so the
+# sha256 is that of a download.
+[cli-tools.inter]
+version = "4.1"
+url = "https://github.com/rsms/inter/releases/download/v{version}/Inter-{version}.zip"
+members = ["extras/ttf/Inter-Regular.ttf", "extras/ttf/Inter-Bold.ttf", "LICENSE.txt"]
+sha256 = { linux-amd64 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e", linux-arm64 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e", darwin-arm64 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e" }
+
 # Images run by validators, pinned by digest.
 [images]
 prometheus = "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"

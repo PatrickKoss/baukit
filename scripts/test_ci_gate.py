@@ -445,6 +445,7 @@ class CiGateTests(unittest.TestCase):
             "templates/backend/backend/Dockerfile.jinja",
             "templates/backend/compose.yaml",
             "cli/src/models/mod.rs",
+            "cli/src/tools.rs",
         ):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).exists())

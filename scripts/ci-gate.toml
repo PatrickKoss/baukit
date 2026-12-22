@@ -438,6 +438,7 @@ migrations = 30
 "rust/crates/baukit-suite/examples/membership_hub_stand_in.rs" = ["trace-e2e"]
 # `baukit models trace`, the traced services, their image and the sign-in the scenarios use.
 "cli/src/models/**" = ["trace-e2e"]
+"cli/src/tools.rs" = ["trace-e2e"]
 "templates/backend/compose.yaml" = ["trace-e2e"]
 "templates/backend/backend/Dockerfile.jinja" = ["trace-e2e"]
 "templates/backend/__auth__/scripts/pkce-login.py" = ["trace-e2e"]
