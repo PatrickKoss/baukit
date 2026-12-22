@@ -58,6 +58,10 @@ async fn a_process_that_stops_can_wait_until_its_tokens_are_stored() -> TestResu
     let stored = tokio::spawn(site.pending.clone().stored());
     sleep(Duration::from_secs(20)).await;
     assert!(!stored.is_finished());
+    assert_eq!(
+        format!("{:?}", site.pending),
+        "PendingRotations { count: 1 }"
+    );
 
     site.fail_commits(0);
     stored.await?;
@@ -188,6 +192,10 @@ async fn a_reservation_that_nobody_needs_goes_once_the_database_is_back() -> Tes
     sleep(Duration::from_secs(2)).await;
 
     assert_eq!(site.store.reservations().await, 0);
+    site.store.failing_answers.store(1, Ordering::SeqCst);
+    sleep(Duration::from_secs(5)).await;
+    let unasked = site.store.failing_answers.load(Ordering::SeqCst);
+    assert_eq!(unasked, 1, "an instance without reservations asks nothing");
     assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
     Ok(())
 }
@@ -248,6 +256,52 @@ async fn is_challenged(pool: &PgPool, claim: &Claim) -> Result<Option<bool>, Tes
     .bind(jiff_sqlx::Timestamp::from(claim.unchallenged))
     .fetch_optional(pool)
     .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_answer_that_commits_during_a_look_counts() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    dies_during_a_refresh(&site, &cookie, Hold::Before).await?;
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    for lapsed in [false, true] {
+        if lapsed {
+            sqlx::query(
+                "UPDATE baukit_auth_browser_sessions SET idle_expires_at = created_at
+                 WHERE refresh_token IS NULL",
+            )
+            .execute(&pool)
+            .await?;
+        }
+        let mut answer = pool.begin().await?;
+        sqlx::query(
+            "UPDATE baukit_auth_browser_sessions reservation
+             SET idle_expires_at = head.idle_expires_at
+             FROM baukit_auth_browser_sessions head WHERE head.id = reservation.rotated_to",
+        )
+        .execute(&mut *answer)
+        .await?;
+        let started = std::time::Instant::now();
+        let looking = site.start_refresh(&cookie);
+        eventually("the look waits for the answer", || async {
+            Ok(waiting_in(&pool).await? == 1)
+        })
+        .await?;
+        let polled = started.elapsed();
+        assert!(lapsed || polled >= Duration::from_millis(500), "{polled:?}");
+
+        answer.commit().await?;
+
+        let (status, _) = looking.await??;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "lapsed: {lapsed}");
+    }
+    Ok(())
 }
 
 #[tokio::test]
