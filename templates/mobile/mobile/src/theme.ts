@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
-import { Platform, StatusBar, useColorScheme } from 'react-native';
+import { Appearance, Platform, StatusBar, useColorScheme } from 'react-native';
 import type { AppearanceValues } from '@baukit/preferences-core';
 import { deriveAccentRoles, parseTokens, type DesignTokens } from '@baukit/ui-tokens';
 
@@ -210,6 +210,12 @@ export function applyWebFocusColor(
   }
 }
 
+function applyNativeColorScheme(mode: ThemePreference): void {
+  if (Platform.OS !== 'web') {
+    Appearance.setColorScheme(mode === 'system' ? 'unspecified' : mode);
+  }
+}
+
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 export function AppThemeProvider({
@@ -225,6 +231,10 @@ export function AppThemeProvider({
     [primary, resolvedScheme, secondary],
   );
   const navigationTheme = useMemo(() => createNavigationTheme(theme), [theme]);
+
+  useEffect(() => {
+    applyNativeColorScheme(mode);
+  }, [mode]);
 
   useEffect(() => {
     StatusBar.setBarStyle(resolvedScheme === 'dark' ? 'light-content' : 'dark-content', true);

@@ -54,7 +54,7 @@ To add a screen, create its route file under `app/`. Add primary destinations to
 
 `src/settings/settings-screen.tsx` lists the groups of the settings. Their order and names follow `@baukit/preferences-core/settings`, and `src/settings/settings-screen.test.tsx` fails when a shared group is missing, renamed or out of order. Put groups of your own between notifications and connections. Set a line of `APP` in that test to `true` when the app gets notifications, connections or sync, and it asks for the group.
 
-`ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors a person can pick, the product's own first. `src/settings/device-appearance.ts` keeps the last used mode and colors on the device, without account data, so the first paint and the sign-in screen match the app. The `EXPO_PUBLIC_*_URL` variables in `.env.example` set the legal pages. The settings hide a page without an address.
+`ACCENT_PRESETS` in `src/settings/accent-presets.ts` lists the colors a person can pick, the product's own first. `src/settings/device-appearance.ts` keeps the last used mode and colors on the device, without account data, so the first paint and the sign-in screen match the app. `AppThemeProvider` in `src/theme.ts` passes the mode to `Appearance.setColorScheme`, so native dialogs and the navigation bar have the look of the app too. While the app has a look of its own, `useColorScheme()` returns that look and not the one of the device. The `EXPO_PUBLIC_*_URL` variables in `.env.example` set the legal pages. The settings hide a page without an address.
 
 ## Accessibility reference
 
