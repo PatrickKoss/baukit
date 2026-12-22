@@ -222,7 +222,9 @@ timeout plus 8 seconds. PostgreSQL ends the transactions then, also when your po
 `504 request_timeout` instead. The connection of a session's
 transaction leaves the pool at most 30 seconds after the request sent its last statement on it. The
 connection of any other query leaves a pool of `baukit_ops` within `statement_timeout` plus 5 seconds after
-the request ended, 34 seconds by default. A pool that you build by hand has no such limit. An erasure inside your own transaction, like the one in
+the request ended, 34 seconds by default. A pool that you build by hand has no such limit. In every
+pool, a connection that the network drops right after its last answer can keep its place for about 15
+minutes. An erasure inside your own transaction, like the one in
 `PostgresProfileErasure`, keeps your pool's settings. When it runs into your `lock_timeout`, the whole
 transaction fails and deletes nothing, and the caller has to send the request again.
 

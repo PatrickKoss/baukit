@@ -40,15 +40,18 @@ pub fn connect_options(config: &DatabaseConfig) -> Result<PgConnectOptions, sqlx
 ///
 /// When a timeout or a disconnected client drops a query, its connection returns to the pool with
 /// the statement in flight. It then has the configured `statement_timeout` plus 5 seconds to answer,
-/// 34 seconds by default. After that it closes and frees its place. sqlx alone waits without a limit,
+/// 34 seconds by default and 605 in the generated worker, which sets `statement_timeout` to the job
+/// timeout. After that it closes and frees its place. sqlx alone waits without a limit,
 /// also when the network dropped the connection. With a shorter wait the pool could open more
 /// connections than `max_connections` while the server still works on dropped statements. That can
 /// happen to a statement whose session raised `statement_timeout` or turned it off, because its
 /// connection closes by the configured value and PostgreSQL works on. A validated configuration has
 /// no `statement_timeout` of 0.
 ///
-/// One case has no limit. When the network drops a connection after its last answer, nothing is in
-/// flight at its return, and sqlx pings it until TCP gives up, on Linux after about 15 minutes.
+/// Two dead connections stay until TCP gives up, on Linux after about 15 minutes. One lost its
+/// network after its last answer, so nothing is in flight at its return and sqlx pings it. The other
+/// has a statement larger than the socket's send buffer, such as one with large bind parameters,
+/// which sqlx still tries to send before it closes.
 ///
 /// The options use [`PgPoolOptions::after_release`] for this. A callback of your own replaces it, and
 /// a dead connection then keeps its place again.

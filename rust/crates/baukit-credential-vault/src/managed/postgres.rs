@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, io, time::Duration};
 
 use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction, pool::PoolConnection};
 use tokio::time::timeout;
 
 use super::{
@@ -37,6 +37,20 @@ const DELETE_SQL: &str =
 
 /// How long a read of the keys waits for its answer. The network may have dropped the connection.
 const LOAD_LIMIT: Duration = Duration::from_secs(5);
+
+/// A connection that closes when its read ends without an answer, also by a limit of the caller.
+struct Reading {
+    connection: PoolConnection<Postgres>,
+    answered: bool,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.connection.close_on_drop();
+        }
+    }
+}
 
 type KeyColumns = (i32, String, Vec<u8>, SqlTimestamp);
 type RingColumns = (bool, SqlTimestamp);
@@ -132,11 +146,14 @@ impl KeyRingStore for PostgresKeyRingStore {
     type Step = PostgresKeyRingStep;
 
     async fn load(&self, ring: &RingName) -> Result<Vec<StoredKey>, ManagedKeyError> {
-        let mut connection = self.pool.acquire().await?;
-        let Ok(keys) = timeout(LOAD_LIMIT, load(&mut connection, ring)).await else {
-            connection.close_on_drop();
-            return Err(sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)).into());
+        let mut reading = Reading {
+            connection: self.pool.acquire().await?,
+            answered: false,
         };
+        let keys = timeout(LOAD_LIMIT, load(&mut reading.connection, ring))
+            .await
+            .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?;
+        reading.answered = true;
         keys
     }
 

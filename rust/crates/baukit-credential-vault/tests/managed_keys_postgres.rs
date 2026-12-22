@@ -638,7 +638,7 @@ async fn a_step_that_the_change_log_committed_is_not_reported() -> Result<(), Te
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_read_of_the_keys_without_an_answer_gives_its_place_in_the_pool_back()
+async fn a_read_of_the_keys_without_an_answer_fails_and_gives_its_place_back()
 -> Result<(), TestError> {
     let (database, holder) = postgres().await?;
     create_key_changes(&holder).await?;
@@ -653,8 +653,12 @@ async fn a_read_of_the_keys_without_an_answer_gives_its_place_in_the_pool_back()
         .execute(&mut *locked)
         .await?;
 
-    let unread = tokio::time::timeout(Duration::from_secs(30), instance.keys.refresh()).await?;
+    let dropped = tokio::time::timeout(Duration::from_secs(1), instance.keys.refresh()).await;
+    assert!(dropped.is_err());
+    let next = tokio::time::timeout(Duration::from_secs(20), pool.acquire()).await;
+    drop(next.map_err(|_| "the dropped read kept its place in the pool")??);
 
+    let unread = tokio::time::timeout(Duration::from_secs(30), instance.keys.refresh()).await?;
     assert!(matches!(unread, Err(ManagedKeyError::Storage(_))));
     let next = tokio::time::timeout(Duration::from_secs(20), pool.acquire()).await;
     next.map_err(|_| "the read kept its place in the pool")??;

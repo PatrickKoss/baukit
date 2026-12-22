@@ -130,8 +130,7 @@ async fn a_purge_without_an_answer_fails_and_gives_its_place_back() -> TestResul
     let purges = crate::purges(&pool);
     assert_eq!(purges.as_slice().len(), 2);
     for purge in purges.as_slice() {
-        let place = tokio::time::timeout(WAIT_LIMIT, pool.acquire()).await;
-        drop(place.map_err(|_| "the purge kept its place in the pool")??);
+        drop(pool.acquire().await?);
         while pool.num_idle() == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -142,6 +141,8 @@ async fn a_purge_without_an_answer_fails_and_gives_its_place_back() -> TestResul
         tokio::time::resume();
 
         assert!(failed.map_err(|_| "the purge has no limit")?.is_err());
+        let place = tokio::time::timeout(WAIT_LIMIT, pool.acquire()).await;
+        place.map_err(|_| "the purge kept its place in the pool")??;
     }
     Ok(())
 }
