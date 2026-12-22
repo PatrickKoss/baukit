@@ -2,6 +2,7 @@
 \* M-14: the single-flight JWKS cache of one process, whose callers can go away.
 \* Guards: rust/crates/baukit-auth/src/key_flight.rs
 \* Mutant: models/JwksFlight/JwksFlight.tla: `t >= last + Cooldown` -> `t > last`
+\* Omits: rust/crates/baukit-auth/src/key_flight.rs::wait_in_time (the timeout of a waiting request needs a liveness check, the unit tests cover it)
 \* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* Requests verify tokens against one cached key set. A request that finds no
    usable set, or not its key, joins the running fetch or starts one. The HTTP

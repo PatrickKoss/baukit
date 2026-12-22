@@ -12,6 +12,7 @@ use crate::manifest::ProofCaps;
 
 const NAME: &str = "proofs";
 const MANIFEST: &str = "baukit.toml";
+pub const DECLARES_VARIABLES: &str = r"(?m)^\s*VARIABLES?\b";
 const SECTION: &str = "proofs";
 
 /// How many proofs of each kind a product holds.
@@ -123,7 +124,7 @@ pub fn tla_models(root: &Path, directory: &Path) -> Result<usize> {
     let specs = walk::files_under(root, directory, |path| {
         path.extension().is_some_and(|extension| extension == "tla")
     })?;
-    let declares = Regex::new(r"(?m)^\s*VARIABLES?\b")?;
+    let declares = Regex::new(DECLARES_VARIABLES)?;
     let uses = Regex::new(r"\b(?:EXTENDS|INSTANCE)\b([^\n]*)")?;
     let word = Regex::new(r"[A-Za-z_]\w*")?;
     let mut modules: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();

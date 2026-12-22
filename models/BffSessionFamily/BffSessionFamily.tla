@@ -6,6 +6,7 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
+\* Omits: rust/crates/baukit-auth/src/browser_session/store.rs::erase_subject_browser_sessions (waits for the open transactions of the subject, erasure_tests.rs covers it)
 \* Synced: d3084fb60a693027111f4467ef75e2da9afe968d
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.

@@ -118,12 +118,32 @@ that names no function, and on a mutant whose `old` text is gone or no longer un
 `scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
 where paths are relative to `backend/`.
 
-Each `models/<Name>/<Name>.tla` and each check in `deploy/platform/lint/policy-smt` carries the same
-header with an `M-` or `S-` plan id. Paths there are relative to the repo root, `Guards:` names a
-file or directory, and `Mutant:` names a change to the model, the policy or the guarded code. A
-model puts the header in `\*` comments, a check in its module docstring. Both parsers report a
-missing header. Both test suites read `fixtures/proof-headers/cases.json`, so
-add a case there when you change the grammar.
+Each model and each check in `deploy/platform/lint/policy-smt` carries the same header with an `M-` or
+`S-` plan id. A model is `models/<Name>/<Name>.tla` or another module in that directory that declares
+variables. Trace specs and `models/lib` are none. Paths there are relative to the repo root,
+`Guards:` names a file or directory, and `Mutant:` names a change to the model, the policy or the
+guarded code. A model puts the header in `\*` comments, a check in its module docstring. Both parsers
+report a missing header. A product's models need the header too, without a plan id.
+
+A model may have more lines, each in one `\*` comment:
+
+| Line | Meaning |
+|---|---|
+| ``Omits: path/to/file::function (reason)`` | the model leaves this function out on purpose |
+| `Actor: slot in Slots "Runner slot" does Claim, Finish owns held` | who takes which actions and holds which variables. `in Set`, and one of `does` and `owns`, may be left out |
+| `Store: db "PostgreSQL" table job_outbox has status, attempts` | which variables a store holds. `table` may be left out |
+| `Ghost: writes` | variables that only the properties read |
+| `Hide: clock` | variables a diagram leaves out |
+| `States: status`, `States: held[s] for s in Slots`, `States: phase = <expression>` | what a state diagram shows |
+| `Scenario: reclaim "A second slot takes the job" with Lease_current via Claim, Expire: <goal>` | a run worth showing that ends where the goal holds. `with` a config and `via` some actions may be left out |
+
+A line that starts with one of these words and breaks the grammar fails, and so does an `Omits:` line
+without a reason, or one that names no file or no function in it. Nothing checks yet that the other
+lines name real variables, actions and sets. A mutant's old text must not occur in such a line, because
+it has to be unique in the file.
+
+Both test suites read `fixtures/proof-headers/cases.json`, so add a case there when you change the
+grammar.
 
 ## Declared mutants
 
