@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use sqlx::{Connection as _, Executor as _, PgConnection, Postgres, pool::PoolConnection};
 use tokio::{runtime::Handle, sync::OwnedSemaphorePermit};
-use tracing::Instrument as _;
+use tracing::{Instrument as _, Span};
 
 /// How long a connection without an answer counts as one the database still works on. A backend
 /// that hangs or whose network is gone may stay for longer, and nothing tells.
@@ -81,7 +81,9 @@ impl Drop for PooledTransaction {
         };
         match self.given_up_as.take() {
             Some(backend) => {
-                runtime.spawn(close_after_answer(connection.detach(), backend));
+                runtime.spawn(
+                    close_after_answer(connection.detach(), backend).instrument(Span::none()),
+                );
             }
             None => {
                 runtime.spawn(roll_back(connection).in_current_span());
