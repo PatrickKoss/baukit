@@ -315,9 +315,35 @@ These steps fail no check when you leave them out, except where the step says so
     set". An outage of the key set now logs one error line per fetch, or per minute and cause. Before, each request
     logged one. Alert on the rate of `5xx` answers, not on the number of lines.
 
+### Local stack in compose.yaml
+
+`baukit check` does not compare `compose.yaml`. Merge these parts from a fresh render of your own `baukit.toml`,
+so that the ports are yours.
+
+28. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
+    `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
+    Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
+29. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
+    `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
+    in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
+30. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
+    network of `trace-net`, which publishes its ports. With the old services, `docker compose --profile backend up`
+    starts the API without a migrated database.
+    - With sign-in, clear `<APP>__AUTH__IDENTITY_ADMIN_BASE_URL` in `.env` if it names the host `keycloak`. The API
+      takes plain HTTP only for a loopback address, and `trace-net` forwards that address.
+    - To check, run `docker compose --profile backend up --build` and wait until `backend` is healthy.
+    - After `trace-net` restarts, run `docker compose up --force-recreate` with the same profile. The other services
+      stay in its old network until then.
+31. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
+    `<APP>__OPS__PORT` in `backend` and `trace-api` to the container ports. A worker in `compose.yaml` takes the ops
+    port plus 1, a second one plus 2. Publish `host:container` on `trace-net`. `baukit doctor` fails when the API
+    does not listen on the port that `compose.yaml` publishes for it.
+32. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
+    `InvalidName` hold a `TextFault` in place of the rejected text. Change the patterns, or the build fails.
+
 ### Browser sessions
 
-28. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
+33. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
     product still builds, but a stop while the database is away can sign users out. Merge these parts from the fresh
     render:
     - `crates/<app>-bin/src/browser_session.rs`: call `state.pending_rotations()` before
@@ -336,16 +362,16 @@ These steps fail no check when you leave them out, except where the step says so
 
 ### Optional
 
-29. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
+34. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
     `localization/en.ts` and `de.ts` differ from the fresh render, because they share the texts of the sign-in. The
     app works the same without them. Merging them keeps the next comparison with a render short.
-30. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
+35. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
     `KEYCLOAK_BROWSER_RUNNER=<baukit>/scripts/loopback_relay.py make keycloak-theme-browser-test`, where `<baukit>`
     is a checkout of baukit 0.51.4. The browser then runs in a network of its own. This needs Linux with
     unprivileged user namespaces.
-31. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
+36. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
     `Tabs`. The new `@baukit/navigation` works without it.
-32. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
+37. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
     and decimals keep their last digit without a change of yours. If you compare a stored fingerprint of a parsed
     body for idempotent requests, a retry that was sent before the upgrade and repeated after it can get one `409`
     when it holds a long decimal.
@@ -354,7 +380,7 @@ These steps fail no check when you leave them out, except where the step says so
 
 These steps are for the people who run them, not for products.
 
-33. Hosts and platforms, not products:
+38. Hosts and platforms, not products:
     - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail there.
       See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
