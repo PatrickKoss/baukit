@@ -12,6 +12,8 @@ enum Fault {
     KeepsHorizonOnErasure,
     ServesStaleCursor,
     SkipsPause,
+    IgnoresPassHorizon,
+    AcceptsEveryPass,
 }
 
 #[derive(Debug)]
@@ -104,6 +106,7 @@ impl FakeStore {
 
 impl PurgeHorizonAdapter for FakeStore {
     type Owner = u64;
+    type Position = (i64, Option<i64>);
     type Error = FakeError;
 
     async fn create_owner(&self) -> Result<u64, FakeError> {
@@ -187,6 +190,34 @@ impl PurgeHorizonAdapter for FakeStore {
             snapshot
         };
         Ok(PurgeHorizonPull::Page { revisions })
+    }
+
+    async fn pull_page(
+        &self,
+        owner: &u64,
+        after: Option<&(i64, Option<i64>)>,
+        limit: NonZeroU32,
+    ) -> Result<PurgeHorizonPage<(i64, Option<i64>)>, FakeError> {
+        let (cursor, pass) = after.copied().unwrap_or((0, None));
+        let horizon = self.purge_horizon(owner).await?.unwrap_or_default();
+        let in_pass = match self.fault {
+            Fault::IgnoresPassHorizon => false,
+            Fault::AcceptsEveryPass => true,
+            _ => pass == Some(horizon),
+        };
+        if !in_pass && self.check_cursor(*owner, cursor)?.is_some() {
+            return Ok(PurgeHorizonPage::ResyncRequired);
+        }
+        let mut revisions = self.rows_above(*owner, cursor)?;
+        let limit = usize::try_from(limit.get()).map_err(|_| FakeError)?;
+        revisions.truncate(limit);
+        let more = revisions.len() == limit;
+        let reached = revisions.last().copied().unwrap_or(horizon.max(cursor));
+        Ok(PurgeHorizonPage::Page {
+            revisions,
+            next: (reached, (reached < horizon).then_some(horizon)),
+            more,
+        })
     }
 
     async fn purge_horizon(&self, owner: &u64) -> Result<Option<i64>, FakeError> {
@@ -280,6 +311,20 @@ async fn a_stale_cursor_served_as_a_page_is_reported() {
 #[tokio::test]
 async fn a_pull_without_the_pause_point_is_reported() {
     assert_detects(Fault::SkipsPause, "never called PullPause::reached").await;
+}
+
+#[tokio::test]
+async fn a_resync_that_restarts_at_every_page_is_reported() {
+    assert_detects(Fault::IgnoresPassHorizon, "so it never finishes").await;
+}
+
+#[tokio::test]
+async fn a_resync_that_goes_on_after_a_purge_is_reported() {
+    assert_detects(
+        Fault::AcceptsEveryPass,
+        "so a client keeps a deleted row that an earlier page returned",
+    )
+    .await;
 }
 
 #[test]

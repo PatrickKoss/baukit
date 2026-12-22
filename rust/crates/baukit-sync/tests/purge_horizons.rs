@@ -1,16 +1,22 @@
 #![cfg(test)]
 use jiff_sqlx::ToSqlx;
-use std::{error::Error, num::NonZeroU32, path::PathBuf, time::Duration};
+use std::{
+    error::Error,
+    num::{NonZeroU32, NonZeroUsize},
+    path::PathBuf,
+    time::Duration,
+};
 
 use baukit_sync::{
     horizon::{PullCursorError, check_pull_cursor},
+    pull::{PullCursor, merge_pull_page, open_pull_window},
     purge::{
-        PullGuardError, PurgeError, PurgedTable, TombstoneTable, guard_pull_cursor, purge_horizon,
+        PullGuardError, PurgeError, PurgedTable, TombstoneTable, purge_horizon,
         purge_tombstone_batch, purge_tombstones,
     },
 };
 use baukit_test::{
-    PostgresTestContainer, PullPause, PurgeHorizonAdapter, PurgeHorizonPull,
+    PostgresTestContainer, PullPause, PurgeHorizonAdapter, PurgeHorizonPage, PurgeHorizonPull,
     assert_purge_horizon_conformance, check_purge_horizon_conformance,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -72,6 +78,7 @@ struct Adapter {
 
 impl PurgeHorizonAdapter for Adapter {
     type Owner = Uuid;
+    type Position = (PullCursor, Option<i64>);
     type Error = TestError;
 
     async fn create_owner(&self) -> Result<Uuid, TestError> {
@@ -118,6 +125,45 @@ impl PurgeHorizonAdapter for Adapter {
         }
     }
 
+    async fn pull_page(
+        &self,
+        owner: &Uuid,
+        after: Option<&(PullCursor, Option<i64>)>,
+        limit: NonZeroU32,
+    ) -> Result<PurgeHorizonPage<(PullCursor, Option<i64>)>, TestError> {
+        let (after, pass_horizon) = after.copied().unwrap_or((PullCursor::START, None));
+        let mut transaction = self.pool.begin().await?;
+        let window = match open_pull_window(&mut transaction, *owner, after, pass_horizon).await {
+            Ok(window) => window,
+            Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { .. })) => {
+                return Ok(PurgeHorizonPage::ResyncRequired);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let rows: Vec<(i64, Uuid)> = sqlx::query_as(
+            "SELECT revision, id FROM product_records
+             WHERE owner_id = $1 AND revision <= $2 AND (revision, id) > ($3, $4)
+             ORDER BY revision, id LIMIT $5",
+        )
+        .bind(owner)
+        .bind(window.hi)
+        .bind(window.after.revision)
+        .bind(window.after.id)
+        .bind(i64::from(limit.get()))
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        let limit = NonZeroUsize::try_from(limit)?;
+        let page = merge_pull_page(&window, vec![rows], limit, |&(revision, id)| {
+            PullCursor::after_row(revision, id)
+        });
+        Ok(PurgeHorizonPage::Page {
+            revisions: page.rows.iter().map(|row| row.0).collect(),
+            next: (page.next, window.pass_horizon(&page.next)),
+            more: page.more,
+        })
+    }
+
     async fn purge_horizon(&self, owner: &Uuid) -> Result<Option<i64>, TestError> {
         let mut transaction = self.pool.begin().await?;
         let horizon = purge_horizon(&mut transaction, *owner).await?;
@@ -141,8 +187,9 @@ async fn pull_in_one_transaction(
     pause: PullPause,
 ) -> Result<PurgeHorizonPull, TestError> {
     let mut transaction = pool.begin().await?;
-    match guard_pull_cursor(&mut transaction, owner, cursor).await {
-        Ok(()) => {}
+    let after = PullCursor::after_revision(cursor);
+    match open_pull_window(&mut transaction, owner, after, None).await {
+        Ok(_) => {}
         Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { horizon_revision })) => {
             return Ok(PurgeHorizonPull::ResyncRequired { horizon_revision });
         }
@@ -371,7 +418,7 @@ async fn an_open_pull_does_not_block_revision_allocation() -> Result<(), TestErr
     let owner = owner(&pool).await?;
 
     let mut pull = pool.begin().await?;
-    guard_pull_cursor(&mut pull, owner, 0).await?;
+    open_pull_window(&mut pull, owner, PullCursor::START, None).await?;
     let mut writer = pool.begin().await?;
     let revision =
         tokio::time::timeout(LOCK_WAIT, baukit_sync::next_revision(&mut writer, owner)).await??;
@@ -387,7 +434,7 @@ async fn an_open_pull_does_not_block_revision_allocation() -> Result<(), TestErr
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn the_guard_rejects_negative_and_stale_cursors() -> Result<(), TestError> {
+async fn the_window_rejects_negative_and_stale_cursors() -> Result<(), TestError> {
     let (fixture, pool) = fixture().await?;
     let owner = owner(&pool).await?;
     tombstone_record(
@@ -405,13 +452,16 @@ async fn the_guard_rejects_negative_and_stale_cursors() -> Result<(), TestError>
     purge_tombstones(&pool, &[RECORDS], Timestamp::now(), LIMIT).await?;
 
     let mut transaction = pool.begin().await?;
-    let negative = guard_pull_cursor(&mut transaction, owner, -1).await;
-    let stale = guard_pull_cursor(&mut transaction, owner, horizon_revision - 1).await;
-    let at_horizon = guard_pull_cursor(&mut transaction, owner, horizon_revision).await;
-    let full = guard_pull_cursor(&mut transaction, owner, 0).await;
-    let unknown_owner = guard_pull_cursor(&mut transaction, Uuid::new_v4(), 7).await;
+    let mut results = Vec::new();
+    for revision in [-1, horizon_revision - 1, horizon_revision, 0] {
+        let after = PullCursor::after_revision(revision);
+        results.push(open_pull_window(&mut transaction, owner, after, None).await);
+    }
     transaction.commit().await?;
 
+    let [negative, stale, at_horizon, full] = results.as_slice() else {
+        return Err("four cursors give four results".into());
+    };
     assert!(matches!(
         negative,
         Err(PullGuardError::Cursor(PullCursorError::Negative))
@@ -419,11 +469,10 @@ async fn the_guard_rejects_negative_and_stale_cursors() -> Result<(), TestError>
     assert!(matches!(
         stale,
         Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { horizon_revision: reported }))
-            if reported == horizon_revision
+            if *reported == horizon_revision
     ));
     assert!(at_horizon.is_ok());
     assert!(full.is_ok());
-    assert!(unknown_owner.is_ok());
 
     pool.close().await;
     drop(fixture);

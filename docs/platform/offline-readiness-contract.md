@@ -139,9 +139,9 @@ underneath its own engine:
   column convention (`id`, `owner_id`, `updated_at`, `deleted_at`, `revision`, and an
   `(owner_id, revision)` index) shipped as reference migration SQL. Its `sqlx-postgres` feature
   adds the section 4 server side: `purge_tombstones` deletes caller-listed tombstones in bounded
-  batches and raises `sync_purge_horizons` in the same transaction, and `guard_pull_cursor` rejects
-  a stale cursor inside the pull transaction. `open_pull_window` bounds each pull by the highest
-  committed revision, and `merge_pull_page` cuts a multi-table page so no row is skipped.
+  batches and raises `sync_purge_horizons` in the same transaction, and `open_pull_window` rejects
+  a stale cursor inside the pull transaction and bounds each pull by the highest committed revision.
+  `merge_pull_page` cuts a multi-table page so no row is skipped.
   `baukit-test` checks a product's purge and pull with `check_purge_horizon_conformance` and
   `check_pull_conformance`.
 - Owner isolation on the server is the product's job, because the product owns push and pull SQL.

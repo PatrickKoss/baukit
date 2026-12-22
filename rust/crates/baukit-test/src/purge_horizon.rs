@@ -3,6 +3,8 @@ use std::{fmt, num::NonZeroU32, pin::pin, time::Duration};
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::oneshot;
 
+mod resync_pass;
+
 const BATCH_LIMIT: NonZeroU32 = NonZeroU32::new(2).expect("two is not zero");
 const BATCH_TOMBSTONES: usize = 5;
 const DRAIN_LIMIT: NonZeroU32 = NonZeroU32::new(100).expect("one hundred is not zero");
@@ -28,6 +30,22 @@ pub enum PurgeHorizonPull {
         /// The horizon carried in `details.horizonRevision`.
         horizon_revision: i64,
     },
+}
+
+/// One page of a full resync, as [`PurgeHorizonAdapter::pull_page`] returns it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PurgeHorizonPage<Position> {
+    /// The page was served.
+    Page {
+        /// Revisions of the returned rows, live rows and tombstones alike.
+        revisions: Vec<i64>,
+        /// Everything the client sends back to get the next page.
+        next: Position,
+        /// Whether the client should pull again right away.
+        more: bool,
+    },
+    /// The product rejected the position with `resync_required`.
+    ResyncRequired,
 }
 
 /// Pause point a product pull must reach between its cursor check and its row reads.
@@ -73,6 +91,9 @@ impl PullPause {
 pub trait PurgeHorizonAdapter {
     /// Product owner key.
     type Owner: Clone;
+    /// What a client stores after a page and sends with its next request: the
+    /// cursor, and the `horizonRevision` if the product returns one.
+    type Position;
     /// Product failure. Its message never appears in harness output.
     type Error;
 
@@ -109,6 +130,16 @@ pub trait PurgeHorizonAdapter {
         cursor: i64,
         pause: PullPause,
     ) -> impl std::future::Future<Output = Result<PurgeHorizonPull, Self::Error>>;
+
+    /// Runs the product pull for one page of a full resync, reading every
+    /// table with `LIMIT limit`. `after` is the `next` of the previous page, or
+    /// `None` for the first one.
+    fn pull_page(
+        &self,
+        owner: &Self::Owner,
+        after: Option<&Self::Position>,
+        limit: NonZeroU32,
+    ) -> impl std::future::Future<Output = Result<PurgeHorizonPage<Self::Position>, Self::Error>>;
 
     /// Reads the owner's stored purge horizon. `None` means no horizon row.
     fn purge_horizon(
@@ -155,7 +186,8 @@ impl std::error::Error for PurgeHorizonConformanceError {}
 ///
 /// The cases cover horizon monotonicity, cursors at, above, and below the
 /// horizon, bounded purge batches, owner isolation, a purge that races an open
-/// pull, and owner erasure.
+/// pull, a full resync over several pages, a purge between two of those pages,
+/// and owner erasure.
 ///
 /// # Errors
 ///
@@ -173,6 +205,8 @@ where
         bounded_batches(adapter, clock, &mut violations).await,
         owner_isolation(adapter, clock, &mut violations).await,
         purge_racing_an_open_pull(adapter, clock, &mut violations).await,
+        resync_pass::finishes_below_the_horizon(adapter, clock, &mut violations).await,
+        resync_pass::restarts_after_a_purge(adapter, clock, &mut violations).await,
         erasure(adapter, clock, &mut violations).await,
     ];
     violations.extend(cases.into_iter().filter_map(Result::err));

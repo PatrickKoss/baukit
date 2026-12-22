@@ -148,8 +148,6 @@ Owner ids, table names and deleted data stay out of the response. A client that 
 revision-only cursor converts it with `PullCursor::after_revision(n)`. `PullCursor::START` is the
 full rebuild cursor.
 
-`guard_pull_cursor` still exists but returns no window. New code uses `open_pull_window`.
-
 Test the pull against your own SQL with `baukit_test::check_pull_conformance`. It seeds several
 rows per revision and checks that paging returns each row once.
 
@@ -177,7 +175,9 @@ the job's slot, not the wall clock, so a retried attempt purges the same rows. T
 how to enqueue the next slot.
 
 `baukit_test::check_purge_horizon_conformance` checks horizon growth, batch bounds, a purge racing
-an open pull, owner isolation and erasure against your adapter.
+an open pull, owner isolation and erasure against your adapter. It also runs a full resync page by
+page: the pass must finish below the horizon, and it must restart when a purge runs between two of
+its pages.
 
 ### Erasing an owner who can come back
 

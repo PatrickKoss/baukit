@@ -2,8 +2,9 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use std::{error::Error, num::NonZeroU32, path::PathBuf};
 
-use baukit_sync::purge::{
-    PullGuardError, TombstoneTable, guard_pull_cursor, purge_horizon, purge_tombstone_batch,
+use baukit_sync::{
+    pull::{PullCursor, open_pull_window},
+    purge::{PullGuardError, TombstoneTable, purge_horizon, purge_tombstone_batch},
 };
 use jiff::SignedDuration;
 use proptest::{
@@ -180,8 +181,8 @@ async fn pull(
     owner: Uuid,
     cursor: i64,
 ) -> Result<(), TestError> {
-    match guard_pull_cursor(transaction, owner, cursor).await {
-        Ok(()) => {}
+    match open_pull_window(transaction, owner, PullCursor::after_revision(cursor), None).await {
+        Ok(_) => {}
         Err(PullGuardError::Cursor(_)) => return Ok(()),
         Err(error) => return Err(error.into()),
     }

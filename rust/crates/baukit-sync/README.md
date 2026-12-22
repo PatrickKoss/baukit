@@ -339,8 +339,7 @@ filters `revision <= hi` and pages with a `(revision, id)` cursor. Both matter:
 `merge_pull_page` handles the last case. It ends the page at the lowest last row among tables that
 filled their limit, drops rows above it, and sets `more`. Once no table fills its limit it returns
 `window.drained_cursor()`. Return `window.pass_horizon(&page.next)` as `horizonRevision` next to
-the cursor, and read it back from the next request. `guard_pull_cursor` still
-works but returns no window; new code should not use it. `PullCursor::after_revision(n)` converts a
+the cursor, and read it back from the next request. `PullCursor::after_revision(n)` converts a
 stored revision-only cursor.
 
 ```rust

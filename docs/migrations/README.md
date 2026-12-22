@@ -99,6 +99,10 @@ crates and packages your product uses.
     reason and a function that exists. A `\*` comment that already starts with `Actor:`, `Store:`, `Ghost:`,
     `Hide:`, `States:`, `Scenario:` or `Omits:` must follow the [grammar](../verification.md#proof-headers), so
     reword a comment that only happens to start like that.
+12. `baukit_sync::purge::guard_pull_cursor` is gone. Call `baukit_sync::pull::open_pull_window` instead, which was
+    already in 0.51, so you can switch before the bump. [sync-pull-window.md](sync-pull-window.md) shows the old and
+    the new call, what happens to the cursors that devices hold and how a full resync over several pages survives
+    a purge. An adapter for `baukit_test::check_purge_horizon_conformance` also needs `pull_page` and `Position`.
 
 ## Upgrading 0.51.2 to 0.51.3
 

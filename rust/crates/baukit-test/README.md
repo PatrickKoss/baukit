@@ -60,7 +60,7 @@ opted into:
   outbox message across first delivery, replay, concurrent replay, and transaction failures.
 - `check_purge_horizon_conformance`: a product tombstone purge keeps a per-owner horizon that never
   drops, stays within its batch limit, and rejects stale pull cursors without losing a deletion to
-  a concurrent pull.
+  a concurrent pull or to a purge between two pages of a full resync.
 - `check_replay_safe_mutation_conformance`: a product's keyed mutation applies its effect once,
   replays the stored result after a lost response or a restart, rejects a reused key with other
   input, leaves nothing after a rollback, and expires, cleans up, and erases its replay records.
@@ -719,6 +719,13 @@ after its cursor check and before it reads rows, inside the same transaction. Th
 owner while the pull is paused. A pull that passed its cursor check must still return the purged
 tombstone, or the purge must wait for the pull to finish. A product that reads the horizon in one
 transaction and rows in another fails this case.
+
+`pull_page` serves one page of a full resync with one row per table. Its `Position` is all that a
+client stores after a page and sends with the next request, so for `open_pull_window` it is the
+cursor and `horizonRevision`. Two cases use it, on an owner whose live rows lie below the horizon.
+A pass must finish with every live row. A pass must get `resync_required` when a purge raises the
+horizon between two pages, because an earlier page may have returned the row whose tombstone is now
+gone.
 
 ## Replay-safe mutation fixtures
 

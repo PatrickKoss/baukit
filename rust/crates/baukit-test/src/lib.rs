@@ -246,8 +246,8 @@ pub use pull_conformance::{
     PullConformancePage, PulledRow, assert_pull_conformance, check_pull_conformance,
 };
 pub use purge_horizon::{
-    PullPause, PurgeHorizonAdapter, PurgeHorizonConformanceError, PurgeHorizonPull,
-    assert_purge_horizon_conformance, check_purge_horizon_conformance,
+    PullPause, PurgeHorizonAdapter, PurgeHorizonConformanceError, PurgeHorizonPage,
+    PurgeHorizonPull, assert_purge_horizon_conformance, check_purge_horizon_conformance,
 };
 pub use redis::{
     REDIS_IMAGE_TAG, RedisSentinelTestContainer, RedisTestContainer, RedisTestError,
