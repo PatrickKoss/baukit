@@ -2,6 +2,7 @@ use std::{pin::pin, sync::Arc, time::Duration};
 
 use baukit_core::clock::Clock;
 use baukit_resilience::Backoff;
+use baukit_runtime::{Panicked, catch_panic};
 use baukit_telemetry::TraceContext;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -15,12 +16,10 @@ use crate::{
     metrics::{self, Outcome},
 };
 
-use super::{
-    JobCancellation, JobHandler, SharedJitter, WorkerConfig,
-    unwind::{Panicked, catch_panic},
-};
+use super::{JobCancellation, JobHandler, SharedJitter, WorkerConfig};
 
 const HEARTBEATS_PER_LEASE: u32 = 3;
+const DEFERRAL_OUT_OF_RANGE: &str = "deferral delay is out of range";
 const PANICKED_LAST_ERROR: &str = "panicked";
 
 /// Shared state every attempt of one runner needs.
@@ -245,14 +244,17 @@ async fn defer<H: JobHandler, S: JobStore, C: Clock>(
     job: &ClaimedJob,
     delay: Duration,
 ) -> Result<Outcome, Unsettled> {
+    let now = context.clock.now();
+    let Ok(run_after) = add_duration(now, delay) else {
+        let error = JobError::retryable(DEFERRAL_OUT_OF_RANGE);
+        return record_failure(context, job, &error).await;
+    };
     metrics::record_deferral(&job.job_type, context.job_types);
     let reason = if job.deferrals >= context.config.max_deferrals {
         ReleaseReason::DeferredPastCap
     } else {
         ReleaseReason::Deferred
     };
-    let now = context.clock.now();
-    let run_after = add_duration(now, delay).map_err(Unsettled::Fatal)?;
     let released = context
         .store
         .release(&attempt_lease(context, job), run_after, reason, now)

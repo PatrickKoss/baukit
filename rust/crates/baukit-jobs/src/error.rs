@@ -14,7 +14,7 @@ pub enum StoreError {
     #[error("PostgreSQL job store operation failed: {0}")]
     Database(#[source] sqlx::Error),
     /// An owned store operation panicked or was aborted by the runtime.
-    #[error("job store task failed: {0}")]
+    #[error("job store task {}", baukit_runtime::join_failure(.0))]
     Task(#[source] tokio::task::JoinError),
     /// Stored data does not satisfy Baukit's model.
     #[error("invalid job outbox data: {0}")]
@@ -165,7 +165,7 @@ impl JobError {
     /// Use this when a dependency refuses work for a known period, such as an
     /// open circuit breaker. Once a job has used `WorkerConfig::max_deferrals`
     /// free deferrals, a further deferral consumes an attempt like
-    /// [`Self::retryable_after`].
+    /// [`Self::retryable_after`]. So does a delay that ends past the last [`jiff::Timestamp`].
     pub fn deferred(message: impl Into<String>, delay: Duration) -> Self {
         Self {
             message: message.into(),
@@ -226,7 +226,7 @@ pub enum RunnerError {
     Store(#[from] StoreError),
     /// A claim task or the runner's own code in an attempt task panicked, or a task was aborted.
     /// A panic of the [`crate::JobHandler`] is a failed attempt instead.
-    #[error("worker attempt task failed: {0}")]
+    #[error("worker task {}", baukit_runtime::join_failure(.0))]
     Task(#[from] tokio::task::JoinError),
     /// The configured worker settings are invalid.
     #[error("invalid worker configuration: {0}")]

@@ -76,6 +76,7 @@
 
 mod budget;
 mod listeners;
+mod panics;
 mod secret_reload;
 mod server;
 mod supervised_loop;
@@ -87,6 +88,7 @@ pub use listeners::{
     ListenerKind, ListenerPairError, ServeOptions, ShutdownOrder, serve_listener,
     serve_listener_pair, serve_listener_pair_with_options, serve_listener_pair_with_shutdown_order,
 };
+pub use panics::{Panicked, catch_panic, join_failure};
 pub use secret_reload::reload_secrets;
 pub use server::{ServerOptions, ServerOptionsError, serve};
 pub use supervised_loop::{LoopSpec, LoopSpecError, supervised_loop};
@@ -593,7 +595,10 @@ impl TaskSupervisor {
         let joined = timeout(remaining, async {
             while let Some(result) = self.tasks.join_next().await {
                 if let Err(error) = result {
-                    tracing::error!(%error, "task supervisor failed while joining a worker");
+                    tracing::error!(
+                        ended = join_failure(&error),
+                        "task supervisor failed while joining a worker"
+                    );
                 }
             }
         })
@@ -636,7 +641,7 @@ async fn supervise_task<F, Fut>(
                 if let Err(error) = (&mut attempt.0).await
                     && error.is_panic()
                 {
-                    tracing::error!(task = %name, %error, "supervised task panicked while draining");
+                    tracing::error!(task = %name, "supervised task panicked while draining");
                 }
                 return;
             }
@@ -650,9 +655,9 @@ async fn supervise_task<F, Fut>(
         match &outcome {
             Ok(()) => tracing::error!(task = %name, "supervised task exited unexpectedly"),
             Err(error) if error.is_panic() => {
-                tracing::error!(task = %name, %error, "supervised task panicked")
+                tracing::error!(task = %name, "supervised task panicked");
             }
-            Err(error) => tracing::error!(task = %name, %error, "supervised task was cancelled"),
+            Err(_) => tracing::error!(task = %name, "supervised task was cancelled"),
         }
 
         match policy {

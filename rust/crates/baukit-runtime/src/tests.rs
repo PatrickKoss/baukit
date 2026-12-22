@@ -150,17 +150,21 @@ async fn exhausted_restart_policy_triggers_process_shutdown() {
 }
 
 #[tokio::test]
-async fn supervisor_panic_triggers_process_shutdown() {
+async fn supervisor_panic_triggers_process_shutdown_and_logs_no_panic_text() {
+    let (logs, _guard) = crate::tests_lifecycle_log::capture();
     let shutdown = ShutdownToken::new(Duration::from_secs(2));
     let mut supervisor = TaskSupervisor::new(shutdown.clone());
     supervisor.spawn("panicking", RestartPolicy::FailProcess, || async {
-        panic!("intentional worker panic");
+        panic!("ada@example.org");
     });
 
     tokio::time::timeout(Duration::from_secs(1), shutdown.cancelled())
         .await
         .expect("panic should trigger shutdown");
     supervisor.join().await.expect("supervisor should join");
+    let text = logs.text();
+    assert!(text.contains("supervised task panicked"), "{text}");
+    assert!(!text.contains("ada@example.org"), "{text}");
 }
 
 #[tokio::test]

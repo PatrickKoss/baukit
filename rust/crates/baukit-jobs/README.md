@@ -473,10 +473,11 @@ with the job id, kind and attempt, and records a retryable failure with
 the same way and uses the attempt. A job with a cancellation request becomes
 `cancelled`. If the job already completed in the handler's transaction, the
 panic changes nothing. The runner writes the panic text neither to the row nor
-to its log line, because it can hold user data. Rust's panic hook still prints
-it to stderr. Set your own with `std::panic::set_hook` to change that. Catching
-needs `panic = "unwind"`, which is Cargo's default. With `panic = "abort"` a
-panic still ends the process.
+to its log line, because it can hold user data. The panic hook of
+`baukit-telemetry` logs the file and line and raises
+`panics_total{file,line}`. Without it, Rust's own hook prints the text to
+stderr. Catching needs `panic = "unwind"`, which is Cargo's default. With
+`panic = "abort"` a panic still ends the process.
 
 The same handler value serves the next jobs after a panic. If a panic can leave
 it unusable, for example with a poisoned `std::sync::Mutex`, return

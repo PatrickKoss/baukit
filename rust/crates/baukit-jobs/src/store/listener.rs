@@ -1,7 +1,7 @@
-use std::time::Duration;
+use std::{pin::pin, time::Duration};
 
 use baukit_resilience::{Backoff, SplitMixRng};
-use baukit_runtime::ShutdownToken;
+use baukit_runtime::{Panicked, ShutdownToken, catch_panic};
 use sqlx::{PgPool, postgres::PgListener};
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
@@ -22,7 +22,7 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 /// example one built from `baukit_config::DatabaseConfig::listener_config`
 /// with `listen_url` set.
 ///
-/// A lost connection wakes the runner once, because notifications sent
+/// A lost connection, or a panic while it listens, wakes the runner once, because notifications sent
 /// meanwhile are gone, and reconnects with jittered backoff capped at 30 s.
 /// Each reconnect uses the pool's current connect options. Run
 /// `baukit_ops::refresh_credentials` for a pool built only for the
@@ -49,8 +49,14 @@ async fn listen_forever(pool: &PgPool, wakeup: &JobWakeup) {
     let mut jitter = SplitMixRng::from_entropy();
     let mut failures = 0_u32;
     loop {
-        if let Err(error) = listen_until_lost(pool, wakeup, &mut failures).await {
-            tracing::warn!(%error, "job enqueue listener failed; polling continues");
+        match catch_panic(pin!(listen_until_lost(pool, wakeup, &mut failures))).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "job enqueue listener failed; polling continues");
+            }
+            Err(Panicked) => {
+                tracing::error!("job enqueue listener panicked; polling continues");
+            }
         }
         wakeup.wake();
         let delay = backoff.next_delay(failures, &mut jitter);
