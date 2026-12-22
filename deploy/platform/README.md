@@ -478,7 +478,15 @@ on the others, `host.yaml` on every server. Copy `k3s/audit-policy.yaml`,
 `k3s/pod-security.yaml`, `k3s/audit-webhook.yaml` and the cluster token (mode
 0600, as `token`) to `/etc/baukit/k3s/`. Etcd snapshots run every 6 hours and
 keep 28, compressed. The service CIDR stays the k3s default because the audit
-webhook targets `10.43.0.60`. The drop-ins carry `${NAME}` placeholders that the
+webhook targets `10.43.0.60`.
+
+The audit log keeps 7 days per server, up to 60 rotated files of 100 MB. A busy
+three-server cluster writes up to 0.8 GB a day on one server, so 7 days are
+5.6 GB. Plan 6.4 GB for `/var/log/kubernetes/audit` on each server. The count
+limit still wins over the days, so a server that writes more than 0.85 GB a day
+keeps less than a week. Raise `audit-log-maxbackup` there.
+
+The drop-ins carry `${NAME}` placeholders that the
 host tooling fills:
 
 | Parameter | Example | File |
@@ -670,7 +678,8 @@ run `wsl --shutdown`, and check that `stat -fc %T /sys/fs/cgroup` prints
 Every local cluster gets the server flags from `platform_k3s_server_args` in
 `local-git-http.sh`: `--secrets-encryption`, the audit policy in
 `k3s/audit-policy.yaml` (log at `/var/log/kubernetes/audit/audit.log` in the
-server container, shipped by Alloy as `{service="kube-audit"}`), the Pod Security
+server container, shipped by Alloy as `{service="kube-audit"}`, bounded by size to 3
+rotated files of 100 MB with no promise of days), the Pod Security
 config in `k3s/pod-security.yaml` and `--protect-kernel-defaults`. `k3s/` is
 mounted read-only at `/etc/baukit/k3s`, so moving the checkout breaks a kept
 cluster's restart. The audit policy drops health probes, leases, Events and
