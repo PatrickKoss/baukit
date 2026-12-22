@@ -15,7 +15,7 @@ use super::{
         },
         erasure::waiting_in,
     },
-    late_store::{eventually, pool_of, stall_commits},
+    late_store::{PATIENCE, eventually, pool_of, stall_commits},
     refresh::CapturedLogs,
     *,
 };
