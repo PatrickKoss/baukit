@@ -128,6 +128,84 @@ fn declared_dev_ports_render_all_consumers_and_pass_doctor() -> anyhow::Result<(
 }
 
 #[test]
+fn doctor_checks_the_api_port_on_the_service_that_owns_its_network() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&options(parent.path()))?;
+    let manifest = root.join("baukit.toml");
+    let source = fs::read_to_string(&manifest)?;
+    for (host, container, accepted) in [(8080, 8080, true), (8080, 8088, false)] {
+        fs::write(
+            &manifest,
+            format!("{source}\n[ports]\napi = {{ host = {host}, container = {container} }}\n"),
+        )?;
+        let refused = doctor(&root).err().map(|error| format!("{error:#}"));
+        let reported = refused.is_some_and(|error| {
+            error.contains("service `trace-net` must publish declared ports.api")
+        });
+        assert_eq!(reported, !accepted, "{host}:{container}");
+    }
+    Ok(())
+}
+
+#[test]
+fn compose_services_listen_on_the_declared_container_ports() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = options(parent.path());
+    let root = generate_new(&options)?;
+    let manifest = root.join("baukit.toml");
+    let source = fs::read_to_string(&manifest)?
+        + "\n[ports]\napi = { host = 8080, container = 8000 }\nops = { host = 9090, container = 9000 }\n";
+    fs::write(&manifest, source)?;
+    for relative in ["Makefile", "compose.yaml", "deploy/values.yaml"] {
+        fs::remove_file(root.join(relative))?;
+    }
+    generate_new(&options)?;
+
+    let compose = fs::read_to_string(root.join("compose.yaml"))?;
+    assert_eq!(compose.matches("__HTTP__PORT: \"8000\"").count(), 2);
+    assert_eq!(compose.matches("__OPS__PORT: \"9000\"").count(), 2);
+    assert!(compose.contains("- \"8080:8000\""));
+    assert!(compose.contains("- \"127.0.0.1:9090:9000\""));
+    doctor(&root)?;
+    for (setting, value) in [("__HTTP__PORT", 8000), ("__OPS__PORT", 9000)] {
+        for (index, service) in ["backend", "trace-api"].into_iter().enumerate() {
+            for wrong in ["", "      DEV_PORTS_PRODUCT__SETTING: \"8123\"\n"] {
+                let line = format!("      DEV_PORTS_PRODUCT{setting}: \"{value}\"\n");
+                let (start, _) = compose.match_indices(&line).nth(index).expect("setting");
+                let mut edited = compose.clone();
+                edited.replace_range(
+                    start..start + line.len(),
+                    &wrong.replace("__SETTING", setting),
+                );
+                fs::write(root.join("compose.yaml"), edited)?;
+                let error = format!("{:#}", doctor(&root).expect_err("a wrong listening port"));
+                let expected = format!("service `{service}` must set *{setting} to {value}");
+                assert!(error.contains(&expected), "{expected}: {error}");
+            }
+        }
+    }
+    let unset = compose
+        .lines()
+        .filter(|line| !line.contains("__HTTP__PORT: ") && !line.contains("__OPS__PORT: \"9000\""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(root.join("compose.yaml"), unset)?;
+    let config = root.join("config/local.toml");
+    let mut local: toml::Table = toml::from_str(&fs::read_to_string(&config)?)?;
+    for (section, port) in [("http", 8000), ("ops", 9000)] {
+        local
+            .entry(section)
+            .or_insert_with(|| toml::Table::new().into())
+            .as_table_mut()
+            .expect("a table")
+            .insert("port".to_owned(), port.into());
+    }
+    fs::write(config, toml::to_string(&local)?)?;
+    doctor(&root)?;
+    Ok(())
+}
+
+#[test]
 fn doctor_rejects_drift_in_every_web_port_consumer() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = parent.path();

@@ -7,7 +7,10 @@
 //!
 //! The service logs a family only when this process saw its exchange, because
 //! the model numbers rows from the family's first one. Rows are numbered in
-//! the order the process committed them. Every line carries the family id in
+//! the order the process committed them. When another instance rotated the
+//! family, a cookie may name a row that this process does not know, and that
+//! refresh logs nothing. So a trace with several API instances can miss steps,
+//! and the trace does not report them as lost. Every line carries the family id in
 //! `args.family`, which `BffSessionFamilyTrace.project` splits on.
 //!
 //! Each refresh takes a tab from a pool of the model's three tabs when it

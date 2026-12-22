@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use baukit_trace::{TraceError, TraceRecord, TraceRun, encode_line};
+use baukit_trace::{TextFault, TraceError, TraceRecord, TraceRun, encode_line};
 
 /// The NDJSON trace of one seed, held in memory.
 ///
@@ -33,7 +33,7 @@ impl SimTrace {
         {
             return Err(TraceError::InvalidName {
                 field: "model",
-                value: record.model.clone(),
+                fault: TextFault::Differs,
             });
         }
         let seq = u64::try_from(self.lines.len())
@@ -125,7 +125,13 @@ mod tests {
         let mut trace = SimTrace::new();
         assert!(trace.record(&claim(1)).is_ok());
         let other = TraceRecord::new("SyncPull", "client", "Begin");
-        assert!(trace.record(&other).is_err());
+        assert!(matches!(
+            trace.record(&other),
+            Err(TraceError::InvalidName {
+                field: "model",
+                fault: TextFault::Differs,
+            })
+        ));
         assert_eq!(trace.len(), 1);
     }
 

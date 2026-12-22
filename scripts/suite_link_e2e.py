@@ -103,6 +103,7 @@ def parameters(url: str) -> dict[str, str]:
 
 def authorize(state: Path) -> None:
     alpha, beta = os.environ["ALPHA_URL"], os.environ["BETA_URL"]
+    alpha_for_beta = os.environ["ALPHA_NET_URL"]
     alpha_token, beta_token = os.environ["ALPHA_TOKEN"], os.environ["BETA_TOKEN"]
     client = Client()
     # The first GET /me creates the account.
@@ -117,7 +118,8 @@ def authorize(state: Path) -> None:
         "codeChallenge": asked["code_challenge"],
     }
     approved = json.loads(client.send(f"{beta}/suite/authorizations", beta_token, approval)[0])
-    answer = parameters(client.send(approved["redirectUrl"])[1])
+    callback = alpha + approved["redirectUrl"].removeprefix(alpha_for_beta)
+    answer = parameters(client.send(callback)[1])
     state.write_text(
         json.dumps({"request": answer["request"], "code": answer["code"], "clock": client.clock})
     )

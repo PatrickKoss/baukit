@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The SuiteInbox, SuiteLink and MembershipCache traces report a lost event with `baukit_trace::report_lost_events`. Before, SuiteInbox logged a warning that `trace-e2e.sh` did not notice, and the other two dropped the event silently.
+
 ### Fixed
 
 - A product call that ended the lent transaction and returned `Ok` makes the suite function fail, also when it sent `COMMIT` or `ROLLBACK` as SQL text. Nothing of it is stored, except what a `COMMIT` of the product stored. This holds for `SuiteEventApplier`, `SuiteReplaySource`, `SuiteIdentitySource` and `SuiteErasureOwnerLookup`. Before, an event could be recorded as received although its product write was rolled back, so the peer did not send it again.

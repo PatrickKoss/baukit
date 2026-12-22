@@ -366,6 +366,8 @@ esac
     KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
 
     def setUp(self) -> None:
+        for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, name, signal.signal(name, signal.SIG_DFL))
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

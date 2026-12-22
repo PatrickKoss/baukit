@@ -10462,7 +10462,7 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
-=== 2102 web/e2e/faults/refresh-cancel.spec.ts
+=== 2240 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
@@ -10473,9 +10473,11 @@ const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
 // The detached refresh stored the new token by then, so the first reload is signed in. The wait is for an
 // inline refresh. The deadline cuts it off after the IdP rotated, and its reservation makes every other
-// refresh answer 503 until 10 s after the first of them. The next one then sends the old refresh token.
+// refresh answer 503 while it stands. It lapses after 10 s without an answer from its owner, and each
+// refresh counts at most 1.6 s of them, so the page has to keep asking for about 14 s. The next refresh
+// then sends the old refresh token.
 const RESERVATION_LAPSE_MS = 30_000;
-const RELOAD_INTERVAL_MS = 5_000;
+const RELOAD_INTERVAL_MS = 250;
 
 test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
   page,

@@ -26,7 +26,7 @@ const KEYCLOAK_PORT: u16 = 8080;
 const IMPORT_PATH: &str = "/opt/keycloak/data/import/realm.json";
 const ADMIN_USERNAME: &str = "admin";
 const DEFAULT_SHARED_ADMIN_PASSWORD: &str = "baukit-test-admin";
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Names a shared Keycloak server URL on which [`KeycloakTestContainer::start`] creates

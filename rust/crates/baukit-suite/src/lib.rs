@@ -47,6 +47,8 @@ pub mod compose;
 pub mod config;
 pub mod domain;
 mod error_codes;
+#[cfg(all(test, feature = "trace-validation"))]
+mod lost_events_output;
 pub mod metric_names;
 #[cfg(feature = "platform")]
 pub mod platform;

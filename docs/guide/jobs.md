@@ -459,7 +459,9 @@ the ids `w1` and `w2` that the model uses (`[worker] worker_id`, overridden by `
 and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./.traces`) at
 `BAUKIT_TRACE_DIR`. The trace services stay on the compose network and share the network namespace of
 `trace-net`, which publishes their ports and, with auth, forwards its `localhost` Keycloak port to the
-`keycloak` service, so `config/` applies unchanged. A JobLease event that changed a row goes into the
+`keycloak` service, so `config/` applies unchanged. A short Java program in the Keycloak image does the
+forwarding, because busybox `nc` needs `-e` for it, which starts a program per connection and which Falco
+reports as remote code execution. A JobLease event that changed a row goes into the
 `baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
 still leaves its line. The table exists only in trace builds, which create it on first use; no migration
 adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
@@ -514,9 +516,31 @@ the subject lock). Each revert belongs to one scenario and one model, which the 
 (`CARGO_TARGET_CACHE_PREFIX`) and compile only baukit and the product again.
 
 The script removes the project's containers and volumes before it starts, because the database of a killed
-run still holds that run's events. A command that fails in a scenario fails the scenario. A model accepts
-every prefix of a legal trace, so the script also compares the exported lines with the rows of
-`baukit_trace_events` before and after the export, and stops with exit 2 when lines are missing.
+run still holds that run's events. A command that fails in a scenario fails the scenario.
+
+A model accepts every prefix of a legal trace, so collect cannot see that a trace lost its end. The script
+checks that in three places:
+
+- It compares the exported lines with the rows of `baukit_trace_events` before and after the export, and
+  stops with exit 2 when lines are missing.
+- A process that cannot write its trace file drops every later event. At the first one the file sink prints
+  `baukit-trace lost events after an error` and the error to stderr. The script reads the logs of every
+  traced process and stops with exit 2 when it finds that text.
+- Each scenario names the events that end its traces, such as `Persist` twice for `suite-link` or one
+  `Finish` for every page `sync` pulled. `closing_events` in the script lists them. Without them the run ends
+  with exit 3. The browser specs of `stack` and `delete-during-sync` run side by side, so the number of their
+  events varies. After them the script pulls one more page, and in `stack` it also signs in and refreshes that session. Each of
+  the two must add a line to its trace. The sink drops every line after its first error, so a line that arrives
+  proves that no earlier one is missing.
+
+Every container, network, volume and image of a run has the label `dev.baukit.trace-e2e.product` with the
+product's directory, and labels for the host and user, the directory's device and a lock file under
+`~/.cache/baukit/trace-e2e-projects`, which a run holds until it ends. The start of each run removes what a
+killed run left behind after its worktree was deleted: the objects of this host and user whose directory is
+gone from its device and whose lock is free. It keeps the rest, such as objects of another host on a shared
+Docker daemon, of a mount that is away, or without these labels. `docker ps --all
+--filter label=dev.baukit.trace-e2e.product` lists such containers, to remove by hand. A reboot can change the
+device number, so for a missing directory on another device the run prints this command.
 
 Each scenario with a fault checks that the fault happened, and fails when it did not. `worker-kill` freezes `w1`
 until it holds a lease before it kills it, then checks that another attempt finished that job.
@@ -530,8 +554,8 @@ The exit status names the result, and the last line repeats it as `result=`:
 |---|---|---|
 | 0 | the scenario passed and collect accepted every trace | the fault happened and the revert's model rejected its event |
 | 1 | the scenario failed or its fault did not happen | the same |
-| 2 | usage or setup error, an incomplete export, or collect gave no verdict | the same |
-| 3 | a model the scenario needs has no accepted trace | the same, and collect rejected no trace |
+| 2 | usage or setup error, an incomplete export, a process that reported lost events, or collect gave no verdict | the same |
+| 3 | a model the scenario needs has no accepted trace, or a trace lacks its closing events | the same, and collect rejected no trace |
 | 4 | collect rejected a trace | collect rejected any trace but the expected one |
 | 5 | not used | the scenario passed and collect accepted every trace |
 
@@ -551,7 +575,8 @@ exit 4. The scenario records its fault apart from its later checks, which a reve
 shows the record as `fault=`. A signal ends the run with 128 plus its number, after it ended its commands
 and removed its containers.
 
-A failed scenario leaves the service logs and the Playwright report in `OUT`.
+A failed scenario leaves the service logs and the Playwright report in `OUT`. Services that do
+not start leave their logs in `OUT/services.log`.
 
 The browser of `stack`, `refresh-cancel` and `delete-during-sync` runs in its own network namespace, and
 `scripts/loopback_relay.py` carries the API and Keycloak ports into it. On the host network Chromium aborts
@@ -563,7 +588,7 @@ release and nightly run has it, and a change to the script, the models, the web 
 traced crates selects it. The logs and traces land in `.ci-gate/trace-e2e/`.
 The Compose project of a run carries a hash of the product's directory, and the suite gives each lane a port
 offset that is free on the host and holds a lock on it under `$XDG_CACHE_HOME/baukit/trace-e2e-ports`, so two
-checkouts can run the step at the same time. SIGINT and SIGTERM end the running scenarios and start no other.
+checkouts can run the step at the same time. A second suite with the same `--work` stops at once. SIGINT and SIGTERM end the running scenarios and start no other.
 
 `scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform` added. With
 `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the `PostgresPlatformInbox`

@@ -408,6 +408,11 @@ shifts them. Every host port must differ from every other effective host port. L
 empty, hold 0 or repeat a port. Declaring `metro = { host = 8081 }` collides with the default
 Keycloak port.
 
+Doctor compares the container ports of `api` and `ops` with the ports the API listens on in
+`compose.yaml`: `<APP>__HTTP__PORT` and `<APP>__OPS__PORT` of the service, else `http.port` and
+`ops.port` in `config/local.toml`, else 8080 and 9090. A `container` value that differs needs the
+setting on every service that runs the API.
+
 Doctor checks only declared dev ports, and skips files the product removed:
 
 - `web`: `web/vite.config.ts` sets `server.port`, the stack Playwright config and

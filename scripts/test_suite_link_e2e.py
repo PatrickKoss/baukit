@@ -1,9 +1,11 @@
+import json
 import shutil
 import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import suite_link_e2e as link
 
@@ -90,6 +92,39 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as stopped:
             link.Client().send(f"{self.url}/suite/plain")
         self.assertIn("baukit-trace-clock", str(stopped.exception))
+
+    def test_authorize_follows_the_callback_on_the_published_port(self) -> None:
+        inside = "http://localhost:8000"
+        environment = {
+            "ALPHA_URL": self.url,
+            "ALPHA_NET_URL": inside,
+            "BETA_URL": "http://beta",
+            "ALPHA_TOKEN": "a",
+            "BETA_TOKEN": "b",
+        }
+        callback = "/suite/links/callback?state=s&grant=g"
+        answers = {
+            f"{self.url}/me": ("{}", ""),
+            "http://beta/me": ("{}", ""),
+            f"{self.url}/suite/links": (
+                json.dumps({"authorizeUrl": "http://beta/link?state=s&code_challenge=c"}),
+                "",
+            ),
+            "http://beta/suite/authorizations": (
+                json.dumps({"redirectUrl": f"{inside}{callback}"}),
+                "",
+            ),
+            f"{self.url}{callback}": ("", f"{self.url}/suite/linked?request=r&code=k"),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state.json"
+            with (
+                patch.dict("os.environ", environment),
+                patch.object(link.Client, "send", lambda _, url, *__: answers[url]),
+            ):
+                link.authorize(state)
+            stored = json.loads(state.read_text())
+        self.assertEqual((stored["request"], stored["code"]), ("r", "k"))
 
 
 if __name__ == "__main__":
