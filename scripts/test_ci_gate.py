@@ -288,6 +288,18 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("platform-e2e", planned("deploy/chart/baukit-app/values.yaml"))
         self.assertNotIn("platform-e2e", planned("rust/crates/baukit-core/src/lib.rs"))
 
+    def test_what_the_mutants_step_imports_from_the_templates_selects_it(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        shared = gate.shared_paths(settings)
+        for name in ("caught_mutants", "shared_postgres", "mutants_cargo"):
+            path = f"templates/backend/scripts/{name}.py"
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                selection = gate.select([path], settings["quality"]["affected"], shared)
+                names = {item.step.name for item in gate.plan(listed_steps(), selection)}
+                self.assertGreaterEqual(names, {"mutants", "cli-tests"})
+
     def test_policy_changes_select_the_kyverno_lane_and_rebuild_only_what_embeds_them(self):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())

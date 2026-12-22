@@ -370,6 +370,10 @@ migrations = 30
 "scripts/template_duplicates.py" = ["template-duplicates"]
 "cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
+# scripts/mutants.py imports the first two, and its tests run the third.
+"templates/backend/scripts/caught_mutants.py" = ["mutants"]
+"templates/backend/scripts/shared_postgres.py" = ["mutants"]
+"templates/backend/scripts/mutants_cargo.py" = ["mutants"]
 "scripts/keycloak-browser.sh" = ["keycloak-browser"]
 "scripts/ts-browser.sh" = ["ts-browser"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
