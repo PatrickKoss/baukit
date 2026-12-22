@@ -175,8 +175,14 @@ fn table_problem(
 ) -> Option<ProtocolProblem> {
     let mut hits = writes.iter().filter(|write| write.shapes.contains(&shape));
     let first = hits.next()?;
+    let shared_model = match shape {
+        Shape::Lease | Shape::Claim => {
+            ". For a lease, `model = \"baukit:Lease\"` and `baukit_test::protocol::lease_conformance` are ready to use"
+        }
+        Shape::Monotonic => "",
+    };
     let message = format!(
-        "{} {what}; these functions write the table: {}. Processes coordinate through it, so add it to {REGISTER} with a `model` and a `test`",
+        "{} {what}; these functions write the table: {}. Processes coordinate through it, so add it to {REGISTER} with a `model` and a `test`{shared_model}",
         first.function,
         functions(writes).join(", ")
     );
