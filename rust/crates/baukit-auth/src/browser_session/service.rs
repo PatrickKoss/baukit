@@ -31,7 +31,7 @@ use super::{
 mod rotation;
 
 pub use rotation::PendingRotations;
-use rotation::{Rotation, Step};
+use rotation::{Look, Rotation, Step};
 
 /// How long a rotated secret may still fetch its successor's access token.
 pub(crate) const GRACE_WINDOW: Duration = Duration::from_secs(10);
@@ -346,10 +346,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         turn: &Turn<'_>,
         mut transaction: S::Transaction,
         row: SessionRow,
+        look: Look,
     ) -> Result<Step<S::Transaction>, SessionError> {
         let now = self.clock.now();
         if let Some(successor) = row.rotated_to {
-            return self.replay(turn, transaction, row, successor, now).await;
+            return self
+                .replay(turn, transaction, row, successor, look, now)
+                .await;
         }
         if now >= row.absolute_expires_at || now >= row.idle_expires_at {
             transaction.revoke_family(row.family_id, now).await?;
@@ -368,6 +371,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         mut transaction: S::Transaction,
         row: SessionRow,
         successor: Uuid,
+        look: Look,
         now: Timestamp,
     ) -> Result<Step<S::Transaction>, SessionError> {
         let unused = unused_head(&mut transaction, successor).await?;
@@ -384,6 +388,11 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 let rotation = Rotation::of_unused_head(row, unused.row, now);
                 return Ok(Step::Rotate(transaction, Box::new(rotation)));
             }
+        }
+        if look == Look::Again {
+            tracing::info!(family_id = %row.family_id, "the cookie of a refresh that waited cannot rotate any more");
+            self.trace.gave_way(turn, row.family_id, row.id).await;
+            return Err(SessionError::RotationPending);
         }
         let refresh_token = self.revoke_reused(transaction, &row, now).await?;
         self.trace

@@ -102,6 +102,15 @@ pub(super) enum Step<T, R = Rotation> {
     Rotate(T, Box<R>),
 }
 
+/// Which look of one request at its session this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    First,
+    /// An earlier look found that the cookie could still rotate, and the request waited without a
+    /// lock. The browser may have got and used a newer cookie since.
+    Again,
+}
+
 /// The row that says that one request is rotating a head at the IdP.
 ///
 /// It looks like a replaced row whose cookie nobody has, so everything that ends, erases or purges
@@ -531,6 +540,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// wait it challenges the other request, so that the reservation of a dead process lapses. It
     /// returns a lapsed reservation that it replaced.
     ///
+    /// A cookie that it could still rotate at the first look is no reuse at a later one. The browser
+    /// sent it before the newer cookie was used, so the request answers that it has to come again.
+    ///
     /// This instance answers for the reservation from before its commit, whose answer may get lost.
     async fn reserve(
         self: &Arc<Self>,
@@ -539,11 +551,11 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         owner: &SessionCredential,
     ) -> Result<Step<(Option<Found>, Owning)>, SessionError> {
         let access = SessionAccess::Presented(credential.id);
-        let mut polls = 0;
+        let (mut polls, mut look) = (0, Look::First);
         loop {
             let mut transaction = self.store.begin(&access).await?;
             let row = locked_match(&mut transaction, credential).await?;
-            let (mut transaction, rotation) = match self.step(turn, transaction, row).await? {
+            let (mut transaction, rotation) = match self.step(turn, transaction, row, look).await? {
                 Step::Served(issued) => return Ok(Step::Served(issued)),
                 Step::Rotate(transaction, rotation) => (transaction, rotation),
             };
@@ -580,6 +592,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             }
             drop(transaction);
             polls += 1;
+            look = Look::Again;
+            let presented = &rotation.presented;
+            let waits = self.trace.waits(turn, presented.family_id, presented.id);
+            waits.await;
             self.trace.pause(turn);
             tokio::time::sleep(RESERVATION_POLL).await;
             self.trace.resume(turn).await;

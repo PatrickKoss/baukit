@@ -941,3 +941,6 @@ mod answers;
 
 #[path = "late_store_tests.rs"]
 mod late_store;
+
+#[path = "second_look_tests.rs"]
+mod second_look;
