@@ -224,16 +224,27 @@ the steps name. A product on 0.50.0 applies the 0.51.0 steps below first. "Stric
 2. Strict products: the copied `scripts/gate_remote.py`, `scripts/gate_remote_host.py`, `scripts/quality-gate.sh`
    and `docs/gate-remote-hosts.md` add `BAUKIT_GATE_REMOTE=prefer` (send remote-capable steps to a free host
    immediately) and keep warm Cargo and pnpm caches on remote hosts.
-3. Web products: copy `web/scripts/serve-dist.mjs`, `web/scripts/serve-dist.test.mjs`, `web/scripts/playwright-image.sh`
-   and update `web/e2e/playwright.config.ts` to serve `web/dist` through `node scripts/serve-dist.mjs` instead of
-   `vite preview`. Products with auth also copy `web/e2e/tests/session-state.ts` and `scripts/web-session-stack.py`
-   so authenticated Playwright specs reuse a cookie-only `storageState`.
-4. Mobile products: copy the updated `mobile/scripts/qa/` scripts and `mobile/Makefile` for `Debug`/embedded-JS
-   default QA builds (`x86_64` on Android, `FORCE_BUNDLING=1` on iOS), shared Gradle/ccache/CocoaPods caches,
-   hash-gated `expo prebuild` and the warm Android emulator pool (`qa-android-pool-up` / `qa-android-pool-down`).
-   Products with auth also copy `mobile/src/sign-in/qa-bootstrap.ts`, `mobile/src/sign-in/qa-bootstrap.test.ts`,
-   `mobile/scripts/check-production-bundle.mjs`, `mobile/metro.config.js`, and `.maestro/shared/sign-in*.yaml`
-   (keeping real Keycloak UI login in `.maestro/smoke.yaml` while faster flows use QA session bootstrap).
+3. Web products: copy `web/scripts/serve-dist.mjs`, `web/scripts/serve-dist.test.mjs`,
+   `web/scripts/playwright-image.sh` and update `web/e2e/playwright.config.ts` to serve `web/dist` through `node
+   scripts/serve-dist.mjs` instead of `vite preview`. In `web/package.json`, add `scripts/serve-dist.test.mjs`
+   to the `test:scripts` entry. Products with auth and a backend also copy `web/e2e/playwright.stack.config.ts`
+   and, in `web/e2e/stack/`, `global-setup.ts`, `global-teardown.ts`, `session.ts` and `sync.spec.ts`. The
+   global setup signs in once and writes a cookie-only `storageState`, which every spec but `sign-in.spec.ts`
+   and `session.spec.ts` starts with.
+4. Mobile products: copy the updated `mobile/scripts/qa/` scripts for `Debug`/embedded-JS default QA builds
+   (`x86_64` on Android, `FORCE_BUNDLING=1` on iOS), shared Gradle/ccache/CocoaPods caches, hash-gated `expo
+   prebuild` and the warm Android emulator pool. The pool has no target of its own. `make qa-android` takes
+   emulators from it and boots those that do not run yet, and `make qa-android-down` returns them. They keep
+   running for the next command or project. Since 0.51.3 an idle one stops after
+   `BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS` (600). The pool is on unless `CI` is `true`.
+   `BAUKIT_QA_ANDROID_WARM_POOL=0` turns it off, and `BAUKIT_QA_ANDROID_POOL_SIZE` (2) sets how many emulators
+   it holds. Products with auth also copy `mobile/src/sign-in/qa-bootstrap.ts`,
+   `mobile/src/sign-in/qa-bootstrap.test.ts`, `mobile/src/sign-in/client-hook.ts`,
+   `mobile/src/sign-in/redirect-hook.ts`, the calls of these two hooks in `mobile/src/auth.ts`,
+   `mobile/app/+native-intent.ts` and, with Clerk or WorkOS, `mobile/src/sign-in/local.ts`, `qaSessionBootstrap`
+   in `mobile/app.config.ts`, `mobile/scripts/check-production-bundle.mjs`, `mobile/metro.config.js`,
+   `mobile/knip.json` and `mobile/.maestro/shared/sign-in*.yaml` (keeping real Keycloak UI login in
+   `.maestro/smoke.yaml` while faster flows use QA session bootstrap).
 5. Backends: copy `scripts/backend-image-smoke.sh` and `scripts/backend-image-smoke.test.py` for BuildKit cache
    reuse (`BAUKIT_BUILDX_BUILDER`, `BAUKIT_BUILDKIT_CACHE_FROM`, `BAUKIT_BUILDKIT_CACHE_TO`).
 
@@ -253,7 +264,8 @@ the steps name. A product on 0.49.3 applies the 0.50.0 steps below first. "Stric
    remote step gets its `memory-gib` as `BAUKIT_GATE_MEMORY_BYTES`, and the Playwright container takes it as
    `--memory` and `--memory-swap`. Before, the container ran under the Docker daemon's cgroup, outside the step's
    limit. A Playwright `webServer` command must not call corepack, because the image has none and no network; use
-   the template's `node node_modules/vite/bin/vite.js ...` form.
+   the form `node node_modules/vite/bin/vite.js ...` of the 0.51.0 template. Since 0.51.1 the template runs
+   `node scripts/serve-dist.mjs` instead.
 4. Products with `web/`: copy `scripts/preflight.sh` and add `chromium-headless-shell` to the `playwright install`
    line of `.github/workflows/ci.yml`. Preflight now checks the headless shell the tests launch, and
    `preflight.sh --playwright` runs only the browser check. Strict products also copy `scripts/quality-gate.sh` and
