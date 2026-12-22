@@ -149,7 +149,7 @@ pub trait SessionStore: Send + Sync + 'static {
     /// Withdraws the challenges of the `open` claims and deletes the `released` ones, without any
     /// lock of a family. It returns the ids of the deleted ones. It commits without waiting for a
     /// replica, because one that hangs would keep the owner from answering. It fails after a
-    /// second, and the server ends the statements soon when they cannot go on.
+    /// second.
     fn answer(
         &self,
         answers: &mut Self::Answers,

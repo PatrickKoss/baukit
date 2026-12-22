@@ -22,7 +22,7 @@ const BACKENDS_PER_TURN: usize = 2;
 pub(crate) const MAX_LATE_STORES: u32 = 256;
 
 /// The answers on borrowed connections that the database works on at the same time. An outage leaves
-/// at most one of them silent, so an instance still answers after two outages. The kept connection
+/// at most one of them silent, so an instance still answers after two outages in 15 minutes. The kept connection
 /// may be dead, so it does not count.
 pub(crate) const MAX_ANSWERS: usize = 3;
 

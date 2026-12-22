@@ -768,7 +768,8 @@ session's token while that row stands:
   and the background closes it once PostgreSQL answers. Until then it counts
   against the turns below, so a commit that hangs for ever cannot collect
   connections. With a pool of 10, a process leaves at most 18 behind: two per
-  turn, and four of the answers below.
+  turn, and four of the answers below. A network that drops the connection of the
+  answers again and again without a reset leaves one more behind each time.
 - An error that another attempt cannot help, such as a violated constraint, ends
   the attempts. The process keeps at most 256 tokens for the background and
   drops the ones above that with an error in the log. The browser still has the
@@ -779,7 +780,7 @@ session's token while that row stands:
   reservations once a second, within a second each time. In a pool of 5 or more
   it keeps a connection for that, and one round trip to the database is an
   answer. In a smaller one it borrows a connection each time, which takes a
-  second round trip. When product queries make it wait for more than a second,
+  second round trip. The first answer on a connection takes one more. When product queries make it wait for more than a second,
   it gives up and asks the pool again as the last in the queue, so a small pool
   that is busy for long can keep it from answering.
 - A request that waited for a second in vain challenges the reservation, and
@@ -794,7 +795,9 @@ session's token while that row stands:
   may take 400 milliseconds on an open connection, and none answers at 500. A
   new connection takes the owner four round trips more, and TCP and TLS add
   theirs. So once the database closed all its connections, an owner more than
-  about 100 milliseconds away answers only after another query opened one.
+  about 100 milliseconds away answers only after another query opened one. In a
+  pool of 3 with one open connection, an owner 400 to 450 milliseconds away
+  answers every second round.
 - `BrowserSessionState::pending_rotations()` returns a handle whose `stored()`
   waits until the running refreshes ended and their tokens are stored. Await it
   on shutdown for as long as the drain allows, at the same time as the

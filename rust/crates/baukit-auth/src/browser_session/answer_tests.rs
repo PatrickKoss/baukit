@@ -2,7 +2,10 @@
 
 use std::sync::atomic::AtomicU64;
 
-use sqlx::PgPool;
+use sqlx::{
+    ConnectOptions as _, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 use super::{
     super::{
@@ -13,6 +16,7 @@ use super::{
         erasure::waiting_in,
     },
     late_store::{eventually, pool_of, stall_commits},
+    refresh::CapturedLogs,
     *,
 };
 
@@ -530,6 +534,14 @@ async fn answers_that_hang_make_room_for_others() -> TestResult {
     assert!(no_room.is_err(), "all tasks share the connections");
 
     tokio::time::pause();
+    tokio::time::advance(Duration::from_mins(14)).await;
+    tokio::time::resume();
+    sleep(Duration::from_millis(100)).await;
+    let mut answers = store.answers(limits.answers());
+    let no_room = store.answer(&mut answers, &[], last).await;
+    assert!(no_room.is_err(), "the database still works on them");
+
+    tokio::time::pause();
     tokio::time::advance(Duration::from_mins(1)).await;
     tokio::time::resume();
     eventually("connections that stay silent no longer count", || async {
@@ -634,6 +646,107 @@ async fn a_kept_connection_that_stays_silent_costs_no_round() -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn answers_that_take_too_long_do_not_log_the_owner() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let delay = Arc::<AtomicU64>::default();
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let options: PgConnectOptions = url.parse()?;
+    let options = options.log_slow_statements("WARN".parse()?, Duration::from_millis(200));
+    let logs = CapturedLogs::default();
+    let writer = logs.clone();
+    let _guard = baukit_test::capture_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    for keeps_connection in [true, false] {
+        delay.store(0, Ordering::SeqCst);
+        let pool = PgPoolOptions::new().max_connections(2);
+        let pool = pool.connect_with(options.clone()).await?;
+        let store = postgres_store(&pool).await?;
+        let mut answers = store.answers(share(keeps_connection));
+        store.answer(&mut answers, &[], &[]).await?;
+        let claim = challenged(&pool, Timestamp::from_second(4_000_000_000)?).await?;
+        let claims = std::slice::from_ref(&claim);
+        for round_trip in [250, 700] {
+            delay.store(round_trip, Ordering::SeqCst);
+            let answered = store.answer(&mut answers, claims, claims).await;
+            assert!(answered.is_ok() || round_trip == 700);
+        }
+        delay.store(250, Ordering::SeqCst);
+        sqlx::query("SELECT 'logged'").execute(&pool).await?;
+
+        let logs = logs.text()?;
+        assert!(logs.contains("SELECT 'logged'"), "{logs}");
+        assert!(logs.contains("set_config('synchronous_commit'"), "{logs}");
+        let owner: String = claim.owner.iter().map(|b| format!("{b:02x}")).collect();
+        for secret in [claim.id.to_string(), claim.id.simple().to_string(), owner] {
+            assert!(!logs.contains(&secret), "{logs}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_answer_leaves_no_setting_on_a_borrowed_connection() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let settings = "SELECT concat(pg_backend_pid(), ' ', current_setting('synchronous_commit'))";
+    let before: String = sqlx::query_scalar(settings).fetch_one(&pool).await?;
+
+    let mut answers = store.answers(share(false));
+    store.answer(&mut answers, &[], &[]).await?;
+
+    let after: String = sqlx::query_scalar(settings).fetch_one(&pool).await?;
+    assert_eq!(after, before);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_answer_does_not_wait_for_a_replica() -> TestResult {
+    let migrations = migrations()?;
+    // The server waits for a replica that does not exist.
+    let postgres = baukit_test::PostgresTestOptions::new()
+        .with_own_container()
+        .with_migrations(migrations.path())
+        .start()
+        .await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let expiry = Timestamp::from_second(4_000_000_000)?;
+    let open = [challenged(&pool, expiry).await?];
+    let released = [challenged(&pool, expiry).await?];
+    sqlx::query("ALTER SYSTEM SET synchronous_standby_names = 'nobody'")
+        .execute(&pool)
+        .await?;
+    sqlx::query("SELECT pg_reload_conf()")
+        .execute(&pool)
+        .await?;
+    eventually("the server has the setting", || async {
+        let names = "SELECT current_setting('synchronous_standby_names')";
+        let names: String = sqlx::query_scalar(names).fetch_one(&pool).await?;
+        Ok(names == "nobody")
+    })
+    .await?;
+    let waits = tokio::time::timeout(Duration::from_secs(1), challenged(&pool, expiry)).await;
+    assert!(waits.is_err(), "other commits wait for it");
+
+    let mut answers = store.answers(share(true));
+    let deleted = store.answer(&mut answers, &open, &released).await?;
+
+    assert_eq!(deleted, [released[0].id]);
+    assert_eq!(is_challenged(&pool, &open[0]).await?, Some(false));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_kept_connection_that_the_server_closed_does_not_delay_the_answer() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
@@ -686,7 +799,7 @@ async fn a_connection_that_never_answers_leaves_the_pool() -> TestResult {
     }
 
     sqlx::query("SELECT 1").execute(&pool).await?;
-    sleep(Duration::from_secs(2)).await;
+    sleep(Duration::from_millis(500)).await;
     assert_eq!(waiting_in(&other).await?, 1);
     assert_eq!(backends.available_permits(), 0);
     drop(gate);
