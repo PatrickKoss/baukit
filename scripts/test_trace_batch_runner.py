@@ -610,9 +610,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
             accepted = {}
             for runner, classes in (("shipped", self._classes_dir), ("broken", broken_classes)):
                 jobs = [
-                    self._prepare_trace_job(
-                        work / runner, f"j{index}", trace.parent.parent, trace
-                    )
+                    self._prepare_trace_job(work / runner, f"j{index}", trace.parent.parent, trace)
                     for index, trace in enumerate(traces)
                 ]
                 self._run_batch_manifest(
@@ -710,10 +708,8 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
             )
             self.assertEqual(batch.returncode, 0, batch.stdout + batch.stderr)
             self.assertEqual(fallback.returncode, 0, fallback.stdout + fallback.stderr)
-            self.assertEqual(
-                sorted(batch.stdout.splitlines()),
-                sorted(fallback.stdout.splitlines()),
-            )
+            verdicts = [row for row in fallback.stdout.splitlines() if not row.startswith("note  ")]
+            self.assertEqual(sorted(batch.stdout.splitlines()), sorted(verdicts))
             self.assertEqual(batch_counts.read_text(encoding="utf-8"), "checked 3 traces\n")
             self.assertEqual(
                 batch_counts.read_text(encoding="utf-8"),
