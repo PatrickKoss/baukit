@@ -336,7 +336,8 @@ pub fn purges(pool: &PgPool) -> Purges {
         })
 }
 
-/// Takes the operation locks before the job locks, like execution does.
+/// Takes the operation locks before the job locks, like execution does: an execution holds its
+/// operation when it completes the job, so the other order could end in a deadlock.
 async fn purge_operations(
     connection: &mut PgConnection,
     now: Timestamp,

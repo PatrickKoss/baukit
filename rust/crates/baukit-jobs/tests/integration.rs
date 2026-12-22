@@ -10,6 +10,7 @@ mod postgres_cancellation;
 mod postgres_claim_by_type;
 mod postgres_deduplication;
 mod postgres_lease;
+mod postgres_lease_checks;
 mod postgres_lease_renewal;
 mod postgres_panicking_job;
 mod postgres_pgbouncer;

@@ -41,9 +41,7 @@ use trace::{LeaseWrite, Tracer, lease_state_columns};
 /// The claim's candidate query, exposed so tests can `EXPLAIN` it.
 #[doc(hidden)]
 pub const CLAIM_CANDIDATE_SQL: &str = claim::CANDIDATE_SQL;
-use lease::{
-    LeaseKey, attempt_param, check_lease_on, finish_on, heartbeat_on, lease_deadline, release_on,
-};
+use lease::{LeaseKey, attempt_param, finish_on, heartbeat_on, lease_deadline, release_on};
 use queue::{oldest_ready_age_on, queue_depth_on};
 
 use validation::{
@@ -442,30 +440,6 @@ impl PostgresJobStore {
             .lease_write(transaction, LeaseWrite::Complete, lease, row.as_ref())
             .await?;
         Ok(row.is_some())
-    }
-
-    /// Checks that `lease` still owns the job, without locking the row.
-    ///
-    /// Returns true only for a running job held by the lease's worker and
-    /// attempt, with a lease strictly later than `now` and no cancellation
-    /// request. The answer can be out of date right after the call: renewal,
-    /// cancellation and another worker's claim go on while the transaction is
-    /// open. Write the result in the transaction that calls
-    /// [`Self::complete_lease_in_transaction`], and roll back when it returns
-    /// false.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt and
-    /// [`StoreError::Database`] when the query fails.
-    pub async fn check_lease_held_in_transaction(
-        &self,
-        transaction: &mut Transaction<'_, Postgres>,
-        lease: &JobLease,
-        now: Timestamp,
-    ) -> Result<bool, StoreError> {
-        validate_worker_id(&lease.worker_id)?;
-        check_lease_on(transaction, LeaseKey::attempt(lease)?, now).await
     }
 
     /// Cancels jobs with an exact idempotency key inside the caller's transaction.

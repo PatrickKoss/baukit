@@ -188,10 +188,22 @@ completion together:
    lease is gone. Return `JobError::retryable` in that case.
 3. Commit, call `cancellation.mark_completed_in_transaction()`, then return `Ok(())`.
 
-`check_lease_held_in_transaction` checks the same condition without completing. Call it to stop
-early in a long job. It takes no lock, so the lease can end right after the call, and step 2 still
-decides whether the result is written. The transaction may stay open longer than one lease,
-because the runner renews the lease on another connection.
+Two methods check the same condition without completing the job:
+
+- `check_lease_held_without_lock` fits the transaction above, also when it takes longer than one
+  lease. The runner renews the lease meanwhile, and step 2 decides whether the result is written.
+- `check_lease_held_in_transaction` locks the job's row until the transaction ends. Use it when a
+  result commits before the job completes. No other worker can claim the job before that commit. The
+  lock also holds up the renewal, so end the transaction well within one lease. The runner drops a
+  handler whose lease ends, and its open transaction rolls back.
+
+If the result commits in one transaction and the job completes in a later one, the job can run
+again although its result exists. That happens when the lease expires or the process dies between
+the two. The later completion then returns `false`. Look for an existing result at the start of the handler,
+or give the result a unique key. To rule the case out, move the completion into the result's
+transaction as in the steps above. The
+[crate README](../../rust/crates/baukit-jobs/README.md#lease-checks-before-intermediate-writes)
+has the code.
 
 ## Run the worker process
 

@@ -1,7 +1,9 @@
 //! Exports and erasures that take longer than one lease.
 use super::*;
 
-use baukit_jobs::{ClaimedJob, JobCancellation, JobHandler as _, JobLease, WorkerConfig};
+use baukit_jobs::{
+    ClaimedJob, JobCancellation, JobHandler as _, JobLease, JobStore as _, NewJob, WorkerConfig,
+};
 use fixture::{Product, fast_worker};
 
 const SHORT_LEASE: Duration = Duration::from_secs(2);
@@ -128,6 +130,41 @@ async fn an_attempt_whose_job_was_cancelled_writes_no_result() -> TestResult {
         "pending"
     );
     assert_eq!(export_parts(&f).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_purge_does_not_wait_for_an_execution_that_holds_the_operation() -> TestResult {
+    let f = Fixture::with_exports(|_| {}).await?;
+    let token = f.token("privacy", "data-subject.export")?;
+    let (_, accepted) =
+        post_export(&f, &token, "long-export-key-04", &["erase@example.invalid"]).await?;
+    let id = accepted.operation_id;
+    f.run_until_settled(&[id]).await?;
+    sqlx::query(
+        "UPDATE data_subject_operations SET purge_after = now() - interval '1 day' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&f.pool)
+    .await?;
+    PostgresJobStore::new(f.pool.clone())
+        .enqueue(NewJob::new(EXPORT_JOB_TYPE, json!({}), 3).idempotency_key(id.to_string()))
+        .await?;
+
+    let mut execution = f.pool.begin().await?;
+    sqlx::query("SELECT id FROM data_subject_operations WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *execution)
+        .await?;
+    let skipped =
+        tokio::time::timeout(WAIT_LIMIT, f.store.purge_expired(Timestamp::now(), 1)).await??;
+    assert_eq!(skipped, 0);
+    assert_eq!(f.job_count().await?, 1);
+    execution.commit().await?;
+
+    assert_eq!(f.store.purge_expired(Timestamp::now(), 1).await?, 1);
+    assert_eq!(f.job_count().await?, 0);
     Ok(())
 }
 

@@ -11,7 +11,7 @@ A lease by worker id alone was not enough. Two runner slots share one worker id.
 ## Decision
 `baukit-jobs` stores jobs in `job_outbox`. Products copy its migrations in order and enqueue in the domain transaction. `PostgresJobStore::claim` picks one row with `FOR UPDATE SKIP LOCKED`, increments `attempts` and sets `locked_by` and `locked_until`. See the [crate README](../../rust/crates/baukit-jobs/README.md).
 
-Every terminal write takes a `JobLease` (`job_id`, `worker_id`, `attempt`), built with `JobLease::of`. The lease predicate requires `status = 'running'`, the worker, a live `locked_until` and `attempts = $attempt`. `complete`, `record_failure`, `cancel`, `complete_lease_in_transaction` and `check_lease_held_in_transaction` all use it. The check takes no row lock, so the runner can renew the lease while the handler's transaction is open, and completion decides who may write the result. A failed predicate is `LeaseLost`. `request_cancellation` cancels pending jobs and flags running ones, and the runner polls `cancellation_requested`. `complete`, `release` and a retryable `record_failure` refuse a job with a cancellation request, and the runner then calls `cancel`.
+Every terminal write takes a `JobLease` (`job_id`, `worker_id`, `attempt`), built with `JobLease::of`. The lease predicate requires `status = 'running'`, the worker, a live `locked_until` and `attempts = $attempt`. `complete`, `record_failure`, `cancel`, `complete_lease_in_transaction`, `check_lease_held_in_transaction` and `check_lease_held_without_lock` all use it. `check_lease_held_in_transaction` locks the row, so no other worker claims the job before a result commits that is completed later. The lock also blocks the runner's renewal. A transaction that may outlast one lease uses `check_lease_held_without_lock` and completes the job itself. A failed predicate is `LeaseLost`. `request_cancellation` cancels pending jobs and flags running ones, and the runner polls `cancellation_requested`. `complete`, `release` and a retryable `record_failure` refuse a job with a cancellation request, and the runner then calls `cancel`.
 
 ## Enforced by
 - `JobStore` signatures take `&JobLease`, so the compiler rejects attempt-agnostic calls.
@@ -25,4 +25,4 @@ Products get transactional enqueue and at-least-once execution. Handlers must be
 ## History
 - 2026-11-25, `db073118`: leases bound to the claimed attempt.
 - 2026-11-26, `a173747a`: the attempt-agnostic `complete_in_transaction` and `check_lease_in_transaction` removed.
-- 2026-12-22: the lease check of a handler's transaction no longer locks the job row, because the lock blocked the runner's renewal.
+- 2026-12-22: `check_lease_held_without_lock` for transactions that outlast one lease, because the lock of the other check blocks the runner's renewal.
