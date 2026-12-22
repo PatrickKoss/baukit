@@ -26,6 +26,9 @@ case "$1 $2" in
 esac
 """
 HANGING_DOCKER = DOCKER.replace("printf '%s\\n' \"$SMOKE_ADDRESS\"", "exec sleep 60")
+FAILING_BUILD = DOCKER.replace(
+    'case "$1 $2" in', 'case "$1 $2" in\n  "build "*) rm "$TMPDIR"/*/containers; exit 1 ;;', 1
+)
 WAIT_SECONDS = 20
 SPEC = "API_URL url required apiUrl\n"
 POLICY = "script-src 'self'; connect-src https://api.smoke.example.test; frame-ancestors 'none'"
@@ -159,6 +162,22 @@ class WebImageSmokeTests(unittest.TestCase):
         assert started
         self.assertIn(f"\nrm -f {started[1]}\n", calls)
         self.assertIn("image rm -f ", calls)
+
+    def test_a_cleanup_without_a_container_list_still_removes_the_image(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = ["web/package.json", "web/Dockerfile", "web/nginx/runtime-values.conf"]
+            environment = write_product(root, files, FAILING_BUILD)
+            temporary = root / "tmp"
+            temporary.mkdir()
+            result = run_process(
+                ["sh", "web/scripts/image-smoke.sh"],
+                cwd=root,
+                env={**environment, "TMPDIR": str(temporary)},
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("image rm -f ", (root / "docker.log").read_text())
+            self.assertEqual(list(temporary.iterdir()), [])
 
     def test_a_missing_file_is_named_before_the_build(self) -> None:
         output, docker = self.smoke("/assets/index-1.js", ["mobile/package.json"], "mobile")
