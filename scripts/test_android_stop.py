@@ -20,6 +20,7 @@ IDLE_LONG_AGO = "1.0\n"
 UNUSED_PID = "999999999\n"
 FOREIGN_AVD = "someone-elses-avd"
 SHORT_BOOT = {"BAUKIT_QA_BOOT_TIMEOUT_SECONDS": "0.5"}
+REAPED_LATER = {"BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS": "120"}
 REAPED_SOON = {"BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS": "1"}
 
 
@@ -82,7 +83,7 @@ class WarmPoolIdentityTests(unittest.TestCase):
 
     def test_an_emulator_without_a_pid_file_ends_only_in_a_slot_of_this_run(self):
         self.android("start")
-        self.android("stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+        self.android("stop", **REAPED_LATER)
         pid_file = self.pool_dir / "slot-0.pid"
         lost = int(pid_file.read_text())
         pid_file.unlink()
@@ -95,11 +96,44 @@ class WarmPoolIdentityTests(unittest.TestCase):
         self.assertFalse(qa.process_running(lost))
         self.assertEqual([other_slot.poll(), other_pool.poll()], [None, None])
 
-    def test_a_pool_lock_that_another_process_keeps_fails_the_start_with_its_name(self):
+    def wait_a_second_for_the_pool_lock(self):
         broker = self.scripts / "android-broker.sh"
         broker.write_text(
             broker.read_text().replace("pool_lock_seconds=60\n", "pool_lock_seconds=1\n")
         )
+
+    def test_a_stop_without_the_pool_lock_keeps_the_leases_for_the_next_stop(self):
+        self.wait_a_second_for_the_pool_lock()
+        self.android("start")
+        with (self.pool_dir / "pool.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stopped = self.run_script("android-env.sh", "stop")
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertIn("pool.lock is still locked after 1 s", stopped.stderr)
+        self.assertIn("ownership state was kept", stopped.stderr)
+        self.assertTrue((self.pool_dir / "slot-0.lease").exists())
+        self.assertIn("released warm pool emulator(s)", self.android("stop").stdout)
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+    def test_a_claimed_slot_ends_its_idle_reaper_with_the_process_that_sleeps_for_it(self):
+        self.android("start")
+        self.android("stop", **REAPED_LATER)
+        reaper = (self.pool_dir / "slot-0.reaper.pid").read_text().split()[0]
+        children = Path(f"/proc/{reaper}/task/{reaper}/children")
+        await_true(self, lambda: self.sleeping(children), "the reaper does not sleep")
+        sleeping = self.sleeping(children)
+        self.android("start")
+        await_true(self, lambda: not any(map(qa.process_running, sleeping)), "a sleep runs on")
+
+    def sleeping(self, children):
+        return [
+            int(pid)
+            for pid in children.read_text().split()
+            if host_lock.HOST_LOCK.arguments_of(Path("/proc", pid))[-1:] == [b"120"]
+        ]
+
+    def test_a_pool_lock_that_another_process_keeps_fails_the_start_with_its_name(self):
+        self.wait_a_second_for_the_pool_lock()
         self.pool_dir.mkdir()
         with (self.pool_dir / "pool.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -123,7 +157,7 @@ class WarmPoolIdentityTests(unittest.TestCase):
 
     def test_the_reaper_of_a_claimed_slot_ends(self):
         self.android("start")
-        self.android("stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+        self.android("stop", **REAPED_LATER)
         reaper = int((self.pool_dir / "slot-0.reaper.pid").read_text().split()[0])
         self.assertTrue(qa.process_running(reaper))
         self.android("start")
@@ -138,13 +172,13 @@ class WarmPoolIdentityTests(unittest.TestCase):
         (self.pool_dir / "slot-0.idle").write_text(IDLE_LONG_AGO)
         (self.pool_dir / "slot-0.pid").write_text(UNUSED_PID)
         self.running(5584).write_text(FOREIGN_AVD)
-        self.android("boot", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+        self.android("boot", **REAPED_LATER)
         self.assertEqual(self.running(5584).read_text(), FOREIGN_AVD)
         self.assertFalse([event for event in self.events_list() if "-s emulator-5584" in event])
 
     def test_an_emulator_with_the_same_avd_name_on_the_recorded_port_survives(self):
         self.android("start")
-        self.android("stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+        self.android("stop", **REAPED_LATER)
         emulator = int((self.pool_dir / "slot-0.pid").read_text().split()[0])
         name = self.running().read_text()
         (self.pool_dir / "slot-0.port").write_text("5710\n")
@@ -161,7 +195,7 @@ class WarmPoolIdentityTests(unittest.TestCase):
             (self.pool_dir / "slot-0.port").write_text("5700\n")
             (self.pool_dir / "slot-0.idle").write_text(IDLE_LONG_AGO)
             (self.pool_dir / "slot-0.pid").write_text(f"{stranger.pid}\n")
-            self.android("boot", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+            self.android("boot", **REAPED_LATER)
             self.android("stop")
             self.running().unlink(missing_ok=True)
         self.assertEqual([stranger.poll() for stranger in strangers], [None, None])

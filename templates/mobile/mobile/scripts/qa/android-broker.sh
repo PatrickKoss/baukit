@@ -98,6 +98,15 @@ recorded_process() {
   printf '%s\n' "$pid"
 }
 
+# Arguments: seconds. A signal to this shell also ends the process that sleeps for it.
+interruptible_sleep() {
+  local earlier="${!:-}"
+  trap '[[ "${!:-}" == "$earlier" ]] || kill "$!" 2>/dev/null; exit 143' TERM
+  sleep "$1" &
+  wait "$!"
+  trap - TERM
+}
+
 kill_pid_file() {
   local pid
   if pid="$(recorded_process "$1")"; then
@@ -311,7 +320,7 @@ start_broker_heartbeat() {
   (
     close_inherited_fds
     while kill -0 "$owner" 2>/dev/null; do
-      sleep "$interval"
+      interruptible_sleep "$interval"
       broker_cli heartbeat "${ids[@]}" >/dev/null || exit
     done
   ) </dev/null >>"$state_dir/android-heartbeat.log" 2>&1 &
@@ -328,7 +337,7 @@ start_lease_watchdog() {
         kill -TERM "$lease" 2>/dev/null
         exit
       fi
-      sleep "$forward_watchdog_seconds"
+      interruptible_sleep "$forward_watchdog_seconds"
     done
   ) </dev/null >>"$state_dir/android-heartbeat.log" 2>&1 &
   record_process "$lease_watchdog_pid" "$!"
@@ -632,7 +641,7 @@ warm_pool_schedule_idle_reaper() {
   kill_pid_file "$reaper_pid_file"
   (
     close_inherited_fds
-    sleep "$warm_pool_idle_ttl"
+    interruptible_sleep "$warm_pool_idle_ttl"
     [[ -d "$warm_pool_dir" ]] || exit 0
     host_lock acquire "$emulator_host_lock" "$BASHPID" "$lock_name" inf || exit
     should_reap="$(
@@ -1126,7 +1135,7 @@ release_warm_pool_devices() {
         warm_pool_stop_slot_emulator "$slot" "$leased_serial" || return
       fi
     fi
-    released_at="$(warm_pool_release_slot_file "$slot")"
+    released_at="$(warm_pool_release_slot_file "$slot")" || return
     if [[ -n "$released_at" ]]; then
       warm_pool_schedule_idle_reaper "$slot" "$leased_serial" "$released_at"
     fi

@@ -99,7 +99,7 @@ stop_emulator() {
   [[ "$owned_serial" =~ ^emulator-[0-9]+$ ]] || return 1
   expected_avd="$avd_name"
   if [[ -f "$state_dir/android-avd-name" ]]; then
-    expected_avd="$(<"$state_dir/android-avd-name")"
+    expected_avd="$(<"$state_dir/android-avd-name")" || return
   fi
   pid="$(emulator_pid "$owned_serial")"
   process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || return 0
@@ -327,7 +327,7 @@ avd_for_index() {
 select_avd() {
   index_avd="$(avd_for_index "$1")"
   avd_dir="$avd_home/$index_avd.avd"
-  snapshot_name="$(snapshot_name_for "$avd_dir/config.ini")"
+  snapshot_name="$(snapshot_name_for "$avd_dir/config.ini")" || return
   snapshot_dir="$avd_dir/snapshots/$snapshot_name"
   snapshot_ready="$avd_dir/$snapshot_name.ready"
 }
@@ -419,7 +419,7 @@ wait_for_emulator_boot() {
   await_boot "$device" || status=$?
   ((status != 0)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]] || return "$status"
   index="$(((${device#emulator-} - emulator_port) / 2))"
-  select_avd "$index"
+  select_avd "$index" || return
   if [[ -f "$snapshot_ready" ]]; then
     echo "qa: $device did not boot from snapshot $snapshot_name; the next start saves a new one" >&2
     rm -f "$snapshot_ready"
