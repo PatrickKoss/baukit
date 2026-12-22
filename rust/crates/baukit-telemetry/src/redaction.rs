@@ -2,7 +2,7 @@
 
 use std::{fmt, sync::LazyLock};
 
-use opentelemetry::{KeyValue, Value as OtelValue};
+use opentelemetry::{Array as OtelArray, KeyValue, Value as OtelValue, trace::Status};
 use opentelemetry_sdk::{
     Resource,
     error::OTelSdkResult,
@@ -114,19 +114,36 @@ fn redact_otel(attribute: KeyValue) -> KeyValue {
     }
     let value = match value {
         OtelValue::String(text) => OtelValue::from(scrub_text(text.as_str())),
+        OtelValue::Array(OtelArray::String(texts)) => OtelValue::Array(OtelArray::String(
+            texts
+                .iter()
+                .map(|text| scrub_text(text.as_str()).into())
+                .collect(),
+        )),
         other => other,
     };
     KeyValue::new(key, value)
 }
 
+fn redact_attributes(attributes: &mut Vec<KeyValue>) {
+    *attributes = std::mem::take(attributes)
+        .into_iter()
+        .map(redact_otel)
+        .collect();
+}
+
 fn redact_span(mut span: SpanData) -> SpanData {
-    span.attributes = span.attributes.into_iter().map(redact_otel).collect();
+    span.name = scrub_text(&span.name).into();
+    redact_attributes(&mut span.attributes);
     for event in &mut span.events.events {
         event.name = scrub_text(&event.name).into();
-        event.attributes = std::mem::take(&mut event.attributes)
-            .into_iter()
-            .map(redact_otel)
-            .collect();
+        redact_attributes(&mut event.attributes);
+    }
+    for link in &mut span.links.links {
+        redact_attributes(&mut link.attributes);
+    }
+    if let Status::Error { description } = &mut span.status {
+        *description = scrub_text(description).into();
     }
     span
 }
@@ -169,7 +186,7 @@ impl<E: SpanExporter> SpanExporter for RedactingExporter<E> {
 
 #[cfg(test)]
 mod tests {
-    use opentelemetry::trace::TracerProvider as _;
+    use opentelemetry::trace::{Link, Span as _, SpanContext, Tracer as _, TracerProvider as _};
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tracing_subscriber::{Registry, layer::SubscriberExt as _};
 
@@ -268,5 +285,63 @@ mod tests {
         assert!(!rendered.contains("s-1"), "{rendered}");
         assert!(!rendered.contains("private@example.com"), "{rendered}");
         provider.shutdown().expect("shutdown");
+    }
+
+    #[test]
+    fn otlp_export_scrubs_every_text_a_span_can_carry() {
+        const TEXT: &str = "no user private@example.com, password=hunter2";
+        let memory = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(RedactingExporter::new(memory.clone()))
+            .build();
+        let tracer = provider.tracer("redaction-test");
+        let list = || OtelValue::Array(OtelArray::String(vec![TEXT.into(), "kept".into()]));
+        let mut span = tracer
+            .span_builder(format!("import {TEXT}"))
+            .with_attributes([KeyValue::new("notes", list())])
+            .with_links(vec![Link::new(
+                SpanContext::empty_context(),
+                vec![KeyValue::new("cause", TEXT), KeyValue::new("token", "t-1")],
+                0,
+            )])
+            .start(&tracer);
+        span.add_event("retry", vec![KeyValue::new("notes", list())]);
+        span.set_status(Status::error(TEXT));
+        span.end();
+        let spans = memory.get_finished_spans().expect("spans");
+        let span = spans.first().expect("one span");
+
+        assert_eq!(
+            span.status,
+            Status::error("no user [REDACTED], password=[REDACTED]")
+        );
+        let exported = format!("{span:?}");
+        for private in ["private@example.com", "hunter2", "t-1"] {
+            assert!(!exported.contains(private), "{private} in {exported}");
+        }
+        assert!(exported.contains("kept"));
+    }
+
+    #[test]
+    fn otlp_export_scrubs_the_error_of_an_instrumented_function() {
+        #[tracing::instrument(err)]
+        fn sign_in() -> Result<(), String> {
+            Err("no user private@example.com, password=hunter2".to_owned())
+        }
+
+        let memory = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(RedactingExporter::new(memory.clone()))
+            .build();
+        let subscriber = Registry::default()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("redaction-test")));
+        crate::capture::with_capture(subscriber, || assert!(sign_in().is_err()));
+        let spans = memory.get_finished_spans().expect("spans");
+        let exported = format!("{:?}", spans.first().expect("one span"));
+
+        assert!(exported.contains("no user [REDACTED]"), "{exported}");
+        for private in ["private@example.com", "hunter2"] {
+            assert!(!exported.contains(private), "{private} in {exported}");
+        }
     }
 }
