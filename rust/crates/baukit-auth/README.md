@@ -767,8 +767,8 @@ session's token while that row stands:
   seconds, and an attempt that hangs costs its connection: it leaves the pool,
   and the background closes it once PostgreSQL answers. Until then it counts
   against the turns below, so a commit that hangs for ever cannot collect
-  connections. With a pool of 10, a process leaves at most 16 behind: two per
-  turn, and two of the answers below.
+  connections. With a pool of 10, a process leaves at most 17 behind: two per
+  turn, and three of the answers below.
 - An error that another attempt cannot help, such as a violated constraint, ends
   the attempts. The process keeps at most 256 tokens for the background and
   drops the ones above that with an error in the log. The browser still has the
@@ -776,8 +776,9 @@ session's token while that row stands:
 - Another refresh of the session waits up to a second for the result and then
   answers `503` with `Retry-After: 1`. The browser keeps its cookie.
 - While a process waits to store tokens, a task withdraws the challenges of its
-  reservations once a second. It keeps one connection of the pool for that, so
-  it needs no free one while the database is in trouble.
+  reservations once a second, within a second each time. In a pool of 5 or more
+  it keeps a connection for that. In a smaller one it takes a connection each
+  time and gives it back.
 - A request that waited for a second in vain challenges the reservation, and
   the requests after it look whether the owner answered. A look counts for at
   most 1.6 seconds, however long ago the last one was. So the 10 seconds of a
@@ -788,14 +789,19 @@ session's token while that row stands:
 - An owner stops answering when its process is gone, when it dropped the token,
   or when it alone cannot reach the database.
 - `BrowserSessionState::pending_rotations()` returns a handle whose `stored()`
-  waits until the tokens are stored. Await it on shutdown, after the listener
-  stopped and before the pool closes, for as long as the drain allows. A token
+  waits until the running refreshes ended and their tokens are stored. Await it
+  on shutdown for as long as the drain allows, at the same time as the
+  background tasks and before the pool closes. A task that hangs would use up
+  the drain otherwise. A token
   that is not stored when the process ends is lost, and so is one that the
   database does not take for the whole 5 minutes.
 
 A process shares its connection pool like this, and one connection always stays
-free if the pool has two or more. The answers take one more, for as long as
-tokens wait:
+free if the pool has two or more. While tokens wait, the answers keep one more
+if two are free, which a pool of 5 or more has by default. In a smaller pool
+they borrow the free one for a second at most, so a query of the product waits
+that long for a connection. With a single connection it waits for as long as a
+refresh takes, with its IdP call:
 
 | Turns | Share of `max_connections` | Without room for it |
 |---|---|---|
@@ -804,16 +810,17 @@ tokens wait:
 | Sign-ins and sign-outs that wait for a lock | a quarter, at least 1, while two connections stay free | they take the turns of refreshes |
 
 A live owner keeps its session through two outages of any length while requests
-wait for it, if the pool has three or more connections. These cases can still
-sign a user out: a third outage, an owner that alone cannot reach the database,
-product queries that hold every connection of the pool, a pool of one or two
-connections, and a failover to an asynchronous replica that loses the
-reservation or the token.
+wait for it, if the pool has two or more connections. It answers at most 1.3
+seconds and one round with the database after that is back, and the challenge
+stands two such gaps. These cases can still sign a user out: a third outage, an
+owner that alone cannot reach the database, product queries that hold every
+connection of the pool, a pool of one connection, a network that drops several
+idle connections of the pool without a reset, and a failover to an asynchronous
+replica that loses the reservation or the token.
 
 After a crash during the IdP call the session answers `503` to seven more
-requests. That takes about 14 seconds for a browser that comes back every 2
-seconds, 35 seconds for one that comes back every 5, and 105 seconds for one
-that comes back every 15.
+requests. That takes about 105 seconds for a client that comes back every 15
+seconds. In an app that leaves the retry to the user it takes seven tries.
 
 A sign-out, a sign-in or an erasure ends the session at any time, also while its
 token waits. The refresh then stores nothing. What happens to the new token at

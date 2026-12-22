@@ -12,11 +12,13 @@ the steps name. A product on 0.51.0 applies the 0.51.1 steps below first.
    product still builds, but a stop while the database is away can sign users out. Merge these parts from the
    fresh render:
    - `crates/<app>-bin/src/browser_session.rs`: call `state.pending_rotations()` before
-     `browser_session::router(state)` takes the state, and return the handle with the router.
+     `browser_session::router(state)` takes the state, and return the handle with the router. Copy
+     `end_background_work` with its test, and export it from `lib.rs`.
    - `crates/<app>-bin/src/compose.rs`: carry the handle to the binary in `ComposedApi.pending_rotations`.
-   - `crates/<app>-bin/src/bin/api.rs`: copy `store_pending_rotations`. Call it after the listeners and the
-     supervised tasks stopped and before the PostgreSQL pool closes. It awaits `stored()` through
-     `shutdown.run_during_drain`, so the wait ends with the drain budget.
+   - `crates/<app>-bin/src/bin/api.rs`: call `end_background_work` after the listeners stopped and before the
+     PostgreSQL pool closes, in place of the waits for `tasks.join()` and the erasure task. It waits for these
+     and for `stored()` at the same time and reports errors afterwards. A task that fails or never ends then
+     takes no time from the tokens, and the wait ends with the drain budget.
 
    [Sessions during a database outage](../guide/auth.md#sessions-during-a-database-outage) lists what still signs
    a user out.

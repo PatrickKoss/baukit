@@ -5,60 +5,66 @@ use sqlx::{Executor as _, PgConnection, PgPool, Postgres, pool::PoolConnection};
 use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
-use super::{Claim, pooled_transaction::PooledTransaction};
+use super::{AnswerShare, Claim, pooled_transaction::PooledTransaction};
 
-/// How long one round of answers may take.
-const ANSWER_LIMIT: Duration = Duration::from_secs(4);
-/// The connections that the answers of an instance use: one, and another when the database went
-/// silent on the first.
-const ANSWER_BACKENDS: usize = 2;
+/// How long one round of answers may take, with the wait for a connection. The next round starts at
+/// once after one that took that long, so an owner answers in less than two of them once the
+/// database is back.
+const ANSWER_LIMIT: Duration = Duration::from_secs(1);
+/// How much of it the kept connection gets. It may be dead, and nothing tells.
+const KEPT_LIMIT: Duration = Duration::from_millis(300);
+/// How long a connection without an answer counts. After that another one may be in the same place.
+const SILENT_ANSWER: Duration = Duration::from_mins(1);
 
-/// The connection that answers challenges. It stays out of the pool between the answers, so that
-/// they need no free one while the database is in trouble.
+/// What the task that answers challenges has of the pool.
 pub struct PostgresAnswers {
-    open: Option<PoolConnection<Postgres>>,
-    backends: Arc<Semaphore>,
-}
-
-impl Default for PostgresAnswers {
-    fn default() -> Self {
-        Self {
-            open: None,
-            backends: Arc::new(Semaphore::new(ANSWER_BACKENDS)),
-        }
-    }
+    share: AnswerShare,
+    kept: Option<PoolConnection<Postgres>>,
 }
 
 impl PostgresAnswers {
+    pub(super) const fn new(share: AnswerShare) -> Self {
+        Self { share, kept: None }
+    }
+
     /// See [`SessionStore::answer`](super::SessionStore::answer).
     pub(super) async fn send(
         &mut self,
         pool: &PgPool,
         open: &[Claim],
         released: &[Claim],
-    ) -> Result<bool, sqlx::Error> {
-        let backend = Arc::clone(&self.backends)
-            .try_acquire_owned()
-            .map_err(|_| sqlx::Error::PoolTimedOut)?;
-        let connection = match self.open.take() {
-            Some(connection) => connection,
-            None => pool.acquire().await?,
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        let round = async {
+            if let Some(kept) = self.kept.take() {
+                let answered = answer(kept, &self.share.backends, open, released);
+                if let Ok(Ok(answered)) = timeout(KEPT_LIMIT, answered).await {
+                    return Ok(answered);
+                }
+            }
+            let connection = pool.acquire().await?;
+            answer(connection, &self.share.backends, open, released).await
         };
-        let transaction = PooledTransaction::given_up_on_drop(connection, Arc::new(backend));
-        let (connection, gone) = timeout(ANSWER_LIMIT, answer(transaction, open, released))
+        let (connection, deleted) = timeout(ANSWER_LIMIT, round)
             .await
             .unwrap_or(Err(sqlx::Error::PoolTimedOut))?;
-        self.open = Some(connection);
-        Ok(gone)
+        self.kept = self.share.keeps_connection.then_some(connection);
+        Ok(deleted)
     }
 }
 
+/// Without room among the `backends` it leaves the database alone.
 async fn answer(
-    mut transaction: PooledTransaction,
+    connection: PoolConnection<Postgres>,
+    backends: &Arc<Semaphore>,
     open: &[Claim],
     released: &[Claim],
-) -> Result<(PoolConnection<Postgres>, bool), sqlx::Error> {
+) -> Result<(PoolConnection<Postgres>, Vec<Uuid>), sqlx::Error> {
+    let backend = Arc::clone(backends)
+        .try_acquire_owned()
+        .map_err(|_| sqlx::Error::PoolTimedOut)?;
+    let mut transaction = PooledTransaction::closed_on_drop(connection);
     transaction.begin().await?;
+    transaction.count_after_drop(Arc::new(backend), SILENT_ANSWER);
     let connection = transaction.connection()?;
     connection
         .execute(
@@ -67,8 +73,8 @@ async fn answer(
         )
         .await?;
     withdraw_challenges(connection, open).await?;
-    let gone = released.is_empty() || delete_reservations(connection, released).await?;
-    Ok((transaction.commit().await?, gone))
+    let deleted = delete_reservations(connection, released).await?;
+    Ok((transaction.commit().await?, deleted))
 }
 
 async fn withdraw_challenges(
@@ -98,28 +104,26 @@ async fn withdraw_challenges(
     Ok(())
 }
 
-/// Returns whether all of them are gone. One that another transaction holds stays.
+/// Returns the ids of the deleted rows. One that another transaction holds stays.
 async fn delete_reservations(
     connection: &mut PgConnection,
     claims: &[Claim],
-) -> Result<bool, sqlx::Error> {
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if claims.is_empty() {
+        return Ok(Vec::new());
+    }
     let (ids, owners) = keys(claims);
     sqlx::query_scalar(
-        "WITH released AS (
+        "DELETE FROM baukit_auth_browser_sessions WHERE id IN (
              SELECT row.id FROM baukit_auth_browser_sessions row
              JOIN unnest($1::uuid[], $2::bytea[]) AS claims (id, owner)
                  ON claims.id = row.id AND claims.owner = row.secret_hash
-         ), deleted AS (
-             DELETE FROM baukit_auth_browser_sessions WHERE id IN (
-                 SELECT row.id FROM baukit_auth_browser_sessions row
-                 WHERE row.id IN (SELECT id FROM released) FOR UPDATE SKIP LOCKED
-             ) RETURNING id
-         )
-         SELECT (SELECT count(*) FROM released) = (SELECT count(*) FROM deleted)",
+             FOR UPDATE OF row SKIP LOCKED
+         ) RETURNING id",
     )
     .bind(ids)
     .bind(owners)
-    .fetch_one(connection)
+    .fetch_all(connection)
     .await
 }
 

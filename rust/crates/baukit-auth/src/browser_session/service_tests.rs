@@ -14,7 +14,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use super::super::{
     idp::{IdpError, TokenSet},
     ring_tests::memory_keys,
-    store::{Backend, Claim, TimedRow},
+    store::{AnswerShare, Backend, Claim, TimedRow},
 };
 use super::*;
 
@@ -137,8 +137,15 @@ impl SessionStore for StubStore {
 
     type Answers = ();
 
-    async fn answer(&self, (): &mut (), _: &[Claim], _: &[Claim]) -> Result<bool, sqlx::Error> {
-        Ok(true)
+    fn answers(&self, _: AnswerShare) {}
+
+    async fn answer(
+        &self,
+        (): &mut (),
+        _: &[Claim],
+        _: &[Claim],
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        Ok(Vec::new())
     }
 
     async fn begin_bounded(

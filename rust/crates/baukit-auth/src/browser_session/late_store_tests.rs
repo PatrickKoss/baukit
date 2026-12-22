@@ -194,6 +194,83 @@ async fn refreshes_that_wait_for_the_idp_do_not_delay_a_late_store() -> TestResu
     Ok(())
 }
 
+/// Every refresh turn but the one that the token needs waits for the IdP, and the token's commits
+/// fail for a while.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_late_store_leaves_a_connection_of_a_small_pool_to_others() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    for connections in 1..=5 {
+        let pool = pool_of(connections, postgres.connection_url()).await?;
+        let site = on_postgres(&pool).await?;
+        let cookie = site.sign_in(None).await?;
+        let other = site.sign_in(None).await?;
+        let before = successors(&pool).await?;
+        fail_postgres_commits(&pool, 6).await?;
+        let (status, _) = site.refresh(&cookie).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let held = if connections >= 3 {
+            site.idp.hold(Hold::Before);
+            let refreshing = site.start_refresh(&other);
+            site.idp.entered.notified().await;
+            Some(refreshing)
+        } else {
+            None
+        };
+
+        let mut longest = Duration::ZERO;
+        let started = std::time::Instant::now();
+        while successors(&pool).await? == before {
+            let asked = std::time::Instant::now();
+            drop(pool.acquire().await?);
+            longest = longest.max(asked.elapsed());
+            let waited = started.elapsed();
+            assert!(
+                waited < Duration::from_secs(15),
+                "{connections}: {waited:?}"
+            );
+            sleep(POLL).await;
+        }
+        assert!(
+            longest < Duration::from_secs(1),
+            "{connections}: {longest:?}"
+        );
+
+        if let Some(held) = held {
+            site.idp.released.notify_one();
+            assert_eq!(held.await??.0, StatusCode::OK);
+        }
+        assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_attempt_that_waits_for_a_lock_ends_on_the_server() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    site.sign_in(None).await?;
+    let head: Uuid = sqlx::query_scalar("SELECT id FROM baukit_auth_browser_sessions")
+        .fetch_one(&pool)
+        .await?;
+    let access = SessionAccess::Presented(head);
+    let _holder = site.store.begin(&access).await?;
+    let backend = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await?);
+
+    let attempt = site.store.begin_bounded(&access, backend);
+
+    let ended = tokio::time::timeout(Duration::from_secs(6), attempt).await?;
+    assert!(ended.is_err(), "another transaction has the lock");
+    eventually("the server gave up", || async {
+        Ok(waiting_in(&pool).await? == 0)
+    })
+    .await
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_error_that_stays_gives_the_reservation_back() -> TestResult {

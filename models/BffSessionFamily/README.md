@@ -19,7 +19,7 @@ before it. Settles F-11 and F-27.
 | `StoreAbandoned` | `store_again` finds the family ended (`Held::Ended`), stores nothing and revokes the new token at the IdP, unless `signed_in_since` finds a newer family of the user |
 | `Look`, `Window`, `Proves` | `reserve`: a request finds the reservation of another one and challenges it, or takes 1.6 s at most (`LOOK_PROVES`) off the challenge that stands. `CHALLENGE_WINDOW` (10 s) is 7 such looks, and the one after them takes over. Looks need the database, so the window does not pass while it is away |
 | `Answer` | `answer_challenges`: the task that withdraws the challenges of this instance's reservations |
-| `Tick`, `age`, `waited` | time between two looks, and the time in which an owner could have answered |
+| `Tick`, `age`, `waited`, `AnswerTicks` | time between two looks, the time in which an owner could have answered, and the most that it needs. An owner answers at most 1.3 s and one round with the database after that is back (`ANSWER_LIMIT` and `KEPT_LIMIT` in `store/answers.rs`), less than the 1.6 s of a look, so one tick |
 | `GoAway`, `ComeBack`, `Outages` | the database stops and starts to answer |
 | `PutBack` | `release`: the second owner did not reach the IdP, so the first owner's reservation stands again with a fresh window |
 | `nextFam` | the user's next family, and whether this one ended the IdP session that single sign-on lets the two share |
@@ -91,7 +91,7 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 | `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
 | `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
 | `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut` |
-| `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length. Three outages in one challenge fail |
+| `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length and `AnswerTicks = 1`. Three outages in one challenge fail. With 2 ticks one outage passes and two fail, and with 3 ticks one fails |
 | `BffSessionFamily_dead_owner_fixed.cfg` | pass: `DeadOwnerIsReplaced` with `ProcessDies` and an outage. Two rows and `Window = 3` keep it at half a minute |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
 
@@ -123,8 +123,9 @@ nobody has it.
 An owner that is alive answers. The database can be away for longer than the window, so elapsed time does not show
 that an owner is dead. A look takes at most 1.6 s off the challenge, however long ago the last one was, and only a
 look that commits counts. While the database answers, the owner's task withdraws the challenge once a second. So a
-challenge lapses only when seven looks and the takeover reach the database in a row and no answer does. The owner needs one tick
-of a reachable database to answer. `Window = 7` stands two outages in one challenge and not three.
+challenge lapses only when seven looks and the takeover reach the database in a row and no answer does. The owner
+needs one tick of a reachable database to answer. `Window = 7` stands two outages in one challenge and not three.
+An owner that needed two ticks would stand only one.
 
 A takeover from an owner that lives needs more than that. The owner keeps token 2 then, and stores it when nobody
 rotated the head in between. When the second request did not reach the IdP, `PutBack` gives the reservation back to

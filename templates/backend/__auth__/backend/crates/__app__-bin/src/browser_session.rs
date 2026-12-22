@@ -13,8 +13,11 @@ use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
     StoreBrowserSessionRateLimiter,
 };
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
+use baukit_telemetry::tracing;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use tokio::task::JoinHandle;
 
 use crate::BrowserSessionKeys;
 
@@ -198,6 +201,35 @@ pub async fn browser_session_router(
     Ok(Some((browser_session::router(state), pending)))
 }
 
+/// Ends the supervised tasks and the erasure on shutdown and waits for the refreshed tokens in
+/// `stored` meanwhile, so that a task that fails or never ends takes no time from them.
+///
+/// # Errors
+///
+/// Returns the error of the tasks or the erasure once all three ended or the drain budget is over.
+pub async fn end_background_work<T, E: Error + 'static>(
+    shutdown: &ShutdownToken,
+    tasks: TaskSupervisor,
+    erasure: JoinHandle<Result<T, E>>,
+    stored: Option<impl Future<Output = ()>>,
+) -> Result<(), Box<dyn Error>> {
+    let stored = async {
+        if let Some(stored) = stored
+            && shutdown.run_during_drain(stored).await.is_err()
+        {
+            tracing::warn!("stopping while refreshed sessions are not stored");
+        }
+    };
+    let (tasks, erasure, ()) = tokio::join!(
+        shutdown.run_during_drain(tasks.join()),
+        shutdown.run_during_drain(erasure),
+        stored
+    );
+    tasks??;
+    erasure???;
+    Ok(())
+}
+
 fn rate_limiter(
     store: Option<RedisRateLimitStore>,
     options: &RateLimitOptions,
@@ -220,7 +252,38 @@ fn rate_limiter(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        convert::Infallible,
+        future::pending,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    use baukit_runtime::RestartPolicy;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_task_that_never_ends_does_not_keep_a_token_from_being_stored() {
+        let shutdown = ShutdownToken::new(Duration::from_millis(500));
+        let mut tasks = TaskSupervisor::new(shutdown.clone());
+        tasks.spawn("never ends", RestartPolicy::FailProcess, pending);
+        let erasure = tokio::spawn(async { Ok::<_, Infallible>(()) });
+        let stored = Arc::new(AtomicBool::new(false));
+        let token = Arc::clone(&stored);
+        let store = async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            token.store(true, Ordering::SeqCst);
+        };
+        shutdown.trigger();
+
+        let ended = end_background_work(&shutdown, tasks, erasure, Some(store)).await;
+
+        assert!(ended.is_err(), "the task did not end");
+        assert!(stored.load(Ordering::SeqCst));
+    }
 
     fn enabled() -> BrowserSessionSettings {
         BrowserSessionSettings {

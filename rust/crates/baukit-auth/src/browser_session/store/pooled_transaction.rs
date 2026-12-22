@@ -19,7 +19,15 @@ pub(in crate::browser_session) type Backend = Arc<OwnedSemaphorePermit>;
 pub struct PooledTransaction {
     /// `None` once the transaction ended.
     connection: Option<PoolConnection<Postgres>>,
-    given_up_as: Option<Backend>,
+    on_drop: OnDrop,
+}
+
+/// What a drop does with the connection of an open transaction.
+enum OnDrop {
+    RollBack,
+    Close,
+    /// Closes it once the database answers, or after the limit. The backend counts it until then.
+    CloseAfterAnswer(Backend, Duration),
 }
 
 impl PooledTransaction {
@@ -27,8 +35,22 @@ impl PooledTransaction {
     pub(super) const fn new(connection: PoolConnection<Postgres>) -> Self {
         Self {
             connection: Some(connection),
-            given_up_as: None,
+            on_drop: OnDrop::RollBack,
         }
+    }
+
+    /// A drop closes the connection, for a transaction that the database may not have begun.
+    pub(super) const fn closed_on_drop(connection: PoolConnection<Postgres>) -> Self {
+        Self {
+            connection: Some(connection),
+            on_drop: OnDrop::Close,
+        }
+    }
+
+    /// From now on a drop leaves the `backend` taken until the database is done with the
+    /// connection, or was `silent` for that long.
+    pub(super) fn count_after_drop(&mut self, backend: Backend, silent: Duration) {
+        self.on_drop = OnDrop::CloseAfterAnswer(backend, silent);
     }
 
     /// A drop frees the connection's place in the pool at once. The `backend` counts it until the
@@ -39,7 +61,7 @@ impl PooledTransaction {
     ) -> Self {
         Self {
             connection: Some(connection),
-            given_up_as: Some(backend),
+            on_drop: OnDrop::CloseAfterAnswer(backend, SILENT_BACKEND),
         }
     }
 
@@ -79,21 +101,21 @@ impl Drop for PooledTransaction {
             drop(connection.detach());
             return;
         };
-        match self.given_up_as.take() {
-            Some(backend) => {
-                runtime.spawn(
-                    close_after_answer(connection.detach(), backend).instrument(Span::none()),
-                );
+        match std::mem::replace(&mut self.on_drop, OnDrop::Close) {
+            OnDrop::Close => drop(connection.detach()),
+            OnDrop::CloseAfterAnswer(backend, silent) => {
+                let closed = close_after_answer(connection.detach(), backend, silent);
+                runtime.spawn(closed.instrument(Span::none()));
             }
-            None => {
+            OnDrop::RollBack => {
                 runtime.spawn(roll_back(connection).in_current_span());
             }
         }
     }
 }
 
-async fn close_after_answer(mut connection: PgConnection, backend: Backend) {
-    if tokio::time::timeout(SILENT_BACKEND, connection.ping())
+async fn close_after_answer(mut connection: PgConnection, backend: Backend, silent: Duration) {
+    if tokio::time::timeout(silent, connection.ping())
         .await
         .is_err()
     {

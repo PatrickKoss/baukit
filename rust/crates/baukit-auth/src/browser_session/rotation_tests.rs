@@ -140,20 +140,8 @@ impl Database for InMemory {
     }
 
     fn store(&self) -> Result<MemoryStore, TestError> {
-        Ok(MemoryStore {
-            rows: Arc::clone(&self.rows),
-            failing_commits: Arc::default(),
-            lost_commits: Arc::default(),
-            hanging_commits: Arc::default(),
-            slow_commits: Arc::default(),
-            failing_answers: AtomicUsize::default(),
-            silent: Arc::default(),
-            clock: Arc::new(FakeClock::new()),
-            away: Arc::default(),
-            connections: connection_pool(),
-            ring: self.keys.clone(),
-            keys: ring_tests::keys(self.keys.clone())?,
-        })
+        let clock = Arc::new(FakeClock::new());
+        MemoryStore::on(Arc::clone(&self.rows), clock, self.keys.clone())
     }
 }
 

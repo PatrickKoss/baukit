@@ -5,7 +5,11 @@ use tokio::{
     time::Instant,
 };
 
-use super::{config::BrowserSessionConfigError, service::SessionError, store::Backend};
+use super::{
+    config::BrowserSessionConfigError,
+    service::SessionError,
+    store::{AnswerShare, Backend},
+};
 
 /// How long a request waits for its turn, the same as a request in `baukit-http`'s queue.
 pub(crate) const QUEUE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -17,14 +21,19 @@ const BACKENDS_PER_TURN: usize = 2;
 /// The most rotated refresh tokens that wait in memory for the database at the same time.
 pub(crate) const MAX_LATE_STORES: u32 = 256;
 
+/// The answers to challenges that the database works on at the same time. An outage leaves at most
+/// one of them silent, so an instance still answers after two outages.
+pub(crate) const MAX_ANSWERS: usize = 3;
+
 /// Bounds the session requests that hold a database connection while they wait for something else.
-/// Together they leave a connection for the answers to challenges, and another one from a pool of
-/// five on.
+/// Together they leave a connection free in every pool of two or more. The answers to challenges
+/// keep one only where another stays free, and else borrow the free one for a second at most.
 pub(crate) struct ConnectionLimits {
     refreshes: Stores,
     lock_waits: Arc<Semaphore>,
     late_stores: Stores,
     late_places: Arc<Semaphore>,
+    answers: AnswerShare,
 }
 
 /// The turns of the attempts that store a rotated token.
@@ -82,8 +91,12 @@ impl ConnectionLimits {
         let refreshes = Stores::new(limit);
         let spare = connections.saturating_sub(limit).saturating_sub(1);
         let late_stores = (connections / 5).max(1).min(spare);
-        let unused = (spare - late_stores).saturating_sub(1);
-        let lock_waits = (connections / 4).max(1).min(unused);
+        let unused = spare - late_stores;
+        let lock_waits = (connections / 4).max(1).min(unused.saturating_sub(1));
+        let answers = AnswerShare {
+            backends: Arc::new(Semaphore::new(MAX_ANSWERS)),
+            keeps_connection: unused > lock_waits,
+        };
         Ok(Self {
             lock_waits: match lock_waits {
                 0 => Arc::clone(&refreshes.turns),
@@ -95,6 +108,7 @@ impl ConnectionLimits {
             },
             refreshes,
             late_places: turns(MAX_LATE_STORES),
+            answers,
         })
     }
 
@@ -112,6 +126,11 @@ impl ConnectionLimits {
     /// A place among the [`MAX_LATE_STORES`], or `None` when all are taken.
     pub(crate) fn late_place(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.late_places).try_acquire_owned().ok()
+    }
+
+    /// The share of the task that answers challenges, the same for each task of the instance.
+    pub(crate) fn answers(&self) -> AnswerShare {
+        self.answers.clone()
     }
 
     /// Waits for the turn of an attempt to store a token late. The caller keeps its place in the
@@ -181,8 +200,8 @@ mod tests {
     }
 
     #[test]
-    fn all_limits_together_leave_a_connection_for_answers_and_another_one() {
-        for connections in 3..=100 {
+    fn all_limits_together_leave_a_connection_free() {
+        for connections in 2..=100 {
             for configured in std::iter::once(None).chain((1..connections).map(Some)) {
                 let limits = ConnectionLimits::new(configured, connections).expect("limits");
                 let mut used = limits.refreshes.turns.available_permits();
@@ -191,15 +210,16 @@ mod tests {
                         used += turns.available_permits();
                     }
                 }
+                let case = format!("{configured:?} of {connections}");
                 let free = usize::try_from(connections).expect("connections") - used;
-                let wanted = if configured.is_none() && connections >= 5 {
-                    2
-                } else {
-                    1
-                };
-                assert!(free >= wanted, "{configured:?} of {connections}");
+                assert!(free >= 1, "{case}");
+                let keeps = limits.answers().keeps_connection;
+                assert_eq!(keeps, free >= 2, "{case}");
+                assert!(keeps || configured.is_some() || connections < 5, "{case}");
             }
         }
+        let limits = ConnectionLimits::new(None, 1).expect("limits");
+        assert!(!limits.answers().keeps_connection);
     }
 
     #[tokio::test(start_paused = true)]

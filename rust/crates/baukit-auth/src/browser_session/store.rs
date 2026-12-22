@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32};
+use std::{fmt, num::NonZeroU32, sync::Arc};
 
 use baukit_core::{
     maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
@@ -10,6 +10,7 @@ use baukit_credential_vault::managed::{
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{Executor as _, PgExecutor, PgPool};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::crypto::SealedTokens;
@@ -82,6 +83,15 @@ pub struct Claim {
     pub(crate) unchallenged: Timestamp,
 }
 
+/// What the answers to challenges may use of the connections.
+#[derive(Clone)]
+pub struct AnswerShare {
+    /// Counts the answers that the database works on.
+    pub(crate) backends: Arc<Semaphore>,
+    /// Whether one connection may stay out of the pool between the answers.
+    pub(crate) keeps_connection: bool,
+}
+
 /// Which sessions a transaction works on.
 #[derive(Clone)]
 pub enum SessionAccess {
@@ -131,17 +141,21 @@ pub trait SessionStore: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 
     /// The connection that answers challenges, once it is open.
-    type Answers: Default + Send;
+    type Answers: Send;
+
+    /// Starts to answer with that share of the connections.
+    fn answers(&self, share: AnswerShare) -> Self::Answers;
 
     /// Withdraws the challenges of the `open` claims and deletes the `released` ones, without any
-    /// lock of a family. It returns whether the released ones are gone. It commits without waiting
-    /// for a replica, and the server ends it soon when it cannot go on.
+    /// lock of a family. It returns the ids of the deleted ones. It commits without waiting for a
+    /// replica, because one that hangs would keep the owner from answering. It fails after a
+    /// second, and the server ends the statements soon when they cannot go on.
     fn answer(
         &self,
-        connection: &mut Self::Answers,
+        answers: &mut Self::Answers,
         open: &[Claim],
         released: &[Claim],
-    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send;
+    ) -> impl Future<Output = Result<Vec<Uuid>, sqlx::Error>> + Send;
 
     /// Like [`Self::begin`], but the server ends the wait for the locks after a while. Dropping
     /// the transaction without `commit` frees its connection at once and does not wait for the
@@ -164,13 +178,17 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
     type Transaction = S::Transaction;
     type Answers = S::Answers;
 
+    fn answers(&self, share: AnswerShare) -> Self::Answers {
+        S::answers(self, share)
+    }
+
     fn answer(
         &self,
-        connection: &mut Self::Answers,
+        answers: &mut Self::Answers,
         open: &[Claim],
         released: &[Claim],
-    ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send {
-        S::answer(self, connection, open, released)
+    ) -> impl Future<Output = Result<Vec<Uuid>, sqlx::Error>> + Send {
+        S::answer(self, answers, open, released)
     }
 
     fn begin_bounded(
@@ -312,13 +330,17 @@ impl SessionStore for PostgresSessionStore {
     type Transaction = PostgresSessionTransaction;
     type Answers = PostgresAnswers;
 
+    fn answers(&self, share: AnswerShare) -> PostgresAnswers {
+        PostgresAnswers::new(share)
+    }
+
     async fn answer(
         &self,
-        connection: &mut PostgresAnswers,
+        answers: &mut PostgresAnswers,
         open: &[Claim],
         released: &[Claim],
-    ) -> Result<bool, sqlx::Error> {
-        connection.send(&self.pool, open, released).await
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        answers.send(&self.pool, open, released).await
     }
 
     async fn begin_bounded(
