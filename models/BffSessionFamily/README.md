@@ -12,15 +12,19 @@ before it. Settles F-11 and F-27.
 | `Begin` | `reserve`: `store.begin()`, which takes the family's advisory lock, and `locked_match` (row lock on the cookie's row) |
 | `Replay` | `replay`: a rotated row gets the head's grace access token and no cookie while the head is within `GRACE_WINDOW` and no newer cookie was used. With a newer cookie used, or past `LOST_RESPONSE_CAP`, the family is revoked, locally and at the IdP. `RecoverHead` is the case in between, see below |
 | `IdpRefresh` | `rotate_at_idp`: `reserve` commits the reservation, `hold` takes the locks again, and `idp.refresh(refresh_token)` runs inside that transaction; `InvalidGrant` revokes the family (`end_refused`) |
-| `pending`, `MayReserve` | the reservation row of the head: `crypto::reservation_id`, `Reservation`. `Lost` is one whose process is gone, which lapses `CHALLENGE_WINDOW` (10 s) after a challenge |
+| `pending`, `MayReserve` | the reservation row of the head: `crypto::reservation_id`, `Reservation`. `Lost` is one whose process is gone |
 | `BackOff` | `reserve` finds another request's reservation: it ends its transaction and looks again, for up to a second, and then answers `503` |
 | `CommitStore` | `store`: insert successor, `mark_rotated`, `mark_presented`, delete the reservation, commit, `Set-Cookie`. After a failure `store_again` runs it, once `hold` took the locks and found the family alive |
 | `StoreFailed` | the commit or a statement before it fails after the IdP rotated. The request keeps the new token and tries again |
 | `StoreAbandoned` | `store_again` finds the family ended (`Held::Ended`), stores nothing and revokes the new token at the IdP, unless `signed_in_since` finds a newer family of the user |
-| `Lapse` | the reservation of an owner that is alive but did not answer a challenge in time. The owner still has the token and stores it when the head is unrotated (`Lapsed::TakeUnrotated`) |
+| `Look`, `Window`, `Proves` | `reserve`: a request finds the reservation of another one and challenges it, or takes 1.6 s at most (`LOOK_PROVES`) off the challenge that stands. `CHALLENGE_WINDOW` (10 s) is 7 such looks, and the one after them takes over. Looks need the database, so the window does not pass while it is away |
+| `Answer` | `answer_challenges`: the task that withdraws the challenges of this instance's reservations |
+| `Tick`, `age`, `waited` | time between two looks, and the time in which an owner could have answered |
+| `GoAway`, `ComeBack`, `Outages` | the database stops and starts to answer |
+| `PutBack` | `release`: the second owner did not reach the IdP, so the first owner's reservation stands again with a fresh window |
 | `nextFam` | the user's next family, and whether this one ended the IdP session that single sign-on lets the two share |
 | `SignInAgain` | `exchange` without this family's cookie, after a sign-out, a reuse or an erasure ended the family |
-| `Crash` | the process dies between the IdP rotation and the commit, or gives up after `LOST_RESPONSE_CAP` |
+| `Crash` | the process dies between the IdP rotation and the commit, or gives up after `LOST_RESPONSE_CAP`. `answering` ends with it |
 | `CancelAfterRotate` | the request future dropped (client disconnect) after the IdP rotated |
 | `GraceLapse` | the 10 s grace passing |
 | `used` | `was_presented` of a row: a refresh with its cookie got an access token |
@@ -42,7 +46,7 @@ model keeps only `nextFam` of it and assumes that both share one IdP session. A 
 but the revoked rows dropped their sealed copy, so nothing can send it any more.
 
 Not modelled: a presentation that fails because the IdP is down, which the service doesn't mark as used, `erase_subject_browser_sessions` (see below), and the purge of a family whose idle or absolute lifetime ended, because the
-model has no clock.
+model has no clock for them.
 
 `erase_subject_browser_sessions` waits for the open transactions of the subject, also for one that is open during the
 IdP call, and then deletes the rows (`erasure_tests.rs`). It does not wait for a request that has no transaction open,
@@ -69,6 +73,9 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
   between a failed commit and its retry.
 - `NextFamilyStays`: a request of the ended family does not revoke the IdP session that the next family uses.
 - `PurgeKeepsLiveFamily`: rows go only after a revocation or a logout.
+- `LiveOwnerKeepsHead` (`_outages_fixed`): no request takes over the head of an owner that lives.
+- `DeadOwnerIsReplaced` (`_dead_owner_fixed`, a liveness property): the reservation of a dead process does not
+  stand for ever while a browser asks.
 
 ## Configs
 
@@ -84,6 +91,8 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 | `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
 | `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
 | `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut` |
+| `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length. Three outages in one challenge fail |
+| `BffSessionFamily_dead_owner_fixed.cfg` | pass: `DeadOwnerIsReplaced` with `ProcessDies` and an outage. Two rows and `Window = 3` keep it at half a minute |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
 
 Tabs t1 to t3, up to 5 rows, or 4 with a failed commit or a crash. `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass.
@@ -111,14 +120,19 @@ token 1. If the IdP had rotated, that refresh logs the user out, so `BffSessionF
 `HonestNeverLoggedOut` out. After a crash and a logout, token 2 stays valid at the IdP until it expires, but
 nobody has it.
 
-An owner that is alive but cannot reach the database for the 10 seconds after a challenge loses its reservation
-the same way (`Lapse`), but keeps token 2. If nobody rotated the head by the time it comes back, it stores the
-token.
+An owner that is alive answers. The database can be away for longer than the window, so elapsed time does not show
+that an owner is dead. A look takes at most 1.6 s off the challenge, however long ago the last one was, and only a
+look that commits counts. While the database answers, the owner's task withdraws the challenge once a second. So a
+challenge lapses only when seven looks and the takeover reach the database in a row and no answer does. The owner needs one tick
+of a reachable database to answer. `Window = 7` stands two outages in one challenge and not three.
 
-Not modelled: an IdP call of the second owner that fails without reaching the IdP. `release` puts the first
-owner's reservation back then, so the state is the one before `Lapse`. Not modelled either: a sign-in on another device
+A takeover from an owner that lives needs more than that. The owner keeps token 2 then, and stores it when nobody
+rotated the head in between. When the second request did not reach the IdP, `PutBack` gives the reservation back to
+the first owner.
+
+Not modelled: a sign-in on another device
 before this family ended, and a sign-in whose commit comes after `StoreAbandoned` although its IdP login came
-before. In the last case the revocation can end the new session. The model has no clock and no `503`: a tab that
+before. In the last case the revocation can end the new session. The model has no `503`: a tab that
 backed off is `idle` and may begin again.
 
 `pending_rotation_tests.rs` checks the same in the code, in memory and on PostgreSQL.
