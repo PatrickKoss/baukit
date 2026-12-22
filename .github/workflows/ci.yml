@@ -1346,6 +1346,11 @@ jobs:
         run: |
           corepack pnpm --dir typescript install --frozen-lockfile
           corepack pnpm --dir typescript --filter @baukit/auth-node exec playwright install-deps chromium
+      - name: Allow unprivileged user namespaces for the browser's network
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - env:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"

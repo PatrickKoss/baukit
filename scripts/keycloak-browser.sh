@@ -99,15 +99,15 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
         sh scripts/test-keycloak-theme-patches.sh
 ) | tee "$log"
 
-KEYCLOAK_26_8_2_URL=""
-if [[ -f "$keep_info" ]]; then
-    # shellcheck source=/dev/null
-    source "$keep_info"
-fi
+# shellcheck source=/dev/null
+source "$keep_info"
 
+# Chromium aborts requests with ERR_NETWORK_CHANGED when another lane or gate creates or removes a
+# Docker network, so this browser gets a network of its own.
 BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_2_URL" \
 BAUKIT_KEYCLOAK_ADMIN=admin \
 BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \
+    python3 scripts/loopback_relay.py --port "${KEYCLOAK_26_8_2_URL##*:}" -- \
     node "$auth_node/scripts/keycloak-conformance.mjs"
 
 scenarios=$(grep -c '^PASS .*' "$log")
