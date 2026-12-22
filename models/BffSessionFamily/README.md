@@ -13,7 +13,8 @@ before it. Settles F-11 and F-27.
 | `Replay` | `replay`: a rotated row gets the head's grace access token and no cookie while the head is within `GRACE_WINDOW` and no newer cookie was used. With a newer cookie used, or past `LOST_RESPONSE_CAP`, the family is revoked, locally and at the IdP. `RecoverHead` is the case in between, see below |
 | `IdpRefresh` | `rotate_at_idp`: `reserve` commits the reservation, `hold` takes the locks again, and `idp.refresh(refresh_token)` runs inside that transaction; `InvalidGrant` revokes the family (`end_refused`) |
 | `pending`, `MayReserve` | the reservation row of the head: `crypto::reservation_id`, `Reservation`. `Lost` is one whose process is gone |
-| `BackOff` | `reserve` finds another request's reservation: it ends its transaction and looks again, for up to a second, and then answers `503` |
+| `BackOff`, `LookAgain` | `reserve` finds another request's reservation: it ends its transaction, waits 25 ms and looks again, for up to a second, and then answers `503`. `presented` keeps the cookie that it brought |
+| `GiveWay` | `replay` with `Look::Again`: the cookie cannot rotate any more, because a newer one was used or the cap passed while the request waited. It answers `503` (`RotationPending`) and revokes nothing |
 | `CommitStore` | `store`: insert successor, `mark_rotated`, `mark_presented`, delete the reservation, commit, `Set-Cookie`. After a failure `store_again` runs it, once `hold` took the locks and found the family alive |
 | `StoreFailed` | the commit or a statement before it fails after the IdP rotated. The request keeps the new token and tries again |
 | `StoreAbandoned` | `store_again` finds the family ended (`Held::Ended`), stores nothing and revokes the new token at the IdP, unless `signed_in_since` finds a newer family of the user |
@@ -74,6 +75,8 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 - `NextFamilyStays`: a request of the ended family does not revoke the IdP session that the next family uses.
 - `PurgeKeepsLiveFamily`: rows go only after a revocation or a logout.
 - `LiveOwnerKeepsHead` (`_outages_fixed`): no request takes over the head of an owner that lives.
+- `ReuseEndsFamily` (`_copied_cookie_fixed` and `_crash_fixed`, an action property): a first look at a cookie after
+  a newer one was used ends the family.
 - `DeadOwnerIsReplaced` (`_dead_owner_fixed`, a liveness property): the reservation of a dead process does not
   stand for ever while a browser asks.
 
@@ -90,6 +93,7 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 | `BffSessionFamily_copied_cookie_fixed.cfg` | pass: the same with `CopiedCookies` on, so somebody refreshes with copies of any cookie. Without `HonestNeverLoggedOut`, because a thief who takes over the head makes the browser's cookie a reuse |
 | `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
 | `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
+| `BffSessionFamily_one_look_current.cfg` | violation of `HonestNeverLoggedOut`: a request that waited treats its cookie as one that just arrived (`Design = "one_look"`) |
 | `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut` |
 | `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length and `AnswerTicks = 1`. Three outages in one challenge fail. With 2 ticks one outage passes and two fail, and with 3 ticks one fails |
 | `BffSessionFamily_dead_owner_fixed.cfg` | pass: `DeadOwnerIsReplaced` with `ProcessDies` and an outage. Two rows and `Window = 3` keep it at half a minute |
@@ -133,11 +137,27 @@ the first owner.
 
 Not modelled: a sign-in on another device
 before this family ended, and a sign-in whose commit comes after `StoreAbandoned` although its IdP login came
-before. In the last case the revocation can end the new session. The model has no `503`: a tab that
-backed off is `idle` and may begin again.
+before. In the last case the revocation can end the new session. A `503` after the last poll is
+no step of its own: a tab that is `waiting` may begin again.
 
 `pending_rotation_tests.rs` checks the same in the code, in memory and on PostgreSQL.
 `tabs_that_race_a_failed_commit_stay_signed_in_at_keycloak` runs the schedule against Keycloak.
+
+## A newer cookie used while a request waits
+
+`Design = "one_look"` models the code between the reservation and `GiveWay`. Tabs t1 and t2 refresh with cookie 1. t1
+reserves the head, and t2 waits without a lock. t1 stores row 2, and the browser uses cookie 2 at once. t2 looks
+again, finds that its cookie 1 was replaced and cookie 2 used, and revokes the family. Without a failed commit the
+wait lasts from the commit of the reservation until the IdP answered. The model takes those two in one step, so its
+schedule has a failed commit in between.
+
+t2 brought cookie 1 before anybody used cookie 2, which its first look shows. So a later look of the same request
+cannot find a reuse. It gives way and gets nothing. A thief who sends a copy at the same moment gets the same `503`,
+and the next request with that copy ends the family. `second_look_tests.rs` checks both.
+
+A request that is held up before its first look has nothing to show that. When a newer cookie was used by then, its
+cookie is a reuse, as it was before the reservation existed. `Begin` takes the browser's cookie in the step that locks,
+so the model leaves that out, as `LateDelivery` leaves out its counterpart in the browser.
 
 ## Lost response after commit
 
@@ -226,6 +246,9 @@ which the driver calls too. Lines carry the family id in `args.family`, and
 | Event | Model action | Emitted by `SessionTrace` | `args` | `state` |
 |---|---|---|---|---|
 | `Begin` | `Begin(t)` | `refresh_detached` once the refresh resolved, before its `Replay` or `IdpRefresh` | `family`, `tab` | `cookie` and `nrows`, when known |
+| `BackOff` | `BackOff(t)` | `reserve`, after `Begin`, at the first wait of a refresh. Later polls that wait again log nothing | `family`, `tab` | none |
+| `LookAgain` | `LookAgain(t)` | in place of `Begin`, before the next event of a refresh that waited | `family`, `tab` | none |
+| `GiveWay` | `GiveWay(t)` | `replay`, when a refresh that waited cannot rotate its cookie any more | `family`, `tab` | none |
 | `Replay` | `Replay(t)` | `replay`: a grace replay (`access`) or a revoke after a reuse or past the cap (`loggedOut`, after the commit) | `family`, `tab` | `access`, `loggedOut` |
 | `IdpRefresh` | `IdpRefresh(t)` | after `idp.refresh` returns, or after `invalid_grant` revoked the family | `family`, `tab` | `idpCur` (driver only), `loggedOut` |
 | `CommitStore` | `CommitStore(t, d)` | after the rotation committed | `family`, `tab` | `nrows`, and `delivered` and `cookie` from the driver |
@@ -267,6 +290,8 @@ the trace has tabs t1 and t2. The trace config sets `GraceCanLapse = TRUE`.
 
 `bff_session_failed_commit_trace_matches_the_model` lets the commit after the IdP rotation fail while a second
 tab waits. Seed 1 fails a refresh, seed 2 a recovery, and in seed 3 the second tab logs out before the retry.
+`bff_session_second_look_trace_matches_the_model` lets the browser use the new cookie before the second tab looks
+again, after a refresh and after a recovery.
 
 `bff_session_end_trace_matches_the_model` ends a family in every way a browser can, one per seed, and
 `bff_session_purge_trace_matches_the_model` runs the purge on PostgreSQL after a second sign-in.
@@ -300,3 +325,6 @@ and the next cookie still refreshed.
 edited by hand: in `failed_commit_second_tab_refreshes_rejected_at_5.ndjson` the second tab reaches the IdP before
 the retry, as without the reservation, and in `failed_commit_restores_ended_session_rejected_at_5.ndjson` the retry
 stores its row after the logout.
+`service_second_look_gives_way.ndjson` and `service_second_look_at_recovered_head_gives_way.ndjson` are second-look
+seeds 1 and 2. In `service_second_look_revokes_rejected_at_11.ndjson` the waiting tab revokes the family instead, as
+the code did before `GiveWay`.
