@@ -99,8 +99,9 @@ fn git(root: &Path, arguments: &[&str]) -> anyhow::Result<()> {
 /// Runs the generated `step_mobile_unit` and returns the commands it gave to corepack.
 fn mobile_unit_commands(root: &Path, tools: &Path, mode: &str) -> anyhow::Result<Vec<String>> {
     let gate = fs::read_to_string(root.join("scripts/quality-gate.sh"))?;
-    let functions =
-        gate_function(&gate, "changed_since_base")? + &gate_function(&gate, "step_mobile_unit")?;
+    let functions = gate_function(&gate, "changed_since_base")?
+        + &gate_function(&gate, "deleted_since_base")?
+        + &gate_function(&gate, "step_mobile_unit")?;
     let script = format!(
         "set -eu\npnpm_package=pnpm workers=2 gate_mode={mode} BAUKIT_GATE_BASE=main gate_log_dir={}\ncount() {{ :; }}\nrun_node_tests() {{ shift; \"$@\"; }}\n{functions}step_mobile_unit\n",
         tools.display()

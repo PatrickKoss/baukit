@@ -1,4 +1,3 @@
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,8 +9,14 @@ from test_strict_gate_webkit import table_line
 STEPS = {
     "step_playwright": "web/e2e/tests/checkout.spec.ts",
     "step_mobile_unit": "mobile/src/cart.ts",
+    "step_web_unit": "web/src/cart.ts",
 }
-NARROWED = {"step_playwright": "--only-changed=main", "step_mobile_unit": "--changedSince=main"}
+NARROWED = {
+    "step_playwright": "--only-changed=main",
+    "step_mobile_unit": "--changedSince=main",
+    "step_web_unit": "--changed main",
+}
+UNIT_STEPS = ("step_mobile_unit", "step_web_unit")
 SCRIPT = (
     """set -eu
 gate_mode=affected
@@ -28,13 +33,14 @@ manifest_value() { echo 0; }
 playwright_test() { echo "ran $*"; }
 corepack() { echo "ran $*"; }
 """
-    + "".join(map(gate_function, ("has_token", "changed_since_base", *STEPS)))
+    + "".join(map(gate_function, ("has_token", "changed_since_base", "deleted_since_base", *STEPS)))
     + '"$1"\n'
 )
 
 
 class AffectedTestSelectionTests(unittest.TestCase):
-    """Jest and Playwright find no test that depends on their own configuration."""
+    """Jest, Vitest and Playwright find no test that depends on a deleted file. Jest and
+    Playwright find none that depends on their own configuration either."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -43,12 +49,15 @@ class AffectedTestSelectionTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         for path in (*STEPS.values(), "web/e2e/playwright.config.ts", "mobile/jest.config.cjs"):
             self.write(path)
+        for folder in ("web", "mobile"):
+            self.write(f"{folder}/README.md", "The app.\n")
+            self.write(f"{folder}/src/user.ts", "a user of the cart\n")
         self.git("add", "-A")
         self.git("commit", "-qm", "base")
         self.git("checkout", "-qb", "branch")
 
     def git(self, *arguments):
-        subprocess.run(
+        run_process(
             ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments],
             cwd=self.root,
             check=True,
@@ -103,9 +112,69 @@ class AffectedTestSelectionTests(unittest.TestCase):
                     self.assertFalse(self.narrowed(step, tokens="playwright:@smoke"))
             self.git("reset", "-q", "--hard", "main")
 
+    def test_a_deleted_or_moved_source_runs_every_unit_test(self):
+        for step in UNIT_STEPS:
+            source = STEPS[step]
+            moved = source.replace("cart", "basket")
+            for change in (("rm", "-q", source), ("mv", source, moved)):
+                for commit in (False, True):
+                    with self.subTest(step=step, change=change[0], commit=commit):
+                        self.git(*change)
+                        if commit:
+                            self.git("commit", "-qm", "change")
+                        self.assertFalse(self.narrowed(step))
+                    self.git("reset", "-q", "--hard", "main")
+
+    def test_a_deletion_that_no_unit_test_can_import_keeps_the_selection(self):
+        for step in UNIT_STEPS:
+            folder = STEPS[step].split("/", 1)[0]
+            other = {"web": "mobile", "mobile": "web"}[folder]
+            for path in (f"{folder}/README.md", f"{other}/src/user.ts"):
+                with self.subTest(step=step, path=path):
+                    self.git("rm", "-q", path)
+                    self.assertTrue(self.narrowed(step))
+                self.git("reset", "-q", "--hard", "main")
+
     def test_a_readme_beside_the_configuration_does_not(self):
         self.write("mobile/README.md", "changed\n")
         self.assertTrue(self.narrowed("step_mobile_unit"))
+
+
+class RustPackageScopeTests(unittest.TestCase):
+    def nextest_scopes(self, packages):
+        stubs = "".join(
+            f"{name}() {{ :; }}\n"
+            for name in ("use_nextest_report", "start_test_postgres", "start_test_redis")
+        )
+        script = (
+            "set -eu\ngate_mode=affected nextest_config=n nextest_report=r\n"
+            f'manifest_value() {{ echo 8; }}\ncargo() {{ echo "$*"; }}\n{COUNT_STUBS}{stubs}'
+            f"{gate_function('step_rust_tests')}step_rust_tests"
+        )
+        result = run_process(
+            ["sh", "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={"PATH": "/usr/bin:/bin", **packages},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [
+            line.split("Cargo.toml ")[1].split(" --all-targets")[0]
+            for line in result.stdout.splitlines()
+        ]
+
+    def test_a_scope_without_crate_names_tests_the_workspace(self):
+        for packages in ("all", "none", None):
+            with self.subTest(packages=packages):
+                env = {} if packages is None else {"BAUKIT_GATE_RUST_PACKAGES": packages}
+                self.assertEqual(self.nextest_scopes(env), ["--workspace"] * 2)
+
+    def test_crate_names_test_those_crates(self):
+        self.assertEqual(
+            self.nextest_scopes({"BAUKIT_GATE_RUST_PACKAGES": "shop-api shop-worker"}),
+            ["--package shop-api --package shop-worker"] * 2,
+        )
 
 
 class StepInputTests(unittest.TestCase):

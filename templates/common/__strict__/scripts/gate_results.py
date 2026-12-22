@@ -98,6 +98,7 @@ DEFAULT_PROBES = {
 }
 WEB_TOKENS = frozenset({"web", "web-e2e", "playwright"})
 MOBILE_TOKENS = frozenset({"mobile", "android-build", "android-boot", "android-e2e"})
+DEPLOY_TOKENS = frozenset({"images", "deploy-values", "deploy-config"})
 RELEASE_STEPS = frozenset({"contract-breaking"})
 RUST_PROBES = frozenset({"rustc", "cargo", "rustc-nightly"})
 PROBE_TIMEOUT_SECONDS = 30
@@ -417,7 +418,7 @@ def classify(paths: Iterable[str], inputs: InputMap) -> dict[str, frozenset[str]
 
 def started_products(settings: dict) -> dict[str, frozenset[str]]:
     """Map each step that starts the product to the tokens whose files it does not start."""
-    started = {"android-e2e": WEB_TOKENS, "full-stack-e2e": frozenset()}
+    started = {"android-e2e": WEB_TOKENS | DEPLOY_TOKENS, "full-stack-e2e": frozenset()}
     if settings.get("quality", {}).get("webkit_config"):
         started["webkit-repeats"] = MOBILE_TOKENS
     return started
@@ -575,6 +576,17 @@ def step_tools(
     return tools if RUST_PROBES.isdisjoint(names) else [*tools, f"rustc wrapper={wrapper}"]
 
 
+def with_local_output(
+    names: Iterable[str], tools: Mapping[str, str], local: Mapping[str, str]
+) -> dict[str, str]:
+    """Another host's probe outputs together with the ones of this checkout. A host runs its probes
+    without the repository, so it can't read a tag or a tree."""
+    return {
+        name: f"{tools.get(name, ABSENT)}, in the checkout {local.get(name, ABSENT)}"
+        for name in names
+    }
+
+
 def step_key(step: StepSpec, shared_parts: list[str], inputs: list[str], blobs: dict) -> str:
     pairs = (f"{path}\t{blobs[path]}" for path in inputs)
     return sha256([FORMAT_VERSION, step.name, *shared_parts, *pairs])
@@ -659,8 +671,12 @@ def open_cache(
     started = started_products(request.settings)
     release = f"release={newest_release(git)}" if RELEASE_STEPS & specs.keys() else ""
 
+    opt_in = opt_in_probes(request.settings)
+
     def key_for(name: str, tools: Mapping[str, str], rustc_wrapper: str) -> str:
         step = specs[name]
+        if tools is not versions:
+            tools = {**tools, **with_local_output(opt_in, tools, versions)}
         parts = [
             machinery,
             *run_context(

@@ -189,8 +189,15 @@ has_token() {
 
 # Prints the files under these pathspecs that differ from the base of an affected run.
 changed_since_base() {
-  git diff --name-only --no-renames --merge-base "$BAUKIT_GATE_BASE" -- "$@" \
+  git diff --name-only --merge-base "$BAUKIT_GATE_BASE" -- "$@" \
     && git ls-files --others --exclude-standard -- "$@"
+}
+
+# Prints the files under a folder, without Markdown, that the base has and this tree doesn't.
+# Jest and Vitest look for the tests that import a changed file and find none for a deleted one.
+deleted_since_base() {
+  git diff --name-only --no-renames --diff-filter=D --merge-base "$BAUKIT_GATE_BASE" \
+    -- "$1" ":(exclude,glob)$1/**/*.md"
 }
 
 list_steps() {
@@ -935,6 +942,13 @@ step_web_unit() {
   vitest_report=$gate_log_dir/counts/vitest.xml
   rm -f "$vitest_report"
   if [ "$gate_mode" = affected ]; then
+    web_deleted=$(deleted_since_base web)
+    if [ -n "$web_deleted" ]; then
+      corepack "$pnpm_package" --dir web exec vitest run \
+        --reporter=default --reporter=junit --outputFile.junit="$vitest_report"
+      count junit "$vitest_report"
+      return
+    fi
     corepack "$pnpm_package" --dir web exec vitest run --changed "$BAUKIT_GATE_BASE" --passWithNoTests \
       --reporter=default --reporter=junit --outputFile.junit="$vitest_report"
     count --or-empty "no unit test depends on the change" junit "$vitest_report"
@@ -1169,7 +1183,8 @@ step_mobile_unit() {
   rm -f "$jest_report"
   if [ "$gate_mode" = affected ]; then
     jest_setup=$(changed_since_base ':(glob)mobile/*' ':(glob)mobile/src/test/**' \
-      ':(glob)mobile/**/__mocks__/**' ':(exclude,glob)mobile/*.md')
+      ':(glob)mobile/**/__mocks__/**' ':(exclude,glob)mobile/*.md' \
+      && deleted_since_base mobile)
     if [ -n "$jest_setup" ]; then
       corepack "$pnpm_package" --dir mobile exec jest \
         --maxWorkers="$workers" --json --outputFile="$jest_report"

@@ -249,6 +249,24 @@ class KeyTests(unittest.TestCase):
         changed = {name for name in before if before[name] != after[name]}
         self.assertEqual(changed, {"lint"})
 
+    def test_an_opt_in_probe_of_the_checkout_keys_a_pass_on_another_host(self):
+        cache = {
+            "probes": {"release": "git rev-list -n 1 v1"},
+            "opt_in_probes": ["release"],
+            "step_probes": {"lint": ["release"]},
+        }
+        settings = {"quality": {"cache": cache}}
+
+        def host_key(tag_commit):
+            opened, _ = self.repository.open(
+                settings=settings, prober=lambda command: f"0:{tag_commit}"
+            )
+            opened.add_host("builder", ["lint"], {"release": results.ABSENT}, "")
+            return opened.run_key("lint", ["builder"])
+
+        self.assertEqual(host_key("aaa"), host_key("aaa"))
+        self.assertNotEqual(host_key("aaa"), host_key("bbb"))
+
     def test_an_opt_in_probe_does_not_run_when_no_planned_step_names_it(self):
         calls = []
 
@@ -312,21 +330,25 @@ class KeyTests(unittest.TestCase):
         def inputs(name, tokens, settings=None):
             classes = {
                 "docs/a.md": frozenset(),
+                "backend/Dockerfile": frozenset({"images"}),
                 "backend/lib.rs": frozenset({"backend"}),
                 "web/app.ts": frozenset({"web"}),
                 "web/e2e/a.spec.ts": frozenset({"web-e2e"}),
                 "mobile/app.ts": frozenset({"mobile"}),
+                "deploy/values.yaml": frozenset({"deploy-values", "deploy-config"}),
             }
             spec = results.StepSpec(name, "selected", frozenset(tokens))
             return results.step_inputs(spec, classes, results.started_products(settings or {}))
 
         backend, web = ["backend/lib.rs"], ["web/app.ts", "web/e2e/a.spec.ts"]
-        mobile = ["mobile/app.ts"]
+        image, mobile, deploy = ["backend/Dockerfile"], ["mobile/app.ts"], ["deploy/values.yaml"]
         self.assertEqual(inputs("android-e2e", {"mobile"}), [*backend, *mobile])
-        self.assertEqual(inputs("full-stack-e2e", {"stack"}), [*backend, *mobile, *web])
+        self.assertEqual(
+            inputs("full-stack-e2e", {"stack"}), [*image, *backend, *deploy, *mobile, *web]
+        )
         stack = {"quality": {"webkit_config": "e2e/playwright.stack.config.ts"}}
         tokens = {"web", "web-e2e"}
-        self.assertEqual(inputs("webkit-repeats", tokens, stack), [*backend, *web])
+        self.assertEqual(inputs("webkit-repeats", tokens, stack), [*image, *backend, *deploy, *web])
         self.assertEqual(inputs("webkit-repeats", tokens), web)
         self.assertEqual(inputs("playwright", tokens, stack), web)
 
