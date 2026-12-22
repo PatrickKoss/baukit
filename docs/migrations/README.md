@@ -72,6 +72,10 @@ Work through the parts in order. The numbers run through all of them.
      `mobile/src/web-sign-in-storage.test.ts`. Without them the sign-in page follows the device and not the mode of
      the app. If the product has its own web client, call
      `client.login({ stateDecoration: appearanceStateDecoration({ mode }) })` with the mode the app shows.
+     The new `provider-client.ts` reads the mode from `web/src/settings/appearance.ts`. If your app keeps it
+     elsewhere, leave that import out and pass the mode from your own store in `signIn`. If your app has only a
+     light look, pass `mode: 'light'`, so that a device set to dark does not get a dark sign-in page. Without such
+     a file, change the import in `appearance.test.ts` too.
 4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
    osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
