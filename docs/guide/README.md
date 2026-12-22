@@ -5,6 +5,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Getting started](getting-started.md): install the CLI, scaffold a product and run its checks.
 - [Scaffolding](scaffolding.md): every `baukit new` flag and what it renders.
 - [CLI](cli.md): `new`, `doctor`, `generate` and `check`.
+- [Settings of `baukit check`](check-settings.md): every key of `baukit-check.toml`, waivers, and what to do about a false finding.
 - [Manifest](manifest.md): the `baukit.toml` reference.
 - [Backend](backend.md): runtime, config, HTTP, the error envelope, the ops listener and OpenAPI drift.
 - [Authentication](auth.md): OIDC, Clerk and WorkOS, tokens, browser sessions and a local Keycloak.

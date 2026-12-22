@@ -56,6 +56,7 @@ impl fmt::Display for PathTarget {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "kebab-case")]
 pub enum Level {
     /// A finding fails the check.
@@ -68,6 +69,7 @@ pub enum Level {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(deny_unknown_fields)]
 struct RuleLevel {
     level: Level,
@@ -120,6 +122,7 @@ impl<S: Section> Default for Settings<S> {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "kebab-case")]
 struct RawSettings {
     #[serde(default)]
@@ -136,6 +139,7 @@ struct RawSettings {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(deny_unknown_fields)]
 struct RawExclude {
     paths: String,
@@ -143,6 +147,7 @@ struct RawExclude {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 struct RawWaiver {
     rule: String,
     reason: Option<String>,
@@ -533,3 +538,7 @@ fn unknown_rule<S: Section>(rule: &str) -> String {
 #[cfg(test)]
 #[path = "exceptions_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "settings_page_tests.rs"]
+mod settings_page;

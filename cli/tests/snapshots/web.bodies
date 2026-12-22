@@ -1882,8 +1882,10 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 521 baukit-check.toml
-# Settings for `baukit check`. Limits may only go down.
+=== 1432 baukit-check.toml
+# Settings for `baukit check`. Limits may only go down. Every key and its default:
+# https://github.com/PatrickKoss/baukit/blob/main/docs/guide/check-settings.md
+# Lines that start with `#` and no space are examples. Remove the `#` to use one.
 
 [file_size]
 rust-max-lines = 1000
@@ -1906,6 +1908,27 @@ type-ignore = 0
 nosec = 0
 shellcheck-disable = 0
 nolint = 0
+
+# A `docs` finding that is false for this product. A waiver needs a reason and fails once it is unused.
+#[[docs.waivers]]
+#path = "docs/api/events.md"
+#kind = "unindexed"
+#reason = "Read by the event schema generator, not by people."
+
+# `report` prints the findings of a check as notes. Only a person may lower a level.
+#[protocols]
+#level = "report"
+#level-reason = "First run after the upgrade, the findings are in issue 42."
+
+# A rule can have its own level.
+#[protocols.rules]
+#proto-ts-weblock = { level = "enforce" }
+
+# Accepts one finding that is false.
+#[[protocols.waivers]]
+#rule = "proto-sql-lease"
+#table = "seats"
+#reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
 
 === 503 baukit.toml
 schema_version = 1

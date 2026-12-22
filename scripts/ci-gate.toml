@@ -255,7 +255,8 @@ migrations = 30
 "CLAUDE.md" = []
 "AGENTS.md" = []
 "docs/**" = ["docs-links"]
-# cli/tests/docs_reference.rs compares these two with the CLI's options and manifest settings.
+# CLI tests compare these three with the CLI's options, manifest settings and check settings.
+"docs/guide/check-settings.md" = ["cli-tests"]
 "docs/guide/cli.md" = ["cli-tests"]
 "docs/guide/manifest.md" = ["cli-tests"]
 # An affected glob that lies inside a shared glob wins over it, so these paths stop forcing the
