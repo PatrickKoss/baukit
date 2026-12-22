@@ -39,6 +39,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ### Added
 
+- `tests/adapter_vs_fake.rs` holds `InMemoryApiTokenStore` equal to `PostgresApiTokenStore` with an active token limit on generated command streams.
 - `BrowserSessionState::pending_rotations()` returns a `PendingRotations`, and its `stored()` waits until every refreshed token is stored. Await it on shutdown, at the same time as the background tasks and before the pool closes, or a deployment during a database outage signs users out. Without it nothing else changes. Generated products do this: `ComposedApi` has the field `pending_rotations`, and `end_background_work` waits within the drain budget.
 - `VerificationFailureLog`, the limiter of these lines, for services that call a verifier themselves.
 

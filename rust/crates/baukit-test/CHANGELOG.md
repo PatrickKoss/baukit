@@ -15,6 +15,8 @@ All notable changes to `baukit-test` are documented here.
 
 ### Added
 
+- `InMemoryApiTokenStore` matches `PostgresApiTokenStore`: `list_for_owner` breaks `created_at` ties by descending id, `create` with a taken id or digest fails with `ApiTokenStoreError::Internal` and keeps the first token, and `with_active_token_limit` caps active tokens per owner.
+- Breaking: `InMemoryApiTokenStore::create` no longer overwrites a token whose id or digest is taken; it returns `ApiTokenStoreError::Internal`.
 - `start_postgres`, `start_redis` and `KeycloakTestContainer::start` repeat a container start that rootless Docker refuses because of a taken port, also when Docker picks the port. `start_with_stable_ports(|[]| request)` does the same for a request of your own.
 - `baukit-test` re-exports `FirstSeen`, `IdTaken` and `postgres_timestamp` from `baukit_core::fake`.
 - Breaking: `assert_differential` and `check_differential` take a function that returns a new command generator, and call it once per seed. Write `|| generate` where you passed `generate`. A generator that keeps state, such as the ids it handed out, no longer carries it into the next seed, where it hid a planted bug.

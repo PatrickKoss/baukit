@@ -3,6 +3,7 @@
 #[path = "support/migrations.rs"]
 mod merged;
 
+mod adapter_vs_fake;
 mod api_token_activity;
 mod browser_session;
 mod capture_erasure;
