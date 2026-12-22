@@ -36,6 +36,19 @@ The crate is opt-in. The generated backend does not depend on it, and its
 options are not part of `baukit_config::BaukitConfig`. Your product builds
 `EgressOptions` in code, usually from its own config section.
 
+Traces and metrics name a host only when the client's options do. A client for one configured
+service uses `AddressPolicy::OnlyEndpoint`, and a client for a provider with fixed hosts lists them:
+
+```rust
+let hosts = HostAllowlist::parse("api.provider.example")?;
+let options = EgressOptions::default().with_host_allowlist(hosts);
+```
+
+Every other client, such as one for webhook URLs, shows `user-chosen` as `server.address` in its
+spans and in the `egress_destination_info` gauge. Give URLs that users typed a client of their own
+and never put such a host into the options. The
+[crate README](../../rust/crates/baukit-egress/README.md#hosts-in-telemetry) has the full table.
+
 To limit a whole deployment to known hosts, set `BAUKIT_EGRESS_ALLOWED_HOSTS`. See
 [the EU-only profile](tr-03161.md#keep-backend-traffic-in-the-eu).
 
@@ -377,6 +390,7 @@ replace the in-process limiter.
 - [`fixtures/egress/address-policy-v1.json`](../../fixtures/egress/address-policy-v1.json)
 - [Migration: rate limiting client IP and buckets](../migrations/rate-limit-client-ip-and-buckets.md)
 - [Migration: egress circuit breaker](../migrations/egress-circuit-breaker.md)
+- [Migration: hosts in outbound telemetry](../migrations/egress-host-names.md)
 - [Runbook: egress circuit open](../runbooks/app/egress-circuit-open.md)
 - [Runbook: rate-limit store errors](../runbooks/app/rate-limit-store-errors.md)
 - [ADR 0015: request admission](../adr/0015-request-admission.md)

@@ -87,6 +87,10 @@ a request spent its time and where it failed.
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
 | Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
 
+`egress.request` carries `server.address`. It is the host only when the client's options list it, and
+`user-chosen` otherwise, so a trace never shows the host of a user's webhook. See
+[outbound HTTP](outbound-and-limits.md).
+
 `baukit check patterns` keeps the work on those paths. `rust-raw-server` flags `axum::serve`
 outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`,
 or with `serve_tls` when the process terminates TLS itself.
