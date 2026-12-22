@@ -44,6 +44,9 @@ let hosts = HostAllowlist::parse("api.provider.example")?;
 let options = EgressOptions::default().with_host_allowlist(hosts);
 ```
 
+A client that must reach more than that one host, or whose configured URL is an IP address, names it with
+`EgressOptions::with_named_host(&url)`. That changes no permission.
+
 Every other client, such as one for webhook URLs, shows `user-chosen` as `server.address` in its
 spans and in the `egress_destination_info` gauge. Give URLs that users typed a client of their own
 and never put such a host into the options. The

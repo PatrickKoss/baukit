@@ -300,7 +300,7 @@ labels.
    `domain::validation` module exposes field validators for typed parsers.
 5. Construct `PostgresSuiteLinkStore::new(pool)` and
    `PostgresSuiteEventOutbox::new(pool, registry, catalog, identities, share_xp)`.
-   Put those stores, a `ReqwestSuitePeerClient::new(allow_loopback)`, limiter,
+   Put those stores, a `ReqwestSuitePeerClient::from_config(&config)`, limiter,
    replay source and identities into `SuiteDependencies`. Construct
    `SuiteContext::new(registry, catalog, dependencies, SuiteServiceConfig)`.
    The service config carries the data keys, initial replay days
