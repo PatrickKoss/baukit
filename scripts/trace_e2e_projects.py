@@ -3,9 +3,12 @@
 
 A run that is killed leaves its containers behind. The next run of the same product removes them,
 but no run comes when the worktree with the product was deleted. So every container, network,
-volume and image carries the product's directory in LABEL. `sweep` removes the objects whose
-directory no longer exists. It asks Docker for the label only and never looks at a name.
+volume and image carries labels: the product's directory, the host and user that made it, the device
+of the directory, and a lock file that the run holds. `sweep` removes the objects of this host and
+user whose directory is gone from its device and whose lock is free. It keeps everything else, also
+an object that lacks a label, and never looks at a name.
 
+  trace_e2e_projects.py lock PRODUCT
   trace_e2e_projects.py label PRODUCT <config.json >override.json
   trace_e2e_projects.py sweep
 """
@@ -13,6 +16,9 @@ directory no longer exists. It asks Docker for the label only and never looks at
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -24,6 +30,10 @@ from pathlib import Path
 from process_runner import run_process
 
 LABEL = "dev.baukit.trace-e2e.product"
+HOST_LABEL = "dev.baukit.trace-e2e.host"
+DEVICE_LABEL = "dev.baukit.trace-e2e.device"
+LOCK_LABEL = "dev.baukit.trace-e2e.lock"
+MACHINE_ID = Path("/etc/machine-id")
 
 
 @dataclass(frozen=True)
@@ -43,9 +53,36 @@ KINDS = (
 )
 
 
-def label_override(config: dict, product: str) -> dict:
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def host() -> str:
+    """This user on this machine, hashed. Empty when the machine has no id."""
+    try:
+        machine = MACHINE_ID.read_text().strip()
+    except OSError:
+        return ""
+    return digest(f"{HOST_LABEL} {machine} {os.getuid()}") if machine else ""
+
+
+def lock_path(product: Path) -> Path:
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return cache / "baukit" / "trace-e2e-projects" / f"{digest(str(product))}.lock"
+
+
+def product_labels(product: Path) -> dict[str, str]:
+    return {
+        LABEL: str(product),
+        HOST_LABEL: host(),
+        DEVICE_LABEL: str(product.stat().st_dev),
+        LOCK_LABEL: str(lock_path(product)),
+    }
+
+
+def label_override(config: dict, product_labels: dict[str, str]) -> dict:
     # Compose reads `$` as the start of a variable.
-    labels = {LABEL: product.replace("$", "$$")}
+    labels = {name: value.replace("$", "$$") for name, value in product_labels.items()}
     override: dict = {"services": {}}
     for name, service in config["services"].items():
         entry: dict = {"labels": labels}
@@ -67,40 +104,86 @@ def docker(*arguments: str) -> subprocess.CompletedProcess[str]:
     return run_process(["docker", *arguments], capture_output=True, text=True)
 
 
-def labelled(kind: Kind) -> Iterator[tuple[str, str]]:
+def labelled(kind: Kind) -> Iterator[tuple[str, dict[str, str]]]:
     listed = docker(*kind.list, "--quiet", "--filter", f"label={LABEL}")
     if listed.returncode != 0:
         report(f"could not list the {kind.name}s of trace runs: {listed.stderr.strip()}")
         return
-    template = f'{{{{index {kind.labels} "{LABEL}"}}}}'
+    template = f"{{{{json {kind.labels}}}}}"
     for identifier in dict.fromkeys(listed.stdout.split()):
         # Another run may have removed it since.
         shown = docker(kind.name, "inspect", "--format", template, identifier)
         if shown.returncode == 0:
-            yield identifier, shown.stdout.strip()
+            yield identifier, json.loads(shown.stdout) or {}
 
 
-def is_gone(product: str) -> bool:
-    """Only a missing directory counts. One this user may not read can still be in use."""
-    if not product.startswith("/"):
+def is_gone(product: str, device: str) -> bool:
+    """Whether the directory is missing and the nearest existing one above it is on `device`.
+
+    Another device means that a mount is away, and the product may come back with it. An error
+    other than a missing file says nothing. Device numbers can change with a reboot. Then the
+    objects stay.
+    """
+    path = Path(product)
+    if not path.is_absolute():
         return False
-    try:
-        os.stat(product)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        return False
+    for candidate in (path, *path.parents):
+        try:
+            found = os.stat(candidate)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return False
+        return candidate != path and str(found.st_dev) == device
     return False
 
 
+@contextlib.contextmanager
+def unused(lock: str) -> Iterator[bool]:
+    """Holds the project's lock when no run has it. A lock file that is missing proves nothing."""
+    try:
+        descriptor = os.open(lock, os.O_RDONLY)
+    except OSError:
+        yield False
+        return
+    try:
+        yield try_lock(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def try_lock(descriptor: int) -> bool:
+    """Takes the exclusive lock unless somebody holds it."""
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
 def sweep() -> None:
+    this_host = host()
+    if not this_host:
+        report("this machine has no id, so no trace run is swept")
+        return
     for kind in KINDS:
-        for identifier, product in labelled(kind):
-            if not is_gone(product):
+        for identifier, labels in labelled(kind):
+            product = labels.get(LABEL, "")
+            if labels.get(HOST_LABEL) != this_host:
                 continue
-            removed = docker(*kind.remove, identifier)
-            outcome = "removed" if removed.returncode == 0 else "could not remove"
-            report(f"{outcome} {kind.name} {identifier} of the deleted product {product}")
+            if not is_gone(product, labels.get(DEVICE_LABEL, "")):
+                continue
+            with unused(labels.get(LOCK_LABEL, "")) as free:
+                if free:
+                    remove(kind, identifier, product)
+                else:
+                    report(f"kept {kind.name} {identifier}: a run may still use {product}")
+
+
+def remove(kind: Kind, identifier: str, product: str) -> None:
+    removed = docker(*kind.remove, identifier)
+    outcome = "removed" if removed.returncode == 0 else "could not remove"
+    report(f"{outcome} {kind.name} {identifier} of the deleted product {product}")
 
 
 def report(line: str) -> None:
@@ -111,12 +194,19 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("label").add_argument("product", type=Path)
+    commands.add_parser("lock").add_argument("product", type=Path)
     commands.add_parser("sweep")
     args = parser.parse_args(argv)
     if args.command == "sweep":
         sweep()
         return
-    json.dump(label_override(json.load(sys.stdin), str(args.product.resolve())), sys.stdout)
+    product = args.product.resolve()
+    if args.command == "lock":
+        lock = lock_path(product)
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        print(lock)
+        return
+    json.dump(label_override(json.load(sys.stdin), product_labels(product)), sys.stdout)
 
 
 if __name__ == "__main__":

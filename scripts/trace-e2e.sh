@@ -524,8 +524,18 @@ prepare_variant() {
     || { echo "no manifest of $fixture points at $REPO/rust" >&2; exit 2; }
 }
 
+# Every run of a product shares its lock until the script ends. `sweep` leaves a locked project alone,
+# also when somebody renames the product's directory meanwhile.
+lock_project() {
+  local lock
+  lock=$(python3 "$REPO/scripts/trace_e2e_projects.py" lock "$FIXTURE")
+  exec {PROJECT_LOCK}>>"$lock"
+  flock --shared "$PROJECT_LOCK"
+}
+
 prepare() {
   local services service
+  lock_project
   rm -rf "$TRACES" "$FAULT" "$PULLS" "$LABELS" "$OUT/services.log" "$OUT/test-results"
   mkdir -p "$TRACES"
   : >"$HUB_ERRORS"

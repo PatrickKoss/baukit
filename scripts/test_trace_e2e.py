@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import re
@@ -111,6 +112,7 @@ class FakeTools:
         env.update(
             PATH=f"{self.bin}:{env['PATH']}",
             FAKE_LOG=str(self.log),
+            XDG_CACHE_HOME=str(self.root / "cache"),
             TRACE_E2E_CLI_TARGET=str(self.cli_target),
             RUSTC_WRAPPER="kache",
             **extra,
@@ -854,6 +856,15 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
                     )
                     self.assertIn(code, (1, 2), output)
 
+    def project_lock_is_free(self) -> bool:
+        (lock,) = (self.tools.root / "cache/baukit/trace-e2e-projects").iterdir()
+        with open(lock, "rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return True
+
     def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
         self.tools.replace("sleep", '#!/bin/sh\necho $$ >"$FAKE_LOG.pid"\nexec /bin/sleep 60\n')
         write_compose(self.fixture)
@@ -869,8 +880,10 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         pid_file = self.tools.root / "calls.log.pid"
         with start_process(command, env=env, stdout=subprocess.PIPE, text=True) as process:
             wait_for(lambda: pid_file.exists() and pid_file.read_text().strip())
+            self.assertFalse(self.project_lock_is_free())
             process.terminate()
             output, _ = process.communicate(timeout=30)
+        self.assertTrue(self.project_lock_is_free())
         self.assertEqual(process.returncode, -signal.SIGTERM, output)
         self.assertNotIn("result=", output)
         self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())

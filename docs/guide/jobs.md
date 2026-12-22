@@ -530,8 +530,12 @@ checks that in three places:
   their list ends at the last event that always comes and a few later lines are not covered by it.
 
 Every container, network, volume and image of a run has the label `dev.baukit.trace-e2e.product` with the
-product's directory. The start of each run removes the objects whose directory no longer exists, so a killed
-run leaves nothing behind after its worktree is deleted.
+product's directory, and labels for the host and user, the directory's device and a lock file under
+`~/.cache/baukit/trace-e2e-projects`, which a run holds until it ends. The start of each run removes what a
+killed run left behind after its worktree was deleted: the objects of this host and user whose directory is
+gone from its device and whose lock is free. It keeps the rest, such as objects of another host on a shared
+Docker daemon, of a mount that is away, or without these labels. `docker ps --all
+--filter label=dev.baukit.trace-e2e.product` lists such containers, to remove by hand.
 
 Each scenario with a fault checks that the fault happened, and fails when it did not. `worker-kill` freezes `w1`
 until it holds a lease before it kills it, then checks that another attempt finished that job.
