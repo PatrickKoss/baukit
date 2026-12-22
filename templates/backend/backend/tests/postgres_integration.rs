@@ -151,6 +151,7 @@ async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
     service.delete(OWNER, created.id).await?;
     assert!(service.list(OWNER).await?.is_empty());
     owner_scoping::assert_items_are_owner_scoped(repository.as_ref()).await?;
+    owner_scoping::assert_a_foreign_id_acts_like_an_unused_one(repository.as_ref()).await?;
 {% if context.auth_enabled %}
     let first = users.resolve_subject("oidc-subject", None).await?;
     let second = users.resolve_subject("oidc-subject", None).await?;
