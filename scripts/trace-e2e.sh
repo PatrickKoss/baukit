@@ -252,7 +252,10 @@ build_images() {
   local fixture=$1 repository=$2 tag=$3 bake_file status=0
   copy_baukit_rust "$fixture"
   bake_file=$(mktemp "${TMPDIR:-/tmp}/trace-e2e-bake.XXXXXX.json")
-  trap 'rm -f -- "${bake_file:-}"' EXIT INT TERM
+  trap 'rm -f -- "${bake_file:-}"' EXIT
+  trap 'rm -f -- "${bake_file:-}"; trap - EXIT; exit 129' HUP
+  trap 'rm -f -- "${bake_file:-}"; trap - EXIT; exit 130' INT
+  trap 'rm -f -- "${bake_file:-}"; trap - EXIT; exit 143' TERM
   python3 - "$fixture" "$repository" "$tag" "$REPO/rust" \
     "${BAUKIT_BUILDKIT_CACHE_FROM:-}" "${BAUKIT_BUILDKIT_CACHE_TO:-}" "${CARGO_BUILD_JOBS:-}" >"$bake_file" <<'PY'
 import json
@@ -325,7 +328,7 @@ sys.stdout.write("\n")
 PY
   docker buildx bake --file "$bake_file" --allow="fs.read=$fixture" --load default || status=$?
   rm -f -- "$bake_file"
-  trap - EXIT INT TERM
+  trap - EXIT HUP INT TERM
   return "$status"
 }
 
@@ -1227,6 +1230,7 @@ decided=
 # project that cleanup removes.
 on_exit() {
   local status=$? running
+  trap '' HUP INT TERM
   mapfile -t running < <(descendants $$)
   end_processes "${running[@]}"
   cleanup

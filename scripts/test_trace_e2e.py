@@ -789,7 +789,7 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
                     )
                     self.assertIn(code, (1, 2), output)
 
-    def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
+    def terminated_run(self) -> str:
         self.tools.replace("sleep", '#!/bin/sh\necho $$ >"$FAKE_LOG.pid"\nexec /bin/sleep 60\n')
         write_compose(self.fixture)
         env = self.tools.env(BAUKIT_BIN=str(self.tools.bin / "baukit"))
@@ -802,15 +802,29 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
             "f05",
         ]
         pid_file = self.tools.root / "calls.log.pid"
-        with start_process(command, env=env, stdout=subprocess.PIPE, text=True) as process:
+        with start_process(
+            command, env=env, stdout=subprocess.PIPE, text=True, start_new_session=True
+        ) as process:
             wait_for(lambda: pid_file.exists() and pid_file.read_text().strip())
             process.terminate()
             output, _ = process.communicate(timeout=30)
         self.assertEqual(process.returncode, -signal.SIGTERM, output)
         self.assertNotIn("result=", output)
         self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())
+        return output
+
+    def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
+        self.terminated_run()
         calls = [call for call in self.tools.calls() if call.startswith("docker compose ")]
         self.assertIn(" down ", calls[-1])
+
+    def test_a_second_signal_does_not_cut_off_the_cleanup(self) -> None:
+        cleanup = '[ ! -e "$FAKE_LOG.pid" ] || case "$*" in *" down "*)'
+        stop = f"#!/bin/sh\n{cleanup} kill -TERM 0; /bin/sleep 0.2 ;; esac\n"
+        removed = f'{cleanup} echo removed >>"$FAKE_LOG" ;; esac\n'
+        self.tools.replace("docker", GATE_DOCKER.replace("#!/bin/sh\n", stop, 1) + removed)
+        self.terminated_run()
+        self.assertIn("removed", self.tools.calls())
 
     def test_a_revert_that_goes_unnoticed_differs_from_one_without_a_trace(self) -> None:
         backend = self.fixture / "backend"
