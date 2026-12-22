@@ -224,7 +224,8 @@ pub enum RunnerError {
     /// A durable store operation failed.
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// A spawned attempt panicked or was externally aborted.
+    /// A claim task or the runner's own code in an attempt task panicked, or a task was aborted.
+    /// A panic of the [`crate::JobHandler`] is a failed attempt instead.
     #[error("worker attempt task failed: {0}")]
     Task(#[from] tokio::task::JoinError),
     /// The configured worker settings are invalid.

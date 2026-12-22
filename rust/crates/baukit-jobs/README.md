@@ -462,8 +462,26 @@ its attempt instead. A claim that commits after its whole lease has passed canno
 be released: the job waits for another claim, and the attempt is used. Running
 attempts keep going until their lease expires. An attempt that cannot record its
 outcome because its lease is gone logs a warning and increments
-`worker_lease_expired_total{queue}`. Only invalid configuration and a panicking
-claim or attempt task end `run` with an error.
+`worker_lease_expired_total{queue}`. Only invalid configuration, a panic while
+claiming and a panic in the runner's own code end `run` with an error.
+
+A panic in the handler ends that attempt and no other. The runner drops the
+handler, cancels the attempt's `JobCancellation`, logs `job handler panicked`
+with the job id, kind and attempt, and records a retryable failure with
+`last_error = 'panicked'`. The job retries with the usual backoff and fails with
+`attempts_exhausted` after its last attempt. A panic during shutdown is recorded
+the same way and uses the attempt. A job with a cancellation request becomes
+`cancelled`. If the job already completed in the handler's transaction, the
+panic changes nothing. The runner writes the panic text neither to the row nor
+to its log line, because it can hold user data. Rust's panic hook still prints
+it to stderr. Set your own with `std::panic::set_hook` to change that. Catching
+needs `panic = "unwind"`, which is Cargo's default. With `panic = "abort"` a
+panic still ends the process.
+
+The same handler value serves the next jobs after a panic. If a panic can leave
+it unusable, for example with a poisoned `std::sync::Mutex`, return
+`JobError::stopping_worker` when it finds itself in that state, so the worker
+drains and the process can restart.
 
 Leases default to 60 s. While a handler runs, the runner renews the lease every
 `lease_duration / 3` with `JobStore::heartbeat`. If renewal finds the lease

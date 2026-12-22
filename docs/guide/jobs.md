@@ -157,6 +157,12 @@ The error you return decides what happens next:
 `max_attempts` still caps retries. A job that runs out ends with `failure_reason` set to
 `attempts_exhausted`.
 
+A panic in the handler counts as a retryable failure with `last_error = 'panicked'`. The worker and its
+other jobs keep running. The runner logs `job handler panicked` without the panic text, which can hold
+user data. The panic hook of the process still prints that text to stderr. Handler state that a panic can
+break, such as a `std::sync::Mutex`, stays broken for the next jobs. Return an error built with
+`JobError::stopping_worker` when the handler finds it broken, so the worker drains and the process can restart.
+
 If a test binary fails to compile with `queries overflow the depth limit`, the handler's future nests too
 deeply inside the runner's. `cargo clippy` does not report it. Box the inner call, so the compiler
 stops at the box:
@@ -194,7 +200,8 @@ The generated `worker.rs` builds a `WorkerRunner` from a `PostgresJobStore`, the
 the runner stops claiming and cancels running attempts. It waits until `release_reserve` (5 s)
 before the drain deadline, then puts the unfinished ones back to pending without spending their
 attempt. A store error does not stop the runner. It backs off up to 30 s and reports through
-`WorkerRunner::store_health()`, which the generated readiness check reads. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
+`WorkerRunner::store_health()`, which the generated readiness check reads. A panicking handler does not
+stop it either. A panic while claiming does, and the supervisor then ends the process. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
 query with `LIMIT 0` and so catches a missing or incompatible table.
 
 The generated product reads these settings from the `worker` section of its config. The defaults
