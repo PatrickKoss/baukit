@@ -7,7 +7,7 @@
 \* Mutant: models/Lease/Lease.tla: `token' = token + 1` -> `token' = token`
 \* Mutant: models/Lease/Lease.tla: `Owns(w) /\ (live \/ Design = "revive")` -> `Owns(w)`
 \* Mutant: models/Lease/Lease.tla: `accepted => Owns(w) /\ finishes = 0` -> `accepted => Owns(w)`
-\* Synced: b6bb750eddd9922dde592a69b43c63b173b50542
+\* Synced: 2a485cf166599694df9276670695414bc17cd399
 (* Workers claim a row, extend the lease, and give the row back or finish it.
    Each claim gets a new number, the token. A store keeps it as a random ID, an
    attempt counter or a generation. A lease that expires can be taken over, and
