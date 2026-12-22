@@ -120,7 +120,7 @@ fn instance(pool: &PgPool, root: baukit_credential_vault::managed::RootKey) -> I
 async fn wait_for_blocked_delete(pool: &PgPool) -> Result<(), TestError> {
     const LOOKS: usize = 500;
     for _ in 0..LOOKS {
-        let blocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM baukit_data_keys%')")
+        let blocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM baukit_data_keys%')")
             .fetch_one(pool)
             .await?;
         if blocked {

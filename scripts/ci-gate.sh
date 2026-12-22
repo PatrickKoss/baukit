@@ -57,7 +57,7 @@ cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
-baukit-check cli cli-check selected -
+baukit-check cli cli-clippy always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
 fixture-ts-packages ts ts-install selected fixtures,native-android
@@ -89,6 +89,7 @@ vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 platform-e2e-nodes platform-e2e-nodes - selected -
+trace-e2e trace-e2e fixture-ts-packages,fixture-cli selected -
 release-diff release-diff - selected -
 STEPS
 }
@@ -242,6 +243,22 @@ step_platform_e2e_nodes() {
   ./deploy/platform/e2e/run.sh --three-nodes
   count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e-nodes}/chainsaw-report.xml"
 }
+# The lanes run side by side, so the packages and the CLI they share are built once before them.
+step_trace_e2e() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  typescript_built fixture-ts-packages
+  cli_built fixture-cli
+  if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
+    corepack pnpm --dir typescript install --frozen-lockfile
+    scripts/build-fixture-ts-packages.sh
+  fi
+  if [ "${BAUKIT_CLI_BUILT:-0}" != 1 ]; then
+    cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  fi
+  counted env BAUKIT_TYPESCRIPT_BUILT=1 BAUKIT_CLI="$repository_root/cli/target/debug/baukit" \
+    python3 scripts/trace_e2e_suite.py --work .generated-fixture/trace-e2e --out .ci-gate/trace-e2e \
+    ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
+}
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
   counted scripts/platform-images.sh
@@ -257,6 +274,7 @@ step_media_grants() {
   count junit "$node_report"
 }
 step_scripts_tests() {
+  python3 scripts/list-proofs.py --check
   counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
@@ -273,8 +291,8 @@ step_rust_clippy() {
 step_rust_tests() {
   set --
   if [ "$gate_mode" = affected ]; then
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
+    for package in ${BAUKIT_GATE_RUST_PACKAGES:-all}; do
+      [ "$package" = all ] || set -- "$@" --package "$package"
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
@@ -317,7 +335,7 @@ kani_setup() {
 }
 step_kani() {
   python3 scripts/list-proofs.py --check
-  if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
+  if [ "$gate_mode" = affected ] && [ "${BAUKIT_GATE_RUST_PACKAGES:-all}" != all ]; then
     pkg_file=$(mktemp)
     printf '%s\n' "$BAUKIT_GATE_RUST_PACKAGES" | tr ' \t' '\n' >"$pkg_file"
     set --
@@ -746,7 +764,7 @@ case "${1:-}" in
     done
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
-      --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"
+      --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" "$@"
     ;;
   *)
     usage

@@ -1244,21 +1244,21 @@ class SpeedupBehaviorTests(unittest.TestCase):
             'mkdir -p "$artifacts_dir"\n'
         )
         res, calls = self.source_run(
-            f"{harness}(exit 0) || true; cleanup",
+            f"{harness}cleanup 0",
             extra_env={"BAUKIT_E2E_ALWAYS_COLLECT": "0"},
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertNotIn("collected", calls)
 
         res, calls = self.source_run(
-            f"{harness}(exit 0) || true; cleanup",
+            f"{harness}cleanup 0",
             extra_env={"BAUKIT_E2E_ALWAYS_COLLECT": "1"},
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("collected", calls)
 
         res, calls = self.source_run(
-            f"{harness}false || cleanup",
+            f"{harness}cleanup 1",
             extra_env={"BAUKIT_E2E_ALWAYS_COLLECT": "0"},
         )
         self.assertEqual(res.returncode, 1)
@@ -1294,7 +1294,7 @@ class SpeedupBehaviorTests(unittest.TestCase):
             "create_local_registry\n"
             "keep_cluster=false\n"
             "cluster_created=true\n"
-            "cleanup\n"
+            "cleanup 0\n"
         )
         res, calls = self.source_run(body)
         self.assertEqual(res.returncode, 0, res.stderr)

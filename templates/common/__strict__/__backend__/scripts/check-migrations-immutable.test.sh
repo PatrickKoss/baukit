@@ -4,7 +4,19 @@ set -eu
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 guard="$repository_root/scripts/check-migrations-immutable.sh"
 test_root=$(mktemp -d)
-trap 'rm -rf "$test_root"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$test_root"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 create_repository() {
   case_name=$1

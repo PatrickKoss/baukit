@@ -88,7 +88,19 @@ run_apply() {
   fi
 
   work_dir=$(mktemp -d)
-  trap 'rm -rf -- "$work_dir"' EXIT INT TERM
+  clean_up() {
+    trap '' HUP INT TERM
+    rm -rf -- "$work_dir"
+  }
+  clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+  }
+  trap clean_up EXIT
+  trap 'clean_up_and_exit 129' HUP
+  trap 'clean_up_and_exit 130' INT
+  trap 'clean_up_and_exit 143' TERM
   bash "$repo_root/deploy/platform/validate.sh" --render-to "$work_dir/rendered" >"$work_dir/render.log" 2>&1 || {
     cat "$work_dir/render.log" >&2
     echo "ERROR: the platform render failed" >&2

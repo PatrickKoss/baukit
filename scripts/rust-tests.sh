@@ -18,6 +18,8 @@ cd "$repository_root"
 # The tests mostly wait on containers, so the thread count does not follow the core grant.
 test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
 
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 # shellcheck source=scripts/nextest-postgres.sh
 . scripts/nextest-postgres.sh
 # shellcheck source=scripts/nextest-redis.sh
@@ -78,9 +80,28 @@ redis_pid=
 kc_pid=
 shared_env_dir=
 
-trap '[ -z "$pg_pid" ] || kill "$pg_pid" 2>/dev/null || true; [ -z "$redis_pid" ] || kill "$redis_pid" 2>/dev/null || true; [ -z "$kc_pid" ] || kill "$kc_pid" 2>/dev/null || true; remove_shared_postgres; remove_shared_redis; remove_shared_keycloak; [ -z "$shared_env_dir" ] || rm -rf "$shared_env_dir"; insta_end' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+  trap '' HUP INT TERM
+  for starting_pid in $pg_pid $redis_pid $kc_pid; do
+    kill "$starting_pid" 2>/dev/null || true
+  done
+  # A background job ignores SIGINT, so its `docker run` can create the container after a removal.
+  wait || true
+  remove_shared_postgres
+  remove_shared_redis
+  remove_shared_keycloak
+  [ -z "$shared_env_dir" ] || rm -rf "$shared_env_dir"
+  insta_end
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 run_id="baukit-rust-tests-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 shared_env_dir=$(mktemp -d)
@@ -93,6 +114,7 @@ if selection_needs_package "baukit-auth baukit-erasure baukit-mcp baukit-test" "
 fi
 
 (
+  trap 'exit 143' TERM
   start_shared_postgres rust-tests.sh "$shared_postgres_container"
   printf "BAUKIT_TEST_POSTGRES_SERVER_URL='%s'\nexport BAUKIT_TEST_POSTGRES_SERVER_URL\n" \
     "$BAUKIT_TEST_POSTGRES_SERVER_URL" >"$shared_env_dir/postgres.env"
@@ -101,6 +123,7 @@ pg_pid=$!
 
 if [ -n "$shared_redis_container" ]; then
   (
+    trap 'exit 143' TERM
     start_shared_redis rust-tests.sh "$shared_redis_container"
     printf "BAUKIT_TEST_REDIS_URL='%s'\nexport BAUKIT_TEST_REDIS_URL\n" \
       "$BAUKIT_TEST_REDIS_URL" >"$shared_env_dir/redis.env"
@@ -112,6 +135,7 @@ fi
 
 if [ -n "$shared_keycloak_container" ]; then
   (
+    trap 'exit 143' TERM
     start_shared_keycloak rust-tests.sh "$shared_keycloak_container"
     printf "BAUKIT_TEST_KEYCLOAK_URL='%s'\nexport BAUKIT_TEST_KEYCLOAK_URL\n" \
       "$BAUKIT_TEST_KEYCLOAK_URL" >"$shared_env_dir/keycloak.env"
@@ -167,4 +191,4 @@ cargo test --manifest-path rust/Cargo.toml "$@" --features "$features" --doc -- 
 if [ "$*" = --workspace ]; then
   insta_reject_unreferenced rust-tests "${BAUKIT_INSTA_SNAPSHOT_ROOT:-rust}" || status=1
 fi
-exit "$status"
+clean_up_and_exit "$status"

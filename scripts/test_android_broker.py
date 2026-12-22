@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import test_android_qa as qa
 from process_runner import run_process, start_process
@@ -25,7 +26,7 @@ trap 'echo "pruefstand got SIGTERM" >> "$EVENTS"; exit 0' TERM
 for ((n = 1; n <= $5; n++)); do
   echo "ANDROID_SERIAL=127.0.0.1:4100$n LEASE_ID=lease-$n EXPIRES_AT=2026-11-24T12:00:00Z"
 done
-while :; do sleep 0.1; done
+while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done
 """
 GATE_STEPS = """\
 if [ "$1" = --list-steps ]; then
@@ -38,7 +39,8 @@ case "$2" in
     [ -z "${OWNER_EXIT:-}" ] || touch "$OWNER_EXIT"
     sleep "$OWNER_CHECK_SECONDS"
     for pid_file in android-forward.pid android-heartbeat.pid; do
-      [ ! -f "$QA_STATE/$pid_file" ] || ! kill -0 "$(cat "$QA_STATE/$pid_file")" 2>/dev/null ||
+      pid="$(cut -d " " -f 1 "$QA_STATE/$pid_file" 2>/dev/null)"
+      [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null ||
         echo "e2e found $pid_file alive" >> "$EVENTS"
     done
     bash "$QA_SCRIPTS/android-env.sh" stop
@@ -49,8 +51,9 @@ esac
 GATE_SCRIPTS = Path(__file__).resolve().parents[1] / "templates/common/__strict__/scripts"
 PROCESS_RUNNER = Path(__file__).resolve().parents[1] / "templates/common/scripts"
 OWNER_UNTIL_FILE = """\
-import pathlib, sys, time
-while not pathlib.Path(sys.argv[1]).exists():
+import os, pathlib, sys, time
+runner = os.getppid()
+while not pathlib.Path(sys.argv[1]).exists() and os.getppid() == runner:
     time.sleep(0.1)
 """
 # Longer than the lease watchdog's 2 s poll, so a watchdog keyed to the boot step would fire.
@@ -60,7 +63,10 @@ SIGTERM_WAIT_SECONDS = 15
 
 
 class BrokerTestCase(unittest.TestCase):
-    setUp = qa.AndroidQaTests.setUp
+    def setUp(self):
+        qa.AndroidQaTests.setUp(self)
+        self.environment["BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS"] = "2"
+
     executable = qa.AndroidQaTests.executable
     run_script = qa.AndroidQaTests.run_script
     prepare_start = qa.AndroidQaTests.prepare_start
@@ -153,6 +159,19 @@ class AndroidBrokerTests(BrokerTestCase):
         self.assertIn("emu kill", self.events.read_text())
         self.assertFalse((self.state / "android-local").exists())
 
+    def test_a_host_that_got_busy_counts_as_no_capacity(self):
+        result = self.start(LEASE_STATUS="75")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn(
+            "the host of an offered emulator got busy before the lease"
+            " (pruefstand lease ended with status 75)",
+            result.stderr,
+        )
+        self.assertNotIn("within 10m", result.stderr)
+
+    def test_a_host_that_got_busy_boots_local_emulators(self):
+        self.fall_back(LEASE_STATUS="75")
+
     def test_no_capacity_boots_local_emulators_when_avds_are_installed(self):
         self.fall_back(LEASE_STATUS="3")
         self.assertEqual(self.broker_calls("release"), [])
@@ -205,7 +224,7 @@ class ForwardingBrokerTests(BrokerTestCase):
         pid_file = self.state / "android-forward.pid"
         if pid_file.exists():
             with contextlib.suppress(ProcessLookupError):
-                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                os.kill(int(pid_file.read_text().split()[0]), signal.SIGKILL)
 
     def await_sigterm(self):
         deadline = time.monotonic() + SIGTERM_WAIT_SECONDS
@@ -247,6 +266,21 @@ class ForwardingBrokerTests(BrokerTestCase):
         self.assertIn("BAUKIT_QA_DEVICE_PORT_FORWARD=k3d-lab", result.stderr)
         self.assertNotIn("install -r", self.events.read_text())
 
+    def test_a_lease_that_ends_during_the_boot_ends_the_wait_for_its_device(self):
+        ending = FAKE_FORWARDING_PRUEFSTAND.replace(
+            'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done', "sleep 0.5; exit 75"
+        )
+        self.assertNotEqual(ending, FAKE_FORWARDING_PRUEFSTAND)
+        started = time.monotonic()
+        with patch(f"{__name__}.FAKE_FORWARDING_PRUEFSTAND", ending):
+            result = self.start(
+                FAILURE="not-booted",
+                BAUKIT_QA_BOOT_TIMEOUT_SECONDS=str(qa.HANG_WATCHDOG_SECONDS),
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("of 127.0.0.1:41001 exited before 127.0.0.1:41001 booted", result.stderr)
+        self.assertLess(time.monotonic() - started, qa.HANG_WATCHDOG_SECONDS)
+
     def test_a_dead_owner_terminates_the_lease(self):
         owner = start_process([sys.executable, "-c", "import time; time.sleep(1)"])
         self.addCleanup(owner.wait)
@@ -257,7 +291,7 @@ class ForwardingBrokerTests(BrokerTestCase):
 
     def test_stop_after_the_lease_exited_still_succeeds(self):
         self.assertEqual(self.start().returncode, 0)
-        os.kill(int((self.state / "android-forward.pid").read_text()), signal.SIGKILL)
+        os.kill(int((self.state / "android-forward.pid").read_text().split()[0]), signal.SIGKILL)
         stopped = self.stop()
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.assertIn("released or expire after their TTL", stopped.stdout)

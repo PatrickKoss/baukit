@@ -50,7 +50,19 @@ case "$major" in
 esac
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$work"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 render() {
   sed "s/$app_name_placeholder/$fixture_app_name/g" "$1" >"$2"

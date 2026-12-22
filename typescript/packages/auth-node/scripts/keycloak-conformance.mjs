@@ -35,7 +35,7 @@ const externalBaseUrl = process.env['BAUKIT_KEYCLOAK_URL']?.trim().replace(/\/$/
 const adminUsername = process.env['BAUKIT_KEYCLOAK_ADMIN'] ?? 'admin';
 const adminPassword = process.env['BAUKIT_KEYCLOAK_ADMIN_PASSWORD'] ?? 'admin';
 const ownsContainer = externalBaseUrl === undefined || externalBaseUrl === '';
-const containerName = `baukit-auth-node-keycloak-${String(process.pid)}`;
+const containerName = `baukit-auth-node-keycloak-${String(process.pid)}-${randomBytes(4).toString('hex')}`;
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'baukit-auth-node-keycloak-'));
 let browser;
 let activeBaseUrl;

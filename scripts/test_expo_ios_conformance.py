@@ -51,7 +51,7 @@ printf 'corepack %s\n' "$*" >> "$EVENTS"
 case "$*" in
   *"expo prebuild"*) mkdir -p "$3/ios/Conformance.xcworkspace" ;;
   *"expo start"*)
-    sleep 600 &
+    while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done &
     echo "$!" > "$STATE/metro"
     wait
     ;;
@@ -184,6 +184,7 @@ class ExpoIosTestCase(unittest.TestCase):
             "HOME": str(self.root),
             "EVENTS": str(self.events),
             "STATE": str(self.state),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "BAUKIT_IOS_RESULT_SECONDS": "2",
         }
 
@@ -754,7 +755,8 @@ class TemplateBuildIosTest(unittest.TestCase):
         self.events = self.root / "events"
         self.events.touch()
         self.render_script()
-        shutil.copy(TEMPLATES / "scripts/qa/default-build-variant.py", self.scripts)
+        for name in ("default-build-variant.py", "build-dependencies.sh", "android-host-lock.py"):
+            shutil.copy(TEMPLATES / "scripts/qa" / name, self.scripts)
         self.tool("uname", '[[ "$1" == -m ]] && echo arm64 || echo Darwin')
         self.tool("corepack", "exit 0")
         self.tool("node", 'printf "node %s\\n" "$*" >> "$EVENTS"')

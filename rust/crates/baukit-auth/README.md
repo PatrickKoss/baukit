@@ -746,10 +746,88 @@ still races during a rolling update.
 Each refresh rotates the row: it calls the IdP, inserts a successor with a new
 cookie secret and marks the old row rotated. The IdP call and the store run in
 a spawned task, so a client that disconnects mid-refresh cannot lose the
-rotated token. A failed commit retries up to 3 times with the new token. An
+rotated token. An
 IdP `invalid_grant` or an expired session revokes the family. While the key set
 is unreachable or lacks the key of the new ID token, the refresh keeps the
 previous ID token and logs a warning.
+
+An IdP that detects reuse ends the session when an old refresh token comes back,
+and until the commit only one request knows the new one. So the refresh commits
+a reservation row before it calls the IdP, and no other request sends the
+session's token while that row stands:
+
+- When the commit fails, the refresh tries twice more. The browser waits at most
+  7.5 seconds for that and then gets a `503`. The attempt that runs by then
+  goes on without the browser, and its result counts.
+- After the `503` the refresh goes on in the background, for up to 5 minutes. It
+  pauses for a second after each attempt and then waits for its turn. A browser
+  that comes back with the old cookie within 5 minutes of the refresh gets the
+  stored result.
+- One attempt per session runs at a time and holds one connection. After 5
+  seconds without an end it closes that connection, which leaves the pool.
+  PostgreSQL may still work on the commit and hold the session's locks. The next
+  attempts find the locks taken until it is done, and then find its result. So
+  a stall of the database can leave one server connection behind per session,
+  until PostgreSQL ends the commit.
+- An error that another attempt cannot help, such as a violated constraint, ends
+  the attempts. The process keeps at most 256 tokens for the background and
+  drops the ones above that with an error in the log. The browser still has the
+  old cookie then, and the user signs in again if the IdP detects reuse.
+- Another refresh of the session waits up to a second for the result and then
+  answers `503` with `Retry-After: 1`. The browser keeps its cookie.
+- The reservation lapses 10 seconds after another request waited for it in vain,
+  on the database's clock, unless its owner answers. The other request then
+  sends the old token. If the IdP had rotated by then, the user signs in again.
+  If that call did not reach the IdP, the first owner gets its reservation back
+  for another 10 seconds and can still store its token.
+- An owner does not answer in time when its process is gone, when it cannot
+  reach the database, when its connection broke during its IdP call, when it
+  dropped the token, or when it waits too long for its turn.
+- A process that stops does not wait for the background attempts. A token that
+  is not stored by then is lost, and so is one that the database does not take
+  for the whole 5 minutes.
+
+A process shares its connection pool like this, and one connection always stays
+free if the pool has two or more:
+
+| Turns | Share of `max_connections` | Without room for it |
+|---|---|---|
+| Refreshes | half, or `with_max_concurrent_refreshes` | |
+| Attempts in the background | a fifth, at least 1 | they take the turns of refreshes |
+| Sign-ins and sign-outs that wait for a lock | a quarter, at least 1 | they take the turns of refreshes |
+
+Tokens in the background wait in line. When the database comes back and other
+requests ask for their sessions at once, each owner has 10 seconds. An attempt
+that still hangs can use 6 of them. In a measurement after an outage of a minute
+50 waiting tokens were stored within 3.5 seconds, with 3 or 10 connections and
+up to 1 ms of extra delay per statement. 256 tokens took 2 seconds on a nearby
+database. With the delay they took 9 seconds with 10 connections and 17 seconds
+with 3, and then some users may have to sign in again. The same can happen in a
+pool of one or two connections, or one without room for the background, while
+the IdP takes seconds to answer, and when a failover leaves many dead
+connections in the pool.
+
+A sign-out, a sign-in or an erasure ends the session at any time, also while its
+token waits. The refresh then stores nothing. What happens to the new token at
+the IdP depends on the case:
+
+- The user did not sign in again since the session's last refresh. The refresh
+  revokes the token.
+- The user signed in again, on this device or another one. The refresh drops the
+  token without revoking it. The IdP may have answered that sign-in from its SSO
+  session, and revoking the token would end the new session too.
+- The refresh gave up before the session ended, because of an error that stays,
+  the limit of 256 or the 5 minutes. Nobody has the token any more, so nobody
+  revokes it.
+
+A token that nobody revokes stays valid until the IdP expires it, and it is
+stored nowhere. The check for a new sign-in and the revocation are two steps. A
+user who signs in between them can get a session that the revocation ends, and
+signs in once more. Both times of the check come from the database's clock.
+
+The reservation has `rotated_to` set and no tokens, like a replaced row, and
+needs no migration. An instance of a release before 0.51.4 ignores it during a
+rolling update.
 
 A rotated cookie that comes back works while no newer cookie of the family got
 an access token, because every response since may be lost:

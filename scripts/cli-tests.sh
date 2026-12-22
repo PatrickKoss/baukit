@@ -21,9 +21,19 @@ fi
 . scripts/insta-snapshots.sh
 # shellcheck source=scripts/gate-count.sh
 . scripts/gate-count.sh
-trap insta_end EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+  trap '' HUP INT TERM
+  insta_end
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 insta_begin
 
 status=0
@@ -42,4 +52,4 @@ cargo test --manifest-path cli/Cargo.toml --doc -- --include-ignored || status=1
 if [ "${BAUKIT_INSTA_UNREFERENCED:-}" = reject ]; then
   insta_reject_unreferenced cli-tests "${BAUKIT_INSTA_SNAPSHOT_ROOT:-cli}" || status=1
 fi
-exit "$status"
+clean_up_and_exit "$status"

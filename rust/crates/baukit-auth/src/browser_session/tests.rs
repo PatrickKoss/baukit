@@ -23,7 +23,7 @@ use baukit_egress::EgressError;
 use baukit_http::HttpOptions;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex, Semaphore};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -58,183 +58,6 @@ const ACCESS_LIFETIME: Duration = Duration::from_secs(300);
 
 /// The default `database.max_connections` of `baukit-config`.
 const CONNECTIONS: u32 = 10;
-
-struct MemoryStore {
-    rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
-    failing_commits: Arc<AtomicUsize>,
-    connections: Arc<Semaphore>,
-    ring: MemoryKeyRingStore,
-    keys: ManagedKeys<MemoryKeyRingStore>,
-}
-
-fn connection_pool() -> Arc<Semaphore> {
-    Arc::new(Semaphore::new(CONNECTIONS as usize))
-}
-
-impl MemoryStore {
-    async fn new() -> Result<Self, TestError> {
-        let (ring, keys) = memory_keys().await?;
-        Ok(Self {
-            rows: Arc::default(),
-            failing_commits: Arc::default(),
-            connections: connection_pool(),
-            ring,
-            keys,
-        })
-    }
-
-    async fn snapshot(&self) -> BTreeMap<Uuid, SessionRow> {
-        self.rows.lock().await.clone()
-    }
-
-    async fn connection(&self) -> Result<OwnedSemaphorePermit, sqlx::Error> {
-        Arc::clone(&self.connections)
-            .acquire_owned()
-            .await
-            .map_err(|_| sqlx::Error::PoolClosed)
-    }
-
-    fn opened(
-        &self,
-        connection: OwnedSemaphorePermit,
-        guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
-    ) -> MemoryTransaction {
-        let stored = self.ring.keys(self.keys.ring());
-        MemoryTransaction {
-            working: guard.clone(),
-            guard,
-            failing_commits: Arc::clone(&self.failing_commits),
-            data_keys: stored.iter().map(|key| key.version).collect(),
-            _connection: connection,
-        }
-    }
-}
-
-struct MemoryTransaction {
-    guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
-    working: BTreeMap<Uuid, SessionRow>,
-    failing_commits: Arc<AtomicUsize>,
-    data_keys: Vec<i32>,
-    _connection: OwnedSemaphorePermit,
-}
-
-impl SessionStore for MemoryStore {
-    type Keys = MemoryKeyRingStore;
-    type Transaction = MemoryTransaction;
-
-    fn keys(&self) -> &ManagedKeys<MemoryKeyRingStore> {
-        &self.keys
-    }
-
-    fn connections(&self) -> u32 {
-        CONNECTIONS
-    }
-
-    async fn begin(&self, _: &SessionAccess) -> Result<MemoryTransaction, sqlx::Error> {
-        let connection = self.connection().await?;
-        let guard = Arc::clone(&self.rows).lock_owned().await;
-        Ok(self.opened(connection, guard))
-    }
-
-    async fn try_begin(&self, _: &SessionAccess) -> Result<Option<MemoryTransaction>, sqlx::Error> {
-        let connection = self.connection().await?;
-        let guard = Arc::clone(&self.rows).try_lock_owned().ok();
-        Ok(guard.map(|guard| self.opened(connection, guard)))
-    }
-}
-
-fn clear_tokens(row: &mut SessionRow) {
-    row.tokens = None;
-    row.grace_expires_at = None;
-    row.grace_until = None;
-}
-
-impl SessionTransaction for MemoryTransaction {
-    fn lock(
-        &mut self,
-        id: Uuid,
-    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
-        std::future::ready(Ok(self.working.get(&id).cloned()))
-    }
-
-    fn insert(
-        &mut self,
-        row: &SessionRow,
-    ) -> impl Future<Output = Result<(), RowWriteError>> + Send {
-        let version = row.tokens.as_ref().map(|tokens| tokens.key_version);
-        if version.is_some_and(|version| !self.data_keys.contains(&version)) {
-            return std::future::ready(Err(RowWriteError::KeyGone));
-        }
-        self.working.insert(row.id, row.clone());
-        std::future::ready(Ok(()))
-    }
-
-    fn mark_rotated(
-        &mut self,
-        id: Uuid,
-        successor: Uuid,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        if let Some(row) = self.working.get_mut(&id) {
-            row.rotated_to = Some(successor);
-            clear_tokens(row);
-        }
-        std::future::ready(Ok(()))
-    }
-
-    fn mark_presented(
-        &mut self,
-        id: Uuid,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        if let Some(row) = self.working.get_mut(&id) {
-            row.last_used_at = now.max(row.created_at + SignedDuration::from_micros(1));
-        }
-        std::future::ready(Ok(()))
-    }
-
-    fn revoke_family(
-        &mut self,
-        family_id: Uuid,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        for row in self.working.values_mut() {
-            if row.family_id == family_id && row.revoked_at.is_none() {
-                row.revoked_at = Some(now);
-                clear_tokens(row);
-            }
-        }
-        std::future::ready(Ok(()))
-    }
-
-    fn delete_family(
-        &mut self,
-        family_id: Uuid,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        self.working.retain(|_, row| row.family_id != family_id);
-        std::future::ready(Ok(()))
-    }
-
-    fn family_head(
-        &mut self,
-        family_id: Uuid,
-    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
-        let head = self
-            .working
-            .values()
-            .filter(|row| row.family_id == family_id && row.rotated_to.is_none())
-            .max_by_key(|row| row.created_at)
-            .cloned();
-        std::future::ready(Ok(head))
-    }
-
-    fn commit(mut self) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        if take_one(&self.failing_commits) {
-            return std::future::ready(Err(sqlx::Error::PoolTimedOut));
-        }
-        *self.guard = std::mem::take(&mut self.working);
-        std::future::ready(Ok(()))
-    }
-}
 
 #[derive(Default)]
 pub(super) struct FakeIdp {
@@ -1426,6 +1249,13 @@ async fn exchange_records_one_login_per_issued_session() -> TestResult {
     );
     Ok(())
 }
+
+#[path = "memory_store_tests.rs"]
+mod memory_store;
+use memory_store::{MemoryStore, connection_pool};
+
+#[path = "pending_rotation_tests.rs"]
+mod pending_rotation;
 
 #[cfg(feature = "trace-validation")]
 #[path = "trace_tests.rs"]

@@ -19,7 +19,19 @@ case "${1:-install}" in
 esac
 
 download_dir="$(mktemp -d)"
-trap 'rm -rf "$download_dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$download_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"

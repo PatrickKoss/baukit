@@ -5,9 +5,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 cd "$root/mobile"
 qa_build_env() { :; }
-qa_install_dependencies() {
-  corepack pnpm --dir "$root/mobile" install --frozen-lockfile
-}
+# shellcheck source=build-dependencies.sh
+source "$root/mobile/scripts/qa/build-dependencies.sh"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
 {% endif %}local_hooks="$root/mobile/scripts/qa/local.sh"
@@ -175,6 +174,7 @@ print(digest.hexdigest())
 PYHASH
 }
 
+take_native_build_lock
 qa_install_dependencies
 corepack pnpm --dir "$root/mobile" run tokens
 prebuild_hash="$(compute_prebuild_hash)"

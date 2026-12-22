@@ -44,11 +44,18 @@ usage() {
 }
 
 cleanup() {
+  trap '' HUP INT TERM
   local pid
   for pid in "${pids[@]}"; do
     kill "$pid" 2>/dev/null || true
   done
   [[ -z $work_dir ]] || rm -rf -- "$work_dir"
+}
+
+cleanup_and_exit() {
+  cleanup
+  trap - EXIT
+  exit "$1"
 }
 
 free_port() {
@@ -148,7 +155,9 @@ main() {
   chmod 0700 "$state_dir"
   work_dir=$(mktemp -d "$state_dir/run.XXXXXX")
   trap cleanup EXIT
-  trap 'exit 130' INT TERM
+  trap 'cleanup_and_exit 129' HUP
+  trap 'cleanup_and_exit 130' INT
+  trap 'cleanup_and_exit 143' TERM
 
   local forward port service service_port variable
   if [[ $mode == provision ]]; then

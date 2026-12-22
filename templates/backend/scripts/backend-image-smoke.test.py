@@ -154,7 +154,9 @@ class BackendImageSmokeTest(unittest.TestCase):
         self.assertEqual(self.smoke().returncode, 0)
         settings = dict(line.split("=", 1) for line in self.recorded("env").splitlines())
         second = settings.pop("APP_DATABASE__URL")
-        self.assertRegex(second, r"^postgres://(image_smoke_\d+):\w+@127\.0\.0\.1:5432/\1$")
+        self.assertRegex(
+            second, r"^postgres://(image_smoke_\d+_[0-9a-f]{8}):\w+@127\.0\.0\.1:5432/\1$"
+        )
         self.assertIn(second, settings.values())
 
     def test_sign_in_and_redis_settings_come_from_the_product_only(self) -> None:

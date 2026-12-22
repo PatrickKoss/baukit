@@ -5,9 +5,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import os
+import re
 import shutil
 import signal
+import sys
 import unittest
 from collections import Counter
 from datetime import date, timedelta
@@ -16,12 +19,48 @@ from pathlib import Path
 from threading import Event
 from unittest import mock
 
+import yaml
 from test_mutants import mutants
 from test_mutants_postgres import MutationRun, mutant
 
 ANY_DAY = date(2026, 12, 12)
 CYCLE = [ANY_DAY + timedelta(days=night) for night in range(mutants.NIGHTS)]
 JOBS = range(1, mutants.NIGHT_JOBS + 1)
+# Mutants that fail the run, by package, when the shards were sized.
+# One shard of baukit-auth on a workstation: until its first mutant, and the caught mutants' tests
+# without them.
+MEASURED_START_SECONDS = 191
+MEASURED_CHECK_SECONDS = 132
+CRITICAL_MUTANTS = {
+    "baukit-suite": 470,
+    "baukit-auth": 405,
+    "baukit-ratelimit": 135,
+    "baukit-core": 118,
+    "baukit-sync": 109,
+    "baukit-erasure": 91,
+    "baukit-push": 74,
+    "baukit-egress": 67,
+    "baukit-jobs": 31,
+    "baukit-data-subject": 27,
+    "baukit-integrations": 26,
+}
+SERVER_STOP_SECONDS = sys.modules["shared_postgres"].STOP_SECONDS
+# From the start of a critical job on a hosted runner to its first mutation command.
+SLOWEST_SETUP_SECONDS = 306
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+RUST_MUTANTS = re.compile(r"--step mutants(-full)?$", re.MULTILINE)
+
+
+def workflow_jobs(name: str) -> dict[str, dict]:
+    return yaml.safe_load((WORKFLOWS / f"{name}.yml").read_text())["jobs"]
+
+
+def installed_tools(steps: list[dict]) -> set[str]:
+    return {tool for step in steps for tool in step.get("with", {}).get("install_args", "").split()}
+
+
+def runs_rust_mutants(steps: list[dict]) -> bool:
+    return any(RUST_MUTANTS.search(step.get("run", "")) for step in steps)
 
 
 class RotationTest(unittest.TestCase):
@@ -52,6 +91,51 @@ class RotationTest(unittest.TestCase):
         self.assertEqual(shards, list(range(1, mutants.CRITICAL_NIGHT_SHARDS + 1)))
 
 
+class WorkflowTest(unittest.TestCase):
+    def test_every_job_with_rust_mutants_installs_what_the_cli_tests_call(self) -> None:
+        jobs = {
+            name: job.get("steps", [])
+            for workflow in ("ci", "nightly")
+            for name, job in workflow_jobs(workflow).items()
+        }
+        needed = installed_tools(jobs["cli"])
+        self.assertTrue(needed)
+        testing = {name: steps for name, steps in jobs.items() if runs_rust_mutants(steps)}
+        self.assertGreaterEqual(set(testing), {"mutants", "mutants-critical", "mutants-full"})
+        for name, steps in testing.items():
+            with self.subTest(job=name):
+                self.assertLessEqual(needed, installed_tools(steps))
+
+    def test_each_critical_job_of_a_night_has_a_runner(self) -> None:
+        jobs = workflow_jobs("nightly")
+        for name, count in (
+            ("mutants-critical", mutants.CRITICAL_NIGHT_JOBS),
+            ("mutants-full", mutants.NIGHT_JOBS),
+        ):
+            with self.subTest(job=name):
+                numbers = jobs[name]["strategy"]["matrix"]["job"]
+                self.assertEqual(numbers, list(range(1, count + 1)))
+
+    def test_waiting_critical_jobs_leave_runners_free_and_do_not_lengthen_the_night(self) -> None:
+        jobs = workflow_jobs("nightly")
+        critical = jobs["mutants-critical"]
+        together = critical["strategy"]["max-parallel"]
+        self.assertEqual(together, 6)
+        rounds = math.ceil(mutants.CRITICAL_NIGHT_JOBS / together)
+        self.assertLess(rounds * critical["timeout-minutes"], jobs["kani-full"]["timeout-minutes"])
+
+    def test_a_critical_job_ends_before_its_runner_does(self) -> None:
+        job = workflow_jobs("nightly")["mutants-critical"]
+        seconds = (
+            SLOWEST_SETUP_SECONDS
+            + mutants.CRITICAL_NIGHT_LIMIT_SECONDS
+            + mutants.UNMUTATED_GRACE_SECONDS
+            + 2 * mutants.STOP_GRACE_SECONDS
+            + SERVER_STOP_SECONDS
+        )
+        self.assertLess(seconds, 60 * job["timeout-minutes"])
+
+
 class NightlyRunTest(MutationRun):
     def setUp(self) -> None:
         super().setUp()
@@ -78,10 +162,14 @@ class NightlyRunTest(MutationRun):
         listed = {"rust": self.names, "cli": [{**mutant("store"), "name": "cli store"}]}
         (self.state / "mutants.json").write_text(json.dumps(listed))
         self.write("scripts/install-deploy-tools.sh", "")
-        status, output = self.nightly()
-        self.assertEqual(status, 0, output)
-        builds = (self.state / "builds").read_text().splitlines()
-        self.assertEqual(set(builds), {"rust", "cli"})
+        for in_the_target_of_the_checkout in ("0", "1"):
+            self.environment[mutants.WORKSPACE_TARGET_VARIABLE] = in_the_target_of_the_checkout
+            (self.state / "builds").unlink(missing_ok=True)
+            with self.subTest(in_the_target_of_the_checkout=in_the_target_of_the_checkout):
+                status, output = self.nightly()
+                self.assertEqual(status, 0, output)
+                builds = (self.state / "builds").read_text().splitlines()
+                self.assertEqual(set(builds), {"rust", "cli"})
 
     def timing(self) -> dict:
         path = self.root / ".ci-gate/mutants/timing.json"
@@ -118,7 +206,7 @@ class NightlyRunTest(MutationRun):
         self.assertIn("failed and does not count as covered", output)
 
     def test_a_shard_cut_off_by_its_time_limit_is_not_covered(self) -> None:
-        (self.state / "hangs").touch()
+        self.use_up_the_budget_in("store")
         status, output = self.nightly(ANY_DAY, "--time-limit", "3")
         self.assertEqual((status, self.timing(), self.servers()), (1, {}, []))
         self.assertIn("was cut off and does not count as covered", output)
@@ -135,6 +223,16 @@ class NightlyRunTest(MutationRun):
         self.assertEqual((len(self.runs()), self.servers()), (1, []))
         self.assertIn("was cut off and does not count as covered", output)
 
+    def test_a_stop_of_a_run_in_the_background_reaches_cargo(self) -> None:
+        (self.state / "hangs").touch()
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with self.start("rust-full", "--nightly-job", "1") as process:
+            self.wait_for(self.runs)
+            process.terminate()
+            output, _ = process.communicate(timeout=30)
+        self.assertEqual((process.returncode, self.servers()), (mutants.INTERRUPTED_EXIT, []))
+        self.assertIn("was cut off and does not count as covered", output)
+
     def test_blocking_only_selects_only_blocking_files_on_the_critical_cycle(self) -> None:
         kernel = {**mutant("store", 1), "file": KERNEL}
         non_blocking = {**mutant("api", 1), "file": "src/api.rs"}
@@ -148,6 +246,70 @@ class NightlyRunTest(MutationRun):
         self.assertEqual([run["package"] for run in self.runs()], ["store"])
 
 
+class CriticalShardTest(MutationRun):
+    def listed(self, counts: dict[str, int]) -> list[dict]:
+        self.write(f"rust/{KERNEL}", "fn f() {}\n")
+        return [
+            {**mutant(package, line), "file": KERNEL}
+            for package, count in counts.items()
+            for line in range(1, count + 1)
+        ]
+
+    def shards(self, counts: dict[str, int], total: int) -> Counter[str]:
+        with (
+            mock.patch.object(mutants, "ROOT", self.root),
+            mock.patch.object(mutants, "listed_mutants", return_value=self.listed(counts)),
+        ):
+            assigned = mutants.blocking_shard_assignments(["rust"], None, total)
+        self.assertEqual(len(assigned), total)
+        self.assertEqual({len(slot) for slot in assigned}, {1})
+        shards: dict[str, list[str]] = {}
+        for ((_, package, _, shard),) in assigned:
+            shards.setdefault(package, []).append(shard.argument)
+        for arguments in shards.values():
+            self.assertEqual(arguments, [f"{n}/{len(arguments)}" for n in range(len(arguments))])
+        return Counter({package: len(arguments) for package, arguments in shards.items()})
+
+    def test_every_shard_has_a_mutant(self) -> None:
+        for counts, total in (
+            (CRITICAL_MUTANTS, mutants.CRITICAL_NIGHT_SHARDS),
+            ({"store": 10, "api": 9}, 14),
+        ):
+            with self.subTest(total=total):
+                for package, shards in self.shards(counts, total).items():
+                    size = -(-counts[package] // shards)
+                    self.assertEqual(shards, -(-counts[package] // size), package)
+
+    def test_a_package_with_slow_tests_gets_smaller_shards(self) -> None:
+        slow, fast = "baukit-auth", "baukit-core"
+        shards = self.shards({slow: 60, fast: 60}, 12)
+        self.assertGreater(shards[slow], 2 * shards[fast])
+
+    def test_a_shard_of_every_package_fits_the_time_of_a_night(self) -> None:
+        shards = self.shards(CRITICAL_MUTANTS, mutants.CRITICAL_NIGHT_SHARDS)
+        for package, count in CRITICAL_MUTANTS.items():
+            with self.subTest(package=package):
+                largest = -(-count // shards[package])
+                seconds = mutants.critical_seconds(package, largest)
+                self.assertLess(seconds, 0.85 * mutants.CRITICAL_NIGHT_LIMIT_SECONDS)
+
+    def test_the_estimate_of_a_shard_holds_the_run_without_the_mutants(self) -> None:
+        start, each = mutants.CRITICAL_SECONDS["baukit-auth"]
+        check = start * MEASURED_CHECK_SECONDS / MEASURED_START_SECONDS
+        self.assertGreaterEqual(
+            mutants.critical_seconds("baukit-auth", 7), int(start + 7 * each + check)
+        )
+
+    def test_a_night_warns_when_its_largest_shard_does_not_fit(self) -> None:
+        counts = {"store": 30 * mutants.CRITICAL_NIGHT_SHARDS}
+        self.list_mutants(rust=self.listed(counts))
+        status, output = self.step(
+            "rust-full", "--nightly-job", "1", "--date", str(ANY_DAY), "--blocking-only"
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("raise CRITICAL_NIGHT_SHARDS", output)
+
+
 class StoppedShardTest(unittest.TestCase):
     def test_a_shard_stopped_before_its_next_package_is_not_covered(self) -> None:
         stopped = Event()
@@ -158,6 +320,25 @@ class StoppedShardTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             shard.report()
         self.assertIn("was cut off and does not count as covered", output.getvalue())
+
+    def test_a_shard_stopped_in_its_last_run_or_in_the_retest_is_not_covered(self) -> None:
+        for stopped_in in ("run_with_every_feature", "test_missed_against_workspace"):
+            stopped = Event()
+
+            def finish(name: str, stopped: Event = stopped, last: str = stopped_in) -> int:
+                if name == last:
+                    stopped.set()
+                return 0
+
+            tested = mutants.CargoRun("rust", "store", "shard-1", Path("absent/store"), [])
+            shard = mutants.ShardRun(mutants.Shard(1, mutants.NIGHT_SHARDS), [tested])
+            fakes = {
+                name: lambda *_, name=name, finish=finish, **__: finish(name)
+                for name in ("run_with_every_feature", "test_missed_against_workspace")
+            }
+            with self.subTest(stopped_in=stopped_in), mock.patch.multiple(mutants, **fakes):
+                shard.test(mock.Mock(spec=mutants.SharedPostgres), None, stopped)
+                self.assertFalse(shard.covered)
 
 
 KERNEL = "src/kernels/store.rs"
@@ -267,7 +448,7 @@ class WorkspaceTestsTest(MutationRun):
             self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
 
     def test_a_shard_without_time_for_it_names_it_and_is_not_covered(self) -> None:
-        (self.state / "hangs-workspace").touch()
+        self.use_up_the_budget_in("workspace")
         status, output = self.step("rust-full", "--shard", "1", "--time-limit", "5")
         self.assertEqual(status, 1, output)
         self.assertIn(f"missed by its own package: {self.missed['name']}", output)
