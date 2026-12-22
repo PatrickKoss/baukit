@@ -362,7 +362,7 @@ These steps fail no check when you leave them out, except where the step says so
 
 29. Mobile apps: open the link that starts the app, and only once. Without this step a link that starts the Android app
     can end on the start screen, and a link that arrives while nobody is signed in is lost. Android can also open an old
-    link again after it ended the app in the background, even for the next account.
+    link again after it ended the app in the background.
 
     All mobile apps:
     - Copy `mobile/plugins/with-fresh-start-link.cjs` and `mobile/scripts/fresh-start-link.test.mjs`. Add
