@@ -1,0 +1,79 @@
+#![cfg(test)]
+#![cfg(feature = "trace-validation")]
+//! A write SyncPull cannot describe has no line, so the process says so on stderr.
+
+use std::process::Command;
+
+use baukit_sync::trace::{SyncTrace, TracedRow};
+use baukit_trace::{SelectedTraceSink, TraceRun};
+use uuid::Uuid;
+
+type TestError = Box<dyn std::error::Error>;
+
+const CHILD_ENV: &str = "BAUKIT_SYNC_LOST_EVENTS_CHILD";
+const LOST: &str = "baukit-trace lost events after an error: SyncPull";
+
+fn live(id: u128) -> TracedRow {
+    TracedRow {
+        table: 0,
+        id: Uuid::from_u128(id),
+        live: true,
+    }
+}
+
+async fn losses(test: &str, writes: &[Vec<TracedRow>]) -> Result<usize, TestError> {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let dir = tempfile::tempdir()?;
+        let sink =
+            SelectedTraceSink::from_dir(Some(dir.path().as_os_str()), TraceRun::new("lost", 0)?);
+        let trace = SyncTrace::from_sink(sink);
+        for (revision, rows) in (1..).zip(writes) {
+            trace
+                .committed_write(Uuid::from_u128(9), revision, rows)
+                .await;
+        }
+        return Ok(0);
+    }
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(CHILD_ENV, "1")
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+    Ok(String::from_utf8(output.stderr)?.matches(LOST).count())
+}
+
+fn expected(count: usize) -> usize {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        0
+    } else {
+        count
+    }
+}
+
+#[tokio::test]
+async fn a_write_the_model_has_is_no_loss() -> Result<(), TestError> {
+    let writes = [vec![live(1)], vec![live(2), live(3)]];
+    let lost = losses("a_write_the_model_has_is_no_loss", &writes).await?;
+    assert_eq!(lost, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_of_three_rows_is_reported() -> Result<(), TestError> {
+    let writes = [vec![live(1), live(2), live(3)]];
+    let lost = losses("a_write_of_three_rows_is_reported", &writes).await?;
+    assert_eq!(lost, expected(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_whose_trace_stops_is_reported_once() -> Result<(), TestError> {
+    let writes = [vec![live(5)], vec![live(1)], vec![live(6)]];
+    let lost = losses("an_owner_whose_trace_stops_is_reported_once", &writes).await?;
+    assert_eq!(lost, expected(1));
+    Ok(())
+}

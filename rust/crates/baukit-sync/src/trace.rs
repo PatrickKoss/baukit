@@ -483,7 +483,7 @@ mod imp {
         sync::{Arc, Mutex, MutexGuard},
     };
 
-    use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _};
+    use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, report_lost_events};
     use sqlx::{Postgres, Transaction};
     use uuid::Uuid;
 
@@ -627,7 +627,9 @@ mod imp {
             match number(rows) {
                 Ok(value) => Some((&inner.sink, value)),
                 Err(problem) => {
-                    tracing::error!(%owner, %problem, "SyncPull trace stopped for the owner");
+                    report_lost_events(format_args!(
+                        "SyncPull stopped for owner {owner}: {problem}"
+                    ));
                     *rows = Rows {
                         stopped: true,
                         ..Rows::default()
@@ -807,14 +809,16 @@ mod imp {
     fn lock(state: &Mutex<State>) -> Result<MutexGuard<'_, State>, SyncTraceError> {
         state
             .lock()
-            .map_err(|_| SyncTraceError::Output("trace state lock poisoned".to_owned()))
+            .map_err(|_| "trace state lock poisoned")
+            .inspect_err(|problem| report_lost_events(problem))
+            .map_err(|problem| SyncTraceError::Output(problem.to_owned()))
     }
 }
 
 /// One trace line per model step, shared by [`SyncTrace`] and the driver.
 #[cfg(feature = "trace-validation")]
 mod lines {
-    use baukit_trace::{TraceRecord, TraceSink};
+    use baukit_trace::{TraceRecord, TraceSink, report_lost_events};
     use uuid::Uuid;
 
     use super::{PullIsolation, protocol::isolation_name};
@@ -878,7 +882,10 @@ mod lines {
                 sink.emit(record).await;
             }
             _ => {
-                tracing::error!(%owner, rows = rows.len(), "SyncPull has no write of these rows");
+                report_lost_events(format_args!(
+                    "SyncPull has no write of {} rows, owner {owner}",
+                    rows.len()
+                ));
             }
         }
     }

@@ -15,17 +15,36 @@ use crate::record::TraceRecord;
 /// Environment variable that names the trace output directory.
 pub const TRACE_DIR_ENV: &str = "BAUKIT_TRACE_DIR";
 
-/// Starts the line a file sink writes to stderr when it loses its first event.
-/// The error follows. A script that collects traces fails when it finds this text.
-pub const TRACE_LOST_MESSAGE: &str = "baukit-trace lost events after an error";
+const TRACE_LOST_MESSAGE: &str = "baukit-trace lost events after an error";
+
+/// Tells whoever collects the traces that this process lost an event, by a line on stderr with a
+/// fixed text and `reason`. `scripts/trace-e2e.sh` fails a run whose service logs hold that text,
+/// because TLC accepts a trace that ends early.
+///
+/// The file sink calls it for its first error. Call it where traced code drops an event before the
+/// sink sees it, and only when the step the event describes took place. `reason` lands in a log, so
+/// leave out secrets and personal data. Without the `trace-validation` feature it does nothing.
+#[cfg(feature = "trace-validation")]
+pub fn report_lost_events(reason: impl std::fmt::Display) {
+    write_lost_events(reason);
+}
+
+/// Without the `trace-validation` feature there are no events to lose.
+#[cfg(not(feature = "trace-validation"))]
+pub fn report_lost_events(_reason: impl std::fmt::Display) {}
+
+/// A closed stderr leaves nobody to tell.
+fn write_lost_events(reason: impl std::fmt::Display) {
+    let _ = writeln!(std::io::stderr().lock(), "{TRACE_LOST_MESSAGE}: {reason}");
+}
 
 /// Port for writing trace events.
 ///
 /// `emit` never fails for the caller, so instrumented code needs no error
 /// path. The first failure is kept, later events are dropped, and `finish`
 /// returns it so the test fails instead of handing TLC a truncated trace. TLC
-/// accepts every prefix of a legal trace, so a file sink also writes
-/// [`TRACE_LOST_MESSAGE`] to stderr at once, for a process that never calls
+/// accepts every prefix of a legal trace, so a file sink also writes the line
+/// of [`report_lost_events`] to stderr at once, for a process that never calls
 /// `finish`.
 pub trait TraceSink {
     fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send;
@@ -244,13 +263,11 @@ impl NdjsonFileSink {
         }
     }
 
-    /// Writes the first error to stderr. A closed stderr changes nothing:
-    /// `finish` returns the error either way.
+    /// Writes the first error to stderr, in every build that has a file sink.
     fn report(&self, error: &TraceError) {
-        if self.reported.swap(true, Ordering::Relaxed) {
-            return;
+        if !self.reported.swap(true, Ordering::Relaxed) {
+            write_lost_events(error);
         }
-        let _ = writeln!(std::io::stderr().lock(), "{TRACE_LOST_MESSAGE}: {error}");
     }
 }
 

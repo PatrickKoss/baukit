@@ -6,8 +6,12 @@ All notable changes to `baukit-trace` are documented here.
 
 ### Changed
 
-- `NdjsonFileSink` writes `TRACE_LOST_MESSAGE` and its first error to stderr when it loses an event.
+- `NdjsonFileSink` writes a line with a fixed text and its first error to stderr when it loses an event.
   Before, only `finish` returned the error, which a service never calls.
+
+### Added
+
+- `report_lost_events(reason)` writes the same line for traced code that drops an event before the sink sees it. `trace-e2e.sh` fails a run whose service logs hold it.
 
 ## [0.51.3] - 2026-12-20
 
