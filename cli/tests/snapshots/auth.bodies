@@ -8189,9 +8189,9 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 796 mobile/app/+native-intent.ts
+=== 847 mobile/app/+native-intent.ts
 import { appScheme } from '../src/app-scheme';
-import { rememberOpenedLink } from '../src/opened-link';
+import { rememberLaterLink, rememberStartLink } from '../src/opened-link';
 import { OIDC_REDIRECT_PATH } from '../src/product';
 import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
@@ -8212,7 +8212,8 @@ export function redirectSystemPath({
   readonly initial: boolean;
 }): string {
   const target = redirectPath(path);
-  if (initial) rememberOpenedLink(path, target, redirectPath);
+  if (initial) rememberStartLink(path, target, redirectPath);
+  else rememberLaterLink(target);
   return target;
 }
 
@@ -12331,11 +12332,11 @@ export function useNextAccount(subject: string | undefined, onNextAccount: () =>
   }, [onNextAccount, subject]);
 }
 
-=== 2248 mobile/src/opened-link.test.ts
+=== 3115 mobile/src/opened-link.test.ts
 import { Linking, Platform } from 'react-native';
 
 import { redirectSystemPath } from '../app/+native-intent';
-import { forgetOpenedLink, getOpenedLink } from './opened-link';
+import { consumeOpenedLink, getOpenedLink } from './opened-link';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { registerSignInRedirector } from './sign-in/redirect-hook';
 
@@ -12345,7 +12346,7 @@ beforeEach(() => {
   jest.replaceProperty(Platform, 'OS', 'android');
   initialUrl.mockResolvedValue(null);
   jest.spyOn(Linking, 'getInitialURL').mockImplementation(initialUrl);
-  forgetOpenedLink();
+  consumeOpenedLink();
 });
 
 afterEach(() => {
@@ -12389,12 +12390,30 @@ it('keeps nothing of a link that the sign-in client takes', async () => {
   expect(getOpenedLink()).toBeNull();
 });
 
-it('keeps nothing of a link that a running app receives', () => {
+it('keeps a link that the running app receives, until a newer one comes', () => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?access_token=secret`, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+  redirectSystemPath({ path: `${PRODUCT_NAME}://profile`, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/profile', missed: false });
+});
+
+it.each([
+  `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=authorization-code`,
+  `${PRODUCT_NAME}://missing`,
+])('keeps the link from before when the running app receives %s', (path) => {
   redirectSystemPath({ path: `${PRODUCT_NAME}://settings`, initial: false });
+  redirectSystemPath({ path, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+});
+
+it('keeps nothing on the web', () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  redirectSystemPath({ path: '/settings', initial: true });
+  redirectSystemPath({ path: '/settings', initial: false });
   expect(getOpenedLink()).toBeNull();
 });
 
-=== 2378 mobile/src/opened-link.ts
+=== 4008 mobile/src/opened-link.ts
 import { Linking, Platform } from 'react-native';
 import { ignoreFailure } from '@baukit/async';
 
@@ -12403,18 +12422,31 @@ import { parseAppRoute, type AppRoute } from './routes';
 
 const START_ROUTE = '/';
 
-/** The link that started the app. `missed` says that Expo Router opened the start screen instead. */
+/**
+ * A link that opened the app. `missed` says that Expo Router opened the start screen instead,
+ * because Android reported the link too late.
+ */
 export interface OpenedLink {
   readonly route: AppRoute;
   readonly missed: boolean;
 }
 
+/** Android reports the last link again when it creates the activity anew, also to the next account. */
+interface LastLink {
+  readonly route: AppRoute;
+  readonly session: 'none' | 'running' | 'ended';
+}
+
 type Redirect = (path: string) => string;
 
 let openedLink: OpenedLink | null = null;
+let changes = 0;
+let lastLink: LastLink | null = null;
 const listeners = new Set<() => void>();
 
 function setOpenedLink(next: OpenedLink | null): void {
+  changes += 1;
+  if (next === openedLink) return;
   openedLink = next;
   for (const listener of listeners) listener();
 }
@@ -12433,32 +12465,65 @@ function toOpenedLink(target: string, missed: boolean): OpenedLink | null {
   return route === null || route === START_ROUTE ? null : { route, missed };
 }
 
+function rememberStart(link: OpenedLink | null): void {
+  if (link === null || link.route !== lastLink?.route) {
+    lastLink = link === null ? null : { route: link.route, session: 'none' };
+  }
+  setOpenedLink(lastLink?.session === 'ended' ? null : link);
+}
+
 async function rememberLateLink(redirect: Redirect): Promise<void> {
+  const asked = changes;
   const link = await Linking.getInitialURL();
-  const late = link === null ? null : toOpenedLink(redirect(link), true);
-  if (late !== null) setOpenedLink(late);
+  if (asked === changes) rememberStart(link === null ? null : toOpenedLink(redirect(link), true));
 }
 
 /**
- * Keeps the route of the link that started the app on Android, without its query. There
+ * Keeps the route of the link that started the app, without its query, in memory. On Android
  * `usePathname` says `/` until a screen has rendered, and Expo Router starts with `/` when the link
  * takes longer than 150 ms.
  * https://github.com/expo/expo/blob/main/packages/expo-router/src/fork/useLinking.native.ts
  */
-export function rememberOpenedLink(path: string, target: string, redirect: Redirect): void {
-  if (Platform.OS !== 'android') return;
-  setOpenedLink(toOpenedLink(target, false));
-  if (linkPath(path) === START_ROUTE) {
+export function rememberStartLink(path: string, target: string, redirect: Redirect): void {
+  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'android' && linkPath(path) === START_ROUTE) {
+    setOpenedLink(null);
     void ignoreFailure(rememberLateLink(redirect), 'without a link the start screen stays');
+  } else {
+    rememberStart(toOpenedLink(target, false));
   }
+}
+
+/** Keeps the route of a link that the running app receives. Other links leave the kept one. */
+export function rememberLaterLink(target: string): void {
+  if (Platform.OS === 'web') return;
+  const link = toOpenedLink(target, false);
+  if (link === null) return;
+  lastLink = { route: link.route, session: 'none' };
+  setOpenedLink(link);
 }
 
 export function getOpenedLink(): OpenedLink | null {
   return openedLink;
 }
 
-export function forgetOpenedLink(): void {
-  if (openedLink !== null) setOpenedLink(null);
+/** Drops the link, because a session has opened it or something newer. */
+export function consumeOpenedLink(): void {
+  if (openedLink !== null && lastLink !== null) lastLink = { ...lastLink, session: 'running' };
+  setOpenedLink(null);
+}
+
+/** Drops the link when a session ends, so that the next account does not open it. */
+export function endOpenedLink(): void {
+  consumeOpenedLink();
+  dropLinkOfEndedSession();
+}
+
+/** Drops a link that a session opened before it ended while no screen was there to notice. */
+export function dropLinkOfEndedSession(): void {
+  if (lastLink?.session !== 'running') return;
+  lastLink = { ...lastLink, session: 'ended' };
+  setOpenedLink(null);
 }
 
 export function subscribeOpenedLink(listener: () => void): () => void {
@@ -13216,13 +13281,14 @@ export function useServerProfile(
     : { ...state, retry };
 }
 
-=== 3094 mobile/src/session-restore.test.tsx
+=== 3404 mobile/src/session-restore.test.tsx
 import { useEffect, useState, type ReactElement } from 'react';
 import { Text } from 'react-native';
 import { act, screen } from '@testing-library/react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
+import { redirectSystemPath } from '../app/+native-intent';
 import { useSignInReturn } from './sign-in-return';
 
 interface RestoredSession {
@@ -13237,7 +13303,8 @@ function LinkedScreen(): ReactElement {
   return <Text>{`Linked with ${String(code)}`}</Text>;
 }
 
-async function openApp(initialUrl: string) {
+async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
+  if (os === 'native') redirectSystemPath({ path: initialUrl, initial: true });
   let restore: (next: RestoredSession) => void = () => undefined;
   function Layout(): ReactElement {
     const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
@@ -13295,11 +13362,15 @@ it('keeps the query of a screen that needs no session while the session comes ba
   expect(await screen.findByText('Linked with one')).toBeOnTheScreen();
 });
 
-it('opens the start screen for a later sign-in when there was no session', async () => {
-  const app = await openApp('/delete-profile');
+it.each([
+  ['native', '/delete-profile', 'Delete profile screen'],
+  ['native', '/', 'Start screen'],
+  ['web', '/delete-profile', 'Start screen'],
+] as const)('%s: a later sign-in after a start with %s opens the %s', async (os, url, text) => {
+  const app = await openApp(url, os);
   await app.restore({ signedIn: false, ready: true });
   await app.restore({ signedIn: true, ready: true });
-  expect(await screen.findByText('Start screen')).toBeOnTheScreen();
+  expect(await screen.findByText(text)).toBeOnTheScreen();
 });
 
 it('leaves a screen that opened together with the session', async () => {
@@ -13855,12 +13926,14 @@ it('says that a sign-in did not finish', async () => {
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
 });
 
-=== 2755 mobile/src/sign-in-return.ts
+=== 3693 mobile/src/sign-in-return.ts
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
 import {
-  forgetOpenedLink,
+  consumeOpenedLink,
+  dropLinkOfEndedSession,
+  endOpenedLink,
   getOpenedLink,
   subscribeOpenedLink,
   type OpenedLink,
@@ -13871,33 +13944,46 @@ const START_ROUTE = '/';
 
 /**
  * `guarded`: the route guard may have left the opened route, because the session is not there yet.
+ * `signedOut`: there is no session, and an opened link waits for the next sign-in.
  * `restored`: the session is there, and only a link that Expo Router missed may still open.
+ * `over`: the session is there, and Expo Router opens every link.
  */
-type StartPhase = 'new' | 'guarded' | 'restored' | 'over';
+type Phase = 'new' | 'guarded' | 'signedOut' | 'restored' | 'over';
 
-function phaseWithoutSession(phase: StartPhase, authReady: boolean): StartPhase {
-  if (authReady) return 'over';
-  return phase === 'new' ? 'guarded' : phase;
+function phaseWithoutSession(phase: Phase, authReady: boolean): Phase {
+  if (phase === 'restored' || phase === 'over') {
+    endOpenedLink();
+    return 'signedOut';
+  }
+  if (phase === 'signedOut') return phase;
+  if (!authReady) return 'guarded';
+  dropLinkOfEndedSession();
+  return 'signedOut';
+}
+
+/** Android reports a missed link late, so it is older than a `returnTo`. */
+function isNewerLink(link: OpenedLink | null, linkBeforeReturnTo: OpenedLink | null): boolean {
+  return link !== null && !link.missed && link !== linkBeforeReturnTo;
 }
 
 function startRoute(
-  phase: StartPhase,
+  phase: Phase,
   link: OpenedLink | null,
   opened: string,
   current: string,
 ): AppRoute | null {
   if (phase === 'over') return null;
-  if (phase === 'guarded') {
-    const route = link?.route ?? opened;
+  if (phase === 'guarded' || phase === 'signedOut') {
+    const route = link?.route ?? (phase === 'guarded' ? opened : START_ROUTE);
     return route === START_ROUTE || route === current ? null : parseAppRoute(route);
   }
   return link?.missed === true && current === START_ROUTE ? link.route : null;
 }
 
 /**
- * Opens the `returnTo` route of the sign-in screen once the user has signed in. When the app
- * restores the session at its start, it opens the route of that start, which the route guard left
- * meanwhile.
+ * Opens the `returnTo` route of the sign-in screen once the user has signed in, or the link that
+ * opened the native app meanwhile. The newer of the two wins. When the app restores the session at
+ * its start, it opens the route of that start, which the route guard left meanwhile.
  */
 export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
@@ -13905,24 +13991,27 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const pathname = usePathname();
   const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
   const pending = useRef<AppRoute | null>(null);
+  const linkBeforeReturnTo = useRef<OpenedLink | null>(null);
   const opened = useRef(pathname);
   const restoredOn = useRef<string | null>(null);
-  const phase = useRef<StartPhase>('new');
+  const phase = useRef<Phase>('new');
   useEffect(() => {
     if (!signedIn) {
-      pending.current = parseAppRoute(returnTo);
+      const requested = parseAppRoute(returnTo);
+      if (requested !== pending.current) linkBeforeReturnTo.current = getOpenedLink();
+      pending.current = requested;
       phase.current = phaseWithoutSession(phase.current, authReady);
-      if (phase.current === 'over') forgetOpenedLink();
       return;
     }
     const userLeft = pathname !== START_ROUTE && pathname !== restoredOn.current;
     if (phase.current === 'restored' && userLeft) phase.current = 'over';
     const started = startRoute(phase.current, link, opened.current, pathname);
-    const route = pending.current ?? started;
+    const requested = isNewerLink(link, linkBeforeReturnTo.current) ? null : pending.current;
+    const route = requested ?? started;
     pending.current = null;
     if (route !== null || link?.missed === false) phase.current = 'over';
     if (phase.current === 'over') {
-      forgetOpenedLink();
+      consumeOpenedLink();
     } else if (phase.current !== 'restored') {
       phase.current = 'restored';
       restoredOn.current = pathname;
