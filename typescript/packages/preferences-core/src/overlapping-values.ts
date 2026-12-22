@@ -4,6 +4,8 @@ import type { PreferenceKey } from './definitions.js';
 export interface StoreCall<TValues extends object> {
   readonly startedAt: number;
   readonly patch: Partial<TValues>;
+  readonly settled: Promise<void>;
+  readonly settle: () => void;
 }
 
 const NEVER = 0;
@@ -39,9 +41,23 @@ export class OverlappingValues<TValues extends object> {
 
   start(patch: Partial<TValues> = {}): StoreCall<TValues> {
     this.#clock += 1;
-    const call = { startedAt: this.#clock, patch };
+    let settle: () => void = () => undefined;
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const call = { startedAt: this.#clock, patch, settled, settle };
     this.#pending = [...this.#pending, call];
     return call;
+  }
+
+  /** Settles after every earlier write to a key of this write. `undefined` when there is none. */
+  turnOf(write: StoreCall<TValues>): Promise<unknown> | undefined {
+    const earlier = this.#pending.filter(
+      ({ startedAt, patch }) =>
+        startedAt < write.startedAt &&
+        Object.keys(patch).some((key) => Object.hasOwn(write.patch, key)),
+    );
+    return earlier.length === 0 ? undefined : Promise.all(earlier.map(({ settled }) => settled));
   }
 
   succeed(call: StoreCall<TValues>, answer: TValues): void {
@@ -73,6 +89,7 @@ export class OverlappingValues<TValues extends object> {
 
   fail(call: StoreCall<TValues>): void {
     this.#pending = this.#pending.filter((pending) => pending !== call);
+    call.settle();
   }
 
   /** Whether the stored value of `key` comes from this write and not from a later one. */

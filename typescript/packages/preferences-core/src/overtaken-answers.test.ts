@@ -43,14 +43,9 @@ class SlowServer {
     patch: (patch) => this.#request(patch),
   };
 
-  /** Handles one request, but never before an older one for the same key. */
   handle(pick: number): void {
     const waiting = this.open.filter(({ seen }) => seen === undefined);
-    const ready = waiting.filter((request, index) => {
-      const older = waiting.slice(0, index).flatMap(({ patch }) => Object.keys(patch));
-      return Object.keys(request.patch).every((key) => !older.includes(key));
-    });
-    const request = ready[pick % ready.length];
+    const request = waiting[pick % waiting.length];
     if (request === undefined) return;
     if (!request.fails) this.values = { ...this.values, ...request.patch };
     request.seen = this.values;

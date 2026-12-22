@@ -147,6 +147,8 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
         const context = this.#effectContext(key, previousValues, values);
         await runPreview(() => effect.preview(context), effect.onError);
       }
+      const turn = overlapping.turnOf(write);
+      if (turn !== undefined) await turn;
       const answer = await store.patch(normalizedPatch);
       overlapping.succeed(write, normalizePreferences(this.#definitions, answer));
       persisted = overlapping.stored;

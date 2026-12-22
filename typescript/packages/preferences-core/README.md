@@ -10,7 +10,8 @@ normalizes every stored field, and fills omitted fields from their definitions.
 
 The default `optimistic` mode makes a local update visible immediately, then writes it as a patch.
 If the write fails, the controller restores the previous visible values and records the error.
-This remains the default for compatibility.
+Writes to different preferences may overlap. A write waits for the earlier writes to the same
+preference, so the store ends with the last choice. This remains the default for compatibility.
 
 Set `updateMode: "serialized"` when each update must start from the latest committed values:
 
@@ -39,7 +40,8 @@ unmounting. In-flight work still settles and `getState()` stays accurate; the ca
 firing. In serialized mode, queued writes continue against their captured store without publishing
 after `stop()`. Consumers do not need their own mounted flag around `onVisibleChange`.
 
-An identity switch cancels queued writes for the old identity. A write already sent to the old
+In serialized mode, an identity switch cancels queued writes for the old identity. In optimistic
+mode, a waiting write still goes to the store of the identity that made it. A write already sent to the old
 store may settle, but it cannot publish values or start an old queued patch against the new store.
 A cancelled queued update and a successful stale in-flight update resolve to the current
 identity's values. A failed in-flight store call still rejects with its store error.
@@ -67,7 +69,7 @@ runs only after the write.
 ## Migration
 
 Existing callers do not need to change. Calls without `updateMode` still use optimistic visibility
-and may have overlapping store writes. Callers that currently maintain their own write queue can
+and may have overlapping store writes to different preferences. Callers that currently maintain their own write queue can
 set `updateMode: "serialized"`, read `pendingCount` from `getState()`, and remove that queue. Their
 UI must expect committed visibility while updates are pending.
 
