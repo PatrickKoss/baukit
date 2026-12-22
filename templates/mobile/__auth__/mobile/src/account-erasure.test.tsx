@@ -150,7 +150,10 @@ jest.mock('./theme', () => {
   return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 jest.mock('./profile-failure', () => ({ ProfileFailure: () => null }));
-jest.mock('./sign-in-return', () => ({ useSignInReturn: jest.fn() }));
+jest.mock('./sign-in-return', () => ({
+  useLinkForOneAccount: jest.fn(),
+  useSignInReturn: jest.fn(),
+}));
 jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(() => null, { Protected: () => null, Screen: () => null }),
