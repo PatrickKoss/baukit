@@ -1,16 +1,25 @@
 #!/bin/sh
-# Runs the previous release's store tests against a database that HEAD's migrations built, so a
-# migration that breaks the binaries still running during a rollout fails CI (F-58, G-06).
+# Runs the previous release's store tests against HEAD's schema, so a migration that breaks the
+# binaries still running during a rollout fails CI (F-58, G-06).
+#
+# The release's tests build their own databases from the release's migration files. So
+# check-migrations.py first adds the migrations written since the release to the files in the
+# release's checkout. With no such migration the release has already passed these tests.
 #
 # The tests to run are `[old_binary] tests` in rust/migrations.toml, as `crate:test-target` pairs.
-# They take the database from BAUKIT_TEST_DATABASE_URL, so only releases whose baukit-test honours it can be
-# listed. With no tests listed the step reports that and passes.
+# An empty list fails.
 set -eu
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 # shellcheck source=scripts/own-session.sh
 . scripts/own-session.sh
+# shellcheck source=scripts/nextest-postgres.sh
+. scripts/nextest-postgres.sh
+
+count() {
+  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "$1" >>"$BAUKIT_GATE_COUNTS"
+}
 
 tests=$(python3 -c '
 import tomllib
@@ -18,28 +27,22 @@ data = tomllib.load(open("rust/migrations.toml", "rb"))
 print(" ".join(data.get("old_binary", {}).get("tests", [])))
 ')
 if [ -z "$tests" ]; then
-  echo "migrations-old-binary: no old-binary tests listed in rust/migrations.toml; skipping"
-  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "skipped 1 old-binary check, rust/migrations.toml lists no tests" >>"$BAUKIT_GATE_COUNTS"
-  exit 0
+  echo "migrations-old-binary: rust/migrations.toml lists no [old_binary] tests, so nothing checks the previous release against HEAD's schema" >&2
+  exit 1
 fi
 
 previous=$(git describe --tags --abbrev=0 --match 'v*.*.*' HEAD^ 2>/dev/null || true)
 if [ -z "$previous" ]; then
   echo "migrations-old-binary: no earlier release tag; skipping"
-  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "skipped 1 old-binary check, no earlier release tag" >>"$BAUKIT_GATE_COUNTS"
+  count "skipped 1 old-binary check, no earlier release tag"
   exit 0
 fi
 
 scratch=$(mktemp -d)
 worktree=$scratch/release
-fifo=$scratch/stdin
-mkfifo "$fifo"
 clean_up() {
   trap '' HUP INT TERM
-  if [ -n "${!:-}" ]; then
-    kill "$!" 2>/dev/null || true
-    wait "$!" 2>/dev/null || true
-  fi
+  remove_shared_postgres
   in_own_session git worktree remove --force "$worktree" 2>/dev/null || true
   rm -rf "$scratch"
 }
@@ -54,19 +57,26 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
-exec 3<>"$fifo"
-python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" 3>&- &
-while [ ! -s "$scratch/url" ]; do
-  kill -0 "$!" 2>/dev/null || { echo "migrations-old-binary: migrating HEAD failed" >&2; exit 1; }
-  sleep 1
-done
-BAUKIT_TEST_DATABASE_URL=$(head -n 1 "$scratch/url")
-export BAUKIT_TEST_DATABASE_URL
+added=$(python3 scripts/check-migrations.py add-new --release "$worktree")
+if [ -z "$added" ]; then
+  echo "migrations-old-binary: no migration since $previous, which passed its own store tests"
+  count "skipped 1 old-binary check, no migration since $previous"
+  exit 0
+fi
 
-echo "migrations-old-binary: $previous store tests against HEAD's schema"
+set --
 for entry in $tests; do
-  crate=${entry%%:*}
-  target=${entry#*:}
-  cargo test --manifest-path "$worktree/rust/Cargo.toml" -p "$crate" --test "$target" -- --include-ignored
-  [ -z "${BAUKIT_GATE_COUNTS:-}" ] || echo "checked 1 old-binary test targets" >>"$BAUKIT_GATE_COUNTS"
+  set -- "$@" --package "${entry%%:*}"
 done
+features=$(cargo metadata --manifest-path "$worktree/rust/Cargo.toml" --format-version 1 --no-deps |
+  python3 scripts/rust-test-features.py "$@")
+for target in $(echo "$tests" | tr ' ' '\n' | sed 's/^[^:]*://' | sort -u); do
+  set -- "$@" --test "$target"
+done
+
+start_shared_postgres migrations-old-binary.sh "baukit-old-binary-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+echo "migrations-old-binary: $previous store tests with these migrations added:"
+echo "$added"
+env -u BAUKIT_GATE_COUNTS cargo test --manifest-path "$worktree/rust/Cargo.toml" --no-fail-fast \
+  "$@" --features "$features" -- --ignored
+count "checked $(echo "$tests" | wc -w | tr -d ' ') old-binary test targets"
