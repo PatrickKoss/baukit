@@ -37,7 +37,8 @@ the trace it happened in. Neither has the text of the panic, because it can hold
 ```
 
 A process that ended before Prometheus scraped it leaves only this log line, so check it also when the
-metric shows nothing. Then check whether a deploy lines up with the first panic, and whether one job
+metric shows nothing. `increase` also misses a panic when a restarted container counts up to the value
+from before the restart again, because Prometheus sees no change. Then check whether a deploy lines up with the first panic, and whether one job
 kind or one route has all of them:
 
 ```logql
