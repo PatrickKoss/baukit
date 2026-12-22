@@ -1,7 +1,9 @@
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().with_name("gate-selection-history.py")
 spec = importlib.util.spec_from_file_location("gate_selection_history", SCRIPT)
@@ -39,6 +41,24 @@ class EvaluateTests(unittest.TestCase):
                 "matches shared path scripts/**",
             ),
         )
+
+
+class ChangedFilesTests(unittest.TestCase):
+    def test_a_moved_file_counts_at_both_paths(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(history, "ROOT", Path(directory)),
+        ):
+            history.git("init", "-q")
+            history.git("config", "user.name", "t")
+            history.git("config", "user.email", "t@example.invalid")
+            (Path(directory) / "rust").mkdir()
+            (Path(directory) / "rust/lib.rs").write_text("pub fn moved() {}\n")
+            history.git("add", "-A")
+            history.git("commit", "-qm", "base")
+            history.git("mv", "rust/lib.rs", "lib.rs")
+            history.git("commit", "-qm", "move")
+            self.assertEqual(history.changed_files("HEAD"), ["lib.rs", "rust/lib.rs"])
 
 
 class ReportTests(unittest.TestCase):

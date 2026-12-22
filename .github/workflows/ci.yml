@@ -40,6 +40,7 @@ jobs:
       expo_device: ${{ steps.plan.outputs.expo_device }}
       platform_validate: ${{ steps.plan.outputs.platform_validate }}
       platform_e2e: ${{ steps.plan.outputs.platform_e2e }}
+      trace_e2e: ${{ steps.plan.outputs.trace_e2e }}
       platform_images: ${{ steps.plan.outputs.platform_images }}
       runbook_queries: ${{ steps.plan.outputs.runbook_queries }}
       models: ${{ steps.plan.outputs.models }}
@@ -104,7 +105,7 @@ jobs:
               return "true" if value else "false"
 
           rust = bool(steps & {"rust-tests", "suite-features", "rust-check", "rust-msrv", "examples-test"})
-          cli = bool(steps & {"cli-tests", "cli-policy-tests", "cli-check", "baukit-check", "template-duplicates"})
+          cli = bool(steps & {"cli-tests", "cli-policy-tests", "cli-check", "template-duplicates"})
           ts = bool(steps & {"ts-check", "ts-unused", "ts-duplicates", "package-dependencies", "ts-browser"})
           ts_browser = "ts-browser" in steps
           keycloak_browser = "keycloak-browser" in steps
@@ -113,6 +114,7 @@ jobs:
           native_android = "native-android" in steps
           expo_device = "expo-device" in steps
           platform_e2e = "platform-e2e" in steps
+          trace_e2e = "trace-e2e" in steps
           platform_images = "platform-images" in steps
           platform_validate = full_gate or bool(
               steps & {"kyverno-policies", "policy-smt", "platform-images", "platform-e2e", "runbook-queries"}
@@ -128,8 +130,8 @@ jobs:
           mutants = bool(steps & {"mutants", "ts-mutants"})
           migrations = "migrations" in steps
           vectors = "vectors" in steps
-          prep_cli = fixtures or keycloak_browser or native_android or platform_e2e or affected_fixture
-          prep_ts = fixtures or keycloak_browser or native_android or expo_device or is_release
+          prep_cli = fixtures or keycloak_browser or native_android or platform_e2e or trace_e2e or affected_fixture
+          prep_ts = fixtures or keycloak_browser or native_android or trace_e2e or expo_device or is_release
 
           outputs = {
               "rust": rust,
@@ -143,6 +145,7 @@ jobs:
               "expo_device": expo_device,
               "platform_validate": platform_validate,
               "platform_e2e": platform_e2e,
+              "trace_e2e": trace_e2e,
               "platform_images": platform_images,
               "runbook_queries": runbook_queries,
               "models": models,
@@ -593,6 +596,28 @@ jobs:
       - run: scripts/ci-gate.sh --step scripts-tests
       - run: scripts/ci-gate.sh --step scripts-slow-tests
 
+  baukit-check:
+    name: Baukit rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+          shared-key: cli
+          save-if: "false"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - run: scripts/ci-gate.sh --step baukit-check
+
   cli:
     name: Baukit CLI
     needs: plan
@@ -637,7 +662,6 @@ jobs:
           BAUKIT_BUILDX_BUILDER: baukit-docker-test
         run: scripts/ci-gate.sh --step cli-tests
       - run: scripts/ci-gate.sh --step cli-check
-      - run: scripts/ci-gate.sh --step baukit-check
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
@@ -1343,11 +1367,108 @@ jobs:
         run: |
           corepack pnpm --dir typescript install --frozen-lockfile
           corepack pnpm --dir typescript --filter @baukit/auth-node exec playwright install-deps chromium
+      - name: Allow unprivileged user namespaces for the browser's network
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - env:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
         run: scripts/ci-gate.sh --step keycloak-browser
+
+  trace-e2e:
+    name: Trace scenarios (${{ matrix.lane }})
+    needs: [plan, prep-cli, prep-ts]
+    if: needs.plan.outputs.trace_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [web, platform, suite-link]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+      - name: Download prebuilt baukit CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: baukit-cli
+          path: cli/target/debug
+      - name: Mark baukit CLI executable
+        run: chmod +x cli/target/debug/baukit
+      - name: Download built fixture TypeScript packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fixture-ts-packages
+          path: typescript/packages
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: typescript/.nvmrc
+      - name: Install Corepack
+        run: sh templates/common/scripts/install-corepack.sh
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: |
+          corepack install
+          pnpm --version
+      - name: Find pnpm store
+        id: pnpm-store
+        working-directory: typescript
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: typescript/.playwright-browsers
+          key: ${{ runner.os }}-playwright-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "25.0.4+101.0.LTS"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-tla2tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh --only tla2tools
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Install the browser's system packages
+        if: matrix.lane == 'web'
+        run: |
+          corepack pnpm --dir typescript install --frozen-lockfile
+          corepack pnpm --dir typescript --filter @baukit/auth-node exec playwright install-deps chromium
+      - name: Allow unprivileged user namespaces for the browser's network
+        if: matrix.lane == 'web'
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - env:
+          BAUKIT_CLI_BUILT: "1"
+          BAUKIT_TYPESCRIPT_BUILT: "1"
+          BAUKIT_TRACE_E2E_LANE: ${{ matrix.lane }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
+        run: scripts/ci-gate.sh --step trace-e2e
+      - name: Upload logs and traces
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: trace-e2e-failure-${{ matrix.lane }}
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
+          path: .ci-gate/trace-e2e/
 
   affected-fixture:
     name: Affected gate selection fixture

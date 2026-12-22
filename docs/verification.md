@@ -196,6 +196,28 @@ Within the budget of the `mutants` step these mutants go last. The step names ea
 time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
 package, so it has no second call.
 
+A failing test catches a mutant only when that test also passed without it. All tests of a run share
+one PostgreSQL server, so a test that leaves a role behind can pass in the baseline of cargo-mutants
+and fail for every mutant after it. After each call the script therefore runs the tests that failed
+on the unmutated code, against the same server. They run alone five times, and once next to all
+other tests of the call. Then they run alone up to 100 times more, within a tenth of the time that
+their mutants took, a minute and the time limit. A test that fails in any of these runs is named and
+fails the run. A mutant that no other failed test caught gets no verdict, its shard does not count
+as covered, and the next `mutants` run tests it again. The check may pass the time limit by a
+minute. When it is cut off, a mutant keeps its verdict only if one of its failed tests had passed in
+both the first five runs and the run next to the others.
+
+A flaky test can still pass all these runs and count as the one that caught a mutant. A test that
+fails once in ten runs passes the five in 59 % of the cases, and further runs lower that. One that
+fails only next to another test gets a single run there. So a caught mutant means that a test failed
+with it and never failed in at least six runs without it.
+
+A build that fails because the disk is full gives no verdict and fails the run. The script finds it
+by the text `No space left on device` in the log.
+
+When no test passes in the unmutated run of cargo-mutants, no mutant of that call gets a verdict. The
+run fails and its shard does not count as covered.
+
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step
@@ -218,6 +240,21 @@ that then face the whole workspace, at several minutes each. 144 shards make a s
 that size. Twelve jobs hold twelve of the 20 hosted runners a free account runs at once, so pull
 requests still get runners at night. Raise `NIGHT_SHARDS` when the job log shows shards near the
 limit.
+
+Nine jobs a night test only the mutants whose survival fails the run, in proof-guarded and
+`kernels/` files. They have a rotation of their own with `CRITICAL_NIGHT_SHARDS` shards and a limit
+of 15 minutes, because the job ends after 25, its setup takes up to five, and a check at the limit
+may still end. Each shard holds mutants of one package. `CRITICAL_SECONDS` names what the unmutated
+run and one mutant cost per package on a hosted runner, and a package with slow tests gets smaller
+shards. `CONFIRMATION_SHARE` adds the run of the caught mutants' tests without them, which takes up
+to 0.7 times the unmutated run and its build. The job log prints how long the slowest shard should
+take. Raise `CRITICAL_NIGHT_SHARDS` when that comes near the limit, and update `CRITICAL_SECONDS`
+when the tests of a package become slower.
+
+At most six of the nine run at once, set with `max-parallel` in `nightly.yml`, because the night already
+holds 18 of the 20 runners at its peak and other runs need some. The other three wait for a runner of the
+six. The 25 minutes count from the start of a job, so waiting costs it nothing. All nine end within 50
+minutes of the first start, before the slowest nightly job may.
 
 A job stops by itself before GitHub's time limit. Such a shard, and one in which cargo-mutants fails
 in a package, prints that it does not count as covered, fails the job and stores no timing. The

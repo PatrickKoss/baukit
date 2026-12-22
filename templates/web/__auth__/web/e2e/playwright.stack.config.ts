@@ -5,15 +5,7 @@ const webRoot = fileURLToPath(new URL('..', import.meta.url));
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '{{ context.web_port }}');
-const defaultStorageStateFile =
-  process.env['E2E_WEB_PORT'] === undefined
-    ? 'stack-auth-state.json'
-    : `stack-auth-state-${String(port)}.json`;
-const storageStatePath =
-  process.env['E2E_STACK_STORAGE_STATE'] ??
-  fileURLToPath(new URL(`../test-results/${defaultStorageStateFile}`, import.meta.url));
 const baseURL = `http://localhost:${String(port)}`;
-const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -44,22 +36,10 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [
     {
-      name: 'desktop-chromium-auth',
-      testMatch: unauthenticatedSpecs,
-      use: {
-        ...devices['Desktop Chrome'],
-        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: { cookies: [], origins: [] },
-      },
-    },
-    {
       name: 'desktop-chromium',
-      testMatch: '*.spec.ts',
-      testIgnore: unauthenticatedSpecs,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: storageStatePath,
       },
     },
   ],

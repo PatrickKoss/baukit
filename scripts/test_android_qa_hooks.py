@@ -100,7 +100,7 @@ class AndroidQaHookTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
-            "qa: last idle probe: systemui pid 321, mCurrentFocus=Window{8dbc30a u0"
+            "qa: last idle probe: systemui pid 321 answers, mCurrentFocus=Window{8dbc30a u0"
             " Application Not Responding: com.android.systemui}",
             result.stderr,
         )
@@ -288,7 +288,7 @@ class AndroidQaHookTests(unittest.TestCase):
             runs[1],
         )
         self.assertTrue(runs[1].endswith(".maestro/b.yaml"))
-        self.assertTrue((self.mobile / "maestro-debug/shard-1-1/maestro-output.log").exists())
+        self.assertTrue((self.mobile / "maestro-debug/shard-1-1/maestro-output-b.log").exists())
 
     def test_declared_shards_report_a_failing_shard(self):
         result = self.sharded_maestro(
@@ -343,7 +343,10 @@ class AndroidQaHookTests(unittest.TestCase):
 
     def test_a_run_past_the_deadline_is_stopped_with_exit_124(self):
         self.flows("a.yaml")
-        self.executable(self.tools / "maestro", "while true; do echo tick; sleep 0.1; done\n")
+        self.executable(
+            self.tools / "maestro",
+            'while kill -0 "$TEST_RUNNER_PID"; do echo tick; sleep 0.1; done\n',
+        )
         result = run_process(
             ["bash", str(self.scripts / "run-maestro.sh"), "android"],
             env={

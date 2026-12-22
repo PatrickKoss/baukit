@@ -40,6 +40,12 @@ INDIRECT_BUILDERS = {
     "rust/verus/equivalence/Cargo.toml": {"proof-mutants", "verus-equivalence"},
 }
 
+# Steps selected by fewer paths than their builds read. The release tier runs each of them and the
+# result cache never answers for one, so a missing path delays its run and never hides a failure.
+NARROW_STEPS = {
+    "trace-e2e",  # Builds whole products for minutes; its globs name the traced code.
+}
+
 LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")
 
 # Steps that compile a workspace without its test targets, so an input read only from a
@@ -265,11 +271,16 @@ class BuildInputTests(unittest.TestCase):
         cls.packages = Packages(tracked())
         script = (REPOSITORY / "scripts/ci-gate.sh").read_text()
         cls.builders = {
-            manifest: steps & cls.specs.keys()
+            manifest: (steps & cls.specs.keys()) - NARROW_STEPS
             for manifest, steps in manifest_builders(script).items()
         }
         cls.trace_packages = trace_test_packages(script)
         cls.trace_pairs = trace_test_pairs(script)
+
+    def test_a_narrow_step_runs_in_every_release_and_never_from_the_cache(self):
+        quality = tomllib.loads((REPOSITORY / "scripts/ci-gate.toml").read_text())["quality"]
+        self.assertLessEqual(NARROW_STEPS, set(quality["tiers"]["release_only"]))
+        self.assertLessEqual(NARROW_STEPS, set(quality["cache"]["never"]))
 
     def steps_seeing(self, path: str) -> set[str]:
         classes = self.results.classify([path], self.inputs)

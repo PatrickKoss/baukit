@@ -235,6 +235,11 @@ import { createExpoSyncEnvironment } from '@baukit/sync-client/expo';
 const scheduler = new SyncScheduler(() => engine.run(), createExpoSyncEnvironment());
 ```
 
+Do not skip a sync because `isInternetReachable` from `expo-network` is false. On Android that value only
+says that the system could not reach its own probe hosts. Your server may still answer. The scheduler
+starts a run when the value goes back to true. The
+[async README](../../typescript/packages/async/README.md#device-network-state) has the rule.
+
 A web app uses `createBrowserSyncEnvironment` from `@baukit/sync-client/browser`. A local write
 calls `scheduler.requestFollowUp()`, which queues one more run if a run is active. Pass a `retry`
 option to back off after a failure, with `fullJitterBackoffMs` from `@baukit/api-runtime/backoff`

@@ -35,26 +35,37 @@ sha256_of() {
 
 install_apalache() {
   [ -f "$jar" ] && return 0
-  download=$(mktemp -d)
+  download="$scratch/apalache"
+  mkdir "$download"
   curl --fail --silent --show-error --location --output "$download/apalache.tgz" "$apalache_url"
   actual=$(sha256_of "$download/apalache.tgz")
   if [ "$actual" != "$apalache_sha256" ]; then
-    rm -rf "$download"
     echo "models-inductive: apalache $apalache_version has sha256 $actual, expected $apalache_sha256" >&2
     exit 1
   fi
   tar -xzf "$download/apalache.tgz" -C "$download" "apalache-$apalache_version/lib/apalache.jar"
   mkdir -p "$(dirname -- "$jar")"
   mv "$download/apalache-$apalache_version/lib/apalache.jar" "$jar"
-  rm -rf "$download"
 }
 
 scratch=
 prepare() {
   [ -z "$scratch" ] || return 0
-  install_apalache
   scratch=$(mktemp -d)
-  trap 'rm -rf "$scratch"' EXIT INT TERM
+  clean_up() {
+    trap '' HUP INT TERM
+    rm -rf "$scratch"
+  }
+  clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+  }
+  trap clean_up EXIT
+  trap 'clean_up_and_exit 129' HUP
+  trap 'clean_up_and_exit 130' INT
+  trap 'clean_up_and_exit 143' TERM
+  install_apalache
 }
 failures=0
 checked=0

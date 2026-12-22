@@ -13,6 +13,7 @@ All notable changes to `baukit-core` are documented here.
 ### Fixed
 
 - After `take_back_transaction`, `require_lent_transaction` or `require_open_transaction` reported an ended transaction, the connection goes back to the pool without an open transaction, also when the other code began one as SQL text that sqlx does not count. The caller drops its transaction after such an error and writes nothing more on it.
+- A decimal in JSON keeps its exact value when it is read. The crate turns on `float_roundtrip` of `serde_json`, and Cargo gives the feature to every crate of the same build, so a product needs no change of its own. Before, a shipped binary read about one in ten decimals with 16 or 17 digits one step off, for example `1.9841579999999999` as `1.984158`. Tests did not show it, because `baukit-test` turns the feature on. Values that were stored before stay as they are.
 
 ## [0.51.3] - 2026-12-20
 

@@ -2,12 +2,21 @@
 # Source it from a run script, then call expo_android_init first.
 # shellcheck shell=bash
 
+BOOT_SECONDS=240
 EMULATOR_EXIT_SECONDS=30
 RESULT_SECONDS=240
+# Bump when the saved quick-boot state changes; it keys the snapshot name.
+EXPO_ANDROID_SNAPSHOT_SCHEMA=expo-1
 # The apps' saveResult writes this file, relative to the app's data directory.
 RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
+EXPO_ANDROID_QA="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa"
+EMULATOR_HOST_LOCK_SCRIPT="$EXPO_ANDROID_QA/android-host-lock.py"
+EMULATOR_HOST_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
+# The keeper of a gate looks for containers only when the file of its session is here.
+EMULATOR_CONTAINERS="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/emulator-containers"
+SNAPSHOT_LOCK_SECONDS=1800
 # shellcheck source=scripts/expo-conformance.sh
 source "$EXPO_ANDROID_SCRIPTS/expo-conformance.sh"
 
@@ -18,7 +27,7 @@ expo_android_init() {
   ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
   ANDROID_HOME="$ANDROID_SDK_ROOT"
   ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
-  export ADB_LOCAL_TRANSPORT_MAX_PORT=5811
+  export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
   export ANDROID_AVD_HOME ANDROID_HOME ANDROID_SDK_ROOT
   export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/emulator:$ANDROID_SDK_ROOT/platform-tools:$PATH"
 
@@ -31,6 +40,7 @@ expo_android_init() {
   artifacts="$example_dir/artifacts"
   mkdir -p "$artifacts"
   : > "$artifacts/emulator.log"
+  : > "$artifacts/emulator.pid"
   : > "$artifacts/metro.log"
   : > "$artifacts/logcat.txt"
   : > "$artifacts/result.txt"
@@ -41,27 +51,44 @@ expo_android_init() {
     exit 1
   fi
   emulator_pid=""
-  emulator_port_lock_fd=""
-  docker_emulator=""
+  emulator_session="${BAUKIT_GATE_EMULATOR_SESSION:-run-$$-$(date +%s%N)}"
   metro_pid=""
   trap expo_android_cleanup EXIT
+  trap 'expo_android_cleanup || true; trap - EXIT; exit 129' HUP
+  trap 'expo_android_cleanup || true; trap - EXIT; exit 130' INT
+  trap 'expo_android_cleanup || true; trap - EXIT; exit 143' TERM
 }
 
-# Invoked indirectly by the EXIT trap.
+# Invoked indirectly by the traps.
 # shellcheck disable=SC2329
 expo_android_cleanup() {
+  trap '' HUP INT TERM
   if [[ -n "$metro_pid" ]]; then kill -- "-$metro_pid" 2>/dev/null || true; fi
-  if [[ -n "$docker_emulator" ]]; then
-    docker stop "$docker_emulator" >/dev/null 2>&1 || true
+  if [[ -e "$EMULATOR_CONTAINERS/$emulator_session" ]]; then
+    # The process that holds the host lock tries again once this run ended.
+    expo_android_stop_containers "$emulator_session" || return 1
   elif [[ -n "$emulator_pid" ]]; then
     expo_adb emu kill >/dev/null 2>&1 || true
   fi
   if [[ -n "$emulator_pid" ]]; then expo_android_reap "$emulator_pid"; fi
-  if [[ -n "${emulator_port_lock_fd:-}" ]]; then
-    exec {emulator_port_lock_fd}>&- 2>/dev/null || true
-    emulator_port_lock_fd=""
-  fi
+  python3 "$EMULATOR_HOST_LOCK_SCRIPT" release "$EMULATOR_HOST_LOCK" "$example_dir"
 }
+
+# Argument: a session.
+expo_android_stop_containers() {
+  bash "$EXPO_ANDROID_SCRIPTS/expo-android-stop.sh" /dev/null "$avd_name" "$EMULATOR_CONTAINERS/$1"
+}
+
+# The host lock is held, so whatever another run left in a container belongs to nobody.
+expo_android_stop_stale_containers() {
+  local session
+  mkdir -p "$EMULATOR_CONTAINERS"
+  for session in "$EMULATOR_CONTAINERS"/*; do
+    [[ ! -e "$session" ]] || expo_android_stop_containers "${session##*/}" || return
+  done
+}
+
+expo_android_can_use_kvm() { [[ -r /dev/kvm && -w /dev/kvm ]]; }
 
 expo_android_reap() {
   local pid="$1"
@@ -75,31 +102,12 @@ expo_adb() {
   adb -s "$android_serial" "$@"
 }
 
-# Picks the first emulator console port in the disjoint conformance range under an flock.
+# The host lock is held, so nobody else picks a port at the same time.
 expo_android_pick_serial() {
   [[ -n "$android_serial" ]] && return 0
-  local attached port port_lock_dir lock_file
-  port_lock_dir="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/emulator-ports"
-  mkdir -p "$port_lock_dir"
-  attached="$(adb devices 2>/dev/null || true)"
-  for (( port = 5760; port <= 5778; port += 2 )); do
-    if grep -q "^emulator-${port}[[:space:]]" <<< "$attached"; then
-      continue
-    fi
-    lock_file="$port_lock_dir/emulator-${port}.lock"
-    if command -v flock >/dev/null 2>&1; then
-      exec {emulator_port_lock_fd}>"$lock_file"
-      if ! flock -n "$emulator_port_lock_fd"; then
-        exec {emulator_port_lock_fd}>&-
-        emulator_port_lock_fd=""
-        continue
-      fi
-    fi
-    android_serial="emulator-$port"
-    return 0
-  done
-  echo "No free Android emulator port between 5760 and 5778" >&2
-  exit 1
+  local port
+  port="$(python3 "$EXPO_ANDROID_QA/android-adb.py" --free-console-port)" || exit 1
+  android_serial="emulator-$port"
 }
 
 # Arguments: the workspace packages the app links with file: dependencies.
@@ -125,33 +133,57 @@ expo_android_prepare() {
   if [[ "${BAUKIT_ANDROID_PHASE:-all}" == "prepare" ]]; then exit 0; fi
 }
 
+expo_android_drop_loaded_snapshot() {
+  if (( loads_snapshot == 1 )); then
+    rm -f "$snapshot_ready"
+    echo "Removed the ready mark of snapshot $snapshot_name; the next run saves a new one" >&2
+  fi
+}
+
 expo_android_wait_boot() {
-  local boot_deadline=$((SECONDS + 240))
+  local boot_deadline=$((SECONDS + BOOT_SECONDS))
   until [[ "$(expo_adb get-state 2>/dev/null || true)" == "device" ]] && \
     [[ "$(expo_adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null; then
       echo "Android emulator exited before boot completed" >&2
+      expo_android_drop_loaded_snapshot
       exit 1
     fi
     if (( SECONDS >= boot_deadline )); then
       echo "Android emulator did not finish booting" >&2
+      expo_android_drop_loaded_snapshot
       exit 1
     fi
     sleep 2
   done
 }
 
+# Generated projects take the same lock, because every emulator on a host shares one adb server.
+expo_android_acquire_host() {
+  [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" != held ]] || return 0
+  printf 'exec bash %q %q %q %q\n' "$EXPO_ANDROID_SCRIPTS/expo-android-stop.sh" \
+    "$artifacts/emulator.pid" "$avd_name" "$EMULATOR_CONTAINERS/$emulator_session" \
+    > "$artifacts/android-env.sh"
+  python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" "$$" "$example_dir" \
+    "${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}" "$artifacts"
+}
+
 expo_android_boot() {
+  expo_android_acquire_host
   expo_android_pick_serial
   export ANDROID_SERIAL="$android_serial"
   local renderer_dir="$artifacts/renderer"
   local avd_dir="$ANDROID_AVD_HOME/$avd_name.avd"
-  local snapshot_name="conformance-clean"
-  local snapshot_ready="$avd_dir/$snapshot_name.ready"
-  local snapshot_lock="$avd_dir/$snapshot_name.lock"
   local emulator_memory_mb="${BAUKIT_ANDROID_MEMORY_MB:-2048}"
   local emulator_cores="${BAUKIT_ANDROID_CORES:-2}"
+  local guest_args=(-memory "$emulator_memory_mb" -cores "$emulator_cores" -gpu swiftshader_indirect -accel on)
+  local snapshot_name
+  snapshot_name="$(python3 "$EXPO_ANDROID_QA/android-adb.py" --snapshot-name \
+    "$avd_dir/config.ini" "$ANDROID_SDK_ROOT" "$EXPO_ANDROID_SNAPSHOT_SCHEMA" "${guest_args[@]}")"
+  local snapshot_ready="$avd_dir/$snapshot_name.ready"
+  local snapshot_lock="$avd_dir/$snapshot_name.lock"
   local seed_snapshot=0
+  local loads_snapshot=0
   local snapshot_lock_fd=""
   mkdir -p "$renderer_dir"
   printf '[Processor]\nThreadCount=2\n[Testing]\nDisableServer=1\n' > "$renderer_dir/SwiftShader.ini"
@@ -165,28 +197,22 @@ expo_android_boot() {
     -no-metrics
     -camera-back none
     -camera-front none
-    -memory "$emulator_memory_mb"
-    -cores "$emulator_cores"
-    -gpu swiftshader_indirect
-    -accel on
+    "${guest_args[@]}"
   )
 
-  if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+  if expo_android_can_use_kvm; then
     if [[ "${BAUKIT_CONFORMANCE_WIPE:-0}" == 1 ]]; then
       emulator_args+=(-no-snapshot -wipe-data)
     elif [[ -f "$snapshot_ready" ]]; then
       emulator_args+=(-snapshot "$snapshot_name" -no-snapshot-save)
     else
       mkdir -p "$avd_dir"
-      if command -v flock >/dev/null 2>&1; then
-        exec {snapshot_lock_fd}>"$snapshot_lock"
-        flock "$snapshot_lock_fd"
-      fi
+      exec {snapshot_lock_fd}>"$snapshot_lock"
+      python3 "$EMULATOR_HOST_LOCK_SCRIPT" lock "$snapshot_lock_fd" "$snapshot_lock" \
+        "$SNAPSHOT_LOCK_SECONDS"
       if [[ -f "$snapshot_ready" ]]; then
-        if [[ -n "$snapshot_lock_fd" ]]; then
-          exec {snapshot_lock_fd}>&-
-          snapshot_lock_fd=""
-        fi
+        exec {snapshot_lock_fd}>&-
+        snapshot_lock_fd=""
         emulator_args+=(-snapshot "$snapshot_name" -no-snapshot-save)
       else
         seed_snapshot=1
@@ -194,11 +220,11 @@ expo_android_boot() {
       fi
     fi
     (
-      [[ -z "${emulator_port_lock_fd:-}" ]] || exec {emulator_port_lock_fd}>&-
       [[ -z "$snapshot_lock_fd" ]] || exec {snapshot_lock_fd}>&-
       cd "$renderer_dir" || exit
       export LP_NUM_THREADS=2
-      exec "$ANDROID_SDK_ROOT/emulator/emulator" "${emulator_args[@]}"
+      exec bash "$EXPO_ANDROID_QA/android-emulator.sh" \
+        "$ANDROID_SDK_ROOT/emulator/emulator" "${emulator_args[@]}"
     ) >"$artifacts/emulator.log" 2>&1 &
   elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then
     if [[ "${BAUKIT_CONFORMANCE_WIPE:-0}" == 1 || ! -f "$snapshot_ready" ]]; then
@@ -209,11 +235,13 @@ expo_android_boot() {
     # Some WSL/Linux hosts expose KVM without granting the current login group
     # access. A short-lived container keeps the current uid but selects KVM's
     # gid, avoiding chmod, setfacl, group edits, or other host-system mutation.
-    docker_emulator="baukit-conformance-emulator-$$"
+    # It outlives a killed docker client, so its label tells whose it is.
+    expo_android_stop_stale_containers
+    : > "$EMULATOR_CONTAINERS/$emulator_session"
     (
-      [[ -z "${emulator_port_lock_fd:-}" ]] || exec {emulator_port_lock_fd}>&-
-      exec docker run --rm \
-        --name "$docker_emulator" \
+      exec bash "$EXPO_ANDROID_QA/android-emulator.sh" docker run --rm \
+        --name "baukit-conformance-emulator-$emulator_session" \
+        --label "baukit.emulator-session=$emulator_session" \
         --device /dev/kvm \
         --user "$(id -u):$(stat -c %g /dev/kvm)" \
         --network host \
@@ -226,7 +254,8 @@ expo_android_boot() {
         -e LP_NUM_THREADS=2 \
         -e ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
         -e ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
-        ubuntu:24.04 \
+        -e ANDROID_ADB_SERVER_PORT \
+        ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
         "$ANDROID_SDK_ROOT/emulator/emulator" \
         "${emulator_args[@]}"
     ) >"$artifacts/emulator.log" 2>&1 &
@@ -235,11 +264,14 @@ expo_android_boot() {
     exit 1
   fi
   emulator_pid=$!
+  echo "$emulator_pid" > "$artifacts/emulator.pid"
+  [[ " ${emulator_args[*]} " != *" -snapshot "* ]] || loads_snapshot=1
 
   expo_android_wait_boot
   if (( seed_snapshot == 1 )); then
-    expo_adb emu avd snapshot save "$snapshot_name" >/dev/null
+    python3 "$EXPO_ANDROID_QA/android-adb.py" --save-snapshot adb "$android_serial" "$snapshot_name"
     touch "$snapshot_ready"
+    python3 "$EXPO_ANDROID_QA/android-adb.py" --prune-snapshots "$avd_dir" "$snapshot_name" "$avd_name"
     if [[ -n "$snapshot_lock_fd" ]]; then
       exec {snapshot_lock_fd}>&-
       snapshot_lock_fd=""
@@ -248,8 +280,8 @@ expo_android_boot() {
 }
 
 expo_android_install() {
-  local build_cache_init="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/build-cache.init.gradle"
-  local native_jobs_init="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa/native-jobs.init.gradle"
+  local build_cache_init="$EXPO_ANDROID_QA/build-cache.init.gradle"
+  local native_jobs_init="$EXPO_ANDROID_QA/native-jobs.init.gradle"
   local gradle_workers="${BAUKIT_QA_GRADLE_WORKERS:-2}"
   local native_jobs="${BAUKIT_QA_NATIVE_JOBS:-$gradle_workers}"
   local cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/baukit"
@@ -295,7 +327,6 @@ expo_android_install() {
 
 expo_android_start_metro() {
   (
-    [[ -z "${emulator_port_lock_fd:-}" ]] || exec {emulator_port_lock_fd}>&-
     exec env CI=1 setsid corepack pnpm --dir "$example_dir" exec expo start --dev-client --port "$METRO_PORT"
   ) >"$artifacts/metro.log" 2>&1 &
   metro_pid=$!

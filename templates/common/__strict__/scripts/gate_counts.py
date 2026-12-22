@@ -8,11 +8,17 @@ A step appends records to the file in BAUKIT_GATE_COUNTS, one per line:
     shard RAN of TOTAL WHAT this shard of BAUKIT_GATE_SHARD ran RAN of the step's TOTAL
     empty REASON            the run or the manifest gives the step nothing to do
     uncounted REASON        the tool reports no number
+    covered NUMBER TESTS    NUMBER of its tests did the work of a later step in this gate run
+    covered-by STEP         STEP did this step's work in this gate run
 
 Scripts write these lines themselves. `gate_counts.py` writes them from a tool's report:
 `files WHAT PATTERN...`, `lines WHAT`, `cargo-targets MANIFEST`, `junit FILE...`, `jest FILE`,
 `playwright FILE`, `playwright-shard LIST FILE`, `turbo DIRECTORY`, and
 `cargo-tests MANIFEST [ARGUMENT...]`, which lists the tests those `cargo test` arguments select.
+`playwright-covered FILE PROJECTS SPEC...` writes a `covered` record for each spec file, relative to
+web/, on each of the comma-separated projects. `find-covered COUNTS REPEATS PROJECTS SPEC...` reads
+them from the counts file of another step and prints how many tests they name. It exits with 1
+unless this gate run, by BAUKIT_GATE_RUN_ID, ran every spec REPEATS times on every project.
 Two commands also run the tests they count:
 `tests FILE...` for unittest files and `discover DIRECTORY PATTERN` for `unittest discover`.
 `--or-empty REASON` before a command writes an `empty` record when the tool found nothing, for a
@@ -33,7 +39,7 @@ import tempfile
 import tomllib
 import unittest
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -43,9 +49,12 @@ from process_runner import run_process
 
 COUNTS_VARIABLE = "BAUKIT_GATE_COUNTS"
 COUNTS_DIRECTORY = "counts"
+RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 SHARD = "shard"
-KINDS_WITH_NUMBER = ("checked", "skipped", SHARD)
-KINDS = (*KINDS_WITH_NUMBER, "empty", "uncounted")
+COVERED = "covered"
+KINDS_WITH_NUMBER = ("checked", "skipped", SHARD, COVERED)
+COVERED_BY = "covered-by"
+KINDS = (*KINDS_WITH_NUMBER, COVERED_BY, "empty", "uncounted")
 USAGE_EXIT = 2
 SKIPPED_TESTS = "skipped by the test run"
 UNTRACKED_DIRECTORIES = {".git", "node_modules", "target", ".quality-gate"}
@@ -72,6 +81,8 @@ class StepCounts:
     skipped: int
     detail: str
     uncounted: str | None = None
+    covered: int = 0
+    covered_by: str | None = None
 
     def describe(self) -> str:
         if self.uncounted is not None and self.checked == 0:
@@ -127,6 +138,8 @@ def summarize(records: list[Record], allowed: str | None = None) -> StepCounts:
         sum(skipped.values()),
         "; ".join(parts),
         "; ".join(uncounted) if uncounted else None,
+        sum(merged(records, COVERED).values()),
+        next(iter(merged(records, COVERED_BY)), None),
     )
 
 
@@ -141,7 +154,7 @@ def verdict(step: str, records: list[Record], allowed: str | None, settings: str
     zero = [what for what, number in checked.items() if number == 0]
     if any(record.kind == SHARD for record in records):
         return None
-    only_skipped = all(record.kind == "skipped" for record in records)
+    only_skipped = all(record.kind in ("skipped", COVERED, COVERED_BY) for record in records)
     if allowed is None and (zero or only_skipped):
         return (
             f"gate: {step} checked {', '.join(f'0 {what}' for what in zero) or 'nothing'}. "
@@ -332,6 +345,52 @@ def playwright_shard_records(listing: str, report: str) -> list[Record]:
     return [Record(SHARD, ran, f"of {total} tests")]
 
 
+def covered_text(run: str, spec: str, project: str, repeats: int) -> str:
+    return f"{spec} on {project}, {repeats} runs each, in gate run {run}"
+
+
+def suite_specs(suites: list[dict]) -> Iterator[dict]:
+    for suite in suites:
+        yield from suite.get("specs", [])
+        yield from suite_specs(suite.get("suites", []))
+
+
+def playwright_covered_records(path: str, projects: str, *specs: str) -> list[Record]:
+    """How many tests of each spec file ran on each project. None outside a gate run, and none when
+    every one of them was skipped."""
+    run = os.environ.get(RUN_ID_VARIABLE)
+    if not run:
+        return []
+    report = json.loads(Path(path).read_text(encoding="utf-8"))
+    root = Path(report["config"]["rootDir"])
+    repeats = {entry["name"]: entry["repeatEach"] for entry in report["config"]["projects"]}
+    names = {Path("web", spec).resolve(): spec for spec in specs}
+    found: Counter[str] = Counter()
+    ran = False
+    for spec in suite_specs(report["suites"]):
+        name = names.get((root / spec["file"]).resolve())
+        for test in spec["tests"]:
+            project = test["projectName"]
+            if name is not None and project in projects.split(","):
+                found[covered_text(run, name, project, repeats[project])] += 1
+                ran = ran or test["status"] != "skipped"
+    return [Record(COVERED, number, text) for text, number in found.items()] if ran else []
+
+
+def covered_tests(path: str, repeats: str, projects: str, *specs: str) -> int:
+    """The number of tests that did this step's work in this gate run, or 0 when one is missing."""
+    run = os.environ.get(RUN_ID_VARIABLE)
+    if not run:
+        return 0
+    covered = merged(read_records(Path(path)), COVERED)
+    wanted = [
+        covered.get(covered_text(run, spec, project, int(repeats)), 0)
+        for spec in specs
+        for project in projects.split(",")
+    ]
+    return sum(wanted) if all(wanted) else 0
+
+
 def turbo_records(directory: str) -> list[Record]:
     """The newest run summary that `turbo run --summarize` left under DIRECTORY."""
     summaries = list((Path(directory) / ".turbo" / "runs").glob("*.json"))
@@ -406,6 +465,7 @@ REPORTS: dict[str, Callable[[list[str]], list[Record]]] = {
     "jest": lambda words: jest_records(words[0]),
     "playwright": lambda words: playwright_records(words[0]),
     "playwright-shard": lambda words: playwright_shard_records(*words),
+    "playwright-covered": lambda words: playwright_covered_records(*words),
     "turbo": lambda words: turbo_records(words[0]),
     "tests": run_test_files,
     "discover": lambda words: run_discovered(*words),
@@ -429,6 +489,10 @@ def main(argv: list[str]) -> int:
                 return finish(step, settings)
             case ["test-file", path, report]:
                 return run_test_file(path, report)
+            case ["find-covered", path, repeats, projects, *specs] if specs:
+                number = covered_tests(path, repeats, projects, *specs)
+                print(number)
+                return 0 if number else 1
             case [kind, *words] if kind in KINDS and words:
                 add(*text_record(kind, words))
             case ["--or-empty", reason, report, *words] if report in REPORTS and words:

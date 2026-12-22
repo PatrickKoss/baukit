@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
-import signal
+import secrets
 import subprocess
 import sys
 import time
@@ -26,6 +26,7 @@ from pathlib import Path
 from process_runner import run_process
 from release_diff import git, release_below_head
 from step_count import note
+from stop_signals import end_on_stop_signals, run_to_its_end
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ":(glob)rust/crates/*/migrations/*.sql"
@@ -136,7 +137,7 @@ def docker(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[
 
 @contextmanager
 def postgres(image: str) -> Iterator[str]:
-    container = f"baukit-check-migrations-{os.getpid()}"
+    container = f"baukit-check-migrations-{os.getpid()}-{secrets.token_hex(4)}"
     try:
         started = docker(
             "run",
@@ -167,7 +168,7 @@ def postgres(image: str) -> Iterator[str]:
             raise SystemExit("check-migrations: postgres did not become ready")
         yield container
     finally:
-        docker("rm", "-f", container)
+        run_to_its_end(["docker", "rm", "-f", container], capture_output=True)
 
 
 def psql_input(sql: str) -> tuple[list[str], str | None]:
@@ -258,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("command", choices=["order", "lint", "double-apply", "serve"])
     args = parser.parse_args(argv)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    end_on_stop_signals()
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
     if errors:

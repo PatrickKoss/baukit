@@ -240,6 +240,11 @@ If clippy then names a function in `compose.rs`, copy `rate_limits` from there i
       `group_by` of the security-pager and security-tickets routes. Without them a burst of alerts in one
       namespace hides those of another, and the lint fails.
 
+## Upgrading 0.51.2 to 0.51.3
+
+1. Strict products with `web/`: the copied `scripts/gate.py` gives Playwright at most 4 workers instead of 8. To
+   keep 8, set `E2E_WORKERS = 8` under `[gate.worker-caps]` in `baukit.toml`.
+
 ## Upgrading 0.51.0 to 0.51.1
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

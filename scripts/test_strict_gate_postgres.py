@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,7 +41,7 @@ REDIS_SCRIPT = (
 
 PROFILE_FILE = "backend/target/backend-%p.profraw"
 FAKE_CARGO = f"""#!/bin/sh
-echo "cargo $* profile=${{LLVM_PROFILE_FILE:-}}" >>calls
+echo "cargo $* target=${{CARGO_TARGET_DIR:-}} profile=${{LLVM_PROFILE_FILE:-}}" >>calls
 case "$*" in
   "llvm-cov show-env"*)
     case "$*" in
@@ -61,7 +62,7 @@ RUST_TESTS = (
 
 
 class StrictGateRustTestsOrderTests(unittest.TestCase):
-    def calls(self, mode):
+    def calls(self, mode, target=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "cargo").write_text(FAKE_CARGO)
@@ -72,7 +73,10 @@ class StrictGateRustTestsOrderTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=False,
-                env={"PATH": f"{root}:/usr/bin:/bin"},
+                env={
+                    "PATH": f"{root}:/usr/bin:/bin",
+                    **({} if target is None else {"CARGO_TARGET_DIR": target}),
+                },
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             return (root / "calls").read_text().splitlines()
@@ -96,6 +100,21 @@ class StrictGateRustTestsOrderTests(unittest.TestCase):
         runs = [call for call in self.calls("full") if "--run-ignored all" in call]
         self.assertEqual(len(runs), 1)
         self.assertTrue(runs[0].endswith(f" profile={PROFILE_FILE}"), runs[0])
+
+    def test_the_instrumented_build_stays_out_of_the_shared_target_directory(self):
+        for given, expected in (
+            (None, "/backend/target/llvm-cov-target"),
+            ("/t", "/t/llvm-cov-target"),
+        ):
+            builds = [call for call in self.calls("full", given) if "nextest run" in call]
+            self.assertEqual(len(builds), 2)
+            for build in builds:
+                [target] = re.findall(r"target=(\S*)", build)
+                self.assertTrue(target.startswith("/") and target.endswith(expected), build)
+
+    def test_an_affected_run_shares_the_target_directory(self):
+        builds = [call for call in self.calls("affected") if "nextest run" in call]
+        self.assertTrue(builds and all(" target= " in call for call in builds), builds)
 
 
 class StrictGatePostgresTests(unittest.TestCase):

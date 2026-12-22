@@ -4,6 +4,8 @@ set -euo pipefail
 
 e2e_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$e2e_dir/../../.." && pwd)
+# shellcheck source=scripts/own-session.sh
+. "$repo_root/scripts/own-session.sh"
 # shellcheck source=deploy/lib/tools.sh
 . "$repo_root/deploy/lib/tools.sh"
 
@@ -72,15 +74,17 @@ yaml.safe_dump_all(kept, sys.stdout)
 }
 
 cleanup() {
-  local status=$?
+  trap '' HUP INT TERM
+  local status=$1
   set +e
-  helm uninstall echo -n "$echo_namespace" --wait >/dev/null 2>&1
-  kubectl delete namespace "$echo_namespace" --ignore-not-found --wait=true
-  flux resume kustomization -n flux-system "$allowlist_kustomization"
-  kubectl -n flux-system wait kustomization "$allowlist_kustomization" --for=condition=Ready --timeout=5m
-  kubectl -n kyverno get configmap "$allowlist_configmap" -o jsonpath='{.data.registries}' |
+  in_own_session helm uninstall echo -n "$echo_namespace" --wait >/dev/null 2>&1
+  in_own_session kubectl delete namespace "$echo_namespace" --ignore-not-found --wait=true
+  in_own_session flux resume kustomization -n flux-system "$allowlist_kustomization"
+  in_own_session kubectl -n flux-system wait kustomization "$allowlist_kustomization" --for=condition=Ready --timeout=5m
+  in_own_session kubectl -n kyverno get configmap "$allowlist_configmap" -o jsonpath='{.data.registries}' |
     grep -q baukit-e2e && printf 'ERROR: %s still admits localhost/baukit-e2e/\n' "$allowlist_configmap" >&2 && status=1
   [[ -n $state_dir ]] && rm -rf -- "$state_dir"
+  trap - EXIT
   exit "$status"
 }
 
@@ -96,7 +100,10 @@ main() {
   parse_args "$@"
   baukit_use_tools "$repo_root" chainsaw flux helm k3d kubectl kustomize
   pin_context
-  trap cleanup EXIT
+  trap 'cleanup "$?"' EXIT
+  trap 'cleanup 129' HUP
+  trap 'cleanup 130' INT
+  trap 'cleanup 143' TERM
   admit_echo_registry
   install_echo
   run_suites

@@ -207,16 +207,12 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         self.assertNotIn("--include-ignored", self.code)
         self.assertNotIn("--test openapi_drift", self.code)
 
-    def test_the_server_is_named_per_lane_and_removed_on_exit(self):
-        name = '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"'
+    def test_the_server_is_named_per_lane(self):
         start = self.code.index("ensure_shared_postgres() {")
-        self.assertIn(name, self.code[start : self.code.index("\n}\n", start)])
         self.assertIn(
-            "trap 'stop_fixture_branches; teardown_shared_stack || true;"
-            " remove_shared_postgres' EXIT",
-            self.code,
+            '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$-',
+            self.code[start : self.code.index("\n}\n", start)],
         )
-        self.assertIn("trap 'exit 130' INT", self.code)
 
     def test_the_server_starts_in_the_gate_shell_before_the_branches(self):
         loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]

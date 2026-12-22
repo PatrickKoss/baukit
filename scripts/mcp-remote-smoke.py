@@ -9,7 +9,7 @@ import http.cookiejar
 import importlib.util
 import json
 import os
-import signal
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -22,6 +22,7 @@ from pathlib import Path
 from fixture_ports import FixturePorts, fixture_ports
 from playwright_stack import container_user, stack_image_yaml
 from process_runner import run_process, start_process
+from stop_signals import end_on_stop_signals, run_to_its_end
 
 
 def wait_ready(url: str, process: subprocess.Popen) -> None:
@@ -407,7 +408,7 @@ def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> Non
     ports = fixture_ports(fixture)
     if ports.keycloak is None:
         raise SystemExit(f"{fixture} has no Keycloak service")
-    project = f"baukit-mcp-smoke-{os.getpid()}"
+    project = f"baukit-mcp-smoke-{os.getpid()}-{secrets.token_hex(4)}"
     with tempfile.TemporaryDirectory(prefix="baukit-mcp-compose-") as temporary:
         override = Path(temporary) / "compose.yaml"
         mounts = [f"{repository}:{repository}:ro", f"{fixture}:{fixture}:ro"]
@@ -467,15 +468,11 @@ def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> Non
                 check=True,
             )
         finally:
-            run_process([*compose, "down", "--volumes"], check=True)
-
-
-def stop_on_signal(signum: int, _frame) -> None:
-    raise SystemExit(128 + signum)
+            run_to_its_end([*compose, "down", "--volumes"], check=True)
 
 
 def main() -> None:
-    signal.signal(signal.SIGTERM, stop_on_signal)
+    end_on_stop_signals()
     parser = argparse.ArgumentParser()
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--inside", metavar="API,OPS,KEYCLOAK")

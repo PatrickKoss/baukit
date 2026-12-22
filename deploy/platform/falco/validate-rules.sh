@@ -22,6 +22,21 @@ with open(sys.argv[1], "rb") as manifest:
     print(tomllib.load(manifest)["images"]["falco"])
 ' "$repo_root/deploy/tools.toml")
 image="docker.io/${image%%:*}@${image##*@}"
+work_dir=$(mktemp -d)
+staging=$plugin_cache/.k8saudit.${work_dir##*/}
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf -- "$staging" "$work_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 # Prints the single line of the k8saudit release that matches PATTERN.
 release_pin() {
@@ -58,7 +73,7 @@ install_plugin() {
 
 # Prints a directory holding libk8saudit.so, downloaded once per plugin digest with falcoctl.
 k8saudit_plugin_dir() {
-  local reference falcoctl_digest digest target staging
+  local reference falcoctl_digest digest target
   reference=$(release_pin 'ghcr\.io/falcosecurity/plugins/plugin/k8saudit:[^@"]+@sha256:[a-f0-9]{64}') || return 1
   falcoctl_digest=$(grep -A2 'repository: falcosecurity/falcoctl' "$k8saudit_release" |
     grep -oE 'sha256:[a-f0-9]{64}') || {
@@ -68,8 +83,7 @@ k8saudit_plugin_dir() {
   digest=${reference##*@sha256:}
   target=$plugin_cache/k8saudit-$digest
   if [[ ! -f $target/libk8saudit.so ]]; then
-    mkdir -p "$plugin_cache"
-    staging=$(mktemp -d "$plugin_cache/.k8saudit.XXXXXX")
+    mkdir -p "$staging"
     chmod 0777 "$staging"
     if ! install_plugin "$falcoctl_digest" "${reference%%:*}@sha256:$digest" "$staging"; then
       rm -rf -- "$staging"
@@ -109,29 +123,23 @@ validate_syscall() {
 }
 
 validate_k8saudit() {
-  local plugin_dir config
+  local plugin_dir config=$work_dir/k8saudit.yaml
   plugin_dir=$(k8saudit_plugin_dir) || return 1
-  config=$(k8saudit_config "")
-  trap 'rm -f -- "$config"' RETURN
+  k8saudit_config "" >"$config"
   run_validate "" -v "$plugin_dir:/baukit-plugins:ro" -v "$config:/etc/falco/config.d/zz-k8saudit.yaml:ro" -- "$@"
 }
 
-# Writes a config.d file that loads the k8saudit plugin with OPEN_PARAMS, and prints its path.
+# Prints a config.d file that loads the k8saudit plugin with OPEN_PARAMS.
 k8saudit_config() {
-  local config
-  config=$(mktemp)
   printf '%s\n' 'load_plugins: [k8saudit]' 'plugins:' '  - name: k8saudit' \
-    '    library_path: /baukit-plugins/libk8saudit.so' "    open_params: \"$1\"" >"$config"
-  chmod 0644 "$config"
-  printf '%s\n' "$config"
+    '    library_path: /baukit-plugins/libk8saudit.so' "    open_params: \"$1\""
 }
 
 replay_k8saudit() {
-  local events plugin_dir config rules
+  local events plugin_dir config=$work_dir/k8saudit.yaml rules
   events=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
   plugin_dir=$(k8saudit_plugin_dir) || return 1
-  config=$(k8saudit_config /baukit-events/audit.jsonl)
-  trap 'rm -f -- "$config"' RETURN
+  k8saudit_config /baukit-events/audit.jsonl >"$config"
   rules=$falco_dir/k8saudit-rules/baukit.k8saudit.rules.yaml
   docker run --rm --network none -v "$plugin_dir:/baukit-plugins:ro" \
     -v "$config:/etc/falco/config.d/zz-k8saudit.yaml:ro" -v "$events:/baukit-events/audit.jsonl:ro" \
