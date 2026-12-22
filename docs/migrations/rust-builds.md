@@ -53,6 +53,7 @@ A failing test still prints its file and line. The frames of a backtrace lose th
 ## Link one test program
 
 `baukit check` prints a `test-programs` note for a crate with more than ten integration test programs.
+It fails on a file under `tests/` that no `mod` line names, so a file you forget in step 1 is reported.
 To merge them:
 
 1. Create `backend/tests/main.rs` with a `mod` line for each file in `backend/tests`, and one for

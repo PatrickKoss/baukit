@@ -1,19 +1,26 @@
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
+use self::{modules::Compiled, targets::Package};
 use super::{CheckContext, Finding, Rule, relative, walk};
+
+mod modules;
+mod targets;
 
 const NAME: &str = "test-programs";
 const MAX_TEST_PROGRAMS: usize = 10;
+const TESTS: &str = "tests";
 
-/// Warns about a crate with more than ten integration test programs. Cargo links every
-/// `[[test]]` target and every file directly under `tests/` into its own executable, and each one
-/// holds a copy of the crate's dependencies. One `tests/main.rs` with a `mod` per file links once.
+/// Warns about a crate with more than ten integration test programs, and fails on a file under
+/// `tests/` that no program compiles.
+///
+/// Cargo links every `[[test]]` target and every file directly under `tests/` into its own
+/// executable, and each one holds a copy of the crate's dependencies. One `tests/main.rs` with a
+/// `mod` per file links once, but then nothing runs a file whose `mod` line is missing.
 pub struct TestPrograms;
 
 impl Rule for TestPrograms {
@@ -22,170 +29,94 @@ impl Rule for TestPrograms {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        let manifests = walk::files(context.root, |path| {
-            path.file_name().is_some_and(|name| name == "Cargo.toml")
-        })?;
-        let mut findings = Vec::new();
-        for manifest in manifests {
-            let Some(text) = walk::read_text(&manifest)? else {
-                continue;
-            };
-            let (Ok(table), Some(crate_dir)) = (text.parse::<toml::Table>(), manifest.parent())
-            else {
-                continue;
-            };
-            let programs = test_programs(&table, crate_dir)?;
-            if programs > MAX_TEST_PROGRAMS {
-                findings.push(Finding::note(
-                    NAME,
-                    relative(context.root, &manifest),
-                    format!(
-                        "links {programs} integration test programs, more than {MAX_TEST_PROGRAMS}; \
-                         declare the files as modules of one `tests/main.rs`"
-                    ),
-                ));
-            }
+        let root = walk::normalize(context.root);
+        let manifests: Vec<PathBuf> = walk::files(context.root, |path| {
+            walk::file_name(path) == targets::MANIFEST
+        })?
+        .iter()
+        .map(|manifest| walk::normalize(manifest))
+        .collect();
+        let mut packages = Vec::new();
+        for manifest in &manifests {
+            packages.extend(Package::read(manifest)?);
         }
+        let mut findings: Vec<Finding> = packages
+            .iter()
+            .filter(|package| package.test_programs > MAX_TEST_PROGRAMS)
+            .map(|package| {
+                Finding::note(
+                    NAME,
+                    relative(&root, &package.manifest),
+                    format!(
+                        "links {} integration test programs, more than {MAX_TEST_PROGRAMS}; \
+                         declare the files as modules of one `tests/main.rs`",
+                        package.test_programs
+                    ),
+                )
+            })
+            .collect();
+        findings.extend(never_compiled(&root, &manifests, &packages)?);
         Ok(findings)
     }
 }
 
-fn test_programs(table: &toml::Table, crate_dir: &Path) -> Result<usize> {
-    let Some(package) = table.get("package") else {
-        return Ok(0);
-    };
-    let mut names: BTreeSet<String> = table
-        .get("test")
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|target| target.get("name")?.as_str())
-        .map(str::to_owned)
+fn never_compiled(
+    root: &Path,
+    manifests: &[PathBuf],
+    packages: &[Package],
+) -> Result<Vec<Finding>> {
+    let test_directories: BTreeSet<&Path> = packages
+        .iter()
+        .flat_map(|package| &package.test_directories)
+        .map(PathBuf::as_path)
         .collect();
-    let discovers = package.get("autotests").and_then(toml::Value::as_bool) != Some(false);
-    if discovers {
-        let declared = declared_files(table, crate_dir);
-        names.extend(
-            discovered_targets(&crate_dir.join("tests"))?
-                .into_iter()
-                .filter(|(_, file)| !declared.contains(file))
-                .map(|(name, _)| name),
-        );
-    }
-    Ok(names.len())
-}
-
-fn declared_files(table: &toml::Table, crate_dir: &Path) -> BTreeSet<PathBuf> {
-    table
-        .get("test")
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|target| target.get("path")?.as_str())
-        .map(|path| crate_dir.join(path))
-        .collect()
-}
-
-/// `tests/<name>.rs` and `tests/<name>/main.rs`, the files Cargo links without a declaration.
-fn discovered_targets(tests: &Path) -> Result<Vec<(String, PathBuf)>> {
-    if !tests.is_dir() {
+    let candidates = walk::files(root, |path| {
+        path.extension().is_some_and(|extension| extension == "rs")
+            && test_directories
+                .iter()
+                .any(|tests| path.starts_with(tests) && !in_nested_package(path, tests, manifests))
+    })?;
+    if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let mut targets = Vec::new();
-    for entry in
-        fs::read_dir(tests).with_context(|| format!("failed to read {}", tests.display()))?
-    {
-        let path = entry?.path();
-        let file = if path.is_dir() {
-            path.join("main.rs")
-        } else {
-            path.clone()
-        };
-        let is_rust = file.extension().is_some_and(|extension| extension == "rs");
-        if let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
-            && is_rust
-            && file.is_file()
-        {
-            targets.push((name.to_owned(), file));
-        }
-    }
-    Ok(targets)
+    let compiled = Compiled::read(packages.iter().flat_map(|package| &package.roots))?;
+    let mut findings: Vec<Finding> = compiled
+        .unreadable
+        .iter()
+        .map(|(path, error)| {
+            let message = format!("cannot be read as Rust, so its modules are unknown: {error}");
+            Finding::error(NAME, relative(root, path), message)
+        })
+        .collect();
+    findings.extend(
+        candidates
+            .iter()
+            .filter(|path| !compiled.files.contains(*path))
+            .filter(|path| {
+                !test_directories
+                    .iter()
+                    .any(|tests| compiled.reads_as_data(path, tests))
+            })
+            .map(|path| {
+                Finding::error(
+                    NAME,
+                    relative(root, path),
+                    "is never compiled, no test target and no `mod` line names it; add the `mod` \
+                     line or delete the file",
+                )
+            }),
+    );
+    Ok(findings)
+}
+
+/// A crate below `tests/`, such as a fixture that a test builds, has targets of its own.
+fn in_nested_package(path: &Path, tests: &Path, manifests: &[PathBuf]) -> bool {
+    manifests
+        .iter()
+        .filter_map(|manifest| manifest.parent())
+        .any(|package| package != tests && package.starts_with(tests) && path.starts_with(package))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::check::{CheckConfig, CheckOptions, Severity};
-
-    const PACKAGE: &str = "[package]\nname = \"app\"\n";
-
-    fn findings(root: &Path) -> Result<Vec<Finding>> {
-        let config = CheckConfig::default();
-        TestPrograms.run(&CheckContext {
-            root,
-            config: &config,
-            options: CheckOptions::default(),
-        })
-    }
-
-    fn product(manifest: &str, files: &[String]) -> Result<tempfile::TempDir> {
-        let root = tempfile::tempdir()?;
-        let crate_dir = root.path().join("backend/crates/app");
-        for file in files {
-            let path = crate_dir.join("tests").join(file);
-            fs::create_dir_all(path.parent().context("a test file has a directory")?)?;
-            fs::write(path, "")?;
-        }
-        fs::create_dir_all(&crate_dir)?;
-        fs::write(crate_dir.join("Cargo.toml"), manifest)?;
-        Ok(root)
-    }
-
-    fn numbered(count: usize) -> Vec<String> {
-        (0..count).map(|index| format!("t{index}.rs")).collect()
-    }
-
-    fn declared(count: usize) -> String {
-        let targets: String = (0..count)
-            .map(|index| {
-                format!("[[test]]\nname = \"d{index}\"\npath = \"../../tests/d{index}.rs\"\n")
-            })
-            .collect();
-        format!("{PACKAGE}{targets}")
-    }
-
-    #[test]
-    fn ten_programs_pass_and_eleven_are_a_note() -> Result<()> {
-        assert!(findings(product(&declared(10), &[])?.path())?.is_empty());
-        let root = product(&declared(11), &[])?;
-        let found = findings(root.path())?;
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].severity, Severity::Note);
-        assert_eq!(
-            found[0].to_string(),
-            "test-programs: backend/crates/app/Cargo.toml: note: links 11 integration test \
-             programs, more than 10; declare the files as modules of one `tests/main.rs`"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn files_cargo_discovers_count_and_their_modules_do_not() -> Result<()> {
-        let mut files = numbered(9);
-        files.push("flows/main.rs".to_owned());
-        files.push("support/mod.rs".to_owned());
-        assert!(findings(product(PACKAGE, &files)?.path())?.is_empty());
-        files.push("last.rs".to_owned());
-        assert_eq!(findings(product(PACKAGE, &files)?.path())?.len(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn a_declared_file_counts_once_and_autotests_false_stops_discovery() -> Result<()> {
-        let renamed = format!("{PACKAGE}[[test]]\nname = \"renamed\"\npath = \"tests/t0.rs\"\n");
-        assert!(findings(product(&renamed, &numbered(10))?.path())?.is_empty());
-        let manual = format!("{PACKAGE}autotests = false\n");
-        assert!(findings(product(&manual, &numbered(11))?.path())?.is_empty());
-        Ok(())
-    }
-}
+#[path = "test_programs/tests.rs"]
+mod tests;

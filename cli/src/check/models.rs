@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -334,12 +334,12 @@ impl CargoLayout {
             let Ok(table) = text.parse::<toml::Table>() else {
                 continue;
             };
-            let crate_dir = normalize(crate_dir);
+            let crate_dir = walk::normalize(crate_dir);
             if let Some(name) = package_name(&table) {
                 packages.insert(name.to_owned(), crate_dir.clone());
             }
             for path in test_target_paths(&table) {
-                let target = normalize(&crate_dir.join(path));
+                let target = walk::normalize(&crate_dir.join(path));
                 if let Some(modules) = module_directory(&target) {
                     layout.test_targets.insert(modules, crate_dir.clone());
                 }
@@ -360,7 +360,7 @@ impl CargoLayout {
 
     /// The crate whose `[[test]]` target is `path`, or whose target's module directory holds it.
     fn test_owner(&self, path: &Path) -> Option<&PathBuf> {
-        normalize(path)
+        walk::normalize(path)
             .ancestors()
             .find_map(|dir| self.test_targets.get(dir))
     }
@@ -489,30 +489,13 @@ fn is_identifier(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// `path` without `.` and with each `..` folded into its parent, without touching the disk.
-fn normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() {
-                    normalized.push(component);
-                }
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
-}
-
 /// The nearest directory above `path`, inside `root`, that holds `manifest`.
 fn unit_dir(root: &Path, path: &Path, manifest: &str) -> Option<PathBuf> {
     path.ancestors()
         .skip(1)
         .take_while(|dir| dir.starts_with(root))
         .find(|dir| dir.join(manifest).is_file())
-        .map(normalize)
+        .map(walk::normalize)
 }
 
 fn check_model(
@@ -655,9 +638,7 @@ fn spec_events(spec: &str) -> Vec<(usize, String)> {
 mod tests {
     use std::path::Path;
 
-    use std::path::PathBuf;
-
-    use super::{constructor_calls, is_test_file, normalize, spec_events};
+    use super::{constructor_calls, is_test_file, spec_events};
 
     #[test]
     fn test_files_sit_under_tests_or_hold_a_test_fn() {
@@ -681,14 +662,6 @@ mod tests {
         assert_eq!(
             spec_events(spec),
             vec![(2, "Claim".to_owned()), (4, "Sweep".to_owned())]
-        );
-    }
-
-    #[test]
-    fn normalize_folds_parent_dirs_without_the_disk() {
-        assert_eq!(
-            normalize(Path::new("./backend/crates/app/../../tests/a.rs")),
-            PathBuf::from("backend/tests/a.rs")
         );
     }
 
