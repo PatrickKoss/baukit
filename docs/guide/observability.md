@@ -51,6 +51,12 @@ never to the logs. They stay on under `RUST_LOG=warn`; `baukit::protocol=off` tu
 The job queue, browser sessions, sync pulls, erasure sagas, suite links and membership caches emit
 them in every build, with roles as nodes and only states and counts as fields.
 
+Some libraries log tool arguments, hosts or addresses at `debug` or `trace`. `RUST_LOG=debug` therefore
+keeps `rmcp`, `hyper_util`, `reqwest`, `rustls` and `tonic` at `info`, and `rustls_platform_verifier` is off
+at every level because its error line names the host of a failed certificate check. To see one of them, name
+it: `RUST_LOG=debug,hyper_util=trace`. Its lines and the events in your traces then contain the hosts of
+your users' URLs.
+
 The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`, and the two sampler
 variables from `config.tracesSampler` and `config.tracesSamplerArg`.
 
@@ -86,6 +92,10 @@ a request spent its time and where it failed.
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
 | Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
+
+`egress.request` carries `server.address`. It is the host only when the client's options list it, and
+`user-chosen` otherwise, so a trace never shows the host of a user's webhook. See
+[outbound HTTP](outbound-and-limits.md).
 
 `baukit check patterns` keeps the work on those paths. `rust-raw-server` flags `axum::serve`
 outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`,

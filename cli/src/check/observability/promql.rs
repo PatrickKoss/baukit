@@ -45,6 +45,7 @@ pub const CATALOG_METRICS: &[&str] = &[
     "egress_request_duration_seconds",
     "egress_circuit_state",
     "egress_circuit_transitions_total",
+    "egress_destination_info",
     "push_notifications_total",
     "push_receipts_total",
     "suite_deliveries_total",

@@ -138,7 +138,7 @@ pub async fn resolve_destination(
         .await
         .map_err(|_| EgressError::Timeout)?
         .map_err(|error| {
-            tracing::debug!(target: "baukit_egress", %error, host, "egress DNS lookup failed");
+            tracing::debug!(target: "baukit_egress", %error, "egress DNS lookup failed");
             EgressError::Resolve
         })?;
     if answers.is_empty() {

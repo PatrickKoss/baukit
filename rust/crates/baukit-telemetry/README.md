@@ -52,6 +52,27 @@ keeps them. A directive that names `baukit::protocol` itself, such as `baukit::p
 `tracing`, `metrics`, and `opentelemetry` are re-exported, so products emit ordinary spans and
 metrics with no Baukit wrapper in between. There is nothing to learn beyond the upstream crates.
 
+## Library log caps
+
+Some libraries write tool arguments, hosts or addresses to their logs. The filter appends a cap for
+each of them when `RUST_LOG`, `filter` or a raised log level would let more through:
+
+| Target | Cap | What it logs below the cap |
+|---|---|---|
+| `rmcp` | `info` | tool arguments |
+| `hyper_util` | `info` | the address of each connection, the host of each pooled one |
+| `reqwest` | `info` | the host of each new connection |
+| `rustls` | `info` | the server name of each handshake |
+| `tonic` | `info` | connection errors, which can name the host |
+| `rustls_platform_verifier` | `off` | at `error`, the host whose certificate does not match |
+
+A directive that names the target itself wins, so `RUST_LOG=debug,hyper_util=trace` shows everything
+from `hyper_util`. A directive for a module, such as `hyper_util::client=debug`, applies to that module.
+A failed certificate check still reaches the caller as an error.
+
+`testing::TraceCapture::install_with_rust_log("debug")`, behind the `test-support` feature, captures
+spans and logs behind the same filter, so a test can prove what `RUST_LOG=debug` shows.
+
 ## Initialization is process-global and one-way
 
 A successful `init` cannot be undone. `Telemetry::shutdown` flushes exporters but does not make a

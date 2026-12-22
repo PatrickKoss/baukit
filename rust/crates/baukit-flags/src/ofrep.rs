@@ -110,6 +110,7 @@ impl FlagdOfrep {
             return Err(FlagdOfrepError::NotABase);
         }
         let options = options
+            .with_named_host(&base)
             .with_error_body_limit(ERROR_BODY_LIMIT)
             .map_err(FlagdOfrepError::Options)?;
         let client =

@@ -561,13 +561,13 @@ pub trait SuitePeerSlot {
     fn into_peer(self, config: &SuiteConfig) -> Result<Arc<Self::Peer>, SuiteComposeError>;
 }
 
-/// The guarded reqwest client, built from `SuiteConfig::allow_loopback`.
+/// The guarded reqwest client, built with [`ReqwestSuitePeerClient::from_config`].
 pub struct DefaultSuitePeer;
 
 impl SuitePeerSlot for DefaultSuitePeer {
     type Peer = ReqwestSuitePeerClient;
     fn into_peer(self, config: &SuiteConfig) -> Result<Arc<Self::Peer>, SuiteComposeError> {
-        ReqwestSuitePeerClient::new(config.allow_loopback)
+        ReqwestSuitePeerClient::from_config(config)
             .map(Arc::new)
             .map_err(|error| SuiteComposeError::Peer(error.to_string()))
     }

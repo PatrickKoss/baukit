@@ -571,3 +571,26 @@ mod signed {
         );
     }
 }
+
+#[tokio::test]
+async fn an_explicit_egress_policy_still_names_the_configured_host() {
+    let capture = baukit_telemetry::testing::TraceCapture::install();
+    let config = OidcConfig::new("http://idp.example", "api")
+        .expect("config")
+        .with_egress_policy(baukit_egress::AddressPolicy::PublicOnly);
+
+    OidcVerifier::from_jwks_uri(config, "http://keys.example/jwks")
+        .expect("verifier")
+        .fetch_jwks()
+        .await
+        .map(|_| ())
+        .expect_err("plain HTTP is refused");
+
+    let span = capture.span("egress.request").expect("the egress span");
+    let address = span
+        .attributes
+        .iter()
+        .find(|attribute| attribute.key.as_str() == "server.address")
+        .map(|attribute| attribute.value.to_string());
+    assert_eq!(address.as_deref(), Some("keys.example"));
+}

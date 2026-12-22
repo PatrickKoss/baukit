@@ -37,6 +37,7 @@ use crate::{
     metrics::{
         SUCCESS, class_label, outcome_label, record_duration, record_outcome, record_request,
     },
+    named_hosts::{NamedHosts, USER_CHOSEN, withhold_host},
 };
 
 /// gRPC servers by default close a connection that is pinged more often than this:
@@ -90,6 +91,7 @@ struct Shared {
     deployment_hosts: Option<HostAllowlist>,
     guard: Guard,
     stream_guard: Guard,
+    hosts: NamedHosts,
     transport: EgressTransport,
 }
 
@@ -108,7 +110,15 @@ impl<R: Resolver> fmt::Debug for GuardedGrpcChannel<R> {
         formatter
             .debug_struct("GuardedGrpcChannel")
             .field("destination", &self.shared.guard.destination().as_str())
-            .field("host", &self.shared.origin.host_str())
+            .field(
+                "host",
+                &self
+                    .shared
+                    .hosts
+                    .name(&self.shared.origin)
+                    .as_deref()
+                    .unwrap_or(USER_CHOSEN),
+            )
             .field("calls", &self.calls)
             .finish_non_exhaustive()
     }
@@ -161,6 +171,7 @@ impl<R: Resolver> GuardedGrpcChannel<R> {
                 client: build_client(&resolver, &url, &options, None)?,
                 origin: url,
                 deployment_hosts: deployment_hosts()?,
+                hosts: NamedHosts::register(guard.destination(), &options),
                 options,
                 stream_guard: guard.with_own_bulkheads(),
                 guard,
@@ -279,7 +290,7 @@ impl Shared {
         request: Request<Body>,
         calls: Calls,
     ) -> Result<Response<Body>, EgressError> {
-        let span = request_span(&Method::POST, &self.origin);
+        let span = request_span(&Method::POST, &self.origin, &self.hosts);
         let guard = match calls {
             Calls::Bounded => &self.guard,
             Calls::Streaming => &self.stream_guard,
@@ -304,7 +315,12 @@ impl Shared {
         let sent = tokio::time::timeout(budget.headers, self.client.execute(outbound))
             .instrument(span)
             .await
-            .map_or(Err(EgressError::Timeout), |sent| sent.map_err(send_error));
+            .map_or(Err(EgressError::Timeout), |sent| {
+                sent.map_err(|error| {
+                    let hidden_host = self.hosts.hidden_host(&self.origin);
+                    withhold_host(send_error(error), hidden_host.as_ref())
+                })
+            });
         record_duration(guard.destination(), started.elapsed());
         let response = match sent.and_then(|response| self.check_http_status(response)) {
             Ok(response) => response,
