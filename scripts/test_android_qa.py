@@ -25,6 +25,7 @@ while [[ "$1" != -port ]]; do shift; done
 touch "$EVENTS.alive-$2"
 while [[ -e "$EVENTS.alive-$2" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
+HANG = 'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done'
 
 
 def port_in_use(port: int) -> bool:
@@ -655,7 +656,7 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
         self.prepare_start()
         self.executable(
             self.sdk / "emulator/emulator",
-            'echo launch >> "$EVENTS.launches"\nexec sleep 30\n',
+            'echo launch >> "$EVENTS.launches"\n' + HANG,
         )
         result = self.run_script(
             "android-env.sh",
@@ -804,7 +805,7 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
 
     def test_sharded_run_stops_when_an_emulator_dies(self):
         result = self.sharded(
-            'rm -f "$ATTACHED"\nsleep 5\necho finished >> "$EVENTS"\n',
+            'rm -f "$ATTACHED"\n' + HANG + '\necho finished >> "$EVENTS"\n',
             BAUKIT_QA_DETACH_GRACE_SECONDS="1",
         )
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -820,7 +821,7 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
         result = self.sharded(
             'probes() { grep -c " get-state$" "$EVENTS" || true; }\n'
             'rm -f "$ATTACHED"\nbefore=$(probes)\n'
-            "until (( $(probes) >= before + 2 )); do sleep 0.05; done\n"
+            'until (( $(probes) >= before + 2 )); do kill -0 "$TEST_RUNNER_PID"; sleep 0.05; done\n'
             'touch "$ATTACHED"\nsleep 0.5\necho finished >> "$EVENTS"\n',
             BAUKIT_QA_DETACH_GRACE_SECONDS="30",
         )
@@ -979,7 +980,7 @@ echo "maestro ${{*: -1}}" >> "$EVENTS"
 debug="${{*: -2:1}}"
 [[ "${{*: -1}}" == .maestro/a-first.yaml ]] || exit 0
 echo "Launch app" && touch "$debug/screenshot-1.png"
-sleep 60 &
+{HANG} &
 echo $! > {child}
 wait
 """)
@@ -1028,7 +1029,7 @@ echo finished >> "$EVENTS"
         flows.mkdir()
         for name in ("a-first.yaml", "b-second.yaml"):
             (flows / name).write_text("appId: test\n")
-        result = self.run_watched("sleep 60\n")
+        result = self.run_watched(HANG)
         self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
         self.assertIn("qa: shard-0 made no progress for 1 s", result.stderr)
 
