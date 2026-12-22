@@ -193,10 +193,17 @@ const scheduler = new SyncScheduler(() => engine.run(), createExpoSyncEnvironmen
 ```
 
 The environment treats only AppState `active` as foreground. On native platforms it reads the
-initial state from `expo-network` and triggers only when connectivity changes from unusable to
-usable. Expo web uses the browser `online` event. Tests can pass `{ timers }` to replace
-`setInterval` and `clearInterval`. `react-native` and `expo-network` are optional peers because
-non-Expo consumers never import this subpath.
+initial state from `expo-network` and triggers in two cases. The device was offline and no longer is,
+or `isInternetReachable` goes from false to true on an open connection. The second case triggers at
+most once per 30 seconds.
+
+Only `isConnected: false` is offline. `isInternetReachable` says nothing about your own server, because
+Android sets it to false whenever the system cannot reach its own probe hosts. Never use it to stop a
+sync. The [async README](../async/README.md#device-network-state) has the full rule.
+
+Expo web uses the browser `online` event. Tests can pass `{ timers }` to replace `setInterval` and
+`clearInterval`. `react-native` and `expo-network` are optional peers because non-Expo consumers never
+import this subpath.
 
 ## Transport
 
