@@ -94,12 +94,14 @@ use tracing_subscriber::{
 mod capture;
 mod credential;
 mod exemplars;
+mod log_filter;
 mod log_level;
 mod process;
 pub mod propagation;
 mod protocol;
 #[cfg(feature = "test-support")]
 pub mod testing;
+use log_filter::cap_libraries;
 use redaction::{RedactingExporter, redact_json};
 pub use sampler::{OTEL_TRACES_SAMPLER_ARG_ENV, OTEL_TRACES_SAMPLER_ENV, SamplerError};
 
@@ -129,8 +131,6 @@ pub use tracing;
 pub use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 const DEFAULT_FILTER: &str = "info";
-const RMCP_TARGET: &str = "rmcp";
-const RMCP_CAP: &str = "rmcp=info";
 const OTLP_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 const OTEL_SDK_DISABLED_ENV: &str = "OTEL_SDK_DISABLED";
 
@@ -772,33 +772,23 @@ where
     fields
 }
 
-/// Picks the explicit filter, then `RUST_LOG`, then `info`, and caps `rmcp` at
-/// `info` unless the directives name `rmcp` themselves. Stock `rmcp` logs tool
-/// arguments at `trace`.
+/// Picks the explicit filter, then `RUST_LOG`, then `info`, and caps the libraries that
+/// log tool arguments, hosts or addresses unless the directives name them.
 fn resolve_filter(explicit: Option<String>, env: Option<String>) -> EnvFilter {
     let (directives, strict) = match (explicit, env) {
         (Some(directives), _) => (directives, false),
         (None, Some(directives)) => (directives, true),
         (None, None) => (DEFAULT_FILTER.to_owned(), false),
     };
-    let capped = protocol::with_protocol_directive(&cap_rmcp(&directives));
+    let capped = protocol::with_protocol_directive(&cap_libraries(&directives));
     if strict {
         return EnvFilter::try_new(&capped).unwrap_or_else(|_| {
-            EnvFilter::new(protocol::with_protocol_directive(&cap_rmcp(DEFAULT_FILTER)))
+            EnvFilter::new(protocol::with_protocol_directive(&cap_libraries(
+                DEFAULT_FILTER,
+            )))
         });
     }
     EnvFilter::new(capped)
-}
-
-fn cap_rmcp(directives: &str) -> String {
-    let names_rmcp = directives
-        .split(',')
-        .any(|directive| directive.trim_start().starts_with(RMCP_TARGET));
-    if names_rmcp {
-        directives.to_owned()
-    } else {
-        format!("{directives},{RMCP_CAP}")
-    }
 }
 
 #[cfg(test)]
@@ -862,12 +852,6 @@ mod tests {
             text.contains("info kept") && text.contains("app trace kept"),
             "{text}"
         );
-    }
-
-    #[test]
-    fn an_explicit_rmcp_directive_is_kept() {
-        assert_eq!(cap_rmcp("info,rmcp=debug"), "info,rmcp=debug");
-        assert_eq!(cap_rmcp("debug"), "debug,rmcp=info");
     }
 
     #[test]

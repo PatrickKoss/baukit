@@ -104,6 +104,7 @@ toml = "1.1.6"
 tower = "0.5.3"
 tower-http = "0.7.1"
 tracing = "0.1.44"
+tracing-log = "0.2.0"
 tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
