@@ -48,9 +48,7 @@ it.each(['light', 'dark'] as const)(
     const css = readFileSync(join(import.meta.dirname, '../tokens.css'), 'utf8');
     const block = css.split('[data-theme="dark"]')[scheme === 'light' ? 0 : 1];
     expect(block).toContain(`--bk-color-background-accent: ${presetColor('product', scheme)};`);
-    expect(block).toContain(
-      `--bk-color-background-primary: ${String(ACCENT_SURFACES[scheme][0])};`,
-    );
+    expect(block).toContain(`--bk-color-background-primary: ${ACCENT_SURFACES[scheme][0]};`);
   },
 );
 

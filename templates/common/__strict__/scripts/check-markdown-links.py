@@ -25,14 +25,18 @@ def git(repository_root: Path, *arguments: str, check: bool) -> subprocess.Compl
 
 
 def markdown_files(repository_root: Path, roots: list[str]) -> list[Path]:
-    history = git(repository_root, "rev-parse", "--verify", "HEAD", check=False)
-    if history.returncode == 0:
-        completed = git(repository_root, "ls-files", "-z", "--", *roots, check=True)
-        return sorted(
-            repository_root / Path(raw.decode("utf-8"))
-            for raw in completed.stdout.split(b"\0")
-            if raw and raw.lower().endswith(b".md")
+    listing = git(
+        repository_root,
+        *("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots),
+        check=False,
+    )
+    if listing.returncode == 0:
+        paths = (
+            repository_root / raw.decode("utf-8")
+            for raw in listing.stdout.split(b"\0")
+            if raw.lower().endswith(b".md")
         )
+        return sorted(path for path in paths if path.is_file())
 
     markdown: list[Path] = []
     for root in roots:
@@ -115,7 +119,7 @@ def missing_links(repository_root: Path, roots: list[str]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Check local file links in committed Markdown files."
+        description="Check local file links in Markdown files that Git does not ignore."
     )
     parser.add_argument("roots", nargs="*", default=list(DEFAULT_ROOTS))
     args = parser.parse_args()

@@ -80,7 +80,7 @@ export default function TodayScreen(): ReactElement {
   const styles = createStyles(theme);
   const itemsState = useItems();
   const headingRef = useRef<Text>(null);
-  const { analytics, consent } = useAnalyticsConsent();
+  const { analytics, consent, notice } = useAnalyticsConsent();
   const { items, loading } = itemsState;
   const viewedCount = loading ? undefined : items.length;
 
@@ -107,7 +107,7 @@ export default function TodayScreen(): ReactElement {
 
         <ItemsCard state={itemsState} styles={styles} accent={theme.color.accentControl} />
 
-        {consent === 'unknown' ? (
+        {consent === 'unknown' || notice === 'not_saved' ? (
           <View style={styles.settings}>
             <AnalyticsChoice />
           </View>

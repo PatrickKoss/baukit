@@ -13,10 +13,16 @@ in_git_repository() {
   [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$repository_root" ]
 }
 
-# Prints NUL-separated repository files matching the patterns, tracked or not, without ignored files.
+# Prints NUL-separated repository files matching the patterns, tracked or not, without ignored and deleted files.
 repository_files() {
   if in_git_repository; then
-    git ls-files -z --cached --others --exclude-standard -- "$@"
+    git ls-files -z --cached --others --exclude-standard -- "$@" \
+      | python3 -c '
+import os, sys
+for name in sys.stdin.buffer.read().split(b"\0"):
+    if os.path.isfile(name):
+        sys.stdout.buffer.write(name + b"\0")
+'
     return
   fi
   for pattern in "$@"; do

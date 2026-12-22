@@ -42,6 +42,8 @@ export interface AnalyticsConsent {
   readonly analytics: AnalyticsClient<ProductEvent> | undefined;
   readonly consent: ConsentState;
   readonly notice?: ConsentNotice | undefined;
+  /** True when this device keeps the choice, not the account. */
+  readonly onDevice?: boolean;
   /** True until the choice of the account was read. */
   readonly loading?: boolean;
   /** Reads the choice of the account from the server again. */
@@ -57,7 +59,7 @@ export interface AppPreferencesContextValue extends AnalyticsConsent {
 
 interface AppShellProps extends PropsWithChildren {
   /** The account's consent. Without it, the device preference controls analytics. */
-  readonly accountConsent?: Omit<AnalyticsConsent, 'analytics'>;
+  readonly accountConsent?: Omit<AnalyticsConsent, 'analytics' | 'onDevice'>;
   readonly preferenceSubjectId?: string | null;
   /**
    * The `refreshRevision` of the sync status, if a sync writes the preferences. A new number reads
@@ -110,6 +112,62 @@ function usePreferenceServices(): PreferenceServices {
   return { recordStore, analytics };
 }
 
+interface UnsavedConsent {
+  /** The refusal that analytics follows until it or a later choice is saved. */
+  readonly refusal?: { readonly choice: ConsentState };
+  /** True when the last save of a choice failed. */
+  readonly failed: boolean;
+}
+
+const NOTHING_UNSAVED: UnsavedConsent = { failed: false };
+
+interface DeviceConsent {
+  /** Applies the saved choice, unless a refusal is not saved yet. */
+  readonly apply: (saved: ConsentState) => void;
+  /** Applies a refusal before `save` runs. */
+  readonly choose: <T>(choice: ConsentState, save: () => Promise<T>) => Promise<T>;
+  readonly forgetSubject: () => void;
+}
+
+function createDeviceConsent(
+  analytics: AnalyticsClient<ProductEvent> | undefined,
+  publish: (unsaved: UnsavedConsent) => void,
+): DeviceConsent {
+  let unsaved = NOTHING_UNSAVED;
+  let subject = Symbol('subject');
+  const update = (next: UnsavedConsent): void => {
+    unsaved = next;
+    publish(next);
+  };
+  return {
+    apply: (saved) => {
+      analytics?.setConsent(unsaved.refusal?.choice ?? saved);
+    },
+    choose: async (choice, save) => {
+      const chooser = subject;
+      if (choice !== 'granted') {
+        analytics?.setConsent(choice);
+        update({ ...unsaved, refusal: { choice } });
+      }
+      const answered = unsaved.refusal;
+      try {
+        const saved = await save();
+        if (chooser === subject) {
+          update(unsaved.refusal === answered ? NOTHING_UNSAVED : { ...unsaved, failed: false });
+        }
+        return saved;
+      } catch (error) {
+        if (chooser === subject) update({ ...unsaved, failed: true });
+        throw error;
+      }
+    },
+    forgetSubject: () => {
+      subject = Symbol('subject');
+      update(NOTHING_UNSAVED);
+    },
+  };
+}
+
 interface PreferenceRuntimeState {
   readonly runtime: AppPreferenceRuntime | undefined;
   readonly preferences: AppPreferences;
@@ -118,6 +176,8 @@ interface PreferenceRuntimeState {
   /** True once the preferences of this subject are read. */
   readonly settled: boolean;
   readonly ready: boolean;
+  readonly deviceConsent: DeviceConsent;
+  readonly unsavedConsent: UnsavedConsent;
   readonly applyPreferences: (values: AppPreferences) => Promise<void>;
 }
 
@@ -150,12 +210,17 @@ function usePreferenceRuntime(
     [runtime],
   );
 
+  const [unsavedConsent, setUnsavedConsent] = useState(NOTHING_UNSAVED);
+  const deviceConsent = useMemo(
+    () => createDeviceConsent(consentFromPreferences ? analytics : undefined, setUnsavedConsent),
+    [analytics, consentFromPreferences],
+  );
   const applyPreferences = useCallback(
     async (values: AppPreferences): Promise<void> => {
-      if (consentFromPreferences) analytics?.setConsent(values.analyticsConsent);
+      deviceConsent.apply(values.analyticsConsent);
       await initializeI18n(values.language);
     },
-    [analytics, consentFromPreferences],
+    [deviceConsent],
   );
 
   useEffect(() => {
@@ -163,6 +228,7 @@ function usePreferenceRuntime(
       return;
     }
     let active = true;
+    deviceConsent.forgetSubject();
     const switched = runtime.switchIdentity(subjectId);
     void applyPreferences(runtime.preferences);
     void switched
@@ -179,7 +245,7 @@ function usePreferenceRuntime(
     return () => {
       active = false;
     };
-  }, [analytics, applyPreferences, lastUsed, runtime, subjectId]);
+  }, [analytics, applyPreferences, deviceConsent, lastUsed, runtime, subjectId]);
 
   return {
     runtime,
@@ -187,6 +253,8 @@ function usePreferenceRuntime(
     appearance,
     settled,
     ready: settledSubject !== undefined,
+    deviceConsent,
+    unsavedConsent,
     applyPreferences,
   };
 }
@@ -224,7 +292,7 @@ interface PreferenceActions {
 }
 
 function usePreferenceActions(
-  { runtime, applyPreferences }: PreferenceRuntimeState,
+  { runtime, deviceConsent, applyPreferences }: PreferenceRuntimeState,
   lastUsed: LastUsedAppearance,
 ): PreferenceActions {
   const updatePreferences = useCallback(
@@ -232,22 +300,27 @@ function usePreferenceActions(
       if (runtime === undefined) {
         throw new Error('App preferences are not ready.');
       }
-      const values = await runtime.update(patch);
+      const save = () => runtime.update(patch);
+      const { analyticsConsent } = patch;
+      const values = await (analyticsConsent === undefined
+        ? save()
+        : deviceConsent.choose(analyticsConsent, save));
       lastUsed.write(values);
       await applyPreferences(values);
       return values;
     },
-    [applyPreferences, lastUsed, runtime],
+    [applyPreferences, deviceConsent, lastUsed, runtime],
   );
 
   const resetPreferenceIdentity = useCallback(async (): Promise<void> => {
     if (runtime === undefined) {
       return;
     }
+    deviceConsent.forgetSubject();
     const reset = runtime.switchIdentity(null);
     await applyPreferences(runtime.preferences);
     await applyPreferences(await reset);
-  }, [applyPreferences, runtime]);
+  }, [applyPreferences, deviceConsent, runtime]);
 
   const setConsent = useCallback(
     async (nextConsent: ConsentState): Promise<void> => {
@@ -281,7 +354,7 @@ export function AppShell({
   const [lastUsed] = useState(() => createDeviceAppearance(telemetry));
   const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined, lastUsed);
   useSyncedPreferences(state, syncRevision, lastUsed, telemetry);
-  const { appearance, preferences } = state;
+  const { appearance, preferences, unsavedConsent } = state;
   const { analytics } = services;
   const { resetPreferenceIdentity, setConsent, updatePreferences, persistAppearance } =
     usePreferenceActions(state, lastUsed);
@@ -295,9 +368,12 @@ export function AppShell({
   const contextValue = useMemo<AppPreferencesContextValue>(
     () => ({
       analytics,
-      consent: preferences.analyticsConsent,
-      setConsent,
-      ...accountConsent,
+      ...(accountConsent ?? {
+        consent: unsavedConsent.refusal?.choice ?? preferences.analyticsConsent,
+        notice: unsavedConsent.failed ? 'not_saved' : undefined,
+        onDevice: true,
+        setConsent,
+      }),
       preferences,
       resetPreferenceIdentity,
       updatePreferences,
@@ -308,6 +384,7 @@ export function AppShell({
       preferences,
       resetPreferenceIdentity,
       setConsent,
+      unsavedConsent,
       updatePreferences,
     ],
   );

@@ -5,7 +5,7 @@ export type AccentPresetId =
 export type Scheme = 'light' | 'dark';
 
 /** The page background of each mode in `tokens.css`. */
-export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly string[]>> = {
+export const ACCENT_SURFACES: Readonly<Record<Scheme, readonly [string, ...string[]]>> = {
   light: ['#ffffff'],
   dark: ['#111111'],
 };
