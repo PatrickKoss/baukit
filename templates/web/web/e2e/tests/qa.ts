@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+import { ACCENT_SURFACES, type Scheme } from '../../src/settings/accent-presets';
 import { qaConfig, type QaApiStub } from '../qa.config';
 
 /** Serves every configured API path from a fixture, so no backend is required. */
@@ -73,16 +74,39 @@ export async function openRoute(page: Page, path: string, authenticated = false)
 /** WCAG 2.2 level A and AA, the success criteria EN 301 549 clause 9 requires. */
 export const WCAG_AA_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] as const;
 
+/** Ends with the look that Playwright gives a new page. */
+const LOOKS = ['dark', 'light'] as const satisfies readonly Scheme[];
+
+function rgb(hex: string): string {
+  const channels = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
+  return `rgb(${channels.join(', ')})`;
+}
+
+/** Switches the device of the open page to `look`, and fails when the page does not follow. */
+async function showLook(page: Page, look: Scheme): Promise<void> {
+  await page.emulateMedia({ colorScheme: look });
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme', look);
+  await expect(root).toHaveCSS('background-color', rgb(ACCENT_SURFACES[look][0]));
+}
+
 /**
- * Any WCAG A or AA violation fails, whatever impact axe assigns it. The full
- * report, including incomplete checks, is attached so a failure names the
- * offending nodes instead of a bare count.
+ * Scans the page in dark and in light. Any WCAG A or AA violation fails, whatever
+ * impact axe assigns it. The full report, including incomplete checks, is attached
+ * so a failure names the offending nodes instead of a bare count.
  */
 export async function expectNoAxeViolations(
   page: Page,
   testInfo: TestInfo,
   screen: string,
 ): Promise<void> {
+  for (const look of LOOKS) {
+    await showLook(page, look);
+    await scan(page, testInfo, `${screen} in ${look}`);
+  }
+}
+
+async function scan(page: Page, testInfo: TestInfo, screen: string): Promise<void> {
   const results = await new AxeBuilder({ page }).withTags([...WCAG_AA_TAGS]).analyze();
   await testInfo.attach(`axe-${screen}`, {
     body: Buffer.from(

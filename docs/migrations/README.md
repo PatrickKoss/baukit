@@ -110,6 +110,10 @@ crates and packages your product uses.
 14. Every product: copy `scripts/process_runner.py` and `scripts/process_runner.test.py` from a fresh render. A program
     that runs out of time now ends with everything it started. Start a program that has to outlive its caller with
     `start_new_session=True`.
+15. Web products: copy `web/e2e/tests/qa.ts`, so the axe specs check every page in dark and in light. Then give
+    `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
+    background as its first color per mode. Fix the dark colors that the specs now name. A spec that calls
+    `expectNoAxeViolations` leaves the page in light.
 
 ## Upgrading to 0.51.4
 

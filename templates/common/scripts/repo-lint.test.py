@@ -59,7 +59,7 @@ class RepoLintTest(unittest.TestCase):
         self.temporary.mkdir()
         bin_directory = tools / "bin"
         bin_directory.mkdir()
-        for tool in ("cargo", "gitleaks", "osv-scanner", "shellcheck"):
+        for tool in ("cargo", "gitleaks", "osv-scanner", "ruff", "shellcheck"):
             path = bin_directory / tool
             path.write_text(FAKE_TOOL)
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -186,6 +186,29 @@ class RepoLintTest(unittest.TestCase):
         self.assertEqual(
             self.shell_lint('[quality]\nshell_lint_exclude = ["backend/**/tests/fixtures/**"]\n'),
             kept,
+        )
+
+    def test_lint_steps_leave_out_deleted_files_and_check_new_ones(self) -> None:
+        deleted = [self.root / "old.sh", self.root / "old.py"]
+        for path in deleted:
+            path.write_text("")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        for path in deleted:
+            path.unlink()
+        (self.root / "new.sh").write_text("")
+        (self.root / "new.py").write_text("")
+
+        self.assertEqual(self.shell_lint("[quality]\n"), ["new.sh", "scripts/repo-lint.sh"])
+        result = self.run_step("python-lint")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checked = " new.py scripts/osv-resolved-lock.py"
+        self.assertEqual(
+            self.calls()[-2:],
+            [
+                "ruff check --force-exclude" + checked,
+                "ruff format --check --force-exclude" + checked,
+            ],
         )
 
     def test_secret_scan_leaves_out_commits_of_other_branches(self) -> None:

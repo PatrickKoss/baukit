@@ -32,8 +32,8 @@ These checks run in the product's own gate. They are evidence for the assessment
 for it. A manual pass with a screen reader on each platform is still required.
 
 {% if context.web %}- `web/e2e/tests/qa-axe.spec.ts` runs axe against every route, overlay and route state listed in
-  `web/e2e/qa.config.ts`, in Chromium and WebKit at desktop and mobile sizes. Any WCAG 2.2 level A
-  or AA violation fails the run.
+  `web/e2e/qa.config.ts`, in Chromium and WebKit at desktop and mobile sizes, each in dark and in
+  light mode. Any WCAG 2.2 level A or AA violation fails the run.
 - `web/src/accessibility.test.tsx` runs the same scan in jsdom with the unit tests.
 - The other `qa-*` specs check keyboard focus, overlays, target size and reflow at 320 CSS pixels.
 - `web/eslint.config.js` turns on the recommended rules of `eslint-plugin-jsx-a11y`, and `pnpm lint`
