@@ -118,11 +118,11 @@ evidence = [
 
 [[run]]
 step = "ts-check"
-files = ["typescript/packages/navigation/src/expo-router.native.test.tsx"]
+files = ["typescript/packages/navigation/src/expo-*.native.test.tsx"]
 evidence = [
   "run test:workspace",
   { file = "typescript/package.json", text = "jest --ci --config jest.expo.config.cjs" },
-  { file = "typescript/packages/navigation/jest.expo.config.cjs", text = "testMatch: ['<rootDir>/src/{name}']" },
+  { file = "typescript/packages/navigation/jest.expo.config.cjs", text = "testMatch: ['<rootDir>/src/expo-*.native.test.tsx']" },
 ]
 
 [[run]]
