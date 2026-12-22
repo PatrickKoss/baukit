@@ -549,6 +549,7 @@ class TraceE2eImagesTest(unittest.TestCase):
         self.tools.replace("docker", "#!/bin/sh\nexec /bin/sleep 60\n")
         env = self.tools.env(TMPDIR=str(bake_files))
         for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.signal(signum, signal.SIG_DFL))
             with self.subTest(signal=signum):
                 command = ["bash", str(SCRIPT), "images", str(fixture), "repo/x", "local"]
                 with start_process(command, env=env, start_new_session=True) as process:
