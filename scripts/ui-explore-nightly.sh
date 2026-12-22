@@ -43,6 +43,7 @@ generate_product sign-in-fixture --backend --web --auth oidc
 corepack pnpm --dir "$fixture_parent/public-fixture/web" exec playwright install chromium
 
 clean_up() {
+    trap '' HUP INT TERM
     local running pid
     mapfile -t running < <(jobs -p)
     for pid in "${running[@]}"; do

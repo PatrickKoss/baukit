@@ -42,6 +42,15 @@ WITHOUT_STOP_TRAPS = {
     "templates/mobile/mobile/scripts/qa/android-env.sh": EMULATORS,
     "templates/mobile/mobile/scripts/qa/run-maestro.sh": EMULATORS,
 }
+FUNCTION = re.MULTILINE | re.DOTALL
+IGNORES_STOP_SIGNALS = re.compile(r"\s*(?:local status=\$\?.*\n\s*)?trap '' HUP INT TERM[;\n]")
+CLIENT = re.compile(r"^\s*(?:if )?(?:! )?(?:docker|k3d|helm|kubectl|flux)\b", re.MULTILINE)
+INTERRUPTIBLE_CLEANUPS = {
+    "scripts/trace-e2e.sh": ["end_background_jobs", 'rm -f -- "${bake_file:-}"'],
+    "scripts/schemathesis-nightly.sh": [
+        'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true'
+    ],
+}
 EXITS_ONLY = {
     "templates/mobile/mobile/Makefile",
     "templates/mobile/mobile/scripts/qa/android-broker.sh",
@@ -75,6 +84,24 @@ def signals_without_a_trap(text: str) -> list[str]:
         for name, status in STOP_SIGNALS.items()
         if not re.search(rf"\btrap (['\"]).*\b{status}\1 {name}\b", code(text))
     ]
+
+
+def interruptible_cleanups(text: str) -> list[str]:
+    """The EXIT traps whose cleanup a further stop signal can cut off.
+
+    A shell loses the command that a second signal ends, and bash 3.2 does not run the trap again
+    for the same signal. So a cleanup ignores the signals first. The clients of docker, k3d and
+    Kubernetes stop at a signal that their parent ignores, so they need a session of their own.
+    """
+    found = []
+    for quoted, bare in re.findall(r"\btrap (?:'(.+?)'|(\w+)) EXIT\b", code(text)):
+        handler = quoted or bare
+        name = handler.split()[0]
+        function = re.search(rf"^( *|\t+){name}\(\) \{{(.*?)(?:^\1\}}|\}}; \\)", text, FUNCTION)
+        body = function[2] if function else ""
+        if not IGNORES_STOP_SIGNALS.match(body) or CLIENT.search(body):
+            found.append(handler)
+    return found
 
 
 class SignalTrapsTest(unittest.TestCase):
@@ -111,6 +138,26 @@ class SignalTrapsTest(unittest.TestCase):
             signals_without_a_trap("trap clean_up EXIT HUP INT TERM\ntrap 'end 129' HUP"),
             ["INT", "TERM"],
         )
+
+    def test_a_further_signal_does_not_cut_off_a_cleanup(self) -> None:
+        found = {
+            name: cleanups
+            for name, text in tracked(".sh", ".mk").items()
+            if not signals_without_a_trap(text) and (cleanups := interruptible_cleanups(text))
+        }
+        self.assertEqual(found, INTERRUPTIBLE_CLEANUPS)
+
+    def test_the_guard_sees_a_cleanup_that_a_signal_can_cut_off(self) -> None:
+        ignores = "trap '' HUP INT TERM"
+        for body, safe in (
+            (f"{ignores}\n  rm -rf work", True),
+            (f"{ignores}\n  in_own_session docker rm -f one", True),
+            (f"rm -rf work\n  {ignores}", False),
+            (f"{ignores}\n  docker rm -f one", False),
+        ):
+            with self.subTest(body):
+                text = f"clean_up() {{\n  {body}\n}}\ntrap clean_up EXIT\n"
+                self.assertEqual(interruptible_cleanups(text), [] if safe else ["clean_up"])
 
     def test_no_script_loses_its_cleanup_to_a_signal_trap_that_only_exits(self) -> None:
         found = {

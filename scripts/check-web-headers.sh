@@ -14,6 +14,7 @@ stop() {
     fi
 }
 clean_up() {
+    trap '' HUP INT TERM
     stop
     rm -f "$headers" "$log"
 }

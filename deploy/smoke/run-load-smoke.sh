@@ -29,6 +29,7 @@ done
 
 out_dir=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf "$out_dir"
 }
 clean_up_and_exit() {

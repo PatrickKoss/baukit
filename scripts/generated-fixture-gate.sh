@@ -12,6 +12,8 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/fixture-cargo.sh
 . scripts/fixture-cargo.sh
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 # shellcheck source=scripts/nextest-postgres.sh
 . scripts/nextest-postgres.sh
 # shellcheck source=scripts/fixture-branches.sh
@@ -81,11 +83,12 @@ ensure_pinned_nextest() {
 shared_stack_info=""
 teardown_shared_stack() {
     if [[ -n "${shared_stack_info:-}" && -f "$shared_stack_info" ]]; then
-        python3 scripts/web-session-stack.py --teardown-stack "$shared_stack_info"
+        in_own_session python3 scripts/web-session-stack.py --teardown-stack "$shared_stack_info"
     fi
     shared_stack_info=""
 }
 clean_up() {
+    trap '' HUP INT TERM
     stop_fixture_branches
     teardown_shared_stack || true
     remove_shared_postgres

@@ -68,6 +68,7 @@ require_verified_package() {
 
 log=$(mktemp)
 clean_up() {
+  trap '' HUP INT TERM
   rm -f "$log"
 }
 clean_up_and_exit() {

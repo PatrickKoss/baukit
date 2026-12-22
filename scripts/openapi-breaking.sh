@@ -51,6 +51,7 @@ esac
 
 work=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf "$work"
 }
 clean_up_and_exit() {

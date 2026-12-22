@@ -85,6 +85,7 @@ expo_ios_check_crashes() {
 }
 
 expo_ios_cleanup() {
+  trap '' HUP INT TERM
   local status=$1
   if [[ -n "$metro_pid" ]]; then
     kill -- "-$metro_pid" 2>/dev/null || true

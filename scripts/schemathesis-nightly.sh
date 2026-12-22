@@ -148,8 +148,10 @@ compose() {
 }
 
 remove_stack() {
+  trap '' HUP INT TERM
   status=$1
-  if ! compose down --volumes --remove-orphans; then
+  if ! in_own_session docker compose --project-name "$project" --file "$fixture/compose.yaml" \
+    --file "$override" down --volumes --remove-orphans; then
     echo "schemathesis-nightly: the compose project $project was not removed" >&2
     [ "$status" -ne 0 ] || status=1
   fi
@@ -161,6 +163,8 @@ remove_stack() {
 run() {
   repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
   cd "$repo_root"
+  # shellcheck source=scripts/own-session.sh
+  . scripts/own-session.sh
   fixture_parent=$repo_root/.generated-fixture/contract-fuzz
   fixture=$fixture_parent/$name
   target=$repo_root/.generated-fixture/target/contract-fuzz

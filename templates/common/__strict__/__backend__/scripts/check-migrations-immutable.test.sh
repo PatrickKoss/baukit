@@ -5,6 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 guard="$repository_root/scripts/check-migrations-immutable.sh"
 test_root=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf "$test_root"
 }
 clean_up_and_exit() {

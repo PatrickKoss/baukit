@@ -18,6 +18,7 @@ if [[ ! -x "$command_tools" ]]; then
   command -v unzip >/dev/null || { echo "unzip is required" >&2; exit 1; }
   download_dir="$(mktemp -d)"
   clean_up() {
+    trap '' HUP INT TERM
     rm -rf "$download_dir"
   }
   clean_up_and_exit() {

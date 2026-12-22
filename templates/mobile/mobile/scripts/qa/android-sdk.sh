@@ -53,6 +53,7 @@ if [[ ! -x "$sdkmanager" ]]; then
   command -v unzip >/dev/null || { echo "qa: unzip is required" >&2; exit 1; }
   download_dir="$(mktemp -d)"
   clean_up() {
+    trap '' HUP INT TERM
     rm -rf "$download_dir"
   }
   clean_up_and_exit() {

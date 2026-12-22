@@ -24,6 +24,7 @@ source "$repo_root/scripts/image-signing.sh"
 source "$repo_root/scripts/gitops-git.sh"
 attestations=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   gitops_cleanup_key
   rm -rf "$attestations"
 }

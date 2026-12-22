@@ -44,6 +44,7 @@ usage() {
 }
 
 cleanup() {
+  trap '' HUP INT TERM
   local pid
   for pid in "${pids[@]}"; do
     kill "$pid" 2>/dev/null || true

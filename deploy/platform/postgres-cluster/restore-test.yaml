@@ -176,6 +176,7 @@ spec:
                   restore_cluster="postgres-cluster-restore-test"
                   heartbeat=""
                   cleanup() {
+                    trap '' HUP INT TERM
                     [ -z "${heartbeat}" ] || kill "${heartbeat}" 2>/dev/null || true
                     : > "${WORK_DIR}/restore-done" || true
                     kubectl -n "${POD_NAMESPACE}" delete cluster "${restore_cluster}" \

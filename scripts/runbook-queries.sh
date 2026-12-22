@@ -5,8 +5,10 @@
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/own-session.sh
+. "$repo_root/scripts/own-session.sh"
 startup_attempts=60
-run_id="baukit-runbook-queries-$$"
+run_id="baukit-runbook-queries-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 
 if [[ $# -eq 0 ]]; then
   set -- "$repo_root/docs/runbooks"
@@ -28,7 +30,8 @@ with open(sys.argv[1], "rb") as manifest:
 }
 
 clean_up() {
-  docker rm -f "$run_id-prometheus" "$run_id-loki" >/dev/null 2>&1 || true
+  trap '' HUP INT TERM
+  in_own_session docker rm -f "$run_id-prometheus" "$run_id-loki" >/dev/null 2>&1 || true
 }
 clean_up_and_exit() {
   clean_up

@@ -21,12 +21,19 @@ ready_attempts=240
 ops_port=9090
 work=$(mktemp -d)
 
+# A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
+# at a signal even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+in_own_session() {
+  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 on_server() {
-  docker exec -i "$postgres" psql --username postgres --quiet --no-psqlrc --set ON_ERROR_STOP=1 "$@"
+  in_own_session docker exec -i "$postgres" psql --username postgres --quiet --no-psqlrc --set ON_ERROR_STOP=1 "$@"
 }
 
 cleanup() {
-  docker rm --force --volumes "$run-migrate" "$run-api" "$run-redis" >/dev/null 2>&1 || true
+  trap '' HUP INT TERM
+  in_own_session docker rm --force --volumes "$run-migrate" "$run-api" "$run-redis" >/dev/null 2>&1 || true
   on_server --command "DROP DATABASE IF EXISTS $database WITH (FORCE)" \
     --command "DROP ROLE IF EXISTS $database" >/dev/null 2>&1 || true
   rm -rf "$work"

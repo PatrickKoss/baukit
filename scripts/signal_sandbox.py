@@ -4,8 +4,10 @@ The shell traces each command and the trace prompt runs `signal_at`, which sends
 process group at the commands the test names. So a signal arrives at a known command, on a loaded
 host too, and like the gate's stop it also ends the program the shell waits for.
 
-At a few commands bash cannot parse its trap while it expands the prompt and reports a missing
-parenthesis. That comes from the trace alone, so such a run counts as one without a signal.
+At a few commands bash cannot parse its trap while it expands the prompt, reports a missing
+parenthesis and exits with 2. It also drops a trap that comes due while it expands the prompt of
+`break`. Both come from the trace alone, so such a run proves nothing, and most runs must prove
+something.
 """
 
 from __future__ import annotations
@@ -31,21 +33,39 @@ RUN_SECONDS = 60
 PROCESS_END_SECONDS = 5
 PARALLEL_RUNS = 4
 TRAP_CUT_OFF_BY_THE_PROMPT = re.compile(r"trap: line \d+: unexpected EOF while looking for")
+IGNORES_STOP_SIGNALS = re.compile(r"@trap (?:'')? HUP INT TERM")
+RECIPE_STATUS = re.compile(r"^make: \*\*\* .* Error (\d+)$", re.MULTILINE)
 SIGNAL_AT = """#!/bin/sh
 trap '' INT TERM HUP
 cd "$FAKE_STATE"
 left=nothing
 for thing in left-*; do [ ! -e "$thing" ] || left=something; done
 echo "${1:-fake} $left" >> commands
-number=$(wc -l < commands)
+set -- $(wc -l commands trace)
+number=$1
+echo "$number $3" >> traced
 for at in $STOP_AT; do
   if [ "$number" -ge "$at" ] && mkdir "sent-$at" 2> /dev/null; then
+    echo "$number" >> signalled
     kill "-$STOP_SIGNAL" "-$(cat group)" || rmdir "sent-$at"
   fi
 done
 """
-FAKE_DOCKER = """#!/bin/sh
+REMOVAL = """#!/bin/sh
+cd "$FAKE_STATE"
+sent() { ls | grep -c '^sent-'; }
+before=$(sent)
 signal_at
+[ "$(sent)" != "$before" ] || exit 0
+read -r stat < /proc/$$/stat
+set -- ${stat##*) }
+[ "$3" != "$(cat group)" ]
+"""
+FAKE_DOCKER = """#!/bin/sh
+case "$*" in
+  rm\\ * | image\\ rm\\ * | compose\\ *" down "* | *"DROP DATABASE"*) removal || exit 1 ;;
+  *) signal_at ;;
+esac
 cd "$FAKE_STATE"
 project= name= previous=
 for argument in "$@"; do
@@ -110,9 +130,11 @@ class Sandbox:
         for path in (self.root, self.programs, self.state, self.temporary):
             path.mkdir()
         self.fake("signal_at", SIGNAL_AT)
+        self.fake("removal", REMOVAL)
         self.fake("docker", FAKE_DOCKER)
         self.fake("rm", FAKE_RM)
         self.fake("waited-for", FAKE_WAITED_FOR)
+        self.copy("scripts/own-session.sh")
         self.environment = {
             **{name: value for name, value in os.environ.items() if "BAUKIT" not in name},
             "PATH": f"{self.programs}{os.pathsep}{os.environ['PATH']}",
@@ -189,16 +211,38 @@ class Run:
     left: list[str]
     trace: list[str]
     commands: list[str]
-    signals: int
+    traced: dict[int, int]
     names: set[str]
+    status: int
+    first_signal: int | None
+    cut_off_by_the_prompt: bool
+
+    def traced_before(self, command: int | None) -> int:
+        return self.traced.get(command, 0) if command else 0
+
+    def end_of_the_script(self) -> int:
+        """The number of the command that ends the script and calls its cleanup."""
+        ignores = next(n for n, line in enumerate(self.trace) if IGNORES_STOP_SIGNALS.search(line))
+        numbers = range(1, len(self.commands) + 1)
+        return next(n for n in numbers if self.traced_before(n) >= ignores - 2)
+
+    def proves_something(self) -> bool:
+        if not self.first_signal or self.cut_off_by_the_prompt:
+            return False
+        interrupted = self.trace[self.traced_before(self.first_signal) :][:1]
+        return not any(re.match(r"@+break\b", line) for line in interrupted)
+
+    def signalled_in_its_cleanup(self) -> bool:
+        lines = self.trace[: self.traced_before(self.first_signal)]
+        return any(IGNORES_STOP_SIGNALS.search(line) for line in lines)
 
     def after_the_traps(self) -> int:
         """The number of the first command that follows the last trap on a stop signal."""
-        traced = [line for line in self.trace if line.startswith("@")]
-        traps = [n for n, line in enumerate(traced) if re.search(r"trap .*\bTERM\b", line)]
-        first_exit = next(n for n in traps if re.search(r"exit|143", traced[n]))
-        callers = [n for n, line in enumerate(self.commands) if line.startswith("trace")]
-        return callers[first_exit] + 2
+        for line, text in enumerate(self.trace):
+            if re.search(r"^@+trap (?!''|-| ).* TERM\b", text):
+                numbers = range(1, len(self.commands) + 1)
+                return next(number for number in numbers if self.traced_before(number) > line)
+        raise AssertionError("the script sets no trap that ends it on SIGTERM")
 
     def programs_until(self, last: int) -> list[int]:
         """The numbers of the fake programs from the last trap on, and `last`."""
@@ -214,13 +258,18 @@ class Run:
 NO_STOP = Stop()
 
 
+def end_status(stop: Stop) -> int:
+    return 128 + signal.Signals[f"SIG{stop.signal}"]
+
+
 def run(script: Script, stop: Stop = NO_STOP) -> Run:
     with tempfile.TemporaryDirectory() as directory:
         sandbox = Sandbox(Path(directory))
         command = script(sandbox)
         if command[0] != "make":
             command.insert(1, "-x")
-        trace = sandbox.root / "trace"
+        trace = sandbox.state / "trace"
+        (sandbox.state / "commands").touch()
         with (
             trace.open("w") as output,
             start_process(
@@ -240,27 +289,43 @@ def run(script: Script, stop: Stop = NO_STOP) -> Run:
         ):
             try:
                 process.wait(RUN_SECONDS)
+            except subprocess.TimeoutExpired as error:
+                error.add_note("".join(trace.read_text(errors="replace").splitlines(True)[-20:]))
+                raise
             finally:
                 left = sandbox.left()
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
         commands = (sandbox.state / "commands").read_text().splitlines()
-        signals = len(list(sandbox.state.glob("sent-*")))
+        traced = dict(
+            map(int, line.split()) for line in (sandbox.state / "traced").read_text().splitlines()
+        )
+        signals = list(sandbox.state.glob("sent-*"))
         output = trace.read_text(errors="replace")
-        if left and TRAP_CUT_OFF_BY_THE_PROMPT.search(output):
-            left, signals = [], 0
+        recipe = RECIPE_STATUS.findall(output)
+        cut_off = bool(TRAP_CUT_OFF_BY_THE_PROMPT.search(output))
         names = sandbox.state / "names"
         named = set(names.read_text().split()) if names.exists() else set()
-        return Run(left, output.splitlines(), commands, signals, named)
+        signalled = sandbox.state / "signalled"
+        first_signal = int(signalled.read_text().split()[0]) if signals else None
+        return Run(
+            left,
+            output.splitlines(),
+            commands,
+            traced,
+            named,
+            int(recipe[-1]) if recipe else process.returncode,
+            first_signal,
+            cut_off,
+        )
 
 
-def stops(script: Script, waiting: bool) -> Iterator[Stop]:
+def stops(script: Script, undisturbed: Run, waiting: bool) -> Iterator[Stop]:
     """One signal at each command once something can be left, and two at each cleanup command.
 
     SIGINT comes at the programs before that too: a background job ignores it, so a `docker run` can
     go on during the cleanup. A script that waits for its background jobs is `waiting`.
     """
-    undisturbed = run(script)
     first = undisturbed.first_with_something_left()
     end = len(undisturbed.commands)
     yield from (Stop((number,), signal="INT") for number in undisturbed.programs_until(first))
@@ -276,15 +341,17 @@ def assert_cleaned_up(
     test: unittest.TestCase, scripts: Mapping[str, Script], waiting: tuple[str, ...] = ()
 ) -> None:
     """Stops each script at every command and fails when something of it is left."""
-    test.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
+    for ignored, handler in (
+        (signal.SIGHUP, signal.SIG_DFL),
+        (signal.SIGINT, signal.default_int_handler),
+    ):
+        test.addCleanup(signal.signal, ignored, signal.signal(ignored, handler))
     with ThreadPoolExecutor(PARALLEL_RUNS) as pool:
-        chosen = dict(
-            zip(
-                scripts,
-                pool.map(lambda name: list(stops(scripts[name], name in waiting)), scripts),
-                strict=True,
-            )
+        undisturbed = dict(zip(scripts, pool.map(run, scripts.values()), strict=True))
+        listed = pool.map(
+            lambda name: list(stops(scripts[name], undisturbed[name], name in waiting)), scripts
         )
+        chosen = dict(zip(scripts, listed, strict=True))
         started = {
             name: [pool.submit(run, scripts[name], stop) for stop in stops_of_script]
             for name, stops_of_script in chosen.items()
@@ -292,12 +359,22 @@ def assert_cleaned_up(
         for name, futures in started.items():
             with test.subTest(name):
                 ends = [future.result() for future in futures]
-                leaks = {
-                    stop: end.left for stop, end in zip(chosen[name], ends, strict=True) if end.left
+                proofs = {
+                    stop: end
+                    for stop, end in zip(chosen[name], ends, strict=True)
+                    if end.proves_something()
                 }
+                leaks = {stop: end.left for stop, end in proofs.items() if end.left}
                 test.assertEqual(leaks, {})
-                unstopped = sum(not end.signals for end in ends)
-                test.assertLess(unstopped, len(ends) / 5, "the signals do not arrive")
+                statuses = {
+                    stop: end.status
+                    for stop, end in proofs.items()
+                    if end.status != end_status(stop)
+                    and stop.at[0] < undisturbed[name].end_of_the_script()
+                    and not end.signalled_in_its_cleanup()
+                }
+                test.assertEqual(statuses, {}, "the script does not end with 128 + the signal")
+                test.assertGreater(len(proofs), len(ends) / 2, "most runs prove nothing")
 
 
 def assert_names_of_its_own(test: unittest.TestCase, scripts: Mapping[str, Script]) -> None:

@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 from unittest.mock import MagicMock, patch
@@ -134,6 +136,15 @@ def _start_fake_redis(test_case: unittest.TestCase) -> tuple[int, list[list[str]
     return port, commands
 
 
+@contextmanager
+def stack_commands_go_to(runner: MagicMock) -> Iterator[MagicMock]:
+    with (
+        patch.object(STACK, "run_process", runner),
+        patch.object(STACK, "run_to_its_end", runner),
+    ):
+        yield runner
+
+
 class WebSessionStackTest(unittest.TestCase):
     def setUp(self) -> None:
         user = patch.object(STACK, "container_user", return_value="1000:1000")
@@ -210,7 +221,7 @@ class WebSessionStackTest(unittest.TestCase):
 
                 with (
                     patch.object(STACK, "fixture_ports", return_value=PORTS),
-                    patch.object(STACK, "run_process", side_effect=run) as mocked,
+                    stack_commands_go_to(MagicMock(side_effect=run)) as mocked,
                 ):
                     if fail_startup:
                         with self.assertRaises(subprocess.CalledProcessError):
@@ -226,7 +237,7 @@ class WebSessionStackTest(unittest.TestCase):
             info_path = Path(temporary) / "shared-stack.json"
             with (
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
-                patch.object(STACK, "run_process") as stack_run,
+                stack_commands_go_to(MagicMock()) as stack_run,
             ):
                 STACK.run(Path("/repo/fixture"), Path("/repo"), keep_stack_info=info_path)
 
@@ -254,7 +265,7 @@ class WebSessionStackTest(unittest.TestCase):
             self.assertEqual(exec_cmd[exec_cmd.index("--service") + 1], "stack")
             self.assertEqual(exec_cmd[-1], "8180,9190,8181")
 
-            with patch.object(STACK, "run_process") as teardown_run:
+            with stack_commands_go_to(MagicMock()) as teardown_run:
                 STACK.teardown_stack(info_path)
                 STACK.teardown_stack(info_path)
 
@@ -274,7 +285,7 @@ class WebSessionStackTest(unittest.TestCase):
 
             with (
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
-                patch.object(STACK, "run_process", side_effect=fail_exec) as mocked,
+                stack_commands_go_to(MagicMock(side_effect=fail_exec)) as mocked,
                 self.assertRaises(subprocess.CalledProcessError),
             ):
                 STACK.run(Path("/repo/fixture"), Path("/repo"), keep_stack_info=info_path)
@@ -389,7 +400,7 @@ class WebSessionStackTest(unittest.TestCase):
                 return proc
 
             with (
-                patch.object(STACK, "run_process") as run_mock,
+                stack_commands_go_to(MagicMock()) as run_mock,
                 patch.object(STACK, "start_process", side_effect=fake_start),
                 patch.object(STACK, "wait_ready"),
                 patch.object(STACK, "stop") as stop_mock,
@@ -510,7 +521,7 @@ class WebSessionStackTest(unittest.TestCase):
             with (
                 patch.dict(STACK.os.environ, shared_env, clear=False),
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
-                patch.object(STACK, "run_process", side_effect=fake_run_process),
+                stack_commands_go_to(MagicMock(side_effect=fake_run_process)),
                 patch.object(STACK, "run_inside", side_effect=fake_run_inside),
             ):
                 if fail_run:

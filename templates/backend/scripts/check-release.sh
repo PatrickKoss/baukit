@@ -27,6 +27,7 @@ if [[ -z ${BAUKIT_ROOT:-} ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
     clean_up() {
+      trap '' HUP INT TERM
       rm -rf "$staging"
     }
     clean_up_and_exit() {

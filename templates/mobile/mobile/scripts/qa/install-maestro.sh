@@ -20,6 +20,7 @@ esac
 
 download_dir="$(mktemp -d)"
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf "$download_dir"
 }
 clean_up_and_exit() {

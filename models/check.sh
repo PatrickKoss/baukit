@@ -46,6 +46,7 @@ worker_pids=''
 child_pid=''
 
 cleanup() {
+    trap '' HUP INT TERM
     if [ -n "$child_pid" ]; then
         kill "$child_pid" 2>/dev/null || true
         wait "$child_pid" 2>/dev/null || true

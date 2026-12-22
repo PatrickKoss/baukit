@@ -22,6 +22,7 @@ source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
 clean_up() {
+  trap '' HUP INT TERM
   gitops_cleanup_key
 }
 clean_up_and_exit() {

@@ -13,6 +13,8 @@ source "$platform_dir/flux-lockdown.sh"
 source "$platform_dir/runtime-identity.sh"
 # shellcheck source=deploy/platform/registry-mirrors.sh
 source "$platform_dir/registry-mirrors.sh"
+# shellcheck source=scripts/own-session.sh
+source "$repo_root/scripts/own-session.sh"
 # shellcheck source=deploy/lib/tools.sh
 . "$repo_root/deploy/lib/tools.sh"
 # shellcheck source=deploy/platform/e2e/k3s-checks.sh
@@ -310,6 +312,7 @@ artifacts_collected=false
 started=
 
 cleanup() {
+  trap '' HUP INT TERM
   local status=$1 running
   mapfile -t running < <(jobs -p)
   ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
@@ -322,13 +325,13 @@ cleanup() {
     printf 'Kept cluster %s. KUBECONFIG=%s\n' "$cluster_name" "$kubeconfig"
   else
     if [[ $cluster_created == true ]]; then
-      registry_mirrors_detach "k3d-$cluster_name" || true
-      k3d cluster delete "$cluster_name" >/dev/null || ((status)) || status=1
+      in_own_session bash "$platform_dir/registry-mirrors.sh" detach "k3d-$cluster_name" || true
+      in_own_session k3d cluster delete "$cluster_name" >/dev/null || ((status)) || status=1
     fi
     if [[ $local_registry_created == true && -n $local_registry_name ]]; then
-      k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+      in_own_session k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
     fi
-    [[ -n $snapshot_container ]] && docker rm -f -v "$snapshot_container" >/dev/null 2>&1 || true
+    [[ -n $snapshot_container ]] && in_own_session docker rm -f -v "$snapshot_container" >/dev/null 2>&1 || true
     [[ -n $state_dir ]] && rm -rf -- "$state_dir"
   fi
   printf 'Artifacts: %s\n' "$artifacts_dir"

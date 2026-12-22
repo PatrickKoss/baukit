@@ -89,6 +89,7 @@ run_apply() {
 
   work_dir=$(mktemp -d)
   clean_up() {
+    trap '' HUP INT TERM
     rm -rf -- "$work_dir"
   }
   clean_up_and_exit() {

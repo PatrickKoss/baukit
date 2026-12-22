@@ -32,6 +32,7 @@ class McpSmokeProjectTest(unittest.TestCase):
                         SMOKE, "fixture_ports", return_value=SMOKE.FixturePorts(8180, 9190, 8181)
                     ),
                     patch.object(SMOKE, "run_process", side_effect=run) as mocked,
+                    patch.object(SMOKE, "run_to_its_end", mocked),
                 ):
                     if fail_startup:
                         with self.assertRaises(subprocess.CalledProcessError):

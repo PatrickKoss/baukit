@@ -25,6 +25,7 @@ image="docker.io/${image%%:*}@${image##*@}"
 work_dir=$(mktemp -d)
 staging=$plugin_cache/.k8saudit.${work_dir##*/}
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf -- "$staging" "$work_dir"
 }
 clean_up_and_exit() {

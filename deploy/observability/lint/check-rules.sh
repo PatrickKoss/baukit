@@ -18,6 +18,7 @@ fi
 work_dir=$(mktemp -d)
 pids=()
 clean_up() {
+    trap '' HUP INT TERM
     local pid
     for pid in "${pids[@]}"; do
         kill "$pid" 2>/dev/null || true

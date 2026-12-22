@@ -7,6 +7,8 @@ set -euo pipefail
 # Docker network.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 auth_node=typescript/packages/auth-node
 workspace=$repo_root/.generated-fixture/keycloak-browser
 product=$workspace/keycloak-theme-fixture
@@ -56,6 +58,7 @@ if ! chromium_present; then
 fi
 
 cleanup() {
+    trap '' HUP INT TERM
     local status=$1
     if [[ -f "$keep_info" ]]; then
         local KEYCLOAK_26_8_2_URL=""
@@ -67,7 +70,7 @@ cleanup() {
         if [[ -n "$KEYCLOAK_26_8_2_PROJECT" && -n "$KEYCLOAK_26_8_2_COMPOSE" && -d "$product" ]]; then
             if ! (
                 cd "$product"
-                KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
+                in_own_session env KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
                     -f compose.yaml -f "$KEYCLOAK_26_8_2_COMPOSE" \
                     -p "$KEYCLOAK_26_8_2_PROJECT" down --volumes --remove-orphans >/dev/null
             ); then

@@ -86,6 +86,7 @@ secret_scan() {
 osv() {
   resolved=$(mktemp -d)
   clean_up() {
+    trap '' HUP INT TERM
     rm -rf "$resolved"
   }
   clean_up_and_exit() {

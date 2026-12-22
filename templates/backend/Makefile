@@ -80,7 +80,7 @@ e2e-mobile-live: e2e-android-live
 
 e2e-android:
 	@set -eu; \
-		cleanup() { status=$$1; $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
 		trap 'cleanup "$$?"' EXIT; \
 		trap 'cleanup 129' HUP; \
 		trap 'cleanup 130' INT; \
@@ -90,7 +90,7 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
 		trap 'cleanup "$$?"' EXIT; \
 		trap 'cleanup 129' HUP; \
 		trap 'cleanup 130' INT; \

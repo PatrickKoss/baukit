@@ -32,6 +32,7 @@ cargo clippy --manifest-path rust/Cargo.toml -p baukit-test --features suite --l
 # A separate consumer keeps the suite's test adapters from enabling runtime features.
 consumer=$(mktemp -d)
 cleanup() {
+  trap '' HUP INT TERM
   local status=$1
   if [[ -f "$consumer/Cargo.toml" ]]; then
     cargo clean --manifest-path "$consumer/Cargo.toml" --target-dir "$repo_root/rust/target" -p suite-domain-consumer || status=$?

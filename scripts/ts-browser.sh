@@ -109,6 +109,7 @@ reports=()
 active_pids=()
 
 cleanup() {
+    trap '' HUP INT TERM
     local status=$1
     if [[ ${#active_pids[@]} -gt 0 ]]; then
         for pid in "${active_pids[@]}"; do

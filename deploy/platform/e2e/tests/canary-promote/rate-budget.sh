@@ -27,6 +27,7 @@ sibling_interval_seconds=0.2
 
 dir=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   local running
   mapfile -t running < <(jobs -p)
   ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true

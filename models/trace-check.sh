@@ -49,6 +49,7 @@ coordinator_pid=''
 tmp_classes=''
 
 cleanup() {
+    trap '' HUP INT TERM
     if [ -n "$coordinator_pid" ]; then
         kill "$coordinator_pid" 2>/dev/null || true
         wait "$coordinator_pid" 2>/dev/null || true

@@ -41,6 +41,7 @@ fi
 cache_dir=${BAUKIT_TRIVY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/trivy}
 work_dir=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf -- "$work_dir"
 }
 clean_up_and_exit() {

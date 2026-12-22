@@ -53,6 +53,7 @@ prepare() {
   [ -z "$scratch" ] || return 0
   scratch=$(mktemp -d)
   clean_up() {
+    trap '' HUP INT TERM
     rm -rf "$scratch"
   }
   clean_up_and_exit() {

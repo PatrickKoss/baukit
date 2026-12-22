@@ -10,6 +10,7 @@ namespace=$1 api_host=$2 web_host=$3
 component=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../components/product-gateway" && pwd)
 dir=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf "$dir"
 }
 clean_up_and_exit() {

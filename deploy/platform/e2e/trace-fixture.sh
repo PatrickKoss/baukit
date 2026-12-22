@@ -592,6 +592,7 @@ otlp() {
   kubectl -n "$namespace" rollout status deployment "$release-api" --timeout="$evict_timeout"
   otlp_dir=$(mktemp -d)
   clean_up() {
+    trap '' HUP INT TERM
     local running
     mapfile -t running < <(jobs -p)
     ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true

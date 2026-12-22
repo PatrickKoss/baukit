@@ -6,6 +6,7 @@
 #   deploy/platform/registry-mirrors.sh start    start missing or stopped mirrors
 #   deploy/platform/registry-mirrors.sh stop     stop them, keeping the cached blobs
 #   deploy/platform/registry-mirrors.sh status   list each mirror and whether it runs
+#   deploy/platform/registry-mirrors.sh detach NETWORK   take the mirrors out of a cluster network
 #
 # Remove the cache with: docker volume rm $(docker volume ls -q --filter name=k3d-baukit-mirror-)
 
@@ -232,6 +233,10 @@ registry_mirrors_trivy_config() {
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   set -euo pipefail
+  if [[ ${1:-} == detach && -n ${2:-} ]]; then
+    registry_mirrors_detach "$2"
+    exit
+  fi
   repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
   # shellcheck source=deploy/lib/tools.sh
   . "$repo_root/deploy/lib/tools.sh"
@@ -241,7 +246,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     stop) registry_mirrors_stop ;;
     status) registry_mirrors_status ;;
     *)
-      printf 'usage: %s start|stop|status\n' "${0##*/}" >&2
+      printf 'usage: %s start|stop|status|detach NETWORK\n' "${0##*/}" >&2
       exit 2
       ;;
   esac

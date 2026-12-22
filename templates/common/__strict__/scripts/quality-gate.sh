@@ -51,14 +51,21 @@ remove_temporary_paths() {
   done
 }
 test_postgres_container=
+# A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
+# at a signal even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+in_own_session() {
+  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 remove_test_postgres() {
-  [ -z "$test_postgres_container" ] || docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
+  [ -z "$test_postgres_container" ] || in_own_session docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
 }
 test_redis_container=
 remove_test_redis() {
-  [ -z "$test_redis_container" ] || docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
+  [ -z "$test_redis_container" ] || in_own_session docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
 }
 clean_up() {
+  trap '' HUP INT TERM
   remove_temporary_paths
   remove_test_postgres
   remove_test_redis

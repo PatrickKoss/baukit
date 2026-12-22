@@ -10,7 +10,6 @@ import json
 import os
 import re
 import secrets
-import signal
 import socket
 import subprocess
 import tempfile
@@ -24,6 +23,7 @@ from typing import IO, NamedTuple
 from fixture_ports import FixturePorts, fixture_ports
 from playwright_stack import container_user, stack_image_yaml
 from process_runner import run_process, start_process
+from stop_signals import end_on_stop_signals, run_to_its_end
 
 READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
@@ -583,7 +583,7 @@ def teardown_stack(info_path: Path) -> None:
     compose = compose_command(info["project"], [Path(path) for path in info["compose_files"]])
     override = info.get("override_file")
     try:
-        run_process([*compose, "down", "--volumes", "--remove-orphans"], check=True)
+        run_to_its_end([*compose, "down", "--volumes", "--remove-orphans"], check=True)
     finally:
         info_path.unlink(missing_ok=True)
         if override:
@@ -628,7 +628,7 @@ def run(fixture: Path, repository: Path, keep_stack_info: Path | None = None) ->
             try:
                 run_stack_exec(compose, fixture, binaries, ports)
             finally:
-                run_process([*compose, "down", "--volumes"], check=True)
+                run_to_its_end([*compose, "down", "--volumes"], check=True)
         return
 
     info_path = keep_stack_info.resolve()
@@ -657,12 +657,8 @@ def run(fixture: Path, repository: Path, keep_stack_info: Path | None = None) ->
         raise
 
 
-def stop_on_signal(signum: int, _frame) -> None:
-    raise SystemExit(128 + signum)
-
-
 def main() -> None:
-    signal.signal(signal.SIGTERM, stop_on_signal)
+    end_on_stop_signals()
     parser = argparse.ArgumentParser()
     parser.add_argument("fixture", type=Path, nargs="?")
     parser.add_argument("--inside", type=Path, metavar="BINARIES")

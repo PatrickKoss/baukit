@@ -69,6 +69,7 @@ sha256_of() {
 platform=${BAUKIT_TOOLS_PLATFORM:-$(detect_platform)}
 work_dir=$(mktemp -d)
 clean_up() {
+  trap '' HUP INT TERM
   rm -rf -- "$work_dir"
 }
 clean_up_and_exit() {

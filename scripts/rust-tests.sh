@@ -18,6 +18,8 @@ cd "$repository_root"
 # The tests mostly wait on containers, so the thread count does not follow the core grant.
 test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
 
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 # shellcheck source=scripts/nextest-postgres.sh
 . scripts/nextest-postgres.sh
 # shellcheck source=scripts/nextest-redis.sh
@@ -79,6 +81,7 @@ kc_pid=
 shared_env_dir=
 
 clean_up() {
+  trap '' HUP INT TERM
   for starting_pid in $pg_pid $redis_pid $kc_pid; do
     kill "$starting_pid" 2>/dev/null || true
   done

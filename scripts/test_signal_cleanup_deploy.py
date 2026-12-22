@@ -33,7 +33,7 @@ esac
 FAKE_PROGRAM = "#!/bin/sh\nsignal_at\n"
 
 FAKE_K3D = """#!/bin/sh
-signal_at
+case "$*" in *" delete "*) removal || exit 1 ;; *) signal_at ;; esac
 case "$1 $2" in
   *" create") touch "$FAKE_STATE/left-$1" ;;
   *" delete") /bin/rm -f "$FAKE_STATE/left-$1" ;;

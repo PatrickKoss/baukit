@@ -19,11 +19,20 @@ posthog_host=https://posthog.smoke.example.test
 work=$(mktemp -d)
 : >"$work/containers"
 
+# A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
+# at a signal even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+in_own_session() {
+    python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 cleanup() {
-    while read -r container; do
-        docker rm -f "$container" >/dev/null 2>&1 || true
-    done <"$work/containers"
-    docker image rm -f "$tag" >/dev/null 2>&1 || true
+    trap '' HUP INT TERM
+    if [ -f "$work/containers" ]; then
+        while read -r container; do
+            in_own_session docker rm -f "$container" >/dev/null 2>&1 || true
+        done <"$work/containers"
+    fi
+    in_own_session docker image rm -f "$tag" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 cleanup_and_exit() {

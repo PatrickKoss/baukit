@@ -18,6 +18,7 @@ observability=$(CDPATH='' cd -- "$script_dir/.." && pwd)
 temporary_dir=$(mktemp -d)
 
 clean_up() {
+    trap '' HUP INT TERM
     rm -rf -- "$temporary_dir"
 }
 clean_up_and_exit() {

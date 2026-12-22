@@ -9,6 +9,8 @@ set -eu
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 
 tests=$(python3 -c '
 import tomllib
@@ -33,11 +35,12 @@ worktree=$scratch/release
 fifo=$scratch/stdin
 mkfifo "$fifo"
 clean_up() {
+  trap '' HUP INT TERM
   if [ -n "${!:-}" ]; then
     kill "$!" 2>/dev/null || true
     wait "$!" 2>/dev/null || true
   fi
-  git worktree remove --force "$worktree" 2>/dev/null || true
+  in_own_session git worktree remove --force "$worktree" 2>/dev/null || true
   rm -rf "$scratch"
 }
 clean_up_and_exit() {

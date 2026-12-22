@@ -185,6 +185,7 @@ export HELM_REPOSITORY_CACHE="$cache_dir/repository-cache"
 work_dir=$(mktemp -d)
 bg_pids=()
 clean_up() {
+  trap '' HUP INT TERM
   local pid
   for pid in "${bg_pids[@]}"; do
     kill "$pid" 2>/dev/null || true
