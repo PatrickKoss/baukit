@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 
 from process_runner import run_process, start_process
@@ -146,9 +148,15 @@ def mutant(package: str, number: int = 1) -> dict:
 
 
 class MutationRun(unittest.TestCase):
-    """A small repository, and fakes of cargo and docker that record what they were asked."""
+    """A small repository, and fakes of cargo and docker that record what they were asked.
+
+    A shell starts a background job with SIGINT ignored, and every child inherits that. The steps
+    here must be interruptible, whichever way the tests were started.
+    """
 
     def setUp(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name) / "repository"
@@ -192,8 +200,10 @@ class MutationRun(unittest.TestCase):
     def list_mutants(self, rust: list[dict]) -> None:
         (self.state / "mutants.json").write_text(json.dumps({"rust": rust, "cli": []}))
 
-    def start(self, *arguments: str, **options) -> subprocess.Popen:
-        return start_process(
+    @contextlib.contextmanager
+    def start(self, *arguments: str, **options) -> Iterator[subprocess.Popen]:
+        """The running step. A check that fails kills it, so the exit does not wait for its end."""
+        with start_process(
             [sys.executable, "scripts/mutants.py", *arguments],
             cwd=self.root,
             env=self.environment,
@@ -201,7 +211,12 @@ class MutationRun(unittest.TestCase):
             stderr=subprocess.STDOUT,
             text=True,
             **options,
-        )
+        ) as process:
+            try:
+                yield process
+            except BaseException:
+                process.kill()
+                raise
 
     def step(self, *arguments: str) -> tuple[int, str]:
         with self.start(*(arguments or ("rust-diff", "--base", "HEAD"))) as process:

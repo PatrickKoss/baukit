@@ -135,6 +135,16 @@ class NightlyRunTest(MutationRun):
         self.assertEqual((len(self.runs()), self.servers()), (1, []))
         self.assertIn("was cut off and does not count as covered", output)
 
+    def test_a_stop_of_a_run_in_the_background_reaches_cargo(self) -> None:
+        (self.state / "hangs").touch()
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with self.start("rust-full", "--nightly-job", "1") as process:
+            self.wait_for(self.runs)
+            process.terminate()
+            output, _ = process.communicate(timeout=30)
+        self.assertEqual((process.returncode, self.servers()), (mutants.INTERRUPTED_EXIT, []))
+        self.assertIn("was cut off and does not count as covered", output)
+
     def test_blocking_only_selects_only_blocking_files_on_the_critical_cycle(self) -> None:
         kernel = {**mutant("store", 1), "file": KERNEL}
         non_blocking = {**mutant("api", 1), "file": "src/api.rs"}

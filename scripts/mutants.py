@@ -41,6 +41,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -74,6 +75,7 @@ NODE_MODULES = "node_modules"
 # One cargo-mutants call tests at most this many mutants; each call first runs the unmutated tests.
 BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
+STOP_POLL_SECONDS = 0.5
 RUNS_WITHOUT_A_MUTANT = 2
 INTERRUPTED_EXIT = 130
 REGEX_SPECIAL = re.compile(r"[\\.+*?()|\[\]{}^$]")
@@ -251,18 +253,25 @@ def stop(process: subprocess.Popen) -> None:
             process.kill()
 
 
-def wait_until(process: subprocess.Popen, deadline: float | None) -> int | None:
-    """The exit status, or None after stopping the process at the deadline.
+def wait_until(
+    process: subprocess.Popen, deadline: float | None, stopped: Event | None = None
+) -> int | None:
+    """The exit status, or None after stopping the process at the deadline or once `stopped` is set.
 
-    SIGINT makes cargo-mutants stop its build or test and keep the outcomes it has written.
+    SIGINT makes cargo-mutants stop its build or test and keep the outcomes it has written. Only the
+    main thread sees an interrupt, so a wait in another thread needs `stopped`.
     """
-    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+    ends = math.inf if deadline is None else deadline
     try:
-        return process.wait(timeout)
-    except BaseException as error:
+        while True:
+            left = max(0.0, ends - time.monotonic())
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                return process.wait(min(left, STOP_POLL_SECONDS))
+            if left <= STOP_POLL_SECONDS or (stopped is not None and stopped.is_set()):
+                stop(process)
+                return None
+    except BaseException:
         stop(process)
-        if isinstance(error, subprocess.TimeoutExpired):
-            return None
         raise
 
 
@@ -549,6 +558,7 @@ class CargoRun:
     output: Path
     filters: list[str]
     left_out: tuple[str, ...] = ()
+    stopped: Event = field(default_factory=Event, compare=False)
 
     @property
     def copy(self) -> Path:
@@ -610,7 +620,7 @@ def run_cargo_mutants(
     ]
     try:
         with start_process(command, cwd=copy / workspace, env=environment) as process:
-            status = wait_until(process, deadline)
+            status = wait_until(process, deadline, run.stopped)
     finally:
         if workspace == DATABASE_WORKSPACE:
             remove_leftover_containers(copy)
@@ -760,7 +770,7 @@ def test_missed_against_workspace(
         return 0
     print(f"mutants: testing the {len(names)} missed above with the tests of all of {workspace}/")
     output = ROOT / STATE / f"workspace-{workspace}-{label}"
-    second = workspace_run(workspace, label, output, names)
+    second = replace(workspace_run(workspace, label, output, names), stopped=runs[0].stopped)
     shutil.rmtree(output, ignore_errors=True)
     in_time = deadline is None or time.monotonic() < deadline
     status = run_cargo_mutants(database, second, deadline) if in_time else None
@@ -1138,6 +1148,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
     limit = arguments.time_limit or default_limit
     deadline = started + limit if limit else None
     shards = selected_shards(arguments)
+    stopped = Event()
     if arguments.blocking_only:
         assignments = blocking_shard_assignments(
             list(arguments.workspace), arguments.package, shards[0].total
@@ -1159,6 +1170,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
                             local_shard.argument,
                             *arguments.extra,
                         ],
+                        stopped=stopped,
                     )
                     for workspace, package, files, local_shard in assignments[shard.number - 1]
                 ],
@@ -1184,13 +1196,13 @@ def rust_full(arguments: argparse.Namespace) -> int:
                         f"shard-{place}",
                         ROOT / STATE / f"full-{workspace}-{place}" / package,
                         ["--shard", shard.argument, *arguments.extra],
+                        stopped=stopped,
                     )
                     for workspace, package in package_specs
                 ],
             )
             for place, shard in enumerate(shards, start=1)
         ]
-    stopped = Event()
     try:
         with (
             shared_postgres() as database,
