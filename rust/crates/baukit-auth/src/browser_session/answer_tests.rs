@@ -644,6 +644,103 @@ async fn a_kept_connection_that_stays_silent_costs_no_round() -> TestResult {
     Ok(())
 }
 
+/// Answers again until it works, like the task does, and returns the number of rounds.
+async fn rounds(
+    store: &PostgresSessionStore,
+    answers: &mut <PostgresSessionStore as SessionStore>::Answers,
+    claim: &Claim,
+) -> Result<usize, TestError> {
+    for round in 1..=4 {
+        let answered = store.answer(answers, std::slice::from_ref(claim), &[]);
+        if answered.await.is_ok() {
+            return Ok(round);
+        }
+    }
+    Err("no round answered".into())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_answer_keeps_its_place_before_later_queries() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let other = pool_of(1, postgres.connection_url()).await?;
+    let claim = challenged(&other, Timestamp::from_second(4_000_000_000)?).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let mut answers = store.answers(share(true));
+    let first = pool.acquire().await?;
+
+    let later = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            sleep(Duration::from_millis(500)).await;
+            let connection = pool.acquire().await;
+            sleep(Duration::from_mins(1)).await;
+            drop(connection);
+        }
+    });
+
+    let (answered, ()) = tokio::join!(rounds(&store, &mut answers, &claim), async {
+        sleep(Duration::from_millis(1_500)).await;
+        drop(first);
+    });
+
+    assert_eq!(answered?, 2);
+    assert_eq!(is_challenged(&other, &claim).await?, Some(false));
+    later.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_place_with_a_dead_connection_costs_one_round() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let claim = challenged(&pool, Timestamp::from_second(4_000_000_000)?).await?;
+    let delay = Arc::<AtomicU64>::default();
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let far = pool_of(2, &url).await?;
+    let store = postgres_store(&far).await?;
+    let mut answers = store.answers(share(false));
+
+    eventually("the connection is back in the pool", || async {
+        Ok(far.num_idle() == far.size() as usize)
+    })
+    .await?;
+    delay.store(Duration::from_hours(1).as_secs() * 1_000, Ordering::SeqCst);
+    let (answered, ()) = tokio::join!(rounds(&store, &mut answers, &claim), async {
+        sleep(Duration::from_millis(900)).await;
+        delay.store(0, Ordering::SeqCst);
+    });
+
+    assert_eq!(answered?, 2);
+    let free = async { tokio::try_join!(far.acquire(), far.acquire()) };
+    tokio::time::timeout(Duration::from_secs(5), free).await??;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_connection_that_takes_longer_than_a_round_to_open_answers() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let claim = challenged(&pool, Timestamp::from_second(4_000_000_000)?).await?;
+    let delay = Arc::<AtomicU64>::default();
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let far = PgPoolOptions::new().max_connections(3).connect_lazy(&url)?;
+    let store = postgres_store(&pool_of(1, &url).await?).await?;
+    let store = PostgresSessionStore::new(far, store.keys().clone());
+    let mut answers = store.answers(share(true));
+
+    delay.store(300, Ordering::SeqCst);
+
+    assert_eq!(rounds(&store, &mut answers, &claim).await?, 2);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn answers_that_take_too_long_do_not_log_the_owner() -> TestResult {

@@ -780,9 +780,10 @@ session's token while that row stands:
   reservations once a second, within a second each time. In a pool of 5 or more
   it keeps a connection for that, and one round trip to the database is an
   answer. In a smaller one it borrows a connection each time, which takes a
-  second round trip. The first answer on a connection takes one more. When product queries make it wait for more than a second,
-  it gives up and asks the pool again as the last in the queue, so a small pool
-  that is busy for long can keep it from answering.
+  second round trip. The first answer on a connection takes one more. When
+  product queries hold every connection, the task keeps its place in the pool's
+  queue until its turn comes. After a second it also asks the pool a second
+  time, because the connection it got may be dead.
 - A request that waited for a second in vain challenges the reservation, and
   the requests after it look whether the owner answered. A look counts for at
   most 1.6 seconds, however long ago the last one was. So the 10 seconds of a
@@ -792,12 +793,9 @@ session's token while that row stands:
   gets its reservation back and can still store its token.
 - An owner stops answering when its process is gone, when it dropped the token,
   or when it alone cannot reach the database in time. A round trip between them
-  may take 400 milliseconds on an open connection, and none answers at 500. A
-  new connection takes the owner four round trips more, and TCP and TLS add
-  theirs. So once the database closed all its connections, an owner more than
-  about 100 milliseconds away answers only after another query opened one. In a
-  pool of 3 with one open connection, an owner 400 to 450 milliseconds away
-  answers every second round.
+  may take 450 milliseconds, and none answers at 500. A new connection takes
+  four round trips more, and TLS adds its own. So after an outage that closed
+  its connections, an owner 150 milliseconds away answers within two seconds.
 - `BrowserSessionState::pending_rotations()` returns a handle whose `stored()`
   waits until the running refreshes ended and their tokens are stored. Await it
   on shutdown for as long as the drain allows, at the same time as the
@@ -822,11 +820,17 @@ refresh takes, with its IdP call:
 A live owner keeps its session through two outages of any length while requests
 wait for it, if the pool has two or more connections. It answers at most 1.3
 seconds and one round with the database after that is back, and the challenge
-stands two such gaps. These cases can still sign a user out: a third outage, an
-owner that alone cannot reach the database in time, product queries that hold every
-connection of the pool, a pool of one connection, a network that drops several
-idle connections of the pool without a reset, and a failover to an asynchronous
-replica that loses the reservation or the token.
+stands two such gaps. An owner more than 100 milliseconds away whose connections
+the database closed needs up to twice as long, and the challenge stands one of
+those. These cases can still sign a user out:
+
+- a third outage, or a second one for such a far owner
+- an owner that alone cannot reach the database in time
+- product queries that keep the owner waiting for a connection for more than
+  about 8 seconds, or for longer than the pool's `acquire_timeout`
+- a pool of one connection
+- a network that drops several idle connections of the pool without a reset
+- a failover to an asynchronous replica that loses the reservation or the token
 
 After a crash during the IdP call the session answers `503` to seven more
 requests. That takes about 105 seconds for a client that comes back every 15

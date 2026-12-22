@@ -202,10 +202,10 @@ Users still sign in again in these cases:
 - The database is away for more than 5 minutes after the refresh, or goes away more than twice while a
   request of the session waits.
 - One instance alone cannot reach the database while others can. They take it for dead. The same happens
-  to an instance whose round trip to the database takes 500 milliseconds or more. Stay below 100, so that it
-  can also open a new connection in time.
-- Its pool has a single connection, or product queries hold every connection of the pool. The owner needs
-  one to answer.
+  to an instance whose round trip to the database takes 500 milliseconds or more. Above 100, an instance
+  whose connections the database closed stands one outage and not two.
+- Its pool has a single connection, or product queries keep the owner waiting for a connection for more
+  than about 8 seconds. The owner needs one to answer.
 - The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
   hands them out one after the other. The owner needs a second for each.
 - A failover to an asynchronous replica loses the reservation or the stored token.

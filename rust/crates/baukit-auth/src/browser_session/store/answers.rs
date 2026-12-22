@@ -2,7 +2,8 @@ use std::{pin::pin, sync::Arc, time::Duration};
 
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgPool, Postgres, pool::PoolConnection};
-use tokio::time::timeout;
+use tokio::{task::JoinSet, time::timeout};
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use super::{
@@ -10,8 +11,8 @@ use super::{
     pooled_transaction::{PooledTransaction, SILENT_BACKEND},
 };
 
-/// How long one round of answers may take, with the wait for a connection. The next round starts at
-/// once after one that took that long, so an owner answers in less than two of them once the
+/// How long one round may wait for a connection, and then for the answer on it. The next round starts
+/// at once after one that took that long, so an owner answers in less than two of them once the
 /// database is back.
 const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 /// How long the kept connection is the only one that a round uses. It may be dead, and nothing
@@ -44,11 +45,16 @@ const ANSWER: &str = "WITH claim AS (
 pub struct PostgresAnswers {
     share: AnswerShare,
     kept: Option<PoolConnection<Postgres>>,
+    place: Place,
 }
 
 impl PostgresAnswers {
-    pub(super) const fn new(share: AnswerShare) -> Self {
-        Self { share, kept: None }
+    pub(super) fn new(share: AnswerShare) -> Self {
+        Self {
+            share,
+            kept: None,
+            place: Place::default(),
+        }
     }
 
     /// See [`SessionStore::answer`](super::SessionStore::answer).
@@ -60,38 +66,86 @@ impl PostgresAnswers {
     ) -> Result<Vec<Uuid>, sqlx::Error> {
         let answers = Answers::new(open, released);
         let kept = self.kept.take();
-        let round = async {
-            let Some(kept) = kept else {
-                return self.borrow(pool, &answers).await;
-            };
-            // Nobody knows whether the database sees this connection, so it is not counted.
-            let mut kept = pin!(send(PooledTransaction::closed_on_drop(kept), &answers));
-            match timeout(KEPT_LIMIT, &mut kept).await {
-                Ok(Ok(answered)) => return Ok(answered),
-                Ok(Err(_)) => return self.borrow(pool, &answers).await,
-                Err(_) => {}
-            }
-            tokio::select! {
-                Ok(answered) = kept => Ok(answered),
-                borrowed = self.borrow(pool, &answers) => borrowed,
+        let borrowed = borrow(&self.share, &mut self.place, pool, &answers);
+        let answered = match kept {
+            None => borrowed.await,
+            Some(kept) => {
+                let kept = send(PooledTransaction::closed_on_drop(kept), &answers);
+                kept_or_borrowed(kept, borrowed).await
             }
         };
-        let (connection, deleted) = timeout(ANSWER_LIMIT, round)
-            .await
-            .unwrap_or(Err(sqlx::Error::PoolTimedOut))?;
+        let (connection, deleted) = answered?;
+        self.place = Place::default();
         self.kept = self.share.keeps_connection.then_some(connection);
         Ok(deleted)
     }
+}
 
-    /// Without room among the backends it leaves the database alone.
-    async fn borrow(&self, pool: &PgPool, answers: &Answers) -> Result<Answered, sqlx::Error> {
-        let backend = Arc::clone(&self.share.backends)
-            .try_acquire_owned()
-            .map_err(|_| sqlx::Error::PoolTimedOut)?;
-        let connection = pool.acquire().await?;
-        let backend = Arc::new(backend);
-        let transaction = PooledTransaction::given_up_on_drop(connection, backend, SILENT_BACKEND);
-        send(transaction, answers).await
+/// Nobody knows whether the database sees the kept connection, so it is not counted.
+async fn kept_or_borrowed(
+    kept: impl Future<Output = Result<Answered, sqlx::Error>>,
+    borrowed: impl Future<Output = Result<Answered, sqlx::Error>>,
+) -> Result<Answered, sqlx::Error> {
+    let mut kept = pin!(kept);
+    match timeout(KEPT_LIMIT, &mut kept).await {
+        Ok(Ok(answered)) => return Ok(answered),
+        Ok(Err(_)) => return borrowed.await,
+        Err(_) => {}
+    }
+    tokio::select! {
+        Ok(answered) = kept => Ok(answered),
+        borrowed = borrowed => borrowed,
+    }
+}
+
+/// Without room among the backends it leaves the database alone.
+async fn borrow(
+    share: &AnswerShare,
+    place: &mut Place,
+    pool: &PgPool,
+    answers: &Answers,
+) -> Result<Answered, sqlx::Error> {
+    let Ok(backend) = Arc::clone(&share.backends).try_acquire_owned() else {
+        *place = Place::default();
+        return Err(sqlx::Error::PoolTimedOut);
+    };
+    let connection = timeout(ANSWER_LIMIT, place.connection(pool))
+        .await
+        .unwrap_or(Err(sqlx::Error::PoolTimedOut))?;
+    *place = Place::default();
+    let backend = Arc::new(backend);
+    let transaction = PooledTransaction::given_up_on_drop(connection, backend, SILENT_BACKEND);
+    timeout(ANSWER_LIMIT, send(transaction, answers))
+        .await
+        .unwrap_or(Err(sqlx::Error::PoolTimedOut))
+}
+
+/// A place in the queue of the pool, which stays over the rounds. Product queries that wait there
+/// would overtake each new one.
+#[derive(Default)]
+struct Place(JoinSet<Result<PoolConnection<Postgres>, sqlx::Error>>);
+
+impl Place {
+    /// After a round without a connection it also asks anew. The place may have got a connection
+    /// that is dead, or wait for a server that was away, and nothing tells.
+    async fn connection(&mut self, pool: &PgPool) -> Result<PoolConnection<Postgres>, sqlx::Error> {
+        if self.0.is_empty() {
+            let pool = pool.clone();
+            let acquire = async move { pool.acquire().await };
+            self.0.spawn(acquire.in_current_span());
+            return self.arrived().await;
+        }
+        tokio::select! {
+            arrived = self.arrived() => arrived,
+            anew = pool.acquire() => anew,
+        }
+    }
+
+    async fn arrived(&mut self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
+        let arrived = self.0.join_next().await;
+        arrived
+            .and_then(Result::ok)
+            .unwrap_or(Err(sqlx::Error::WorkerCrashed))
     }
 }
 
