@@ -243,7 +243,7 @@ class AndroidQaLifecycleTests(unittest.TestCase):
             " --host localhost --port 5559 --driver-host-port 7003 test --platform android ",
             runs[2],
         )
-        self.assertTrue((self.mobile / "maestro-debug/shard-1/maestro-output.log").exists())
+        self.assertTrue((self.mobile / "maestro-debug/shard-1/maestro-output-c.log").exists())
 
     def test_flows_hook_receives_the_device_count(self):
         self.flows("a.yaml", "b.yaml", "c.yaml")

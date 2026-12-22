@@ -1089,7 +1089,7 @@ wait
         self.assertIn("Launch app", result.stdout)
         debug = self.mobile / "maestro-debug"
         self.assertTrue((debug / "screenshot-1.png").exists())
-        self.assertIn("Launch app", (debug / "maestro-output.log").read_text())
+        self.assertIn("Launch app", (debug / "maestro-output-a-first.log").read_text())
         runs = [
             event for event in self.events.read_text().splitlines() if event.startswith("maestro")
         ]

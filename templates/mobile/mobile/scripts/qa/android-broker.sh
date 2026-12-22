@@ -488,7 +488,11 @@ lease_devices() {
     await_lease_client || status=$?
   fi
   if ((status == lease_none_free || status == lease_host_busy)); then
-    echo "qa: the device broker had no $emulator_count free emulators within ${BAUKIT_QA_DEVICE_LEASE_WAIT:-10m} (pruefstand lease ended with status $status)" >&2
+    if ((status == lease_none_free)); then
+      echo "qa: the device broker had no $emulator_count free emulators within ${BAUKIT_QA_DEVICE_LEASE_WAIT:-10m} (pruefstand lease ended with status $status)" >&2
+    else
+      echo "qa: the host of an offered emulator got busy before the lease (pruefstand lease ended with status $status)" >&2
+    fi
     broker_port_forward && echo "qa: BAUKIT_QA_DEVICE_PORT_FORWARD=$BAUKIT_QA_DEVICE_PORT_FORWARD leased through kubectl port-forward" >&2
     exit "$lease_none_free"
   fi

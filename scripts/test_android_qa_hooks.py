@@ -288,7 +288,7 @@ class AndroidQaHookTests(unittest.TestCase):
             runs[1],
         )
         self.assertTrue(runs[1].endswith(".maestro/b.yaml"))
-        self.assertTrue((self.mobile / "maestro-debug/shard-1-1/maestro-output.log").exists())
+        self.assertTrue((self.mobile / "maestro-debug/shard-1-1/maestro-output-b.log").exists())
 
     def test_declared_shards_report_a_failing_shard(self):
         result = self.sharded_maestro(

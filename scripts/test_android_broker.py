@@ -162,7 +162,12 @@ class AndroidBrokerTests(BrokerTestCase):
     def test_a_host_that_got_busy_counts_as_no_capacity(self):
         result = self.start(LEASE_STATUS="75")
         self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertIn("(pruefstand lease ended with status 75)", result.stderr)
+        self.assertIn(
+            "the host of an offered emulator got busy before the lease"
+            " (pruefstand lease ended with status 75)",
+            result.stderr,
+        )
+        self.assertNotIn("within 10m", result.stderr)
 
     def test_a_host_that_got_busy_boots_local_emulators(self):
         self.fall_back(LEASE_STATUS="75")

@@ -16,6 +16,8 @@ DEFAULT_COMMAND_TIMEOUT = 60
 ADB_TIMEOUT_SETTING = "BAUKIT_QA_ADB_TIMEOUT_SECONDS"
 DEFAULT_BOOT_TIMEOUT = 360
 DEFAULT_IDLE_TIMEOUT = 180
+DEFAULT_DETACH_GRACE = 30
+DEVICE_GONE_STATUS = 1
 DEFAULT_SETTLE_TIMEOUT = 600
 DEFAULT_STOP_TIMEOUT = 120
 DEFAULT_WIFI_TIMEOUT = 90
@@ -263,6 +265,24 @@ def poll_interval() -> float:
     return float(os.environ.get("BAUKIT_QA_POLL_SECONDS", POLL_INTERVAL))
 
 
+def detach_grace() -> float:
+    return float(os.environ.get("BAUKIT_QA_DETACH_GRACE_SECONDS", DEFAULT_DETACH_GRACE))
+
+
+def transport_error(adb: str, serial: str, timeout: float) -> str:
+    """What adb says about a device it cannot reach, empty when it reaches it or does not answer."""
+    try:
+        result = run_command(
+            [adb, "-s", serial, "get-state"], capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    state = result.stdout.strip()
+    if result.returncode == 0 and state == "device":
+        return ""
+    return result.stderr.strip() or f"adb reports it as {state or 'unknown'}"
+
+
 def wait_for_wifi_route(adb: str, serial: str, probe_timeout: float, wifi_timeout: float) -> int:
     started = time.monotonic()
     deadline = started + wifi_timeout
@@ -300,6 +320,7 @@ def wait_for_idle(
     deadline = timing.clock() + idle_timeout
     stable = 0
     last_pid = None
+    gone_since = None
     probe = IdleProbe()
     while deadline - timing.clock() > 0:
         probe = systemui_idle_probe(adb, serial, probe_timeout)
@@ -310,6 +331,17 @@ def wait_for_idle(
         last_pid = pid
         if stable >= IDLE_STABLE_PROBES - 1:
             return 0
+        error = "" if probe.pid else transport_error(adb, serial, probe_timeout)
+        if not error:
+            gone_since = None
+        elif gone_since is None:
+            gone_since = timing.clock()
+        if gone_since is not None and timing.clock() - gone_since >= detach_grace():
+            print(
+                f"qa: {serial} has been gone from adb for {detach_grace():g} s: {error}",
+                file=sys.stderr,
+            )
+            return DEVICE_GONE_STATUS
         timing.sleep(min(poll_interval(), max(0, deadline - timing.clock())))
     print("qa: systemui did not settle before the idle deadline", file=sys.stderr)
     print(f"qa: last idle probe: {probe.describe()}", file=sys.stderr)
@@ -896,6 +928,8 @@ def wait_until_ready(
     """
     waited = wait_for_idle(adb, serial, probe_timeout, idle_timeout)
     health = read_health(adb, serial, probe_timeout)
+    if waited == DEVICE_GONE_STATUS:
+        return health_result(waited, serial, health.lines, report)
     if waited:
         unready = f"qa: the system UI of {serial} was not ready after {idle_timeout:g} s"
         return health_result(waited, serial, [unready, *health.lines], report)
@@ -931,7 +965,8 @@ def read_health(adb: str, serial: str, timeout: float) -> Health:
     except subprocess.TimeoutExpired:
         return Health(124, ["qa: Android system health probe timed out"])
     if result.returncode != 0:
-        return Health(result.returncode, ["qa: Android system health probe failed"])
+        reason = (result.stderr or "").strip() or f"exit {result.returncode}"
+        return Health(result.returncode, [f"qa: Android system health probe failed: {reason}"])
     evidence = []
     anr_packages = set()
     crashed = False

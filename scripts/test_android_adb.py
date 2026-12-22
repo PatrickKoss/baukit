@@ -283,7 +283,9 @@ class AndroidHealthTests(unittest.TestCase):
             self.assertEqual(self.probe(timeout=True, report=report)[0], 124)
             self.assertEqual(self.probe(report=report), (0, ""))
             evidence = report.read_text()
-        self.assertIn("emulator-5556 status=7\nqa: Android system health probe failed\n", evidence)
+        self.assertIn(
+            "emulator-5556 status=7\nqa: Android system health probe failed: exit 7\n", evidence
+        )
         self.assertIn(
             "emulator-5556 status=124\nqa: Android system health probe timed out\n", evidence
         )
@@ -299,7 +301,9 @@ class AndroidHealthTests(unittest.TestCase):
                 self.assertEqual(self.probe(output), (0, ""))
 
     def test_probe_failure_and_timeout_fail_closed(self):
-        self.assertEqual(self.probe(code=7), (7, "qa: Android system health probe failed\n"))
+        self.assertEqual(
+            self.probe(code=7), (7, "qa: Android system health probe failed: exit 7\n")
+        )
         self.assertEqual(
             self.probe(timeout=True), (124, "qa: Android system health probe timed out\n")
         )
@@ -606,6 +610,20 @@ class AndroidReadyTests(unittest.TestCase):
         self.assertIn("the system UI of emulator-5556 was not ready after 0.05 s", error)
         self.assertIn(device.events[0], error)
 
+    def test_a_device_that_is_gone_ends_the_wait_with_the_error_of_adb(self):
+        error = "error: device 'emulator-5556' not found"
+
+        class GoneDevice:
+            def run(self, command, **_options):
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr=f"{error}\n")
+
+        with patch.dict(android_adb.os.environ, {"BAUKIT_QA_DETACH_GRACE_SECONDS": "0"}):
+            status, output = self.wait(GoneDevice(), timeout=5)
+        self.assertEqual(status, 1)
+        self.assertIn(f"emulator-5556 has been gone from adb for 0 s: {error}", output)
+        self.assertIn(f"health probe failed: {error}", output)
+        self.assertNotIn("was not ready after", output)
+
     def test_an_anr_of_the_boot_does_not_count_against_the_run(self):
         for last_anr in ("", system_ui_anr("2026-10-06 12:00:00")):
             with self.subTest(last_anr=last_anr):
@@ -661,6 +679,29 @@ class AndroidIdleTests(unittest.TestCase):
                 timing=android_adb.Timing(clock=clock, sleep=clock.sleep),
             )
         return status, error.getvalue(), commands
+
+    def lost(self, probes):
+        clock = FakeClock()
+        errors = iter(probes)
+        error = io.StringIO()
+        with (
+            patch.object(android_adb, "shell", return_value=None),
+            patch.object(android_adb, "transport_error", side_effect=lambda *_: next(errors)),
+            patch.dict(android_adb.os.environ, {"BAUKIT_QA_POLL_SECONDS": "10"}),
+            contextlib.redirect_stderr(error),
+        ):
+            status = android_adb.wait_for_idle(
+                "adb",
+                "emulator-5556",
+                10,
+                60,
+                timing=android_adb.Timing(clock=clock, sleep=clock.sleep),
+            )
+        return status, clock.now
+
+    def test_only_a_device_that_stays_gone_ends_the_wait_early(self):
+        self.assertEqual(self.lost(["device offline"] * 6), (1, 30))
+        self.assertEqual(self.lost(["device offline", "device offline", ""] * 2), (124, 60))
 
     def test_three_matching_probes_are_idle(self):
         status, error, commands = self.wait([LAUNCHER_FOCUS])

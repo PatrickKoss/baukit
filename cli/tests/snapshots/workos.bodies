@@ -10084,59 +10084,6 @@ case "$action" in
     ;;
 esac
 
-=== 3557 mobile/scripts/qa/local.sh.example
-# shellcheck shell=bash
-# Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
-# run-maestro.sh source it after their own defaults, so assignments here win.
-#
-# Set in every script before the hooks run:
-#   root        repository root
-#   state_dir   BAUKIT_QA_STATE_DIR or mobile/.qa
-#   api_port    BAUKIT_QA_API_PORT, default 18080
-#   keycloak_port  BAUKIT_QA_KEYCLOAK_PORT, default 18081
-#
-# android-env.sh also sets adb, serials, qa_apk_variant and the functions adb_bounded, adb_checked,
-# apply_reverse and prepare_device. services.sh also sets compose, the stop_pid_file helper
-# and the other service ports. stop_pid_file PID_FILE NAME EXPECTED_BINARY stops the process in PID_FILE
-# only when its command line starts with EXPECTED_BINARY (absolute path, as the process was started),
-# and otherwise refuses and keeps PID_FILE. Call it from qa_stop_services, for example
-# stop_pid_file "$state_dir/worker.pid" worker "$qa_backend_bin_dir/worker". run-maestro.sh also sets mobile_dir,
-# platform, devices and debug_dir.
-#
-# Variables: qa_app_id, qa_ios_bundle_id, qa_apk_path, qa_apk_variant (release or debug, default BAUKIT_QA_APK_VARIANT, else
-# release for an app with expo-dev-client and debug for others; BAUKIT_QA_IOS_CONFIGURATION, Release or Debug, has the
-# same default on iOS),
-# qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
-# qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
-# Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
-# and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS
-# (default 120) bounds the first start of the keyboard before the flows, BAUKIT_QA_DEVICE_BROKER (lease emulators from
-# this pruefstand URL), BAUKIT_QA_DEVICE_BROKER_ARGS (extra pruefstand lease flags), BAUKIT_QA_DEVICE_PORT_FORWARD
-# (lease through kubectl port-forward in this kube context), BAUKIT_QA_IOS_SCHEME (default: app.json expo.name,
-# else the Xcode workspace name). Builds keep a Metro cache per EXPO_PUBLIC_* value set under state_dir.
-# Functions: qa_build_apk, qa_prepare_device, qa_build_env, qa_install_dependencies,
-# qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
-# qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
-# and qa_services_start, qa_services_stop.
-#
-# qa_install_dependencies replaces the install before a native build. The gate sets BAUKIT_GATE_STEP in its steps, and
-# there the default only checks that mobile-install ran. Do not install in your hook either while it is set, because a
-# second install replaces patched packages that other steps read.
-#
-# Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
-# for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
-# device gets its own maestro process.
-#
-# The bootstrapped session belongs to BAUKIT_QA_USERNAME (default test) on every device. Shards that need a user each
-# mint their own session in the hook, for realm users test and test-2. Every flow then gets a new token of that user:
-# qa_maestro_env() {
-#   (($1 > 0)) || return 0
-#   export BAUKIT_QA_USERNAME="test-$(($1 + 1))"
-#   prepare_qa_session_bootstrap
-# }
-
-qa_app_id=com.example.app
-
 === 3769 mobile/scripts/qa/maestro-lint.py
 """Reject Maestro steps that hide a failure or break with the layout.
 

@@ -23,6 +23,18 @@ qa_app_id="${BAUKIT_QA_APP_ID:-dev.baukit.{{ context.app_crate }}}"
 local_hooks="$mobile_dir/scripts/qa/local.sh"
 # shellcheck source=/dev/null
 [[ ! -f "$local_hooks" ]] || source "$local_hooks"
+report_format=""
+report_output=""
+for arg in "${qa_maestro_args[@]}"; do
+  case "$arg" in
+    --format | --format=*) report_format="$arg" ;;
+    --output | --output=*) report_output="$arg" ;;
+  esac
+done
+[[ -z "$report_format" || -n "$report_output" ]] || {
+  echo "qa: qa_maestro_args sets --format without --output, so every flow would overwrite the report of the flow before; add --output FILE" >&2
+  exit 2
+}
 export BAUKIT_QA_API_PORT="$api_port"
 {% if context.auth_enabled %}export BAUKIT_QA_KEYCLOAK_PORT="$keycloak_port"
 {% endif %}export MAESTRO_CLI_NO_ANALYTICS=1
@@ -93,6 +105,7 @@ cd "$mobile_dir"
 
 evidence_dir=""
 logcat_start_seconds=10
+maestro_stop_seconds=10
 ios_run_started="$state_dir/ios-run-started"
 ios_crash_reports="$HOME/Library/Logs/DiagnosticReports"
 # macOS writes a crash report after the app has exited.
@@ -151,12 +164,8 @@ check_app_logs() {
 }
 
 finish_device_evidence() {
-  local status="$1" pid device
+  local status="$1" device
   [[ -n "$evidence_dir" ]] || return "$status"
-  for pid in $(jobs -p); do
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  done
   if ((status != 0)) && [[ -z "$(find "$evidence_dir" -name '*.failed' -print -quit)" ]]; then
     for device in "${devices[@]}"; do mark_device_failed "$device"; done
   fi
@@ -181,11 +190,44 @@ check_ios_crashes() {
     "$ios_crash_reports" "$app_id" "${devices[0]}" "$ios_run_started" "$debug_dir"
 }
 
+stop_maestro() {
+  local deadline=$((SECONDS + maestro_stop_seconds))
+  kill -TERM -- "-$1" 2>/dev/null || true
+  while kill -0 "$1" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+  kill -KILL -- "-$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
+
+# Maestro leads a process group of its own, which no signal to this script reaches.
+stop_jobs() {
+  local pid pids
+  pids="$(jobs -p)"
+  for pid in $pids; do
+    kill -0 -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+  done
+  for pid in $pids; do
+    if kill -0 -- "-$pid" 2>/dev/null; then stop_maestro "$pid"; else wait "$pid" 2>/dev/null || true; fi
+  done
+}
+
+stop_shard() {
+  trap '' HUP INT TERM
+  stop_jobs
+  exit 143
+}
+
+run_shard() {
+  trap stop_shard HUP INT TERM
+  "$@"
+}
+
 finish_run() {
   local status="$1"
+  trap '' HUP INT TERM
+  stop_jobs
   finish_device_evidence "$status" || status=$?
+  trap - EXIT HUP INT TERM
   check_ios_crashes || ((status != 0)) || status=1
-  trap - EXIT
   exit "$status"
 }
 
@@ -201,6 +243,7 @@ trap 'finish_run "$?"' EXIT
 trap 'finish_run 129' HUP
 trap 'finish_run 130' INT
 trap 'finish_run 143' TERM
+rm -f "$debug_dir"/maestro-output*.log* "$debug_dir"/shard-*/maestro-output*.log*
 start_device_evidence
 warm_keyboards
 
@@ -267,7 +310,7 @@ prepare_flow_device() {
 {% endif %}}
 
 progress() {
-  { wc -c < "$maestro_log"; find "$debug_dir" -type f ! -name maestro-output.log -exec ls -ln {} + 2>/dev/null; } | cksum
+  { wc -c < "$maestro_log"; find "$debug_dir" -type f ! -name 'maestro-output-*' -exec ls -ln {} + 2>/dev/null; } | cksum
 }
 
 stall_window() {
@@ -286,26 +329,73 @@ stall_window() {
   echo "$window"
 }
 
-stop_maestro() {
-  kill -TERM -- "-$1" 2>/dev/null || true
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    kill -0 "$1" 2>/dev/null || break
-    sleep 1
+# A signal ends this wait at once. It would have to wait for a sleep in the foreground.
+pause() {
+  sleep "$1" &
+  wait "$!" || true
+}
+
+flow_log() {
+  local name="${1#"$mobile_dir"/}" log number=1
+  name="${name#.maestro/}"
+  name="${name%.y*ml}"
+  name="${name//[^A-Za-z0-9._-]/_}"
+  log="$debug_dir/maestro-output-$name.log"
+  while [[ -e "$log" ]]; do
+    number=$((number + 1))
+    log="$debug_dir/maestro-output-$name-$number.log"
   done
-  kill -KILL -- "-$1" 2>/dev/null || true
-  wait "$1" 2>/dev/null || true
+  echo "$log"
+}
+
+flow_report() {
+  local file="${1##*/}" name="${maestro_log##*/maestro-output-}" stem
+  stem="${file%.*}"
+  [[ "${debug_dir##*/}" != shard-* ]] || name="${debug_dir##*/}-$name"
+  echo "${1%"$file"}$stem-${name%.log}${file#"$stem"}"
+}
+
+# Maestro writes the report of one start into --output, and every flow is a start of its own.
+set_maestro_command() {
+  local arg report previous=""
+  maestro_command=()
+  for arg in "$@"; do
+    report=""
+    if [[ "$previous" == --output ]]; then
+      report="$(flow_report "$arg")"
+      maestro_command+=("$report")
+    elif [[ "$arg" == --output=* ]]; then
+      report="$(flow_report "${arg#--output=}")"
+      maestro_command+=("--output=$report")
+    else
+      maestro_command+=("$arg")
+    fi
+    [[ -z "$report" ]] || rm -f "$report"
+    previous="$arg"
+  done
+}
+
+# Has to outlive the TERM for its group, or Maestro gets a SIGPIPE while it closes its session.
+log_output() {
+  trap '' TERM
+  tee -a "$maestro_log" | show_output "$1"
+}
+
+show_output() {
+  local line
+  (($(count "${devices[@]}") > 1)) || exec cat
+  while IFS= read -r line || [[ -n "$line" ]]; do printf '[%s] %s\n' "$1" "$line"; done
 }
 
 run_maestro_once() {
   local label="$1" check="$2" window="$3" last="" now since=$SECONDS started=$SECONDS pid status=0
   local -a targets
   IFS=, read -ra targets <<<"$4"
-  shift 4
   : > "$maestro_log"
   await_maestro_devices "$label" "${targets[@]}" || return 1
   mark_devices_used "${targets[@]}"
   set -m
-  "$maestro_bin" "$@" > >(tee -a "$maestro_log") 2>&1 &
+  "$maestro_bin" "${maestro_command[@]}" > >(log_output "$4") 2>&1 &
   pid=$!
   set +m
   while kill -0 "$pid" 2>/dev/null; do
@@ -327,7 +417,7 @@ run_maestro_once() {
       stop_maestro "$pid"
       return "$stalled_status"
     fi
-    sleep "${BAUKIT_QA_POLL_SECONDS:-5}"
+    pause "${BAUKIT_QA_POLL_SECONDS:-5}"
   done
   wait "$pid" || status=$?
   ((status == 0)) || report_unready_devices "${targets[@]}"
@@ -352,7 +442,10 @@ foreign_offline_at_session() {
 }
 
 run_maestro() {
-  local status=0 serial state
+  local status=0 serial state maestro_log
+  local -a maestro_command
+  maestro_log="$(flow_log "$1")"
+  set_maestro_command "${@:5}"
   run_maestro_once "$@" || status=$?
   ((status != 0)) || return 0
   read -r serial state < <(foreign_offline_at_session "$4") || return "$status"
@@ -362,7 +455,7 @@ run_maestro() {
     return "$status"
   fi
   echo "$offline before $1 started; retrying it once" >&2
-  cp "$maestro_log" "$maestro_log.foreign-offline"
+  mv "$maestro_log" "$maestro_log.foreign-offline"
   status=0
   run_maestro_once "$@" || status=$?
   ((status != 0)) || return 0
@@ -644,11 +737,10 @@ renew_qa_session_bootstrap() {
 }
 {% endif %}
 run_declared_shard() {
-  local index="$1" debug_dir="$2/shard-$1" maestro_log window
+  local index="$1" debug_dir="$2/shard-$1" window
   set_shard_env "$index"
   qa_maestro_env "$index"
   mkdir -p "$debug_dir"
-  maestro_log="$debug_dir/maestro-output.log"
   window="$(stall_window "${qa_maestro_shards[index]}" "${qa_maestro_shards[index]}")" ||
     fail_device "${devices[index]}" "$?"
   prepare_flow_device "${devices[index]}" "${qa_maestro_shards[index]}" || fail_device "${devices[index]}" "$?"
@@ -672,7 +764,7 @@ run_declared_shards() {
     return 1
   fi
   for index in "${!qa_maestro_shards[@]}"; do
-    run_declared_shard "$index" "$debug_dir" &
+    run_shard run_declared_shard "$index" "$debug_dir" &
     pids+=("$!")
   done
   for pid in "${pids[@]}"; do
@@ -693,7 +785,7 @@ hooked_flows() {
 }
 
 run_device_flows() {
-  local index="$1" flow device_flows debug_dir="$2/shard-$1" maestro_log window selected status=0
+  local index="$1" flow device_flows debug_dir="$2/shard-$1" window selected status=0
   mapfile -t device_flows < <(qa_maestro_flows "$index" "$(count "${devices[@]}")")
   if [[ -n "${device_flows[*]:-}" ]]; then
     selected="$(select_tagged_flows "${device_flows[@]}")" || status=$?
@@ -707,7 +799,6 @@ run_device_flows() {
   set_shard_env "$index"
   qa_maestro_env "$index"
   mkdir -p "$debug_dir"
-  maestro_log="$debug_dir/maestro-output.log"
   for flow in "${device_flows[@]}"; do
     window="$(stall_window "$flow" "$flow")" || fail_device "${devices[index]}" "$?"
     prepare_flow_device "${devices[index]}" "$flow" || fail_device "${devices[index]}" "$?"
@@ -729,7 +820,7 @@ run_hooked_flows() {
   mapfile -t all_flows < <(hooked_flows)
   select_tagged_flows "${all_flows[@]}" > /dev/null || return "$?"
   for index in "${!devices[@]}"; do
-    run_device_flows "$index" "$debug_dir" &
+    run_shard run_device_flows "$index" "$debug_dir" &
     pids+=("$!")
   done
   for pid in "${pids[@]}"; do
@@ -762,7 +853,6 @@ fi
 set_shard_env 0
 qa_maestro_env 0
 mkdir -p "$debug_dir"
-maestro_log="$debug_dir/maestro-output.log"
 cd "$mobile_dir"
 mapfile -t flows < <(find .maestro -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) ! -name 'config.y*ml' | sort)
 [[ -n "${flows[*]:-}" ]] || { echo "qa: mobile/.maestro has no flows" >&2; exit 1; }
@@ -776,7 +866,7 @@ if ((shards > flow_count)); then
 fi
 # A device keeps running its other flows after one fails but stops on a stall.
 run_flows() {
-  local device="$1" check="$2" debug_dir="$3" maestro_log="$3/maestro-output.log"
+  local device="$1" check="$2" debug_dir="$3"
   local flow window flow_status run_status=0
   shift 3
   for flow in "$@"; do
@@ -826,7 +916,7 @@ run_round_robin_shard() {
 shard_pids=()
 shard_status=0
 for index in "${!devices[@]}"; do
-  run_round_robin_shard "$index" &
+  run_shard run_round_robin_shard "$index" &
   shard_pids+=("$!")
 done
 for pid in "${shard_pids[@]}"; do
