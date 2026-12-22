@@ -50,10 +50,17 @@ fn doctor_output(root: &Path) -> Result<(bool, String)> {
 }
 
 fn product(parent: &Path) -> Result<PathBuf> {
+    product_with(
+        parent,
+        Components::from([Component::Backend, Component::Mobile, Component::Web]),
+    )
+}
+
+fn product_with(parent: &Path, components: Components) -> Result<PathBuf> {
     generate_new(&NewOptions {
         name: "copied-product".to_owned(),
         directory: parent.to_owned(),
-        components: Components::from([Component::Backend, Component::Mobile, Component::Web]),
+        components,
         auth: Some(AuthProvider::Oidc),
         force: false,
         into_existing: false,
@@ -72,6 +79,25 @@ fn git(root: &Path, arguments: &[&str]) -> Result<()> {
         .args(arguments)
         .status()?;
     ensure!(status.success(), "git {arguments:?}");
+    Ok(())
+}
+
+#[test]
+fn a_product_without_a_backend_ignores_what_its_gate_leaves_behind() -> Result<()> {
+    for component in [Component::Web, Component::Mobile] {
+        let parent = tempfile::tempdir()?;
+        let root = product_with(parent.path(), Components::from([component]))?;
+        git(&root, &["init", "--quiet"])?;
+        for path in [
+            ".env",
+            ".quality-gate/gate.log",
+            ".tools/bin/gitleaks",
+            "scripts/__pycache__/gate.pyc",
+        ] {
+            git(&root, &["check-ignore", "--quiet", path])?;
+        }
+        ensure!(!fs::read_to_string(root.join(".gitignore"))?.contains("backend"));
+    }
     Ok(())
 }
 
