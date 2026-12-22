@@ -333,6 +333,19 @@ The alerts and the dashboard read the state of that CronJob from kube-state-metr
 `kube_cronjob_status_last_successful_time`. Baukit does not export them. The linter allows these names and no
 other `kube_*` metric.
 
+### 2.25 Panics (owned by `baukit-telemetry`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `panics_total` | counter | `file`, `line` |
+
+The panic hook adds one sample per panic, also for one that the HTTP server or the job runner
+catches, and logs `panicked` at `error` with target `baukit::panic`, `code.filepath` and
+`code.lineno`. The labels name the source line that raised the panic, so the source bounds their values.
+Neither the metric nor the line has the text of the panic, because it can hold user data. The
+counter appears with its first panic; `baukit:panics:increase15m` counts that first sample too. A process
+that ends before the next scrape leaves only the log line.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

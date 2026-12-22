@@ -315,6 +315,18 @@ groups:
           description: '{{ $labels.kind }}!("{{ $labels.id }}") failed in {{ $labels.service }} in {{ $labels.namespace }} in the last 15 minutes. An invariant the code relies on did not hold.'
           runbook_url: RUNBOOK_BASE_URL/assertion-failed
 
+  - name: baukit-panic-alerts
+    rules:
+      - alert: BaukitPanic
+        expr: |
+          baukit:panics:increase15m{service!=""} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The code panicked
+          description: '{{ $labels.service }} in {{ $labels.namespace }} panicked at {{ $labels.file }}:{{ $labels.line }} in the last 15 minutes. A request answered 500, a job attempt failed or a task ended.'
+          runbook_url: RUNBOOK_BASE_URL/panic
+
   - name: baukit-credential-alerts
     rules:
       - alert: BaukitSecretReloadRejected

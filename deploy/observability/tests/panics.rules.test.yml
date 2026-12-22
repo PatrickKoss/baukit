@@ -1,0 +1,48 @@
+rule_files:
+  - ../recording-rules/baukit-red.rules.yml
+  - ../alerts/baukit.rules.yml
+evaluation_interval: 1m
+group_eval_order:
+  - baukit-panics
+  - baukit-panic-alerts
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="fixture",job="scrape-api"}'
+        values: '1x60'
+      - series: 'up{namespace="fixture",job="scrape-worker"}'
+        values: '1x60'
+      # The series appears with its first panic, as the metrics crate exports it.
+      - series: 'panics_total{product="fixture",service="fixture-api",environment="test",namespace="fixture",job="scrape-api",file="crates/shop-api/src/orders.rs",line="42"}'
+        values: '_x20 1x40'
+      # Old panics that stopped: the series exists from the start, stays flat and is not recorded.
+      - series: 'panics_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",file="jiff-0.2.1/src/span.rs",line="7"}'
+        values: '2x60'
+    promql_expr_test:
+      - expr: baukit:panics:increase15m
+        eval_time: 21m
+        exp_samples:
+          - labels: 'baukit:panics:increase15m{product="fixture",service="fixture-api",environment="test",namespace="fixture",file="crates/shop-api/src/orders.rs",line="42"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: BaukitPanic
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: BaukitPanic
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: test
+              namespace: fixture
+              file: crates/shop-api/src/orders.rs
+              line: '42'
+              severity: critical
+            exp_annotations:
+              summary: The code panicked
+              description: 'fixture-api in fixture panicked at crates/shop-api/src/orders.rs:42 in the last 15 minutes. A request answered 500, a job attempt failed or a task ended.'
+              runbook_url: RUNBOOK_BASE_URL/panic
+      - eval_time: 50m
+        alertname: BaukitPanic
+        exp_alerts: []
