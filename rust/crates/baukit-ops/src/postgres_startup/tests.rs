@@ -7,6 +7,7 @@ use std::{
 };
 
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
+use baukit_telemetry::testing::TraceCapture;
 use baukit_test::{PostgresTestOptions, start_postgres};
 use tokio::{
     io::copy_bidirectional,
@@ -148,6 +149,7 @@ fn migration_options_drop_request_sized_timeouts() {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn pool_connects_when_postgres_starts_after_the_connect_began() {
+    let logs = TraceCapture::install();
     let reserved = ReservedPort::new();
     let port = reserved.port();
     let started = Instant::now();
@@ -169,11 +171,13 @@ async fn pool_connects_when_postgres_starts_after_the_connect_began() {
         .expect("query");
     assert_eq!(value, 1);
     assert!(started.elapsed() >= LATE_START);
+    assert_logs_the_recovery(&logs);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn migration_pool_connects_when_postgres_starts_late() {
+    let logs = TraceCapture::install();
     let reserved = ReservedPort::new();
     let port = reserved.port();
     let url = local_url(port, "postgres");
@@ -194,6 +198,7 @@ async fn migration_pool_connects_when_postgres_starts_late() {
         .expect("show");
     assert_eq!(timeout, "0");
     assert_eq!(pool.options().get_max_connections(), 1);
+    assert_logs_the_recovery(&logs);
 }
 
 #[tokio::test]
@@ -285,6 +290,15 @@ async fn either_login_migrates_what_the_other_one_created() {
             .as_deref(),
         Some("42501")
     );
+}
+
+fn assert_logs_the_recovery(logs: &TraceCapture) {
+    let line = logs
+        .log_line("connected after retries")
+        .expect("a line that ends the retries");
+    assert_eq!(line["dependency"], DEPENDENCY, "{line}");
+    assert!(line["attempts"].as_u64() > Some(1), "{line}");
+    assert!(line["elapsed_s"].as_f64() > Some(0.0), "{line}");
 }
 
 struct ReservedPort(TcpSocket);
