@@ -164,6 +164,26 @@ class CaughtTest(UnmutatedRun):
                 self.assertEqual(status, 0, output)
                 (self.root / ".ci-gate/mutants/progress.json").unlink()
 
+    def test_mutants_that_do_not_build_need_an_unmutated_build_that_works(self) -> None:
+        self.list_mutants(rust=[mutant("store")])
+        self.caught_by({STORE: []})
+        (self.state / "untraced.json").write_text(json.dumps({STORE: "Unviable"}))
+        (self.state / "unmutated-build-fails").touch()
+        status, output = self.step()
+        self.assertEqual((status, self.recorded()), (1, ""), output)
+        self.assertIn("the unmutated code does not build, exit 101", output)
+        (self.state / "unmutated-build-fails").unlink()
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn(STORE, self.recorded())
+
+    def test_a_build_that_could_not_start_is_no_verdict(self) -> None:
+        (self.state / "untraced.json").write_text(json.dumps({STORE: "Unviable"}))
+        (self.state / "exits.json").write_text(json.dumps({STORE: 102}))
+        status, output = self.step()
+        self.assertEqual((status, self.recorded()), (1, ""), output)
+        self.assertIn("1 mutants get no verdict, their build or test run exited 102", output)
+
     def test_a_verdict_of_an_earlier_format_does_not_count(self) -> None:
         self.list_mutants(rust=[mutant("store")])
         source = (self.root / "rust/src/store.rs").read_bytes()

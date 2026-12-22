@@ -319,12 +319,17 @@ with open(os.environ["FAKE_BASELINES"], "a") as baselines:
                 "phase_results": phases,
             }
         )
+        if failed_phase := plan.get("baseline_fails"):
+            outcomes[0]["summary"] = "Failure"
+            outcomes[0]["phase_results"] = phases[: 1 if failed_phase == "Build" else 2]
         (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
+        if failed_phase:
+            sys.exit(4)
 patterns = [arguments[i + 1] for i, part in enumerate(arguments) if part == "--re"]
 for entry in plan["mutants"]:
     if patterns and not any(re.search(pattern, entry["name"]) for pattern in patterns):
         continue
-    if not selected(entry):
+    if not selected(entry) or entry.get("skipped"):
         continue
     if plan.get("cargo_tests"):
         subprocess.run([os.environ["CARGO"], "nextest", "run"], check=True)
@@ -342,6 +347,9 @@ for entry in plan["mutants"]:
         "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
         + "     SIGTERM [   0.010s] (2/9) app cut_short\\n"
     )
+    builds = entry["summary"] != "Unviable"
+    ended = entry.get("ended", {"Failure": 100 if failed and builds else 101})
+    stage = ["--max-fail=1:immediate"] if builds else ["--no-run"]
     outcomes.append(
         {
             "scenario": {"Mutant": mutant(entry)},
@@ -350,8 +358,8 @@ for entry in plan["mutants"]:
             "phase_results": [
                 {
                     "duration": 2,
-                    "process_status": {"Failure": 100 if failed else 101},
-                    "argv": [os.environ["CARGO"], "nextest", "run", "--max-fail=1:immediate"],
+                    "process_status": ended,
+                    "argv": [os.environ["CARGO"], "nextest", "run", *stage],
                 }
             ],
         }
@@ -373,6 +381,9 @@ state = json.load(open(path))
 state["containers"] += state.pop("left_by_tests", [])
 json.dump(state, open(path, "w"))
 plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
+if "--no-run" in sys.argv and plan.get("unmutated_build_fails"):
+    print("failed to download a dependency")
+    sys.exit(101)
 if "--no-tests=pass" not in sys.argv:
     sys.exit(0)
 alone = "--stress-count" in sys.argv
@@ -749,6 +760,131 @@ class DiffStepTest(unittest.TestCase):
         status, output = self.step()
         self.assertEqual(status, 0, output)
         self.assertIn("replace route", self.recorded())
+
+    def stored(self, name: str) -> bytes | None:
+        path = self.root / ".mutants" / name
+        return path.read_bytes() if path.exists() else None
+
+    def unmutated_builds(self) -> int:
+        return sum("--no-run" in call for call in self.docker_calls())
+
+    def test_a_build_that_could_not_start_gives_no_mutant_a_verdict(self) -> None:
+        self.plan(planned("route"))
+        self.assertEqual(self.step()[0], 0)
+        progress = self.stored("progress.json")
+        unbuilt = [
+            planned(name, KERNEL, "Unviable", ended={"Failure": 102}) for name in ("fee", "tax")
+        ]
+        self.plan(planned("route"), *unbuilt)
+        status, output = self.step()
+        self.assertEqual((status, self.stored("progress.json")), (1, progress), output)
+        self.assertIn("2 mutants get no verdict, their build or test run exited 102", output)
+        self.assertIn(f"{self.root.resolve()}/.mutants/budget/mutants.out/0.log", output)
+        self.assertEqual(self.mutated(), ["fee", "tax"])
+
+    def test_mutants_that_do_not_build_need_an_unmutated_build_that_works(self) -> None:
+        self.plan(planned("route"))
+        self.assertEqual(self.step()[0], 0)
+        progress = self.stored("progress.json")
+        unviable = [planned(name, KERNEL, "Unviable") for name in ("fee", "tax")]
+        self.plan(planned("route"), *unviable, unmutated_build_fails=True)
+        status, output = self.step()
+        self.assertEqual((status, self.stored("progress.json")), (1, progress), output)
+        self.assertIn("the unmutated code does not build", output)
+        self.assertIn("failed to download a dependency", output)
+        self.assertIn(f"{self.root.resolve()}/.mutants/budget/unmutated.log", output)
+        self.plan(planned("route"), *unviable)
+        status, output = self.step()
+        self.assertEqual((status, self.unmutated_builds()), (0, 2), output)
+        self.assertIn("replace fee", self.recorded())
+        self.assertIn("replace tax", self.recorded())
+
+    def test_a_finished_round_stays_recorded_when_the_next_run_fails(self) -> None:
+        self.plan(planned("route"))
+        self.assertEqual(self.step()[0], 0)
+        progress = self.stored("progress.json")
+        self.plan(planned("route", summary="Unviable"), unmutated_build_fails=True)
+        status, output = self.step()
+        self.assertEqual((status, self.stored("progress.json")), (1, progress), output)
+
+    def test_only_the_mutants_after_the_last_build_that_worked_need_an_unmutated_build(
+        self,
+    ) -> None:
+        proven = [planned("a", summary="Unviable"), planned("b", summary="MissedMutant")]
+        self.plan(*proven, unmutated_build_fails=True)
+        status, output = self.step()
+        self.assertEqual((status, self.unmutated_builds()), (0, 0), output)
+        (self.root / ".mutants/progress.json").unlink()
+        self.plan(*proven, planned("c", summary="Unviable"), unmutated_build_fails=True)
+        status, output = self.step()
+        self.assertEqual((status, self.unmutated_builds()), (1, 1), output)
+        self.assertIn("replace a", self.recorded())
+        self.assertNotIn("replace c", self.recorded())
+
+    def test_mutants_that_do_not_build_are_progress(self) -> None:
+        unviable = [planned(name, summary="Unviable") for name in "abc"]
+        for tested in (["a"], ["b"]):
+            stops = "b" if tested == ["a"] else "c"
+            self.plan(
+                *({**entry, "ends_budget": f" {stops} " in entry["name"]} for entry in unviable)
+            )
+            status, output = self.step()
+            self.assertEqual((status, self.mutated()), (0, tested), output)
+            self.assertNotIn("first mutant not finished", output)
+
+    def test_an_end_that_says_nothing_about_the_mutant_is_no_verdict(self) -> None:
+        for ended in ({"Failure": 4}, {"Failure": 102}, {"Failure": 105}, {"Signalled": 9}):
+            with self.subTest(ended=ended):
+                shutil.rmtree(self.root / ".mutants", ignore_errors=True)
+                summary = "Failure" if "Signalled" in ended else "CaughtMutant"
+                route = planned("route", summary=summary, ended=ended, failed_tests=())
+                self.plan(route, planned("other"))
+                status, output = self.step()
+                self.assertEqual((status, self.mutated()), (1, ["route", "other"]), output)
+                self.assertIn("1 mutants get no verdict", output)
+                self.assertIn("replace other", self.recorded())
+                self.plan(planned("route"), planned("other"))
+                self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
+
+    def test_a_batch_without_any_result_fails_the_run(self) -> None:
+        self.plan(planned("route"), planned("other", skipped=True))
+        status, output = self.step()
+        self.assertEqual((status, self.calls().count("start")), (1, 2), output)
+        self.assertIn("cargo-mutants gave none of 1 mutants a result", output)
+
+    def test_unmutated_code_that_fails_leaves_the_stored_state_as_it_was(self) -> None:
+        self.plan(planned("route", changed=True))
+        self.assertEqual((self.step()[0], self.step("--no-budget")[0]), (0, 0))
+        stored = [self.stored("baseline.json"), self.stored("progress.json")]
+        for phase, cause in (("Build", "does not build"), ("Test", "fails its tests")):
+            with self.subTest(phase):
+                self.plan(planned("route", changed=True), baseline_fails=phase)
+                status, output = self.step("--no-budget")
+                self.assertEqual(status, 1, output)
+                self.assertIn(f"the unmutated code {cause}", output)
+                self.assertIn(
+                    f"{self.root.resolve()}/.mutants/diff/mutants.out/log/baseline.log", output
+                )
+        self.plan(
+            planned("route", failed_tests=("unstable",), changed=True),
+            fail_on_the_fifth_run=["unstable"],
+            baseline_test_seconds=9,
+        )
+        self.assertEqual(self.step("--no-budget")[0], 1)
+        self.assertEqual([self.stored("baseline.json"), self.stored("progress.json")], stored)
+
+    def test_an_interrupted_run_keeps_no_mutant_whose_failed_build_is_unproven(self) -> None:
+        self.plan(
+            planned("a", summary="MissedMutant"),
+            planned("b", summary="Unviable"),
+            planned("c", hangs=True),
+        )
+        with self.start() as process:
+            self.wait_for(lambda: len(self.mutated()) == 2)
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=60)
+        self.assertIn("replace a", self.recorded())
+        self.assertNotIn("replace b", self.recorded())
 
     def test_a_check_that_runs_out_of_time_keeps_no_caught_mutant(self) -> None:
         self.plan(planned("route"), unmutated_hangs=True)
