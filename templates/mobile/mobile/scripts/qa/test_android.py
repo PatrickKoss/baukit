@@ -1937,6 +1937,18 @@ class SeedCloneTest(unittest.TestCase):
             (Path(proc) / "42/cmdline").unlink()
             self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
 
+    def test_a_process_without_an_avd_home_uses_the_default_one(self) -> None:
+        default = Path("/home/dev/.android/avd/test-qa.avd")
+        with tempfile.TemporaryDirectory() as proc:
+            process = Path(proc) / "42"
+            process.mkdir()
+            (process / "cmdline").write_bytes(b"qemu\0-avd\0test-qa\0")
+            (process / "environ").write_bytes(b"HOME=/home/dev\0")
+            self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
+            self.assertTrue(self.android_adb.avd_running(default, Path(proc)))
+            (process / "environ").write_bytes(b"HOME=/home/dev\0ANDROID_USER_HOME=/moved\0")
+            self.assertTrue(self.android_adb.avd_running(self.base, Path(proc)))
+
     def test_a_foreign_process_that_starts_a_program_does_not_run_the_avd(self) -> None:
         with (
             tempfile.TemporaryDirectory() as proc,

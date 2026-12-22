@@ -477,12 +477,18 @@ def process_arguments(proc: Path = Path("/proc")) -> list[dict[str, str]]:
 
 
 def process_avd_home(environ: Path) -> str | None:
+    """Where the process keeps its AVDs; None when its environment does not tell."""
     try:
-        variables = environ.read_bytes().decode(errors="replace").split("\0")
+        entries = environ.read_bytes().decode(errors="replace").split("\0")
     except OSError:
         return None
-    homes = [entry.split("=", 1)[1] for entry in variables if entry.startswith("ANDROID_AVD_HOME=")]
-    return homes[0] if homes else None
+    variables = dict(entry.split("=", 1) for entry in entries if "=" in entry)
+    if home := variables.get("ANDROID_AVD_HOME"):
+        return home
+    moved = variables.keys() & {"ANDROID_USER_HOME", "ANDROID_SDK_HOME"}
+    if moved or not variables.get("HOME"):
+        return None
+    return f"{variables['HOME']}/.android/avd"
 
 
 def process_uses_avd(process: Path, avd_dir: Path) -> bool:
