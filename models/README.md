@@ -80,11 +80,15 @@ catch:
 \* M-02: the lease and attempt fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
+\* Omits: rust/crates/baukit-jobs/src/store.rs::cleanup_terminal_jobs (deletes ended rows, which no slot can claim)
 \* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 ```
 
 `python3 scripts/list-proofs.py --check` and `baukit check proofs` check the header. The grammar is
 in [verification targets](../docs/verification.md#proof-headers).
+
+`Omits:` names a function the model leaves out and why. Another module in the directory that declares
+variables needs its own header.
 
 `Synced:` names the commit where the model last matched the code. A test run ties a model to the
 code only through the traces it happens to write, so a model can keep passing after the code
