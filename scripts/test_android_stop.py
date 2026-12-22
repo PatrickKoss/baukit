@@ -10,6 +10,7 @@ import signal
 import sys
 import time
 import unittest
+from pathlib import Path
 
 import test_android_host_lock as host_lock
 import test_android_qa as qa
@@ -32,11 +33,14 @@ def await_true(test, condition, message):
 
 
 def sleeper(test, *arguments, cwd=None):
+    """A process whose command line others can read, which takes a moment after its start."""
     process = start_process(
         [sys.executable, "-c", "import time; time.sleep(600)", *arguments], cwd=cwd
     )
     test.addCleanup(process.wait)
     test.addCleanup(process.kill)
+    command_line = Path(f"/proc/{process.pid}/cmdline")
+    await_true(test, command_line.read_bytes, "the process shows no command line")
     return process
 
 
