@@ -606,7 +606,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                         [job_id, str(spec_dir), "Property.tla", "Property.cfg", "", *files, ""]
                     )
                 )
-            self._run_batch_manifest(work, rows, workers=1)
+            self._run_batch_manifest(work, rows)
             for log_file, result_file in outputs:
                 code, _ = self._read_result(result_file)
                 self.assertEqual(code, 0, log_file.read_text(encoding="utf-8"))
