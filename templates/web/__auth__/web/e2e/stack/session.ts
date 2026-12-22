@@ -6,12 +6,12 @@ import {
 } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
-import { JWT } from './saved-state';
 
 export const apiUrl = process.env['E2E_API_URL'] ?? 'http://localhost:{{ context.api_host_port }}';
 export const refreshUrl = `${apiUrl}/auth/session/refresh`;
+const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/u;
 
-export function signedIn(page: Page, user: Pick<KeycloakTestUser, 'subject'>): Locator {
+export function signedIn(page: Page, user: KeycloakTestUser): Locator {
   return page.getByText(`Signed in as ${user.subject}`);
 }
 

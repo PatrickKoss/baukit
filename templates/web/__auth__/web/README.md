@@ -91,7 +91,7 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 
 ### Write a page test that starts signed in
 
-Import `test` from `e2e/stack/signed-in.ts` instead of `@playwright/test`. Its `page` starts signed in, and `account.subject` is the user's subject:
+Import `test` from `e2e/stack/signed-in.ts` instead of `@playwright/test`. Before each test it signs a new user in through `page`, and `user.subject` is their subject:
 
 ```ts
 import { expect } from '@playwright/test';
@@ -99,18 +99,15 @@ import { expect } from '@playwright/test';
 import { signedIn } from './session';
 import { test } from './signed-in';
 
-test('the home page knows the user', async ({ account, page }) => {
-  await page.goto('/');
-  await expect(signedIn(page, account)).toBeVisible();
+test('a reload keeps the user', async ({ page, user }) => {
+  await page.reload();
+  await expect(signedIn(page, user)).toBeVisible();
 });
 ```
 
-Each page load replaces the session cookie, and the API ends the session when an old cookie comes back later. So a saved browser state is good for one use, and no two tests may start from the same one. Each worker therefore has its own session, and the fixture passes the current cookie on to the worker's next test. Global setup signs a user in, checks that a page started from the saved state is signed in, and saves the state for the first worker that asks. Every other worker signs a new user in before its first test. The same happens after a failed test, because Playwright then starts a new worker, and after a test that signed out.
+Every test has its own account, so it starts without data and may sign out or delete the account. The sign-in adds about 0.3 seconds to a test. Don't save the browser state of one test and start others from it. Each page load replaces the session cookie, and the API ends the session when an old cookie comes back. A product with many tests can share an account on its own, for example with one user per worker who signs in for each test.
 
-- The tests of a worker share the account and its data. A test that needs an empty account, or that erases the account or revokes its session at Keycloak, imports `test` from `@playwright/test` and calls `signInNewUser(page)`.
-- Open a second tab with `context.newPage()`. `browser.newContext()` starts from the same cookie as `page`, so give it `storageState: { cookies: [], origins: [] }` and sign another user in.
-
-The saved state holds the HttpOnly session cookie and the account hint, which is the subject and the sign-in time. `e2e/stack/saved-state.ts` drops every other entry and fails when it finds a token.
+Global setup signs one user in before the first spec, so a run without a reachable Keycloak or API fails there.
 
 ### Check the backend's traces against the models
 

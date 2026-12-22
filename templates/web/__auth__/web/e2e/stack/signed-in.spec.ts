@@ -1,46 +1,22 @@
 import { expect } from '@playwright/test';
 
-import { refreshUrl, signedIn, signInButton } from './session';
+import { signedIn, signInButton } from './session';
 import { test } from './signed-in';
 
-test.describe.configure({ mode: 'serial' });
-
-let subject: string;
-let lastCookies: unknown;
-
-test('a page starts signed in, and each load replaces its cookie', async ({
-  account,
-  context,
-  page,
-}) => {
-  const startCookies = await context.cookies(refreshUrl);
-  await page.goto('/');
-  await expect(signedIn(page, account)).toBeVisible();
+test('a page starts signed in and stays so after a reload', async ({ page, user }) => {
+  await expect(signedIn(page, user)).toBeVisible();
   await page.reload();
-  await expect(signedIn(page, account)).toBeVisible();
-
-  subject = account.subject;
-  lastCookies = await context.cookies(refreshUrl);
-  expect(lastCookies).not.toEqual(startCookies);
+  await expect(signedIn(page, user)).toBeVisible();
 });
 
-test('the next test of the worker continues with the newest cookie', async ({
-  account,
-  context,
-  page,
-}) => {
-  expect(account.subject).toBe(subject);
-  expect(await context.cookies(refreshUrl)).toEqual(lastCookies);
+test('a page starts signed in when the test does not ask for the user', async ({ page }) => {
   await page.goto('/');
-  await expect(signedIn(page, account)).toBeVisible();
+  await expect(page.getByText(/^Signed in as /u)).toBeVisible();
+});
 
+test('a test can sign its user out', async ({ page, user }) => {
   await page.getByRole('button', { name: 'Profile' }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(signInButton(page)).toBeVisible();
-});
-
-test('a test after a sign-out starts signed in as a new user', async ({ account, page }) => {
-  expect(account.subject).not.toBe(subject);
-  await page.goto('/');
-  await expect(signedIn(page, account)).toBeVisible();
+  await expect(signedIn(page, user)).toHaveCount(0);
 });
