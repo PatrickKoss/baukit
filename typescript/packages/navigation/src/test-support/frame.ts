@@ -81,7 +81,10 @@ export async function expectScreen(frame: AppFrame, name: string, path: string):
 export async function expectStarted(frame: AppFrame, name: string, path: string): Promise<void> {
   await expectScreen(frame, name, path);
   await expect
-    .poll(() => [frame.window.document.readyState, Reflect.get(frame.window, 'hasWrittenHistory')])
+    .poll(() => [
+      frame.window.document.readyState,
+      Reflect.get(frame.window, 'hasWrittenHistory') === true,
+    ])
     .toEqual(['complete', true]);
   await new Promise((resolve) => frame.window.requestAnimationFrame(resolve));
 }
