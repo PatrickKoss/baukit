@@ -21,6 +21,7 @@ FAKE_PARALLEL_CARGO = f"""#!/bin/sh
 case "$*" in
   *"fuzz list"*) printf '%s\\n' $FUZZ_TARGETS; exit 0 ;;
   *"fuzz run"*) ;;
+  *"fuzz build"*) exit "${{FUZZ_BUILD_STATUS:-0}}" ;;
   *) exit 0 ;;
 esac
 name=$6
@@ -41,6 +42,8 @@ exit 0
 """
 TEMPLATE_GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 TEMPLATE_FUZZ_FUNCTIONS = (
+    "exit_if_fuzz_stops",
+    "stop_fuzz",
     "check_fuzz_budgets",
     "fuzz_budget",
     "fuzz_target",
@@ -346,7 +349,7 @@ echo "log of $name"
 
 
 class TemplateParallelFuzzTests(ParallelFuzzCase):
-    def run_step(self, jobs, partners="", fail="", log_dir=None, budget=STEP_BUDGET):
+    def run_step(self, jobs, partners="", fail="", log_dir=None, budget=STEP_BUDGET, **settings):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -359,8 +362,9 @@ class TemplateParallelFuzzTests(ParallelFuzzCase):
             env["BAUKIT_FUZZ_SECONDS"] = budget.seconds
         if log_dir is not None:
             env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
+        env |= settings
         script = (
-            "set -eu\nworkers=1\n"
+            f"set -eu\nworkers=1\nrepository_root={root}\n"
             + COUNT_STUBS
             + "".join(map(template_function, TEMPLATE_FUZZ_FUNCTIONS))
         )
@@ -394,6 +398,11 @@ class TemplateParallelFuzzTests(ParallelFuzzCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertRegex(result.stdout, r"quality gate: fuzz alpha took \d+ s")
                 self.assert_timings_per_target(Path(log_dir))
+
+    def test_a_failing_build_fails_the_step_before_fuzzing(self):
+        result, args_dir = self.run_step(2, FUZZ_BUILD_STATUS="101")
+        self.assertEqual(result.returncode, 101, result.stdout + result.stderr)
+        self.assertEqual(list(args_dir.iterdir()), [])
 
     def test_a_budget_entry_applies_and_other_targets_get_the_default(self):
         result, args_dir = self.run_step(2, budget=Budget(None, "# comment\nbeta 5\n"))

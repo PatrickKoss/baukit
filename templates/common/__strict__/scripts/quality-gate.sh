@@ -64,9 +64,30 @@ test_redis_container=
 remove_test_redis() {
   [ -z "$test_redis_container" ] || in_own_session docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
 }
-clean_up() {
+{% if context.backend %}# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and each child of step_fuzz looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+fuzz_stop_file=
+fuzz_pids=
+ended_pid=
+exit_if_fuzz_stops() {
+  [ ! -e "$fuzz_stop_file" ] || exit 143
+}
+stop_fuzz() {
+  [ -n "$fuzz_stop_file" ] || return 0
+  echo stopping >"$fuzz_stop_file" || true
+  [ "${!:-}" = "$ended_pid" ] || fuzz_pids="$fuzz_pids $!"
+  for pid in $fuzz_pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in $fuzz_pids; do
+    wait "$pid" 2>/dev/null || true
+  done
+}
+{% endif %}clean_up() {
   trap '' HUP INT TERM
-  remove_temporary_paths
+{% if context.backend %}  stop_fuzz
+{% endif %}  remove_temporary_paths
   remove_test_postgres
   remove_test_redis
 }
@@ -681,9 +702,16 @@ fuzz_target() {
   fuzz_seconds=$(fuzz_budget "$target")
   mkdir -p "corpus/$target" "artifacts/$target" "$fuzz_scratch/$target" || return
   echo "quality gate: fuzz $target for ${fuzz_seconds}s"
-  cargo +nightly fuzz run --target "$host" "$target" "$fuzz_scratch/$target" "corpus/$target" -- \
-    -max_total_time="$fuzz_seconds" \
-    -artifact_prefix="artifacts/$target/"
+  fuzz_status=0
+  (
+    exit_if_fuzz_stops
+    exec cargo +nightly fuzz run --target "$host" "$target" "$fuzz_scratch/$target" "corpus/$target" -- \
+      -max_total_time="$fuzz_seconds" \
+      -artifact_prefix="artifacts/$target/"
+  ) &
+  wait "$!" || fuzz_status=$?
+  ended_pid=$!
+  return "$fuzz_status"
 }
 
 # Prints a target's seconds and, under the gate, appends `fuzz:<target> <seconds>` to timings.txt.
@@ -696,6 +724,10 @@ report_fuzz_seconds() {
 
 # Worker $1 of $fuzz_jobs runs every target whose position modulo $fuzz_jobs is $1.
 fuzz_worker() {
+  fuzz_pids=
+  ended_pid=${!:-}
+  trap 'trap "" HUP INT TERM; stop_fuzz; exit 143' HUP INT TERM
+  exit_if_fuzz_stops
   position=0
   for name in $fuzz_targets; do
     position=$((position + 1))
@@ -727,40 +759,42 @@ step_fuzz() {
   fuzz_state="${BAUKIT_GATE_LOG_DIR:-$(pwd)/.quality-gate}/fuzz-state"
   rm -rf "$fuzz_scratch" "$fuzz_state"
   mkdir -p "$fuzz_state"
-  (
-    cd backend/fuzz
-    # The fuzz lockfile is not committed: start from the backend's resolution, not the newest crates.
-    cp ../Cargo.lock Cargo.lock
-    # cargo-fuzz defaults --target to the triple it was built for; prebuilt binaries are musl.
-    host=$(rustc +nightly -vV | sed -n 's/^host: //p')
-    cargo +nightly fuzz build --target "$host"
-    fuzz_targets=$(cargo +nightly fuzz list)
-    check_fuzz_budgets
-    # The verdict comes from the .passed markers, so a worker's own exit status is not needed.
-    fuzz_pids=''
-    worker=0
-    while [ "$worker" -lt "$fuzz_jobs" ]; do
-      fuzz_worker "$worker" &
-      fuzz_pids="$fuzz_pids $!"
-      worker=$((worker + 1))
-    done
-    for pid in $fuzz_pids; do
-      wait "$pid" || true
-    done
-    if [ "$fuzz_jobs" -gt 1 ]; then
-      for name in $fuzz_targets; do
-        [ ! -e "$fuzz_state/$name.log" ] || cat "$fuzz_state/$name.log"
-      done
-    fi
-    failed=''
+  cd backend/fuzz
+  # The fuzz lockfile is not committed: start from the backend's resolution, not the newest crates.
+  cp ../Cargo.lock Cargo.lock
+  # cargo-fuzz defaults --target to the triple it was built for; prebuilt binaries are musl.
+  host=$(rustc +nightly -vV | sed -n 's/^host: //p')
+  cargo +nightly fuzz build --target "$host"
+  fuzz_targets=$(cargo +nightly fuzz list)
+  check_fuzz_budgets
+  # The verdict comes from the .passed markers, so a worker's own exit status is not needed.
+  fuzz_pids=''
+  ended_pid=${!:-}
+  fuzz_stop_file=$fuzz_state/stop
+  worker=0
+  while [ "$worker" -lt "$fuzz_jobs" ]; do
+    fuzz_worker "$worker" &
+    fuzz_pids="$fuzz_pids $!"
+    worker=$((worker + 1))
+  done
+  for pid in $fuzz_pids; do
+    wait "$pid" || true
+  done
+  fuzz_stop_file=''
+  if [ "$fuzz_jobs" -gt 1 ]; then
     for name in $fuzz_targets; do
-      [ -e "$fuzz_state/$name.passed" ] || failed="$failed $name"
+      [ ! -e "$fuzz_state/$name.log" ] || cat "$fuzz_state/$name.log"
     done
-    if [ -n "$failed" ]; then
-      echo "quality gate: fuzz crashes in:$failed (inputs under backend/fuzz/artifacts/)" >&2
-      exit 1
-    fi
-  )
+  fi
+  failed=''
+  for name in $fuzz_targets; do
+    [ -e "$fuzz_state/$name.passed" ] || failed="$failed $name"
+  done
+  cd "$repository_root"
+  if [ -n "$failed" ]; then
+    echo "quality gate: fuzz crashes in:$failed (inputs under backend/fuzz/artifacts/)" >&2
+    return 1
+  fi
   find "$fuzz_state" -name '*.passed' | count lines fuzz targets
 }
 
@@ -789,10 +823,11 @@ verify_kani_crate() {
   kani_log=${BAUKIT_GATE_LOG_DIR:-$repository_root/.quality-gate}/kani-$1.log
   mkdir -p "${kani_log%/*}"
   status=0
-  (
+  {
     cd backend
-    cargo kani -p "$1" -Z unstable-options --harness-timeout "${BAUKIT_KANI_HARNESS_SECONDS:-60}s"
-  ) >"$kani_log" 2>&1 || status=$?
+    cargo kani -p "$1" -Z unstable-options --harness-timeout "${BAUKIT_KANI_HARNESS_SECONDS:-60}s" || status=$?
+    cd "$repository_root"
+  } >"$kani_log" 2>&1
   cat "$kani_log"
   [ "$status" -eq 0 ] || return "$status"
   counted python3 "$baukit_root/scripts/list-proofs.py" --root backend --kani-log "$1" "$kani_log"
@@ -1131,11 +1166,9 @@ step_webkit_repeats() {
     count playwright "$playwright_report"
     return
   fi
-  (
-    E2E_ALL_PURPOSES=1
-    export E2E_ALL_PURPOSES
-    playwright_test "$@" --config e2e/playwright.config.ts
-  )
+  E2E_ALL_PURPOSES=1
+  export E2E_ALL_PURPOSES
+  playwright_test "$@" --config e2e/playwright.config.ts
   count playwright "$playwright_report"
 }
 {% endif %}{% if context.mobile %}
