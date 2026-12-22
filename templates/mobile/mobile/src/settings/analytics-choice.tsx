@@ -9,11 +9,19 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
+  const {
+    consent,
+    loading = false,
+    notice,
+    onDevice = false,
+    refresh,
+    setConsent,
+  } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
+  const deviceSaveFailed = onDevice && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
@@ -21,7 +29,7 @@ export function AnalyticsChoice(): ReactElement {
       {unread ? null : (
         <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
       )}
-      {notice === undefined ? null : (
+      {notice === undefined || deviceSaveFailed ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
@@ -29,7 +37,7 @@ export function AnalyticsChoice(): ReactElement {
       {notice === 'not_saved' && refresh !== undefined ? (
         <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
       ) : null}
-      {saving.state.status === 'failed' ? (
+      {deviceSaveFailed || saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}
         </Text>

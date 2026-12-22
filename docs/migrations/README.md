@@ -114,6 +114,17 @@ crates and packages your product uses.
     `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
     background as its first color per mode. Fix the dark colors that the specs now name. A spec that calls
     `expectNoAxeViolations` leaves the page in light.
+16. Mobile products without sign-in, and apps that copied `usePreferenceActions` from `mobile/src/app-shell.tsx` to
+    store the analytics choice on the device: a refusal now stops analytics before the app saves it. It stays
+    stopped for the session when the save fails, also after another setting changes or a sync writes the
+    preferences. The settings and the start screen then say that the choice was not saved. From a fresh render,
+    copy `mobile/src/app-shell.tsx`, `mobile/src/settings/analytics-choice.tsx`,
+    `mobile/src/app-shell-refusal.test.tsx` and `mobile/src/unsaved-choice.test.tsx`. In `mobile/app/(tabs)/index.tsx`
+    show `AnalyticsChoice` also while `notice` is `not_saved`. If you changed `app-shell.tsx`, take over
+    `createDeviceConsent` with its calls in `usePreferenceRuntime` and `usePreferenceActions`, and the values that
+    `AppShell` puts into its context without `accountConsent`. An own screen that shows the choice reads `consent`
+    from `useAnalyticsConsent()`, not `preferences.analyticsConsent`. Products that pass `accountConsent` to
+    `AppShell` behave as before.
 
 ## Upgrading to 0.51.4
 
