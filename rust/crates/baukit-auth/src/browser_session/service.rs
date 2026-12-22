@@ -39,6 +39,9 @@ pub(crate) const GRACE_WINDOW: Duration = Duration::from_secs(10);
 const LOST_RESPONSE_CAP: Duration = Duration::from_secs(5 * 60);
 /// How long a request waits for the keys of its tokens.
 const KEYS_LIMIT: Duration = Duration::from_secs(10);
+/// The same inside a transaction. A sign-out reads keys twice there, and PostgreSQL ends the
+/// transaction after 10 seconds without a statement.
+const KEYS_LIMIT_IN_TRANSACTION: Duration = Duration::from_secs(3);
 pub use baukit_core::clock::{Clock, SystemClock};
 
 /// Where the presented cookie's row stands in its family.
@@ -286,11 +289,15 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         };
         let mut transaction = self.begin_in_turn(access).await?;
         let mut ended = None;
-        if let Some(previous) = previous
-            && let Ok(previous) = locked_match(&mut transaction, previous).await
-        {
-            transaction.revoke_family(previous.family_id, now).await?;
-            ended = Some((previous.family_id, previous.id));
+        if let Some(previous) = previous {
+            match locked_match(&mut transaction, previous).await {
+                Ok(previous) => {
+                    transaction.revoke_family(previous.family_id, now).await?;
+                    ended = Some((previous.family_id, previous.id));
+                }
+                Err(SessionError::SessionExpired) => {}
+                Err(error) => return Err(error),
+            }
         }
         self.insert(&mut transaction, &row).await?;
         transaction.commit().await?;
@@ -508,7 +515,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// Reads the keys before a transaction opens, so that no transaction holds its connection while
     /// it waits for another one to read them.
     async fn load_keys(&self) -> Result<(), SessionError> {
-        read_keys(self.store.keys().active_keys()).await?;
+        read_keys(KEYS_LIMIT, self.store.keys().active_keys()).await?;
         Ok(())
     }
 
@@ -524,12 +531,12 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .ok_or(CryptoError::MissingField(field))?;
         let keys = self.store.keys();
         let version = tokens.key_version;
-        let opened_by = read_keys(keys.keys_for(version)).await?.ok_or_else(|| {
-            ManagedKeyError::MissingKey {
+        let opened_by = read_keys(KEYS_LIMIT_IN_TRANSACTION, keys.keys_for(version))
+            .await?
+            .ok_or_else(|| ManagedKeyError::MissingKey {
                 ring: keys.ring().to_string(),
                 version,
-            }
-        })?;
+            })?;
         Ok(crypto::open(opened_by.cipher(), row, field)?)
     }
 
@@ -601,9 +608,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
 /// Reads that wait for the same ring go one after the other, so a dead connection would stop them
 /// all.
 async fn read_keys<T>(
+    limit: Duration,
     keys: impl Future<Output = Result<T, ManagedKeyError>>,
 ) -> Result<T, SessionError> {
-    Ok(tokio::time::timeout(KEYS_LIMIT, keys)
+    Ok(tokio::time::timeout(limit, keys)
         .await
         .map_err(|_| SessionError::StoreTimedOut)??)
 }

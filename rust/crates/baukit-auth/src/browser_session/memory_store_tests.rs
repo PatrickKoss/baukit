@@ -21,6 +21,8 @@ pub(super) struct MemoryStore {
     pub(super) rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
     /// Fails that many commits of a new session row.
     pub(super) failing_commits: Arc<AtomicUsize>,
+    /// Fails that many reads of the row of a cookie.
+    pub(super) failing_reads: Arc<AtomicUsize>,
     /// Reports that many commits of a new session row as failed although they go through.
     pub(super) lost_commits: Arc<AtomicUsize>,
     /// Never answers that many commits of a new session row, and does not store them either.
@@ -79,6 +81,7 @@ impl MemoryStore {
         Ok(Self {
             rows,
             failing_commits: Arc::default(),
+            failing_reads: Arc::default(),
             lost_commits: Arc::default(),
             hanging_commits: Arc::default(),
             slow_commits: Arc::default(),
@@ -129,6 +132,7 @@ impl MemoryStore {
             working: guard.clone(),
             guard,
             failing_commits: Arc::clone(&self.failing_commits),
+            failing_reads: Arc::clone(&self.failing_reads),
             lost_commits: Arc::clone(&self.lost_commits),
             hanging_commits: Arc::clone(&self.hanging_commits),
             slow_commits: Arc::clone(&self.slow_commits),
@@ -149,6 +153,7 @@ pub(super) struct MemoryTransaction {
     guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
     working: BTreeMap<Uuid, SessionRow>,
     failing_commits: Arc<AtomicUsize>,
+    failing_reads: Arc<AtomicUsize>,
     lost_commits: Arc<AtomicUsize>,
     hanging_commits: Arc<AtomicUsize>,
     slow_commits: Arc<AtomicUsize>,
@@ -254,7 +259,11 @@ impl SessionTransaction for MemoryTransaction {
         &mut self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
-        std::future::ready(Ok(self.working.get(&id).cloned()))
+        std::future::ready(if take_one(&self.failing_reads) {
+            Err(sqlx::Error::WorkerCrashed)
+        } else {
+            Ok(self.working.get(&id).cloned())
+        })
     }
 
     fn lock_timed(

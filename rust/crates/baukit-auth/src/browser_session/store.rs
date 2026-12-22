@@ -10,10 +10,11 @@ use baukit_credential_vault::managed::{
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgExecutor, PgPool};
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
 use super::crypto::SealedTokens;
+use crate::postgres::{PURGE_LIMIT, purged};
 use answers::PostgresAnswers;
 use pooled_transaction::{PooledTransaction, SILENT_BACKEND, answered};
 use session_locks::{lock_sessions, try_lock_sessions};
@@ -800,9 +801,10 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
         let pool = pool.clone();
         async move {
             let before = cutoff(now, ENDED_SESSION_RETENTION);
-            purge_families(&pool, before, PURGE_BATCH)
-                .await
-                .map(|purged| purged.batch(PURGE_BATCH))
+            let mut connection = pool.acquire().await?;
+            let purge = purge_families(&mut *connection, before, PURGE_BATCH);
+            let answer = timeout(PURGE_LIMIT, purge).await.ok();
+            purged(connection, answer).map(|families| families.batch(PURGE_BATCH))
         }
     })
 }
@@ -828,9 +830,17 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
 /// Erase one subject per transaction: two in one transaction can deadlock with a login that
 /// replaces a session of the one with a session of the other.
 ///
+/// When the erasure commits by itself, it waits at most 20 seconds for each lock and 25 seconds for
+/// each answer of the database. In a transaction of the caller it sets no limit, and that
+/// transaction's own settings apply.
+///
 /// # Errors
 ///
-/// Returns any database error unchanged.
+/// Returns any database error unchanged. SQLSTATE 55P03 means that a lock took too long. The
+/// erasure deleted nothing then, and the caller can repeat it on the same connection.
+/// [`sqlx::Error::Io`] means that the database did not answer, so nobody knows whether the erasure
+/// committed. A `&mut PgConnection` still has a statement in flight then. Close it and repeat the
+/// erasure on a new one. On a pool the erasure takes care of its connection.
 pub async fn erase_subject_browser_sessions(
     target: impl SessionErasureTarget,
     subject: &str,

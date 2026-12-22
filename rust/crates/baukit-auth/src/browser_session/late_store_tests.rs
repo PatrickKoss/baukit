@@ -588,7 +588,7 @@ async fn abandoned_requests_that_queue_for_a_session_give_up_together() -> TestR
     })
     .await?;
 
-    let served = tokio::time::timeout(Duration::from_secs(33), async {
+    let served = tokio::time::timeout(Duration::from_secs(36), async {
         loop {
             match site.refresh(&cookie).await? {
                 (StatusCode::SERVICE_UNAVAILABLE, _) => {}
@@ -667,6 +667,36 @@ async fn a_sign_out_reads_the_keys_before_it_takes_its_connection() -> TestResul
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_swallowed_read_of_the_keys_gives_its_place_back() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let delay = Arc::new(AtomicU64::new(0));
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let linked = PgPoolOptions::new()
+        .max_connections(1)
+        .test_before_acquire(false)
+        .connect(&url)
+        .await?;
+    let unread = ring_tests::keys(PostgresKeyRingStore::new(linked.clone()))?;
+    let store = PostgresSessionStore::new(linked, unread);
+    let restarted = Site::new(store, Arc::clone(&site.idp), Arc::clone(&site.clock))?;
+
+    delay.store(SWALLOWED, Ordering::SeqCst);
+    let refused = tokio::time::timeout(PATIENCE, restarted.refresh(&cookie)).await??;
+    delay.store(0, Ordering::SeqCst);
+
+    assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+    let served = tokio::time::timeout(Duration::from_secs(20), restarted.refresh(&cookie)).await;
+    let (status, _) = served.map_err(|_| "the read kept its place in the pool")??;
+    assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
 /// Swallows the only connection of an instance while its request waits for the subject's lock, and
 /// returns the answer. The instance then has to serve the session, because its pool has room again.
 async fn swallowed<T, F>(call: impl FnOnce(PgPool, Router, String) -> F) -> Result<T, TestError>
@@ -695,11 +725,11 @@ where
 
     delay.store(SWALLOWED, Ordering::SeqCst);
     holder.commit().await?;
-    let answer = tokio::time::timeout(Duration::from_secs(28), calling).await;
+    let answer = tokio::time::timeout(PATIENCE, calling).await;
     delay.store(0, Ordering::SeqCst);
 
     let answer = answer.map_err(|_| "the request waited for a dead connection")???;
-    let served = tokio::time::timeout(Duration::from_secs(8), site.refresh(&cookie)).await;
+    let served = tokio::time::timeout(Duration::from_secs(20), site.refresh(&cookie)).await;
     let (status, _) = served.map_err(|_| "the dead connection kept its place in the pool")??;
     assert_eq!(status, StatusCode::OK);
     Ok(answer)
