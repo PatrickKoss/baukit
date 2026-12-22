@@ -15,6 +15,9 @@ LINK = Path("crates/baukit-suite/src/services/link.rs")
 SUITE_STORE = Path("crates/baukit-suite/src/adapters/postgres/mod.rs")
 SESSION = Path("crates/baukit-auth/src/browser_session/service/rotation.rs")
 JOBS_FILES = (JOBS / "store.rs", JOBS / "store/lease.rs")
+KERNEL = Path("crates/baukit-erasure/src/kernel.rs")
+SCOPED_WRITES = Path("crates/baukit-erasure/src/postgres/scoped.rs")
+RUNNER = JOBS / "runner/attempt.rs"
 
 
 def scrubbed_env() -> dict[str, str]:
@@ -117,7 +120,16 @@ class TraceE2eRevertTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rust = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.rust)
-        for relative in (*JOBS_FILES, SESSION, PLAN, LINK, SUITE_STORE):
+        for relative in (
+            *JOBS_FILES,
+            RUNNER,
+            SESSION,
+            PLAN,
+            LINK,
+            SUITE_STORE,
+            KERNEL,
+            SCOPED_WRITES,
+        ):
             target = self.rust / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "rust" / relative, target)
@@ -130,6 +142,9 @@ class TraceE2eRevertTest(unittest.TestCase):
             reverted = (self.rust / relative).read_text()
             self.assertIn("attempts = $", original)
             self.assertNotIn("attempts = $", reverted)
+        deadline = "timeout_at(expires_at, renewal)"
+        self.assertIn(deadline, (ROOT / "rust" / RUNNER).read_text())
+        self.assertNotIn(deadline, (self.rust / RUNNER).read_text())
         self.assertEqual((self.rust / SESSION).read_text(), (ROOT / "rust" / SESSION).read_text())
 
     def test_bff_revert_awaits_the_refresh_inline(self) -> None:
@@ -161,6 +176,19 @@ class TraceE2eRevertTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertNotIn(stored, (self.rust / LINK).read_text())
         self.assertNotIn(guard, (self.rust / SUITE_STORE).read_text())
+
+    def test_erasure_reverts_trust_a_bare_404_and_drop_the_subject_lock_of_a_request(self) -> None:
+        for revert, source, fixed in (
+            ("erasure-any-not-found", KERNEL, "if status == NOT_FOUND && body_says_missing {\n"),
+            ("erasure-lock-free-guard", SCOPED_WRITES, "advisory_xact_lock"),
+        ):
+            with self.subTest(revert=revert):
+                code, output = run("revert", revert, str(self.rust))
+                self.assertEqual(code, 0, output)
+                original = (ROOT / "rust" / source).read_text()
+                self.assertLess(
+                    (self.rust / source).read_text().count(fixed), original.count(fixed)
+                )
 
     def test_revert_fails_when_the_fixed_code_moved(self) -> None:
         (self.rust / SESSION).write_text("fn refresh() {}\n")
@@ -194,9 +222,20 @@ class TraceE2eFixtureTest(unittest.TestCase):
                 f"baukit new tvx --backend --worker --web --auth oidc --dir {self.parent} "
                 f"--baukit-path {ROOT / 'rust'}",
                 f"corepack pnpm --dir {web} install --frozen-lockfile",
+                f"corepack pnpm --dir {web} build",
                 f"corepack pnpm --dir {web} exec playwright install chromium",
             ],
         )
+
+    def test_a_port_offset_reaches_every_generated_product(self) -> None:
+        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", TRACE_E2E_PORT_OFFSET="1500")
+        for command in ("fixture", "platform-fixture", "backend-fixture"):
+            code, output = run(command, str(self.parent), f"tvx-{command}", env=env)
+            self.assertEqual(code, 0, output)
+        products = [call for call in self.tools.calls() if call.startswith("baukit new ")]
+        self.assertEqual(len(products), 3, products)
+        for call in products:
+            self.assertIn(" --port-offset 1500 ", call)
 
     def test_fixture_leaves_the_shared_cli_build_alone(self) -> None:
         env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_BUILD_FAILS="1")
@@ -255,22 +294,34 @@ class TraceE2eImageCacheTest(unittest.TestCase):
         self.fixture.mkdir()
         write_compose(self.fixture)
 
-    def cache_prefixes(self, *revert: str) -> list[str]:
+    def override_values(self, key: str, scenario: str, *revert: str) -> set[str]:
         out = self.tools.root / f"out-{'-'.join(revert) or 'fixed'}"
         env = self.tools.env(TRACE_E2E_PROJECT="tvx-e2e")
-        code, output = run("run", str(self.fixture), str(out), "stack", *revert, env=env)
+        code, output = run("run", str(self.fixture), str(out), scenario, *revert, env=env)
         self.assertEqual(code, 2, output)
-        override = (out / "compose.override.yaml").read_text()
-        return [
-            line.split(":", 1)[1].strip()
-            for line in override.splitlines()
-            if "CARGO_TARGET_CACHE_PREFIX" in line
-        ]
+        lines = (line.strip() for line in (out / "compose.override.yaml").read_text().splitlines())
+        return {line.split(":", 1)[1].strip() for line in lines if line.startswith(f"{key}:")}
 
-    def test_each_variant_builds_in_its_own_target_cache(self) -> None:
-        self.assertEqual(self.cache_prefixes(), ["tvx-e2e-fixed"] * 4)
+    def test_variants_share_the_cache_and_build_baukit_from_their_own_paths(self) -> None:
+        backend = self.fixture / "backend"
+        backend.mkdir()
+        manifest = f'baukit-jobs = {{ path = "{ROOT}/rust/crates/baukit-jobs" }}\n'
+        (backend / "Cargo.toml").write_text(manifest)
+        for revert, context in (
+            ((), "backend"),
+            (("joblease-attempt",), "backend-joblease-attempt"),
+        ):
+            with self.subTest(revert=revert):
+                self.assertEqual(
+                    self.override_values("CARGO_TARGET_CACHE_PREFIX", "f05", *revert), {"tvx-e2e"}
+                )
+                self.assertEqual(self.override_values("BACKEND_CONTEXT", "f05", *revert), {context})
+        self.assertEqual((backend / "Cargo.toml").read_text(), manifest)
+        reverted = (self.fixture / "backend-joblease-attempt/Cargo.toml").read_text()
+        self.assertIn(f"{ROOT}/rust-joblease-attempt/crates/baukit-jobs", reverted)
         self.assertEqual(
-            self.cache_prefixes("bff-inline-refresh"), ["tvx-e2e-bff-inline-refresh"] * 4
+            self.override_values("BAUKIT_DESTINATION", "f05", "joblease-attempt"),
+            {f"{ROOT}/rust-joblease-attempt"},
         )
 
 
@@ -285,6 +336,18 @@ class TraceE2eUsageTest(unittest.TestCase):
             code, output = run("run", fixture, out, "meteor")
         self.assertEqual(code, 2)
         self.assertIn("unknown scenario meteor", output)
+
+    def test_a_revert_of_another_scenario_is_a_usage_error(self) -> None:
+        with tempfile.TemporaryDirectory() as fixture, tempfile.TemporaryDirectory() as out:
+            code, output = run("run", fixture, out, "sync", "joblease-attempt")
+        self.assertEqual(code, 2)
+        self.assertIn("revert joblease-attempt belongs to scenario f05", output)
+
+    def test_a_browser_scenario_without_a_built_web_app_is_a_setup_error(self) -> None:
+        with tempfile.TemporaryDirectory() as fixture, tempfile.TemporaryDirectory() as out:
+            code, output = run("run", fixture, out, "refresh-cancel", "bff-inline-refresh")
+        self.assertEqual(code, 2)
+        self.assertIn("web/dist is missing", output)
 
 
 class TraceE2ePlatformTest(unittest.TestCase):
@@ -335,6 +398,12 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertIn("TVP_APP__PLATFORM_HUB__IDENTITY_DOMAIN:", api)
         self.assertIn("HUB_LISTEN: 127.0.0.1:8097", hub)
         self.assertIn("network_mode: service:trace-net", hub)
+
+    def test_the_api_of_a_linked_product_gets_its_peer_in_every_scenario(self) -> None:
+        self.assertNotIn("SUITE_LINK_SETTINGS", self.override("two-workers"))
+        (self.tools.root / "tvp-app-peer").mkdir()
+        api = self.override("f05").split("  trace-api:")[1].split("  trace-worker-1:")[0]
+        self.assertIn("SUITE_LINK_SETTINGS:", api)
 
     def test_other_scenarios_keep_the_api_standalone(self) -> None:
         self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
@@ -486,13 +555,18 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         self.fixture.mkdir()
 
     def gate(self, services: tuple[str, ...], collected: str, status: int = 0) -> tuple[int, str]:
+        return self.scenario(services, collected, status, "fixture-gate")
+
+    def scenario(
+        self, services: tuple[str, ...], collected: str, status: int, *scenario: str
+    ) -> tuple[int, str]:
         write_compose(self.fixture, services)
         env = self.tools.env(
             BAUKIT_BIN=str(self.tools.bin / "baukit"),
             FAKE_COLLECT=collected,
             FAKE_COLLECT_STATUS=str(status),
         )
-        return run("run", str(self.fixture), str(self.tools.root / "out"), "fixture-gate", env=env)
+        return run("run", str(self.fixture), str(self.tools.root / "out"), *scenario, env=env)
 
     def test_a_backend_without_workers_needs_only_syncpull(self) -> None:
         code, output = self.gate(TRACED[:2], "ok out/SyncPull/part-0.ndjson")
@@ -511,7 +585,7 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
 
     def test_a_backend_with_workers_needs_joblease_too(self) -> None:
         code, output = self.gate(TRACED, "ok out/SyncPull/part-0.ndjson")
-        self.assertEqual(code, 1, output)
+        self.assertEqual(code, 3, output)
         self.assertIn("collect accepted no JobLease trace", output)
         accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
         code, output = self.gate(TRACED, accepted)
@@ -519,12 +593,71 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
 
     def test_a_rejected_trace_fails_and_prints_the_first_unmatched_line(self) -> None:
         rejected = (
-            "ok out/JobLease/part-0.ndjson\nFAIL out/SyncPull/part-0.ndjson\n"
+            "ok out/JobLease/part-0.ndjson\n"
+            "FAIL  out/SyncPull/part-0.ndjson: expected accepted, got rejected at line 3\n"
             'line 3: {"event":"Write"}'
         )
         code, output = self.gate(TRACED, rejected, status=1)
-        self.assertEqual(code, 1, output)
+        self.assertEqual(code, 4, output)
         self.assertIn('line 3: {"event":"Write"}', output)
+
+    def test_a_collect_without_a_verdict_is_a_setup_error(self) -> None:
+        for collected in (
+            "trace-check.sh failed without a verdict",
+            "FAIL  out/JobLease/part-0.ndjson: expected accepted, got timeout after 60s",
+        ):
+            with self.subTest(collected=collected):
+                self.assertEqual(self.gate(TRACED, collected, status=1)[0], 2)
+
+    def test_a_scenario_whose_fault_never_happened_fails_with_good_traces(self) -> None:
+        code, output = self.scenario(TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05")
+        self.assertEqual(code, 1, output)
+        self.assertIn("result=the scenario failed", output)
+
+    def test_a_revert_passes_only_when_its_own_model_rejects_a_trace(self) -> None:
+        verdict = "FAIL  out/{}/part-0.ndjson: expected accepted, got {}"
+        backend = self.fixture / "backend"
+        backend.mkdir()
+        (backend / "Cargo.toml").write_text(f'path = "{ROOT}/rust/crates/baukit-jobs"\n')
+        (self.tools.bin / "rsync").unlink()
+        for collected, status, expected in (
+            (verdict.format("JobLease", "rejected at line 2"), 1, 0),
+            (verdict.format("SyncPull", "rejected at line 2"), 1, 4),
+            (verdict.format("JobLease", "timeout after 60s"), 1, 2),
+            ("ok out/JobLease/part-0.ndjson", 0, 1),
+        ):
+            with self.subTest(collected=collected):
+                code, output = self.scenario(TRACED, collected, status, "f05", "joblease-attempt")
+                self.assertEqual(code, expected, output)
+
+    def test_a_revert_that_goes_unnoticed_differs_from_one_without_a_trace(self) -> None:
+        backend = self.fixture / "backend"
+        backend.mkdir()
+        (backend / "Cargo.toml").write_text(f'path = "{ROOT}/rust/crates/baukit-auth"\n')
+        dist = self.fixture / "web/dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").touch()
+        self.tools.replace(
+            "docker",
+            GATE_DOCKER + 'case "$*" in *logs*) echo releasing the held refresh answer ;; esac\n',
+        )
+        (self.tools.bin / "rsync").unlink()
+        for model, expected in (("BffSessionFamily", 5), ("JobLease", 3)):
+            with self.subTest(model=model):
+                collected = f"ok out/{model}/part-0.ndjson"
+                code, output = self.scenario(
+                    TRACED, collected, 0, "refresh-cancel", "bff-inline-refresh"
+                )
+                self.assertEqual(code, expected, output)
+
+    def test_a_failed_scenario_keeps_the_service_logs_and_the_browser_report(self) -> None:
+        report = self.fixture / "web/test-results/spec"
+        report.mkdir(parents=True)
+        (report / "trace.zip").touch()
+        self.scenario(TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05")
+        kept = list(self.tools.root.glob("**/test-results/spec/trace.zip"))
+        self.assertEqual(len(kept), 2, kept)
+        self.assertEqual(len(list(self.tools.root.glob("**/services.log"))), 1)
 
 
 if __name__ == "__main__":
