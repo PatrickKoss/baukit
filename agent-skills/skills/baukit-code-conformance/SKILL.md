@@ -29,6 +29,35 @@ Reviewers reject the whole change for any of these:
   bug, `let _ =`, `.ok()` that drops an error, `if let Some(x) = ... {}` with no `else`.
 - Moving code into `#[cfg(test)]` or a test file to dodge a production lint.
 - Raising a number in `baukit-check.toml` without a listed suppression that justifies it.
+- Setting a `level` to `report` or `off`, or adding an `exclude` path, without a yes from a person.
+
+## When a finding is false
+
+A finding is false when the danger the rule guards against cannot happen in this code. It is not false
+because the fix is long, the code is old, or tests pass.
+
+1. Read what the rule protects, in this skill and in `<baukit>/docs/guide/cli.md#baukit-check`.
+2. Find the fact that rules the danger out, and check it in the code or the deployment. For `proto-sql-lease`
+   that can be "`reserved_until` is only shown to the customer, and no worker claims a row". If you cannot
+   point at such a fact, the finding is true: fix the code.
+3. Use a key that states the fact if there is one, such as `[patterns.global-tables]` for a table without
+   owners or `[docs] waivers` for a doc.
+4. Else, in a check with shared settings such as `protocols`, add one waiver for that rule and target:
+
+   ```toml
+   [[protocols.waivers]]
+   rule = "proto-sql-lease"
+   table = "seats"
+   reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
+   ```
+
+   `baukit check` fails on a waiver without a reason and on one that matches no finding.
+5. Name each waiver and its fact in your final message.
+6. If the rule is wrong for every product, say so there too, so that someone fixes it in baukit.
+
+For clippy, eslint and `patterns`, the exception is a suppression with its reason in the code. It raises a
+number in `[suppressions.max]`, so ask a person first. If a check has no fitting key at all, report the false
+finding with file and line, and leave the check red. `<baukit>/docs/guide/check-settings.md` lists every key.
 
 ## `baukit check` rules
 
@@ -275,5 +304,5 @@ split it first.
 
 When your fix removes suppressions, `baukit check suppressions` prints `lower max to N`. Run
 `baukit check suppressions --update` and commit the lower `baukit-check.toml`. The command never raises a
-value. If you must add a suppression, raise its max by exactly one in the same commit and list the
+value. If a person agreed to a suppression, raise its max by exactly one in the same commit and list the
 suppression, its file:line and its reason in the change description.
