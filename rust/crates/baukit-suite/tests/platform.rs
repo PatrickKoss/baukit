@@ -825,7 +825,7 @@ mod postgres {
     }
     /// P-08: random store sequences leave memory and PostgreSQL with the same
     /// snapshot, and neither revision ever decreases.
-    /// Guards: baukit_suite::platform::postgres::PostgresEntitlementCache::store_in_transaction
+    /// Guards: baukit_suite::platform::postgres::PostgresEntitlementCache::upsert_in_transaction
     /// Mutant: crates/baukit-suite/src/platform/postgres.rs: `platform_entitlement_cache.revision < EXCLUDED.revision` -> `platform_entitlement_cache.revision <> EXCLUDED.revision`
     #[tokio::test]
     #[ignore = "requires Docker PostgreSQL"]
@@ -1316,10 +1316,10 @@ async fn hub_free_fallback_maps_only_absent_and_inactive_and_keeps_revision_curs
             .expect("free after expiry")
             .expect("snapshot");
         assert_eq!(free.tier, "free");
-        assert_eq!(free.revision, 12);
+        assert_eq!(free.revision, 13);
         assert_eq!(free.valid_until, 100 + FREE_CACHE_TTL_SECONDS);
         cache
-            .store(&snapshot(11, 500))
+            .store(&snapshot(12, 500))
             .await
             .expect("stale grant ignored");
         assert!(

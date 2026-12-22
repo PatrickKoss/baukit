@@ -18,6 +18,8 @@ mod peer_breaker;
 mod platform;
 #[cfg(feature = "platform")]
 mod platform_custom_inbox;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_free_answers;
 #[cfg(feature = "platform")]
 mod platform_hub;
 #[cfg(feature = "platform")]
