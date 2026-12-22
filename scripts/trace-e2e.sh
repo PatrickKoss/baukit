@@ -501,6 +501,13 @@ started_services() { traced_services | grep -v '^trace-migrate$'; }
 workers() { traced_services | grep -c '^trace-worker-' || true; }
 has_auth() { grep -q '^  keycloak:' "$FIXTURE/compose.yaml"; }
 
+keycloak_service() {
+  printf '  keycloak:\n    healthcheck:\n      retries: %s\n' "$KEYCLOAK_HEALTH_RETRIES"
+  [ "$SCENARIO" != suite-link ] \
+    || printf '    volumes:\n      - %s/keycloak/realm.json:/opt/keycloak/data/import/%s-realm.json:ro\n' \
+      "$FIXTURE-peer" "$APP-peer"
+}
+
 # A revert builds from its own paths, backend-REVERT and rust-REVERT, so cargo gives its baukit crates their
 # own package ids. Every variant can then share one target cache and compile only baukit again. With equal
 # paths cargo would judge freshness by mtime and reuse the crates of the variant built before.
@@ -546,7 +553,7 @@ prepare() {
       [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
     printf '  postgres:\n    ports: !override\n      - 127.0.0.1::5432\n'
-    ! has_auth || printf '  keycloak:\n    healthcheck:\n      retries: %s\n' "$KEYCLOAK_HEALTH_RETRIES"
+    ! has_auth || keycloak_service
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
     [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
     [ "$SCENARIO" != membership-cache ] || membership_hub_service
@@ -1096,8 +1103,6 @@ suite_peer_services() {
   local prefix database
   prefix=$(printf '%s' "$APP-peer" | tr 'a-z-' 'A-Z_')
   database="postgres://app:app@postgres:5432/${DATABASE}_peer"
-  printf '  keycloak:\n    volumes:\n      - %s/keycloak/realm.json:/opt/keycloak/data/import/%s-realm.json:ro\n' \
-    "$FIXTURE-peer" "$APP-peer"
   printf '  trace-net:\n    ports:\n      - 127.0.0.1:%s:%s\n' "$SUITE_PEER_PORT" "$SUITE_PEER_PORT"
   printf '  peer-migrate:\n    profiles: [peer]\n'
   suite_peer_build migrate
