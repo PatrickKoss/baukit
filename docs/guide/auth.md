@@ -181,6 +181,39 @@ sign in many times from one address pass.
 Erasure and cleanup are wired too. `PostgresProfileErasure` deletes the subject's session rows, and
 the daily [maintenance run](jobs.md#one-run-for-every-purge) deletes ended sessions and old API tokens.
 
+### Sessions during a database outage
+
+The IdP accepts each refresh token once, so a new one that the API cannot store costs the user the
+session. The API therefore reserves the session in PostgreSQL before it calls the IdP, keeps the new
+token in memory when the commit fails, and tries for 5 minutes to store it. Requests of the session
+answer `503` meanwhile and keep the cookie. A commit that hangs answers after 7.5 seconds.
+
+Another instance may only use the old token when the first one is gone. It takes over once the owner
+left 7 requests of the session in a row unanswered while the database took their writes:
+
+| Browser asks every | Session answers `503` after a crash for |
+|---|---|
+| 2 seconds, what `Retry-After: 1` gives | about 14 seconds |
+| 5 seconds | about 35 seconds |
+| 15 seconds | about 105 seconds |
+
+This needs a process that dies during its IdP call or while it waits to store a token.
+
+Users still sign in again in these cases:
+
+- The process dies after the IdP answered and before the token is stored. On a normal stop the generated
+  API waits for the tokens within its drain budget. Your own binary does it with
+  `state.pending_rotations().stored()`.
+- The database is away for more than 5 minutes after the refresh, or goes away more than twice while a
+  request of the session waits.
+- One instance alone cannot reach the database while others can. They take it for dead.
+- Its pool has fewer than 3 connections, or product queries hold every connection of the pool. The owner
+  needs one to answer.
+- A failover to an asynchronous replica loses the reservation or the stored token.
+
+Give the pool of the API at least 3 connections. When a commit hangs without an end, a process with a pool
+of 10 leaves at most 16 more server connections behind, so size `max_connections` of PostgreSQL for that.
+
 ### Chart values
 
 The `baukit-app` chart turns the settings into environment variables. Its defaults, from
