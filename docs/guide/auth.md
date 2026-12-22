@@ -205,7 +205,11 @@ Users still sign in again in these cases:
   to an instance whose round trip to the database takes 500 milliseconds or more. Above 100, an instance
   whose connections the database closed stands one outage and not two.
 - Its pool has a single connection, or product queries keep the owner waiting for a connection for more
-  than about 8 seconds. The owner needs one to answer.
+  than about 8 seconds, or more than the pool's `acquire_timeout` if that is shorter (5 seconds by
+  default). The owner needs one to answer, and after `acquire_timeout` it queues again at the back.
+- Three connections go silent in the middle of an answer within 15 minutes. The instance then borrows no
+  connection for its answers until 15 minutes after the first of them, unless PostgreSQL answers on one
+  earlier.
 - The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
   hands them out one after the other. The owner needs a second for each.
 - A failover to an asynchronous replica loses the reservation or the stored token.

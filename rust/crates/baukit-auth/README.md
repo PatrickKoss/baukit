@@ -827,7 +827,11 @@ those. These cases can still sign a user out:
 - a third outage, or a second one for such a far owner
 - an owner that alone cannot reach the database in time
 - product queries that keep the owner waiting for a connection for more than
-  about 8 seconds, or for longer than the pool's `acquire_timeout`
+  about 8 seconds, or more than the pool's `acquire_timeout` if that is shorter
+  (5 seconds by default), because the owner then queues again at the back
+- three connections that go silent in the middle of an answer within 15 minutes.
+  The instance then borrows no connection for its answers until 15 minutes after
+  the first of them, unless PostgreSQL answers on one earlier
 - a pool of one connection
 - a network that drops several idle connections of the pool without a reset
 - a failover to an asynchronous replica that loses the reservation or the token
