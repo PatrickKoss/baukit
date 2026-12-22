@@ -55,6 +55,8 @@ mod data_subject;
 mod data_subject_conformance;
 mod dependency_readiness;
 mod differential;
+#[cfg(feature = "platform-conformance")]
+mod entitlement_cache_conformance;
 mod erasure;
 mod fault;
 #[cfg(test)]
@@ -160,6 +162,11 @@ pub use dependency_readiness::{
 pub use differential::{
     DifferentialConfig, DifferentialError, DifferentialRng, DifferentialSubject, DivergentStep,
     assert_differential, check_differential,
+};
+#[cfg(feature = "platform-conformance")]
+pub use entitlement_cache_conformance::{
+    EntitlementCacheConformanceError, assert_entitlement_cache_conformance,
+    check_entitlement_cache_conformance,
 };
 pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
