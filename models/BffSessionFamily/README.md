@@ -94,7 +94,7 @@ family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp
 | `BffSessionFamily_failed_commit_current.cfg` | violation of `HonestNeverLoggedOut`: a commit that fails and is retried without a reservation (`Design = "unreserved"`) |
 | `BffSessionFamily_failed_commit_fixed.cfg` | pass: every invariant with `CommitFails`, `ResponseLoss` and `GraceCanLapse` on |
 | `BffSessionFamily_one_look_current.cfg` | violation of `HonestNeverLoggedOut`: a request that waited treats its cookie as one that just arrived (`Design = "one_look"`) |
-| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut` |
+| `BffSessionFamily_crash_fixed.cfg` | pass: the same with `ProcessDies`, `CapCanLapse` and `CopiedCookies` on, without `HonestNeverLoggedOut`. `VIEW Relevant` drops values that no action reads any more, which keeps it at a few seconds |
 | `BffSessionFamily_outages_fixed.cfg` | pass: `HonestNeverLoggedOut` and `LiveOwnerKeepsHead` with two outages of any length and `AnswerTicks = 1`. Three outages in one challenge fail. With 2 ticks one outage passes and two fail, and with 3 ticks one fails |
 | `BffSessionFamily_dead_owner_fixed.cfg` | pass: `DeadOwnerIsReplaced` with `ProcessDies` and an outage. Two rows and `Window = 3` keep it at half a minute |
 | `residual/LostResponse.cfg` | violation of `HonestNeverLoggedOut`, not run in CI (see below) |
@@ -194,7 +194,7 @@ What is still a residual:
   directory.
 - Once the browser has used a newer cookie, the old one revokes the family, as reuse detection intends.
   `previous_cookie_after_the_head_was_used_still_revokes_the_family` checks this. A late response that puts an
-  old cookie back after a newer one was used, or sent in a refresh that is still retried, therefore logs the
+  old cookie back after a newer one was used, or sent in a refresh that still waits or retries, therefore logs the
   browser out. `LateDelivery` leaves it out.
 - Somebody who copied the old cookie can refresh with it until a newer cookie is used or the cap passes.
 

@@ -103,6 +103,16 @@ vars == <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked, lock,
           staleAccess, gone, left, presented, pending, storedAfterEnd,
           nextFam, away, outages, window, age, waited>>
 
+\* VIEW of the large configurations: no action reads the cookie that an ended
+\* request brought, or a new token that is stored or given up.
+Relevant ==
+    <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked, lock, cookie,
+      pc, loggedOut, accessAfterRevoke, grants, ending, pending, database,
+      challenge,
+      [t \in Tabs |-> IF pc[t] = "idle" THEN 0 ELSE presented[t]],
+      [t \in Tabs |-> IF pc[t] \in {"rotated", "detached", "retrying"}
+                      THEN newTok[t] ELSE 0]>>
+
 Init ==
     /\ idpCur = 1
     /\ idpRevoked = FALSE
@@ -485,7 +495,7 @@ LateDelivery(k) ==
     /\ k <= nrows
     /\ k # cookie
     /\ \A j \in (k + 1)..nrows : ~used[j]
-    /\ \A t \in Tabs : pc[t] = "retrying" => presented[t] <= k
+    /\ \A t \in Tabs : pc[t] \in {"waiting", "retrying"} => presented[t] <= k
     /\ cookie' = k
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
                    lock, pc, newTok, loggedOut, accessAfterRevoke, rotation,
