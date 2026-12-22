@@ -4046,6 +4046,28 @@ if (useCcache) {
   }
 }
 
+=== 761 mobile/scripts/qa/build-dependencies.sh
+# shellcheck shell=bash
+
+native_build_lock_seconds=3600
+
+take_native_build_lock() {
+  local lock="${root:?}/mobile/.qa/native-build.lock"
+  mkdir -p "${lock%/*}"
+  exec 8>>"$lock"
+  python3 "$root/mobile/scripts/qa/android-host-lock.py" lock 8 "$lock" "$native_build_lock_seconds" </dev/null
+}
+
+qa_install_dependencies() {
+  if [[ -z "${BAUKIT_GATE_STEP:-}" ]]; then
+    corepack pnpm --dir "$root/mobile" install --frozen-lockfile
+    return
+  fi
+  pnpm_config_verify_deps_before_run=error corepack pnpm --dir "$root/mobile" exec node -e '' && return
+  echo "qa: gate step $BAUKIT_GATE_STEP does not install, and mobile/node_modules is missing or older than mobile/pnpm-lock.yaml. Run 'sh scripts/quality-gate.sh --step mobile-install' first" >&2
+  return 1
+}
+
 === 685 mobile/scripts/qa/default-build-variant.py
 """Print the default variant of Android and iOS QA builds, release or debug, for a package.json.
 
@@ -4351,7 +4373,7 @@ case "$action" in
     ;;
 esac
 
-=== 2821 mobile/scripts/qa/local.sh.example
+=== 3127 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -4384,6 +4406,10 @@ esac
 # qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
 # qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
+#
+# qa_install_dependencies replaces the install before a native build. The gate sets BAUKIT_GATE_STEP in its steps, and
+# there the default only checks that mobile-install ran. Do not install in your hook either while it is set, because a
+# second install replaces patched packages that other steps read.
 #
 # Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
 # for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
