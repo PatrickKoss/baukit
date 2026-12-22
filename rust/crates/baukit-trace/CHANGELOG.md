@@ -9,6 +9,9 @@ All notable changes to `baukit-trace` are documented here.
 - `NdjsonFileSink` writes a line with a fixed text and its first error to stderr when it loses an event.
   Before, only `finish` returned the error, which a service never calls.
 
+- `TraceError::InvalidKey` and `InvalidName` hold a `TextFault`, the kind of fault and its byte position,
+  instead of the rejected text. The text can be personal data, and the sink prints its first error to stderr.
+
 ### Added
 
 - `report_lost_events(reason)` writes the same line for traced code that drops an event before the sink sees it. `trace-e2e.sh` fails a run whose service logs hold it.

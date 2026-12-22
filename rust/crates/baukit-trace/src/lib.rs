@@ -26,7 +26,7 @@ pub use assert::{
 };
 pub use clock::{LamportClock, SeqCounter};
 pub use encode::encode_line;
-pub use error::TraceError;
+pub use error::{TextFault, TraceError};
 pub use record::TraceRecord;
 pub use sink::{
     NdjsonFileSink, NoopTraceSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink,

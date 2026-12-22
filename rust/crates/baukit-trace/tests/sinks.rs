@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use baukit_trace::{
     LamportClock, NdjsonFileSink, NoopTraceSink, SelectedTraceSink, SeqCounter, TraceError,
-    TraceRecord, TraceRun, TraceSink,
+    TraceRecord, TraceRun, TraceSink, encode_line,
 };
 
 fn run(seed: u64) -> Result<TraceRun, TraceError> {
@@ -45,6 +45,43 @@ fn trace_run_rejects_path_like_test_names() {
             matches!(TraceRun::new(bad, 1), Err(TraceError::InvalidName { .. })),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn an_invalid_key_or_name_is_described_without_its_text() {
+    let secret = "jo@example.org";
+    let of = |record: TraceRecord| encode_line(1, 1, &record).unwrap_err();
+    let cases = [
+        (
+            of(TraceRecord::new("JobLease", "w1", "Claim").arg(format!("{secret} x"), 1)),
+            "invalid key, the character at byte 14 is not allowed: \
+             keys are printable ASCII without space, quote or backslash",
+        ),
+        (
+            of(TraceRecord::new("JobLease", "w1", "Claim").arg("", 1)),
+            "invalid key, it is empty: keys are printable ASCII without space, quote or backslash",
+        ),
+        (
+            of(TraceRecord::new(secret, "w1", "Claim")),
+            "invalid model, the character at byte 2 is not allowed",
+        ),
+        (
+            of(TraceRecord::new("JobLease", "w1", "1Claim")),
+            "invalid event, the character at byte 0 is not allowed",
+        ),
+        (
+            of(TraceRecord::new("JobLease", "", "Claim")),
+            "invalid node, it is empty",
+        ),
+        (
+            TraceRun::new(secret, 1).unwrap_err(),
+            "invalid test, the character at byte 2 is not allowed",
+        ),
+    ];
+    for (error, message) in cases {
+        assert_eq!(error.to_string(), message);
+        assert!(!format!("{error:?}").contains("jo@"), "{error:?}");
     }
 }
 
