@@ -54,9 +54,9 @@ expo_android_init() {
   emulator_session="${BAUKIT_GATE_EMULATOR_SESSION:-run-$$-$(date +%s%N)}"
   metro_pid=""
   trap expo_android_cleanup EXIT
-  trap 'expo_android_cleanup; trap - EXIT; exit 129' HUP
-  trap 'expo_android_cleanup; trap - EXIT; exit 130' INT
-  trap 'expo_android_cleanup; trap - EXIT; exit 143' TERM
+  trap 'expo_android_cleanup || true; trap - EXIT; exit 129' HUP
+  trap 'expo_android_cleanup || true; trap - EXIT; exit 130' INT
+  trap 'expo_android_cleanup || true; trap - EXIT; exit 143' TERM
 }
 
 # Invoked indirectly by the traps.
@@ -66,7 +66,7 @@ expo_android_cleanup() {
   if [[ -n "$metro_pid" ]]; then kill -- "-$metro_pid" 2>/dev/null || true; fi
   if [[ -e "$EMULATOR_CONTAINERS/$emulator_session" ]]; then
     # The process that holds the host lock tries again once this run ended.
-    expo_android_stop_containers "$emulator_session" || exit 1
+    expo_android_stop_containers "$emulator_session" || return 1
   elif [[ -n "$emulator_pid" ]]; then
     expo_adb emu kill >/dev/null 2>&1 || true
   fi

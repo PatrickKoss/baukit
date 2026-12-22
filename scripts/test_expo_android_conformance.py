@@ -497,8 +497,17 @@ esac
 
     def test_a_container_that_does_not_stop_keeps_the_host_lock(self) -> None:
         stubborn = Path(f"{self.events}.stubborn")
-        stubborn.touch()
-        self.boot("OK", self.WITHOUT_KVM, self.KILLED_WITH_CLIENT)
+        for name, stop, status in (
+            ("killed", self.KILLED_WITH_CLIENT, -signal.SIGKILL),
+            ("signalled", f"{self.CONTAINER_RUNS}kill -TERM $$\nexit 0\n", 128 + signal.SIGTERM),
+        ):
+            with self.subTest(name):
+                stubborn.touch()
+                run = self.boot("OK", self.WITHOUT_KVM, stop, trap="expo_android_cleanup")
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assert_host_lock_waits_for_the_container(stubborn)
+
+    def assert_host_lock_waits_for_the_container(self, stubborn: Path) -> None:
         deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
         while "command" not in (holder := json.loads(self.host_lock.read_text())):
             self.assertLess(time.monotonic(), deadline, "no command is named")
@@ -545,6 +554,24 @@ esac
         self.assertEqual([path.name for path in self.sessions()], ["s1"])
         Path(f"{self.events}.stubborn").unlink()
         shutil.rmtree(f"{self.events}.containers")
+
+    def test_a_signal_ends_a_run_whose_container_does_not_stop_after_one_cleanup(self) -> None:
+        stubborn = Path(f"{self.events}.stubborn")
+        stubborn.touch()
+        gate = {"BAUKIT_GATE_ANDROID_HOST_LOCK": "held", "BAUKIT_GATE_EMULATOR_SESSION": "s1"}
+        for name in ("SIGHUP", "SIGINT", "SIGTERM"):
+            with self.subTest(name):
+                stopped = self.boot(
+                    "OK",
+                    self.WITHOUT_KVM,
+                    f"{self.CONTAINER_RUNS}kill -{name} $$\nexit 0\n",
+                    trap="expo_android_cleanup",
+                    **gate,
+                )
+                self.assertEqual(stopped.returncode, 128 + signal.Signals[name], stopped.stderr)
+                self.assertEqual(self.events.read_text().count("docker rm "), 1)
+                self.assertEqual([path.name for path in self.sessions()], ["s1"])
+                shutil.rmtree(f"{self.events}.containers")
 
     def await_free_host_lock(self) -> None:
         with self.host_lock.open("a") as lock:
