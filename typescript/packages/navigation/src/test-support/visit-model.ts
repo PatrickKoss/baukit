@@ -32,6 +32,19 @@ const addressOf = ({ path, query }: Page) =>
 const lastIndexWhere = <Item>(items: readonly Item[], test: (item: Item) => boolean) =>
   items.map(test).lastIndexOf(true);
 
+/**
+ * `initialRouteName` puts a first screen below a deep link, although nobody saw it. Expo Router gives
+ * it the parameters of the path.
+ */
+function screensBelow({ path }: Page): readonly Page[] {
+  const id = /^\/library\/(\d+)$/.exec(path)?.[1];
+  return id === undefined ? [] : [{ path: '/library', query: { id } }];
+}
+
+/**
+ * The screens as the user saw them. The model has no screens above the tabs, because a replace there
+ * drops the tabs together with their history.
+ */
 export class VisitModel {
   private readonly visits: Visit[];
   /** The pages that the `Stack` of the section `library` holds. */
@@ -44,11 +57,7 @@ export class VisitModel {
     this.visits = [{ section: sectionOf(page), page }];
     this.remembered.set(sectionOf(page), { ...page });
     if (sectionOf(page) !== LIBRARY) return;
-    this.stack = [page];
-    // `initialRouteName` puts a first screen below a deep link, although nobody saw it. Expo Router
-    // gives it the parameters of the path.
-    const id = /^\/library\/(\d+)$/.exec(page.path)?.[1];
-    if (id !== undefined) this.stack.unshift({ path: '/library', query: { id } });
+    this.stack = [...screensBelow(page), page];
   }
 
   get shown(): string {
@@ -106,11 +115,11 @@ export class VisitModel {
     this.visits.push({ section, page });
   }
 
+  /** A tab exists once, so the same tab with other parameters changes in place. */
   private open(page: Page, adds: boolean): void {
     const section = sectionOf(page);
     const isOpen = this.last.section === section;
     const target = section === LIBRARY ? this.stacked(page, adds && isOpen) : page;
-    // A tab exists once, so the same tab with other parameters changes in place.
     if (isOpen) this.last.page = target;
     else this.visit(section, target);
   }
@@ -136,9 +145,9 @@ export class VisitModel {
     this.last.page = Object.assign(this.stack[below] ?? page, page);
   }
 
+  /** A press on the open section goes to the first screen of its stack. */
   private press(section: string): void {
     if (this.last.section === section) {
-      // A second press on the open section goes to the first screen of its stack.
       if (section !== LIBRARY) return;
       this.stack.length = 1;
       this.last.page = this.topOr('/library');
@@ -160,18 +169,24 @@ export class VisitModel {
     return page;
   }
 
-  /** The visit that Back opens. It skips a visit that would show the open page again. */
+  /**
+   * The visit that Back opens. It skips a visit that would show the open page again, and one whose page
+   * the stack no longer has on top, because the stack showed that page before Back reached the tabs.
+   */
   private earlier(): number | undefined {
     const at = lastIndexWhere(this.visits, (visit) => {
       if (visit === this.last) return false;
       if (visit.section !== this.last.section) return true;
-      // The stack shows a page it holds before Back reaches the tabs, so that visit is over.
       if (visit.section === LIBRARY && visit.page !== this.stack.at(-1)) return false;
       return addressOf(visit.left ?? visit.page) !== this.shown;
     });
     return at === -1 ? undefined : at;
   }
 
+  /**
+   * A visit gets its page back as the user left it. When the stack no longer has that page on top, the
+   * section opens on the page that is.
+   */
   private back(): void {
     if (this.popsStack) {
       this.stack.pop();
@@ -187,7 +202,6 @@ export class VisitModel {
     } else if (this.stack.at(-1) === page) {
       Object.assign(page, left);
     } else {
-      // The stack no longer has that page on top, so the section opens as the user left it.
       this.last.page = this.topOr('/library');
     }
   }
