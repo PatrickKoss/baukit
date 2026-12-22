@@ -3,12 +3,14 @@
 //! A reference model of `job_outbox` runs beside the real `PostgresJobStore`.
 //! `LIVE` jobs sit in the queue at once and three runner slots act on them:
 //! two share worker id `w1`, one is `w2`, the slots of `models/JobLease`.
-//! Transitions are claim, complete, fail, a clock tick of a second or a minute
-//! (a minute passes every lease), and a cancel of any job. A slot that never
-//! acts on its lease stalls. A terminal job is replaced by a new one, up to
-//! `JOBS` per case. After every step each call's result and every row's status,
-//! attempts and cancel flag must match the model. A failure shrinks to the
-//! shortest transition sequence that still diverges.
+//! Transitions are claim, complete, fail, renew, a clock tick of a second or a
+//! minute (a minute passes every lease), and a cancel of any job. A slot that
+//! never acts on its lease stalls. A terminal job is replaced by a new one, up
+//! to `JOBS` per case. The first case is a fixed sequence in which an earlier
+//! attempt completes too late, the others are random. After every step each
+//! call's result and every row's status, attempts and cancel flag must match
+//! the model. A failure of a random case shrinks to the shortest transition
+//! sequence that still diverges.
 //!
 //! With `--features trace-validation` and `BAUKIT_TRACE_DIR` set, each case
 //! writes `JobLease/postgres_state_machine-<case>.ndjson`: its trace file
@@ -52,6 +54,13 @@ const MINUTE_MS: i64 = 60_000;
 /// Model times are milliseconds after this instant; `created_at` orders jobs inside its first second.
 const EPOCH_SECONDS: i64 = 1_900_000_000;
 const START_MS: i64 = 1_000;
+/// Slot 0 completes a job that slot 1 claimed after it, under the same worker id.
+const COMPLETION_BY_AN_EARLIER_ATTEMPT: [Transition; 4] = [
+    Transition::Claim(0),
+    Transition::Tick(MINUTE_MS),
+    Transition::Claim(1),
+    Transition::Complete(0),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
@@ -153,6 +162,17 @@ enum Transition {
 }
 
 impl Model {
+    fn start() -> Self {
+        let mut model = Self {
+            now: START_MS,
+            jobs: Vec::new(),
+            slots: [None; SLOTS],
+            expected: Expected::Nothing,
+        };
+        model.refill();
+        model
+    }
+
     fn refill(&mut self) {
         while self.jobs.len() < JOBS
             && self
@@ -345,14 +365,7 @@ impl ReferenceStateMachine for JobMachine {
     type Transition = Transition;
 
     fn init_state() -> BoxedStrategy<Model> {
-        let mut model = Model {
-            now: START_MS,
-            jobs: Vec::new(),
-            slots: [None; SLOTS],
-            expected: Expected::Nothing,
-        };
-        model.refill();
-        Just(model).boxed()
+        Just(Model::start()).boxed()
     }
 
     fn transitions(_: &Model) -> BoxedStrategy<Transition> {
@@ -404,6 +417,15 @@ fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), Box<dyn
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let fixture = runtime.block_on(baukit_test::start_postgres_with_migrations(migrations))?;
     let pool = runtime.block_on(PgPool::connect(fixture.connection_url()))?;
+    runtime
+        .block_on(run_case(
+            &pool,
+            0,
+            Model::start(),
+            &COMPLETION_BY_AN_EARLIER_ATTEMPT,
+            None,
+        ))
+        .map_err(|error| error.to_string())?;
     let case = Cell::new(0_u64);
     let mut runner = TestRunner::new_with_rng(
         Config {
