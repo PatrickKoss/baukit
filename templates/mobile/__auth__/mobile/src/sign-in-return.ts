@@ -1,7 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 {% if context.pwa and not context.web %}import { Platform } from 'react-native';
 {% endif %}import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
+import {
+  forgetOpenedLink,
+  getOpenedLink,
+  subscribeOpenedLink,
+  type OpenedLink,
+} from './opened-link';
 {% if context.pwa and not context.web %}import { PRODUCT_NAME } from './product';
 {% endif %}import { parseAppRoute, type AppRoute } from './routes';
 
@@ -31,8 +37,24 @@ function takeSignInReturn(): AppRoute | null {
   }
 }
 {% endif %}
-function restoredRoute(opened: string | null, current: string): AppRoute | null {
-  return opened === START_ROUTE || opened === current ? null : parseAppRoute(opened);
+/**
+ * `guarded`: the route guard may have left the opened route, because the session is not there yet.
+ * `restored`: the session is there, and only a link that Expo Router missed may still open.
+ */
+type StartPhase = 'new' | 'guarded' | 'restored' | 'over';
+
+function startRoute(
+  phase: StartPhase,
+  link: OpenedLink | null,
+  opened: string,
+  current: string,
+): AppRoute | null {
+  if (phase === 'over') return null;
+  if (phase === 'guarded') {
+    const route = link?.route ?? opened;
+    return route === START_ROUTE || route === current ? null : parseAppRoute(route);
+  }
+  return link?.missed === true && current === START_ROUTE ? link.route : null;
 }
 
 /**
@@ -44,20 +66,33 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
   const { returnTo } = useGlobalSearchParams();
   const pathname = usePathname();
+  const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
   const pending = useRef<AppRoute | null>(null);
-  const opened = useRef<string | null>(pathname);
+  const opened = useRef(pathname);
+  const restoredOn = useRef<string | null>(null);
+  const phase = useRef<StartPhase>('new');
   useEffect(() => {
     if (!signedIn) {
       pending.current = parseAppRoute(returnTo);
-      if (authReady) opened.current = null;
+      if (authReady) phase.current = 'over';
+      else if (phase.current === 'new') phase.current = 'guarded';
+      if (phase.current === 'over') forgetOpenedLink();
       return;
     }
-    const restored = restoredRoute(opened.current, pathname);
+    const userLeft = pathname !== START_ROUTE && pathname !== restoredOn.current;
+    if (phase.current === 'restored' && userLeft) phase.current = 'over';
+    const started = startRoute(phase.current, link, opened.current, pathname);
 {% if context.pwa and not context.web %}    const remembered = takeSignInReturn();
-    const route = pending.current ?? remembered ?? restored;
-{% else %}    const route = pending.current ?? restored;
+    const route = pending.current ?? remembered ?? started;
+{% else %}    const route = pending.current ?? started;
 {% endif %}    pending.current = null;
-    opened.current = null;
+    if (route !== null || link?.missed === false) phase.current = 'over';
+    if (phase.current === 'over') {
+      forgetOpenedLink();
+    } else if (phase.current !== 'restored') {
+      phase.current = 'restored';
+      restoredOn.current = pathname;
+    }
     if (route !== null) router.replace(route);
-  }, [authReady, pathname, returnTo, router, signedIn]);
+  }, [authReady, link, pathname, returnTo, router, signedIn]);
 }

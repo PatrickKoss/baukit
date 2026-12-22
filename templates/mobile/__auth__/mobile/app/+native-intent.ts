@@ -1,17 +1,25 @@
 import { appScheme } from '../src/app-scheme';
+import { rememberOpenedLink } from '../src/opened-link';
 import { OIDC_REDIRECT_PATH } from '../src/product';
 import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
-export function redirectSystemPath({
-  path,
-}: {
-  readonly path: string;
-  readonly initial: boolean;
-}): string {
+function redirectPath(path: string): string {
   const adapterTarget = applySignInRedirector(path);
   if (adapterTarget !== undefined) return adapterTarget;
   const route = path.split(/[?#]/, 1)[0];
   return route === `${appScheme()}://${OIDC_REDIRECT_PATH}` || route === `/${OIDC_REDIRECT_PATH}`
     ? '/'
     : path;
+}
+
+export function redirectSystemPath({
+  path,
+  initial,
+}: {
+  readonly path: string;
+  readonly initial: boolean;
+}): string {
+  const target = redirectPath(path);
+  if (initial) rememberOpenedLink(path, target, redirectPath);
+  return target;
 }
