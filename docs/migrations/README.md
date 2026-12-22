@@ -3,6 +3,24 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading to 0.51.4
+
+[Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
+the steps name. A product on 0.51.0 applies the 0.51.1 steps below first.
+
+1. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
+   product still builds, but a stop while the database is away can sign users out. Merge these parts from the
+   fresh render:
+   - `crates/<app>-bin/src/browser_session.rs`: call `state.pending_rotations()` before
+     `browser_session::router(state)` takes the state, and return the handle with the router.
+   - `crates/<app>-bin/src/compose.rs`: carry the handle to the binary in `ComposedApi.pending_rotations`.
+   - `crates/<app>-bin/src/bin/api.rs`: copy `store_pending_rotations`. Call it after the listeners and the
+     supervised tasks stopped and before the PostgreSQL pool closes. It awaits `stored()` through
+     `shutdown.run_during_drain`, so the wait ends with the drain budget.
+
+   [Sessions during a database outage](../guide/auth.md#sessions-during-a-database-outage) lists what still signs
+   a user out.
+
 ## Upgrading 0.51.0 to 0.51.1
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
