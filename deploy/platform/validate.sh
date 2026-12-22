@@ -186,10 +186,10 @@ work_dir=$(mktemp -d)
 bg_pids=()
 clean_up() {
   trap '' HUP INT TERM
-  local pid
-  for pid in "${bg_pids[@]}"; do
-    kill "$pid" 2>/dev/null || true
-  done
+  local running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
+  wait 2>/dev/null || true
   rm -rf -- "$work_dir"
 }
 clean_up_and_exit() {
