@@ -107,6 +107,9 @@ crates and packages your product uses.
 13. Products that purge tombstones: the `SELECT` of a `TombstoneTable` must go by a time the server set. If a push
     stores the client's time in `deleted_at`, follow
     [Purge by the time of the server](sync-pull-window.md#purge-by-the-time-of-the-server).
+14. Every product: copy `scripts/process_runner.py` and `scripts/process_runner.test.py` from a fresh render. A program
+    that runs out of time now ends with everything it started. Start a program that has to outlive its caller with
+    `start_new_session=True`.
 
 ## Upgrading to 0.51.4
 
