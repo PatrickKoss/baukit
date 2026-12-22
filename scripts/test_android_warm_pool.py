@@ -255,6 +255,32 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(sum("snapshot save" in event for event in self.events_list()), 1)
         self.assertEqual(len(list((self.root / "avd").glob("*/*.ready"))), 1)
 
+    def test_a_snapshot_emulator_that_dies_during_a_run_loses_its_snapshot(self):
+        def ready_marks():
+            return len(list((self.root / "avd").glob("baukit-pool-0-*.avd/*.ready")))
+
+        pid_file = self.pool_dir / "slot-0.pid"
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        qa.end_process(int(pid_file.read_text()))
+        (self.pool_state / "running-emulator-5700").unlink(missing_ok=True)
+        loaded = self.run_script("android-env.sh", "start")
+        self.assertEqual(loaded.returncode, 0, loaded.stderr)
+        self.assertNotIn("ended by itself", loaded.stderr)
+        self.assertEqual(ready_marks(), 1)
+        qa.end_process(int(pid_file.read_text()))
+        (self.pool_state / "running-emulator-5700").unlink(missing_ok=True)
+
+        stop = self.run_script("android-env.sh", "stop")
+
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        self.assertIn("ended by itself; the next start saves a new snapshot", stop.stderr)
+        self.assertEqual(ready_marks(), 0)
+        self.events.unlink()
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        launches = [event for event in self.events_list() if event.startswith("emulator ")]
+        self.assertEqual([event.endswith("snapshot=") for event in launches], [True])
+
     def test_warm_pool_is_default_locally_and_disabled_in_ci(self):
         env_no_port = {
             k: v for k, v in self.environment.items() if k != "BAUKIT_QA_ANDROID_POOL_BASE_PORT"

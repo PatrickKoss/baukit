@@ -1,10 +1,12 @@
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -97,6 +99,14 @@ def process_running(pid):
         ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
     ).stdout.strip()
     return bool(state) and not state.startswith("Z")
+
+
+def end_process(pid):
+    os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + HANG_WATCHDOG_SECONDS
+    while process_running(pid):
+        assert time.monotonic() < deadline, f"process {pid} does not end"
+        time.sleep(0.01)
 
 
 def until_the_runner_ends():
@@ -587,6 +597,36 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
         Path(f"{self.events}.broken").touch()
         self.assertEqual(start(), [True, False])
         self.assertEqual(start(), [False])
+
+    def test_a_snapshot_emulator_that_dies_after_the_boot_loses_its_snapshot(self):
+        self.prepare_start()
+        self.executable(
+            self.sdk / "emulator/emulator",
+            """
+echo "$*" >> "$EVENTS.launches"
+printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
+touch "$EVENTS.alive-5556"
+while [ -e "$EVENTS.alive-5556" ] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
+""",
+        )
+        launches = Path(f"{self.events}.launches")
+
+        def run(dies):
+            launches.unlink(missing_ok=True)
+            result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if dies:
+                pid = int((self.state / "android-emulator-5556.pid").read_text())
+                end_process(pid)
+            stop = self.run_script("android-env.sh", "stop")
+            self.assertEqual(stop.returncode, 0, stop.stderr)
+            self.assertEqual("ended by itself" in stop.stderr, dies)
+            return " -snapshot " in launches.read_text()
+
+        self.assertFalse(run(dies=False))
+        self.assertTrue(run(dies=False))
+        self.assertTrue(run(dies=True))
+        self.assertFalse(run(dies=False))
 
     def test_an_occupied_console_port_stops_the_start_before_the_emulator_launches(self):
         self.prepare_start()

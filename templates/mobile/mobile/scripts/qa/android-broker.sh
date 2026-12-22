@@ -164,6 +164,22 @@ record_emulator() {
   return 1
 }
 
+record_loaded_snapshot() {
+  printf '%s\n' "$2" >"${1%.pid}.snapshot"
+}
+
+drop_snapshot_of_dead_emulator() {
+  local record="${1%.pid}.snapshot" ready
+  if [[ -f "$1" && -f "$record" ]]; then
+    ready="$(<"$record")" || return
+    if [[ -f "$ready" ]]; then
+      echo "qa: the emulator with snapshot ${ready%.ready} ended by itself; the next start saves a new snapshot" >&2
+      rm -f "$ready" || return
+    fi
+  fi
+  rm -f "$record"
+}
+
 # An emulator whose pid file is gone keeps its AVD busy. This run owns the slots that it claimed.
 end_unrecorded_pool_emulators() {
   local pid avd slot
@@ -922,8 +938,10 @@ warm_pool_stop_slot_emulator() {
   pid="$(warm_pool_slot_pid "$slot")"
   if process_runs_avd "$pid" "$avd"; then
     stop_emulator_process "$serial" "$pid" "$avd" || return
+  else
+    drop_snapshot_of_dead_emulator "$warm_pool_dir/slot-$slot.pid" || return
   fi
-  rm -f "$warm_pool_dir/slot-$slot.pid"
+  rm -f "$warm_pool_dir/slot-$slot.pid" "$warm_pool_dir/slot-$slot.snapshot"
 }
 
 ensure_warm_pool_avd() {
@@ -979,6 +997,7 @@ lock_warm_pool_snapshot() {
 launch_warm_pool_emulator() {
   local slot="$1" port="$2" pool_avd="$3" snapshot_name="$4" snapshot_ready="$5"
   local log="$warm_pool_dir/slot-$slot.log"
+  rm -f "$warm_pool_dir/slot-$slot.snapshot"
   require_free_emulator_ports "$port" BAUKIT_QA_ANDROID_POOL_BASE_PORT || exit 1
   local emulator_args=(
     -avd "$pool_avd"
@@ -994,6 +1013,7 @@ launch_warm_pool_emulator() {
   )
   if [[ -f "$snapshot_ready" ]]; then
     emulator_args+=(-snapshot "$snapshot_name")
+    record_loaded_snapshot "$warm_pool_dir/slot-$slot.pid" "$snapshot_ready" || exit 1
   else
     emulator_args+=(-no-snapshot-load)
   fi

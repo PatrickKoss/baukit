@@ -102,13 +102,16 @@ stop_emulator() {
     expected_avd="$(<"$state_dir/android-avd-name")" || return
   fi
   pid="$(emulator_pid "$owned_serial")"
-  process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || return 0
+  process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || {
+    drop_snapshot_of_dead_emulator "$state_dir/android-emulator-${owned_serial#emulator-}.pid"
+    return
+  }
   stop_emulator_process "$owned_serial" "$pid" "$expected_avd(-[1-9][0-9]*)?"
 }
 
 clear_ownership() {
   rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name" "$local_fallback" "$warm_pool_leases"
-  rm -f "$state_dir"/android-emulator-*.pid
+  rm -f "$state_dir"/android-emulator-*.pid "$state_dir"/android-emulator-*.snapshot
   rm -rf "$state_dir/renderer"
 }
 
@@ -359,6 +362,8 @@ ensure_avd_clone() {
 
 launch_emulator() {
   local index="$1" relaunch="${2:-}" port=$((emulator_port + 2 * $1)) log="$state_dir/android-emulator.log"
+  local pid_file="$state_dir/android-emulator-$port.pid"
+  rm -f "${pid_file%.pid}.snapshot"
   require_free_emulator_ports "$port" BAUKIT_QA_ANDROID_PORT || exit 1
   local emulator_args=(
     -avd "$index_avd"
@@ -374,6 +379,7 @@ launch_emulator() {
   )
   if [[ -f "$snapshot_ready" ]]; then
     emulator_args+=(-snapshot "$snapshot_name")
+    record_loaded_snapshot "$pid_file" "$snapshot_ready" || exit 1
   else
     emulator_args+=(-no-snapshot-load)
   fi
@@ -392,7 +398,7 @@ launch_emulator() {
     export LP_NUM_THREADS="$renderer_threads"
     exec nohup bash "$root/mobile/scripts/qa/android-emulator.sh" "$emulator" "${emulator_args[@]}"
   ) >"$log" 2>&1 &
-  record_emulator "$state_dir/android-emulator-$port.pid" "$!" || exit 1
+  record_emulator "$pid_file" "$!" || exit 1
   [[ -n "$relaunch" ]] || printf 'emulator-%s\n' "$port" >> "$state_dir/android-serial" || exit 1
 }
 
