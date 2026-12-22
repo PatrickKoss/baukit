@@ -77,8 +77,10 @@ Work through the parts in order. The numbers run through all of them.
      elsewhere, leave that import out and pass the mode from your own store in `signIn`. If your app has only a
      light look, pass `mode: 'light'`, so that a device set to dark does not get a dark sign-in page. Without such
      a file, change the import in `appearance.test.ts` too.
-4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
-   osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
+4. Web and mobile: set `packageManager` to `pnpm@12.30.1` in `web/package.json` and `mobile/package.json`, add
+   these lines to `overrides`, and then run `corepack pnpm install` in each app. Without the new pnpm osv-scanner
+   fails on the critical GHSA-jg5c-8mvg-5wph. Run no `pnpm add` or `pnpm update` before you changed it. Without the
+   overrides osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
    - `mobile/pnpm-workspace.yaml`: `parse5@7: 8.1.1`, `parse5@8: 8.1.1` and `plist@3: 5.2.2`
 

@@ -8583,7 +8583,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
 export default config;
 
-=== 3702 mobile/package.json
+=== 3703 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -8684,7 +8684,7 @@ export default config;
       ]
     }
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
 
 === 1842 mobile/plugins/with-fresh-start-link.cjs
@@ -18778,7 +18778,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2742 web/package.json
+=== 2743 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -18846,7 +18846,7 @@ add_header Referrer-Policy "no-referrer" always;
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
 
 === 452 web/pnpm-workspace.yaml
