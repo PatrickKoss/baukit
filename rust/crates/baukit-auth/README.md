@@ -739,8 +739,10 @@ sign-out changed a session since. Erase one subject per transaction, because two
 transaction can deadlock with a login that replaces a session of the one with a session of
 the other. Each waiting call holds a connection, so limit how often a user can start one.
 On a pool, or on a connection without a transaction, the erasure waits at most 20 seconds for a
-lock and then fails with SQLSTATE 55P03. It fails with an I/O error when the database does not
-answer for 25 seconds. Call it again after either error. Inside a product's own transaction the
+lock and then fails with SQLSTATE 55P03. It deleted nothing then, and you can call it again on the
+same connection. It fails with an I/O error when the database does not answer for 25 seconds.
+Nobody knows then whether it committed, and a `&mut PgConnection` that you passed still has a
+statement in flight. Close that connection and call it again on a new one. Inside a product's own transaction the
 product's `lock_timeout` and `idle_in_transaction_session_timeout` stay in force, and the crate sets
 neither and has no limit of its own.
 The wait uses transaction-level advisory locks, so an instance of a release without them
@@ -852,6 +854,15 @@ of the session wait meanwhile, at most 20 seconds for each lock, and then get
 `503`. A request on a dropped connection gets `503` when a statement has no
 answer after 25 seconds. The connection then closes within 5 seconds, which
 frees its place in the pool. Nobody is signed out by it.
+
+These limits count per statement. When a request waits for a lock and then for an
+answer, the sum can pass the `request_timeout` of the HTTP layer, 30 seconds by
+default. The browser then gets `504 request_timeout` instead of the `503`, and
+keeps its cookie too.
+
+A read of the data keys has 5 seconds and then closes its connection. One case has
+no limit. sqlx pings a connection before it returns to the pool, so one that the
+network drops right after its last answer keeps its place until TCP gives up.
 
 After a crash during the IdP call the session answers `503` to seven more
 requests. That takes about 105 seconds for a client that comes back every 15

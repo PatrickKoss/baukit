@@ -16,10 +16,13 @@
 //! The optional `webhook-signature` feature adds the `baukit-webhook-v1`
 //! signature that webhook senders apply and receivers verify.
 //! The optional `sqlx-postgres` feature adds `savepoint::Savepoint` and
-//! the functions that lend a transaction to other code and check it afterwards.
+//! the functions that lend a transaction to other code and check it afterwards, and
+//! `borrowed_connection::BorrowedConnection` for statements that may never get an answer.
 
 #![deny(missing_docs)]
 
+#[cfg(feature = "sqlx-postgres")]
+pub mod borrowed_connection;
 #[cfg(feature = "capture")]
 pub mod capture;
 pub mod clock;

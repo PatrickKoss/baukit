@@ -18,7 +18,10 @@ use baukit_credential_vault::managed::{
     RowWriteError, SealedRows,
 };
 use baukit_test::{PostgresTestContainer, PostgresTestOptions, TraceCapture};
-use sqlx::{Connection as _, PgPool, postgres::PgConnectOptions};
+use sqlx::{
+    Connection as _, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use testcontainers::core::{CmdWaitFor, ExecCommand};
 
 use crate::{postgres, rows, support};
@@ -630,5 +633,32 @@ async fn a_step_that_the_change_log_committed_is_not_reported() -> Result<(), Te
         before + 1,
         "the next pass repeats nothing"
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_read_of_the_keys_without_an_answer_gives_its_place_in_the_pool_back()
+-> Result<(), TestError> {
+    let (database, holder) = postgres().await?;
+    create_key_changes(&holder).await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(database.connection_url())
+        .await?;
+    let instance = instance(&pool, root(1));
+    instance.rotation.start(PassTime::StoreClock).await?;
+    let mut locked = holder.begin().await?;
+    sqlx::query("LOCK TABLE baukit_data_keys")
+        .execute(&mut *locked)
+        .await?;
+
+    let unread = tokio::time::timeout(Duration::from_secs(30), instance.keys.refresh()).await?;
+
+    assert!(matches!(unread, Err(ManagedKeyError::Storage(_))));
+    let next = tokio::time::timeout(Duration::from_secs(20), pool.acquire()).await;
+    next.map_err(|_| "the read kept its place in the pool")??;
+    locked.rollback().await?;
+    instance.keys.refresh().await?;
     Ok(())
 }

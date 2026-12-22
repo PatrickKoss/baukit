@@ -1,8 +1,11 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io, time::Duration};
 
-use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
+use baukit_core::{
+    borrowed_connection::BorrowedConnection, clock::Timestamp, savepoint::require_lent_transaction,
+};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use tokio::time::timeout;
 
 use super::{
     DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, ManagedKeys, PassTime,
@@ -33,6 +36,9 @@ const REWRAP_SQL: &str =
 const ROOT_KEY_SINCE_SQL: &str = "UPDATE baukit_key_rings SET root_key_since = $2 WHERE ring = $1";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_data_keys WHERE ring = $1 AND version = $2 AND state = 'retiring'";
+
+/// How long a read of the keys waits for its answer. The network may have dropped the connection.
+const LOAD_LIMIT: Duration = Duration::from_secs(5);
 
 type KeyColumns = (i32, String, Vec<u8>, SqlTimestamp);
 type RingColumns = (bool, SqlTimestamp);
@@ -128,8 +134,12 @@ impl KeyRingStore for PostgresKeyRingStore {
     type Step = PostgresKeyRingStep;
 
     async fn load(&self, ring: &RingName) -> Result<Vec<StoredKey>, ManagedKeyError> {
-        let mut connection = self.pool.acquire().await?;
-        load(&mut connection, ring).await
+        let mut connection = BorrowedConnection::acquire(&self.pool).await?;
+        let keys = timeout(LOAD_LIMIT, load(&mut connection, ring))
+            .await
+            .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?;
+        connection.answered();
+        keys
     }
 
     async fn request_rotation(

@@ -111,3 +111,29 @@ async fn a_purge_run_steps_over_locked_families_in_full_batches() -> TestResult 
     assert_eq!(sessions.rows_of(QUOTED_SUBJECT).await?, 0);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_purge_without_an_answer_gives_its_place_in_the_pool_back() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let holder = PgPool::connect(postgres.connection_url()).await?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(postgres.connection_url())
+        .await?;
+    let mut locked = holder.begin().await?;
+    sqlx::raw_sql("LOCK TABLE api_tokens, baukit_auth_browser_sessions")
+        .execute(&mut *locked)
+        .await?;
+    let purges = crate::purges(&pool);
+    assert_eq!(purges.as_slice().len(), 2);
+    for purge in purges.as_slice() {
+        let batch = purge.batch(Timestamp::now());
+        let unanswered = tokio::time::timeout(Duration::from_secs(1), batch).await;
+        assert!(unanswered.is_err());
+        let next = tokio::time::timeout(WAIT_LIMIT, pool.acquire()).await;
+        next.map_err(|_| "the purge kept its place in the pool")??;
+    }
+    Ok(())
+}

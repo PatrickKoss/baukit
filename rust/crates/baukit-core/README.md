@@ -7,7 +7,7 @@ optional `pagination` feature adds keyset pagination and pulls in `base64`, `rin
 optional `media-grants` feature adds signed media grants and pulls in `base64`, `ring`, and
 `zeroize`. The optional `webhook-signature` feature adds the `baukit-webhook-v1` signature and
 pulls in `base64` and `ring`. The optional `sqlx-postgres` feature adds a savepoint for adapters
-and pulls in `sqlx`.
+and a pooled connection for statements that may never get an answer, and pulls in `sqlx`.
 
 ## Why this crate exists at all
 
@@ -345,6 +345,32 @@ sent `COMMIT`, everything written before it is stored, and the check only keeps 
 success. What a hook writes after it ended the transaction can be stored too. A hook that lends the transaction on and returns without taking it back hides a later
 end from you, because its own mark has the same name. Open the transaction through sqlx: a hook that
 calls sqlx's `begin` on one that was opened as SQL text ends it, and the check then fails.
+
+## Give up on a statement
+
+A timeout around a query drops its future in the middle of the statement. sqlx 0.9.1 then pings the
+connection before it returns to the pool, and waits for that answer without a limit. When the network
+dropped the connection, the pool misses a place until TCP gives up. `BorrowedConnection` closes the
+connection instead:
+
+```rust,no_run
+use std::time::Duration;
+
+use baukit_core::borrowed_connection::BorrowedConnection;
+use sqlx::PgPool;
+
+async fn count_notes(pool: &PgPool) -> Result<Option<i64>, sqlx::Error> {
+    let mut connection = BorrowedConnection::acquire(pool).await?;
+    let count = sqlx::query_scalar("SELECT count(*) FROM notes").fetch_one(&mut *connection);
+    let Ok(counted) = tokio::time::timeout(Duration::from_secs(5), count).await else {
+        return Ok(None);
+    };
+    connection.answered();
+    counted.map(Some)
+}
+```
+
+Call `answered` once the statements ended, also with an error. Without it the connection closes.
 
 ## Time and randomness ports
 
