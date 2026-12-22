@@ -79,33 +79,46 @@ function findRoute(state: ShownState | undefined, key: string): Shown | undefine
 const mountedRoute = (key: string) =>
   store.navigationRef.isReady() ? findRoute(store.navigationRef.getRootState(), key) : undefined;
 
+/**
+ * `earlier` with the parameters of the screen that opening `next` overwrites in its section, so that
+ * Back opens it again. `undefined` when `next` overwrites none.
+ */
+function nameOverwritten(earlier: TabHistory, next: TabHistory[number]): TabHistory | undefined {
+  const index = earlier.map(({ key }) => key).lastIndexOf(next.key);
+  const entry = earlier[index];
+  if (entry === undefined) return undefined;
+  const mounted = mountedRoute(next.key);
+  const left = mounted?.state === undefined ? { name: next.key, params: entry.params } : mounted;
+  if (keepsOpenScreen(left, next.params)) return undefined;
+  const named = { ...entry, params: paramsOf(left) };
+  return [...earlier.slice(0, index), named, ...earlier.slice(index + 1)];
+}
+
 /** `history` with its last screen replaced by `next`, so that each Back shows another screen. */
 function replaceLast(history: TabHistory, next: TabHistory[number]): TabHistory {
   const earlier = history.slice(0, -1);
-  const index = earlier.map(({ key }) => key).lastIndexOf(next.key);
-  const entry = earlier[index];
-  const route = mountedRoute(next.key);
-  if (entry === undefined || route === undefined) return [...earlier, next];
-  const left = route.state === undefined ? { ...route, params: entry.params } : route;
-  if (!keepsOpenScreen(left, next.params)) {
-    earlier[index] = { ...entry, params: paramsOf(left) };
-    return [...earlier, next];
-  }
-  return index === earlier.length - 1 ? [...earlier.slice(0, -1), next] : [...earlier, next];
+  const named = nameOverwritten(earlier, next);
+  if (named !== undefined) return [...named, next];
+  return earlier.at(-1)?.key === next.key ? [...earlier.slice(0, -1), next] : [...earlier, next];
 }
 
 /**
  * Makes `router.replace` between tabs replace the open screen in the tab history. Expo Router drops
  * another entry instead, so Back then opens the wrong screen or leaves the app. Two entries in a row
- * never show the same screen, also after a cold start. Pass it to `Tabs` as `UNSTABLE_router`,
- * together with `backBehavior="fullHistory"`.
+ * never show the same screen, and Back opens a screen with the parameters it had, also after a cold
+ * start. Pass it to `Tabs` as `UNSTABLE_router`, together with `backBehavior="fullHistory"`.
  */
 export const fullTabHistory: RouterOverride = (original) => ({
   getStateForAction(state, action, options) {
-    if (action.type !== 'REPLACE') return original.getStateForAction(state, action, options);
-    const jumped = original.getStateForAction(state, { ...action, type: 'JUMP_TO' }, options);
-    const opened = jumped?.history?.at(-1);
-    if (jumped === null || opened === undefined) return jumped;
-    return { ...jumped, history: replaceLast(state.history, opened) };
+    const isReplace = action.type === 'REPLACE';
+    const jump = isReplace ? { ...action, type: 'JUMP_TO' as const } : action;
+    const changed = original.getStateForAction(state, jump, options);
+    const history = changed?.history;
+    const opened = history?.at(-1);
+    if (changed === null || history === undefined || opened === undefined) return changed;
+    if (isReplace) return { ...changed, history: replaceLast(state.history, opened) };
+    if (history.length <= state.history.length) return changed;
+    const named = nameOverwritten(history.slice(0, -1), opened);
+    return named === undefined ? changed : { ...changed, history: [...named, opened] };
   },
 });

@@ -88,6 +88,15 @@ describe('fullTabHistory on native, after a cold start in a section with a stack
     await press('Back', 'Library');
     expect(router.canGoBack()).toBe(false);
   });
+
+  it('returns to the first screen with its own parameters after opening the section again', async () => {
+    await start('/library?filter=open', 'Library open');
+    await press('Open /plans', 'Plans');
+    await press('Open /library', 'Library');
+    await press('Back', 'Plans');
+    await press('Back', 'Library open');
+    expect(router.canGoBack()).toBe(false);
+  });
 });
 
 describe('useGoUp on native, on a screen of the tabs without a stack of its own', () => {

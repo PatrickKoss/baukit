@@ -120,6 +120,18 @@ describe('a replace after a cold start in a section with a stack', () => {
     await browserBack('/library');
     expect(app.window.location.search).toBe('');
   });
+
+  it('returns to the first screen with its own parameters after opening the section again', async () => {
+    app = openFrame('/library?filter=open');
+    await expectStarted(app, 'Library open', '/library');
+    await act('Open /plans', '/plans');
+    await act('Open /library', '/library');
+    expect(app.window.location.search).toBe('');
+    await browserBack('/plans');
+    app.window.history.back();
+    await expectScreen(app, 'Library open', '/library');
+    expect(app.window.location.search).toBe('?filter=open');
+  });
 });
 
 describe('Back to the first page of a visit', () => {
