@@ -1,9 +1,12 @@
 use std::path::Path;
 
+use serde::Deserialize;
+
 use super::{hash_comments, markup_comments, walk};
 
 /// The suppression kinds that `baukit check suppressions` budgets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SuppressionKind {
     RustAllow,
     RustExpect,

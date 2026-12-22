@@ -21,6 +21,7 @@ ignores:
   - "**/*_test.rs"
   - "**/*_tests.rs"
   - "**/tests.rs"
+  - "**/tests_*.rs"
   - "**/bin/seed.rs"
 utils:
   swallowing-arm:

@@ -28,6 +28,20 @@ crates and packages your product uses.
    [Settings of `baukit check`](../guide/check-settings.md) has every key.
 5. Products with a trace spec under `models/`: every `state` key of an event is required now. Move the keys the
    code cannot always log to `optional`. See [trace-state-keys.md](trace-state-keys.md).
+6. `baukit check` is stricter about `baukit-check.toml`. Look for these in yours:
+   - `adapter-crates = ["shop-bank-client"]` under `[patterns]` is a config error. Write a table with the reason
+     for each crate:
+
+     ```toml
+     [patterns.adapter-crates]
+     shop-bank-client = "Signs each request with the time, as the bank asks."
+     ```
+
+     Leave out a crate that `rust-ambient-time-rng` does not report without the entry.
+   - `max-lines` above 400 under `[docs]` needs `max-lines-reason = "..."` next to it.
+   - A name under `[suppressions.max]` that is no kind of suppression is a config error, which lists the kinds.
+   - An entry in `[file_size.allowlist]` for a file without a limit, such as a test or generated code, is a
+     finding. Delete it.
 
 ## Upgrading 0.51.2 to 0.51.3
 
@@ -891,7 +905,7 @@ There are no SQL migrations.
    and `ItemStore` over Postgres and the in-memory store without auth. MCP flavors call the free
    functions `tool_definitions()` and `tools_schema()`. Drop `async-trait` from the backend manifests.
    `templates/common/CHANGELOG.md` lists the files to copy for your flavor.
-5. `baukit check` is stricter, so run it before you gate the upgrade:
+6. `baukit check` is stricter, so run it before you gate the upgrade:
    - `lints` requires 14 more clippy lints in `[workspace.lints.clippy]`: `redundant_clone`,
      `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`,
      `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`,

@@ -64,6 +64,8 @@ pub struct Finding {
     pub line: Option<usize>,
     pub message: String,
     pub severity: Severity,
+    /// The finding is about a waiver that accepts nothing.
+    pub unused_waiver: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +82,7 @@ impl Finding {
             line: None,
             message: message.into(),
             severity: Severity::Error,
+            unused_waiver: false,
         }
     }
 
@@ -88,6 +91,12 @@ impl Finding {
             severity: Severity::Note,
             ..Self::error(rule, path, message)
         }
+    }
+
+    #[must_use]
+    fn about_unused_waiver(mut self) -> Self {
+        self.unused_waiver = true;
+        self
     }
 
     #[must_use]
@@ -132,8 +141,9 @@ trait Rule {
     fn name(&self) -> &'static str;
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>>;
 
-    /// One line that counts the exceptions the settings hold for this rule.
-    fn exceptions(&self, _config: &CheckConfig) -> Option<String> {
+    /// One line that counts the exceptions the settings hold for this rule. `unused_waivers` of its
+    /// waivers accept nothing.
+    fn exceptions(&self, _config: &CheckConfig, _unused_waivers: usize) -> Option<String> {
         None
     }
 }
@@ -210,6 +220,7 @@ pub fn run_check(request: &CheckRequest) -> Result<CheckReport> {
 fn run_rules(rules: &[Box<dyn Rule>], context: &CheckContext<'_>) -> Result<CheckReport> {
     let mut report = CheckReport::default();
     let mut summaries = Vec::new();
+    let mut exceptions = Vec::new();
     for rule in rules {
         let findings = rule.run(context)?;
         let errors = findings
@@ -221,13 +232,14 @@ fn run_rules(rules: &[Box<dyn Rule>], context: &CheckContext<'_>) -> Result<Chec
             .extend(findings.iter().map(ToString::to_string));
         report.failed |= errors > 0;
         summaries.push(summary_line(rule.name(), errors));
+        let unused_waivers = findings
+            .iter()
+            .filter(|finding| finding.unused_waiver)
+            .count();
+        exceptions.extend(rule.exceptions(context.config, unused_waivers));
     }
     report.lines.extend(summaries);
-    report.lines.extend(
-        rules
-            .iter()
-            .filter_map(|rule| rule.exceptions(context.config)),
-    );
+    report.lines.extend(exceptions);
     Ok(report)
 }
 

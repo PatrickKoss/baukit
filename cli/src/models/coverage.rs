@@ -88,7 +88,11 @@ pub fn coverage(request: &CoverageRequest) -> Result<CollectReport> {
             request.traces.display()
         ));
     }
-    lines.extend(settings.summary());
+    let unused_waivers = findings
+        .iter()
+        .filter(|finding| finding.unused_waiver)
+        .count();
+    lines.extend(settings.summary(unused_waivers));
     Ok(CollectReport { lines, failed })
 }
 

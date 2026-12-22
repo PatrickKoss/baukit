@@ -5860,7 +5860,7 @@ fn registered_resources_and_prompts_match_committed_schema() {
     );
 }
 
-=== 1827 baukit-check.toml
+=== 2198 baukit-check.toml
 # Settings for `baukit check`. Limits may only go down. Every key and its default:
 # https://github.com/PatrickKoss/baukit/blob/main/docs/guide/check-settings.md
 # Lines that start with `#` and no space are examples. Remove the `#` to use one.
@@ -5886,6 +5886,11 @@ type-ignore = 0
 nosec = 0
 shellcheck-disable = 0
 nolint = 0
+
+# A doc may have 400 lines. A higher limit needs the reason next to it.
+#[docs]
+#max-lines = 600
+#max-lines-reason = "The API reference is one long page."
 
 # A `docs` finding that is false for this product. A waiver needs a reason and fails once it is unused.
 #[[docs.waivers]]
@@ -5916,6 +5921,10 @@ sources = ["backend/crates"]
 metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
+
+# Crates under `backend/crates/` that are adapters and may read the clock and randomness. Each needs the reason.
+#[patterns.adapter-crates]
+#shop-bank-client = "Signs each request with the time, as the bank asks."
 
 === 966 baukit.toml
 schema_version = 1

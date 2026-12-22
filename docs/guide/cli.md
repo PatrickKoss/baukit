@@ -309,7 +309,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `portable-paths` | A path component is a reserved Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`) before its first dot in any case, ends in a space or a dot, or holds one of `<>:"\|?*` or a control character. Windows and go-git, which Flux uses, refuse to check out such a path. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
-| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it; an entry without a reason or without a query that needs it is an error. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
+| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or an entry in `baukit-check.toml` has no reason or is not needed. `[patterns.adapter-crates]` maps a crate under `backend/crates/` that holds an adapter, such as a bank or protocol client, to the reason, and `rust-ambient-time-rng` skips it. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`; `AGENTS.md` is not a symlink to `CLAUDE.md`; `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks; a link in `CLAUDE.md`, or a symlink under `.claude/` or `.agents/`, leaves the repository. A name counts as a skill when it stands in backticks and is a `baukit-*` skill or has the word `skill` after it. |
 | `docs` | A product doc breaks a rule of [product docs](#product-docs). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. |
@@ -452,11 +452,12 @@ The `docs` rule reads Markdown at the repository root, in every `docs/` director
 | `home-path` | A line names a Linux or macOS home directory path outside a URL. |
 | `threat-model-todo` | `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span. |
 
-Set another length limit in `baukit-check.toml`:
+Set another length limit in `baukit-check.toml`. A limit above 400 needs the reason:
 
 ```toml
 [docs]
 max-lines = 600
+max-lines-reason = "The API reference is one long page."
 ```
 
 ### Docs waivers

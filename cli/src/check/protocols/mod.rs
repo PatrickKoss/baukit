@@ -128,8 +128,8 @@ impl Rule for Protocols {
         Ok(findings)
     }
 
-    fn exceptions(&self, config: &CheckConfig) -> Option<String> {
-        config.protocols.summary()
+    fn exceptions(&self, config: &CheckConfig, unused_waivers: usize) -> Option<String> {
+        config.protocols.summary(unused_waivers)
     }
 }
 

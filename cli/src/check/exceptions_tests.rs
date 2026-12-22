@@ -91,8 +91,8 @@ impl Rule for Queues {
         Ok(self.0.findings(problems))
     }
 
-    fn exceptions(&self, _config: &CheckConfig) -> Option<String> {
-        self.0.summary()
+    fn exceptions(&self, _config: &CheckConfig, unused_waivers: usize) -> Option<String> {
+        self.0.summary(unused_waivers)
     }
 }
 
@@ -150,6 +150,23 @@ fn a_waiver_accepts_its_table_and_no_other() -> Result<()> {
 
     let report = check(MAIL_WAIVER, &[("src/a.q", "lease mail\nchannel mail\n")])?;
     assert!(report.failed, "a waiver covers one rule and kind of target");
+    Ok(())
+}
+
+#[test]
+fn the_summary_counts_a_waiver_that_accepts_nothing_as_unused() -> Result<()> {
+    let files = [("src/a.q", "lease mail\n")];
+    let last = |source: &str| Ok::<_, anyhow::Error>(check(source, &files)?.lines.pop());
+    let unmatched = MAIL_WAIVER.replace("mail", "push");
+    let unexplained = MAIL_WAIVER.replace("One worker.", "");
+    let unknown_rule = MAIL_WAIVER.replace("queue-lease", "queue-gone");
+    for unused in [&unmatched, &unexplained, &unknown_rule] {
+        assert_eq!(last(unused)?.as_deref(), Some("queues: 1 unused"));
+    }
+    assert_eq!(
+        last(&format!("{MAIL_WAIVER}{unmatched}"))?.as_deref(),
+        Some("queues: 1 waived, 1 unused")
+    );
     Ok(())
 }
 
@@ -251,6 +268,10 @@ fn a_bad_entry_fails_and_is_named() -> Result<()> {
         (
             "[queues]\nlevel = \"off\"\n",
             "the level of [queues] has no level-reason; say why the check does not fail",
+        ),
+        (
+            "[queues]\nlevel-reason = \"Trial.\"\n",
+            "[queues] has a level-reason but no lower level; remove it",
         ),
         (
             "[queues.rules]\nqueue-lease = { level = \"report\", reason = \" \" }\n",

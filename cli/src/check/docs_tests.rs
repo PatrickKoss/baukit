@@ -426,6 +426,42 @@ fn a_doc_over_the_line_limit_fails_without_a_waiver() -> Result<()> {
 }
 
 #[test]
+fn a_higher_line_limit_needs_a_reason() -> Result<()> {
+    let product = Product::new()?;
+    product.write("web/docs/long.md", &"line\n".repeat(401))?;
+    let findings = |settings: &str| product.findings_with(&toml::from_str(settings)?);
+    assert_eq!(
+        findings("[docs]\nmax-lines = 401\nmax-lines-reason = \"One long reference.\"\n")?,
+        [
+            "docs: baukit-check.toml: note: `[docs] max-lines = 401` (default 400): One long reference."
+        ]
+    );
+    for unexplained in ["", "max-lines-reason = \" \"\n"] {
+        assert_eq!(
+            findings(&format!("[docs]\nmax-lines = 401\n{unexplained}"))?,
+            [
+                "docs: baukit-check.toml: `[docs] max-lines = 401` raises the default of 400 without a `max-lines-reason`",
+                "docs: web/docs/long.md: length: 401 lines, over the limit of 400; cut what the code already says or split it by reader"
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reason_without_a_higher_line_limit_fails() -> Result<()> {
+    let product = Product::new()?;
+    let config = waivers("[docs]\nmax-lines = 300\nmax-lines-reason = \"Short docs.\"\n")?;
+    assert_eq!(
+        product.findings_with(&config)?,
+        [
+            "docs: baukit-check.toml: `[docs] max-lines-reason` explains no raise, `max-lines` is at most the default of 400; remove it"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_home_path_fails() -> Result<()> {
     let product = Product::new()?;
     product.write(

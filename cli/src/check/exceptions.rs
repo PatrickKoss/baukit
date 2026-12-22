@@ -303,7 +303,7 @@ impl<T: Target> Waiver<T> {
             "the {check} waiver for {} ({}) {what}",
             self.target, self.rule
         );
-        Finding::error(check, CONFIG_FILE, message)
+        Finding::error(check, CONFIG_FILE, message).about_unused_waiver()
     }
 }
 
@@ -336,14 +336,18 @@ where
     (findings, open)
 }
 
-/// `docs: 2 waived`, or nothing without waivers.
+/// `docs: 2 waived, 1 unused`, or nothing without waivers.
 #[must_use]
-pub fn waived_summary(check: &str, waivers: usize) -> Option<String> {
-    summary_line(check, [waived(waivers)])
+pub fn waived_summary(check: &str, waivers: usize, unused: usize) -> Option<String> {
+    summary_line(check, waiver_counts(waivers, unused))
 }
 
-fn waived(waivers: usize) -> Option<String> {
-    (waivers > 0).then(|| format!("{waivers} waived"))
+fn waiver_counts(waivers: usize, unused: usize) -> [Option<String>; 2] {
+    let shown = |count: usize, state: &str| (count > 0).then(|| format!("{count} {state}"));
+    [
+        shown(waivers.saturating_sub(unused), "waived"),
+        shown(unused, "unused"),
+    ]
 }
 
 fn summary_line(check: &str, parts: impl IntoIterator<Item = Option<String>>) -> Option<String> {
@@ -415,7 +419,7 @@ impl<S: Section> Settings<S> {
 
     /// Names the exceptions, such as `protocols: 2 waived, 1 path excluded, 1 rule on report`.
     #[must_use]
-    pub fn summary(&self) -> Option<String> {
+    pub fn summary(&self, unused_waivers: usize) -> Option<String> {
         let rules_at = |level| {
             self.rules
                 .values()
@@ -427,11 +431,13 @@ impl<S: Section> Settings<S> {
             Level::Report => Some("level report".to_owned()),
             Level::Off => Some("level off".to_owned()),
         };
+        let [waived, unused] = waiver_counts(self.waivers.len(), unused_waivers);
         summary_line(
             S::CHECK,
             [
                 check_level,
-                waived(self.waivers.len()),
+                waived,
+                unused,
                 counted(self.exclude.len(), "path", "excluded"),
                 counted(rules_at(Level::Report), "rule", "on report"),
                 counted(rules_at(Level::Off), "rule", "off"),
@@ -461,6 +467,12 @@ impl<S: Section> Settings<S> {
         if self.level != Level::Enforce && !has_reason(self.level_reason.as_deref()) {
             found.push(settings_error::<S>(format!(
                 "the level of [{}] has no level-reason; say why the check does not fail",
+                S::CHECK
+            )));
+        }
+        if self.level == Level::Enforce && self.level_reason.is_some() {
+            found.push(settings_error::<S>(format!(
+                "[{}] has a level-reason but no lower level; remove it",
                 S::CHECK
             )));
         }
@@ -520,6 +532,7 @@ impl<S: Section> Settings<S> {
                     waiver.target,
                     unknown_rule::<S>(&waiver.rule)
                 ))
+                .about_unused_waiver()
             })
     }
 
