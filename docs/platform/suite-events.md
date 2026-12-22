@@ -168,10 +168,12 @@ Other users' links and requests return 404 `not_found`.
 
 Supply one `baukit_ratelimit::RateLimitStore` to the context. Redis
 shares budgets across processes. Unknown sources fail before a database read
-or limiter key. Known-source misses consume `suite:inbound:unknown:{source}`,
-20 per 60 seconds. Known links consume `suite:inbound:{link_id}`, 120 per 60
-seconds. Failed exchanges consume `suite:exchange:{client}`; valid exchanges
-and authenticated retries remain usable when that bucket is exhausted.
+or limiter key. An unknown link ID and a wrong signature for a known link both
+consume `suite:inbound:unknown:{source}`, 20 per 60 seconds, and get the same
+answers, so an unsigned caller cannot tell whether a link exists or use up its
+limit. Signed calls consume `suite:inbound:{link_id}`, 120 per 60 seconds.
+Failed exchanges consume `suite:exchange:{client}`; valid exchanges and
+authenticated retries remain usable when that bucket is exhausted.
 Rate-limited responses include `Retry-After`.
 
 Workers use queue `suite-events`, concurrency 4, ten attempts and backoff

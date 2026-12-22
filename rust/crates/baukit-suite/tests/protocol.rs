@@ -132,6 +132,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 mod delivery_probe;
 #[path = "support/erasure.rs"]
 mod erasure;
+#[path = "support/foreign_link.rs"]
+mod foreign_link;
 #[path = "support/lent_transaction.rs"]
 mod lent_transaction;
 #[cfg(feature = "trace-validation")]
