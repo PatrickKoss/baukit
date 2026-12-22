@@ -1,6 +1,7 @@
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import tempfile
@@ -19,9 +20,9 @@ case "$1 $2" in
   "run -d")
     while [ "$#" -gt 0 ] && [ "$1" != --env-file ]; do shift; done
     [ "$#" -lt 2 ] || cat "$2" >>"$SMOKE_DOCKER_LOG"
-    printf 'container\\n' ;;
-  "port container") printf '%s\\n' "$SMOKE_ADDRESS" ;;
-  "ps "*) printf 'container\\n' ;;
+    ;;
+  "port "*) printf '%s\\n' "$SMOKE_ADDRESS" ;;
+  "ps "*) printf 'running\\n' ;;
 esac
 """
 HANGING_DOCKER = DOCKER.replace("printf '%s\\n' \"$SMOKE_ADDRESS\"", "exec sleep 60")
@@ -148,13 +149,15 @@ class WebImageSmokeTests(unittest.TestCase):
                 start_new_session=True,
             ) as process:
                 gives_up = time.monotonic() + WAIT_SECONDS
-                while "port container" not in log.read_text():
+                while "\nport baukit-web-smoke-" not in log.read_text():
                     self.assertLess(time.monotonic(), gives_up, "no container started")
                     time.sleep(0.05)
                 os.killpg(process.pid, signal.SIGTERM)
                 self.assertEqual(process.wait(WAIT_SECONDS), 143)
             calls = log.read_text()
-        self.assertIn("rm -f container\n", calls)
+        started = re.search(r"^run -d --name (\S+) ", calls, re.MULTILINE)
+        assert started
+        self.assertIn(f"\nrm -f {started[1]}\n", calls)
         self.assertIn("image rm -f ", calls)
 
     def test_a_missing_file_is_named_before_the_build(self) -> None:

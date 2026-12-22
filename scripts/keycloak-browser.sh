@@ -2,9 +2,13 @@
 set -euo pipefail
 
 # Runs the generated Keycloak login theme and the device sign-in of @baukit/auth-node in Chromium
-# against real Keycloak containers. Needs Docker.
+# against real Keycloak containers. Needs Docker. Both browsers run through loopback_relay.py, because
+# Chromium aborts requests with ERR_NETWORK_CHANGED when another lane or gate creates or removes a
+# Docker network.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 auth_node=typescript/packages/auth-node
 workspace=$repo_root/.generated-fixture/keycloak-browser
 product=$workspace/keycloak-theme-fixture
@@ -54,8 +58,8 @@ if ! chromium_present; then
 fi
 
 cleanup() {
-    local status=$?
-    trap - EXIT INT TERM
+    trap '' HUP INT TERM
+    local status=$1
     if [[ -f "$keep_info" ]]; then
         local KEYCLOAK_26_8_2_URL=""
         local KEYCLOAK_26_8_2_PROJECT=""
@@ -66,7 +70,7 @@ cleanup() {
         if [[ -n "$KEYCLOAK_26_8_2_PROJECT" && -n "$KEYCLOAK_26_8_2_COMPOSE" && -d "$product" ]]; then
             if ! (
                 cd "$product"
-                KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
+                in_own_session env KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
                     -f compose.yaml -f "$KEYCLOAK_26_8_2_COMPOSE" \
                     -p "$KEYCLOAK_26_8_2_PROJECT" down --volumes --remove-orphans >/dev/null
             ); then
@@ -76,11 +80,13 @@ cleanup() {
         fi
         rm -f "$keep_info" "${KEYCLOAK_26_8_2_COMPOSE:-}"
     fi
+    trap - EXIT
     exit "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'cleanup "$?"' EXIT
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 # The product has no web/, like a product whose web app is the Expo build, and keeps Playwright
 # in e2e/.
@@ -96,18 +102,17 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
     KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin \
         KEYCLOAK_TEST_USERNAME=test KEYCLOAK_TEST_PASSWORD=development-password \
         KEYCLOAK_KEEP_26_8_2_INFO="$keep_info" \
+        KEYCLOAK_BROWSER_RUNNER="$repo_root/scripts/loopback_relay.py" \
         sh scripts/test-keycloak-theme-patches.sh
 ) | tee "$log"
 
-KEYCLOAK_26_8_2_URL=""
-if [[ -f "$keep_info" ]]; then
-    # shellcheck source=/dev/null
-    source "$keep_info"
-fi
+# shellcheck source=/dev/null
+source "$keep_info"
 
 BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_2_URL" \
 BAUKIT_KEYCLOAK_ADMIN=admin \
 BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \
+    python3 scripts/loopback_relay.py --port "${KEYCLOAK_26_8_2_URL##*:}" -- \
     node "$auth_node/scripts/keycloak-conformance.mjs"
 
 scenarios=$(grep -c '^PASS .*' "$log")

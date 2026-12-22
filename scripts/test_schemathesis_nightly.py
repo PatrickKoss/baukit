@@ -45,6 +45,7 @@ class StackCleanupTest(unittest.TestCase):
                 }
             )
             (root / "scripts").mkdir()
+            shutil.copy(SCRIPT.with_name("own-session.sh"), root / "scripts")
             script = shutil.copy(SCRIPT, root / "scripts")
             environment = {
                 **os.environ,

@@ -706,8 +706,8 @@ protocol, such as JobLease, are checked against the specs in the CLI.
 `baukit models trace --collect DIR` merges the TLA+ trace files that every process wrote under `DIR`,
 splits them per model and entity into `--out` (default `DIR.split`, emptied first), and runs
 `trace-check.sh` from `--models` (default `models`) on the parts. It exits 0 when every part gets its
-expected verdict, 1 on the first rejected file, which it prints with the offending line and event, and
-2 when `DIR` is missing or a line lacks a merge field. The
+expected verdict, 1 when any is rejected, and prints every rejected file with its first unmatched line and
+that line's event, and 2 when `DIR` is missing or a line lacks a merge field. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) gives the merge order
 and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model) shows a compose run.
 

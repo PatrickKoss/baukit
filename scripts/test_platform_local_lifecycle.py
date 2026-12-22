@@ -439,7 +439,9 @@ class RegistryMirrorClusterTest(unittest.TestCase):
         use_context() {{ exit 0; }}
         use_cluster() {{ exit 0; }}
         cluster_name=demo k3s_image=k3s api_port=1 http_port=2 https_port=3
-        k3d_subnet=10.0.0.0/24 state_dir=/nonexistent snapshot_image=snap repo_root=/nonexistent
+        k3d_subnet=10.0.0.0/24 snapshot_image=snap repo_root=/nonexistent
+        state_dir=${{calls%/*}}/state
+        mkdir -p "$state_dir"
         read -r -a extra_registry_mirrors <<<"$EXTRA"
         """
     )
@@ -634,6 +636,7 @@ class LifecycleSubnetTest(unittest.TestCase):
         k3d_create_local_cluster() {{ printf 'create %s\\n' "$*" >>"$CALLS"; exit 0; }}
         k3d() {{ printf 'k3d %s\\n' "$*" >>"$CALLS"; exit 0; }}
         cluster_name=demo k3s_image=k3s api_port=1 http_port=2 https_port=3
+        state_dir=${{CALLS%/*}}/state
         """
     )
 

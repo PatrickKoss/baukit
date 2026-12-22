@@ -72,9 +72,11 @@ docs_only = [
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
 # without a commit: advisory databases (cargo-deny, osv, trivy in platform-images), the
 # git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
-# the last full mutation run (mutants, ts-mutants), so they always run.
+# the last full mutation run (mutants, ts-mutants), so they always run. trace-e2e builds whole products
+# from rust/, templates/ and typescript/, and [quality.affected] names only the paths worth its time, so
+# its key would miss inputs.
 [quality.cache]
-never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants"]
+never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-e2e"]
 # release-diff and openapi-breaking read the previous release tag; only their keys carry its commit.
 # platform-e2e and release-diff also build sources whose changes don't select them, because they
 # take too long for each merge. product-sources puts those sources in their keys.
@@ -100,7 +102,7 @@ android-sdk = 'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "
 # BAUKIT_HEAVY_SLOT_DIR. The template defaults already put rust-tests on docker-heavy.
 [quality.resources]
 emulator-browser = ["native-android", "expo-device", "ts-browser", "keycloak-browser"]
-docker-heavy = ["platform-e2e", "platform-e2e-nodes"]
+docker-heavy = ["platform-e2e", "platform-e2e-nodes", "trace-e2e"]
 
 # The 0.32.0 gate started fuzz after the other lanes had drained the pool, so it got 1 core
 # and ran its 19 targets of 60 s one after another: 2236 s, the slowest lane. With 6 cores
@@ -123,6 +125,7 @@ fixture-2 = 6
 fixture-3 = 6
 platform-e2e = 8
 platform-e2e-nodes = 2
+trace-e2e = 2
 
 # Work that runs outside a step's own workers. Its cores come out of the budget on top of
 # the workers, and its memory counts against MemAvailable at admission while it runs.
@@ -147,6 +150,12 @@ memory_gb = 12
 [quality.step_costs.platform-e2e-nodes]
 cores = 6
 memory_gb = 12
+
+# trace-e2e: three Compose products with their image builds, Keycloak and Chromium. The step's own
+# process only waits for them.
+[quality.step_costs.trace-e2e]
+cores = 6
+memory_gb = 10
 
 [quality.step_costs.native-android]
 memory_gb = 10
@@ -204,7 +213,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "native-android", "expo-device", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
+release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-e2e", "native-android", "expo-device", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
 # No change brings these into a full or an affected run. Their [quality.affected] paths only key the result cache.
 release_run_only = ["platform-e2e-nodes"]
 
@@ -233,6 +242,7 @@ floor_gb = 30
 [quality.disk.step_floor_gb]
 platform-e2e = 120
 platform-e2e-nodes = 120
+trace-e2e = 60
 rust-tests = 60
 fixture-1 = 60
 fixture-2 = 60
@@ -323,12 +333,12 @@ migrations = 30
 "rust/.cargo/mutants.toml" = ["mutants"]
 "rust/verus/**" = ["verus", "proof-mutants"]
 # The CLI embeds models/ and the trace converter for `baukit models`.
-"models/**" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "proof-mutants"]
+"models/**" = ["models", "models-inductive", "model-traces", "trace-e2e", "cli", "fixtures", "native-android", "proof-mutants"]
 # Code each TLA+ model describes; a change there re-checks the models and the
 # traces its paired tests write.
 "rust/crates/baukit-sync/**" = ["models", "models-inductive", "model-traces"]
 "rust/crates/baukit-jobs/**" = ["models", "models-inductive", "model-traces"]
-"rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces"]
+"rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces", "trace-e2e"]
 "rust/crates/baukit-auth/src/verifier/**" = ["models", "model-traces"]
 "rust/crates/baukit-auth/src/key_flight.rs" = ["models", "model-traces"]
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
@@ -352,7 +362,7 @@ migrations = 30
 "models/ErasureSaga/traces/sim_seed47.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
 "models/KeyRotation/traces/sim_seed7.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
 "models/KeyRotation/traces/sim_seed150.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
-"scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "native-android"]
+"scripts/trace_to_tla.py" = ["model-traces", "trace-e2e", "cli", "fixtures", "native-android"]
 "scripts/regenerate-vectors.py" = ["vectors"]
 # twin-diff runs Rust kernels and their TypeScript twins on the same seeded inputs. It builds the
 # workspace libraries like vectors, so the globs above that select vectors select it too. The
@@ -372,6 +382,10 @@ migrations = 30
 "scripts/template_duplicates.py" = ["template-duplicates"]
 "cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
+# scripts/mutants.py imports the first two, and its tests run the third.
+"templates/backend/scripts/caught_mutants.py" = ["mutants"]
+"templates/backend/scripts/shared_postgres.py" = ["mutants"]
+"templates/backend/scripts/mutants_cargo.py" = ["mutants"]
 "scripts/keycloak-browser.sh" = ["keycloak-browser"]
 "scripts/ts-browser.sh" = ["ts-browser"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
@@ -401,8 +415,29 @@ migrations = 30
 "scripts/check-release-shape.py" = ["workflows"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
-"scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
-"scripts/fixture_ports.py" = ["fixtures", "platform-e2e"]
+"scripts/trace-e2e.sh" = ["fixtures", "platform-e2e", "trace-e2e"]
+"scripts/fixture_ports.py" = ["fixtures", "platform-e2e", "trace-e2e"]
+"scripts/trace_e2e_suite.py" = ["trace-e2e"]
+"scripts/idp_delay_proxy.py" = ["trace-e2e"]
+"scripts/loopback_relay.py" = ["trace-e2e", "keycloak-browser"]
+"scripts/suite_link_e2e.py" = ["trace-e2e"]
+"scripts/suite-link-fixture/**" = ["trace-e2e"]
+"templates/web/__auth__/web/e2e/**" = ["trace-e2e"]
+# The code the scenarios trace. The reverts patch it by exact text, so a change here can also break them.
+"rust/crates/baukit-jobs/src/**" = ["trace-e2e"]
+"rust/crates/baukit-suite/src/**" = ["trace-e2e"]
+"rust/crates/baukit-erasure/src/**" = ["trace-e2e"]
+"rust/crates/baukit-sync/src/**" = ["trace-e2e"]
+"rust/crates/baukit-trace/src/**" = ["trace-e2e"]
+"rust/crates/baukit-jobs/migrations/**" = ["trace-e2e"]
+# The hubs that suite-peer-leaves and membership-cache run against.
+"rust/crates/baukit-suite/examples/suite_hub_stand_in.rs" = ["trace-e2e"]
+"rust/crates/baukit-suite/examples/membership_hub_stand_in.rs" = ["trace-e2e"]
+# `baukit models trace`, the traced services, their image and the sign-in the scenarios use.
+"cli/src/models/**" = ["trace-e2e"]
+"templates/backend/compose.yaml" = ["trace-e2e"]
+"templates/backend/backend/Dockerfile.jinja" = ["trace-e2e"]
+"templates/backend/__auth__/scripts/pkce-login.py" = ["trace-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
 "scripts/fixture-cargo.sh" = ["fixtures"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]
@@ -412,8 +447,8 @@ migrations = 30
 "scripts/check-web-headers.sh" = ["fixtures"]
 "scripts/web-session-stack.py" = ["fixtures"]
 # native-android and trace-e2e.sh (platform-e2e) build the fixture packages too.
-"scripts/build-fixture-ts-packages.sh" = ["fixtures", "native-android", "platform-e2e"]
-"scripts/fixture-ts-packages.txt" = ["fixtures", "native-android", "platform-e2e"]
+"scripts/build-fixture-ts-packages.sh" = ["fixtures", "native-android", "platform-e2e", "trace-e2e"]
+"scripts/fixture-ts-packages.txt" = ["fixtures", "native-android", "platform-e2e", "trace-e2e"]
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]

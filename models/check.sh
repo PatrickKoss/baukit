@@ -51,6 +51,7 @@ worker_pids=''
 child_pid=''
 
 cleanup() {
+    trap '' HUP INT TERM
     if [ -n "$child_pid" ]; then
         kill "$child_pid" 2>/dev/null || true
         wait "$child_pid" 2>/dev/null || true
@@ -67,9 +68,15 @@ cleanup() {
     fi
     rm -rf "$scratch"
 }
-trap 'cleanup' EXIT
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
+cleanup_and_exit() {
+    cleanup
+    trap - EXIT
+    exit "$1"
+}
+trap cleanup EXIT
+trap 'cleanup_and_exit 129' HUP
+trap 'cleanup_and_exit 130' INT
+trap 'cleanup_and_exit 143' TERM
 
 tlc() {
     idx=$1
@@ -144,7 +151,7 @@ run_worker() {
     slot_workers=$1
     trap - EXIT
     child_pid=''
-    trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' INT TERM
+    trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' HUP INT TERM
     for idx in $queue_ids; do
         # uutils mkdir before 0.11 (Ubuntu 26.04) can return 0 on a concurrent EEXIST;
         # noclobber uses O_EXCL directly in the shell

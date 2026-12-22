@@ -51,16 +51,34 @@ remove_temporary_paths() {
   done
 }
 test_postgres_container=
+# A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
+# at a signal even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+in_own_session() {
+  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 remove_test_postgres() {
-  [ -z "$test_postgres_container" ] || docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
+  [ -z "$test_postgres_container" ] || in_own_session docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
 }
 test_redis_container=
 remove_test_redis() {
-  [ -z "$test_redis_container" ] || docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
+  [ -z "$test_redis_container" ] || in_own_session docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
 }
-trap 'remove_temporary_paths; remove_test_postgres; remove_test_redis' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+  trap '' HUP INT TERM
+  remove_temporary_paths
+  remove_test_postgres
+  remove_test_redis
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 baukit_remote=https://github.com/PatrickKoss/baukit.git
 baukit_clone_retry_seconds=5
@@ -506,7 +524,7 @@ compose_redis_image() {
 start_test_redis() {
   test_redis_image=$(compose_redis_image)
   [ -n "$test_redis_image" ] || return 0
-  test_redis_container="{{ context.app_name }}-test-redis-$$"
+  test_redis_container="{{ context.app_name }}-test-redis-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
   docker run --detach --name "$test_redis_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
@@ -541,7 +559,7 @@ start_test_postgres() {
     echo "quality gate: compose.yaml names no image for its postgres service" >&2
     exit 1
   fi
-  test_postgres_container="{{ context.app_name }}-test-postgres-$$"
+  test_postgres_container="{{ context.app_name }}-test-postgres-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
   docker run --detach --name "$test_postgres_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
@@ -1324,7 +1342,7 @@ case "${1:-}" in
 {% if context.backend %}  # Holds the server of start_test_postgres for mutants.py: prints its URL and removes it when
   # stdin closes, which also happens when the caller is killed.
   --test-postgres)
-    trap 'exit 141' PIPE
+    trap 'clean_up_and_exit 141' PIPE
     start_test_postgres
     printf '%s\n' "$BAUKIT_TEST_POSTGRES_SERVER_URL"
     cat >/dev/null

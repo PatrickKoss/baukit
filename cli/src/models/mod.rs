@@ -164,7 +164,7 @@ fn run_trace_script(workspace: &Workspace, targets: &[PathBuf]) -> Result<Collec
             failed: false,
         });
     }
-    let mut lines = first_rejection(&stdout);
+    let mut lines = rejections(&stdout);
     if lines.is_empty() {
         lines.push(format!(
             "trace-check.sh failed without a verdict: {}{}",
@@ -178,10 +178,9 @@ fn run_trace_script(workspace: &Workspace, targets: &[PathBuf]) -> Result<Collec
     })
 }
 
-/// The `FAIL` line with the smallest path and the event of its first
-/// unmatched line. `trace-check.sh` checks files in parallel, so its own
-/// output order is not stable.
-fn first_rejection(stdout: &str) -> Vec<String> {
+/// Every `FAIL` line, sorted by path, each with its first unmatched line and the event of that
+/// line. `trace-check.sh` checks files in parallel, so its own output order is not stable.
+fn rejections(stdout: &str) -> Vec<String> {
     let mut failures: Vec<(&str, Option<&str>)> = Vec::new();
     let mut rows = stdout.lines().peekable();
     while let Some(row) = rows.next() {
@@ -192,15 +191,15 @@ fn first_rejection(stdout: &str) -> Vec<String> {
         failures.push((row, detail));
     }
     failures.sort_unstable();
-    let Some((row, detail)) = failures.first() else {
-        return Vec::new();
-    };
-    let mut lines = vec![(*row).to_owned()];
-    if let Some(detail) = detail {
-        lines.push((*detail).to_owned());
-        if let Some(event) = event_of(detail) {
-            lines.push(format!("event: {event}"));
-        }
+    let mut lines = Vec::new();
+    for (row, detail) in failures {
+        lines.push(row.to_owned());
+        lines.extend(detail.map(str::to_owned));
+        lines.extend(
+            detail
+                .and_then(event_of)
+                .map(|event| format!("event: {event}")),
+        );
     }
     lines
 }
@@ -213,30 +212,33 @@ fn event_of(detail: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::first_rejection;
+    use super::rejections;
 
     #[test]
-    fn first_rejection_picks_the_smallest_path_and_names_the_event() {
+    fn every_rejection_is_reported_by_path_with_its_event() {
         let stdout = "ok    out/JobLease/c.ndjson (accepted)\n\
 FAIL  out/JobLease/b.ndjson: expected accepted, got rejected at line 2\n\
 line 2: {\"v\":1,\"event\":\"Complete\"}\n\
 FAIL  out/JobLease/a.ndjson: expected accepted, got rejected at line 1\n\
 line 1: {\"v\":1,\"event\":\"Claim\"}\n";
         assert_eq!(
-            first_rejection(stdout),
+            rejections(stdout),
             vec![
                 "FAIL  out/JobLease/a.ndjson: expected accepted, got rejected at line 1".to_owned(),
                 "line 1: {\"v\":1,\"event\":\"Claim\"}".to_owned(),
                 "event: Claim".to_owned(),
+                "FAIL  out/JobLease/b.ndjson: expected accepted, got rejected at line 2".to_owned(),
+                "line 2: {\"v\":1,\"event\":\"Complete\"}".to_owned(),
+                "event: Complete".to_owned(),
             ]
         );
     }
 
     #[test]
-    fn first_rejection_keeps_a_failure_without_a_line() {
+    fn a_failure_without_a_line_is_reported() {
         let stdout = "FAIL  out/X/all.ndjson: missing XTrace.tla or XTrace.cfg\n";
         assert_eq!(
-            first_rejection(stdout),
+            rejections(stdout),
             vec!["FAIL  out/X/all.ndjson: missing XTrace.tla or XTrace.cfg".to_owned()]
         );
     }

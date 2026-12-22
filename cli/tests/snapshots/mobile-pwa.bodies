@@ -1763,6 +1763,12 @@ self-hosted-runner:
   }
 }
 
+=== 44 .gitignore
+/.env
+/.quality-gate/
+__pycache__/
+/.tools/
+
 === 143 .gitleaks.toml
 [extend]
 useDefault = true
@@ -2454,7 +2460,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in.yaml
 
-=== 1756 mobile/Makefile
+=== 1985 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -2489,7 +2495,7 @@ e2e-mobile-live: e2e-android-live
 e2e-android:
 	@set -eu; \
 		export BAUKIT_QA_DEVICE_OWNER_PID="$${BAUKIT_QA_DEVICE_OWNER_PID:-$$$$}"; \
-		cleanup() { status=$$1; $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; python3 -c 'import os, signal, sys; os.setsid(); [signal.signal(name, signal.SIG_DFL) for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)]; os.execvp(sys.argv[1], sys.argv[1:])' $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
 		trap 'cleanup "$$?"' EXIT; \
 		trap 'cleanup 129' HUP; \
 		trap 'cleanup 130' INT; \
@@ -2499,7 +2505,7 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
 		trap 'cleanup "$$?"' EXIT; \
 		trap 'cleanup 129' HUP; \
 		trap 'cleanup 130' INT; \
@@ -4118,7 +4124,7 @@ services:
       timeout: 2s
       retries: 15
 
-=== 1201 mobile/scripts/qa/install-maestro.sh
+=== 1409 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
@@ -4140,7 +4146,19 @@ case "${1:-install}" in
 esac
 
 download_dir="$(mktemp -d)"
-trap 'rm -rf "$download_dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$download_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"

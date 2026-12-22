@@ -190,7 +190,7 @@ impl Sessions {
 
 /// The sessions of the pool's database that wait for a lock. Other databases of the server may
 /// belong to other tests.
-async fn waiting_in(pool: &PgPool) -> Result<i64, sqlx::Error> {
+pub(super) async fn waiting_in(pool: &PgPool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT count(DISTINCT pid) FROM pg_locks JOIN pg_stat_activity USING (pid)
          WHERE NOT granted AND datname = current_database()",

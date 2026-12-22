@@ -1,0 +1,5 @@
+{"v":1,"model":"BffSessionFamily","seq":1,"clock":1,"node":"t1","event":"Begin","args":{"family":"45af741b-ce9b-6d13-16c1-65c8c20205f6","tab":"t1"},"state":{"cookie":1,"nrows":1}}
+{"v":1,"model":"BffSessionFamily","seq":2,"clock":2,"node":"t1","event":"IdpRefresh","args":{"family":"45af741b-ce9b-6d13-16c1-65c8c20205f6","tab":"t1"},"state":{"loggedOut":false}}
+{"v":1,"model":"BffSessionFamily","seq":3,"clock":3,"node":"t1","event":"StoreFailed","args":{"family":"45af741b-ce9b-6d13-16c1-65c8c20205f6","tab":"t1"},"state":{}}
+{"v":1,"model":"BffSessionFamily","seq":4,"clock":4,"node":"t2","event":"Logout","args":{"family":"45af741b-ce9b-6d13-16c1-65c8c20205f6","tab":"t2"},"state":{"cookie":1,"gone":true,"revoked":false}}
+{"v":1,"model":"BffSessionFamily","seq":5,"clock":5,"node":"t1","event":"StoreAbandoned","args":{"family":"45af741b-ce9b-6d13-16c1-65c8c20205f6","tab":"t1"},"state":{}}

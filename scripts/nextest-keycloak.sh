@@ -1,7 +1,7 @@
 #!/bin/sh
-# Sourced by scripts/rust-tests.sh to run Rust tests under cargo-nextest against one shared
-# Keycloak server. The caller sets the traps: an EXIT trap that calls remove_shared_keycloak, and
-# INT and TERM traps that exit, so the server goes on success, failure and interrupt.
+# Sourced by scripts/rust-tests.sh, after own-session.sh, to run Rust tests under cargo-nextest
+# against one shared Keycloak server. The caller calls remove_shared_keycloak in its EXIT trap and in
+# its HUP, INT and TERM traps, so the server goes on success, failure and interrupt.
 
 shared_keycloak_image="quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
 shared_keycloak_admin_username="admin"
@@ -65,5 +65,5 @@ start_shared_keycloak() {
 }
 
 remove_shared_keycloak() {
-  [ -z "$shared_keycloak_container" ] || docker rm --force --volumes "$shared_keycloak_container" >/dev/null 2>&1 || true
+  [ -z "$shared_keycloak_container" ] || in_own_session docker rm --force --volumes "$shared_keycloak_container" >/dev/null 2>&1 || true
 }

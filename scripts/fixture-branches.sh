@@ -2,8 +2,8 @@
 # Sourced by generated-fixture-gate.sh, which runs a flavor's backend, web and mobile checks as
 # parallel branches. Each branch prints its lines live, prefixed with `[branch]`, and keeps them
 # in <dir>/<branch>.log. A failing command prints the branch, the command and its call sites.
-# wait_fixture_branches waits for every branch and fails when one failed. The caller's EXIT trap
-# calls stop_fixture_branches, so INT and TERM end every branch before the caller cleans up.
+# wait_fixture_branches waits for every branch and fails when one failed. The caller's traps
+# call stop_fixture_branches, so a stop signal ends every branch before the caller cleans up.
 
 declare -A fixture_branch_name_of=()
 declare -A fixture_branch_started_at=()
@@ -115,7 +115,8 @@ install_fixture_node_modules() {
     seed_dir="$seed_root/$key"
     lock_file="$seed_root/$key.lock"
     mkdir -p "$seed_root"
-    status_file=$(mktemp)
+    status_file=$client_dir/.node-modules-seeded
+    rm -f "$status_file"
     (
         flock 9
         if [[ -f "$seed_dir/.ready" && -d "$seed_dir/node_modules" ]]; then

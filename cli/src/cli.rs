@@ -170,7 +170,7 @@ pub enum ModelsCommand {
         models: PathBuf,
     },
     /// Merge the trace files of every process, split them per model and entity, and check each part
-    /// against its trace spec; exits 1 on the first rejected file. Without --collect, check the
+    /// against its trace spec; exits 1 when a file is rejected. Without --collect, check the
     /// golden traces in `models/<Name>/traces`.
     Trace {
         /// Directory the processes wrote their NDJSON trace files into (BAUKIT_TRACE_DIR).

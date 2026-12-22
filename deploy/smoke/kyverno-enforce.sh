@@ -66,14 +66,12 @@ EOF
 }
 
 render() {
-    local out=$1 chart
+    local out=$1 chart=$work_dir/chart
     mkdir -p "$out"
-    chart=$(mktemp -d)
     write_parser_chart "$chart"
     for part in chart values policies; do
         helm template smoke-kyverno "$chart" --show-only "templates/$part.yaml" >"$out/$part.yaml"
     done
-    rm -r -- "$chart"
 }
 
 chart_field() {
@@ -93,9 +91,7 @@ resolved_image() {
 }
 
 install() {
-    local work chart version digest archive
-    work=$(mktemp -d)
-    trap 'rm -r -- "$work"' RETURN
+    local work=$work_dir/install chart version digest archive
     render "$work"
     chart=$(chart_field "$work" chart)
     version=$(chart_field "$work" version)
@@ -149,6 +145,20 @@ wait_for_policies() {
 [ $# -ge 1 ] || usage
 command_name=$1
 shift
+work_dir=$(mktemp -d)
+clean_up() {
+    trap '' HUP INT TERM
+    rm -rf -- "$work_dir"
+}
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 case $command_name in
     render)
         [ $# -eq 1 ] || usage

@@ -1,3 +1,4 @@
+use baukit_test::PostgresTestDatabases;
 use tokio::task::JoinSet;
 
 use super::*;
@@ -158,28 +159,18 @@ async fn waits_in_another_database_do_not_count() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let mine = PgPool::connect(postgres.connection_url()).await?;
-    drop_foreign_database(&mine).await?;
-    sqlx::query("CREATE DATABASE baukit_auth_foreign_waits")
-        .execute(&mine)
+    let foreign = PostgresTestDatabases::new(postgres.connection_url())
+        .create()
         .await?;
-    let counted = count_beside_a_waiter_in(&mine, "baukit_auth_foreign_waits").await;
-    drop_foreign_database(&mine).await?;
-    assert_eq!(counted?, 0);
+    let counted = count_beside_a_waiter_in(&mine, foreign.connection_url()).await?;
+    assert_eq!(counted, 0);
     Ok(())
 }
 
-async fn drop_foreign_database(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query("DROP DATABASE IF EXISTS baukit_auth_foreign_waits WITH (FORCE)")
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-/// The waiters that a test in the database of `mine` sees while a session of `database` waits.
-async fn count_beside_a_waiter_in(mine: &PgPool, database: &str) -> Result<i64, TestError> {
+/// The waiters that a test in the database of `mine` sees while a session at `url` waits.
+async fn count_beside_a_waiter_in(mine: &PgPool, url: &str) -> Result<i64, TestError> {
     const LOCK: &str = "SELECT pg_advisory_xact_lock(1)";
-    let options = mine.connect_options().as_ref().clone().database(database);
-    let foreign = PgPoolOptions::new().connect_with(options).await?;
+    let foreign = PgPoolOptions::new().connect(url).await?;
     let mut holder = foreign.begin().await?;
     sqlx::query(LOCK).execute(&mut *holder).await?;
     let queued = foreign.clone();
