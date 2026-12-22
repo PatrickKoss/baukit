@@ -10,13 +10,13 @@ cancellation, and the row lock a handler's open transaction can hold. Settles F-
 | `Claim` | `store/claim.rs` `claim_on`: the candidate and `attempts = attempts + 1`, `locked_by`, `locked_until` |
 | `StopWaiting` | `runner.rs` `claim_one`: `store_call_timeout` passes while the claim is in flight, and `ClaimInFlight` keeps it |
 | `LateClaim`, `LateClaimEmpty` | that claim commits after the timeout, or finds no job or fails |
-| `Sweep` | the two sweeps at the top of `claim_on` (expired and cancel requested, expired and exhausted) |
+| `Sweep` | the two sweeps at the top of `claim_on` (expired and cancel requested, expired and exhausted). They skip a locked row, which is a stutter step, and a later claim ends the job |
 | `Expire` | time passing `locked_until` while a handler stalls |
 | `Owns` | `owned_lease_predicate!` in `store/lease.rs`: `status = 'running' AND locked_by = $2 AND locked_until > $3` and the attempt; `lease_predicate_holds` in `lease.rs` mirrors it |
 | `Check`, `CommitResult` | `check_lease_held_in_transaction`: the handler writes a result under the row lock (`work` is `short`) and commits it before the job completes. A handler that completes in that transaction is `Check` and `Complete` |
 | `CheckWithoutLock` | `check_lease_held_without_lock`: the handler begins work that outlasts the lease it checked (`work` is `long` up to the first renewal), and `Complete` writes the result in the same transaction |
 | `Extend` | `heartbeat`, which `renew_lease_until_lost` in `runner/attempt.rs` calls every third of the lease on its own connection. A refused renewal ends the attempt |
-| `rowLock` | the row lock of a handler's open transaction. Renewal, cancellation and the sweeps wait for it, and the claim skips the row |
+| `rowLock` | the row lock of a handler's open transaction. Renewal and cancellation wait for it, and the claim and its sweeps skip the row |
 | `CompleteOwns` | `Owns` plus `cancel_requested_at IS NULL`, the extra condition `finish_on` adds for a success |
 | `FailOwns` | `Owns`, and for a retryable failure `cancel_requested_at IS NULL`, the extra condition of `record_failure` |
 | `GiveUp` | `runner/attempt.rs` `cancel_after_lost_transition`: after a refused write the runner calls `cancel` with the same lease when a cancellation is requested |
@@ -41,6 +41,9 @@ its lease during the work writes nothing.
   claims a slot got the result of.
 - `CancelNeverLost`: only the end of the job clears a cancellation request, and no attempt starts after it. Before
   0.51.4 a retryable failure put the job back to `pending` without the request, and the job ran again.
+- `LockedRowUnchanged`: no other statement writes the row while a transaction holds its lock.
+- `ExpiredJobEnds` (liveness): an expired job on its last attempt or with a cancellation request ends, also when a
+  claim passed its row. It needs weak fairness on the sweep, that is, workers that keep claiming.
 - `PendingEventuallyClaimed` (liveness): `status = pending ~> status # pending`, under weak fairness on
   "some idle slot claims" and on each slot finishing its attempt. Expiry and cancellation are not fair.
 - `RunEnds` (liveness): `held > 0 ~> held = 0` for each slot, also when the work outlasts one lease. It needs weak
