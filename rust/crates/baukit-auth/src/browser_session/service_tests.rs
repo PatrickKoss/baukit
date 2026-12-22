@@ -14,7 +14,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use super::super::{
     idp::{IdpError, TokenSet},
     ring_tests::memory_keys,
-    store::TimedRow,
+    store::{Backend, Claim, TimedRow},
 };
 use super::*;
 
@@ -68,8 +68,6 @@ struct StubTx {
 }
 
 impl SessionTransaction for StubTx {
-    fn close_unless_committed(&mut self) {}
-
     async fn insert(&mut self, _row: &SessionRow) -> Result<(), RowWriteError> {
         Ok(())
     }
@@ -79,6 +77,10 @@ impl SessionTransaction for StubTx {
     }
 
     async fn lock_timed(&mut self, _id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
+        Ok(None)
+    }
+
+    async fn read_timed(&mut self, _: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
         Ok(None)
     }
 
@@ -132,6 +134,20 @@ struct StubStore {
 impl SessionStore for StubStore {
     type Keys = MemoryKeyRingStore;
     type Transaction = StubTx;
+
+    type Answers = ();
+
+    async fn answer(&self, (): &mut (), _: &[Claim], _: &[Claim]) -> Result<bool, sqlx::Error> {
+        Ok(true)
+    }
+
+    async fn begin_bounded(
+        &self,
+        access: &SessionAccess,
+        _: Backend,
+    ) -> Result<Self::Transaction, sqlx::Error> {
+        self.begin(access).await
+    }
 
     fn keys(&self) -> &ManagedKeys<Self::Keys> {
         &self.keys

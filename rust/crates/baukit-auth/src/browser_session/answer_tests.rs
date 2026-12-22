@@ -1,0 +1,364 @@
+//! What an instance does about the challenges of its reservations.
+
+use sqlx::PgPool;
+
+use super::{
+    super::{super::store::Claim, erasure::waiting_in},
+    late_store::{eventually, pool_of, stall_commits},
+    *,
+};
+
+/// Rotates at the IdP and loses the database before the token is stored.
+async fn cut_off(site: &Site<MemoryStore>, cookie: &str) -> TestResult {
+    let refreshing = site.start_rotation(cookie).await;
+    site.database_away(true);
+    site.idp.released.notify_one();
+    assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+async fn reservation(site: &Site<MemoryStore>) -> Result<SessionRow, TestError> {
+    let rows = site.store.rows.lock().await;
+    let reservation = rows.values().find(|row| row.rotated_to.is_some());
+    Ok(reservation.ok_or("the reservation")?.clone())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_owner_that_answers_keeps_its_reservation() -> TestResult {
+    let site = Site::in_memory().await?;
+    let other = site.peer(0)?;
+    let cookie = site.sign_in(None).await?;
+    site.fail_commits(usize::MAX);
+    site.store.failing_answers.store(3, Ordering::SeqCst);
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    for _ in 0..20 {
+        let (status, _) = other.refresh(&cookie).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        site.wait(2).await?;
+        sleep(Duration::from_millis(500)).await;
+    }
+
+    site.fail_commits(0);
+    sleep(Duration::from_secs(2)).await;
+
+    assert_eq!(other.refresh(&cookie).await?.0, StatusCode::OK);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// The task that answers ends with the runtime of the refresh that started it.
+#[tokio::test(start_paused = true)]
+async fn another_task_answers_once_the_first_one_is_gone() -> TestResult {
+    let site = Site::in_memory().await?;
+    let other = site.peer(0)?;
+    let lost = site.sign_in(None).await?;
+    let cookie = site.sign_in(None).await?;
+    dies_during_a_refresh(&site, &lost, Hold::Before).await?;
+    site.fail_commits(usize::MAX);
+    assert_eq!(
+        site.refresh(&cookie).await?.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    for _ in 0..20 {
+        let (status, _) = other.refresh(&cookie).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        other.wait(2).await?;
+        sleep(Duration::from_secs(1)).await;
+    }
+
+    site.fail_commits(0);
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(other.refresh(&cookie).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_took_over_and_failed_gives_the_head_back_to_its_owner() -> TestResult {
+    let site = Site::in_memory().await?;
+    let other = site.peer(0)?;
+    let cookie = site.sign_in(None).await?;
+    cut_off(&site, &cookie).await?;
+    let owner = reservation(&site).await?;
+    site.idp.down.store(true, Ordering::SeqCst);
+    look_until_it_lapses(&other, &cookie, 2).await?;
+    let (status, _) = other.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    site.idp.down.store(false, Ordering::SeqCst);
+
+    let back = reservation(&site).await?;
+    assert_eq!(back.secret_hash, owner.secret_hash);
+    look_until_it_lapses(&other, &cookie, 0).await?;
+    assert!(site.idp.is_live(0), "nobody sent the token meanwhile");
+
+    site.fail_commits(usize::MAX);
+    site.database_away(false);
+    sleep(Duration::from_secs(2)).await;
+    let answered = reservation(&site).await?;
+    assert_eq!(answered.idle_expires_at, owner.idle_expires_at);
+
+    site.fail_commits(0);
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    assert!(site.idp.is_live(0));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rotation_that_another_one_replaced_revokes_nothing() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    unstored(&site, &cookie).await?;
+    let mut rows = site.store.rows.lock().await;
+    let head = rows.values_mut().find(|row| row.rotated_to.is_none());
+    head.ok_or("the head")?.rotated_to = Some(Uuid::now_v7());
+    drop(rows);
+
+    sleep(Duration::from_secs(3)).await;
+
+    assert!(!site.idp.revoked("0-1"));
+    assert_eq!(site.store.snapshot().await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_revocation_leaves_the_turns_to_other_tokens() -> TestResult {
+    let site = Site::in_memory().await?;
+    let kept = site.sign_in(None).await?;
+    site.wait(60).await?;
+    let mut cookies = Vec::new();
+    for _ in 0..3 {
+        cookies.push(site.sign_in(None).await?);
+    }
+    site.fail_commits(usize::MAX);
+    for cookie in cookies.iter().chain([&kept]) {
+        let (status, _) = site.refresh(cookie).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    for cookie in &cookies {
+        site.logout(cookie).await?;
+    }
+    site.idp.revocations_hang.store(true, Ordering::SeqCst);
+    site.fail_commits(0);
+    sleep(Duration::from_secs(3)).await;
+
+    assert!(site.idp.revoked("3-1"));
+    assert_eq!(site.refresh(&kept).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// The database goes away between the reservation and the IdP's refusal.
+#[tokio::test(start_paused = true)]
+async fn a_reservation_that_nobody_needs_goes_once_the_database_is_back() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    site.idp.hold(Hold::Before);
+    let refreshing = site.start_refresh(&cookie);
+    site.idp.entered.notified().await;
+    site.idp.down.store(true, Ordering::SeqCst);
+    site.database_away(true);
+    site.idp.released.notify_one();
+    assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(site.store.reservations().await, 1);
+
+    site.idp.down.store(false, Ordering::SeqCst);
+    site.database_away(false);
+    sleep(Duration::from_secs(2)).await;
+
+    assert_eq!(site.store.reservations().await, 0);
+    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// Whoever takes over cannot tell whether the earlier owner rotated the head, so its reservation
+/// has to stand until the challenge lapses again.
+#[tokio::test(start_paused = true)]
+async fn a_reservation_that_replaced_another_one_stays() -> TestResult {
+    let site = Site::in_memory().await?;
+    let other = site.peer(0)?;
+    let cookie = site.sign_in(None).await?;
+    cut_off(&site, &cookie).await?;
+    look_until_it_lapses(&other, &cookie, 2).await?;
+    site.idp.hold(Hold::Before);
+    let taking_over = other.start_refresh(&cookie);
+    site.idp.entered.notified().await;
+    site.idp.down.store(true, Ordering::SeqCst);
+    other.database_away(true);
+    site.idp.released.notify_one();
+    assert_eq!(taking_over.await??.0, StatusCode::SERVICE_UNAVAILABLE);
+
+    other.database_away(false);
+    sleep(Duration::from_secs(3)).await;
+
+    assert_eq!(site.store.reservations().await, 1);
+    Ok(())
+}
+
+/// Commits that change a row wait for the test.
+const AT_ANSWER: &str = "CREATE CONSTRAINT TRIGGER at_commit
+    AFTER UPDATE ON baukit_auth_browser_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    EXECUTE FUNCTION at_commit();";
+
+/// A challenged reservation, and the claim of its owner.
+async fn challenged(pool: &PgPool, unchallenged: Timestamp) -> Result<Claim, TestError> {
+    let claim = Claim {
+        id: Uuid::now_v7(),
+        owner: [Uuid::now_v7().into_bytes(); 2].concat(),
+        unchallenged,
+    };
+    sqlx::query(
+        "INSERT INTO baukit_auth_browser_sessions (id, secret_hash, family_id, subject, created_at,
+             last_used_at, idle_expires_at, absolute_expires_at, rotated_to)
+         VALUES ($1, $2, $1, 'alice', now(), now(), now() + interval '10 seconds', now(), $1)",
+    )
+    .bind(claim.id)
+    .bind(&claim.owner)
+    .execute(pool)
+    .await?;
+    Ok(claim)
+}
+
+async fn is_challenged(pool: &PgPool, claim: &Claim) -> Result<Option<bool>, TestError> {
+    Ok(sqlx::query_scalar(
+        "SELECT idle_expires_at < $2 FROM baukit_auth_browser_sessions WHERE id = $1",
+    )
+    .bind(claim.id)
+    .bind(jiff_sqlx::Timestamp::from(claim.unchallenged))
+    .fetch_optional(pool)
+    .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_answer_changes_only_the_reservations_of_its_owner() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let expiry = Timestamp::from_second(4_000_000_000)?;
+    let [open, locked, taken, released, taken_released] = [
+        challenged(&pool, expiry).await?,
+        challenged(&pool, expiry).await?,
+        challenged(&pool, expiry).await?,
+        challenged(&pool, expiry).await?,
+        challenged(&pool, expiry).await?,
+    ];
+    let by_another = |claim: &Claim| Claim {
+        owner: vec![7; 32],
+        ..claim.clone()
+    };
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM baukit_auth_browser_sessions WHERE id = $1 FOR UPDATE")
+        .bind(locked.id)
+        .execute(&mut *holder)
+        .await?;
+    let mut connection = Default::default();
+
+    let still_held = [locked.clone()];
+    assert!(!store.answer(&mut connection, &[], &still_held).await?);
+    let gone = store
+        .answer(
+            &mut connection,
+            &[open.clone(), locked.clone(), by_another(&taken)],
+            &[released.clone(), by_another(&taken_released)],
+        )
+        .await?;
+
+    assert!(gone);
+    for (claim, expected) in [
+        (&open, Some(false)),
+        (&locked, Some(true)),
+        (&taken, Some(true)),
+        (&released, None),
+        (&taken_released, Some(true)),
+    ] {
+        assert_eq!(is_challenged(&pool, claim).await?, expected);
+    }
+    drop(holder);
+    assert!(store.answer(&mut connection, &[], &still_held).await?);
+    assert_eq!(is_challenged(&pool, &locked).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn answers_that_hang_use_two_connections_at_most() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let expiry = Timestamp::from_second(4_000_000_000)?;
+    let mut connection = Default::default();
+    let mut claims = Vec::new();
+    for _ in 0..3 {
+        claims.push(challenged(&pool, expiry).await?);
+    }
+    let gate = stall_commits(postgres.connection_url(), AT_ANSWER).await?;
+
+    for hanging in 1..=2 {
+        let claim = &claims[hanging - 1..hanging];
+        let waits = eventually("the commit waits", || async {
+            Ok(waiting_in(&pool).await? == i64::try_from(hanging)?)
+        });
+        tokio::select! {
+            biased;
+            waits = waits => waits?,
+            answered = store.answer(&mut connection, claim, &[]) => {
+                return Err(format!("answered {answered:?}").into());
+            }
+        }
+    }
+    assert!(
+        store
+            .answer(&mut connection, &claims[2..], &[])
+            .await
+            .is_err()
+    );
+    assert_eq!(waiting_in(&pool).await?, 2);
+
+    drop(gate);
+    eventually("the answers go on", || async {
+        Ok(store
+            .answer(&mut Default::default(), &claims, &[])
+            .await
+            .is_ok()
+            && is_challenged(&pool, &claims[2]).await? == Some(false))
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_connection_that_never_answers_leaves_the_pool() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let store = postgres_store(&pool).await?;
+    let claim = challenged(&pool, Timestamp::from_second(4_000_000_000)?).await?;
+    let gate = stall_commits(postgres.connection_url(), AT_ANSWER).await?;
+    let backends = Arc::new(Semaphore::new(1));
+    let backend = Arc::new(Arc::clone(&backends).acquire_owned().await?);
+
+    let access = SessionAccess::Presented(claim.id);
+    let mut transaction = store.begin_bounded(&access, backend).await?;
+    transaction.mark_presented(claim.id).await?;
+    let other = pool_of(1, postgres.connection_url()).await?;
+    let waits = eventually("the commit waits", || async {
+        Ok(waiting_in(&other).await? == 1)
+    });
+    tokio::select! {
+        biased;
+        waits = waits => waits?,
+        _ = transaction.commit() => return Err("the commit ended".into()),
+    }
+
+    sqlx::query("SELECT 1").execute(&pool).await?;
+    assert_eq!(waiting_in(&other).await?, 1);
+    assert_eq!(backends.available_permits(), 0);
+    drop(gate);
+    eventually("the database is done with the connection", || async {
+        Ok(backends.available_permits() == 1)
+    })
+    .await
+}

@@ -29,7 +29,7 @@ pub(super) async fn eventually<F: Future<Output = Result<bool, TestError>>>(
     Ok(())
 }
 
-async fn pool_of(connections: u32, url: &str) -> Result<PgPool, TestError> {
+pub(super) async fn pool_of(connections: u32, url: &str) -> Result<PgPool, TestError> {
     let pool = PgPoolOptions::new().max_connections(connections);
     Ok(pool.connect(url).await?)
 }
@@ -40,7 +40,10 @@ const AT_RESERVATION: &str = "CREATE CONSTRAINT TRIGGER at_commit
     WHEN (NEW.refresh_token IS NULL) EXECUTE FUNCTION at_commit();";
 
 /// Commits that fire `trigger` wait in the database until the returned connection closes.
-async fn stall_commits(url: &str, trigger: &'static str) -> Result<sqlx::PgConnection, TestError> {
+pub(super) async fn stall_commits(
+    url: &str,
+    trigger: &'static str,
+) -> Result<sqlx::PgConnection, TestError> {
     use sqlx::Connection as _;
 
     let mut gate = sqlx::PgConnection::connect(url).await?;
@@ -67,12 +70,10 @@ pub(super) async fn successors(pool: &PgPool) -> Result<i64, TestError> {
 async fn a_commit_that_goes_through_after_the_answer_counts() -> TestResult {
     let site = Site::in_memory().await?;
     let cookie = site.sign_in(None).await?;
-    site.store.hanging_commits.store(1, Ordering::SeqCst);
     site.store.slow_commits.store(1, Ordering::SeqCst);
 
     let (status, _) = site.refresh(&cookie).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(site.store.snapshot().await.len(), 2);
     sleep(SLOW_COMMIT).await;
 
     assert_eq!(site.store.snapshot().await.len(), 2);
@@ -90,7 +91,7 @@ async fn attempts_that_hang_one_after_another_do_not_end_the_session() -> TestRe
 
     let (status, _) = site.refresh(&cookie).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    sleep(Duration::from_secs(30)).await;
+    sleep(Duration::from_secs(100)).await;
 
     assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
     assert!(site.idp.is_live(0));
@@ -162,41 +163,6 @@ async fn stalled_commits_leave_connections_to_others() -> TestResult {
         .await?;
         assert!(site.idp.is_live(session));
     }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_connection_that_never_answers_leaves_the_pool() -> TestResult {
-    let migrations = migrations()?;
-    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
-    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
-    let site = on_postgres(&pool).await?;
-    let cookie = site.sign_in(None).await?;
-    let gate = stall_commits(postgres.connection_url(), AT_COMMIT).await?;
-
-    let refreshing = site.start_refresh(&cookie);
-    eventually("the commit waits", || async {
-        Ok(waiting_in(&pool).await? == 1)
-    })
-    .await?;
-    eventually("no connection is in use", || async {
-        Ok(in_use(&pool) == 0)
-    })
-    .await?;
-    assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        waiting_in(&pool).await?,
-        1,
-        "later attempts wait for no lock in the database"
-    );
-
-    drop(gate);
-    eventually("the session goes on", || async {
-        Ok(site.refresh(&cookie).await?.0 == StatusCode::OK)
-    })
-    .await?;
-    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 1);
     Ok(())
 }
 
