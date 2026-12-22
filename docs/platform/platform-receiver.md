@@ -170,9 +170,58 @@ returning an expired grant.
 The hub counts its revision per account and does not count these free answers, so a
 cached free snapshot can have a higher revision than the hub's next plan. The hub's
 answer therefore replaces it at any revision when the pull began after the snapshot
-was stored and nothing else was stored since. A custom `EntitlementCache` implements
-`store_after` and `store_after_in_context` for this. With their defaults, an account
-that buys after free answers can stay without its plan.
+was stored and nothing else was stored since. 
+### Implement `store_after` in your own cache
+
+`store_after` and `store_after_in_context` of `EntitlementCache` have defaults that call
+`store`, so a cache of your own still compiles. An account that buys after free answers
+then stays without its plan until the hub's revision passes the cached one. Reads answer
+503, and the receiver rejects `entitlements.changed`. Implement both methods when you
+implement the trait. A wrapper around another cache passes both calls on.
+
+Both take `seen`, the row that `retained` returned before the pull, and the new `snapshot`.
+Call `seen` free when its tier is `free` and it has no features. Write the snapshot in one
+statement by these rules, in this order:
+
+1. When `seen` is free and the stored row still equals it, write the snapshot at any revision.
+2. When `seen` is free and the snapshot is also free at the revision of `seen`, change nothing.
+3. Otherwise write a higher revision, or the same revision with a later `valid_until`. This
+   is the rule of `store`, and it covers a `seen` that is paid or `None`.
+
+`PostgresEntitlementCache` puts the rules in the condition of its upsert:
+
+```sql
+INSERT INTO platform_entitlement_cache AS cached
+  (subject, product_id, tier, features, revision, valid_until, grace_until)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (subject, product_id) DO UPDATE
+SET tier = EXCLUDED.tier, features = EXCLUDED.features, revision = EXCLUDED.revision,
+    valid_until = EXCLUDED.valid_until, grace_until = EXCLUDED.grace_until, updated_at = now()
+WHERE (cached.tier = 'free' AND cached.features = '[]'::jsonb
+       AND cached.revision = $8 AND cached.valid_until = $9
+       AND cached.grace_until IS NOT DISTINCT FROM $10)
+   OR (NOT $11
+       AND (cached.revision < EXCLUDED.revision
+            OR (cached.revision = EXCLUDED.revision
+                AND cached.valid_until < EXCLUDED.valid_until)))
+```
+
+`$8`, `$9` and `$10` are `revision`, `valid_until` and `grace_until` of a free `seen`. Bind
+`NULL` to all three when `seen` is paid or `None`, so the first branch never matches. `$11`
+is true when rule 2 applies, else false. Don't read the row and compare in Rust, because
+another replica can write between the two steps. `store_after_in_context` runs the same
+statement on `context.postgres()`, so the row commits with the receipt, and calls
+`store_after` when the context has no connection.
+
+`check_entitlement_cache_conformance` in `baukit-test` (feature `platform-conformance`)
+runs both methods through a purchase after a free row with a higher revision, and through
+free and paid answers that arrive late:
+
+```rust,ignore
+let mut connection = pool.acquire().await?;
+let mut context = EventContext::with_postgres(&mut connection);
+check_entitlement_cache_conformance(&cache, &mut context, "subject", "product").await?;
+```
 
 Without `hub_issuer`, the same API returns `standalone_default` for every subject
 and makes no hub calls. Use `settings.platform.entitlements(cache, None)?`. Set
