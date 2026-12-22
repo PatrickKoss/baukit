@@ -258,6 +258,47 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
         );
         Ok(())
     }
+
+    /// Leaves the row of two answers that nobody can order under the organization's key.
+    async fn contest(&self, revision: u64) -> TestResult<EntitlementSnapshot> {
+        let free = EntitlementSnapshot {
+            subject: organization_cache_subject(STUDIO),
+            product_id: organization_cache_product(PRODUCT),
+            tier: "free".into(),
+            features: Vec::new(),
+            revision,
+            valid_until: START + FREE_CACHE_TTL_SECONDS,
+            grace_until: None,
+        };
+        let paid = EntitlementSnapshot {
+            tier: "business".into(),
+            features: vec![FEATURE.into()],
+            ..free.clone()
+        };
+        self.cache.store(&free).await?;
+        self.cache.store_after(None, &paid).await?;
+        let contested = self.cache.retained(&free.subject, &free.product_id).await?;
+        contested.ok_or_else(|| "no contested row".into())
+    }
+
+    async fn a_summary_replaces_a_contested_row(&self) -> TestResult {
+        let contested = self.contest(5).await?;
+        assert!(contested.valid_until < 0, "{contested:?}");
+        for replica in &self.replicas {
+            let grant = replica.organization_current(STUDIO).await?;
+            assert_eq!((grant.revision, grant.features), (5, vec![FEATURE.into()]));
+        }
+        Ok(())
+    }
+
+    async fn a_suspension_replaces_a_contested_row(&self) -> TestResult {
+        let contested = self.contest(5).await?;
+        let (subject, product_id) = (&contested.subject, &contested.product_id);
+        self.cache.require_revision(subject, product_id, 5).await?;
+        assert_eq!(self.cache.revision(subject, product_id).await?, 5);
+        assert_eq!(self.cache.get(subject, product_id, 0).await?, None);
+        self.a_held_summary_does_not_undo_a_suspension().await
+    }
 }
 
 macro_rules! in_both_caches {
@@ -293,6 +334,8 @@ in_both_caches!(
     a_held_summary_does_not_undo_a_suspension,
     an_event_leaves_an_expired_row_that_keeps_only_the_revision,
     a_hub_that_stays_behind_the_event_gives_no_grant,
+    a_summary_replaces_a_contested_row,
+    a_suspension_replaces_a_contested_row,
 );
 
 /// The statements of the release before `require_revision`, for a product that goes back to it.

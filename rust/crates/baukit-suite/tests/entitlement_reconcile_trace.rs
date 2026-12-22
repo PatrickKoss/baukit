@@ -24,7 +24,6 @@ use std::{
 use baukit_erasure::{PostgresErasureStore, test_support::started_hash_keys};
 use baukit_suite::platform::*;
 use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
-use jiff::Timestamp;
 use sqlx::PgPool;
 use tokio::{sync::Notify, task::JoinHandle};
 
@@ -40,10 +39,10 @@ const DELIVERIES: [&str; 2] = ["d1", "d2"];
 const SEEDS: u64 = 12;
 const STEPS: usize = 60;
 const NO_TIER: &str = "none";
-/// One model tick: a free answer and a plan both live this long.
-const TICK_SECONDS: i64 = FREE_CACHE_TTL_SECONDS;
+const CONTESTED: &str = "contested";
 
-/// The hub's revisions, one tier each, whether the account is open, and the clock everybody shares.
+/// The hub's revisions, one tier each, whether it has entitlements for the subject at all, and the
+/// clock everybody shares.
 struct Hub {
     tiers: Vec<&'static str>,
     active: bool,
@@ -63,7 +62,7 @@ impl Hub {
             features: Vec::new(),
             revision: u64::try_from(self.tiers.len())
                 .map_err(|_| EntitlementSourceError::Invalid)?,
-            valid_until: self.now + TICK_SECONDS,
+            valid_until: self.now + 1,
             grace_until: None,
         })
     }
@@ -73,7 +72,7 @@ impl Hub {
 /// returns once `gate` opens, with a failure when `fails` is set.
 struct GatedSource {
     hub: Arc<Mutex<Hub>>,
-    seen: Mutex<Option<EntitlementSnapshot>>,
+    answered: Mutex<Option<EntitlementSnapshot>>,
     started: Notify,
     gate: Notify,
     fails: AtomicBool,
@@ -82,7 +81,7 @@ impl GatedSource {
     fn new(hub: &Arc<Mutex<Hub>>) -> Arc<Self> {
         Arc::new(Self {
             hub: Arc::clone(hub),
-            seen: Mutex::new(None),
+            answered: Mutex::new(None),
             started: Notify::new(),
             gate: Notify::new(),
             fails: AtomicBool::new(false),
@@ -92,20 +91,43 @@ impl GatedSource {
         self.fails.store(fails, Ordering::SeqCst);
         self.gate.notify_one();
     }
-    fn pulled(&self) -> Result<(u32, String), TestError> {
-        row(self.seen.lock().expect("seen").clone())
+    /// The hub's last answer, `None` when it had no entitlements.
+    fn pulled(&self) -> Result<Option<(u32, String)>, TestError> {
+        let answer = self.answered.lock().expect("answered").clone();
+        answer.map(|answer| row(Some(answer))).transpose()
     }
 }
 impl EntitlementSource for GatedSource {
     async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
         let answer = self.hub.lock().expect("hub").answer();
-        *self.seen.lock().expect("seen") = answer.clone().ok();
+        *self.answered.lock().expect("answered") = answer.as_ref().ok().cloned();
         self.started.notify_one();
         self.gate.notified().await;
         if self.fails.load(Ordering::SeqCst) {
             return Err(EntitlementSourceError::Invalid);
         }
         answer
+    }
+}
+
+/// Prepares events with the hub's clock instead of the system's.
+struct AtHubTime<H> {
+    hub: Arc<Mutex<Hub>>,
+    inner: H,
+}
+impl<H: PlatformEventHandler> PlatformEventHandler for AtHubTime<H> {
+    type Prepared = H::Prepared;
+    async fn prepare(&self, event: &PlatformEvent) -> Result<Option<H::Prepared>, PlatformError> {
+        let second = self.hub.lock().expect("hub").now;
+        let now = jiff::Timestamp::from_second(second).map_err(|_| PlatformError::Invalid)?;
+        self.inner.prepare_at(event, now).await
+    }
+    async fn handle(
+        &self,
+        event: &PlatformEvent,
+        context: &mut EventContext<'_>,
+    ) -> Result<(), PlatformError> {
+        self.inner.handle(event, context).await
     }
 }
 
@@ -121,31 +143,17 @@ impl PlatformEventHandler for Ignore {
     }
 }
 
-/// Hands the handler the hub's time, as the receiver does with the time of the request.
-struct AtHubTime<H> {
-    hub: Arc<Mutex<Hub>>,
-    inner: Arc<H>,
-}
-impl<H: PlatformEventHandler> PlatformEventHandler for AtHubTime<H> {
-    type Prepared = H::Prepared;
-    async fn prepare(&self, event: &PlatformEvent) -> Result<Option<H::Prepared>, PlatformError> {
-        let now = self.hub.lock().expect("hub").now;
-        let now = Timestamp::from_second(now).map_err(|_| PlatformError::Invalid)?;
-        self.inner.prepare_at(event, now).await
-    }
-    async fn handle(
-        &self,
-        event: &PlatformEvent,
-        context: &mut EventContext<'_>,
-    ) -> Result<(), PlatformError> {
-        self.inner.handle(event, context).await
-    }
-}
-
 fn row(snapshot: Option<EntitlementSnapshot>) -> Result<(u32, String), TestError> {
     snapshot.map_or_else(
         || Ok((0, NO_TIER.into())),
-        |snapshot| Ok((snapshot.revision.try_into()?, snapshot.tier)),
+        |snapshot| {
+            let tier = if snapshot.valid_until < 0 {
+                CONTESTED.into()
+            } else {
+                snapshot.tier
+            };
+            Ok((snapshot.revision.try_into()?, tier))
+        },
     )
 }
 
@@ -166,11 +174,12 @@ fn entitlements_changed(run: &str, revision: u32) -> Result<PlatformEvent, TestE
 struct Reader<C> {
     entitlements: Entitlements<C, GatedSource>,
     source: Arc<GatedSource>,
-    held: Option<JoinHandle<Read>>,
+    /// The time the read began with, and the read.
+    held: Option<(i64, JoinHandle<Read>)>,
 }
 
 struct Receiver<C> {
-    handler: Arc<EntitlementEventHandler<C, GatedSource, Ignore>>,
+    handler: Arc<AtHubTime<EntitlementEventHandler<C, GatedSource, Ignore>>>,
     source: Arc<GatedSource>,
     held: Option<(u32, JoinHandle<Receipt>)>,
 }
@@ -209,12 +218,15 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
         let receiver = || {
             let source = GatedSource::new(&hub);
             Receiver {
-                handler: Arc::new(EntitlementEventHandler::new(
-                    PRODUCT.into(),
-                    Arc::clone(&cache),
-                    Arc::clone(&source),
-                    Arc::new(Ignore),
-                )),
+                handler: Arc::new(AtHubTime {
+                    hub: Arc::clone(&hub),
+                    inner: EntitlementEventHandler::new(
+                        PRODUCT.into(),
+                        Arc::clone(&cache),
+                        Arc::clone(&source),
+                        Arc::new(Ignore),
+                    ),
+                }),
                 source,
                 held: None,
             }
@@ -262,27 +274,35 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             args: { tier: tier }, state: { rev: rev });
     }
 
-    async fn set_active(&self, active: bool) {
-        self.hub.lock().expect("hub").active = active;
-        trace_event!(self.sink, model: MODEL, node: "hub", event: "SetActive",
-            args: { active: active }, state: {});
+    /// The hub stops or starts to have entitlements for the subject.
+    async fn activity(&self) {
+        let active = {
+            let mut hub = self.hub.lock().expect("hub");
+            hub.active = !hub.active;
+            hub.active
+        };
+        trace_event!(self.sink, model: MODEL, node: "hub", event: "Activity",
+            args: {}, state: { active: active });
     }
 
-    /// Two free answers in one second give equal rows, which the model leaves out.
-    fn may_pull(&self) -> bool {
-        let held = self.readers.iter().any(|reader| reader.held.is_some())
-            || self
-                .receivers
-                .iter()
-                .any(|receiver| receiver.held.is_some());
-        !held || self.hub.lock().expect("hub").active
+    async fn trace_pull(&self, index: usize, now: i64) -> Result<(), TestError> {
+        let name = REQUESTS[index];
+        if let Some((rev, tier)) = self.readers[index].source.pulled()? {
+            trace_event!(self.sink, model: MODEL, node: name, event: "Pull",
+                args: { request: name, clock: now },
+                state: { rev: rev, tier: tier.as_str() });
+        } else {
+            trace_event!(self.sink, model: MODEL, node: name, event: "Pull",
+                args: { request: name, clock: now }, state: { tier: "free" });
+        }
+        Ok(())
     }
 
     async fn tick(&self) {
         let now = {
             let mut hub = self.hub.lock().expect("hub");
-            hub.now += TICK_SECONDS;
-            hub.now / TICK_SECONDS
+            hub.now += 1;
+            hub.now
         };
         trace_event!(self.sink, model: MODEL, node: "clock", event: "Tick",
             args: {}, state: { now: now });
@@ -302,10 +322,8 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
                     state: { rev: rev, tier: tier.as_str() });
             }
             () = reader.source.started.notified() => {
-                let (rev, tier) = reader.source.pulled()?;
-                reader.held = Some(task);
-                trace_event!(self.sink, model: MODEL, node: name, event: "Pull",
-                    args: { request: name }, state: { rev: rev, tier: tier.as_str() });
+                reader.held = Some((now, task));
+                self.trace_pull(index, now).await?;
             }
         }
         Ok(())
@@ -314,52 +332,59 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
     async fn finish_read(&mut self, index: usize, fails: bool) -> Result<(), TestError> {
         let name = REQUESTS[index];
         let reader = &mut self.readers[index];
-        let Some(task) = reader.held.take() else {
+        let Some((now, mut task)) = reader.held.take() else {
             return Ok(());
         };
         reader.source.open(fails);
-        let answer = task.await?;
+        let answer = tokio::select! {
+            answer = &mut task => Some(answer?),
+            () = reader.source.started.notified() => None,
+        };
         if fails {
+            let answer = answer.expect("a failed read pulls once");
             assert!(matches!(answer, Err(EntitlementError::Unavailable { .. })));
             trace_event!(self.sink, model: MODEL, node: name, event: "Abandon",
                 args: { request: name }, state: {});
             return Ok(());
         }
-        // The row can hold a newer revision that has expired since. Then the read fails, but it
-        // did store its answer.
-        if !matches!(
-            answer,
-            Err(EntitlementError::Platform(PlatformError::Unavailable))
-        ) {
-            answer?;
-        }
         let (rev, tier) = self.stored().await?;
         trace_event!(self.sink, model: MODEL, node: name, event: "Store",
             args: { request: name }, state: { rev: rev, tier: tier.as_str() });
         self.checked_row().await?;
+        match answer {
+            Some(Ok(_) | Err(EntitlementError::Platform(PlatformError::Unavailable))) => {}
+            Some(Err(error)) => return Err(error.into()),
+            None => {
+                assert_eq!(tier, CONTESTED, "{}: a read asks once", self.run);
+                self.readers[index].held = Some((now, task));
+                self.trace_pull(index, now).await?;
+            }
+        }
         Ok(())
     }
 
     async fn deliver(&mut self, index: usize, event: u32) -> Result<(), TestError> {
         let name = DELIVERIES[index];
         let delivery = entitlements_changed(&self.run, event)?;
+        let now = self.now();
         let receiver = &mut self.receivers[index];
-        let inbox = Arc::clone(&self.inbox);
-        let handler = AtHubTime {
-            hub: Arc::clone(&self.hub),
-            inner: Arc::clone(&receiver.handler),
-        };
+        let (inbox, handler) = (Arc::clone(&self.inbox), Arc::clone(&receiver.handler));
         let body_hash = [u8::try_from(event)?; 32];
         let mut task =
-            tokio::spawn(async move { inbox.receive(&delivery, body_hash, &handler).await });
+            tokio::spawn(async move { inbox.receive(&delivery, body_hash, &*handler).await });
         let outcome = tokio::select! {
             receipt = &mut task => receipt??,
             () = receiver.source.started.notified() => {
-                let (rev, tier) = receiver.source.pulled()?;
                 receiver.held = Some((event, task));
-                trace_event!(self.sink, model: MODEL, node: name, event: "Prepare",
-                    args: { delivery: name, event: event },
-                    state: { rev: rev, tier: tier.as_str() });
+                if let Some((rev, tier)) = receiver.source.pulled()? {
+                    trace_event!(self.sink, model: MODEL, node: name, event: "Prepare",
+                        args: { delivery: name, event: event, clock: now },
+                        state: { rev: rev, tier: tier.as_str() });
+                } else {
+                    trace_event!(self.sink, model: MODEL, node: name, event: "Prepare",
+                        args: { delivery: name, event: event, clock: now },
+                        state: { tier: "free" });
+                }
                 return Ok(());
             }
         };
@@ -412,8 +437,18 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
     async fn step(&mut self, random: &mut Random) -> Result<(), TestError> {
         let fails = random.below(6) == 0;
         let index = random.below(2);
-        match random.below(11) {
-            0 => self.tick().await,
+        match random.below(12) {
+            0 => {
+                let free_rows_expire = random.below(4) == 0;
+                for _ in 0..if free_rows_expire {
+                    FREE_CACHE_TTL_SECONDS
+                } else {
+                    1
+                } {
+                    self.tick().await;
+                }
+            }
+            10 | 11 => self.activity().await,
             1 => {
                 self.hub_change(if random.below(2) == 0 { "free" } else { "paid" })
                     .await
@@ -421,16 +456,10 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             2..=5 if self.readers[index].held.is_some() => {
                 self.finish_read(index, fails).await?;
             }
-            2..=5 if self.may_pull() => self.read(index).await?,
-            2..=5 => {}
-            10 => {
-                let active = self.hub.lock().expect("hub").active;
-                self.set_active(!active).await;
-            }
+            2..=5 => self.read(index).await?,
             _ if self.receivers[index].held.is_some() => {
                 self.finish_delivery(index, fails).await?;
             }
-            _ if !self.may_pull() => {}
             _ => {
                 let event = u32::try_from(random.below(usize::try_from(self.revisions())?))? + 1;
                 self.deliver(index, event).await?;
@@ -445,7 +474,9 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             self.step(&mut random).await?;
         }
         for index in 0..REQUESTS.len() {
-            self.finish_read(index, false).await?;
+            while self.readers[index].held.is_some() {
+                self.finish_read(index, false).await?;
+            }
             self.finish_delivery(index, false).await?;
         }
         assert!(self.newest_applied > 0, "{} applied no event", self.run);
@@ -501,12 +532,14 @@ async fn a_held_read_does_not_undo_an_applied_event() -> Result<(), TestError> {
     world.deliver(0, 2).await?;
     world.finish_delivery(0, false).await?;
     world.finish_read(0, false).await?;
+    assert_eq!(world.stored().await?, (2, CONTESTED.into()));
+    world.finish_read(0, false).await?;
     assert_eq!(world.stored().await?, (2, "free".into()));
     world.sink.finish().await?;
     Ok(())
 }
 
-/// The account closes, its free answers expire, and it opens again with the revision it had.
+/// The plan ends, and it comes back with the revision that it had.
 #[tokio::test]
 async fn a_plan_that_returns_replaces_the_free_row() -> Result<(), TestError> {
     let mut world = World::new(
@@ -517,14 +550,14 @@ async fn a_plan_that_returns_replaces_the_free_row() -> Result<(), TestError> {
     )?;
     world.read(0).await?;
     world.finish_read(0, false).await?;
-    world.set_active(false).await;
-    for _ in 0..3 {
-        world.tick().await;
-        world.read(0).await?;
-        world.finish_read(0, false).await?;
-    }
-    world.set_active(true).await;
+    world.activity().await;
     world.tick().await;
+    world.read(0).await?;
+    world.finish_read(0, false).await?;
+    world.activity().await;
+    for _ in 0..FREE_CACHE_TTL_SECONDS {
+        world.tick().await;
+    }
     world.read(0).await?;
     world.finish_read(0, false).await?;
     let stored = world.stored().await?;

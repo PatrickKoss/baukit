@@ -3,182 +3,222 @@
 \* Guards: rust/crates/baukit-suite/src/platform/cache.rs
 \* Guards: rust/crates/baukit-suite/src/platform/postgres.rs
 \* Guards: rust/crates/baukit-suite/src/platform/memory.rs
-\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `s.rev > cache.rev` -> `s.rev # cache.rev`
-\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `Design # "counted" /\ cache = a.seen` -> `FALSE` with EntitlementReconcile_free_fixed
-\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `/\ s.rev = a.seen.rev` -> `/\ FALSE` with EntitlementReconcile_free_fixed
+\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `cache.rev < s.rev` -> `cache.rev # s.rev`
+\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `unchanged \/ s.tier = cache.tier` -> `TRUE`
+\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `(s.tier = "free" \/ cache.tier = "free")` -> `cache.tier = "free"`
+\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `cache = None \/ (unchanged /\ cache.tier = "free")` -> `cache = None`
 \* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `Design # "unfenced" /\ erased` -> `FALSE` with EntitlementReconcile_erasure_fixed
-\* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
+\* Synced: 30662b0e333084e98c725152777a8fd836eace66
 (* The hub moves a subject's entitlement revision and sends one event per
-   revision, which can arrive late, twice and out of order. Reads pull the
-   current entitlement on a miss and store it some time later. An event pulls
-   before its receipt transaction and stores inside it. An account without a
-   plan gets a free answer, whose revision the product makes up. An erasure
-   deletes the row. See README.md for the
-   mapping to baukit-suite. *)
-EXTENDS Naturals, Sequences
+   revision, which can arrive late, twice and out of order. It can also have no
+   entitlements for the subject for a while. That answer carries no revision.
+   Reads look at the row, ask the hub and store the answer, with any delay
+   between the three. An event does the same and stores inside its receipt
+   transaction. An erasure deletes the row. See README.md for the mapping to baukit-suite. *)
+EXTENDS FiniteSets, Integers, Sequences
 
 CONSTANTS
     Requests,   \* concurrent reads, in any process
     Deliveries, \* concurrent receives of a change event
     MaxRev,
+    MaxMoves,   \* changes of the hub
     MaxTime,
-    Parts,      \* "free": the hub can stop to know entitlements of the subject
-                \* "erasure": the product erases the subject
+    TicketLife, \* ticks until the hub's own answer expires
+    FreeLife,   \* ticks until an answer "no entitlements" expires
+    Erasure,    \* TRUE when the product can erase the subject
+    Skew,       \* ticks that a process's clock is behind or ahead at most
     Design      \* "current":  an event deletes the row
-                \* "counted":  every free answer raises the cached revision
-                \* "unfenced": a read stores its answer after an erasure
-                \* "fixed":    none of these
+                \* "revision": the revision orders every answer
+                \* "unfenced": a call stores its answer after an erasure
+                \* "fixed":    answers that nobody can order leave a contested row,
+                \*             and no call creates a row after an erasure
 
-ASSUME Design \in {"current", "counted", "unfenced", "fixed"}
-ASSUME Parts \subseteq {"free", "erasure"}
+ASSUME Design \in {"current", "revision", "unfenced", "fixed"}
+ASSUME Erasure \in BOOLEAN
 
 Tiers == {"free", "paid"}
 None == [rev |-> 0, tier |-> "none", until |-> 0]
-NoPull == [got |-> None, seen |-> None]
-Idle == [event |-> 0, got |-> None, seen |-> None]
+Idle == [step |-> "idle", event |-> 0, seen |-> None, got |-> None, at |-> 0]
+Separation == 2 * Skew + 1
+Processes == Requests \cup Deliveries
 
 VARIABLES
     hub,        \* sequence of tiers; the revision is its length
+    active,     \* FALSE while the hub has no entitlements for the subject
+    moves,      \* changes of the hub so far
+    ended,      \* the tick of the last change to not active
     now,
     cache,      \* the row, None when there is none
-    pull,       \* request -> the entitlement it holds, and the row before it asked
-    ready,      \* delivery -> the same, and its event's revision
+    call,       \* process -> its event, the row it saw, the answer it holds, and
+                \* the hub's moves at that answer
     applied,    \* event revisions with a receipt
-    active,     \* the hub knows entitlements of the subject
-    erased      \* the product erased the subject
+    rowAt,      \* the hub's moves at the answer in the row
+    newest,     \* tier -> the most moves of an answer that reached the cache
+    erased      \* TRUE after the product erased the subject
 
-vars == <<hub, now, cache, pull, ready, applied, active, erased>>
+vars == <<hub, active, moves, ended, now, cache, call, applied, rowAt, newest, erased>>
 
 Init ==
     /\ hub \in {<<t>> : t \in Tiers}
+    /\ active \in BOOLEAN
+    /\ moves = 1
+    /\ ended = IF active THEN -Separation ELSE 0
     /\ now = 0
     /\ cache = None
-    /\ pull = [q \in Requests |-> NoPull]
-    /\ ready = [d \in Deliveries |-> Idle]
+    /\ call = [p \in Processes |-> Idle]
     /\ applied = {}
-    /\ active = TRUE
+    /\ rowAt = 0
+    /\ newest = [t \in Tiers |-> 0]
     /\ erased = FALSE
 
 Live == cache.until > now
 
-Free(s) == s.tier = "free"
-Highest(a, b) == IF a > b THEN a ELSE b
+Max(a, b) == IF a > b THEN a ELSE b
 
-\* The revision of a free answer. It outranks a paid row. "counted" also
-\* raises the revision of a free row.
-FreeRevision ==
-    IF cache = None THEN 0
-    ELSE IF Free(cache) /\ Design # "counted" THEN cache.rev
-    ELSE cache.rev + 1
+Clocks == {t \in (now - Skew)..(now + Skew) : t >= 0}
 
-\* What a pull brings back now, for an event with revision announced or for a
-\* read with 0. The answer is valid until the next tick.
-Answer(announced) ==
+\* What a process with the time `clock` holds after it saw the row `seen` and asked the hub for
+\* the event `r`, or 0. Only an answer "no entitlements" takes its life from that clock.
+Answer(clock, seen, r) ==
     IF active
-    THEN [rev |-> Len(hub), tier |-> hub[Len(hub)], until |-> now + 1]
-    ELSE [rev |-> Highest(announced, FreeRevision), tier |-> "free", until |-> now + 1]
+    THEN [rev |-> Len(hub), tier |-> hub[Len(hub)], until |-> now + TicketLife]
+    ELSE LET expires == clock + FreeLife
+         IN [rev |-> Max(r, IF seen.tier = "paid" THEN seen.rev + 1 ELSE seen.rev),
+             tier |-> "free",
+             until |-> IF seen.tier = "free" /\ seen.until \in expires..(expires + FreeLife)
+                       THEN seen.until + 1 ELSE expires]
 
-\* Two free answers at one instant give equal rows, and an older pull that
-\* began at such a row cannot tell them apart. See Limits in README.md.
-Distinct(s) ==
-    /\ \A q \in Requests : pull[q].seen # s
-    /\ \A d \in Deliveries : ready[d].seen # s
+\* A row that no call in flight has seen.
+Contested(rev) ==
+    LET taken == {call[p].seen : p \in Processes} \cup {cache}
+        until == CHOOSE u \in -(2 * Cardinality(Processes) + 2)..-1 :
+            /\ \A s \in taken : s.until # u
+            /\ \A v \in (u + 1)..-1 : \E s \in taken : s.until = v
+    IN [rev |-> rev, tier |-> "free", until |-> until]
 
-\* What the row is after a holds an answer and stores it.
-Stored(a) ==
-    LET s == a.got
-    IN  IF Design # "unfenced" /\ erased /\ cache = None THEN None
-        ELSE IF Free(a.seen) /\ Design # "counted" /\ cache = a.seen THEN s
-        ELSE IF /\ Free(a.seen) /\ Design # "counted"
-                /\ Free(s)
-                /\ s.rev = a.seen.rev
-             THEN cache
-        ELSE IF \/ s.rev > cache.rev
-                \/ s.rev = cache.rev /\ s.until > cache.until
-        THEN s ELSE cache
+\* The row after the answer `s` of a call that saw `seen`.
+Merge(s, seen) ==
+    LET unchanged == seen = cache
+        newer ==
+            \/ cache.rev < s.rev
+            \/ cache.rev = s.rev /\ cache.until < s.until
+        repeats == seen.tier = "free" /\ s.tier = "free" /\ s.rev = seen.rev
+    IN  IF cache = None \/ (unchanged /\ cache.tier = "free") THEN s
+        ELSE IF Design = "revision" THEN (IF newer /\ ~repeats THEN s ELSE cache)
+        ELSE IF newer /\ (unchanged \/ s.tier = cache.tier) THEN s
+        ELSE IF ~unchanged /\ (s.tier = "free" \/ cache.tier = "free")
+        THEN Contested(Max(cache.rev, s.rev))
+        ELSE cache
 
-\* An answer older than the row before the pull is a failed pull. A free row
-\* does not count, because its revision can be made up.
-Valid(a) == a.got.rev >= a.seen.rev \/ (Free(a.seen) /\ Design # "counted")
+Write(p) ==
+    LET got == call[p].got
+        row == Merge(got, call[p].seen)
+        refused == Design # "unfenced" /\ erased /\ cache = None
+    IN  IF refused THEN UNCHANGED <<cache, rowAt, newest>>
+        ELSE /\ cache' = row
+             /\ rowAt' = IF row = got THEN call[p].at ELSE rowAt
+             /\ newest' = [newest EXCEPT ![got.tier] = Max(@, call[p].at)]
 
 HubChange(t) ==
+    /\ active
     /\ Len(hub) < MaxRev
+    /\ moves < MaxMoves
     /\ hub' = Append(hub, t)
-    /\ UNCHANGED <<now, cache, pull, ready, applied, active, erased>>
+    /\ moves' = moves + 1
+    /\ UNCHANGED <<active, ended, now, cache, call, applied, rowAt, newest, erased>>
 
-\* The account is closed or opened again. The hub's revision stays.
-SetActive(on) ==
-    /\ "free" \in Parts
-    /\ active # on
-    /\ active' = on
-    /\ UNCHANGED <<hub, now, cache, pull, ready, applied, erased>>
+\* The hub stops or starts to have entitlements for the subject.
+Toggle ==
+    /\ moves < MaxMoves
+    /\ active' = ~active
+    /\ ended' = IF active THEN now ELSE ended
+    /\ moves' = moves + 1
+    /\ UNCHANGED <<hub, now, cache, call, applied, rowAt, newest, erased>>
 
-Erase ==
-    /\ "erasure" \in Parts
-    /\ ~erased
-    /\ erased' = TRUE
-    /\ cache' = None
-    /\ UNCHANGED <<hub, now, pull, ready, applied, active>>
+\* The hub does not stop twice within the distance of two clocks: README.md, Limits.
+Activity == (active => now >= ended + Separation) /\ Toggle
 
 Tick ==
     /\ now < MaxTime
     /\ now' = now + 1
-    /\ UNCHANGED <<hub, cache, pull, ready, applied, active, erased>>
+    /\ UNCHANGED <<hub, active, moves, ended, cache, call, applied, rowAt, newest, erased>>
+
+\* The answers that reached the cache before are gone with the row.
+Erase ==
+    /\ Erasure
+    /\ ~erased
+    /\ erased' = TRUE
+    /\ cache' = None
+    /\ rowAt' = 0
+    /\ newest' = [t \in Tiers |-> 0]
+    /\ UNCHANGED <<hub, active, moves, ended, now, call, applied>>
 
 \* A read that finds a live row answers from it.
 CachedRead(q) ==
-    /\ pull[q] = NoPull
+    /\ call[q] = Idle
     /\ Live
     /\ UNCHANGED vars
 
-\* A read without a live row gets the hub's answer.
-Pull(q) ==
-    /\ pull[q] = NoPull
-    /\ ~Live
-    /\ Distinct(Answer(0))
-    /\ pull' = [pull EXCEPT ![q] = [got |-> Answer(0), seen |-> cache]]
-    /\ UNCHANGED <<hub, now, cache, ready, applied, active, erased>>
+Unmoved == UNCHANGED <<hub, active, moves, ended, now, erased>>
+Unstored == UNCHANGED <<cache, applied, rowAt, newest>>
+
+\* A call looks at the row. Reads of the account plan do so with a live row too.
+\* trace: not observed (Pull and Prepare log both halves of a pull as one line)
+Look(p, r) ==
+    /\ call[p] = Idle
+    /\ call' = [call EXCEPT ![p] = [Idle EXCEPT !.step = "saw", !.event = r, !.seen = cache]]
+    /\ Unmoved /\ Unstored
+
+\* Then it gets the hub's answer.
+\* trace: not observed (Pull and Prepare log both halves of a pull as one line)
+Ask(p, clock) ==
+    /\ call[p].step = "saw"
+    /\ call' = [call EXCEPT ![p].step = "got", ![p].at = moves,
+                            ![p].got = Answer(clock, call[p].seen, call[p].event)]
+    /\ Unmoved /\ Unstored
+
+\* Look and Ask with nothing between them.
+LookAndAsk(p, r, clock) ==
+    /\ call[p] = Idle
+    /\ call' = [call EXCEPT ![p] = [step |-> "got", event |-> r, seen |-> cache,
+                                    got |-> Answer(clock, cache, r), at |-> moves]]
+    /\ Unmoved /\ Unstored
+
+Pull(q, clock) == ~Live /\ LookAndAsk(q, 0, clock)
 
 Store(q) ==
-    /\ pull[q] # NoPull
-    /\ Valid(pull[q])
-    /\ cache' = Stored(pull[q])
-    /\ pull' = [pull EXCEPT ![q] = NoPull]
-    /\ UNCHANGED <<hub, now, ready, applied, active, erased>>
+    /\ call[q].step = "got"
+    /\ Write(q)
+    /\ call' = [call EXCEPT ![q] = Idle]
+    /\ UNCHANGED applied
+    /\ Unmoved
 
-\* The answer got lost or is not valid, so the read stores nothing.
-Abandon(q) ==
-    /\ pull[q] # NoPull
-    /\ pull' = [pull EXCEPT ![q] = NoPull]
-    /\ UNCHANGED <<hub, now, cache, ready, applied, active, erased>>
+\* The answer got lost, so the call stores nothing. For an event there is no receipt
+\* then, and the hub sends it again.
+Abandon(p) ==
+    /\ call[p] # Idle
+    /\ call' = [call EXCEPT ![p] = Idle]
+    /\ Unmoved /\ Unstored
 
 \* Before the receipt transaction. An event that has a receipt is not pulled.
-Prepare(d, r) ==
+Expects(r) ==
     /\ Design # "current"
     /\ r \in 1..Len(hub)
     /\ r \notin applied
-    /\ ready[d] = Idle
-    /\ Distinct(Answer(r))
-    /\ ready' = [ready EXCEPT ![d] = [event |-> r, got |-> Answer(r), seen |-> cache]]
-    /\ UNCHANGED <<hub, now, cache, pull, applied, active, erased>>
 
-\* The pull failed, so there is no receipt and the hub sends the event again.
-AbandonEvent(d) ==
-    /\ ready[d] # Idle
-    /\ ready' = [ready EXCEPT ![d] = Idle]
-    /\ UNCHANGED <<hub, now, cache, pull, applied, active, erased>>
+Prepare(d, r, clock) == Expects(r) /\ LookAndAsk(d, r, clock)
 
 \* The receipt transaction. A receive that lost the race for the receipt
 \* changes nothing.
 Apply(d, r) ==
     /\ r \in 1..Len(hub)
-    /\ Design # "current" => r = ready[d].event /\ Valid(ready[d])
+    /\ Design # "current" => call[d].step = "got" /\ r = call[d].event
     /\ applied' = applied \cup {r}
-    /\ cache' = IF r \in applied THEN cache
-                ELSE IF Design = "current" THEN None
-                ELSE Stored(ready[d])
-    /\ ready' = [ready EXCEPT ![d] = Idle]
-    /\ UNCHANGED <<hub, now, pull, active, erased>>
+    /\ IF r \in applied THEN UNCHANGED <<cache, rowAt, newest>>
+       ELSE IF Design = "current" THEN cache' = None /\ UNCHANGED <<rowAt, newest>>
+       ELSE Write(d)
+    /\ call' = [call EXCEPT ![d] = Idle]
+    /\ Unmoved
 
 \* An event that arrives again after its receipt changes nothing.
 Duplicate(r) ==
@@ -187,13 +227,14 @@ Duplicate(r) ==
 
 Next ==
     \/ \E t \in Tiers : HubChange(t)
+    \/ Activity
     \/ Tick
     \/ Erase
-    \/ \E on \in BOOLEAN : SetActive(on)
-    \/ \E q \in Requests : CachedRead(q) \/ Pull(q) \/ Store(q) \/ Abandon(q)
-    \/ \E d \in Deliveries :
-        \/ AbandonEvent(d)
-        \/ \E r \in 1..MaxRev : Prepare(d, r) \/ Apply(d, r)
+    \/ \E q \in Requests : CachedRead(q) \/ Look(q, 0) \/ Store(q)
+    \/ \E p \in Processes : Abandon(p) \/ \E clock \in Clocks : Ask(p, clock)
+    \/ \E d \in Deliveries, r \in 1..MaxRev :
+        \/ Expects(r) /\ Look(d, r)
+        \/ Apply(d, r)
     \/ \E r \in 1..MaxRev : Duplicate(r)
 
 Spec == Init /\ [][Next]_vars
@@ -210,12 +251,23 @@ NoRevokedGrant ==
     Live /\ cache.tier = "paid" =>
         \A r \in applied : r > cache.rev => hub[r] = "paid"
 
-\* While the row is the one a pull began at, a paid answer becomes the row.
-\* Otherwise a person who bought a plan stays without it.
+\* A read does not answer "paid" from a row older than a free answer that reached the cache.
+NoEndedPlan ==
+    Live /\ cache.tier = "paid" => rowAt >= newest["free"]
+
+\* A free row that is older than a paid answer that reached the cache expires with the
+\* free life, after which a read asks the hub.
+NoHiddenPurchase ==
+    Live /\ cache.tier = "free" /\ rowAt < newest["paid"] =>
+        cache.until <= now + 2 * FreeLife + Skew
+
+\* A paid answer to a call that saw the present row becomes the row, or finds
+\* the same plan there. Otherwise a person who bought a plan stays without it.
 PurchaseReachesRow ==
-    \A a \in {pull[q] : q \in Requests} \cup {ready[d] : d \in Deliveries} :
-        a.got.tier = "paid" /\ cache = a.seen /\ ~erased =>
-            Valid(a) /\ Stored(a).rev = a.got.rev /\ Stored(a).tier = "paid"
+    \A p \in Processes :
+        call[p].step = "got" /\ call[p].got.tier = "paid" /\ call[p].seen = cache =>
+            LET row == Merge(call[p].got, cache)
+            IN  row.tier = "paid" /\ row.rev = call[p].got.rev
 
 NoRowAfterErasure == erased => cache = None
 
