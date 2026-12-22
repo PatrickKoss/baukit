@@ -180,7 +180,7 @@ class Sandbox:
     def render(self, name: str, target: str, values: dict[str, str]) -> None:
         text = (ROOT / name).read_text()
         for expression, value in values.items():
-            text = text.replace(f"{{{{ context.{expression} }}}}", value)
+            text = text.replace(f"{{{{ {expression} }}}}", value)
         program(self.root / target, re.sub(r"\{%.*?%\}", "", text))
 
     def left(self) -> list[str]:
@@ -234,11 +234,15 @@ def shared_postgres(sandbox: Sandbox) -> list[str]:
     return ["sh", "scripts/shared-postgres.sh", "one"]
 
 
+FRONTEND = '"web" if context.web else "mobile"'
+
+
 def quality_gate(sandbox: Sandbox) -> list[str]:
     script = "scripts/quality-gate.sh"
-    names = {"app_name": "product"}
+    names = {"context.app_name": "product", FRONTEND: "web"}
     sandbox.render(f"templates/common/__strict__/{script}", script, names)
     program(sandbox.root / "baukit.toml", '[quality]\nprofile = "strict"\n')
+    program(sandbox.root / "web/package.json", '{"packageManager": "pnpm@1.0.0"}')
     program(sandbox.root / "compose.yaml", "services:\n  postgres:\n    image: postgres:18\n")
     return ["sh", script, "--test-postgres"]
 
@@ -279,7 +283,7 @@ THEME
 
 def keycloak_theme(sandbox: Sandbox) -> list[str]:
     script = "scripts/test-keycloak-theme-patches.sh"
-    names = {"app_name": "product", "login_theme": "product"}
+    names = {"context.app_name": "product", "context.login_theme": "product"}
     sandbox.render(f"templates/backend/__auth__/{script}", script, names)
     sandbox.environment |= {
         "KEYCLOAK_ADMIN_USERNAME": "admin",
@@ -377,7 +381,7 @@ def restore_test(sandbox: Sandbox) -> list[str]:
 
 def backend_image_smoke(sandbox: Sandbox) -> list[str]:
     script = "scripts/backend-image-smoke.sh"
-    names = {"app_name": "product", "app_env": "PRODUCT"}
+    names = {"context.app_name": "product", "context.app_env": "PRODUCT"}
     sandbox.render(f"templates/backend/{script}", script, names)
     sandbox.copy("scripts/nextest-postgres.sh")
     program(sandbox.root / "baukit.toml", "")
