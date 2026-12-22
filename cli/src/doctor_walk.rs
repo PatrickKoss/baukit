@@ -1,4 +1,10 @@
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{Context, Result};
 
@@ -34,7 +40,7 @@ pub(super) fn walk_product_tree(
             }
         };
         if kind.is_dir() {
-            if !skipped_directory(&path) {
+            if !skipped_directory(&path)? {
                 walk_product_tree(&path, visit)?;
             }
         } else if kind.is_file() {
@@ -58,11 +64,59 @@ pub(super) fn read_text(path: impl AsRef<Path>) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))
 }
 
-pub(super) fn skipped_directory(path: &Path) -> bool {
+fn skipped_directory(path: &Path) -> Result<bool> {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
+        return Ok(false);
     };
-    excluded_directory(Some(name)) || (name == "build" && is_native_build_output(path))
+    if is_work_folder(name) {
+        return Ok(!holds_committed_files(path)?);
+    }
+    Ok(excluded_directory(name) || (name == "build" && is_native_build_output(path)))
+}
+
+pub(super) fn in_skipped_directory(
+    directory: &Path,
+    path: &Path,
+    skipped: &mut BTreeMap<PathBuf, bool>,
+) -> Result<bool> {
+    let parents = path.strip_prefix(directory)?.ancestors().skip(1);
+    for parent in parents.filter(|parent| *parent != Path::new("")) {
+        let answer = match skipped.get(parent) {
+            Some(answer) => *answer,
+            None => {
+                let answer = skipped_directory(&directory.join(parent))?;
+                skipped.insert(parent.to_owned(), answer);
+                answer
+            }
+        };
+        if answer {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Folders that the gate and the mutation runs fill, with copies of the product among others.
+fn is_work_folder(name: &str) -> bool {
+    matches!(name, ".mutants" | ".stryker-tmp" | ".tools" | ".traces")
+}
+
+/// Asks the repository around `directory`, since a copy of the product can be one of its own.
+fn holds_committed_files(directory: &Path) -> Result<bool> {
+    let (Some(parent), Some(name)) = (directory.parent(), directory.file_name()) else {
+        return Ok(false);
+    };
+    let listed = Command::new("git")
+        .arg("-C")
+        .arg(parent)
+        .args(["ls-files", "-z", "--cached", "--"])
+        .arg(name)
+        .output();
+    match listed {
+        Ok(output) => Ok(output.status.success() && !output.stdout.is_empty()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).context("could not ask Git for committed files"),
+    }
 }
 
 fn is_native_build_output(path: &Path) -> bool {
@@ -76,10 +130,7 @@ fn is_native_build_output(path: &Path) -> bool {
             .is_some_and(|name| name == "android" || name == "ios")
 }
 
-fn excluded_directory(name: Option<&str>) -> bool {
-    let Some(name) = name else {
-        return false;
-    };
+fn excluded_directory(name: &str) -> bool {
     name.starts_with("maestro-debug")
         || matches!(
             name,
@@ -98,17 +149,13 @@ fn excluded_directory(name: Option<&str>) -> bool {
                 | ".gradle"
                 | ".cxx"
                 | ".turbo"
-                | ".mutants"
-                | ".stryker-tmp"
-                | ".tools"
-                | ".traces"
         )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doctor_layout::product_files;
+    use crate::doctor_layout::{files, product_files};
 
     #[test]
     fn walks_skip_generated_build_output() -> Result<()> {
@@ -130,6 +177,29 @@ mod tests {
             product_files(root.path(), "sh")?,
             vec![root.path().join("scripts/build/file.sh")]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_work_folder_is_read_only_when_it_holds_a_committed_file() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let script = root.path().join("mobile/.tools/helper/run.sh");
+        fs::create_dir_all(root.path().join("mobile/.tools/helper"))?;
+        fs::write(&script, "")?;
+        let git = |arguments: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(root.path())
+                .args(arguments)
+                .output()
+        };
+        assert!(git(&["init", "--quiet"])?.status.success());
+        assert!(files(root.path(), "sh")?.is_empty());
+        assert!(product_files(root.path(), "sh")?.is_empty());
+
+        assert!(git(&["add", "mobile"])?.status.success());
+        assert_eq!(files(root.path(), "sh")?, vec![script.clone()]);
+        assert_eq!(product_files(root.path(), "sh")?, vec![script]);
         Ok(())
     }
 

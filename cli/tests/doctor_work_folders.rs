@@ -49,12 +49,10 @@ fn doctor_output(root: &Path) -> Result<(bool, String)> {
     Ok((output.status.success(), String::from_utf8(text)?))
 }
 
-#[test]
-fn doctor_does_not_look_at_a_copy_of_the_product_in_an_ignored_dot_folder() -> Result<()> {
-    let parent = tempfile::tempdir()?;
-    let root = generate_new(&NewOptions {
+fn product(parent: &Path) -> Result<PathBuf> {
+    generate_new(&NewOptions {
         name: "copied-product".to_owned(),
-        directory: parent.path().to_owned(),
+        directory: parent.to_owned(),
         components: Components::from([Component::Backend, Component::Mobile, Component::Web]),
         auth: Some(AuthProvider::Oidc),
         force: false,
@@ -64,7 +62,48 @@ fn doctor_does_not_look_at_a_copy_of_the_product_in_an_ignored_dot_folder() -> R
         port_offset: 0,
         quality: QualityProfile::Strict,
         issued_on: None,
-    })?;
+    })
+}
+
+fn git(root: &Path, arguments: &[&str]) -> Result<()> {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(arguments)
+        .status()?;
+    ensure!(status.success(), "git {arguments:?}");
+    Ok(())
+}
+
+#[test]
+fn doctor_reads_a_committed_file_in_a_folder_named_like_a_work_folder() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = product(parent.path())?;
+    git(&root, &["init", "--quiet"])?;
+    for folder in [".tools/helper", "mobile/.tools/helper", ".traces/x"] {
+        let manifest = root.join(folder).join("package.json");
+        fs::create_dir_all(root.join(folder))?;
+        fs::write(
+            &manifest,
+            r#"{"dependencies":{"@baukit/async":"file:../async.tgz"}}"#,
+        )?;
+        let (passed, output) = doctor_output(&root)?;
+        ensure!(passed, "{folder} holds no committed file:\n{output}");
+
+        let path = format!("{folder}/package.json");
+        git(&root, &["add", "--force", &path])?;
+        let (passed, output) = doctor_output(&root)?;
+        ensure!(!passed && output.contains(&path), "{folder}:\n{output}");
+
+        git(&root, &["rm", "--quiet", "--force", &path])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn doctor_does_not_look_at_a_copy_of_the_product_in_an_ignored_dot_folder() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = product(parent.path())?;
     let (passed, before) = doctor_output(&root)?;
     ensure!(passed, "{before}");
 
