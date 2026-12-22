@@ -121,8 +121,7 @@ pub(super) async fn check_lease_on(
 ) -> Result<bool, StoreError> {
     sqlx::query_scalar::<_, Uuid>(concat!(
         "SELECT id FROM job_outbox WHERE id = $1 AND ",
-        owned_lease_predicate!("$5"),
-        " FOR UPDATE"
+        owned_lease_predicate!("$5")
     ))
     .bind(key.job_id)
     .bind(key.worker_id)

@@ -352,10 +352,13 @@ running, the worker owns it with the same attempt, its lease expires strictly af
 cancellation was requested. It checks the same predicate as completion and
 leaves the lifecycle unchanged.
 
-The check uses `SELECT FOR UPDATE` and holds the row lock until commit or
-rollback. Concurrent cancellation and reclaim wait for the lock; claim's
-`SKIP LOCKED` selection skips the row. Keep the transaction short. The lock
-does not extend the lease deadline, so use a fresh timestamp when completing.
+The check takes no lock, so the runner can renew the lease while the handler's
+transaction is open, and the work may outlast one lease. Cancellation and another
+worker's claim go on too, and the answer can be out of date right after the call.
+Only completion decides. Write the result in the transaction that calls
+`complete_lease_in_transaction` with a fresh timestamp, and roll back when it returns
+false. A write that commits before completion needs its own protection, such as
+a unique key, because an attempt that lost its lease may still make it.
 
 ## Runtime assertions
 

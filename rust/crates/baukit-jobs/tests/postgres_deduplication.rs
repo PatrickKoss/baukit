@@ -310,7 +310,7 @@ async fn completion_between_insert_and_lookup_retries_with_a_new_job() -> Result
     let mut transaction = pool.begin().await?;
     assert!(
         store
-            .check_lease_held_in_transaction(
+            .complete_lease_in_transaction(
                 &mut transaction,
                 &JobLease::new(original.job.id, "worker", 1),
                 now
@@ -330,15 +330,6 @@ async fn completion_between_insert_and_lookup_retries_with_a_new_job() -> Result
     assert!(
         query.starts_with("SELECT"),
         "enqueue reached the lookup: {query}"
-    );
-    assert!(
-        store
-            .complete_lease_in_transaction(
-                &mut transaction,
-                &JobLease::new(original.job.id, "worker", 1),
-                now
-            )
-            .await?
     );
     transaction.commit().await?;
     let replacement = tokio::time::timeout(WAIT_LIMIT, concurrent).await???;

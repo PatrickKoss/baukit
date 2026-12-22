@@ -188,8 +188,10 @@ completion together:
    lease is gone. Return `JobError::retryable` in that case.
 3. Commit, call `cancellation.mark_completed_in_transaction()`, then return `Ok(())`.
 
-`check_lease_held_in_transaction` checks the same condition without completing. Call it before
-an intermediate write in a long job.
+`check_lease_held_in_transaction` checks the same condition without completing. Call it to stop
+early in a long job. It takes no lock, so the lease can end right after the call, and step 2 still
+decides whether the result is written. The transaction may stay open longer than one lease,
+because the runner renews the lease on another connection.
 
 ## Run the worker process
 

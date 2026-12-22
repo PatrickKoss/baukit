@@ -42,6 +42,18 @@ use sqlx::{Connection as _, PgConnection, PgPool};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+const WORKER_WAIT: Duration = Duration::from_secs(5);
+
+pub fn fast_worker() -> WorkerConfig {
+    WorkerConfig {
+        concurrency: 1,
+        poll_interval: Duration::from_millis(10),
+        retry_initial: Duration::from_millis(10),
+        retry_max: Duration::from_millis(10),
+        ..WorkerConfig::default()
+    }
+}
+
 pub const ERASURES: &str = "/api/v1/data-subject/erasures";
 pub const SIGNING_KEY: &[u8] =
     include_bytes!("../../../../../fixtures/data-subject/v1/test-only-private.der");
@@ -71,6 +83,8 @@ pub struct Product {
     pub fail_subject: AtomicBool,
     /// This hook call, counted from the next one as 1, ends the lent transaction and returns `Ok`.
     end_on_call: std::sync::Mutex<Option<(usize, End)>>,
+    /// While a test holds it, an export or erasure that has begun does not go on.
+    pub work_gate: tokio::sync::Mutex<()>,
 }
 
 impl Product {
@@ -159,6 +173,7 @@ impl DataSubjectProduct for Product {
         subject: &LocalSubject,
     ) -> Result<ErasureReport, sqlx::Error> {
         self.erases.fetch_add(1, Ordering::SeqCst);
+        drop(self.work_gate.lock().await);
         let retained: i64 =
             sqlx::query_scalar("SELECT count(*) FROM legal_records WHERE subject_id = $1")
                 .bind(&subject.subject_id)
@@ -205,6 +220,7 @@ impl DataSubjectExportProduct for Product {
         subject: &LocalSubject,
     ) -> Result<Vec<ExportCategory>, sqlx::Error> {
         self.exports.fetch_add(1, Ordering::SeqCst);
+        drop(self.work_gate.lock().await);
         let id: Option<String> =
             sqlx::query_scalar("SELECT id FROM product_subjects WHERE id = $1")
                 .bind(&subject.subject_id)
@@ -516,7 +532,18 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         .await
     }
     pub async fn run_until(&self, id: Uuid) -> Result<OperationResource, Box<dyn Error>> {
-        self.run_handler_until(
+        self.run_until_with(id, fast_worker(), WORKER_WAIT).await
+    }
+
+    pub async fn run_until_with(
+        &self,
+        id: Uuid,
+        config: WorkerConfig,
+        wait: Duration,
+    ) -> Result<OperationResource, Box<dyn Error>> {
+        self.run_worker_until(
+            config,
+            wait,
             Arc::new(DataSubjectHandler::new(
                 self.store.clone(),
                 Arc::<Product>::clone(&self.product),
@@ -574,6 +601,22 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
     pub async fn run_handler_until<H, F, Fut>(
         &self,
         handler: Arc<H>,
+        done: F,
+    ) -> Result<(), Box<dyn Error>>
+    where
+        H: JobHandler,
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<bool, sqlx::Error>>,
+    {
+        self.run_worker_until(fast_worker(), WORKER_WAIT, handler, done)
+            .await
+    }
+
+    async fn run_worker_until<H, F, Fut>(
+        &self,
+        config: WorkerConfig,
+        wait: Duration,
+        handler: Arc<H>,
         mut done: F,
     ) -> Result<(), Box<dyn Error>>
     where
@@ -584,17 +627,11 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let runner = WorkerRunner::new(
             Arc::new(PostgresJobStore::new(self.pool.clone())),
             handler,
-            WorkerConfig {
-                concurrency: 1,
-                poll_interval: Duration::from_millis(10),
-                retry_initial: Duration::from_millis(10),
-                retry_max: Duration::from_millis(10),
-                ..WorkerConfig::default()
-            },
+            config,
         )?;
         let shutdown = ShutdownToken::new(Duration::from_secs(1));
         let worker = tokio::spawn(runner.run(shutdown.clone()));
-        let result = tokio::time::timeout(Duration::from_secs(5), async {
+        let result = tokio::time::timeout(wait, async {
             loop {
                 if done().await? {
                     return Ok::<_, sqlx::Error>(());

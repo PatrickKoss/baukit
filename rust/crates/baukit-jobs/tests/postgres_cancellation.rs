@@ -10,8 +10,8 @@ use jiff::SignedDuration;
 use serde_json::json;
 use sqlx::PgPool;
 
-const CONCURRENCY_WAIT_LIMIT: Duration = Duration::from_secs(30);
-const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const LOCK_WAIT_LIMIT: Duration = Duration::from_secs(30);
+const CHECKED_LEASE: Duration = Duration::from_secs(60);
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -503,75 +503,107 @@ async fn assert_completed_job_has_no_lease(
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn postgres_transaction_lease_check_blocks_cancellation_until_commit()
+async fn postgres_lease_renews_while_a_transaction_that_checked_it_is_open()
 -> Result<(), Box<dyn Error>> {
     let (fixture, pool, store) = fixture().await?;
-    let job = store
-        .enqueue(NewJob::new("lease.lock", json!({}), 3))
-        .await?
-        .job;
-    let now = Timestamp::now();
-    store
-        .claim("worker-a", &["lease.lock"], now, Duration::from_secs(60))
-        .await?
-        .expect("job claimed");
+    let (lease, now) = claimed_lease(&store, "lease.renewed").await?;
     let mut transaction = pool.begin().await?;
     assert!(
         store
-            .check_lease_held_in_transaction(
-                &mut transaction,
-                &JobLease::new(job.id, "worker-a", 1),
-                now
-            )
+            .check_lease_held_in_transaction(&mut transaction, &lease, now)
             .await?
     );
-    let checker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *transaction)
-        .await?;
+
+    let after_first_lease = now + SignedDuration::try_from(CHECKED_LEASE * 3 / 2)?;
+    let renewed_at = now + SignedDuration::try_from(CHECKED_LEASE / 2)?;
+    assert!(
+        tokio::time::timeout(
+            LOCK_WAIT_LIMIT,
+            store.heartbeat(&lease, CHECKED_LEASE * 2, renewed_at)
+        )
+        .await
+        .expect("the renewal does not wait for the open transaction")?
+    );
     assert!(
         store
-            .claim(
-                "worker-b",
-                &["lease.lock"],
-                now + SignedDuration::from_secs(60),
-                Duration::from_secs(60)
-            )
+            .complete_lease_in_transaction(&mut transaction, &lease, after_first_lease)
             .await?
-            .is_none(),
-        "claim skips the locked expired lease"
     );
-    let cancellation_store = store.clone();
-    let mut cancellation =
-        tokio::spawn(async move { cancellation_store.request_cancellation(job.id, now).await });
-    tokio::time::timeout(CONCURRENCY_WAIT_LIMIT, async {
-        loop {
-            let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event_type = 'Lock')",
-            ).bind(checker_pid).fetch_one(&pool).await?;
-            if blocked {
-                return Ok::<(), sqlx::Error>(());
-            }
-            assert!(!cancellation.is_finished(), "cancellation cannot finish while the check holds the lock");
-            tokio::time::sleep(LOCK_POLL_INTERVAL).await;
-        }
-    }).await.expect("cancellation reaches the row lock before the wait limit")?;
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), &mut cancellation)
-            .await
-            .is_err(),
-        "a query observed waiting on the lock cannot finish before commit"
-    );
-    assert!(!store.cancellation_requested(job.id).await?);
     transaction.commit().await?;
-    assert!(
-        tokio::time::timeout(CONCURRENCY_WAIT_LIMIT, cancellation)
-            .await
-            .expect("cancellation finishes after commit")??
-    );
-    assert!(store.cancellation_requested(job.id).await?);
+    assert_eq!(status(&pool, lease.job_id).await?, "completed");
     pool.close().await;
     drop(fixture);
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn postgres_transaction_that_checked_its_lease_loses_to_a_cancellation_or_a_later_claim()
+-> Result<(), Box<dyn Error>> {
+    let (fixture, pool, store) = fixture().await?;
+    let (cancelled, now) = claimed_lease(&store, "lease.cancelled").await?;
+    let mut transaction = pool.begin().await?;
+    assert!(
+        store
+            .check_lease_held_in_transaction(&mut transaction, &cancelled, now)
+            .await?
+    );
+    assert!(
+        tokio::time::timeout(
+            LOCK_WAIT_LIMIT,
+            store.request_cancellation(cancelled.job_id, now)
+        )
+        .await
+        .expect("the cancellation does not wait for the open transaction")?
+    );
+    assert!(
+        !store
+            .complete_lease_in_transaction(&mut transaction, &cancelled, now)
+            .await?
+    );
+    transaction.rollback().await?;
+
+    let (expired, now) = claimed_lease(&store, "lease.reclaimed").await?;
+    let mut transaction = pool.begin().await?;
+    assert!(
+        store
+            .check_lease_held_in_transaction(&mut transaction, &expired, now)
+            .await?
+    );
+    let later = now + SignedDuration::try_from(CHECKED_LEASE)?;
+    let reclaimed = store
+        .claim("worker-b", &["lease.reclaimed"], later, CHECKED_LEASE)
+        .await?
+        .expect("an expired lease can be claimed while its old holder works");
+    assert_eq!(reclaimed.attempts, 2);
+    assert!(
+        !store
+            .complete_lease_in_transaction(&mut transaction, &expired, now)
+            .await?,
+        "the first attempt no longer owns the job, even by a slow clock"
+    );
+    transaction.rollback().await?;
+    assert!(
+        store
+            .complete(&JobLease::of(&reclaimed, "worker-b"), later)
+            .await?
+    );
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+async fn claimed_lease(
+    store: &PostgresJobStore,
+    kind: &str,
+) -> Result<(JobLease, Timestamp), Box<dyn Error>> {
+    store.enqueue(NewJob::new(kind, json!({}), 3)).await?;
+    let now = Timestamp::now();
+    let claimed = store
+        .claim("worker-a", &[kind], now, CHECKED_LEASE)
+        .await?
+        .expect("job claimed");
+    Ok((JobLease::of(&claimed, "worker-a"), now))
 }
 
 async fn fixture()

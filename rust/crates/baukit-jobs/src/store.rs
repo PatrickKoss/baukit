@@ -444,13 +444,15 @@ impl PostgresJobStore {
         Ok(row.is_some())
     }
 
-    /// Checks that `lease` still owns the job, locking the row until commit.
+    /// Checks that `lease` still owns the job, without locking the row.
     ///
     /// Returns true only for a running job held by the lease's worker and
     /// attempt, with a lease strictly later than `now` and no cancellation
-    /// request. Concurrent cancellation or reclaim waits for the row lock, and
-    /// claim's `SKIP LOCKED` skips the row. Time can still pass the deadline,
-    /// so completion checks the lease again with a fresh timestamp.
+    /// request. The answer can be out of date right after the call: renewal,
+    /// cancellation and another worker's claim go on while the transaction is
+    /// open. Write the result in the transaction that calls
+    /// [`Self::complete_lease_in_transaction`], and roll back when it returns
+    /// false.
     ///
     /// # Errors
     ///
