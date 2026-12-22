@@ -42,6 +42,8 @@ On the host the step runs in a systemd scope in the host's `slice` with the memo
 
 A pass on another host counts in the result cache with the tool versions of that host, and a hit reads `cached (passed at <sha> on builder, <age>)`. Hosts with different versions that share a step leave no pass. The gate runs everything here when the tree has uncommitted files, when baukit is a path dependency, and with `BAUKIT_GATE_REMOTE=off`.
 
+A step goes back to the host that ran it last when that host is free, so the build that host keeps for the product stays warm; `~/.cache/baukit/gate-remote-hosts/` remembers the host.
+
 ## Docker on a host
 
 The step's own processes run in a systemd scope with `memory-gib` as its limit. The gate also passes that limit to the step as `BAUKIT_GATE_MEMORY_BYTES`, and `web/scripts/playwright-image.sh` gives it to its container as `--memory` and `--memory-swap`; without the variable the script takes the `memory.max` of its own cgroup, and without a number there it sets no limit. Every other container the step starts does not get the limit: the Docker daemon creates them, so they land in the daemon's cgroup, and the gate cannot move them. Testcontainers, `docker compose` and the PostgreSQL server of `rust-tests` all go through the daemon. A step whose containers use much memory can therefore take more than `memory-gib` from the host. What limits the containers depends on the daemon:
