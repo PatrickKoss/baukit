@@ -279,6 +279,13 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         for process in (other, no_emulator, recreated):
             self.assertTrue(qa.process_running(process.pid))
 
+    def test_a_deleted_state_directory_alone_ends_the_emulators_too(self):
+        self.boot()
+        emulator = self.emulator_in(self.root / "project-a")
+        shutil.rmtree(self.root / "project-a")
+        await_true(self, lambda: lock_is_free(self.lock), "the lock stays held")
+        self.assertFalse(qa.process_running(emulator.pid))
+
     def test_a_moved_state_directory_keeps_the_lock_and_the_emulators(self):
         self.boot()
         project = self.root / "project-a"

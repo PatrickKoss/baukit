@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("gate_keeper.py")
@@ -16,7 +17,7 @@ sys.modules["gate_keeper"] = keeper
 spec.loader.exec_module(keeper)
 processes = sys.modules["gate_processes"]
 
-SESSION = "session-under-test"
+SESSION = f"session-{uuid.uuid4()}"
 SLEEP = "import time; time.sleep(600)"
 AVD = "baukit-pool-0-abc"
 
