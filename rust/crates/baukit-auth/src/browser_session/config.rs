@@ -350,6 +350,7 @@ impl BrowserSessionConfig {
         };
         let options = EgressOptions::default()
             .with_policy(policy)
+            .with_named_host(self.idp_base())
             .with_request_timeout(self.request_timeout)
             .and_then(|options| options.with_error_body_limit(ERROR_BODY_LIMIT))
             .map_err(BrowserSessionConfigError::Egress)?;
