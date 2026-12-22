@@ -11,7 +11,7 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design \in {"fixed", "one_look"}` -> `Reserves == FALSE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `SecondLookRevokes == Design = "one_look"` -> `SecondLookRevokes == TRUE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ pc[t] = "again" \* only after a wait` -> `/\ Looking(t)`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ pc[t] = "again" \* it arrived earlier` -> `/\ Looking(t)`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
@@ -53,8 +53,8 @@ Lost == "lost"
 \* The service commits a reservation before it calls the IdP.
 Reserves == Design \in {"fixed", "one_look"}
 
-\* A request that waited treats its cookie as if it had just arrived, so a newer
-\* cookie that was used meanwhile makes it a reuse.
+\* A request that was held up treats its cookie as if it had just arrived, so a
+\* newer cookie that was used meanwhile makes it a reuse.
 SecondLookRevokes == Design = "one_look"
 
 VARIABLES
@@ -186,7 +186,7 @@ Lapsed == Challenged /\ window <= Proves
 \* No other request's reservation of the head stands.
 MayReserve == pending = None \/ Lapsed
 
-\* The first look of a refresh, or a later one after it waited.
+\* The look of a refresh that just arrived, or of one that waited.
 Looking(t) == pc[t] \in {"locked", "again"}
 
 \* The tab can send its next request. The one that waits may end with a 503.
@@ -209,6 +209,21 @@ Begin(t) ==
                    cookie, newTok, loggedOut, accessAfterRevoke, pending,
                    grants, ending>>
 
+\* A refresh arrives and is held up before its first look, because it waits for a
+\* connection, for its turn or for the lock. The service keeps the time of the
+\* arrival. A cookie that is a reuse by then takes Begin.
+\* trace: not observed (a refresh logs its first line when it looks)
+Arrive(t) ==
+    /\ pc[t] = "idle"
+    /\ cookie # 0
+    /\ ~Ended
+    /\ ~Rotated(cookie) \/ LaterUnused(cookie)
+    /\ pc' = [pc EXCEPT ![t] = "waiting"]
+    /\ presented' = [presented EXCEPT ![t] = cookie]
+    /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
+                   lock, cookie, newTok, loggedOut, accessAfterRevoke, pending,
+                   grants, ending>>
+
 Unlock(t) == lock' = None /\ pc' = [pc EXCEPT ![t] = "idle"]
 
 \* reserve: another request's reservation of the head stands. The refresh gives
@@ -223,7 +238,7 @@ BackOff(t) ==
                    cookie, newTok, loggedOut, accessAfterRevoke, rotation,
                    grants, ending>>
 
-\* The next poll of the refresh that waits. Its cookie stays the one it brought,
+\* The next look of a refresh that waits, or the first one if it was held up. Its cookie stays the one it brought,
 \* although the browser may have got a newer one since.
 LookAgain(t) ==
     /\ pc[t] = "waiting"
@@ -235,12 +250,11 @@ LookAgain(t) ==
                    cookie, newTok, loggedOut, accessAfterRevoke, rotation,
                    grants, ending>>
 
-\* The refresh waited, and its cookie cannot rotate any more, because a newer
-\* one was used or the cap passed. It arrived before that, so it proves no
-\* theft. It answers 503 without a token and leaves the family alone.
+\* The refresh arrived while its cookie could still rotate, and now it cannot,
+\* because a newer one was used or the cap passed. So it proves no theft. It answers 503 without a token and leaves the family alone.
 GiveWay(t) ==
     /\ ~SecondLookRevokes
-    /\ pc[t] = "again" \* only after a wait
+    /\ pc[t] = "again" \* it arrived earlier
     /\ Rotated(presented[t])
     /\ \/ ~LaterUnused(presented[t])
        \/ CapCanLapse /\ ~graceOpen[nrows]
@@ -639,7 +653,7 @@ Next ==
     \/ \E t \in Tabs :
         \/ Served(\/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
                   \/ CancelAfterRotate(t) \/ SignIn(t) \/ BackOff(t)
-                  \/ LookAgain(t) \/ GiveWay(t)
+                  \/ Arrive(t) \/ LookAgain(t) \/ GiveWay(t)
                   \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t))
         \/ \E d \in BOOLEAN : Served(CommitStore(t, d) \/ Logout(t, d))
         \/ ~away /\ (Look(t) \/ PutBack(t))
@@ -708,7 +722,7 @@ DeadOwnerIsReplaced ==
     pending = Lost ~> (pending # Lost \/ Ended \/ cookie = 0)
 
 \* A cookie that arrives after a newer one was used ends the family, also when
-\* its earlier request waited and gave way.
+\* its earlier request was held up and gave way.
 ReuseEndsFamily ==
     [][\A t \in Tabs :
         (/\ pc[t] = "locked" /\ pc'[t] # "locked" /\ ~away'
