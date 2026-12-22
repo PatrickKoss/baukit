@@ -8136,17 +8136,13 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 562 mobile/app/+native-intent.ts
+=== 847 mobile/app/+native-intent.ts
 import { appScheme } from '../src/app-scheme';
+import { rememberLaterLink, rememberStartLink } from '../src/opened-link';
 import { OIDC_REDIRECT_PATH } from '../src/product';
 import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
-export function redirectSystemPath({
-  path,
-}: {
-  readonly path: string;
-  readonly initial: boolean;
-}): string {
+function redirectPath(path: string): string {
   const adapterTarget = applySignInRedirector(path);
   if (adapterTarget !== undefined) return adapterTarget;
   const route = path.split(/[?#]/, 1)[0];
@@ -8155,7 +8151,20 @@ export function redirectSystemPath({
     : path;
 }
 
-=== 3089 mobile/app/_layout.tsx
+export function redirectSystemPath({
+  path,
+  initial,
+}: {
+  readonly path: string;
+  readonly initial: boolean;
+}): string {
+  const target = redirectPath(path);
+  if (initial) rememberStartLink(path, target, redirectPath);
+  else rememberLaterLink(target);
+  return target;
+}
+
+=== 3274 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -8168,9 +8177,10 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
+import { useAccountGuard } from '../src/next-account';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
-import { useSignInReturn } from '../src/sign-in-return';
+import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
@@ -8189,6 +8199,8 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
+  const showsScreens = useAccountGuard(auth.subject) && signedIn;
+  useLinkForOneAccount(showsScreens);
   const persistence = {
     profileId: profile?.id,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
@@ -8207,7 +8219,7 @@ function AuthGate() {
       telemetry={telemetry}
     >
       <AppNavigator
-        signedIn={signedIn}
+        signedIn={showsScreens}
         authReady={auth.ready}
         persistence={persistence}
         profileError={error}
@@ -8311,7 +8323,7 @@ export default function DeleteProfileRoute(): ReactElement {
   );
 }
 
-=== 4048 mobile/app.config.ts
+=== 4091 mobile/app.config.ts
 import {
   type BuildVariant,
   buildVariantFrom,
@@ -8380,6 +8392,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
     ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
+    './plugins/with-fresh-start-link.cjs',
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
@@ -8583,7 +8596,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
 export default config;
 
-=== 3531 mobile/package.json
+=== 3566 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -8604,7 +8617,7 @@ export default config;
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
@@ -8683,8 +8696,57 @@ export default config;
       ]
     }
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
+
+=== 1842 mobile/plugins/with-fresh-start-link.cjs
+const { withMainActivity } = require('expo/config-plugins');
+
+const CREATE = /^( *)super\.onCreate\(.*\)$/mu;
+const BUNDLE_IMPORT = /^import android\.os\.Bundle$/mu;
+const LAST_BRACE = /\}\s*$/u;
+const MARKER = 'dropUsedStartLink';
+
+const METHODS = `
+  private fun ${MARKER}(savedInstanceState: Bundle?) {
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState != null || fromHistory) intent = Intent(intent).setData(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+}
+`;
+
+/** Changes the Kotlin source of the `MainActivity` that `expo prebuild` writes. */
+function dropUsedStartLink(source) {
+  if (source.includes(MARKER)) return source;
+  const isKnown = CREATE.test(source) && BUNDLE_IMPORT.test(source);
+  if (!isKnown || source.includes('fun onNewIntent')) {
+    throw new Error(
+      'with-fresh-start-link.cjs cannot change this MainActivity. Merge the code of the plugin into yours by hand.',
+    );
+  }
+  return source
+    .replace(BUNDLE_IMPORT, 'import android.content.Intent\n$&')
+    .replace(CREATE, `$1${MARKER}(savedInstanceState)\n$&`)
+    .replace(LAST_BRACE, METHODS);
+}
+
+/**
+ * Android keeps the intent that first started the app. When it creates the activity again after the
+ * process ended, `getIntent()` returns that intent, so the app would open a link that was used long
+ * ago. A link tapped at such a start comes through `onNewIntent`, before the app asks for its link.
+ * https://developer.android.com/reference/android/app/Activity#onNewIntent(android.content.Intent)
+ */
+module.exports = (config) =>
+  withMainActivity(config, (mod) => {
+    mod.modResults.contents = dropUsedStartLink(mod.modResults.contents);
+    return mod;
+  });
+module.exports.dropUsedStartLink = dropUsedStartLink;
 
 === 662 mobile/plugins/with-qa-local-network.cjs
 const { withAndroidManifest, withInfoPlist } = require('expo/config-plugins');
@@ -9459,6 +9521,51 @@ test('the policy of a variant ignores .env, the one of a plain build reads it', 
   });
 });
 
+=== 1858 mobile/scripts/fresh-start-link.test.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { dropUsedStartLink } = require('../plugins/with-fresh-start-link.cjs');
+
+function prebuildActivity() {
+  const template = join(dirname(require.resolve('expo/package.json')), 'template.tgz');
+  const file = 'package/android/app/src/main/java/com/helloworld/MainActivity.kt';
+  return execFileSync('tar', ['-xzOf', template, file], { encoding: 'utf8' });
+}
+
+test('the activity drops a used link before React Native starts', () => {
+  const lines = dropUsedStartLink(prebuildActivity())
+    .split('\n')
+    .map((line) => line.trim());
+  const drop = lines.indexOf('dropUsedStartLink(savedInstanceState)');
+  assert.ok(drop > lines.indexOf('override fun onCreate(savedInstanceState: Bundle?) {'));
+  assert.equal(lines[drop + 1], 'super.onCreate(null)');
+});
+
+test('the activity keeps a link that arrives while it starts again', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.match(activity, /override fun onNewIntent\(intent: Intent\) \{\s+setIntent\(intent\)/u);
+  assert.match(activity, /^import android\.content\.Intent$/mu);
+});
+
+test('a second prebuild changes nothing', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.equal(dropUsedStartLink(activity), activity);
+});
+
+test('an activity with its own onNewIntent stops the prebuild', () => {
+  const activity = prebuildActivity().replace(
+    /\}\s*$/u,
+    '  override fun onNewIntent(intent: Intent) {}\n}\n',
+  );
+  assert.throws(() => dropUsedStartLink(activity), /by hand/u);
+  assert.throws(() => dropUsedStartLink('class MainActivity : ReactActivity()'), /by hand/u);
+});
+
 === 238 mobile/scripts/generate-tokens.mjs
 import { writeFile } from 'node:fs/promises';
 
@@ -9832,8 +9939,8 @@ services:
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
 
-maestro_version=2.13.0
-maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+maestro_version=2.14.0
+maestro_sha256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
 install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
 
 case "${1:-install}" in
@@ -11122,6 +11229,106 @@ it('does not replace the consent of the account with the device preference', asy
   expect(mockSetConsent).not.toHaveBeenCalled();
 });
 
+=== 3314 mobile/src/app-shell-sync.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+import { InMemoryRecordStore } from '@baukit/data-contracts';
+import { Text } from 'react-native';
+
+import type { AppPreferenceRecord } from './app-preferences';
+
+const mockSetConsent = jest.fn();
+let mockRecords: InMemoryRecordStore<AppPreferenceRecord>;
+
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ setConsent: mockSetConsent }),
+}));
+jest.mock('./app-status', () => ({
+  ApiUnavailableBanner: () => null,
+  ThemedErrorBoundary: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./purchases', () => ({ purchaseFlow: () => ({ signOut: () => Promise.resolve() }) }));
+jest.mock('@baukit/purchases-core/react', () => ({
+  PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./localization/i18n', () => ({
+  initializeI18n: jest.fn(() => Promise.resolve()),
+  supportedLocales: ['en', 'de'],
+}));
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
+}));
+jest.mock('./record-store', () => ({
+  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+}));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
+
+import { AppShell, useAppPreferences } from './app-shell';
+import { initializeI18n } from './localization/i18n';
+
+const stored: AppPreferenceRecord = {
+  id: 'device',
+  language: 'en',
+  mode: 'light',
+  primary: 'plum',
+  secondary: 'green',
+  analytics_consent: 'granted',
+};
+const synced: AppPreferenceRecord = {
+  ...stored,
+  language: 'de',
+  mode: 'dark',
+  analytics_consent: 'denied',
+};
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+
+function Shown() {
+  const { language, mode, analyticsConsent } = useAppPreferences().preferences;
+  return <Text>{[language, mode, analyticsConsent].join(' ')}</Text>;
+}
+
+function shell(syncRevision: number) {
+  return (
+    <AppShell syncRevision={syncRevision} telemetry={telemetry}>
+      <Shown />
+    </AppShell>
+  );
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  mockRecords = new InMemoryRecordStore<AppPreferenceRecord>();
+  await mockRecords.put(stored);
+});
+
+it.each([
+  { change: 'rises', before: 1, after: 2 },
+  { change: 'starts again at 0', before: 5, after: 0 },
+])('shows and applies synced preferences when the revision $change', async ({ before, after }) => {
+  const view = await render(shell(before));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
+
+  await mockRecords.put(synced);
+  await view.rerender(shell(after));
+
+  expect(await screen.findByText('de dark denied')).toBeTruthy();
+  expect(initializeI18n).toHaveBeenLastCalledWith('de');
+  expect(mockSetConsent).toHaveBeenLastCalledWith('denied');
+});
+
+it('keeps the shown preferences and reports the error when the read fails', async () => {
+  const view = await render(shell(1));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
+  const failure = new Error('the database is locked');
+  jest.spyOn(mockRecords, 'get').mockRejectedValueOnce(failure);
+
+  await act(async () => {
+    await view.rerender(shell(2));
+  });
+
+  expect(screen.getByText('en light granted')).toBeTruthy();
+  expect(telemetry.captureError).toHaveBeenCalledWith(failure);
+});
+
 === 3077 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
@@ -12256,8 +12463,8 @@ describe('OIDC native callback routing', () => {
   });
 });
 
-=== 539 mobile/src/next-account.ts
-import { useEffect, useRef } from 'react';
+=== 1004 mobile/src/next-account.ts
+import { useDeferredValue, useEffect, useRef } from 'react';
 
 /** Calls `onNextAccount` when another account follows the last one, also with nobody signed in between. */
 export function useNextAccount(subject: string | undefined, onNextAccount: () => void): void {
@@ -12268,6 +12475,217 @@ export function useNextAccount(subject: string | undefined, onNextAccount: () =>
     lastSubject.current = subject;
     if (previous !== undefined && previous !== subject) onNextAccount();
   }, [onNextAccount, subject]);
+}
+
+/**
+ * Whether the signed-in screens may show for `subject`. False for one render when another account
+ * follows with nobody signed in between. The route guard then drops the screens of the one before,
+ * and Back cannot return to them.
+ */
+export function useAccountGuard(subject: string | undefined): boolean {
+  const rendered = useDeferredValue(subject);
+  return subject !== undefined && (rendered === undefined || rendered === subject);
+}
+
+=== 3115 mobile/src/opened-link.test.ts
+import { Linking, Platform } from 'react-native';
+
+import { redirectSystemPath } from '../app/+native-intent';
+import { consumeOpenedLink, getOpenedLink } from './opened-link';
+import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
+import { registerSignInRedirector } from './sign-in/redirect-hook';
+
+const initialUrl = jest.fn<Promise<string | null>, []>();
+
+beforeEach(() => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  initialUrl.mockResolvedValue(null);
+  jest.spyOn(Linking, 'getInitialURL').mockImplementation(initialUrl);
+  consumeOpenedLink();
+});
+
+afterEach(() => {
+  registerSignInRedirector(undefined);
+  jest.restoreAllMocks();
+});
+
+it.each([
+  [`${PRODUCT_NAME}://workspace/items`, '/workspace/items'],
+  [`${PRODUCT_NAME}:///workspace/items/`, '/workspace/items'],
+  ['/workspace/items', '/workspace/items'],
+  ['https://app.example.test/settings#top', '/settings'],
+  [`${PRODUCT_NAME}://settings?access_token=secret`, '/settings'],
+])('keeps the route of %s without its query', (path, route) => {
+  redirectSystemPath({ path, initial: true });
+  expect(getOpenedLink()).toEqual({ route, missed: false });
+});
+
+it.each([
+  `${PRODUCT_NAME}://`,
+  `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=authorization-code`,
+  `${PRODUCT_NAME}://qa-session-bootstrap#access_token=secret`,
+  `${PRODUCT_NAME}://missing`,
+  `${PRODUCT_NAME}:////evil.example`,
+  'another-product://settings',
+])('keeps nothing of %s', (path) => {
+  redirectSystemPath({ path, initial: true });
+  expect(getOpenedLink()).toBeNull();
+});
+
+it('keeps nothing of a link that the sign-in client takes', async () => {
+  const path = `${PRODUCT_NAME}://settings?ticket=secret`;
+  registerSignInRedirector((link) => (link === path ? '/' : undefined));
+  redirectSystemPath({ path, initial: true });
+  expect(getOpenedLink()).toBeNull();
+
+  initialUrl.mockResolvedValue(path);
+  redirectSystemPath({ path: `${PRODUCT_NAME}:///`, initial: true });
+  await new Promise(setImmediate);
+  expect(initialUrl).toHaveBeenCalledTimes(1);
+  expect(getOpenedLink()).toBeNull();
+});
+
+it('keeps a link that the running app receives, until a newer one comes', () => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?access_token=secret`, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+  redirectSystemPath({ path: `${PRODUCT_NAME}://profile`, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/profile', missed: false });
+});
+
+it.each([
+  `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=authorization-code`,
+  `${PRODUCT_NAME}://missing`,
+])('keeps the link from before when the running app receives %s', (path) => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings`, initial: false });
+  redirectSystemPath({ path, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+});
+
+it('keeps nothing on the web', () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  redirectSystemPath({ path: '/settings', initial: true });
+  redirectSystemPath({ path: '/settings', initial: false });
+  expect(getOpenedLink()).toBeNull();
+});
+
+=== 4008 mobile/src/opened-link.ts
+import { Linking, Platform } from 'react-native';
+import { ignoreFailure } from '@baukit/async';
+
+import { appScheme } from './app-scheme';
+import { parseAppRoute, type AppRoute } from './routes';
+
+const START_ROUTE = '/';
+
+/**
+ * A link that opened the app. `missed` says that Expo Router opened the start screen instead,
+ * because Android reported the link too late.
+ */
+export interface OpenedLink {
+  readonly route: AppRoute;
+  readonly missed: boolean;
+}
+
+/** Android reports the last link again when it creates the activity anew, also to the next account. */
+interface LastLink {
+  readonly route: AppRoute;
+  readonly session: 'none' | 'running' | 'ended';
+}
+
+type Redirect = (path: string) => string;
+
+let openedLink: OpenedLink | null = null;
+let changes = 0;
+let lastLink: LastLink | null = null;
+const listeners = new Set<() => void>();
+
+function setOpenedLink(next: OpenedLink | null): void {
+  changes += 1;
+  if (next === openedLink) return;
+  openedLink = next;
+  for (const listener of listeners) listener();
+}
+
+function linkPath(link: string): string {
+  const [address = ''] = link.split(/[?#]/, 1);
+  const scheme = `${appScheme()}://`;
+  const path = address.startsWith(scheme)
+    ? address.slice(scheme.length)
+    : address.replace(/^https?:\/\/[^/]*/u, '');
+  return `/${path.replace(/^\/|\/$/gu, '')}`;
+}
+
+function toOpenedLink(target: string, missed: boolean): OpenedLink | null {
+  const route = parseAppRoute(linkPath(target));
+  return route === null || route === START_ROUTE ? null : { route, missed };
+}
+
+function rememberStart(link: OpenedLink | null): void {
+  if (link === null || link.route !== lastLink?.route) {
+    lastLink = link === null ? null : { route: link.route, session: 'none' };
+  }
+  setOpenedLink(lastLink?.session === 'ended' ? null : link);
+}
+
+async function rememberLateLink(redirect: Redirect): Promise<void> {
+  const asked = changes;
+  const link = await Linking.getInitialURL();
+  if (asked === changes) rememberStart(link === null ? null : toOpenedLink(redirect(link), true));
+}
+
+/**
+ * Keeps the route of the link that started the app, without its query, in memory. On Android
+ * `usePathname` says `/` until a screen has rendered, and Expo Router starts with `/` when the link
+ * takes longer than 150 ms.
+ * https://github.com/expo/expo/blob/main/packages/expo-router/src/fork/useLinking.native.ts
+ */
+export function rememberStartLink(path: string, target: string, redirect: Redirect): void {
+  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'android' && linkPath(path) === START_ROUTE) {
+    setOpenedLink(null);
+    void ignoreFailure(rememberLateLink(redirect), 'without a link the start screen stays');
+  } else {
+    rememberStart(toOpenedLink(target, false));
+  }
+}
+
+/** Keeps the route of a link that the running app receives. Other links leave the kept one. */
+export function rememberLaterLink(target: string): void {
+  if (Platform.OS === 'web') return;
+  const link = toOpenedLink(target, false);
+  if (link === null) return;
+  lastLink = { route: link.route, session: 'none' };
+  setOpenedLink(link);
+}
+
+export function getOpenedLink(): OpenedLink | null {
+  return openedLink;
+}
+
+/** Drops the link, because a session has opened it or something newer. */
+export function consumeOpenedLink(): void {
+  if (openedLink !== null && lastLink !== null) lastLink = { ...lastLink, session: 'running' };
+  setOpenedLink(null);
+}
+
+/** Drops the link when a session ends, so that the next account does not open it. */
+export function endOpenedLink(): void {
+  consumeOpenedLink();
+  dropLinkOfEndedSession();
+}
+
+/** Drops a link that a session opened before it ended while no screen was there to notice. */
+export function dropLinkOfEndedSession(): void {
+  if (lastLink?.session !== 'running') return;
+  lastLink = { ...lastLink, session: 'ended' };
+  setOpenedLink(null);
+}
+
+export function subscribeOpenedLink(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 === 1962 mobile/src/persistence-lifecycle.test.ts
@@ -13018,13 +13436,14 @@ export function useServerProfile(
     : { ...state, retry };
 }
 
-=== 3094 mobile/src/session-restore.test.tsx
+=== 3418 mobile/src/session-restore.test.tsx
 import { useEffect, useState, type ReactElement } from 'react';
 import { Text } from 'react-native';
 import { act, screen } from '@testing-library/react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
+import { redirectSystemPath } from '../app/+native-intent';
 import { useSignInReturn } from './sign-in-return';
 
 interface RestoredSession {
@@ -13039,7 +13458,8 @@ function LinkedScreen(): ReactElement {
   return <Text>{`Linked with ${String(code)}`}</Text>;
 }
 
-async function openApp(initialUrl: string) {
+async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
+  if (os === 'native') redirectSystemPath({ path: initialUrl, initial: true });
   let restore: (next: RestoredSession) => void = () => undefined;
   function Layout(): ReactElement {
     const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
@@ -13050,7 +13470,7 @@ async function openApp(initialUrl: string) {
     return (
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={!session.signedIn}>
-          <Stack.Screen name="sign-in" />
+          <Stack.Screen name="(auth)/sign-in" />
         </Stack.Protected>
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="index" />
@@ -13065,7 +13485,7 @@ async function openApp(initialUrl: string) {
     {
       _layout: Layout,
       index: () => <Text>Start screen</Text>,
-      'sign-in': () => <Text>Sign-in screen</Text>,
+      '(auth)/sign-in': () => <Text>Sign-in screen</Text>,
       'delete-profile': () => <Text>Delete profile screen</Text>,
       profile: () => <Text>Profile screen</Text>,
       linked: LinkedScreen,
@@ -13097,11 +13517,15 @@ it('keeps the query of a screen that needs no session while the session comes ba
   expect(await screen.findByText('Linked with one')).toBeOnTheScreen();
 });
 
-it('opens the start screen for a later sign-in when there was no session', async () => {
-  const app = await openApp('/delete-profile');
+it.each([
+  ['native', '/delete-profile', 'Delete profile screen'],
+  ['native', '/', 'Start screen'],
+  ['web', '/delete-profile', 'Start screen'],
+] as const)('%s: a later sign-in after a start with %s opens the %s', async (os, url, text) => {
+  const app = await openApp(url, os);
   await app.restore({ signedIn: false, ready: true });
   await app.restore({ signedIn: true, ready: true });
-  expect(await screen.findByText('Start screen')).toBeOnTheScreen();
+  expect(await screen.findByText(text)).toBeOnTheScreen();
 });
 
 it('leaves a screen that opened together with the session', async () => {
@@ -13656,43 +14080,6 @@ it('says that a sign-in did not finish', async () => {
 
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
 });
-
-=== 1305 mobile/src/sign-in-return.ts
-import { useEffect, useRef } from 'react';
-import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
-
-import { parseAppRoute, type AppRoute } from './routes';
-
-const START_ROUTE = '/';
-
-function restoredRoute(opened: string | null, current: string): AppRoute | null {
-  return opened === START_ROUTE || opened === current ? null : parseAppRoute(opened);
-}
-
-/**
- * Opens the `returnTo` route of the sign-in screen once the user has signed in. When the app
- * restores the session at its start, it opens the route of that start, which the route guard left
- * meanwhile.
- */
-export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
-  const router = useRouter();
-  const { returnTo } = useGlobalSearchParams();
-  const pathname = usePathname();
-  const pending = useRef<AppRoute | null>(null);
-  const opened = useRef<string | null>(pathname);
-  useEffect(() => {
-    if (!signedIn) {
-      pending.current = parseAppRoute(returnTo);
-      if (authReady) opened.current = null;
-      return;
-    }
-    const restored = restoredRoute(opened.current, pathname);
-    const route = pending.current ?? restored;
-    pending.current = null;
-    opened.current = null;
-    if (route !== null) router.replace(route);
-  }, [authReady, pathname, returnTo, router, signedIn]);
-}
 
 === 2225 mobile/src/tab-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
@@ -14712,7 +15099,7 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1812 scripts/mutants_cargo.py
+=== 2465 scripts/mutants_cargo.py
 #!/usr/bin/env python3
 """The cargo that cargo-mutants calls during a mutation run.
 
@@ -14721,11 +15108,15 @@ containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they crea
 mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
 stops the run at once, before the tests that started containers clean up after themselves, and
 cargo-mutants stops a test run that times out the same way.
+
+Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
+writes that file again after every mutant, so a kill can leave half of it.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import sys
 from pathlib import Path
@@ -14736,6 +15127,8 @@ from shared_postgres import remove_leftover_containers
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
+SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
 
 
@@ -14750,7 +15143,20 @@ def remove_leftovers() -> None:
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
 
 
+def saved_outcomes(outcomes: Path) -> Path:
+    return outcomes.with_name(f"{outcomes.name}{SAVED_SUFFIX}")
+
+
+def save_outcomes() -> None:
+    outcomes = Path(os.environ.get(OUTCOMES_VARIABLE, ""))
+    if outcomes.is_file():
+        staged = outcomes.with_name(f"{outcomes.name}.tmp")
+        shutil.copyfile(outcomes, staged)
+        staged.replace(saved_outcomes(outcomes))
+
+
 def main(arguments: list[str]) -> int:
+    save_outcomes()
     tests = runs_tests(arguments)
     if tests:
         remove_leftovers()
@@ -16482,7 +16888,7 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
-=== 2102 web/e2e/faults/refresh-cancel.spec.ts
+=== 2240 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
@@ -16493,9 +16899,11 @@ const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
 // The detached refresh stored the new token by then, so the first reload is signed in. The wait is for an
 // inline refresh. The deadline cuts it off after the IdP rotated, and its reservation makes every other
-// refresh answer 503 until 10 s after the first of them. The next one then sends the old refresh token.
+// refresh answer 503 while it stands. It lapses after 10 s without an answer from its owner, and each
+// refresh counts at most 1.6 s of them, so the page has to keep asking for about 14 s. The next refresh
+// then sends the old refresh token.
 const RESERVATION_LAPSE_MS = 30_000;
-const RELOAD_INTERVAL_MS = 5_000;
+const RELOAD_INTERVAL_MS = 250;
 
 test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
   page,
@@ -18091,7 +18499,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2597 web/package.json
+=== 2598 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -18157,7 +18565,7 @@ add_header Referrer-Policy "no-referrer" always;
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
 
 === 452 web/pnpm-workspace.yaml
@@ -21510,6 +21918,77 @@ it('has no serious or critical axe violations', async () => {
   );
 });
 
+=== 2273 web/src/sign-in/appearance.test.ts
+// @vitest-environment jsdom
+import { BrowserSessionClient } from '@baukit/auth-web';
+import type { ColorMode } from '@baukit/preferences-core';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { appearance, DEFAULT_APPEARANCE } from '../settings/appearance';
+import { createSignInPort } from './provider-client';
+
+const ISSUER = 'https://login.example.test/realms/product';
+
+/** The `state` that the provider, and so the theme of its sign-in page, receives. */
+async function sentState(createPort: typeof createSignInPort): Promise<string | null> {
+  const navigations: string[] = [];
+  const port = createPort(
+    'test provider',
+    () =>
+      new BrowserSessionClient(
+        {
+          apiBaseUrl: 'https://api.example.test',
+          issuer: ISSUER,
+          clientId: 'product-web',
+          redirectUri: 'https://app.example.test/',
+        },
+        {
+          fetch: () =>
+            Promise.resolve(
+              Response.json({
+                issuer: ISSUER,
+                authorization_endpoint: `${ISSUER}/auth`,
+                token_endpoint: `${ISSUER}/token`,
+              }),
+            ),
+          crypto: globalThis.crypto,
+          localStorage,
+          sessionStorage,
+          currentUrl: () => 'https://app.example.test/',
+          navigate: (url) => {
+            navigations.push(url);
+          },
+          replaceUrl: () => undefined,
+          now: () => Date.now(),
+        },
+      ),
+  );
+  await port.signIn();
+  return new URL(navigations[0] ?? '').searchParams.get('state');
+}
+
+afterEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+});
+
+it.each<[ColorMode, RegExp]>([
+  ['light', /^ap1\.l\.[\da-f]{64}$/u],
+  ['dark', /^ap1\.d\.[\da-f]{64}$/u],
+  ['system', /^ap1\.s\.[\da-f]{64}$/u],
+])('opens the sign-in page in the %s mode of the app', async (mode, state) => {
+  appearance.set({ ...DEFAULT_APPEARANCE, mode });
+
+  await expect(sentState(createSignInPort)).resolves.toMatch(state);
+});
+
+it('opens the sign-in page of the next visit in the last used mode', async () => {
+  appearance.set({ ...DEFAULT_APPEARANCE, mode: 'dark' });
+  vi.resetModules();
+  const nextVisit = await import('./provider-client');
+
+  await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
+});
+
 === 1181 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
@@ -21534,16 +22013,24 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 2077 web/src/sign-in/provider-client.ts
+=== 2461 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import {
+  appearanceStateDecoration,
+  type ClearSessionOptions,
+  type LoginOptions,
+  type LogoutOptions,
+  type SessionExpiredEvent,
+} from '@baukit/auth-web';
 
+import { appearance } from '../settings/appearance';
 import type { SignInPort } from './port';
 
 /** The calls shared by the OIDC, Clerk and WorkOS browser clients. */
 export interface ProviderClient {
   hasSession(): boolean;
-  login(): Promise<void>;
+  /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take none. */
+  login(options?: Pick<LoginOptions, 'stateDecoration'>): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
@@ -21566,7 +22053,10 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: () => client().login(),
+    signIn: () => {
+      const { mode } = appearance.get();
+      return client().login({ stateDecoration: appearanceStateDecoration({ mode }) });
+    },
     signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
     accessToken,
     session: async () => {

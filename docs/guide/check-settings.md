@@ -46,8 +46,8 @@ A waiver also names its target with a key of the check, for example `table` for
   hides nothing. The check does not test the waivers of a rule on `"off"`, nor any `exclude` entry while a
   rule is `"off"`.
 - Mistakes in the settings fail on every level: an unknown rule, a missing reason, a waiver that is out of use.
-- An excluded file is still read. A finding goes away only when all its places are excluded, so a table that
-  two crates write stays a finding until you exclude both.
+- An excluded file is still read. A finding goes away only when all its places are excluded, so a table written
+  from several crates stays a finding until you exclude them all.
 - The summary counts what you turned down, for example
   `protocols: 2 waived, 1 path excluded, 1 rule on report`. A waiver that accepts nothing counts as
   unused, for example `docs: 1 waived, 1 unused`.

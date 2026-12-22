@@ -113,6 +113,16 @@ describe('app preferences', () => {
     expect(runtime.preferences).toMatchObject({ mode: 'system', primary: 'plum' });
   });
 
+  it('stores both of two changes that are made at once', async () => {
+    const records = new InMemoryRecordStore<AppPreferenceRecord>();
+    const runtime = new AppPreferenceRuntime(records, jest.fn());
+    await runtime.switchIdentity('subject-a');
+
+    await Promise.all([runtime.update({ mode: 'dark' }), runtime.update({ language: 'de' })]);
+
+    await expect(records.get('subject-a')).resolves.toMatchObject({ mode: 'dark', language: 'de' });
+  });
+
   it('keeps the last used appearance while signed out and nothing else of the account', async () => {
     const records = new InMemoryRecordStore<AppPreferenceRecord>();
     const lastUsed = { mode: 'dark', primary: 'plum', secondary: 'green' } as const;

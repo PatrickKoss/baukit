@@ -47,6 +47,8 @@ export interface OidcSession {
 export interface SignInOptions {
   /** Forwarded to the browser flow, for example `appearanceStateDecoration({ mode: 'dark' })`. */
   readonly stateDecoration?: readonly string[];
+  /** `register` opens the provider's registration form with `prompt=create`. */
+  readonly entry?: 'login' | 'register';
 }
 
 export type SignInResult =
@@ -80,7 +82,7 @@ export interface AuthorizationRequest {
   readonly scopes: readonly string[];
   readonly audience?: string;
   readonly resource?: string;
-  readonly prompt?: 'login';
+  readonly prompt?: 'login' | 'create';
   /** Segments a decorating browser flow puts in front of its random state. Other flows ignore them. */
   readonly stateDecoration?: readonly string[];
 }
@@ -88,7 +90,11 @@ export interface AuthorizationRequest {
 export type AuthorizationResult =
   | { readonly type: 'cancel' }
   | { readonly type: 'dismiss' }
-  | { readonly type: 'error' }
+  | {
+      readonly type: 'error';
+      /** The provider's OAuth `error` code, when it sent one in the RFC 6749 character set. */
+      readonly error?: string;
+    }
   | {
       readonly type: 'success';
       readonly code: string;

@@ -244,6 +244,12 @@ with it and never failed in at least six runs without it.
 A build that fails because the disk is full gives no verdict and fails the run. The script finds it
 by the text `No space left on device` in the log.
 
+A build or test run that a signal ended, or that exits with a code that says nothing about the
+mutant, such as nextest's 102 for a workspace it cannot read, gives no verdict and fails the run. A
+mutant that does not build counts as done only when the unmutated code builds. A later mutant of the
+same call that built shows that. For the mutants after the last one that built, the script builds
+the unmutated code once.
+
 When no test passes in the unmutated run of cargo-mutants, no mutant of that call gets a verdict. The
 run fails and its shard does not count as covered.
 

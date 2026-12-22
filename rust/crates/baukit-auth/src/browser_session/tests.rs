@@ -179,6 +179,8 @@ pub(super) struct FakeClock {
     start: Timestamp,
     origin: std::time::Instant,
     now: StdMutex<Timestamp>,
+    /// Whether the monotonic time also passes on its own, as on the database of the test.
+    ticks: bool,
 }
 
 impl FakeClock {
@@ -191,6 +193,7 @@ impl FakeClock {
             start,
             origin: baukit_core::clock::SystemClock.instant(),
             now: StdMutex::new(start),
+            ticks: false,
         }
     }
 
@@ -209,7 +212,12 @@ impl Clock for FakeClock {
     fn instant(&self) -> std::time::Instant {
         let elapsed = std::time::Duration::try_from(self.now().duration_since(self.start))
             .unwrap_or_default();
-        self.origin + elapsed
+        let ticked = if self.ticks {
+            self.origin.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        self.origin + elapsed + ticked
     }
 }
 
@@ -1252,7 +1260,7 @@ async fn exchange_records_one_login_per_issued_session() -> TestResult {
 
 #[path = "memory_store_tests.rs"]
 mod memory_store;
-use memory_store::{MemoryStore, connection_pool};
+use memory_store::MemoryStore;
 
 #[path = "pending_rotation_tests.rs"]
 mod pending_rotation;

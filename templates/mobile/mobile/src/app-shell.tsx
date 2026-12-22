@@ -12,7 +12,7 @@ import { ActivityIndicator, StyleSheet, useColorScheme, View } from 'react-nativ
 import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
-import { ignoreFailure } from '@baukit/async';
+import { ignoreFailure, runInBackground } from '@baukit/async';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
 import type { AppearanceValues, LastUsedAppearance } from '@baukit/preferences-core';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
@@ -59,6 +59,11 @@ interface AppShellProps extends PropsWithChildren {
   /** The account's consent. Without it, the device preference controls analytics. */
   readonly accountConsent?: Omit<AnalyticsConsent, 'analytics'>;
   readonly preferenceSubjectId?: string | null;
+  /**
+   * The `refreshRevision` of the sync status, if a sync writes the preferences. A new number reads
+   * them again.
+   */
+  readonly syncRevision?: number;
   readonly telemetry: Pick<TelemetryClient, 'captureError'>;
 }
 
@@ -110,6 +115,8 @@ interface PreferenceRuntimeState {
   readonly preferences: AppPreferences;
   /** The colors on screen: the last used ones until the preferences of this subject are read. */
   readonly appearance: AppearanceValues;
+  /** True once the preferences of this subject are read. */
+  readonly settled: boolean;
   readonly ready: boolean;
   readonly applyPreferences: (values: AppPreferences) => Promise<void>;
 }
@@ -178,9 +185,35 @@ function usePreferenceRuntime(
     runtime,
     preferences,
     appearance,
+    settled,
     ready: settledSubject !== undefined,
     applyPreferences,
   };
+}
+
+function useSyncedPreferences(
+  { runtime, settled, applyPreferences }: PreferenceRuntimeState,
+  syncRevision: number | undefined,
+  lastUsed: LastUsedAppearance,
+  telemetry: AppShellProps['telemetry'],
+): void {
+  useEffect(() => {
+    if (runtime === undefined || !settled || syncRevision === undefined) {
+      return;
+    }
+    const shown = runtime.preferences;
+    const reload = async (): Promise<void> => {
+      const values = await runtime.refresh();
+      if (values === shown || !runtime.ready) {
+        return;
+      }
+      lastUsed.write(values);
+      await applyPreferences(values);
+    };
+    runInBackground(reload(), (error) => {
+      void telemetry.captureError(error);
+    });
+  }, [applyPreferences, lastUsed, runtime, settled, syncRevision, telemetry]);
 }
 
 interface PreferenceActions {
@@ -237,6 +270,7 @@ export function AppShell({
   accountConsent,
   children,
   preferenceSubjectId,
+  syncRevision,
   telemetry,
 }: AppShellProps): ReactElement {
   const subjectId =
@@ -246,6 +280,7 @@ export function AppShell({
   const systemScheme = useColorScheme();
   const [lastUsed] = useState(() => createDeviceAppearance(telemetry));
   const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined, lastUsed);
+  useSyncedPreferences(state, syncRevision, lastUsed, telemetry);
   const { appearance, preferences } = state;
   const { analytics } = services;
   const { resetPreferenceIdentity, setConsent, updatePreferences, persistAppearance } =

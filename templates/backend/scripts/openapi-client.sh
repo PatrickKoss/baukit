@@ -30,7 +30,7 @@ if [ -z "$consumers" ]; then
 fi
 
 {% if context.web or context.mobile %}pnpm_package=$(python3 -c 'import json; print(json.load(open("{{ "web" if context.web else "mobile" }}/package.json"))["packageManager"].split("+")[0])')
-{% else %}pnpm_package=pnpm@12.9.1
+{% else %}pnpm_package=pnpm@12.30.1
 {% endif %}for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then

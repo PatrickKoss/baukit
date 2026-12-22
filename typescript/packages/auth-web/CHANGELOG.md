@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `BrowserSessionClient` no longer reports a sign-in when the session ended before the callback was done.
 - A call for a token never gets the token of a session that began later.
 - `logout()` of `BrowserSessionClient` ends the backend session first and signs out this tab and the others only when that worked. It repeats a 429 or 5xx twice and waits as long as `Retry-After` says, up to 5 seconds. When the session did not end, it rejects with `logout_failed` and the account stays signed in, in this tab, in the other tabs and after a reload. Before, the app looked signed out while the session went on. `ClerkWebClient` and `WorkOsWebClient` follow the same order. AuthKit for WorkOS does not report a failed logout request, so there the session at WorkOS can go on while this device is signed out.
 - A second `logout()` during a running one gets its result, and only the first `onSignedOut` runs. With WorkOS the second call rejected although the account was signed out.
@@ -32,6 +33,7 @@
 
 ### Added
 
+- `OidcError.providerError` holds the provider's OAuth `error` code from the callback, such as `access_denied`, when it uses only the RFC 6749 character set. `code` stays `authorization_failed`.
 - `hasCallback()` on `BrowserSessionClient` and `OidcClient` tells whether the page came back from the provider and `handleCallback()` has yet to finish the sign-in. Read it before `handleCallback()`, which removes the parameters from the address, and show "Finishing sign-in" until that call settles. It can take 65 seconds when another tab holds the session.
 - `logout({ onSignedOut })`. It runs after the session ended and before the page leaves. Close local data and mark the app signed out there, not before `logout()`. A product that keeps the old order looks signed out after a failed logout and is signed in again on reload. Show an error when `logout()` rejects. The changelog of the generated web and mobile apps lists the files to copy.
 - `ClerkWebClient` and `WorkOsWebClient` emit `account_changed`, and Clerk also `signed_out`. Handle `account_changed` by closing the old account's data and loading the profile again, not as a sign-out.

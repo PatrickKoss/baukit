@@ -133,6 +133,10 @@ Behavior per strategy:
 - `stale-while-revalidate` returns the cached response and refreshes in the background. On a
   miss it awaits the network. A background failure goes to `onRevalidateError`.
 
+When `putCache` rejects, for example because the storage quota is used up, the page still gets the
+network response, and the error goes to `onRevalidateError`. When two requests for one URL overlap,
+the response of the later request stays in the cache, whichever arrives last.
+
 `putCache` receives the strategy that produced the response, which is how the snippet above
 routes static assets and shell responses into different caches.
 

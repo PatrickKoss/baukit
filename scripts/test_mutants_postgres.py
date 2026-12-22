@@ -247,6 +247,14 @@ def log_of(number, mutant):
 
 
 tests = ["cargo", "nextest", "run"]
+exits = json.loads((state / "exits.json").read_text()) if (state / "exits.json").exists() else {}
+
+
+def exit_of(mutant):
+    builds = summary.get(mutant["name"]) != "Unviable"
+    return exits.get(mutant["name"], 100 if builds and caught_by(mutant) else 101)
+
+
 passed = "        PASS [   0.010s] (1/1) store ok\\n"
 without_tests = (state / "baseline-runs-no-test").exists()
 (output / "baseline.log").write_text("" if without_tests else passed)
@@ -259,7 +267,7 @@ outcomes += [
         "phase_results": [
             {
                 "duration": SECONDS[mutant["package"]],
-                "process_status": {"Failure": 100 if caught_by(mutant) else 101},
+                "process_status": {"Failure": exit_of(mutant)},
                 "argv": tests,
             }
         ],

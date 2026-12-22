@@ -301,6 +301,28 @@ maps a snapshot to `unknown`, `syncing`, `offline-cached`, `sync-error-cached` o
 cold start does not flash an empty screen. Persist both timestamps and restore them with
 `status.hydrate`.
 
+### Show synced preferences
+
+A preference that a sync writes to the local store shows only after the controller reads the store
+again. Call `refresh()` on the `@baukit/preferences-core` controller when `refreshRevision` of the
+status snapshot changes. An update that starts before or during that read wins for its keys, and
+nothing is published when no value differs. Compare the revision with `!==`, because `reset()` sets
+it to 0. It also rises after a failed run, which may have applied some changes before it failed.
+
+The mobile template does this in `AppShell`. Pass it the revision:
+
+```tsx
+const syncRevision = useSyncExternalStore(
+  (listener) => syncStatus.subscribe(listener),
+  () => syncStatus.getSnapshot().refreshRevision,
+);
+
+<AppShell syncRevision={syncRevision} telemetry={telemetry}>
+```
+
+It then applies the synced language, appearance and analytics consent without a restart. The sync has
+to write to the `RecordStore` that the app opens in `src/app-shell.tsx`.
+
 ### Order timestamps
 
 If your conflict rule needs ordered timestamps, `HybridLogicalClock` from

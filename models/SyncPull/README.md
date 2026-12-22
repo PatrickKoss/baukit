@@ -76,7 +76,8 @@ differ from `SyncPull.cfg`, besides the page size:
 - Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
   use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
   that stands for `Uuid::max()` in a drained cursor.
-- A row's table is its parity (`TraceTableOf`), and row numbers follow the id order the queries sort by.
+- A row's table is its parity (`TraceTableOf`). The queries sort by revision, then id, so a row number has to
+  follow the id order only against the other row of the same write.
 
 ### Emission points
 
@@ -87,9 +88,10 @@ SyncPull lines. `tests/pull_trace.rs` uses the same `SyncTrace`. Without the `tr
 method only runs the step it wraps.
 
 `SyncTrace` numbers an owner's rows in the order it first sees their ids, skipping one number when needed so
-the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
-An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
-`SyncTrace::finish` returns the first such error. Every line carries `args.owner`. A trace from
+the parity names the table. Ids may arrive in any order, as they do when two requests of one owner create rows at
+once. Two rows of one write that are numbered against their id order, a third table, or more than 511 rows stop
+that owner's lines, and `SyncTrace::finish` returns the first such error. The model starts without rows, so it
+rejects the first `Begin` of a process that did not see the owner's earlier writes, for example after a restart. Every line carries `args.owner`. A trace from
 `SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow`, `Finish` and `Abort`.
 `SyncPullTrace.project` reads `owner client`: the trace splits by owner, then each owner splits by client,
 and the owner's writes and purges, which carry no client, go into every client's part. Each part is then
@@ -164,6 +166,7 @@ catches the revert.
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
 | `traces/pull_trace_seed1_highest_cut_rejected_at_165.ndjson` | rejected at 165 | the first 165 lines of seed 1 with the merged-page fix reverted |
 | `traces/pull_trace_page3_seed1_highest_cut_rejected_at_129.ndjson` | rejected at 129 | the first 129 lines of page-3 seed 1 with the merged-page fix reverted |
+| `traces/process_without_earlier_writes_rejected_at_1.ndjson` | rejected at 1 | a restarted process pulls for an owner whose 8 writes it did not log |
 | `traces/pull_fails_after_begin.ndjson` | accepted | a pull fails after `Begin`, logs `Abort`, and the next pull starts from the old cursor |
 | `traces/failed_pull_without_abort_rejected_at_10.ndjson` | rejected at 10 | the same run without the `Abort` line: the next `Begin` finds a pull still open |
 | `traces/aborted_pull_moves_cursor_rejected_at_12.ndjson` | rejected at 12 | after the `Abort` the next pull reads as if the failed pull had moved the cursor |
@@ -180,14 +183,28 @@ client holds them; a pull from cursor 0 carried no pass, so `Abort` restores `No
 needs `~quiet` like the writers, so `ResyncCompletes` still holds: failures stop when the system
 quiesces. `IndInv` stays inductive with `Abort` in `Next`.
 
-`Abort` comes before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a
-purge or erasure. When the connection itself is gone the server has already dropped that lock, so a
-purge of the same owner that commits between the failure and the line would show as a `Purge` during an
-open pull. That needs a tombstone of the same owner past its cutoff in that window.
+Two failures still have no line. Neither is a safety gap. A pull changes no server row, so a
+client that drops a pull's result is in a state the model reaches when that pull never ran: the
+same cursor, replica and pass, against whatever the writers and purges did meanwhile. The model
+checks that state, and `Begin` resyncs it when a purge moved the horizon past the cursor. Both
+cases make trace validation reject a correct run, and they need no model change.
 
-A failed commit after `Finish` is not covered: the line says the page was served, the client never got
-it, and its next pull reads rows the model already applied. A pull is read-only, so its commit fails
-only when the connection does.
+- A commit that fails after `Finish` was logged. `page_served` logs `Finish` before the commit, so
+  the line holds the lock that orders it against a purge. A pull is read-only, so its commit fails
+  only when the connection does. The client gets an error and keeps its old cursor, while the trace
+  spec has moved its cursor. The next pull reads rows the model already applied, and the trace is
+  rejected at the first read that returns a row the model's cursor has passed. A response lost after
+  a good commit does the same to the client, and no server-side line can see that.
+- A purge or an erasure that commits while a failed-over primary's connection is dead. `Abort` comes
+  before the rollback, while the guard's `FOR KEY SHARE` still orders the pull against a purge or an
+  erasure. When the connection is gone, the server dropped that lock with it, so a purge of the same
+  owner can commit before the server sees the failed query and logs `Abort`. The trace then shows a
+  `Purge` during an open pull, which the model's `Purge` forbids. The pull returned nothing, so the
+  client keeps its cursor, and the next `Begin` sees the raised horizon. It needs a tombstone of the
+  same owner past its cutoff in that window. An erasure in the window shows the same way.
+
+A trace from a failover test can therefore be rejected without a fault in the code. Read such a
+rejection against these two cases before you change the model.
 
 `sync_pull_trace_failed_pulls_match_the_model` (`tests/pull_trace.rs`) fails one pull in four before one
 of its table queries and writes `SyncPull/pull_failures-<seed>.ndjson`.

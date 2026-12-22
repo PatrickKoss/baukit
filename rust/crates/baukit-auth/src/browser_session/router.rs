@@ -28,7 +28,9 @@ use super::{
         BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
         RateLimitOutcome, RateLimitSubject,
     },
-    service::{Clock, Issued, SessionError, SessionService, SessionSettings, SystemClock},
+    service::{
+        Clock, Issued, PendingRotations, SessionError, SessionService, SessionSettings, SystemClock,
+    },
     store::{PostgresSessionStore, SessionStore},
 };
 
@@ -73,6 +75,13 @@ impl<L, S, P, C, A> Clone for BrowserSessionState<L, S, P, C, A> {
 }
 
 impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
+    /// The refreshes whose new token is not stored yet. A process that stops waits for them once
+    /// it accepts no more requests, for as long as its drain allows.
+    #[must_use]
+    pub fn pending_rotations(&self) -> PendingRotations {
+        self.inner.service.pending_rotations()
+    }
+
     /// Records a `login` audit entry after each session the exchange route commits. A failed
     /// audit write answers 503 without a cookie; the stored session is never handed out.
     #[must_use]
@@ -211,6 +220,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             redirect_uris: config.redirect_uris,
             idle_timeout: config.idle_timeout,
             absolute_timeout: config.absolute_timeout,
+            idp_timeout: config.request_timeout,
         };
         Ok(Self {
             inner: Arc::new(StateInner {
@@ -359,6 +369,7 @@ async fn refresh<
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
+    let arrived = state.inner.service.clock().instant();
     let credential = state.inner.cookie.read(&headers);
     let session_id = credential
         .as_ref()
@@ -369,7 +380,7 @@ async fn refresh<
     let Some(credential) = credential else {
         return state.expired();
     };
-    let issued = state.inner.service.refresh(&credential).await;
+    let issued = state.inner.service.refresh(&credential, arrived).await;
     state.issued_response(issued)
 }
 

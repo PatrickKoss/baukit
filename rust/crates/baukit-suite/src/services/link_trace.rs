@@ -271,12 +271,12 @@ mod imp {
         ffi::{OsStr, OsString},
         fmt::Write as _,
         future::Future,
-        sync::{Arc, Mutex},
+        sync::{Arc, Mutex, MutexGuard, PoisonError},
     };
 
     use baukit_trace::{
         LamportClock, SelectedTraceSink, TRACE_DIR_ENV, TraceRecord, TraceRun, TraceSink as _,
-        tracestate_clock, tracestate_with_clock,
+        report_lost_events, tracestate_clock, tracestate_with_clock,
     };
     use uuid::Uuid;
 
@@ -336,9 +336,12 @@ mod imp {
     }
 
     fn with_hop<T>(read: impl FnOnce(&mut Hop) -> T) -> Option<T> {
-        HOP.try_with(|hop| hop.lock().ok().map(|mut hop| read(&mut hop)))
-            .ok()
-            .flatten()
+        HOP.try_with(|hop| read(&mut locked(hop))).ok()
+    }
+
+    /// A panic of another holder leaves these states usable: a clock and request numbers.
+    fn locked<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+        state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn env_dir() -> Option<OsString> {
@@ -373,7 +376,7 @@ mod imp {
             .unwrap_or_default();
         let hop = Arc::new(Mutex::new(Hop::parse(tracestate)));
         let mut response = HOP.scope(Arc::clone(&hop), next.run(request)).await;
-        let clock = hop.lock().map(|hop| hop.clock).unwrap_or_default();
+        let clock = locked(&hop).clock;
         if let Ok(value) = tracestate_with_clock(None, clock).parse() {
             response.headers_mut().insert(super::CLOCK_HEADER, value);
         }
@@ -428,12 +431,12 @@ mod imp {
 
     impl Inner {
         fn state<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
-            change(
-                &mut self
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            )
+            change(&mut locked(&self.state))
+        }
+
+        /// A clock at its end gives a `seq` the sink refuses and reports.
+        fn observe(&self, seen: u64) -> u64 {
+            self.state(|state| state.clock.observe(seen).unwrap_or(u64::MAX))
         }
     }
 
@@ -468,7 +471,7 @@ mod imp {
         pub(super) fn step(&self) -> Seq {
             let Some(inner) = &self.0 else { return 0 };
             let seen = with_hop(|hop| hop.clock).unwrap_or_default();
-            let seq = inner.state(|state| state.clock.observe(seen).unwrap_or(u64::MAX));
+            let seq = inner.observe(seen);
             with_hop(|hop| hop.clock = seq);
             seq
         }
@@ -532,8 +535,8 @@ mod imp {
                 completer: Some(completer.clone()),
             }));
             let output = HOP.scope(Arc::clone(&hop), exchange).await;
-            let seen = hop.lock().map(|hop| hop.clock).unwrap_or_default();
-            inner.state(|state| state.clock.observe(seen).unwrap_or(u64::MAX));
+            let seen = locked(&hop).clock;
+            inner.observe(seen);
             output
         }
 
@@ -541,6 +544,7 @@ mod imp {
             let Some(inner) = &self.0 else { return };
             let Some(Completer { request, name }) = with_hop(|hop| hop.completer.clone()).flatten()
             else {
+                report_lost_events("SuiteLink got an exchange without its completer");
                 return;
             };
             let link = inner.state(|state| state.model_link(&request, link));
@@ -566,7 +570,34 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use super::{Completer, Hop};
+        use uuid::Uuid;
+
+        use super::{App, Completer, HOP, Hop};
+        use crate::lost_events_output::{in_child, reported_by};
+
+        #[tokio::test]
+        async fn an_exchange_without_its_completer_is_reported()
+        -> Result<(), Box<dyn std::error::Error>> {
+            if in_child() {
+                let dir = tempfile::tempdir()?;
+                let app = App::new(Some(dir.path().as_os_str()), "authorizer")?;
+                for completer in ["", "baukitlink=0a-c1"] {
+                    let hop = std::sync::Arc::new(std::sync::Mutex::new(Hop::parse(completer)));
+                    HOP.scope(hop, app.exchanged(1, Uuid::from_u128(1), true))
+                        .await;
+                }
+                return Ok(());
+            }
+            let reported = reported_by(
+                module_path!(),
+                "an_exchange_without_its_completer_is_reported",
+            )?;
+            assert_eq!(
+                reported,
+                ["SuiteLink got an exchange without its completer"]
+            );
+            Ok(())
+        }
 
         #[test]
         fn an_exchange_names_its_completer_in_tracestate() {

@@ -6,8 +6,7 @@ use std::{
     time::Duration,
 };
 
-use axum::Router;
-{% if context.auth_enabled %}use baukit_auth::AuthState;
+{% if context.auth_enabled %}use baukit_auth::{AuthState, browser_session::PendingRotations};
 {% endif %}use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
@@ -27,6 +26,7 @@ use tokio::net::TcpListener;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
+use {{ context.app_crate }}_bin::ComposedApi;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::DataKeys;
 use {{ context.app_crate }}_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
 use {{ context.app_crate }}_bin::IdentityDeletionHandler;
@@ -40,6 +40,7 @@ use {{ context.app_crate }}_bin::auth_verifier;
 use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::connect_database;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::consent_store;
+use {{ context.app_crate }}_bin::end_background_work;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
@@ -100,7 +101,7 @@ async fn run(
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
     let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
-    let api = compose_api(&config, &backend.api){% if context.auth_enabled %}.await{% endif %}?.router;
+    let api = compose_api(&config, &backend.api){% if context.auth_enabled %}.await{% endif %}?;
     serve(
         &config,
         tasks,
@@ -282,7 +283,7 @@ async fn serve(
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
-    api: Router,
+    api: ComposedApi,
 ) -> Result<(), Box<dyn Error>> {
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
@@ -325,20 +326,12 @@ async fn serve(
         )?;
     }
 {% else %}    drop(readiness);
-{% endif %}    let api_listener =
-        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
-    let operations_listener =
-        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
-    tracing::info!(
-        message = "service started",
-        api_address = %api_listener.local_addr()?,
-        operations_address = %operations_listener.local_addr()?,
-    );
+{% endif %}    let (api_listener, operations_listener) = bind_listeners(config).await?;
 {% if context.auth_enabled %}    supervise_erasure(&mut tasks, &shutdown, backend.erasure_runner);
 {% endif %}    let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
-        api,
+        api.router,
         operations_listener,
         operations,
         shutdown.clone(),
@@ -350,8 +343,10 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
-    shutdown.run_during_drain(tasks.join()).await??;
-    if let Some(pool_metrics) = backend.pool_metrics {
+{% if context.auth_enabled %}    let stored = api.pending_rotations.map(PendingRotations::stored);
+    end_background_work(&shutdown, tasks, stored).await?;
+{% else %}    shutdown.run_during_drain(tasks.join()).await??;
+{% endif %}    if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
     shutdown
@@ -380,4 +375,18 @@ fn supervise_erasure(
         },
     );
 }
-{% endif -%}
+{% endif %}
+async fn bind_listeners(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<(TcpListener, TcpListener), std::io::Error> {
+    let api_listener =
+        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
+    let operations_listener =
+        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
+    tracing::info!(
+        message = "service started",
+        api_address = %api_listener.local_addr()?,
+        operations_address = %operations_listener.local_addr()?,
+    );
+    Ok((api_listener, operations_listener))
+}

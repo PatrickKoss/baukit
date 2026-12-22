@@ -37,9 +37,11 @@ export function rootPaths(root, paths) {
   return paths.map((path) => relative(root, resolve(path)) || '.');
 }
 
-export function trackedFiles(root, paths) {
+/** The files in `paths` that Git tracks or would add. A path that names none of them is an error. */
+export function repositoryFiles(root, paths) {
   const options = { cwd: root, encoding: 'utf8', maxBuffer: Infinity };
-  return execFileSync('git', ['ls-files', '-z', '--error-unmatch', '--', ...paths], options)
+  const selection = ['--cached', '--others', '--exclude-standard', '--error-unmatch'];
+  return execFileSync('git', ['ls-files', '-z', ...selection, '--', ...paths], options)
     .split('\0')
     .filter((file) => file !== '' && existsSync(join(root, file)));
 }

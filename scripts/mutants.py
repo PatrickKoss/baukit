@@ -71,9 +71,10 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "templates/backend/scr
 from caught_mutants import (
     INSTA_ENVIRONMENT,
     REPORT_ENVIRONMENT,
+    UNMUTATED_LOG,
     confirm_caught,
-    drop_caught,
     drop_outcomes,
+    drop_unproven,
 )
 from process_runner import run_process, start_process
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
@@ -354,6 +355,7 @@ class BudgetedRun:
     unit: str
     tested: int = 0
     tested_against_workspace: int = 0
+    settled: int = 0
     built: bool = False
     failed: bool = False
     seconds: list[float] = field(default_factory=list)
@@ -401,9 +403,13 @@ class BudgetedRun:
         return batch
 
     def record(self, batch: Batch) -> None:
+        settled = batch.finished | batch.missed
         self.failed = batch.status is not None and (
-            batch.status not in CARGO_FINISHED or not batch.finished | batch.missed
+            batch.status not in CARGO_FINISHED or not settled
         )
+        if batch.status in CARGO_FINISHED and not settled:
+            print(f"{self.language} mutants: a batch ended without a result; the run fails")
+        self.settled += len(settled)
         self.built |= batch.built
         self.tested += batch.tested
         self.tested_against_workspace += batch.tested_against_workspace
@@ -415,9 +421,8 @@ class BudgetedRun:
             for item in self.pending
             if item.key in batch.missed
         ]
-        settled = batch.finished | batch.missed
         self.pending = [item for item in self.pending if item.key not in settled] + again
-        if self.tested:
+        if self.settled:
             self.empty_runs = 0
         if self.seconds:
             mean = sum(self.seconds) / len(self.seconds)
@@ -445,7 +450,7 @@ class BudgetedRun:
         if self.failed:
             return 1
         waiting = [item.name for item in self.pending if item.missed_by_package]
-        if self.tested == 0 and len(self.pending) > len(waiting):
+        if self.settled == 0 and len(self.pending) > len(waiting):
             return self.report_empty_run(seconds)
         report_untested(waiting)
         again = ""
@@ -689,7 +694,7 @@ def run_cargo_mutants(
             lambda: ends - time.monotonic(),
         )
     except BaseException:
-        drop_caught(outcomes)
+        drop_unproven(outcomes)
         raise
     finally:
         if workspace == DATABASE_WORKSPACE:
@@ -704,7 +709,7 @@ def run_without_mutant(
     if run.stopped.is_set():
         return None, ""
     sync_copy(run.copy)
-    path = run.output / "unmutated.log"
+    path = run.output / UNMUTATED_LOG
     with (
         path.open("w") as log,
         start_process(

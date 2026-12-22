@@ -10,6 +10,7 @@ use tracing_subscriber::{Layer, layer::SubscriberExt as _, registry::LookupSpan}
 
 use super::{
     super::{
+        PendingRotations,
         connection_limits::MAX_LATE_STORES,
         erase_subject_browser_sessions, purge_browser_sessions,
         ring_tests::{migrations, postgres_store},
@@ -36,6 +37,8 @@ struct OneTimeIdp {
     refreshes: AtomicUsize,
     /// Fails refreshes before they rotate anything.
     down: AtomicBool,
+    /// Never answers a revocation.
+    revocations_hang: AtomicBool,
     hold: StdMutex<Hold>,
     entered: Notify,
     released: Notify,
@@ -116,6 +119,9 @@ impl IdentityProvider for OneTimeIdp {
         if let Ok(mut revocations) = self.revocations.lock() {
             revocations.insert(refresh_token.to_owned());
         }
+        if self.revocations_hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
 
@@ -130,10 +136,13 @@ impl IdentityProvider for OneTimeIdp {
 
 struct Site<S> {
     app: Router,
+    pending: PendingRotations,
     store: Arc<S>,
     idp: Arc<OneTimeIdp>,
     clock: Arc<FakeClock>,
     database: Option<sqlx::PgPool>,
+    /// The clock of a database in memory that belongs to another instance.
+    database_clock: Option<Arc<FakeClock>>,
 }
 
 impl Site<MemoryStore> {
@@ -146,8 +155,11 @@ impl Site<MemoryStore> {
     /// Another instance on the same database, whose own clock is `ahead` seconds fast.
     fn peer(&self, ahead: i64) -> Result<Self, TestError> {
         let now = self.store.clock.now() + SignedDuration::from_secs(ahead);
-        let clock = clock_at(now);
-        Self::new(self.store.peer()?, Arc::clone(&self.idp), clock)
+        let clock = clock_at(now, false);
+        Ok(Self {
+            database_clock: Some(Arc::clone(&self.store.clock)),
+            ..Self::new(self.store.peer()?, Arc::clone(&self.idp), clock)?
+        })
     }
 
     fn fail_commits(&self, commits: usize) {
@@ -162,20 +174,22 @@ impl Site<MemoryStore> {
 impl<S: SessionStore> Site<S> {
     fn new(store: S, idp: Arc<OneTimeIdp>, clock: Arc<FakeClock>) -> Result<Self, TestError> {
         let store = Arc::new(store);
-        let app = router(BrowserSessionState::from_parts(
+        let state = BrowserSessionState::from_parts(
             local_config()?.with_insecure_local_cookie(true),
             &http_options(&[WEB_ORIGIN])?,
             Arc::clone(&store),
             Arc::clone(&idp),
             Arc::clone(&clock),
             Arc::new(RecordingLimiter::default()),
-        )?);
+        )?;
         Ok(Self {
-            app,
+            pending: state.pending_rotations(),
+            app: router(state),
             store,
             idp,
             clock,
             database: None,
+            database_clock: None,
         })
     }
 
@@ -213,10 +227,15 @@ impl<S: SessionStore> Site<S> {
     /// Lets time pass on the clock of the instance and on that of the database.
     async fn wait(&self, seconds: i64) -> TestResult {
         self.clock.advance(SignedDuration::from_secs(seconds));
+        if let Some(clock) = &self.database_clock {
+            clock.advance(SignedDuration::from_secs(seconds));
+        }
         if let Some(pool) = &self.database {
             sqlx::query(
                 "UPDATE baukit_auth_browser_sessions reservation
-                     SET idle_expires_at = reservation.idle_expires_at - make_interval(secs => $1)
+                     SET created_at = reservation.created_at - make_interval(secs => $1),
+                         last_used_at = reservation.last_used_at - make_interval(secs => $1),
+                         idle_expires_at = reservation.idle_expires_at - make_interval(secs => $1)
                      FROM baukit_auth_browser_sessions head
                      WHERE head.id = reservation.rotated_to AND head.refresh_token IS NOT NULL
                          AND head.idle_expires_at <> reservation.idle_expires_at",
@@ -289,6 +308,23 @@ async fn a_commit_that_went_through_despite_its_error_is_not_repeated() -> TestR
     assert_eq!(site.store.snapshot().await.len(), 2);
     assert_eq!(site.store.reservations().await, 0);
     assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_that_cannot_read_the_previous_session_stores_nothing() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    site.store.failing_reads.store(1, Ordering::SeqCst);
+
+    let again = request("exchange", Some(&cookie), Some(&exchange_body()))?;
+    let refused = send(&site.app, again).await?;
+
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(set_cookie(&refused), None);
+    assert_eq!(site.store.snapshot().await.len(), 1);
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::OK, "the browser keeps its session");
     Ok(())
 }
 
@@ -430,33 +466,44 @@ async fn dies_during_a_refresh<S: SessionStore>(
     let (app, cookie) = (site.app.clone(), cookie.to_owned());
     process.spawn(async move { refresh_on(&app, &cookie).await });
     site.idp.entered.notified().await;
-    process.shutdown_background();
-    Ok(())
+    let ended = move || process.shutdown_timeout(Duration::from_secs(5));
+    Ok(tokio::task::spawn_blocking(ended).await?)
 }
 
-async fn assert_a_dead_process_blocks_for_seconds<S: SessionStore>(site: Site<S>) -> TestResult {
-    for (session, hold, status) in [
-        (0, Hold::Before, StatusCode::OK),
-        (1, Hold::After, StatusCode::UNAUTHORIZED),
-    ] {
-        let cookie = site.sign_in(None).await?;
-        dies_during_a_refresh(&site, &cookie, hold).await?;
-        for wait in [0, 6, 5] {
-            site.wait(wait).await?;
-            if wait != 5 {
-                let (blocked, _) = site.refresh(&cookie).await?;
-                assert_eq!(blocked, StatusCode::SERVICE_UNAVAILABLE);
-            }
-        }
-        assert_eq!(site.refresh(&cookie).await?.0, status);
-        assert_eq!(site.idp.is_live(session), status == StatusCode::OK);
+/// Refreshes until the challenge of a silent owner lapses, with `pause` seconds between the looks.
+/// However long the pauses are, the owner keeps the head for the same number of looks.
+async fn look_until_it_lapses<S: SessionStore>(
+    site: &Site<S>,
+    cookie: &str,
+    pause: i64,
+) -> TestResult {
+    const LOOKS: usize = 7;
+    for look in 0..LOOKS {
+        let (blocked, _) = site.refresh(cookie).await?;
+        assert_eq!(blocked, StatusCode::SERVICE_UNAVAILABLE, "look {look}");
+        site.wait(pause).await?;
     }
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_process_that_dies_blocks_its_session_for_seconds_only() -> TestResult {
-    assert_a_dead_process_blocks_for_seconds(Site::in_memory().await?).await
+    let site = Site::in_memory().await?;
+    for (session, (hold, pause, status)) in [
+        (Hold::Before, 2, StatusCode::OK),
+        (Hold::Before, 600, StatusCode::OK),
+        (Hold::After, 2, StatusCode::UNAUTHORIZED),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cookie = site.sign_in(None).await?;
+        dies_during_a_refresh(&site, &cookie, hold).await?;
+        look_until_it_lapses(&site, &cookie, pause).await?;
+        assert_eq!(site.refresh(&cookie).await?.0, status);
+        assert_eq!(site.idp.is_live(session), status == StatusCode::OK);
+    }
+    Ok(())
 }
 
 /// Lets a rotation wait for the database, with the answer that the browser gets by then.
@@ -515,46 +562,26 @@ async fn a_commit_that_hangs_does_not_end_the_session() -> TestResult {
     let site = Site::in_memory().await?;
     let cookie = site.sign_in(None).await?;
     site.store.hanging_commits.store(1, Ordering::SeqCst);
+    let asked = tokio::time::Instant::now();
     let first = site.start_refresh(&cookie);
-    sleep(Duration::from_secs(1)).await;
     let (second, _) = site.refresh(&cookie).await?;
     assert_eq!(second, StatusCode::SERVICE_UNAVAILABLE);
-    site.wait(11).await?;
-    sleep(Duration::from_secs(11)).await;
-
-    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
-    assert!(site.idp.is_live(0));
-    let (status, newest) = first.await??;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_request_that_took_over_and_failed_gives_the_head_back_to_its_owner() -> TestResult {
-    let site = Site::in_memory().await?;
-    let other = site.peer(0)?;
-    let cookie = site.sign_in(None).await?;
-    let refreshing = site.start_rotation(&cookie).await;
-    site.database_away(true);
-    site.idp.released.notify_one();
-    assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
-    for wait in [11, 0] {
-        site.idp.down.store(true, Ordering::SeqCst);
-        let (status, _) = other.refresh(&cookie).await?;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        site.wait(wait).await?;
+    let (status, _) = first.await??;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(asked.elapsed().as_millis(), 7_500);
+    while asked.elapsed() < Duration::from_secs(30) {
+        assert_eq!(
+            site.refresh(&cookie).await?.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        site.wait(2).await?;
     }
-    site.idp.down.store(false, Ordering::SeqCst);
-    let (third, _) = other.refresh(&cookie).await?;
-    assert_eq!(third, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(site.idp.is_live(0), "the third request sent nothing");
+    sleep(Duration::from_secs(2)).await;
 
-    site.database_away(false);
-    sleep(Duration::from_secs(3)).await;
-
-    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    let (status, newest) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::OK);
     assert!(site.idp.is_live(0));
+    assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
     Ok(())
 }
 
@@ -610,27 +637,6 @@ async fn an_owner_that_was_replaced_before_the_idp_call_sends_nothing() -> TestR
     assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 0);
     assert_eq!(site.store.reservations().await, 1);
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_failure_to_withdraw_a_challenge_does_not_end_the_session() -> TestResult {
-    let site = Site::in_memory().await?;
-    let other = site.peer(0)?;
-    let cookie = site.sign_in(None).await?;
-    let refreshing = site.start_rotation(&cookie).await;
-    site.database_away(true);
-    site.idp.released.notify_one();
-    assert_eq!(refreshing.await??.0, StatusCode::SERVICE_UNAVAILABLE);
-    let (challenged, _) = other.refresh(&cookie).await?;
-    assert_eq!(challenged, StatusCode::SERVICE_UNAVAILABLE);
-    site.store.failing_reservations.store(1, Ordering::SeqCst);
-    site.database_away(false);
-    sleep(Duration::from_secs(4)).await;
-
-    assert_eq!(site.store.failing_reservations.load(Ordering::SeqCst), 0);
-    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
-    assert!(site.idp.is_live(0));
     Ok(())
 }
 
@@ -753,14 +759,17 @@ async fn fail_postgres_commits(pool: &sqlx::PgPool, failures: i64) -> TestResult
     Ok(())
 }
 
-fn clock_at(now: Timestamp) -> Arc<FakeClock> {
-    let clock = FakeClock::new();
+fn clock_at(now: Timestamp, ticks: bool) -> Arc<FakeClock> {
+    let clock = FakeClock {
+        ticks,
+        ..FakeClock::new()
+    };
     clock.advance(now.duration_since(clock.now()));
     Arc::new(clock)
 }
 
 async fn on_postgres(pool: &sqlx::PgPool) -> Result<Site<PostgresSessionStore>, TestError> {
-    let clock = clock_at(Timestamp::now());
+    let clock = clock_at(Timestamp::now(), true);
     let site = Site::new(postgres_store(pool).await?, Arc::default(), clock)?;
     Ok(Site {
         database: Some(pool.clone()),
@@ -803,7 +812,12 @@ async fn a_process_that_dies_blocks_its_session_on_postgres_for_seconds_only() -
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
-    assert_a_dead_process_blocks_for_seconds(on_postgres(&pool).await?).await
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    dies_during_a_refresh(&site, &cookie, Hold::Before).await?;
+    look_until_it_lapses(&site, &cookie, 2).await?;
+    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    Ok(())
 }
 
 #[tokio::test]
@@ -925,5 +939,11 @@ async fn an_error_that_stays_is_not_retried() -> TestResult {
     Ok(())
 }
 
+#[path = "answer_tests.rs"]
+mod answers;
+
 #[path = "late_store_tests.rs"]
 mod late_store;
+
+#[path = "held_up_tests.rs"]
+mod held_up;

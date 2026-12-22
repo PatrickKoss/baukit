@@ -15,6 +15,12 @@
 - Tests that mock the Expo `useClerk` need `client` on the mock.
 - The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
 
+### Added
+
+- `NativeOidcClient.signIn({ entry: 'register' })` opens the provider's registration form with `prompt=create`. `AuthorizationRequest.prompt` is `'login' | 'create'`, and the Expo browser flow sends it as given.
+- `OidcError.providerError` holds the provider's OAuth `error` code, such as `access_denied` or `already_logged_in`, and an `error` result of the browser flow carries it as `error`. Codes outside the RFC 6749 character set are dropped. `code` stays `authorization_failed`.
+- Breaking: a custom `BrowserFlowPort` that switches over `AuthorizationRequest.prompt` must handle `'create'`.
+
 ## 0.51.3
 
 ### Patch Changes

@@ -50,6 +50,8 @@ Use `safeAuthErrorMessage(error)` at UI boundaries. Errors contain only allowlis
 
 The default Expo entry point uses `expo-auth-session`, `expo-secure-store`, and `expo-web-browser`, which are peer dependencies. For deterministic tests or another native stack, construct `NativeOidcClient` with your own `SecureStoragePort`, `BrowserFlowPort`, `fetch`, and clock.
 
+On Android the sign-in page opens in the task of the app. When Android ends the app during a sign-in, the next `signIn()` opens a new page. A user who returns to the app through its launcher icon closes the page and starts the sign-in again. Through the recent apps the page stays open. A `BrowserFlowPort` of your own that calls `openAuthSessionAsync` or `promptAsync` needs `createTask: false` for this.
+
 Session and force-login keys use dot separators. The default prefix encodes the
 issuer and client ID with SecureStore-safe characters. A custom `storageKeyPrefix`
 must be non-empty and contain only ASCII letters, digits, `.`, `-` and `_`.

@@ -18,7 +18,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | Java | Temurin 25.0.4.1+1 | `mise.toml`, every Android CI job and the TLA+ models job pin the same build as `25.0.4+101.0.LTS`, the Adoptium API version. Generated builds and Expo conformance builds grant native access to Android's Prefab tool. |
 | Swift | 6.4.0 | pinned via `mise.toml`; compiler version checked on Linux |
 | xtool | 1.20.1 | pinned via `mise.toml`; version checked on Linux, without a Darwin SDK or simulator |
-| pnpm | 12.9.1 | pinned via `packageManager`; fresh generated web, mobile, and MCP lockfiles pass `--frozen-lockfile` |
+| pnpm | 12.30.1 | pinned via `packageManager`; fresh generated web, mobile, and MCP lockfiles pass `--frozen-lockfile` |
 | Turbo | 2 | |
 | cargo-fuzz | 0.13.2 | pinned via `mise.toml`; the `fuzz` gate step runs each target with its oracle on nightly |
 | Kani | 0.68.0 | pinned via `mise.toml`; `kani` runs on pull requests, `kani-full` nightly |
@@ -97,7 +97,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Web accessibility checks | axe-core | 4.13.0 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
 | Web e2e | Playwright | 1.66.0 | Chromium 160.0.8195.19 (revision 1259) and WebKit 27.2 (revision 2405) |
 | Android native compile | Expo prebuild + Gradle | API 36, build-tools 36.0.0, Temurin 25.0.4.1+1 | Blocking for relevant generated-product and Baukit fixture changes |
-| Native e2e | Maestro | 2.13.0 | Pinned in the generated `mobile/scripts/qa/install-maestro.sh`. Configurable for product-owned critical paths; scheduled/manual in products, not part of the universal pull-request promise |
+| Native e2e | Maestro | 2.14.0 | Pinned in the generated `mobile/scripts/qa/install-maestro.sh`. Configurable for product-owned critical paths; scheduled/manual in products, not part of the universal pull-request promise |
 | iOS native compile | Xcode + iOS Simulator | Xcode 27.2, hosted image `xcode-27` | Scheduled/manual in products. Baukit's CI builds the generated app and runs its Maestro flows without sign-in, and the SQLite and notifications conformance apps, the last one on iOS 26.5 with Xcode 26.6 and the `macos-26` image. Sign-in and API flows need a Mac with Docker. Linux is recorded as blocked, never as a passing skip. |
 
 ## Dependencies kept on a compatible line

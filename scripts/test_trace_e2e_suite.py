@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Callable
@@ -30,6 +31,19 @@ class FakeTraceE2e:
         status = self.statuses.get(log.stem, 0)
         log.write_text(f"output\nresult={log.stem} ended with {status}\n")
         return status
+
+
+class OverlappingLanes(FakeTraceE2e):
+    """Every lane holds its port offset until all of them have one, as in a real run."""
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.started = threading.Barrier(len(suite.LANES), timeout=30)
+
+    def __call__(self, command: list[str], log: Path, env: dict[str, str]) -> int:
+        if log.stem == "fixture":
+            self.started.wait()
+        return super().__call__(command, log, env)
 
 
 class TraceE2eSuiteTests(unittest.TestCase):
@@ -67,12 +81,22 @@ class TraceE2eSuiteTests(unittest.TestCase):
         self.assertIn(f"checked {len(reverts)} design reverts", self.counts.read_text())
 
     def test_lanes_use_their_own_ports_and_the_cli_of_the_checkout(self) -> None:
-        runner = FakeTraceE2e({})
+        runner = OverlappingLanes()
         self.run_suite(runner)
         offsets = {env["TRACE_E2E_PORT_OFFSET"] for _, env in runner.calls}
         self.assertEqual(len(offsets), len(suite.LANES))
         self.assertFalse([env for _, env in runner.calls if "BAUKIT_BIN" in env])
         self.assertFalse([env for _, env in runner.calls if "TRACE_E2E_PROJECT" in env])
+
+    def test_a_second_suite_in_the_same_work_directory_stops_before_it_runs(self) -> None:
+        runner = FakeTraceE2e({})
+        with (
+            suite.only_suite_in(self.root / "work"),
+            self.assertRaisesRegex(SystemExit, "another trace-e2e suite runs in .*/work"),
+        ):
+            self.run_suite(runner)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.run_suite(runner)[0], 0)
 
     def test_a_port_offset_in_use_goes_to_no_second_lane(self) -> None:
         env = {"XDG_CACHE_HOME": str(self.root / "cache")}

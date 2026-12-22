@@ -7,8 +7,7 @@ use std::{
     time::Duration,
 };
 
-use axum::Router;
-use baukit_auth::AuthState;
+use baukit_auth::{AuthState, browser_session::PendingRotations};
 use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
@@ -26,6 +25,7 @@ use tokio::net::TcpListener;
 use snapshot_app_api::ApiState;
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::ApiDependencies;
+use snapshot_app_bin::ComposedApi;
 use snapshot_app_bin::DataKeys;
 use snapshot_app_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
 use snapshot_app_bin::IdentityDeletionHandler;
@@ -37,6 +37,7 @@ use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
 use snapshot_app_bin::connect_database;
 use snapshot_app_bin::consent_store;
+use snapshot_app_bin::end_background_work;
 use snapshot_app_bin::identity_erasure;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
@@ -94,7 +95,7 @@ async fn run(
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
     let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
-    let api = compose_api(&config, &backend.api).await?.router;
+    let api = compose_api(&config, &backend.api).await?;
     serve(
         &config,
         tasks,
@@ -215,7 +216,7 @@ async fn serve(
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
-    api: Router,
+    api: ComposedApi,
 ) -> Result<(), Box<dyn Error>> {
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
@@ -251,20 +252,12 @@ async fn serve(
             IDENTITY_PROVIDER_PROBE_INTERVAL,
         )?;
     }
-    let api_listener =
-        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
-    let operations_listener =
-        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
-    tracing::info!(
-        message = "service started",
-        api_address = %api_listener.local_addr()?,
-        operations_address = %operations_listener.local_addr()?,
-    );
+    let (api_listener, operations_listener) = bind_listeners(config).await?;
     supervise_erasure(&mut tasks, &shutdown, backend.erasure_runner);
     let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
-        api,
+        api.router,
         operations_listener,
         operations,
         shutdown.clone(),
@@ -276,7 +269,8 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
-    shutdown.run_during_drain(tasks.join()).await??;
+    let stored = api.pending_rotations.map(PendingRotations::stored);
+    end_background_work(&shutdown, tasks, stored).await?;
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
@@ -306,13 +300,30 @@ fn supervise_erasure(
         },
     );
 }
+
+async fn bind_listeners(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<(TcpListener, TcpListener), std::io::Error> {
+    let api_listener =
+        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
+    let operations_listener =
+        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
+    tracing::info!(
+        message = "service started",
+        api_address = %api_listener.local_addr()?,
+        operations_address = %operations_listener.local_addr()?,
+    );
+    Ok((api_listener, operations_listener))
+}
 ===== src/compose.rs =====
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{Router, http::Method};
-use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
+use baukit_auth::{
+    AuthState, IdentityVerifier, ProviderVerifier, browser_session::PendingRotations,
+};
 use baukit_config::{BaukitConfig, Environment};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_http::{
@@ -387,6 +398,8 @@ pub struct ComposedApi {
     pub router: Router,
     /// Every route a late router serves, as `(method, path)`.
     pub late_routes: Vec<(Method, &'static str)>,
+    /// Refreshes whose new token is not stored yet. The binary waits for them on shutdown.
+    pub pending_rotations: Option<PendingRotations>,
 }
 
 /// Builds the public API with every layer the binary serves.
@@ -414,11 +427,13 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         (Method::GET, SECURITY_TXT_ROUTE),
         (Method::POST, CLIENT_TELEMETRY_ROUTE),
     ];
+    let mut pending_rotations = None;
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
         let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
-        if let Some(router) = sessions {
+        if let Some((router, pending)) = sessions {
             late.push(router);
+            pending_rotations = Some(pending);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
     }
@@ -438,6 +453,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     Ok(ComposedApi {
         router: finalize_with_options(api, http),
         late_routes,
+        pending_rotations,
     })
 }
 
@@ -465,7 +481,7 @@ async fn session_router<P: ApiPorts, V: IdentityVerifier>(
     http: &HttpOptions,
     rate_limit: &RateLimitOptions,
     rate_limit_store: Option<RedisRateLimitStore>,
-) -> Result<Option<Router>, Box<dyn Error>> {
+) -> Result<Option<(Router, PendingRotations)>, Box<dyn Error>> {
     let dependencies = BrowserSessionDependencies {
         issuer: &config.product.auth.issuer,
         http,
@@ -648,7 +664,8 @@ use std::{error::Error, time::Duration};
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, PendingRotations,
+    SessionTrace,
 };
 use baukit_auth::client_auth::ClientAuth;
 use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
@@ -657,6 +674,8 @@ use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
     StoreBrowserSessionRateLimiter,
 };
+use baukit_runtime::{ShutdownToken, TaskSupervisor};
+use baukit_telemetry::tracing;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
@@ -791,11 +810,12 @@ pub struct BrowserSessionDependencies<'a> {
     pub startup_budget: Duration,
 }
 
-/// Builds `/auth/session/*`, or `None` when the product does not enable it.
+/// Builds `/auth/session/*` and the refreshes to wait for on shutdown, or `None` when the product
+/// does not enable it.
 pub async fn browser_session_router(
     settings: &BrowserSessionSettings,
     dependencies: BrowserSessionDependencies<'_>,
-) -> Result<Option<Router>, Box<dyn Error>> {
+) -> Result<Option<(Router, PendingRotations)>, Box<dyn Error>> {
     if !settings.enabled {
         return Ok(None);
     }
@@ -837,7 +857,31 @@ pub async fn browser_session_router(
     .await?
     .with_audit_events(audit)
     .with_trace(trace)?;
-    Ok(Some(browser_session::router(state)))
+    let pending = state.pending_rotations();
+    Ok(Some((browser_session::router(state), pending)))
+}
+
+/// Ends the supervised tasks on shutdown and waits for the refreshed tokens in
+/// `stored` meanwhile, so that a task that fails or never ends takes no time from them.
+///
+/// # Errors
+///
+/// Returns the error of the tasks once both ended or the drain budget is over.
+pub async fn end_background_work(
+    shutdown: &ShutdownToken,
+    tasks: TaskSupervisor,
+    stored: Option<impl Future<Output = ()>>,
+) -> Result<(), Box<dyn Error>> {
+    let stored = async {
+        if let Some(stored) = stored
+            && shutdown.run_during_drain(stored).await.is_err()
+        {
+            tracing::warn!("stopping while refreshed sessions are not stored");
+        }
+    };
+    let (tasks, ()) = tokio::join!(shutdown.run_during_drain(tasks.join()), stored);
+    tasks??;
+    Ok(())
 }
 
 fn rate_limiter(
@@ -862,7 +906,36 @@ fn rate_limiter(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        future::pending,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    use baukit_runtime::RestartPolicy;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_task_that_never_ends_does_not_keep_a_token_from_being_stored() {
+        let shutdown = ShutdownToken::new(Duration::from_millis(500));
+        let mut tasks = TaskSupervisor::new(shutdown.clone());
+        tasks.spawn("never ends", RestartPolicy::FailProcess, pending);
+        let stored = Arc::new(AtomicBool::new(false));
+        let token = Arc::clone(&stored);
+        let store = async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            token.store(true, Ordering::SeqCst);
+        };
+        shutdown.trigger();
+
+        let ended = end_background_work(&shutdown, tasks, Some(store)).await;
+
+        assert!(ended.is_err(), "the task did not end");
+        assert!(stored.load(Ordering::SeqCst));
+    }
 
     fn enabled() -> BrowserSessionSettings {
         BrowserSessionSettings {
@@ -962,7 +1035,7 @@ mod data_keys;
 mod identity;
 mod identity_readiness;
 pub use browser_session::{
-    BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
+    BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
 pub use consent::ConsentConfig;
 pub use data_keys::{
@@ -1333,6 +1406,15 @@ fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
     }
 }
 
+const REFUSED_KEYCLOAK_ADMIN: &str = "account deletion refuses its settings: \
+    auth.identity_admin_base_url must be an HTTPS URL, or HTTP on a loopback host in the local \
+    environment, without credentials, query or fragment, and auth.identity_admin_realm, \
+    auth.audience and auth.identity_admin_client_auth must name a client with a credential";
+const REFUSED_PROVIDER_API: &str = "account deletion refuses its settings: \
+    auth.identity_admin_base_url must be an HTTPS URL, or HTTP on a loopback host in the local \
+    environment, without credentials, query or fragment, and \
+    auth.identity_admin_client_secret must not be empty";
+
 /// The account deleter that `identity_erasure` gives the API and the deletion jobs.
 pub fn identity_deleter(
     auth: &AuthConfig,
@@ -1363,14 +1445,17 @@ pub fn identity_deleter(
                     .or_else(|| local.then(local_backend_auth))
                     .ok_or("auth.identity_admin_client_auth is required for identity erasure")?,
                 allow_local_http: local,
-            })?,
+            })
+            .map_err(|_| REFUSED_KEYCLOAK_ADMIN)?,
         ),
-        AuthProvider::Clerk => {
-            IdentityDeleter::Clerk(baukit_erasure::ClerkAccountDeleter::new(api_config()?)?)
-        }
-        AuthProvider::Workos => {
-            IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
-        }
+        AuthProvider::Clerk => IdentityDeleter::Clerk(
+            baukit_erasure::ClerkAccountDeleter::new(api_config()?)
+                .map_err(|_| REFUSED_PROVIDER_API)?,
+        ),
+        AuthProvider::Workos => IdentityDeleter::WorkOs(
+            baukit_erasure::WorkOsAccountDeleter::new(api_config()?)
+                .map_err(|_| REFUSED_PROVIDER_API)?,
+        ),
     })
 }
 

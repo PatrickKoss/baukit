@@ -1,11 +1,14 @@
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     future::ready,
+    num::NonZeroU32,
     sync::{Arc, Mutex},
 };
 
 use baukit_auth::{
-    ApiToken, ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenStoreError, StoredApiToken,
+    ApiToken, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenService, ApiTokenStore,
+    ApiTokenStoreError, StoredApiToken,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -14,7 +17,9 @@ use uuid::Uuid;
 ///
 /// The store keeps the same invariants a product adapter must keep: it holds
 /// only the SHA-256 digest, returns revoked and expired tokens so the service
-/// decides the policy, and scopes revocation and listing to one owner.
+/// decides the policy, and scopes revocation and listing to one owner. Like
+/// `PostgresApiTokenStore`, it refuses a second token with a taken id or digest,
+/// lists ties on `created_at` by descending id, and can cap active tokens per owner.
 ///
 /// ```
 /// use baukit_auth::{ApiTokenService, NewApiToken};
@@ -36,6 +41,7 @@ use uuid::Uuid;
 #[derive(Debug, Default)]
 pub struct InMemoryApiTokenStore {
     state: Mutex<StoreState>,
+    active_limit: Option<(NonZeroU32, ApiTokenPolicyRejection)>,
 }
 
 #[derive(Debug, Default)]
@@ -58,6 +64,22 @@ impl InMemoryApiTokenStore {
         let store = Arc::new(Self::new());
         let service = ApiTokenService::new(Arc::<InMemoryApiTokenStore>::clone(&store));
         (store, service)
+    }
+
+    /// Rejects issuing when the owner already has `maximum` active tokens, as
+    /// `PostgresApiTokenStore::with_active_token_limit` does.
+    ///
+    /// Active means unrevoked and unexpired at the new token's `created_at`.
+    /// Over the limit, `create` returns `rejection` as
+    /// [`ApiTokenStoreError::PolicyRejected`] and stores nothing.
+    #[must_use]
+    pub fn with_active_token_limit(
+        mut self,
+        maximum: NonZeroU32,
+        rejection: ApiTokenPolicyRejection,
+    ) -> Self {
+        self.active_limit = Some((maximum, rejection));
+        self
     }
 
     /// Makes every later operation fail with a typed store error.
@@ -94,6 +116,18 @@ impl InMemoryApiTokenStore {
     }
 }
 
+impl StoreState {
+    fn active_count(&self, owner_id: Uuid, at: Timestamp) -> u32 {
+        let active = self
+            .tokens
+            .values()
+            .filter(|token| token.owner_id == owner_id && token.revoked_at.is_none())
+            .filter(|token| token.expires_at.is_none_or(|expires_at| expires_at > at))
+            .count();
+        u32::try_from(active).unwrap_or(u32::MAX)
+    }
+}
+
 impl ApiTokenStore for InMemoryApiTokenStore {
     fn create(
         &self,
@@ -102,6 +136,16 @@ impl ApiTokenStore for InMemoryApiTokenStore {
         let mut state = self.lock();
         if let Some(failure) = state.failure.clone() {
             return ready(Err(failure));
+        }
+        if let Some((maximum, rejection)) = &self.active_limit
+            && state.active_count(record.owner_id, record.created_at) >= maximum.get()
+        {
+            return ready(Err(ApiTokenStoreError::PolicyRejected(rejection.clone())));
+        }
+        if state.tokens.contains_key(&record.id) || state.hashes.contains_key(&record.secret_hash) {
+            return ready(Err(ApiTokenStoreError::internal(
+                "duplicate key value violates unique constraint on api_tokens",
+            )));
         }
         let token = ApiToken {
             id: record.id,
@@ -189,7 +233,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
             .filter(|token| token.owner_id == owner_id)
             .cloned()
             .collect();
-        owned.sort_by_key(|token| std::cmp::Reverse(token.created_at));
+        owned.sort_by_key(|token| Reverse((token.created_at, token.id)));
         ready(Ok(owned))
     }
 }
@@ -199,6 +243,98 @@ mod tests {
     use baukit_auth::{ApiTokenError, ApiTokenPolicyRejection, NewApiToken};
 
     use super::*;
+
+    fn record(id: Uuid, owner_id: Uuid, hash: u8, created_at: Timestamp) -> ApiTokenRecord {
+        ApiTokenRecord {
+            id,
+            owner_id,
+            name: "CI".to_owned(),
+            secret_hash: vec![hash; 32],
+            display_prefix: "bk_".to_owned(),
+            grants: std::collections::BTreeSet::new(),
+            created_at,
+            expires_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn list_breaks_created_at_ties_by_descending_id() {
+        let store = InMemoryApiTokenStore::new();
+        let owner = Uuid::now_v7();
+        let at = Timestamp::UNIX_EPOCH;
+        let ids: Vec<Uuid> = (1..=8_u128).map(Uuid::from_u128).collect();
+        for (hash, id) in (0_u8..).zip(&ids) {
+            store
+                .create(record(*id, owner, hash, at))
+                .await
+                .expect("distinct token");
+        }
+
+        let listed: Vec<Uuid> = store
+            .list_for_owner(owner)
+            .await
+            .expect("list")
+            .iter()
+            .map(|token| token.id)
+            .collect();
+
+        assert_eq!(listed, ids.into_iter().rev().collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn duplicate_id_or_hash_fails_and_keeps_the_first_token() {
+        let store = InMemoryApiTokenStore::new();
+        let owner = Uuid::now_v7();
+        let first = Uuid::now_v7();
+        let at = Timestamp::UNIX_EPOCH;
+        store
+            .create(record(first, owner, 1, at))
+            .await
+            .expect("first token");
+
+        let same_id = store.create(record(first, owner, 2, at)).await;
+        let same_hash = store.create(record(Uuid::now_v7(), owner, 1, at)).await;
+
+        assert!(matches!(same_id, Err(ApiTokenStoreError::Internal(_))));
+        assert!(matches!(same_hash, Err(ApiTokenStoreError::Internal(_))));
+        assert_eq!(store.token_count(), 1);
+        let found = store.find_by_hash(&[1; 32]).await.expect("find");
+        assert_eq!(found.map(|stored| stored.token.id), Some(first));
+    }
+
+    #[tokio::test]
+    async fn active_token_limit_rejects_over_the_maximum_and_counts_only_active_tokens() {
+        let rejection = ApiTokenPolicyRejection::new("api_tokens_active_limit").expect("code");
+        let maximum = std::num::NonZeroU32::new(2).expect("two is not zero");
+        let store =
+            InMemoryApiTokenStore::new().with_active_token_limit(maximum, rejection.clone());
+        let owner = Uuid::now_v7();
+        let at = Timestamp::UNIX_EPOCH;
+        let first = Uuid::now_v7();
+        store
+            .create(record(first, owner, 1, at))
+            .await
+            .expect("first");
+        store
+            .create(record(Uuid::now_v7(), owner, 2, at))
+            .await
+            .expect("second");
+
+        let over = store.create(record(Uuid::now_v7(), owner, 3, at)).await;
+        store
+            .create(record(Uuid::now_v7(), Uuid::now_v7(), 4, at))
+            .await
+            .expect("another owner has its own limit");
+        store.revoke(owner, first, at).await.expect("revoke");
+        let after_revoke = store.create(record(Uuid::now_v7(), owner, 5, at)).await;
+
+        assert!(matches!(
+            over,
+            Err(ApiTokenStoreError::PolicyRejected(actual)) if actual == rejection
+        ));
+        assert!(after_revoke.is_ok());
+        assert_eq!(store.token_count(), 4);
+    }
 
     #[tokio::test]
     async fn store_scripts_internal_failures() {

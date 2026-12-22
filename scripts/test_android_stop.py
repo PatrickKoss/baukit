@@ -31,14 +31,6 @@ def await_true(test, condition, message):
         time.sleep(0.05)
 
 
-def sleeper(test, *arguments, cwd=None):
-    """A process whose command line others can read, which takes a moment after its start."""
-    process = qa.start_sleeper(test, *arguments, cwd=cwd)
-    command_line = Path(f"/proc/{process.pid}/cmdline")
-    await_true(test, command_line.read_bytes, "the process shows no command line")
-    return process
-
-
 def lock_is_free(path):
     with path.open("a") as lock:
         try:
@@ -88,8 +80,8 @@ class WarmPoolIdentityTests(unittest.TestCase):
         lost = int(pid_file.read_text())
         pid_file.unlink()
         avd = "baukit-pool-1-abc"
-        other_slot = sleeper(self, "-avd", avd, cwd=self.pool_dir / "renderer")
-        other_pool = sleeper(self, "-avd", "baukit-pool-0-abc", cwd=self.root)
+        other_slot = qa.start_sleeper(self, "-avd", avd, cwd=self.pool_dir / "renderer")
+        other_pool = qa.start_sleeper(self, "-avd", "baukit-pool-0-abc", cwd=self.root)
         start = self.android("start")
         self.assertIn(f"ending process {lost}, because it runs baukit-pool-0-", start.stderr)
         self.assertIn(f"process {other_slot.pid} runs {avd} of {self.pool_dir}", start.stderr)
@@ -148,7 +140,7 @@ class WarmPoolIdentityTests(unittest.TestCase):
         self.pool_dir.mkdir()
         for recorded in ("{}\n", "{} 1\n"):
             with self.subTest(recorded=recorded):
-                stranger = sleeper(self)
+                stranger = qa.start_sleeper(self)
                 pid_file = self.pool_dir / "slot-0.reaper.pid"
                 pid_file.write_text(recorded.format(stranger.pid))
                 self.android("start")
@@ -190,7 +182,10 @@ class WarmPoolIdentityTests(unittest.TestCase):
 
     def test_a_process_with_the_recorded_pid_but_another_avd_survives(self):
         self.pool_dir.mkdir()
-        strangers = [sleeper(self), sleeper(self, "-avd", FOREIGN_AVD, "-port", "5700")]
+        strangers = [
+            qa.start_sleeper(self),
+            qa.start_sleeper(self, "-avd", FOREIGN_AVD, "-port", "5700"),
+        ]
         for stranger in strangers:
             (self.pool_dir / "slot-0.port").write_text("5700\n")
             (self.pool_dir / "slot-0.idle").write_text(IDLE_LONG_AGO)
@@ -338,13 +333,13 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
     def emulator_in(self, state_dir):
         renderer = state_dir / "renderer"
         renderer.mkdir(parents=True, exist_ok=True)
-        return sleeper(self, "-avd", "project-avd", "-port", "5556", cwd=renderer)
+        return qa.start_sleeper(self, "-avd", "project-avd", "-port", "5556", cwd=renderer)
 
     def test_a_deleted_project_ends_its_emulators_while_the_owner_lives(self):
         self.boot()
         project = self.root / "project-a"
         ours, other = self.emulator_in(project), self.emulator_in(self.root / "project-ab")
-        no_emulator = sleeper(self, cwd=project / "renderer")
+        no_emulator = qa.start_sleeper(self, cwd=project / "renderer")
         shutil.rmtree(self.scripts)
         shutil.rmtree(project)
         shutil.rmtree(self.root / "project-ab")

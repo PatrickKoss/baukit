@@ -6255,7 +6255,7 @@ function RootNavigator() {
   );
 }
 
-=== 2631 mobile/app.config.ts
+=== 2674 mobile/app.config.ts
 import {
   buildVariantFrom,
   isolateVariantEnvironment,
@@ -6316,6 +6316,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
     ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
+    './plugins/with-fresh-start-link.cjs',
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
@@ -6478,7 +6479,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3389 mobile/package.json
+=== 3424 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -6499,7 +6500,7 @@ export default config;
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
     "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
@@ -6574,8 +6575,57 @@ export default config;
       ]
     }
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
+
+=== 1842 mobile/plugins/with-fresh-start-link.cjs
+const { withMainActivity } = require('expo/config-plugins');
+
+const CREATE = /^( *)super\.onCreate\(.*\)$/mu;
+const BUNDLE_IMPORT = /^import android\.os\.Bundle$/mu;
+const LAST_BRACE = /\}\s*$/u;
+const MARKER = 'dropUsedStartLink';
+
+const METHODS = `
+  private fun ${MARKER}(savedInstanceState: Bundle?) {
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState != null || fromHistory) intent = Intent(intent).setData(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+}
+`;
+
+/** Changes the Kotlin source of the `MainActivity` that `expo prebuild` writes. */
+function dropUsedStartLink(source) {
+  if (source.includes(MARKER)) return source;
+  const isKnown = CREATE.test(source) && BUNDLE_IMPORT.test(source);
+  if (!isKnown || source.includes('fun onNewIntent')) {
+    throw new Error(
+      'with-fresh-start-link.cjs cannot change this MainActivity. Merge the code of the plugin into yours by hand.',
+    );
+  }
+  return source
+    .replace(BUNDLE_IMPORT, 'import android.content.Intent\n$&')
+    .replace(CREATE, `$1${MARKER}(savedInstanceState)\n$&`)
+    .replace(LAST_BRACE, METHODS);
+}
+
+/**
+ * Android keeps the intent that first started the app. When it creates the activity again after the
+ * process ended, `getIntent()` returns that intent, so the app would open a link that was used long
+ * ago. A link tapped at such a start comes through `onNewIntent`, before the app asks for its link.
+ * https://developer.android.com/reference/android/app/Activity#onNewIntent(android.content.Intent)
+ */
+module.exports = (config) =>
+  withMainActivity(config, (mod) => {
+    mod.modResults.contents = dropUsedStartLink(mod.modResults.contents);
+    return mod;
+  });
+module.exports.dropUsedStartLink = dropUsedStartLink;
 
 === 662 mobile/plugins/with-qa-local-network.cjs
 const { withAndroidManifest, withInfoPlist } = require('expo/config-plugins');
@@ -7341,6 +7391,51 @@ test('the policy of a variant ignores .env, the one of a plain build reads it', 
   });
 });
 
+=== 1858 mobile/scripts/fresh-start-link.test.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { dropUsedStartLink } = require('../plugins/with-fresh-start-link.cjs');
+
+function prebuildActivity() {
+  const template = join(dirname(require.resolve('expo/package.json')), 'template.tgz');
+  const file = 'package/android/app/src/main/java/com/helloworld/MainActivity.kt';
+  return execFileSync('tar', ['-xzOf', template, file], { encoding: 'utf8' });
+}
+
+test('the activity drops a used link before React Native starts', () => {
+  const lines = dropUsedStartLink(prebuildActivity())
+    .split('\n')
+    .map((line) => line.trim());
+  const drop = lines.indexOf('dropUsedStartLink(savedInstanceState)');
+  assert.ok(drop > lines.indexOf('override fun onCreate(savedInstanceState: Bundle?) {'));
+  assert.equal(lines[drop + 1], 'super.onCreate(null)');
+});
+
+test('the activity keeps a link that arrives while it starts again', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.match(activity, /override fun onNewIntent\(intent: Intent\) \{\s+setIntent\(intent\)/u);
+  assert.match(activity, /^import android\.content\.Intent$/mu);
+});
+
+test('a second prebuild changes nothing', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.equal(dropUsedStartLink(activity), activity);
+});
+
+test('an activity with its own onNewIntent stops the prebuild', () => {
+  const activity = prebuildActivity().replace(
+    /\}\s*$/u,
+    '  override fun onNewIntent(intent: Intent) {}\n}\n',
+  );
+  assert.throws(() => dropUsedStartLink(activity), /by hand/u);
+  assert.throws(() => dropUsedStartLink('class MainActivity : ReactActivity()'), /by hand/u);
+});
+
 === 238 mobile/scripts/generate-tokens.mjs
 import { writeFile } from 'node:fs/promises';
 
@@ -7709,8 +7804,8 @@ services:
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
 
-maestro_version=2.13.0
-maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+maestro_version=2.14.0
+maestro_sha256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
 install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
 
 case "${1:-install}" in
@@ -8842,6 +8937,106 @@ function parseItems(value: unknown): readonly Item[] {
 function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
+
+=== 3314 mobile/src/app-shell-sync.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+import { InMemoryRecordStore } from '@baukit/data-contracts';
+import { Text } from 'react-native';
+
+import type { AppPreferenceRecord } from './app-preferences';
+
+const mockSetConsent = jest.fn();
+let mockRecords: InMemoryRecordStore<AppPreferenceRecord>;
+
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ setConsent: mockSetConsent }),
+}));
+jest.mock('./app-status', () => ({
+  ApiUnavailableBanner: () => null,
+  ThemedErrorBoundary: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./purchases', () => ({ purchaseFlow: () => ({ signOut: () => Promise.resolve() }) }));
+jest.mock('@baukit/purchases-core/react', () => ({
+  PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./localization/i18n', () => ({
+  initializeI18n: jest.fn(() => Promise.resolve()),
+  supportedLocales: ['en', 'de'],
+}));
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
+}));
+jest.mock('./record-store', () => ({
+  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+}));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
+
+import { AppShell, useAppPreferences } from './app-shell';
+import { initializeI18n } from './localization/i18n';
+
+const stored: AppPreferenceRecord = {
+  id: 'device',
+  language: 'en',
+  mode: 'light',
+  primary: 'plum',
+  secondary: 'green',
+  analytics_consent: 'granted',
+};
+const synced: AppPreferenceRecord = {
+  ...stored,
+  language: 'de',
+  mode: 'dark',
+  analytics_consent: 'denied',
+};
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+
+function Shown() {
+  const { language, mode, analyticsConsent } = useAppPreferences().preferences;
+  return <Text>{[language, mode, analyticsConsent].join(' ')}</Text>;
+}
+
+function shell(syncRevision: number) {
+  return (
+    <AppShell syncRevision={syncRevision} telemetry={telemetry}>
+      <Shown />
+    </AppShell>
+  );
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  mockRecords = new InMemoryRecordStore<AppPreferenceRecord>();
+  await mockRecords.put(stored);
+});
+
+it.each([
+  { change: 'rises', before: 1, after: 2 },
+  { change: 'starts again at 0', before: 5, after: 0 },
+])('shows and applies synced preferences when the revision $change', async ({ before, after }) => {
+  const view = await render(shell(before));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
+
+  await mockRecords.put(synced);
+  await view.rerender(shell(after));
+
+  expect(await screen.findByText('de dark denied')).toBeTruthy();
+  expect(initializeI18n).toHaveBeenLastCalledWith('de');
+  expect(mockSetConsent).toHaveBeenLastCalledWith('denied');
+});
+
+it('keeps the shown preferences and reports the error when the read fails', async () => {
+  const view = await render(shell(1));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
+  const failure = new Error('the database is locked');
+  jest.spyOn(mockRecords, 'get').mockRejectedValueOnce(failure);
+
+  await act(async () => {
+    await view.rerender(shell(2));
+  });
+
+  expect(screen.getByText('en light granted')).toBeTruthy();
+  expect(telemetry.captureError).toHaveBeenCalledWith(failure);
+});
 
 === 3077 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -11080,7 +11275,7 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1812 scripts/mutants_cargo.py
+=== 2465 scripts/mutants_cargo.py
 #!/usr/bin/env python3
 """The cargo that cargo-mutants calls during a mutation run.
 
@@ -11089,11 +11284,15 @@ containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they crea
 mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
 stops the run at once, before the tests that started containers clean up after themselves, and
 cargo-mutants stops a test run that times out the same way.
+
+Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
+writes that file again after every mutant, so a kill can leave half of it.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import sys
 from pathlib import Path
@@ -11104,6 +11303,8 @@ from shared_postgres import remove_leftover_containers
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
+SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
 
 
@@ -11118,7 +11319,20 @@ def remove_leftovers() -> None:
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
 
 
+def saved_outcomes(outcomes: Path) -> Path:
+    return outcomes.with_name(f"{outcomes.name}{SAVED_SUFFIX}")
+
+
+def save_outcomes() -> None:
+    outcomes = Path(os.environ.get(OUTCOMES_VARIABLE, ""))
+    if outcomes.is_file():
+        staged = outcomes.with_name(f"{outcomes.name}.tmp")
+        shutil.copyfile(outcomes, staged)
+        staged.replace(saved_outcomes(outcomes))
+
+
 def main(arguments: list[str]) -> int:
+    save_outcomes()
     tests = runs_tests(arguments)
     if tests:
         remove_leftovers()
@@ -13779,7 +13993,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2497 web/package.json
+=== 2498 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -13842,7 +14056,7 @@ add_header Referrer-Policy "no-referrer" always;
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
 
 === 394 web/pnpm-workspace.yaml

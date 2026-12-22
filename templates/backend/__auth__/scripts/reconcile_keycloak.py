@@ -789,7 +789,7 @@ class ComposeRecovery:
             ],
             environment,
         )
-        self.command(["up", "-d", "--wait", "--wait-timeout", "120", self.service])
+        self.command(["up", "-d", "--wait", self.service])
 
 
 def first_password(user: dict[str, Any]) -> dict[str, Any] | None:

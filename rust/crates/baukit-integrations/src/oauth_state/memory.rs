@@ -3,6 +3,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use baukit_core::fake::postgres_timestamp;
 use jiff::Timestamp;
 
 use super::{ConsumeOutcome, OAuthStateError, OAuthStateStore, PendingOAuthFlow, TokenHash};
@@ -37,8 +38,9 @@ impl std::fmt::Debug for InMemoryOAuthStateStore {
 impl OAuthStateStore for InMemoryOAuthStateStore {
     fn insert(
         &self,
-        flow: PendingOAuthFlow,
+        mut flow: PendingOAuthFlow,
     ) -> impl Future<Output = Result<(), OAuthStateError>> + Send {
+        flow.expires_at = postgres_timestamp(flow.expires_at);
         let result = self.with_records(|records| {
             if records.pending.contains_key(&flow.state_hash)
                 || records.used.contains_key(&flow.state_hash)

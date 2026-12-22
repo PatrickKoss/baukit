@@ -1,7 +1,8 @@
 //! Differential tests: one generated command stream against two implementations of a port.
 //!
 //! A fake that tests and simulations rely on is only as good as its match with the real
-//! adapter. [`check_differential`] generates seeded command streams, applies every command to
+//! adapter. [`check_differential`] generates seeded command streams, each from a fresh generator
+//! so no generator state carries from one seed to the next, applies every command to
 //! a fresh left and right [`DifferentialSubject`], and compares their outputs step by step. On
 //! the first difference it shrinks the stream to the shortest sequence that still diverges and
 //! returns it, with both outputs per step, as a [`DifferentialError::Diverged`].
@@ -28,7 +29,7 @@
 //! let generate = |rng: &mut DifferentialRng| i64::try_from(rng.below(10)).unwrap_or(0);
 //! let result = check_differential(
 //!     DifferentialConfig::default(),
-//!     generate,
+//!     || generate,
 //!     async || Ok::<_, String>(Counter::default()),
 //!     async || Ok::<_, String>(Counter::default()),
 //! )
@@ -175,41 +176,45 @@ impl<C: fmt::Debug, O: fmt::Debug + PartialEq> fmt::Display for DifferentialErro
 impl<C: fmt::Debug, O: fmt::Debug + PartialEq> std::error::Error for DifferentialError<C, O> {}
 
 /// Panics with the shrunk sequence when [`check_differential`] fails.
-pub async fn assert_differential<C, O, L, R, E>(
+pub async fn assert_differential<C, O, G, L, R, E>(
     config: DifferentialConfig,
-    generate: impl FnMut(&mut DifferentialRng) -> C,
+    new_generator: impl FnMut() -> G,
     left: impl AsyncFnMut() -> Result<L, E>,
     right: impl AsyncFnMut() -> Result<R, E>,
 ) where
     C: Clone + fmt::Debug,
     O: PartialEq + fmt::Debug,
+    G: FnMut(&mut DifferentialRng) -> C,
     L: DifferentialSubject<C, Output = O>,
     R: DifferentialSubject<C, Output = O>,
     E: fmt::Display,
 {
-    if let Err(error) = check_differential(config, generate, left, right).await {
+    if let Err(error) = check_differential(config, new_generator, left, right).await {
         panic!("{error}");
     }
 }
 
 /// Runs `config.seeds` generated streams against fresh `left` and `right` subjects.
 ///
-/// Each factory call must return a subject with empty state, because shrinking replays
-/// candidate sequences from the start.
+/// Each stream comes from a generator that `new_generator` returns for that seed alone, so
+/// a generator may keep state (a next id, the ids it handed out) without leaking it into the
+/// next seed. Each subject factory call must return a subject with empty state, because
+/// shrinking replays candidate sequences from the start.
 ///
 /// # Errors
 ///
 /// [`DifferentialError::Setup`] when a factory fails, and [`DifferentialError::Diverged`]
 /// with the shortest diverging sequence found.
-pub async fn check_differential<C, O, L, R, E>(
+pub async fn check_differential<C, O, G, L, R, E>(
     config: DifferentialConfig,
-    mut generate: impl FnMut(&mut DifferentialRng) -> C,
+    mut new_generator: impl FnMut() -> G,
     mut left: impl AsyncFnMut() -> Result<L, E>,
     mut right: impl AsyncFnMut() -> Result<R, E>,
 ) -> Result<(), DifferentialError<C, O>>
 where
     C: Clone + fmt::Debug,
     O: PartialEq + fmt::Debug,
+    G: FnMut(&mut DifferentialRng) -> C,
     L: DifferentialSubject<C, Output = O>,
     R: DifferentialSubject<C, Output = O>,
     E: fmt::Display,
@@ -217,6 +222,7 @@ where
     for offset in 0..config.seeds {
         let seed = config.first_seed.wrapping_add(offset);
         let mut rng = DifferentialRng::new(seed);
+        let mut generate = new_generator();
         let stream: Vec<C> = (0..config.steps).map(|_| generate(&mut rng)).collect();
         let Some(steps) = replay(&stream, &mut left, &mut right).await? else {
             continue;
@@ -337,7 +343,7 @@ mod tests {
     async fn equal_implementations_pass() {
         let result = check_differential(
             DifferentialConfig::default(),
-            digits,
+            || digits,
             async || Ok::<_, String>(Sum::default()),
             async || Ok::<_, String>(Sum::default()),
         )
@@ -349,7 +355,7 @@ mod tests {
     async fn a_divergence_shrinks_to_a_minimal_sequence() {
         let result = check_differential(
             DifferentialConfig::default(),
-            digits,
+            || digits,
             async || Ok::<_, String>(Sum::default()),
             async || Ok::<_, String>(SumDroppingLateSevens::default()),
         )
@@ -379,7 +385,7 @@ mod tests {
     async fn a_failing_factory_is_a_setup_error() {
         let result = check_differential(
             DifferentialConfig::default(),
-            digits,
+            || digits,
             async || Err::<Sum, _>("no database"),
             async || Ok::<_, &str>(Sum::default()),
         )
@@ -388,6 +394,76 @@ mod tests {
             result,
             Err(DifferentialError::Setup("no database".to_owned()))
         );
+    }
+
+    /// Adds like [`Sum`] but answers -1 to a 0 that opens the stream.
+    #[derive(Default)]
+    struct SumIgnoringOpeningZero(Option<i64>);
+
+    impl DifferentialSubject<i64> for SumIgnoringOpeningZero {
+        type Output = i64;
+
+        async fn apply(&mut self, command: &i64) -> i64 {
+            let total = match self.0 {
+                None if *command == 0 => -1,
+                None => *command,
+                Some(total) => total + command,
+            };
+            self.0 = Some(total);
+            total
+        }
+    }
+
+    enum Either {
+        Correct(Sum),
+        Planted(SumIgnoringOpeningZero),
+    }
+
+    impl DifferentialSubject<i64> for Either {
+        type Output = i64;
+
+        async fn apply(&mut self, command: &i64) -> i64 {
+            match self {
+                Self::Correct(subject) => subject.apply(command).await,
+                Self::Planted(subject) => subject.apply(command).await,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_seed_starts_from_a_fresh_generator() {
+        let mut right_runs = 0_u32;
+        let counting = || {
+            let mut next = 0_i64;
+            move |_: &mut DifferentialRng| {
+                let command = next;
+                next += 1;
+                command
+            }
+        };
+        let result = check_differential(
+            DifferentialConfig {
+                first_seed: 1,
+                seeds: 2,
+                steps: 3,
+            },
+            counting,
+            async || Ok::<_, String>(Sum::default()),
+            async || {
+                right_runs += 1;
+                Ok::<_, String>(if right_runs == 1 {
+                    Either::Correct(Sum::default())
+                } else {
+                    Either::Planted(SumIgnoringOpeningZero::default())
+                })
+            },
+        )
+        .await;
+        let Err(DifferentialError::Diverged { seed, steps, .. }) = result else {
+            panic!("a leaked generator hides the planted bug: {result:?}");
+        };
+        assert_eq!(seed, 2);
+        assert_eq!(steps.first().map(|step| step.command), Some(0));
     }
 
     #[test]

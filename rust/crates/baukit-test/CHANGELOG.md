@@ -11,9 +11,16 @@ All notable changes to `baukit-test` are documented here.
 - Fixtures with stable host ports, among them Redis Sentinel, take other ports when the Docker daemon refuses one as already in use. A rootless daemon can hold a port that looks free on the host.
 - Dropping a `PostgresTestDatabase` inside a Tokio runtime no longer blocks the runtime's thread. A background task that was still logging in to PostgreSQL could not finish, `DROP DATABASE` waited for it, and every test on the same server stalled for up to 30 s. The database is now gone when the runtime has shut down. Await `drop_database()` to have it gone earlier.
 - A `PostgresTestDatabase` that cannot drop its database logs an error.
+- The Keycloak fixture waits 300 s instead of 180 s for the server, which starts slowly on a busy host.
 
 ### Added
 
+- `InMemoryApiTokenStore` matches `PostgresApiTokenStore`: `list_for_owner` breaks `created_at` ties by descending id, `create` with a taken id or digest fails with `ApiTokenStoreError::Internal` and keeps the first token, and `with_active_token_limit` caps active tokens per owner.
+- Breaking: `InMemoryApiTokenStore::create` no longer overwrites a token whose id or digest is taken; it returns `ApiTokenStoreError::Internal`.
+- `start_postgres`, `start_redis` and `KeycloakTestContainer::start` repeat a container start that rootless Docker refuses because of a taken port, also when Docker picks the port. `start_with_stable_ports(|[]| request)` does the same for a request of your own.
+- `baukit-test` re-exports `FirstSeen`, `IdTaken` and `postgres_timestamp` from `baukit_core::fake`.
+- Breaking: `assert_differential` and `check_differential` take a function that returns a new command generator, and call it once per seed. Write `|| generate` where you passed `generate`. A generator that keeps state, such as the ids it handed out, no longer carries it into the next seed, where it hid a planted bug.
+- `check_entitlement_cache_conformance` (feature `platform-conformance`) checks which hub answer wins in an `EntitlementCache`.
 - `start_with_stable_ports` starts a container on host ports that the Docker daemon accepted.
 
 ## [0.51.3] - 2026-12-20

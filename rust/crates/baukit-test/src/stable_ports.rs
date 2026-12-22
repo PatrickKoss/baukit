@@ -23,6 +23,9 @@ const PORT_TAKEN_ANSWERS: [&str; 2] = ["address already in use", "port is alread
 /// port, so when it refuses one as taken, the refused container is removed and `request` runs
 /// again with other ports. Every other error is returned at once.
 ///
+/// With `|[]|` it starts a container whose ports Docker picks, and repeats a start that Docker
+/// refuses because of a taken port.
+///
 /// # Errors
 ///
 /// Returns [`TestcontainersError::Io`] when no free host port is left, and the errors of

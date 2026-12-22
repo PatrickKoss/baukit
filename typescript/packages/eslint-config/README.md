@@ -195,8 +195,8 @@ adapter implements.
 
 ## `baukit-lint-audit`
 
-`baukit-lint-audit [PATH...]` asks ESLint for the effective config of every tracked TypeScript and
-JavaScript file and exits with 1 when
+`baukit-lint-audit [PATH...]` asks ESLint for the effective config of every TypeScript and
+JavaScript file that Git does not ignore, also before `git add`, and exits with 1 when
 
 - no config covers the file, or the config ignores it and its first 5 lines lack `@generated`,
 - a rule is missing, weaker or has weaker options than in the factory for the package, called with
@@ -211,14 +211,15 @@ files. Run `pnpm install` there and audit again.
 
 ## `baukit-format`
 
-`baukit-format [--write] [PATH...]` compares tracked files with prettier's output for the config in
-`@baukit/eslint-config/prettier` and exits with 1 when one differs. `--write` rewrites them. It covers
+`baukit-format [--write] [PATH...]` compares files, also before `git add`, with prettier's output for
+the config in `@baukit/eslint-config/prettier` and exits with 1 when one differs. `--write` rewrites
+them. It covers
 
 - every file type prettier formats in a package below the repository root,
 - TypeScript and JavaScript files outside the packages.
 
-It skips the directories lint ignores (`dist/`, `coverage/`, `generated/`, `.expo/`, `.turbo/`,
-`.stryker-tmp/`, `playwright-report/`, `blob-report/`, `test-results/`), so generated
+It skips files Git ignores and the directories lint ignores (`dist/`, `coverage/`, `generated/`,
+`.expo/`, `.turbo/`, `.stryker-tmp/`, `playwright-report/`, `blob-report/`, `test-results/`), so generated
 JSON that cannot hold a comment keeps its generator's layout. It also skips `pnpm-lock.yaml`,
 `privacy-manifest.json` and files with `@generated` in their first 5 lines,
 and ignores `.prettierignore` and other prettier configs. Both commands read each `PATH` from the

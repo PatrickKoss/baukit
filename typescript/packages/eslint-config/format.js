@@ -7,7 +7,7 @@ import {
   findPackage,
   isGenerated,
   isGeneratedOutput,
-  trackedFiles,
+  repositoryFiles,
 } from './repository.js';
 
 /** Generated files that cannot hold an `@generated` comment. */
@@ -27,10 +27,10 @@ async function formatted(path, source) {
   }
 }
 
-/** Tracked files in `paths` that differ from the shared format. `write` rewrites them. */
+/** Files in `paths`, ignored ones left out, that differ from the shared format. `write` rewrites them. */
 export async function unformatted(root, paths, { write = false } = {}) {
   const files = [];
-  for (const file of trackedFiles(root, paths)) {
+  for (const file of repositoryFiles(root, paths)) {
     const path = join(root, file);
     if (isGeneratedOutput(file) || !isCovered(root, path)) continue;
     const { inferredParser } = await getFileInfo(path, { resolveConfig: false });

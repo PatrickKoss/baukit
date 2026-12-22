@@ -4,21 +4,48 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::clock::{LamportClock, SeqCounter};
-use crate::encode::{encode_line, is_name};
-use crate::error::TraceError;
+use crate::encode::{checked_name, encode_line};
+use crate::error::{TextFault, TraceError};
 use crate::record::TraceRecord;
 
 /// Environment variable that names the trace output directory.
 pub const TRACE_DIR_ENV: &str = "BAUKIT_TRACE_DIR";
 
+const TRACE_LOST_MESSAGE: &str = "baukit-trace lost events after an error";
+
+/// Tells whoever collects the traces that this process lost an event, by a line on stderr with a
+/// fixed text and `reason`. `scripts/trace-e2e.sh` fails a run whose service logs hold that text,
+/// because TLC accepts a trace that ends early.
+///
+/// The file sink calls it for its first error. Call it where traced code drops an event before the
+/// sink sees it, and only when the step the event describes took place. `reason` lands in a log, so
+/// leave out secrets and personal data. Without the `trace-validation` feature it does nothing.
+#[cfg(feature = "trace-validation")]
+pub fn report_lost_events(reason: impl std::fmt::Display) {
+    write_lost_events(reason);
+}
+
+/// Without the `trace-validation` feature there are no events to lose.
+#[cfg(not(feature = "trace-validation"))]
+pub fn report_lost_events(_reason: impl std::fmt::Display) {}
+
+/// A closed stderr leaves nobody to tell.
+fn write_lost_events(reason: impl std::fmt::Display) {
+    let _ = writeln!(std::io::stderr().lock(), "{TRACE_LOST_MESSAGE}: {reason}");
+}
+
 /// Port for writing trace events.
 ///
 /// `emit` never fails for the caller, so instrumented code needs no error
 /// path. The first failure is kept, later events are dropped, and `finish`
-/// returns it so the test fails instead of handing TLC a truncated trace.
+/// returns it so the test fails instead of handing TLC a truncated trace. TLC
+/// accepts every prefix of a legal trace, so a file sink also writes the line
+/// of [`report_lost_events`] to stderr at once, for a process that never calls
+/// `finish`.
 pub trait TraceSink {
     fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send;
 
@@ -71,14 +98,13 @@ impl TraceRun {
     /// Returns [`TraceError::InvalidName`] unless `test` is non-empty ASCII
     /// letters, digits, `_` and `-`.
     pub fn new(test: &str, seed: u64) -> Result<Self, TraceError> {
-        let valid = !test.is_empty()
-            && test
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-        if !valid {
+        let allowed = |_: usize, character: char| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+        };
+        if let Some(fault) = TextFault::find(test, allowed) {
             return Err(TraceError::InvalidName {
                 field: "test",
-                value: test.to_owned(),
+                fault,
             });
         }
         Ok(Self {
@@ -132,6 +158,7 @@ pub struct NdjsonFileSink {
     dir: PathBuf,
     run: TraceRun,
     state: Mutex<FileSinkState>,
+    reported: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -165,6 +192,7 @@ impl NdjsonFileSink {
             dir: dir.to_path_buf(),
             run,
             state: Mutex::new(FileSinkState::default()),
+            reported: AtomicBool::new(false),
         }
     }
 
@@ -222,21 +250,28 @@ impl NdjsonFileSink {
         &self.run
     }
 
-    fn record_error(state: &mut FileSinkState, error: TraceError) {
+    /// The lock for a caller that cannot return the error.
+    fn lock_or_report(&self) -> Option<MutexGuard<'_, FileSinkState>> {
+        self.lock().inspect_err(|error| self.report(error)).ok()
+    }
+
+    fn record_error(&self, state: &mut FileSinkState, error: TraceError) {
+        self.report(&error);
         if state.error.is_none() {
             state.error = Some(error);
+        }
+    }
+
+    /// Writes the first error to stderr, in every build that has a file sink.
+    fn report(&self, error: &TraceError) {
+        if !self.reported.swap(true, Ordering::Relaxed) {
+            write_lost_events(error);
         }
     }
 }
 
 fn check_model(record: &TraceRecord) -> Result<(), TraceError> {
-    if is_name(&record.model) {
-        return Ok(());
-    }
-    Err(TraceError::InvalidName {
-        field: "model",
-        value: record.model.clone(),
-    })
+    checked_name("model", &record.model).map(drop)
 }
 
 fn create(path: &Path) -> Result<File, TraceError> {
@@ -255,12 +290,14 @@ fn io_error(path: &Path, source: std::io::Error) -> TraceError {
 
 impl NdjsonFileSink {
     fn emit_from(&self, record: &TraceRecord, source: SeqSource) {
-        let Ok(mut state) = self.lock() else { return };
+        let Some(mut state) = self.lock_or_report() else {
+            return;
+        };
         if state.error.is_some() {
             return;
         }
         if let Err(error) = self.write(&mut state, record, source) {
-            Self::record_error(&mut state, error);
+            self.record_error(&mut state, error);
         }
     }
 }
@@ -275,21 +312,25 @@ impl TraceSink for NdjsonFileSink {
     }
 
     async fn send_clock(&self) -> u64 {
-        let Ok(mut state) = self.lock() else { return 0 };
+        let Some(mut state) = self.lock_or_report() else {
+            return 0;
+        };
         match state.clock.tick() {
             Ok(time) => time,
             Err(error) => {
                 let time = state.clock.now();
-                Self::record_error(&mut state, error);
+                self.record_error(&mut state, error);
                 time
             }
         }
     }
 
     async fn observe_clock(&self, remote: u64) {
-        let Ok(mut state) = self.lock() else { return };
+        let Some(mut state) = self.lock_or_report() else {
+            return;
+        };
         if let Err(error) = state.clock.observe(remote) {
-            Self::record_error(&mut state, error);
+            self.record_error(&mut state, error);
         }
     }
 

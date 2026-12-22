@@ -32,6 +32,22 @@ baukit generate dockerfile --check   # fails if the committed file differs from 
 
 Each process gets its own image: `api`, `migrate`, and `worker` when the product has one.
 
+An operator command, such as a binary that issues a service token, runs in the cluster without a local build.
+List it in `binaries` and copy it into the API image with `runtime_binaries`, as the
+[maintenance CronJob](jobs.md) does for `purge`:
+
+```toml
+[backend.image]
+binaries = ["api", "migrate", "service-token"]
+runtime_binaries = [{ stage = "api", binary = "service-token" }]
+```
+
+Then run it in an API pod, which already has the configuration and secrets of the environment:
+
+```sh
+kubectl exec deploy/<release>-api -c api -- /app/service-token --help
+```
+
 A product with a Vite web app also gets `web/Dockerfile` and `web/Dockerfile.dockerignore` from the same command, and `--check` covers them too. The web image is the same in every environment; it reads its origins from `BAUKIT_WEB_*` variables at start. [Build the web and mobile frontend](frontend.md#web-image) describes the image and its variables.
 
 ## Add the GitOps files

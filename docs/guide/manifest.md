@@ -185,6 +185,18 @@ The step skips the unmutated tests. When their time, stored by `make mutants-dif
 is at least `first_run`, the step passes with `deferred to nightly` until `first_run` is raised above it.
 `scripts/mutants.py` rejects an unknown key and a value below 1.
 
+### `mutants_first` under `[quality]`
+
+Files whose mutants a budgeted `mutants` run tests after the changed lines and before the rest of the
+workspace, in this order. An array of paths from the repository root, empty by default.
+
+```toml
+[quality]
+mutants_first = ["backend/crates/app-domain/src/pricing.rs"]
+```
+
+`scripts/mutants.py` rejects a path that is no file under `backend/`.
+
 ### `[quality.mutants_fixtures]`
 
 Servers the test runs of the `mutants` step and of `make mutants` share, one key per server, with
@@ -407,6 +419,11 @@ renames the Compose service. The dev-server names take only `host`, and `port_of
 shifts them. Every host port must differ from every other effective host port. Lists must not be
 empty, hold 0 or repeat a port. Declaring `metro = { host = 8081 }` collides with the default
 Keycloak port.
+
+Doctor compares the container ports of `api` and `ops` with the ports the API listens on in
+`compose.yaml`: `<APP>__HTTP__PORT` and `<APP>__OPS__PORT` of the service, else `http.port` and
+`ops.port` in `config/local.toml`, else 8080 and 9090. A `container` value that differs needs the
+setting on every service that runs the API.
 
 Doctor checks only declared dev ports, and skips files the product removed:
 
