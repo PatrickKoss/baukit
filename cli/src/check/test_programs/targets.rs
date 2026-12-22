@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result};
 use toml::{Table, Value};
 
-use super::TESTS;
+use super::{SOURCES, TESTS};
 use crate::check::walk::{self, normalize};
 
 pub(super) const MANIFEST: &str = "Cargo.toml";
@@ -43,7 +43,8 @@ const OTHER_KINDS: [Kind; 3] = [
         directory: "benches",
     },
 ];
-const FIXED_ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "build.rs"];
+const BUILD_SCRIPT: &str = "build.rs";
+const FIXED_ROOTS: [&str; 2] = ["src/lib.rs", "src/main.rs"];
 
 pub(super) struct Package {
     pub(super) manifest: PathBuf,
@@ -52,6 +53,8 @@ pub(super) struct Package {
     pub(super) roots: BTreeSet<PathBuf>,
     /// The package's own `tests/`, and the `tests/` elsewhere that a `[[test]]` path points into.
     pub(super) test_directories: BTreeSet<PathBuf>,
+    pub(super) sources: PathBuf,
+    pub(super) build_scripts: Vec<PathBuf>,
 }
 
 impl Package {
@@ -90,11 +93,21 @@ impl Package {
         let mut roots = declared_files;
         roots.extend(discovered.into_iter().map(|(_, file)| file));
         roots.extend(other_roots(&table, package, directory)?);
+        let build_scripts: Vec<PathBuf> = package
+            .get("build")
+            .and_then(Value::as_str)
+            .into_iter()
+            .chain([BUILD_SCRIPT])
+            .map(|path| normalize(&directory.join(path)))
+            .collect();
+        roots.extend(build_scripts.iter().cloned());
         Ok(Some(Self {
             manifest: manifest.to_owned(),
             test_programs,
             roots,
             test_directories,
+            sources: directory.join(SOURCES),
+            build_scripts,
         }))
     }
 }
@@ -159,14 +172,11 @@ fn discovered(package: &Value, directory: &Path, kind: &Kind) -> Result<Vec<(Str
 }
 
 fn other_roots(table: &Table, package: &Value, directory: &Path) -> Result<Vec<PathBuf>> {
-    let named = [
-        table.get("lib").and_then(|lib| lib.get("path")),
-        package.get("build"),
-    ];
-    let mut roots: Vec<PathBuf> = named
+    let mut roots: Vec<PathBuf> = table
+        .get("lib")
+        .and_then(|lib| lib.get("path"))
+        .and_then(Value::as_str)
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
         .chain(FIXED_ROOTS)
         .map(|path| normalize(&directory.join(path)))
         .collect();

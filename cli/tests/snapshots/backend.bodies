@@ -4203,7 +4203,7 @@ pub fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
 /// that capture install the global telemetry first and run one at a time.
 pub static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-=== 2198 baukit-check.toml
+=== 2348 baukit-check.toml
 # Settings for `baukit check`. Limits may only go down. Every key and its default:
 # https://github.com/PatrickKoss/baukit/blob/main/docs/guide/check-settings.md
 # Lines that start with `#` and no space are examples. Remove the `#` to use one.
@@ -4241,8 +4241,12 @@ nolint = 0
 #kind = "unindexed"
 #reason = "Read by the event schema generator, not by people."
 
+# How many entries of `models/protocols.toml` may have no model. A higher number needs
+# `max-without-model-reason` next to it.
+[protocols]
+max-without-model = 0
+
 # `report` prints the findings of a check as notes. Only a person may lower a level.
-#[protocols]
 #level = "report"
 #level-reason = "First run after the upgrade, the findings are in issue 42."
 

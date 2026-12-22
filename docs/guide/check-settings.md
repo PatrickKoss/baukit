@@ -147,6 +147,8 @@ It takes the [shared settings](#settings-that-checks-share) and these:
 | Key | Default | What it does |
 | --- | --- | --- |
 | `protocols.lease-columns` | `[]` | More column names that `proto-sql-lease` treats as a lease. |
+| `protocols.max-without-model` | `0` | How many entries of `models/protocols.toml` may have no `model`. An entry with a model that baukit ships, such as `baukit:JobLease`, has one. A value above the default needs `max-without-model-reason`. A value above the number of such entries is a finding. |
+| `protocols.max-without-model-reason` | none | Why the limit is higher. The check prints it as a note. Without it the raise is a finding. A reason without a raise is a finding too. |
 | `protocols.waivers[].table` | none | The target for `proto-sql-lease`, `proto-sql-claim` and `proto-sql-monotonic`. |
 | `protocols.waivers[].function` | none | The target for `proto-sql-foreign-lease`, `proto-ts-weblock` and `proto-ts-broadcast`, as `path#function`. |
 | `protocols.waivers[].protocol` | none | The target for `proto-register`, the `name` of an entry in `models/protocols.toml`. |
@@ -154,12 +156,17 @@ It takes the [shared settings](#settings-that-checks-share) and these:
 ```toml
 [protocols]
 lease-columns = ["held_until"]
+max-without-model = 1
+max-without-model-reason = "The draft lock guards one stored value. Its test runs random orders."
 
 [[protocols.waivers]]
 rule = "proto-sql-lease"
 table = "seats"
 reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
 ```
+
+Too many entries without a model are a finding at the level of `proto-register`. No waiver or `exclude`
+accepts it: raise the number.
 
 ## `models`
 
@@ -192,9 +199,10 @@ invoices = "Tax law asks for ten years."
 
 ## `test-programs`
 
-It has no settings. A test file that nothing compiles needs a `mod` line, or you delete it. Test data written in
+It has no settings. A file under `src/` or `tests/` that nothing compiles needs a `mod` line, or you delete it. Test data written in
 Rust passes once it lies in a folder of its own that the test names, for example
-`compile_fail("tests/ui/*.rs")`.
+`compile_fail("tests/ui/*.rs")`. A file under `src/` that only the build script reads passes once a string in
+the script names it from `src/` on, for example `"src/schema.rs"`.
 
 ## `security`
 

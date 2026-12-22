@@ -445,17 +445,24 @@ impl<S: Section> Settings<S> {
         )
     }
 
+    /// A finding at the level of `rule` that no waiver or exclude can accept, such as a count over
+    /// a limit.
+    #[must_use]
+    pub fn at_level(&self, rule: &str, path: &str, message: String) -> Option<Finding> {
+        match self.level(rule) {
+            Level::Enforce => Some(Finding::error(S::CHECK, path, message)),
+            Level::Report => Some(Finding::note(S::CHECK, path, message)),
+            Level::Off => None,
+        }
+    }
+
     fn finding(&self, problem: &Problem<S::Target>) -> Option<Finding> {
         let place = problem
             .places
             .iter()
             .find(|place| !self.exclude.iter().any(|exclude| exclude.covers(place)))?;
         let message = format!("{}: {}: {}", problem.rule, problem.target, problem.message);
-        let finding = match self.level(problem.rule) {
-            Level::Enforce => Finding::error(S::CHECK, &place.path, message),
-            Level::Report => Finding::note(S::CHECK, &place.path, message),
-            Level::Off => return None,
-        };
+        let finding = self.at_level(problem.rule, &place.path, message)?;
         Some(match place.line {
             Some(line) => finding.at_line(line),
             None => finding,

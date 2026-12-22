@@ -8,15 +8,21 @@ use anyhow::Result;
 use self::{modules::Compiled, targets::Package};
 use super::{CheckContext, Finding, Rule, relative, walk};
 
+mod build_script;
 mod modules;
 mod targets;
 
 const NAME: &str = "test-programs";
 const MAX_TEST_PROGRAMS: usize = 10;
 const TESTS: &str = "tests";
+const SOURCES: &str = "src";
+const NO_TEST: &str = "is never compiled, no test target and no `mod` line names it; add the `mod` \
+                       line or delete the file";
+const NO_SOURCE: &str = "is dead code, no `mod` line leads to it from a library, a binary or any \
+                         other target; add the `mod` line or delete the file";
 
 /// Warns about a crate with more than ten integration test programs, and fails on a file under
-/// `tests/` that no program compiles.
+/// `tests/` or `src/` that no target compiles.
 ///
 /// Cargo links every `[[test]]` target and every file directly under `tests/` into its own
 /// executable, and each one holds a copy of the crate's dependencies. One `tests/main.rs` with a
@@ -70,11 +76,26 @@ fn never_compiled(
         .flat_map(|package| &package.test_directories)
         .map(PathBuf::as_path)
         .collect();
+    let source_packages: Vec<&Package> = packages
+        .iter()
+        .filter(|package| {
+            !test_directories
+                .iter()
+                .any(|tests| package.sources.starts_with(tests))
+        })
+        .collect();
+    let owns = |directory: &Path, path: &Path| {
+        path.starts_with(directory) && !in_nested_package(path, directory, manifests)
+    };
+    let is_test = |path: &Path| test_directories.iter().any(|tests| owns(tests, path));
+    let is_source = |path: &Path| {
+        source_packages
+            .iter()
+            .any(|package| owns(&package.sources, path))
+    };
     let candidates = walk::files(root, |path| {
         path.extension().is_some_and(|extension| extension == "rs")
-            && test_directories
-                .iter()
-                .any(|tests| path.starts_with(tests) && !in_nested_package(path, tests, manifests))
+            && (is_test(path) || is_source(path))
     })?;
     if candidates.is_empty() {
         return Ok(Vec::new());
@@ -88,33 +109,48 @@ fn never_compiled(
             Finding::error(NAME, relative(root, path), message)
         })
         .collect();
-    findings.extend(
-        candidates
+    let mut build_inputs = BTreeSet::new();
+    for package in source_packages {
+        build_inputs.extend(build_script::named_paths(package)?);
+    }
+    let is_test_data = |path: &Path| {
+        test_directories
             .iter()
-            .filter(|path| !compiled.files.contains(*path))
-            .filter(|path| {
-                !test_directories
-                    .iter()
-                    .any(|tests| compiled.reads_as_data(path, tests))
-            })
-            .map(|path| {
-                Finding::error(
-                    NAME,
-                    relative(root, path),
-                    "is never compiled, no test target and no `mod` line names it; add the `mod` \
-                     line or delete the file",
-                )
-            }),
-    );
+            .any(|tests| compiled.reads_as_data(path, tests))
+    };
+    let is_build_input = |path: &Path| {
+        build_inputs
+            .iter()
+            .any(|input| path == input || (path.starts_with(input) && !compiled.has_file_in(input)))
+    };
+    let orphans = candidates
+        .iter()
+        .filter(|path| !compiled.files.contains(*path) && !compiled.reads_as_text(path));
+    for path in orphans {
+        let message = if is_test(path) {
+            if is_test_data(path) {
+                continue;
+            }
+            NO_TEST
+        } else {
+            if is_build_input(path) {
+                continue;
+            }
+            NO_SOURCE
+        };
+        findings.push(Finding::error(NAME, relative(root, path), message));
+    }
     Ok(findings)
 }
 
-/// A crate below `tests/`, such as a fixture that a test builds, has targets of its own.
-fn in_nested_package(path: &Path, tests: &Path, manifests: &[PathBuf]) -> bool {
+/// A crate below `directory`, such as a fixture that a test builds, has targets of its own.
+fn in_nested_package(path: &Path, directory: &Path, manifests: &[PathBuf]) -> bool {
     manifests
         .iter()
         .filter_map(|manifest| manifest.parent())
-        .any(|package| package != tests && package.starts_with(tests) && path.starts_with(package))
+        .any(|package| {
+            package != directory && package.starts_with(directory) && path.starts_with(package)
+        })
 }
 
 #[cfg(test)]

@@ -317,3 +317,143 @@ fn a_program_that_is_no_rust_is_named() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_source_file_that_no_target_reaches_is_dead_code() -> Result<()> {
+    let root = product(
+        PACKAGE,
+        &[
+            ("src/lib.rs", "mod orders;"),
+            ("src/orders.rs", "mod totals;"),
+            ("src/orders/totals.rs", ""),
+            ("src/orders/discounts.rs", ""),
+        ],
+    )?;
+    let found: Vec<String> = findings(root.path())?
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "test-programs: backend/crates/app/src/orders/discounts.rs: is dead code, no `mod` line leads to it from a library, a binary or any other target; add the `mod` line or delete the file"
+        ]
+    );
+    Ok(())
+}
+
+fn dead_code(manifest: &str, files: &[(&str, &str)]) -> Result<Vec<String>> {
+    let root = product(manifest, files)?;
+    findings(root.path())?
+        .into_iter()
+        .map(|finding| {
+            assert!(finding.message.contains("is dead code"), "{finding}");
+            let path = finding.path.context("a finding has a path")?;
+            Ok(path
+                .strip_prefix("backend/crates/app/")
+                .unwrap_or(&path)
+                .to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn every_kind_of_target_reaches_source_files() -> Result<()> {
+    let manifest = "[package]\nname = \"app\"\nbuild = \"src/build/main.rs\"\n[lib]\npath = \"src/app.rs\"\n[[bin]]\nname = \"tool\"\npath = \"src/tools/tool.rs\"\n";
+    let files = [
+        ("src/app.rs", "#[cfg(test)]\nmod app_tests;"),
+        ("src/app_tests.rs", ""),
+        ("src/build/main.rs", "mod codegen;"),
+        ("src/build/codegen.rs", ""),
+        ("src/tools/tool.rs", ""),
+        ("src/bin/seed.rs", ""),
+        ("src/bin/worker/main.rs", "mod queue;"),
+        ("src/bin/worker/queue.rs", ""),
+        ("src/bin/worker/old.rs", ""),
+        ("benches/load.rs", "#[path = \"../src/rows.rs\"]\nmod rows;"),
+        ("src/rows.rs", ""),
+    ];
+    assert_eq!(dead_code(manifest, &files)?, ["src/bin/worker/old.rs"]);
+    Ok(())
+}
+
+#[test]
+fn a_source_file_that_a_build_script_or_a_macro_reads_passes() -> Result<()> {
+    let script = r#"
+        fn main() {
+            println!("cargo:rerun-if-changed=src/schema.rs");
+            compile(&format!("{root}/src/grammar/tokens.rs"));
+            for query in glob("src/queries/*.rs") {}
+        }
+    "#;
+    let files = [
+        ("build.rs", script),
+        (
+            "src/lib.rs",
+            "const STARTER: &str = include_str!(\"starter.rs\");",
+        ),
+        ("src/starter.rs", ""),
+        ("src/schema.rs", ""),
+        ("src/grammar/tokens.rs", ""),
+        ("src/queries/orders.rs", ""),
+        ("src/unrelated.rs", ""),
+    ];
+    assert_eq!(dead_code(PACKAGE, &files)?, ["src/unrelated.rs"]);
+    Ok(())
+}
+
+#[test]
+fn a_generated_source_file_needs_a_mod_or_an_include() -> Result<()> {
+    let script = r#"
+        fn main() {
+            write(out_dir().join("limits.rs"));
+            generate().out_dir("src/generated");
+        }
+    "#;
+    let library = r#"
+        include!(concat!(env!("OUT_DIR"), "/limits.rs"));
+        include!("generated/api.rs");
+        mod not_generated_yet;
+    "#;
+    let files = [
+        ("build.rs", script),
+        ("src/lib.rs", library),
+        ("src/generated/api.rs", ""),
+        ("src/generated/stale.rs", ""),
+        ("src/limits.rs", ""),
+    ];
+    assert_eq!(
+        dead_code(PACKAGE, &files)?,
+        ["src/generated/stale.rs", "src/limits.rs"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_script_does_not_excuse_all_sources_or_those_of_another_crate() -> Result<()> {
+    let files = [
+        (
+            "build.rs",
+            "fn main() { watch(\"src\"); watch(\"src/lib.rs\"); watch(\"src/orders/\"); }",
+        ),
+        ("src/lib.rs", "mod orders;"),
+        ("src/orders/mod.rs", ""),
+        ("src/orders/old.rs", ""),
+        ("src/old.rs", ""),
+        (
+            "/backend/crates/other/Cargo.toml",
+            "[package]\nname = \"other\"\n",
+        ),
+        ("/backend/crates/other/src/lib.rs", ""),
+        ("/backend/crates/other/src/orders/old.rs", ""),
+    ];
+    assert_eq!(
+        dead_code(PACKAGE, &files)?,
+        [
+            "src/old.rs",
+            "src/orders/old.rs",
+            "backend/crates/other/src/orders/old.rs"
+        ]
+    );
+    Ok(())
+}

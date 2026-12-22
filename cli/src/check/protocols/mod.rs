@@ -22,6 +22,7 @@ use super::{
 };
 use crate::models::embedded_register;
 
+mod limit;
 mod register;
 mod rust_source;
 mod sql;
@@ -58,6 +59,11 @@ pub struct ProtocolsSection {
     /// Lease columns with names the check does not know.
     #[serde(default)]
     pub lease_columns: Vec<String>,
+    /// How many entries of `models/protocols.toml` may have no model.
+    #[serde(default)]
+    pub max_without_model: usize,
+    /// Why `max_without_model` is above 0.
+    pub max_without_model_reason: Option<String>,
 }
 
 impl Section for ProtocolsSection {
@@ -71,7 +77,11 @@ impl Section for ProtocolsSection {
         BROADCAST,
         REGISTER_RULE,
     ];
-    const KEYS: &'static [&'static str] = &["lease-columns"];
+    const KEYS: &'static [&'static str] = &[
+        "lease-columns",
+        "max-without-model",
+        "max-without-model-reason",
+    ];
     type Target = ProtocolTarget;
 }
 
@@ -110,7 +120,9 @@ impl Rule for Protocols {
             .iter()
             .all(|rule| !settings.runs(rule))
         {
-            return Ok(settings.findings(Vec::new()));
+            let mut findings = settings.findings(Vec::new());
+            findings.extend(limit::raise(&settings.own));
+            return Ok(findings);
         }
         let register = Register::load(context.root)?;
         let writers = writers::find(context.root, &settings.own.lease_columns)?;
@@ -122,6 +134,8 @@ impl Rule for Protocols {
             problems.extend(register_problems(context.root, &register, &writers)?);
         }
         let mut findings = settings.findings(problems);
+        findings.extend(limit::raise(&settings.own));
+        findings.extend(limit::compare(settings, &register));
         if context.options.verbose {
             findings.extend(registered_notes(&register, &writers));
         }

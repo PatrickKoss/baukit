@@ -51,6 +51,21 @@ crates and packages your product uses.
    the `baukit check` lists, and copy the supervised erasure tasks. Panics now have a metric, an alert and a
    log line with the source line.
 
+   The check also fails on a file under `src/` that no target reaches. It is dead code: delete it, or add the
+   `mod` line if the crate should have it. For a file that only the build script reads, name it in the script
+   from `src/` on, such as `"src/schema.rs"`.
+9. `baukit check protocols` allows no entry without a `model` in `models/protocols.toml`. Add
+   `max-without-model = 0` under `[protocols]` in `baukit-check.toml`. If you have entries with a `tool`
+   instead, set their number and the reason:
+
+   ```toml
+   [protocols]
+   max-without-model = 1
+   max-without-model-reason = "The draft lock guards one stored value. Its test runs random orders."
+   ```
+
+   Lower the number when an entry gets a model. A number higher than needed fails.
+
 ## Upgrading 0.51.2 to 0.51.3
 
 1. Strict products with `web/`: the copied `scripts/gate.py` gives Playwright at most 4 workers instead of 8. To

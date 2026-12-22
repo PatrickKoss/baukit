@@ -35,8 +35,12 @@ nolint = 0
 #kind = "unindexed"
 #reason = "Read by the event schema generator, not by people."
 
+# How many entries of `models/protocols.toml` may have no model. A higher number needs
+# `max-without-model-reason` next to it.
+[protocols]
+max-without-model = 0
+
 # `report` prints the findings of a check as notes. Only a person may lower a level.
-#[protocols]
 #level = "report"
 #level-reason = "First run after the upgrade, the findings are in issue 42."
 

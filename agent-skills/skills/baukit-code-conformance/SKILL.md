@@ -146,7 +146,9 @@ wrap or clamp, write `wrapping_*`, `checked_*` or `saturating_*` there.
 `models/protocols.toml` does not list. Write or extend a model with the `baukit-model` skill, add a test that
 runs the production code from two sides, and add the `[[protocol]]` entry with `model` and `test`. The
 finding lists every function that writes the table; the model needs a step for each. `tool` with a `reason`
-is only for a protocol whose test explores all of its orders without a model. For `proto-sql-foreign-lease`
+is only for a protocol whose test explores all of its orders without a model. Each such entry counts toward
+`max-without-model` in `baukit-check.toml`, 0 by default; only a person raises it, with a
+`max-without-model-reason`. For `proto-sql-foreign-lease`
 call the store of the baukit crate instead of writing its table. The guide section
 `<baukit>/docs/guide/cli.md#protocols` lists the keys and what the check cannot see.
 
