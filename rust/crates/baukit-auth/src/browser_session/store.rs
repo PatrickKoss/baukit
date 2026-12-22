@@ -1,7 +1,6 @@
 use std::{fmt, num::NonZeroU32, sync::Arc, time::Duration};
 
 use baukit_core::{
-    borrowed_connection::BorrowedConnection,
     maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
     savepoint::Savepoint,
 };
@@ -11,11 +10,11 @@ use baukit_credential_vault::managed::{
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgExecutor, PgPool};
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
 use super::crypto::SealedTokens;
-use crate::postgres::purged;
+use crate::postgres::{PURGE_LIMIT, purged};
 use answers::PostgresAnswers;
 use pooled_transaction::{PooledTransaction, SILENT_BACKEND, answered};
 use session_locks::{lock_sessions, try_lock_sessions};
@@ -802,10 +801,10 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
         let pool = pool.clone();
         async move {
             let before = cutoff(now, ENDED_SESSION_RETENTION);
-            let mut connection = BorrowedConnection::acquire(&pool).await?;
-            let families = purged(purge_families(&mut *connection, before, PURGE_BATCH)).await?;
-            connection.answered();
-            Ok::<_, sqlx::Error>(families.batch(PURGE_BATCH))
+            let mut connection = pool.acquire().await?;
+            let purge = purge_families(&mut *connection, before, PURGE_BATCH);
+            let answer = timeout(PURGE_LIMIT, purge).await.ok();
+            purged(connection, answer).map(|families| families.batch(PURGE_BATCH))
         }
     })
 }

@@ -860,9 +860,13 @@ answer, the sum can pass the `request_timeout` of the HTTP layer, 30 seconds by
 default. The browser then gets `504 request_timeout` instead of the `503`, and
 keeps its cookie too.
 
-A read of the data keys has 5 seconds and then closes its connection. One case has
-no limit. sqlx pings a connection before it returns to the pool, so one that the
-network drops right after its last answer keeps its place until TCP gives up.
+A read of the data keys fails after 5 seconds and closes its connection. Any other
+query outside a transaction, like the lookup of an API token, ends with its request.
+Its connection leaves a pool from `baukit_ops::pool_options` within that pool's
+`statement_timeout` plus 5 seconds, 34 seconds by default. A pool that you build by
+hand has no such rule, and a dead connection can keep its place in it until the
+process restarts. In every pool a connection that the network drops right after its
+last answer keeps its place until TCP gives up, on Linux after about 15 minutes.
 
 After a crash during the IdP call the session answers `503` to seven more
 requests. That takes about 105 seconds for a client that comes back every 15

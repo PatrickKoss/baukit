@@ -554,8 +554,8 @@ async fn answers_that_hang_make_room_for_others() -> TestResult {
     Ok(())
 }
 
-/// A delay that no test waits for. What a connection sends then never arrives, and its client never
-/// learns that the server closed it.
+/// A delay that no test waits for. What either end of a connection sends then never arrives, and
+/// neither learns that the other closed it.
 pub(super) const SWALLOWED: u64 = 3_600_000;
 
 /// Where to reach the database when each round trip takes `delay` milliseconds.
@@ -580,19 +580,25 @@ pub(super) async fn slow_link(url: &str, delay: Arc<AtomicU64>) -> Result<String
                     let mut buffer = vec![0; 65_536];
                     loop {
                         let read = requests.read(&mut buffer).await?;
+                        sleep(Duration::from_millis(delay.load(Ordering::SeqCst))).await;
                         if read == 0 {
                             return Ok(());
                         }
-                        sleep(Duration::from_millis(delay.load(Ordering::SeqCst))).await;
                         statements.write_all(&buffer[..read]).await?;
                     }
                 };
                 let answered = async {
-                    tokio::io::copy(&mut answers, &mut replies).await?;
-                    if delay.load(Ordering::SeqCst) == SWALLOWED {
-                        std::future::pending::<()>().await;
+                    let mut buffer = vec![0; 65_536];
+                    loop {
+                        let read = answers.read(&mut buffer).await?;
+                        if delay.load(Ordering::SeqCst) == SWALLOWED {
+                            std::future::pending::<()>().await;
+                        }
+                        if read == 0 {
+                            return Ok::<_, std::io::Error>(());
+                        }
+                        replies.write_all(&buffer[..read]).await?;
                     }
-                    Ok::<_, std::io::Error>(())
                 };
                 tokio::select! {
                     ended = slowly => ended,

@@ -1,14 +1,18 @@
 //! PostgreSQL pool construction from [`DatabaseConfig`].
 
-use std::time::Duration;
+use std::{io, time::Duration};
 
 use baukit_config::DatabaseConfig;
 use sqlx::{
-    PgPool,
+    Connection as _, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+use tokio::time::timeout;
 
 use crate::postgres_credentials::LoginSource;
+
+/// How much longer than `statement_timeout` a released connection may take to answer.
+const RELEASE_MARGIN: Duration = Duration::from_secs(5);
 
 /// Builds options from the current credentials and adds the session timeouts as startup parameters.
 ///
@@ -33,13 +37,38 @@ pub fn connect_options(config: &DatabaseConfig) -> Result<PgConnectOptions, sqlx
 }
 
 /// Pool options with the configured size limits, acquire timeout and lifetimes.
+///
+/// When a timeout or a disconnected client drops a query, its connection returns to the pool with
+/// the statement in flight. It then has the configured `statement_timeout` plus 5 seconds to answer,
+/// 34 seconds by default. After that it closes and frees its place. sqlx alone waits without a limit,
+/// also when the network dropped the connection. With a shorter wait the pool could open more
+/// connections than `max_connections` while the server still works on dropped statements. That can
+/// happen to a statement whose session raised `statement_timeout` or turned it off, because its
+/// connection closes by the configured value and PostgreSQL works on. A validated configuration has
+/// no `statement_timeout` of 0.
+///
+/// One case has no limit. When the network drops a connection after its last answer, nothing is in
+/// flight at its return, and sqlx pings it until TCP gives up, on Linux after about 15 minutes.
+///
+/// The options use [`PgPoolOptions::after_release`] for this. A callback of your own replaces it, and
+/// a dead connection then keeps its place again.
 pub fn pool_options(config: &DatabaseConfig) -> PgPoolOptions {
+    let limit = config.statement_timeout.saturating_add(RELEASE_MARGIN);
     PgPoolOptions::new()
         .max_connections(config.max_connections)
         .min_connections(config.min_connections)
         .acquire_timeout(config.acquire_timeout)
         .max_lifetime(config.max_lifetime)
         .idle_timeout(config.idle_timeout)
+        .after_release(move |connection, _| Box::pin(settle(connection, limit)))
+}
+
+/// Waits for the answers that are still in flight. Without any it sends nothing, unlike a ping.
+async fn settle(connection: &mut PgConnection, limit: Duration) -> Result<bool, sqlx::Error> {
+    timeout(limit, connection.flush())
+        .await
+        .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?
+        .map(|()| true)
 }
 
 /// Connects a pool built from [`pool_options`] and [`connect_options`].

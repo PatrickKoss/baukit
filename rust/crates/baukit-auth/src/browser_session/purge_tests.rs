@@ -114,12 +114,13 @@ async fn a_purge_run_steps_over_locked_families_in_full_batches() -> TestResult 
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_purge_without_an_answer_gives_its_place_in_the_pool_back() -> TestResult {
+async fn a_purge_without_an_answer_fails_and_gives_its_place_back() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let holder = PgPool::connect(postgres.connection_url()).await?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
+        .test_before_acquire(false)
         .connect(postgres.connection_url())
         .await?;
     let mut locked = holder.begin().await?;
@@ -129,11 +130,18 @@ async fn a_purge_without_an_answer_gives_its_place_in_the_pool_back() -> TestRes
     let purges = crate::purges(&pool);
     assert_eq!(purges.as_slice().len(), 2);
     for purge in purges.as_slice() {
+        let place = tokio::time::timeout(WAIT_LIMIT, pool.acquire()).await;
+        drop(place.map_err(|_| "the purge kept its place in the pool")??);
+        while pool.num_idle() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        tokio::time::pause();
         let batch = purge.batch(Timestamp::now());
-        let unanswered = tokio::time::timeout(Duration::from_secs(1), batch).await;
-        assert!(unanswered.is_err());
-        let next = tokio::time::timeout(WAIT_LIMIT, pool.acquire()).await;
-        next.map_err(|_| "the purge kept its place in the pool")??;
+        let failed = tokio::time::timeout(Duration::from_hours(1), batch).await;
+        tokio::time::resume();
+
+        assert!(failed.map_err(|_| "the purge has no limit")?.is_err());
     }
     Ok(())
 }

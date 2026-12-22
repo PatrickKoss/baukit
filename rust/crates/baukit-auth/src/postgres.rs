@@ -1,12 +1,11 @@
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::{collections::BTreeSet, io, num::NonZeroU32, time::Duration};
 
-use baukit_core::{
-    borrowed_connection::BorrowedConnection,
-    maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
-};
+use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp};
-use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
+use sqlx::{
+    PgConnection, PgExecutor, PgPool, Postgres, Row as _, pool::PoolConnection, postgres::PgRow,
+};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -25,7 +24,7 @@ macro_rules! token_columns {
 const INACTIVE_TOKEN_RETENTION: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 /// How long the maintenance job waits for one batch. The network may have dropped the connection.
-const PURGE_LIMIT: Duration = Duration::from_mins(5);
+pub(crate) const PURGE_LIMIT: Duration = Duration::from_mins(5);
 
 const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 
@@ -287,22 +286,23 @@ fn api_token_purges(pool: &PgPool) -> Purges {
         let pool = pool.clone();
         async move {
             let before = cutoff(now, INACTIVE_TOKEN_RETENTION);
-            let mut connection = BorrowedConnection::acquire(&pool).await?;
+            let mut connection = pool.acquire().await?;
             let purge = purge_inactive_api_tokens(&mut *connection, before, PURGE_BATCH);
-            let deleted = purged(purge).await?;
-            connection.answered();
-            Ok::<_, sqlx::Error>(PurgeBatch::of(deleted, PURGE_BATCH))
+            let answer = timeout(PURGE_LIMIT, purge).await.ok();
+            purged(connection, answer).map(|deleted| PurgeBatch::of(deleted, PURGE_BATCH))
         }
     })
 }
 
-/// Waits for one batch of a purge, for at most [`PURGE_LIMIT`].
-pub(crate) async fn purged<T>(
-    batch: impl Future<Output = Result<T, sqlx::Error>>,
+/// The `answer` to a batch of a purge. Without one the `connection` closes.
+pub(crate) fn purged<T>(
+    mut connection: PoolConnection<Postgres>,
+    answer: Option<Result<T, sqlx::Error>>,
 ) -> Result<T, sqlx::Error> {
-    timeout(PURGE_LIMIT, batch)
-        .await
-        .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut).into()))
+    answer.unwrap_or_else(|| {
+        connection.close_on_drop();
+        Err(io::Error::from(io::ErrorKind::TimedOut).into())
+    })
 }
 
 async fn lock_and_count_active(

@@ -1,8 +1,6 @@
 use std::{collections::BTreeMap, io, time::Duration};
 
-use baukit_core::{
-    borrowed_connection::BorrowedConnection, clock::Timestamp, savepoint::require_lent_transaction,
-};
+use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::time::timeout;
@@ -134,11 +132,11 @@ impl KeyRingStore for PostgresKeyRingStore {
     type Step = PostgresKeyRingStep;
 
     async fn load(&self, ring: &RingName) -> Result<Vec<StoredKey>, ManagedKeyError> {
-        let mut connection = BorrowedConnection::acquire(&self.pool).await?;
-        let keys = timeout(LOAD_LIMIT, load(&mut connection, ring))
-            .await
-            .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?;
-        connection.answered();
+        let mut connection = self.pool.acquire().await?;
+        let Ok(keys) = timeout(LOAD_LIMIT, load(&mut connection, ring)).await else {
+            connection.close_on_drop();
+            return Err(sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)).into());
+        };
         keys
     }
 

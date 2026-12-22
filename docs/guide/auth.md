@@ -219,8 +219,10 @@ lock, the session is blocked for at most 30 seconds. With an IdP request timeout
 timeout plus 8 seconds. PostgreSQL ends the transactions then, also when your pool sets no
 `idle_in_transaction_session_timeout` and no `lock_timeout`. Requests of the session wait meanwhile or get
 `503`, and the user stays signed in. A request whose waits add up to more than `http.request_timeout` gets
-`504 request_timeout` instead. A dropped connection leaves the pool at most 30 seconds after the
-request sent its last statement on it. An erasure inside your own transaction, like the one in
+`504 request_timeout` instead. The connection of a session's
+transaction leaves the pool at most 30 seconds after the request sent its last statement on it. The
+connection of any other query leaves a pool of `baukit_ops` within `statement_timeout` plus 5 seconds after
+the request ended, 34 seconds by default. A pool that you build by hand has no such limit. An erasure inside your own transaction, like the one in
 `PostgresProfileErasure`, keeps your pool's settings. When it runs into your `lock_timeout`, the whole
 transaction fails and deletes nothing, and the caller has to send the request again.
 

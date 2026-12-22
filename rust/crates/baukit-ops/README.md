@@ -125,6 +125,15 @@ so every connection runs with them. A query that hits the statement timeout fail
 `57014` and its connection goes back to the pool. `pool_options` and `connect_options` return the
 two halves if you need to adjust them.
 
+A query that a timeout or a disconnected client drops leaves its statement in flight. Its connection
+then has `statement_timeout` plus 5 seconds to answer, 34 seconds by default. After that it closes and
+frees its place in the pool. When the network cuts every busy connection at once, the requests on them
+end at `http.request_timeout`, so the pool has all its places back 64 seconds after the cut by default.
+An idle connection that died costs the request that takes it the `acquire_timeout`, and leaves the pool
+then. `pool_options` sets `after_release` for the first rule. A callback of your own replaces it, and a
+hand-built pool does not have it. When the network drops a connection after its last answer, no limit
+applies: sqlx pings it before it returns, until TCP gives up, on Linux after about 15 minutes.
+
 Then use `baukit_ops::acquire` in place of `PgPool::acquire` and
 `baukit_ops::begin` in place of `PgPool::begin`, then pass `&mut *connection` to queries you would
 have run against `&PgPool`. Those record pool wait duration and acquisition timeouts.
