@@ -328,6 +328,8 @@ migrations = 30
 "scripts/proof_headers.py" = ["kani", "verus", "proof-mutants"]
 "scripts/proof_kani.py" = ["kani", "verus", "proof-mutants"]
 "scripts/proof-mutants.py" = ["proof-mutants"]
+"scripts/proof_scratch.py" = ["proof-mutants"]
+"scripts/proof_artifacts.py" = ["proof-mutants"]
 "scripts/cargo_target.py" = ["proof-mutants", "suite-features"]
 "scripts/mutants.py" = ["mutants", "ts-mutants"]
 "scripts/mutant-survivors.py" = ["mutants", "ts-mutants"]
@@ -500,7 +502,9 @@ migrations = 30
 "deploy/platform/lint/ci-policies/**" = ["kyverno-policies"]
 # policy-smt proves the egress address policy from the tables policy.rs exports to fixtures/egress.
 "rust/crates/baukit-egress/src/policy.rs" = ["policy-smt"]
-"deploy/platform/lint/policy-smt/**" = ["policy-smt"]
+"deploy/platform/lint/policy-smt/**" = ["policy-smt", "proof-mutants"]
+"deploy/platform/lint/helm_yaml.py" = ["proof-mutants"]
+"deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml" = ["proof-mutants"]
 # cli/src/policy/embedded.rs include_dir!s these for `baukit policy check`.
 "deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "native-android"]
 "deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "native-android"]

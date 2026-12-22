@@ -14,7 +14,7 @@ f837c94e716853ea623665fb8eb2ea2e3dfaea05c121c763f41c9ff7e8f0c24c  .agents/skills
 2637bf7ca6bdc2e70a70b1eab014828ff3b8825025249eb229a856d75eb969e3  .agents/skills/baukit-flags/SKILL.md
 e8c2a7bf472a51f469cdad12423683a9dd9be37f5f6090ce7f4be416546883db  .agents/skills/baukit-log-analysis/SKILL.md
 932ff251270303cd98d5bfb6439cf650a522b82883daafef466cae2e1dac7c03  .agents/skills/baukit-metrics-analysis/SKILL.md
-85d9fae5da5151e53727f15a26b53abb15261282e2965f128ba8cf06d002df46  .agents/skills/baukit-model/SKILL.md
+2059d4cc49b6158b9fa6e30919e2e8323b5b63c730355c90254ba4972cf7c64f  .agents/skills/baukit-model/SKILL.md
 f66b67f1f17296c337d3bc39ea4c30e7b3095687a64952faac7469fd3ab580e7  .agents/skills/baukit-model-based-testing/SKILL.md
 545c9d37bd1a858c8553de8e9d3a8e77fc7e9267e6ad0105adb5f7790a8b30cc  .agents/skills/baukit-observability/SKILL.md
 78e554c80f88eae760f2b59f4da4dbd44efca83e7d495dd92315b86cf7d9fe39  .agents/skills/baukit-orchestrate/SKILL.md
@@ -35,7 +35,7 @@ ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills
 d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills/baukit-simulation/SKILL.md
 86b70e848846c9bb14487d6b46ea0777262c7beb54e9b2c3aeb4ac14f8907df3  .agents/skills/baukit-threat-model/SKILL.md
 8c0fcc18440c4c00273233b8ec4aafbbab8b5757c3a6409ff2b48fa1490b130d  .agents/skills/baukit-upgrade/SKILL.md
-2b8f529be40d7f81341d0daa6556428514e633a2fafc539202ed69cb0adc76f9  .baukit/template-files.toml
+d004ee7e4747f6587890eb483a421a7c3c7dc0144545f6506bc45f2a1e9058ca  .baukit/template-files.toml
 b25e4a2d0a7562470f166e8082f1ff2ee01bcd01cc222935e4fcffb15febfc4f  .cargo/config.toml
 50e29b59bbb74862944b24f3d7e941f73d2c255a139f55105a56ba60a8e76653  .claude/skills/baukit-add-endpoint/SKILL.md
 5529efe8682d4e92773281a40e3caa06d669bbba10d6f4485dae07e78f147667  .claude/skills/baukit-add-integration/SKILL.md
@@ -53,7 +53,7 @@ f837c94e716853ea623665fb8eb2ea2e3dfaea05c121c763f41c9ff7e8f0c24c  .claude/skills
 2637bf7ca6bdc2e70a70b1eab014828ff3b8825025249eb229a856d75eb969e3  .claude/skills/baukit-flags/SKILL.md
 e8c2a7bf472a51f469cdad12423683a9dd9be37f5f6090ce7f4be416546883db  .claude/skills/baukit-log-analysis/SKILL.md
 932ff251270303cd98d5bfb6439cf650a522b82883daafef466cae2e1dac7c03  .claude/skills/baukit-metrics-analysis/SKILL.md
-85d9fae5da5151e53727f15a26b53abb15261282e2965f128ba8cf06d002df46  .claude/skills/baukit-model/SKILL.md
+2059d4cc49b6158b9fa6e30919e2e8323b5b63c730355c90254ba4972cf7c64f  .claude/skills/baukit-model/SKILL.md
 f66b67f1f17296c337d3bc39ea4c30e7b3095687a64952faac7469fd3ab580e7  .claude/skills/baukit-model-based-testing/SKILL.md
 545c9d37bd1a858c8553de8e9d3a8e77fc7e9267e6ad0105adb5f7790a8b30cc  .claude/skills/baukit-observability/SKILL.md
 78e554c80f88eae760f2b59f4da4dbd44efca83e7d495dd92315b86cf7d9fe39  .claude/skills/baukit-orchestrate/SKILL.md

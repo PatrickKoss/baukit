@@ -11,7 +11,7 @@
 # Independent configs run concurrently within a bounded thread budget
 # (BAUKIT_GATE_WORKERS, else TLC_WORKERS, else 4), respecting TLC_WORKERS as
 # the per-JVM worker cap. Each run uses its own -metadir and java.io.tmpdir.
-# Usage: models/check.sh [Name ...]
+# Usage: models/check.sh [Name | Name/Config.cfg ...]
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
@@ -201,7 +201,27 @@ if [ "$#" -eq 0 ]; then
     done
 fi
 
+enqueue_config() {
+    spec=${1%%/*}
+    cfg=${1#*/}
+    if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$cfg" ]; then
+        printf 'FAIL  %s: missing %s.tla or %s\n' "$1" "$spec" "$cfg"
+        failures=$((failures + 1))
+        return
+    fi
+    case $cfg in
+        *_current.cfg) enqueue_run "$spec" "$cfg" violation ;;
+        *) enqueue_run "$spec" "$cfg" pass ;;
+    esac
+}
+
 for spec in "$@"; do
+    case $spec in
+        */*)
+            enqueue_config "$spec"
+            continue
+            ;;
+    esac
     if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$spec.cfg" ]; then
         printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$spec" "$spec" "$spec"
         failures=$((failures + 1))
@@ -214,6 +234,7 @@ for spec in "$@"; do
 done
 
 for spec in "$@"; do
+    case $spec in */*) continue ;; esac
     for cfg in "$root/$spec/$spec"*_current.cfg; do
         [ ! -f "$cfg" ] || enqueue_run "$spec" "$(basename "$cfg")" violation
     done

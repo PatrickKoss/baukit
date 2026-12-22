@@ -440,6 +440,24 @@
     ]
   },
   {
+    "name": "mutants that name the config that catches them",
+    "files": {
+      "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n",
+      "models/Lease/Lease.tla": "---- MODULE Lease ----\n\\* M-01: one lease.\n\\* Guards: src/lease.rs\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `TRUE` with Lease_two_fixed\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `FALSE` with Lease_gone_fixed\n\\* Mutant: models/Lease/Lease.tla: `held = 0` -> `held = 1` with\nVARIABLES held\nInit == held = 0\n====\n",
+      "models/Lease/Lease_two_fixed.cfg": "INIT Init\n",
+      "deploy/platform/lint/policy-smt/rbac.py": "\"\"\"Prove the RBAC.\n\nS-01: tenant RBAC.\nGuards: src/lease.rs\nMutant: src/lease.rs: `held == 0` -> `held != 0` with Lease\n\"\"\"\n"
+    },
+    "proofs": [
+      "M-01 models/Lease/Lease.tla",
+      "S-01 deploy/platform/lint/policy-smt/rbac.py"
+    ],
+    "errors": [
+      "models/Lease/Lease.tla: malformed header line `Mutant: models/Lease/Lease.tla: `held = 0` -> `held = 1` with`",
+      "models/Lease/Lease.tla: `with Lease_gone_fixed` names no config of the model",
+      "deploy/platform/lint/policy-smt/rbac.py: `with Lease` names no config of the model"
+    ]
+  },
+  {
     "name": "actor lines",
     "files": {
       "src/lease.rs": "pub fn take(held: u32) -> bool {\n    held == 0\n}\n\n// fn dropped() {}\npub fn release() {}\n",

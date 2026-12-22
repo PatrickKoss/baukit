@@ -4,13 +4,13 @@
 \* Guards: rust/crates/baukit-auth/src/browser_session/service/rotation.rs
 \* Guards: rust/crates/baukit-auth/src/browser_session/store.rs
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN "detached" ELSE "rotated"` -> `THEN "rotated" ELSE "rotated"`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN k + 1 = nrows` with BffSessionFamily_failed_commit_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `THEN \A j \in (k + 1)..nrows : ~used[j]` -> `THEN TRUE` with BffSessionFamily_crash_fixed
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `ELSE famRevoked' = TRUE /\ UNCHANGED gone` -> `ELSE UNCHANGED <<famRevoked, gone>>`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design = "fixed"` -> `Reserves == FALSE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
-\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves == Design = "fixed"` -> `Reserves == FALSE` with BffSessionFamily_failed_commit_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `/\ ~Ended \* hold finds the head` -> `/\ TRUE` with BffSessionFamily_failed_commit_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE` with BffSessionFamily_failed_commit_fixed
+\* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves` with BffSessionFamily_failed_commit_fixed
 \* Omits: rust/crates/baukit-auth/src/browser_session/store.rs::erase_subject_browser_sessions (waits for the open transactions of the subject, erasure_tests.rs covers it)
 \* Synced: 4e4d5bd2ff5d38516c4beb172239ea5983a3edff
 (* One BFF session family, the IdP's refresh-token family with reuse

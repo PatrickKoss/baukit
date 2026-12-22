@@ -20,6 +20,8 @@ pub struct Artifact {
     pub plan_id: Option<String>,
     pub guards: Vec<String>,
     pub mutants: Vec<Mutant>,
+    /// The configs named by `with Config` at the end of a `Mutant:` line of a model.
+    pub mutant_configs: Vec<String>,
     pub malformed: Vec<String>,
     /// The commit named by `Synced: <sha>`: the model last matched the guarded code there.
     pub synced: Option<String>,
@@ -60,7 +62,7 @@ impl ArtifactParser {
             directive: Regex::new(r"\b(?:Guards?|Mutants?):")?,
             guards: Regex::new(r"^Guards: (?P<path>[\w.-]+(?:/[\w.-]+)*)$")?,
             mutant: Regex::new(
-                r"^Mutant: (?P<file>[\w.-]+(?:/[\w.-]+)*): `(?P<old>[^`]+)` -> `(?P<new>[^`]*)`$",
+                r"^Mutant: (?P<file>[\w.-]+(?:/[\w.-]+)*): `(?P<old>[^`]+)` -> `(?P<new>[^`]*)`(?: with (?P<config>[\w.-]+))?$",
             )?,
             tla_comment: Regex::new(r"^\s*\\\*\s?(?P<text>.*)$")?,
             docstring: Regex::new(r#"\A(?:#[^\n]*\n)*"""(?P<body>(?s:.*?))""""#)?,
@@ -125,6 +127,7 @@ impl ArtifactParser {
             }),
             guards: Vec::new(),
             mutants: Vec::new(),
+            mutant_configs: Vec::new(),
             malformed: Vec::new(),
             synced: lines.iter().find_map(|line| {
                 self.synced
@@ -148,6 +151,7 @@ impl ArtifactParser {
             if let Some(found) = self.guards.captures(line) {
                 artifact.guards.extend(group(&found, "path"));
             } else if let Some(found) = self.mutant.captures(line) {
+                artifact.mutant_configs.extend(group(&found, "config"));
                 artifact.mutants.push(Mutant {
                     file: group(&found, "file").unwrap_or_default(),
                     old: group(&found, "old").unwrap_or_default(),
@@ -207,6 +211,13 @@ impl ArtifactParser {
         for mutant in &artifact.mutants {
             errors.extend(mutant_error(mutant, root)?);
         }
+        errors.extend(
+            artifact
+                .mutant_configs
+                .iter()
+                .filter(|config| !names_config(&root.join(&artifact.path), config))
+                .map(|config| format!("`with {config}` names no config of the model")),
+        );
         for omission in &artifact.omissions {
             errors.extend(self.omission_error(omission, root)?);
         }
@@ -228,6 +239,10 @@ impl ArtifactParser {
         };
         Ok((!is_defined).then(|| format!("`Omits: {path}::{function}` names no function")))
     }
+}
+
+fn names_config(model: &Path, config: &str) -> bool {
+    is_tla(model) && model.with_file_name(format!("{config}.cfg")).is_file()
 }
 
 fn mutant_error(mutant: &Mutant, root: &Path) -> Result<Option<String>> {

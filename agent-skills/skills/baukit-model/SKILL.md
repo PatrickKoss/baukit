@@ -23,7 +23,7 @@ Name the code in the header of `<Name>.tla`. `baukit check proofs` fails without
 \* Omits: backend/crates/app/src/payment.rs::refund (a refund starts after the payment ended)
 ```
 
-Write one `Omits:` line for each function that writes the same state and has no action in the model. The reason says why the property holds without it. If you can't write that reason, the function needs an action. The old text of a `Mutant:` line occurs once in its file. A second module in the directory that declares variables needs a header of its own.
+Write one `Omits:` line for each function that writes the same state and has no action in the model. The reason says why the property holds without it. If you can't write that reason, the function needs an action. The old text of a `Mutant:` line occurs once in its file. It breaks a property under `<Name>.cfg`. If only another config shows that, end the line with `with <Config>`. A second module in the directory that declares variables needs a header of its own.
 
 ## 2. Write the property before the fix
 

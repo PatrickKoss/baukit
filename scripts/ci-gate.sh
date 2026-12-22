@@ -396,7 +396,14 @@ step_proof_mutants_full() {
 run_proof_mutants() {
   kani_setup
   jar=$(tla2tools_jar)
-  counted env TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
+  scripts/install-deploy-tools.sh --only helm,z3
+  (
+    # shellcheck source=deploy/lib/tools.sh
+    . deploy/lib/tools.sh
+    baukit_use_tools "$repository_root" helm
+    counted env TLA2TOOLS_JAR="$jar" PYTHONPATH="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3" \
+      python3 scripts/proof-mutants.py "$@"
+  )
 }
 no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the

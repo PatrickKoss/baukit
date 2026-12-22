@@ -2,8 +2,8 @@
 \* M-15: which local partition a refused token erases when no profile is confirmed.
 \* Guards: typescript/packages/data-contracts/src/partition-owner.ts
 \* Guards: typescript/packages/api-runtime/src/token-account.ts
-\* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `t = owner[p]` -> `t.iat = owner[p].iat`
-\* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `t.iat > owner[p].iat` -> `t.iat # owner[p].iat`
+\* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `t = owner[p]` -> `t.iat = owner[p].iat` with ErasedPartitionOwner_unnamed_session_fixed
+\* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `t.iat > owner[p].iat` -> `t.iat # owner[p].iat` with ErasedPartitionOwner_unnamed_session_fixed
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `Matches(p, t) == ~ComparesTime \/` -> `Matches(p, t) == FALSE /\`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `TokensNameSession => t.sid = owner[p].sid` -> `TRUE`
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::purgeSignedOutPartitions (deletes by time without use, not by a refused token)

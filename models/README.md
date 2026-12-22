@@ -87,6 +87,10 @@ catch:
 `python3 scripts/list-proofs.py --check` and `baukit check proofs` check the header. The grammar is
 in [verification targets](../docs/verification.md#proof-headers).
 
+A `Mutant:` line may end in `` with <Config>``, the config that catches it, without `.cfg`. The default is the
+config named after the model. `python3 scripts/proof-mutants.py M-02` runs the mutants of one model, and
+`models/check.sh Name/Config.cfg` checks one config.
+
 `Omits:` names a function the model leaves out and why. Another module in the directory that declares
 variables needs its own header.
 

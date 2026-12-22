@@ -12,7 +12,7 @@ table that drops a range is sat. IPv4-mapped and NAT64 addresses are checked thr
 address they carry.
 
 Guards: rust/crates/baukit-egress/src/policy.rs
-Mutant: rust/crates/baukit-egress/src/policy.rs: `(Ipv4Addr::new(100, 64, 0, 0), 10),` -> ``
+Mutant: rust/crates/baukit-egress/src/policy.rs: `(100, 64, 0, 0), 10)` -> `(100, 64, 0, 0), 11)`
 Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 """
 
