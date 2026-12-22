@@ -231,6 +231,14 @@ that size. Twelve jobs hold twelve of the 20 hosted runners a free account runs 
 requests still get runners at night. Raise `NIGHT_SHARDS` when the job log shows shards near the
 limit.
 
+Six more jobs a night test only the mutants whose survival fails the run, in proof-guarded and
+`kernels/` files. They have a rotation of their own with `CRITICAL_NIGHT_SHARDS` shards and a limit
+of 15 minutes, because the job ends after 20 and its setup takes up to five. Each shard holds
+mutants of one package. `CRITICAL_SECONDS` names what the unmutated run and one mutant cost per
+package on a hosted runner, and a package with slow tests gets smaller shards. The job log prints
+how long the slowest shard should take. Raise `CRITICAL_NIGHT_SHARDS` when that comes near the
+limit, and update `CRITICAL_SECONDS` when the tests of a package become slower.
+
 A job stops by itself before GitHub's time limit. Such a shard, and one in which cargo-mutants fails
 in a package, prints that it does not count as covered, fails the job and stores no timing. The
 date does not make up for it: run the shard by hand with the printed command, or wait a cycle. A

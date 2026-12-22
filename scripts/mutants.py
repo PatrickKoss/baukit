@@ -101,12 +101,27 @@ FULL_SHARDS = 2
 NIGHT_JOBS = 12
 NIGHT_SHARDS = 144
 NIGHTS = NIGHT_SHARDS // NIGHT_JOBS
-CRITICAL_NIGHT_JOBS = 4
-CRITICAL_NIGHT_SHARDS = 84
+CRITICAL_NIGHT_JOBS = 6
+CRITICAL_NIGHT_SHARDS = 126
 CRITICAL_NIGHTS = CRITICAL_NIGHT_SHARDS // CRITICAL_NIGHT_JOBS
 # Ends before the 360 minutes of the nightly job, so the run can still say what it left out.
 NIGHT_LIMIT_SECONDS = 330 * 60
 CRITICAL_NIGHT_LIMIT_SECONDS = 15 * 60
+# On a hosted runner, by package: the seconds until the first mutant and those of one mutant.
+CRITICAL_SECONDS = {
+    "baukit-auth": (320, 45),
+    "baukit-core": (110, 5),
+    "baukit-data-subject": (130, 27),
+    "baukit-egress": (130, 25),
+    "baukit-erasure": (260, 30),
+    "baukit-integrations": (110, 20),
+    "baukit-push": (130, 20),
+    "baukit-ratelimit": (165, 30),
+    "baukit-sync": (130, 15),
+}
+CRITICAL_SECONDS_ELSEWHERE = (165, 36)
+# The caught mutants' tests run again without them. That takes at most as long as this many mutants.
+MUTANTS_PER_CONFIRMATION = 2
 # cargo-mutants skips #[cfg(test)], not #[cfg(kani)]; proof-mutants.py tests Kani proofs.
 KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
@@ -1137,6 +1152,44 @@ def package_timing(shards: list[ShardRun]) -> dict:
     }
 
 
+def critical_seconds(package: str, mutants: int) -> int:
+    """How long a critical shard with this many mutants of the package takes on a hosted runner."""
+    start, each = CRITICAL_SECONDS.get(package, CRITICAL_SECONDS_ELSEWHERE)
+    return start + (mutants + MUTANTS_PER_CONFIRMATION) * each
+
+
+def largest_shard(count: int, shards: int) -> int:
+    return -(-count // shards)
+
+
+def shards_by_time(counts: list[tuple[str, int]], total_shards: int) -> list[int]:
+    """Splits the package with the slowest shard again until every shard is used."""
+    shards = [1] * len(counts)
+
+    def slowest(index: int) -> int:
+        package, count = counts[index]
+        return critical_seconds(package, largest_shard(count, shards[index]))
+
+    for _ in range(total_shards - len(counts)):
+        shards[max(range(len(counts)), key=slowest)] += 1
+    return shards
+
+
+def warn_of_a_critical_shard_over_the_limit(
+    counts: list[tuple[str, int]], shards: list[int]
+) -> None:
+    seconds, package = max(
+        (critical_seconds(package, largest_shard(count, split)), package)
+        for (package, count), split in zip(counts, shards, strict=True)
+    )
+    print(
+        f"rust mutants: the slowest critical shard takes about {seconds} of "
+        f"{CRITICAL_NIGHT_LIMIT_SECONDS} s, in {package}"
+    )
+    if seconds > CRITICAL_NIGHT_LIMIT_SECONDS:
+        print("rust mutants: that does not fit a night, raise CRITICAL_NIGHT_SHARDS")
+
+
 def blocking_shard_assignments(
     workspaces: list[str],
     selected_packages: list[str] | None,
@@ -1144,9 +1197,8 @@ def blocking_shard_assignments(
 ) -> list[list[tuple[str, str, list[str], Shard]]]:
     """Partition blocking (workspace, package) groups across `total_shards` slots.
 
-    Each package gets shards proportional to its blocking mutant count (at least 1 when
-    `len(packages) <= total_shards`), so every nightly critical job builds only one crate
-    instead of running a baseline for every crate.
+    When there are enough shards for all packages, each shard holds one, so a nightly critical job
+    builds one crate and runs one baseline. A package with slow tests gets smaller shards.
     """
     guarded = survivor_policy().guarded_files(ROOT, workspaces)
     specs: list[tuple[str, str, list[str], int]] = []
@@ -1169,16 +1221,10 @@ def blocking_shard_assignments(
         for index, (workspace, package, files, _) in enumerate(specs):
             assignments[index % total_shards].append((workspace, package, files, Shard(1, 1)))
         return assignments
-    total_mutants = sum(count for *_, count in specs)
-    remaining = total_shards - len(specs)
-    exact = [remaining * count / total_mutants for *_, count in specs]
-    slots = [1 + int(value) for value in exact]
-    order = sorted(
-        range(len(specs)),
-        key=lambda i: (-(exact[i] - int(exact[i])), -specs[i][3], specs[i][1]),
-    )
-    for index in order[: total_shards - sum(slots)]:
-        slots[index] += 1
+    counts = [(package, count) for _, package, _, count in specs]
+    slots = shards_by_time(counts, total_shards)
+    if total_shards == CRITICAL_NIGHT_SHARDS:
+        warn_of_a_critical_shard_over_the_limit(counts, slots)
     cursor = 0
     for (workspace, package, files, _), count in zip(specs, slots, strict=True):
         for local in range(1, count + 1):
