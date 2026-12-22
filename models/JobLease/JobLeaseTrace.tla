@@ -3,8 +3,8 @@
    model action must fire with the logged worker and attempt, and the logged
    state fields must hold afterwards. A refused write may omit them. Lease
    expiry, a slot abandoning its attempt after a store error, and a claim that
-   outlives its timeout or then takes no row have no emission point, and a
-   lease check has no place in the order of the row's writes, so they are the
+   outlives its timeout or then takes no row have no emission point. A lease
+   check changes no row, and the product commits its own results. These are the
    silent actions between lines.
    See README.md for the event table. *)
 EXTENDS JobLease
@@ -109,7 +109,8 @@ IsSweep ==
 TraceNext ==
     \/ Silent(Expire)
     \/ \E s \in Slots :
-        Silent(Check(s)) \/ Silent(Abandon(s)) \/ Silent(StopWaiting(s)) \/ Silent(LateClaimEmpty(s))
+        \/ Silent(Check(s)) \/ Silent(CommitResult(s)) \/ Silent(CheckWithoutLock(s))
+        \/ Silent(Abandon(s)) \/ Silent(StopWaiting(s)) \/ Silent(LateClaimEmpty(s))
     \/ IsClaim
     \/ IsComplete
     \/ IsFail

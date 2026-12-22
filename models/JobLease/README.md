@@ -13,7 +13,8 @@ cancellation, and the row lock a handler's open transaction can hold. Settles F-
 | `Sweep` | the two sweeps at the top of `claim_on` (expired and cancel requested, expired and exhausted) |
 | `Expire` | time passing `locked_until` while a handler stalls |
 | `Owns` | `owned_lease_predicate!` in `store/lease.rs`: `status = 'running' AND locked_by = $2 AND locked_until > $3` and the attempt; `lease_predicate_holds` in `lease.rs` mirrors it |
-| `Check` | `check_lease_held_in_transaction`: the handler begins work that outlasts the lease it checked. `working` is that work, up to the first renewal |
+| `Check`, `CommitResult` | `check_lease_held_in_transaction`: the handler writes a result under the row lock (`work` is `short`) and commits it before the job completes. A handler that completes in that transaction is `Check` and `Complete` |
+| `CheckWithoutLock` | `check_lease_held_without_lock`: the handler begins work that outlasts the lease it checked (`work` is `long` up to the first renewal), and `Complete` writes the result in the same transaction |
 | `Extend` | `heartbeat`, which `renew_lease_until_lost` in `runner/attempt.rs` calls every third of the lease on its own connection. A refused renewal ends the attempt |
 | `rowLock` | the row lock of a handler's open transaction. Renewal, cancellation and the sweeps wait for it, and the claim skips the row |
 | `CompleteOwns` | `Owns` plus `cancel_requested_at IS NULL`, the extra condition `finish_on` adds for a success |
@@ -24,14 +25,17 @@ cancellation, and the row lock a handler's open transaction can hold. Settles F-
 
 Fixed design: `Owns` also requires `attempts = <the slot's attempt>`, the attempt number in every terminal
 write predicate. A slot also keeps a claim that outlived its timeout as its only one, so it receives the job
-when the claim commits. The check of a handler takes no row lock. `Complete` checks the same condition again and writes
-the result in the same transaction, so an attempt that lost its lease during its work writes nothing.
+when the claim commits. A handler has two checks. The locking one keeps every other claim out until its transaction
+commits, so a result can commit before the job completes. The other one takes no lock, so the lease renews during long
+work. `Complete` checks the same condition again and writes the result in the same transaction, so an attempt that lost
+its lease during the work writes nothing.
 
 ## Properties
 
-- `WriteByLatestAttempt`: every owned write came from the attempt that holds the lease ("succeeded implies
-  completed by the latest attempt", applied to every terminal write).
-- `OneTerminalWritePerLease`: at most one terminal write per attempt number.
+- `WriteByLatestAttempt`: every owned write, and every result that commits before its job completes, came from the
+  latest attempt ("succeeded implies completed by the latest attempt", applied to all of them).
+- `OneTerminalWritePerLease`: at most one terminal write per attempt number. Results have no such bound: a job whose
+  result committed can run again and commit another one.
 - `AttemptsBounded`: `attempts <= max_attempts`.
 - `EveryAttemptReceived`: every attempt the row counts reached a slot that can run it. `received` counts the
   claims a slot got the result of.
@@ -39,9 +43,9 @@ the result in the same transaction, so an attempt that lost its lease during its
   0.51.4 a retryable failure put the job back to `pending` without the request, and the job ran again.
 - `PendingEventuallyClaimed` (liveness): `status = pending ~> status # pending`, under weak fairness on
   "some idle slot claims" and on each slot finishing its attempt. Expiry and cancellation are not fair.
-
 - `RunEnds` (liveness): `held > 0 ~> held = 0` for each slot, also when the work outlasts one lease. It needs weak
-  fairness on each slot's renewal and strong fairness on finishing an attempt that is not in the middle of its work.
+  fairness on each slot's renewal and on the commit of a result, and strong fairness on
+  finishing an attempt that is not in the middle of its work.
 
 ## Configs
 
@@ -69,19 +73,18 @@ expiry frees the job, and on its last attempt the sweep fails it without a run.
 The runner gives back a late claim whose lease ends before the first renewal (`release_claimed`). The model has
 no action for that, as for every other `release`.
 
-## Counterexample for a check that locks the row
+## Counterexample for long work under the row lock
 
-`Design = "check_locks"` has the fixed predicate, but the check locks the row until the handler's transaction ends.
-Slot s1 claims the job, checks its lease and begins work that takes longer than the lease. `Extend` waits for the lock,
-the work ends only after a renewal, and no step of the slot is left. The run is stuck.
+`Design = "check_locks"` has the fixed predicate, but long work begins with the check that locks the row. Slot s1
+claims the job, checks its lease and begins work that takes longer than the lease. `Extend` waits for the lock, the
+work ends only after a renewal, and no step of the slot has to happen any more. The run is stuck.
 
 In the store the runner drops the handler when the lease ends without a renewal, which the model has as `Abandon` and
-does not force. The transaction rolls back, the next attempt goes the same way, and the job fails when its attempts are
-used up, though its handler never made an error.
+does not force. The transaction rolls back and the next attempt starts the work from the beginning.
 
-The lock had one use. When the lease ended during the work, no other worker could claim the job before the first one
-committed. Without it the claim succeeds, and the completion of the first attempt finds another attempt number and
-rolls back. The mutant that completes without the condition violates `WriteByLatestAttempt`.
+Two mutants show what each check needs. If `CheckWithoutLock` always locks, `RunEnds` fails. If `Check` doesn't
+lock, the lease can expire before `CommitResult`, another slot claims the job, and the result of the older attempt
+violates `WriteByLatestAttempt`. A third mutant completes without the condition, which violates the same invariant.
 
 ## Trace validation
 
@@ -159,13 +162,14 @@ row id; the split removes it before the schema check. `locked_by` is
 | `Cancel` | `Cancel(s)` | `store.rs` `cancel`, from the row `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`cancelled`) when owned, else empty |
 | `Extend` | `Extend(s)` | `store.rs` `heartbeat`, from the row `store/lease.rs` `heartbeat_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`running`) when owned, else empty |
 | `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | `job` | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
-| none | `Check(s)` | no event: `check_lease_held_in_transaction` reads without a lock, so its line would have no place in the order of the row's writes | | |
+| none | `Check(s)`, `CheckWithoutLock(s)` | no event: both checks only read the row | | |
+| none | `CommitResult(s)` | no event: the product commits its own rows, and the job's row does not change | | |
 | none | `Expire` | no emission point: time passes `locked_until` | | |
 | none | `Abandon(s)` | no emission point: `runner/attempt.rs` `process_in_span` drops the attempt when the store call that records its outcome fails (`Unsettled::Store`); the row keeps its lease until it expires | | |
 | none | `StopWaiting(s)`, `LateClaimEmpty(s)` | no emission point: the claim has not committed yet, or it took no row | | |
 
-`Check(s)`, `Expire`, `Abandon(s)`, `StopWaiting(s)` and `LateClaimEmpty(s)` are the silent actions: before every line the trace
-spec may take any of them or none.
+`Check(s)`, `CheckWithoutLock(s)`, `CommitResult(s)`, `Expire`, `Abandon(s)`, `StopWaiting(s)` and `LateClaimEmpty(s)` are the
+silent actions: before every line the trace spec may take any of them or none.
 `state` logs only what the model tracks. `locked_until` appears as `lease_live` on `Claim`, the one event
 where the model sets `leaseLive`; the terminal writes clear the column, while the model leaves `leaseLive`
 alone once the row is terminal. `Sweep` leaves out `cancel_requested`: the sweep clears the column, but the

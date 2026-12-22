@@ -3,7 +3,8 @@
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `/\ Design # "current" => attempts = held[s]` -> `/\ TRUE`
 \* Mutant: models/JobLease/JobLease.tla: `FailOwns(s, retry) == Owns(s) /\ ~(retry /\ cancelReq)` -> `FailOwns(s, retry) == Owns(s)`
-\* Mutant: models/JobLease/JobLease.tla: `rowLock' = IF Design = "check_locks" THEN s ELSE None` -> `rowLock' = s`
+\* Mutant: models/JobLease/JobLease.tla: `IF Design = "check_locks"` -> `IF TRUE`
+\* Mutant: models/JobLease/JobLease.tla: `/\ LockRow(s)` -> `/\ UNCHANGED rowLock`
 \* Mutant: models/JobLease/JobLease.tla: `IF CompleteOwns(s)` -> `IF TRUE`
 \* Omits: rust/crates/baukit-jobs/src/store/lease.rs::release_on (a deferral or a shutdown gives the job back, under the same lease predicate as `Complete`)
 \* Omits: rust/crates/baukit-jobs/src/runner.rs::release_claimed (gives back a claim that no handler ran, through `release_on`)
@@ -13,7 +14,7 @@
 \* Omits: rust/crates/baukit-jobs/src/store.rs::request_cancellation_by_key_prefix_on (sets the same columns as `RequestCancel`, for the rows with one key prefix)
 \* Omits: rust/crates/baukit-jobs/src/store/enqueue.rs::enqueue_deduplicated_on (decides whether a row is created, and the model starts with the row)
 \* Omits: rust/crates/baukit-jobs/src/store/lease.rs::complete_lease_despite_cancellation_in_transaction (ErasureSaga models it)
-\* Synced: 79c325776013ff4a342605bad1bdebae31f9c83e
+\* Synced: e5d050c41ceee324caf0256a527b65185b5f3c80
 (* One job_outbox row, runner slots that share a worker id, lease expiry and
    renewal, cancellation, and the row lock of a handler's open transaction. See README.md for the mapping to baukit-jobs. *)
 EXTENDS Naturals, FiniteSets
@@ -27,8 +28,8 @@ CONSTANTS
     \* "current": lease predicate is worker id + expiry.
     \* "lost_claim": "fixed", but a slot drops a claim that outlives its
     \*            timeout and starts another one.
-    \* "check_locks": "fixed", but the lease check of a handler locks the row
-    \*            until its transaction ends.
+    \* "check_locks": "fixed", but work that outlasts the lease begins with the
+    \*            check that locks the row until its transaction ends.
     \* "fixed":   the attempt number is part of every terminal write, and a slot
     \*            keeps the claim it stopped waiting for as its only one.
     \* @type: Str;
@@ -67,17 +68,19 @@ VARIABLES
     \* the slot whose open transaction holds the row lock, or None
     \* @type: Str;
     rowLock,
-    \* slot -> its handler checked the lease and does work that outlasts it
-    \* @type: Str -> Bool;
-    working,
+    \* slot -> the transaction its handler has open after a lease check:
+    \* "none", "short" (the result commits before the job completes) or "long"
+    \* (the work outlasts the lease, and the job completes in it)
+    \* @type: Str -> Str;
+    work,
     \* attempts that some slot received from its claim
     \* @type: Int;
     received,
-    \* owned writes so far: set of [slot, attempt, latest, kind]
+    \* owned writes and committed results so far: set of [slot, attempt, latest, kind]
     \* @type: Set({ slot: Str, attempt: Int, latest: Int, kind: Str });
     writes
 
-vars == <<status, attempts, lockedBy, leaseLive, cancelReq, held, late, rowLock, working, received, writes>>
+vars == <<status, attempts, lockedBy, leaseLive, cancelReq, held, late, rowLock, work, received, writes>>
 
 TypeOK ==
     /\ status \in {"pending", "running"} \cup Terminal
@@ -85,7 +88,7 @@ TypeOK ==
     /\ held \in [Slots -> 0..MaxAttempts]
     /\ late \in [Slots -> BOOLEAN]
     /\ rowLock \in Slots \cup {None}
-    /\ working \in [Slots -> BOOLEAN]
+    /\ work \in [Slots -> {"none", "short", "long"}]
     /\ received \in 0..MaxAttempts
 
 Init ==
@@ -97,7 +100,7 @@ Init ==
     /\ held = [s \in Slots |-> 0]
     /\ late = [s \in Slots |-> FALSE]
     /\ rowLock = None
-    /\ working = [s \in Slots |-> FALSE]
+    /\ work = [s \in Slots |-> "none"]
     /\ received = 0
     /\ writes = {}
 
@@ -116,7 +119,7 @@ TakeRow(s) ==
     /\ attempts' = attempts + 1
     /\ lockedBy' = WorkerOf[s]
     /\ leaseLive' = TRUE
-    /\ UNCHANGED <<cancelReq, rowLock, working, writes>>
+    /\ UNCHANGED <<cancelReq, rowLock, work, writes>>
 
 Receive(s) ==
     /\ held' = [held EXCEPT ![s] = attempts + 1]
@@ -137,7 +140,7 @@ StopWaiting(s) ==
     /\ held[s] = 0
     /\ ~late[s]
     /\ late' = [late EXCEPT ![s] = TRUE]
-    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, rowLock, working, received, writes>>
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, rowLock, work, received, writes>>
 
 \* The late claim commits. A slot that dropped it never learns of its lease.
 LateClaim(s) ==
@@ -151,7 +154,7 @@ LateClaim(s) ==
 LateClaimEmpty(s) ==
     /\ late[s]
     /\ late' = [late EXCEPT ![s] = FALSE]
-    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, rowLock, working, received, writes>>
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, rowLock, work, received, writes>>
 
 \* The two sweeps at the top of claim: expired + cancel requested, expired + exhausted.
 Sweep ==
@@ -160,14 +163,14 @@ Sweep ==
     /\ \/ cancelReq /\ status' = "cancelled"
        \/ ~cancelReq /\ attempts >= MaxAttempts /\ status' = "failed"
     /\ lockedBy' = None
-    /\ UNCHANGED <<attempts, leaseLive, cancelReq, held, late, rowLock, working, received, writes>>
+    /\ UNCHANGED <<attempts, leaseLive, cancelReq, held, late, rowLock, work, received, writes>>
 
 \* Time passes past locked_until (a stalled handler, a GC pause).
 \* trace: not observed (no emission point: time passes locked_until; the trace spec takes it silently)
 Expire ==
     /\ status = "running" /\ leaseLive
     /\ leaseLive' = FALSE
-    /\ UNCHANGED <<status, attempts, lockedBy, cancelReq, held, late, rowLock, working, received, writes>>
+    /\ UNCHANGED <<status, attempts, lockedBy, cancelReq, held, late, rowLock, work, received, writes>>
 
 \* owned_lease_predicate, plus the attempt number in the fixed design.
 Owns(s) ==
@@ -200,19 +203,39 @@ RowFree(s) == rowLock \in {None, s}
 \* The handler's transaction ends: it commits, or it rolls back when the runner
 \* drops the handler.
 EndWork(s) ==
-    /\ working' = [working EXCEPT ![s] = FALSE]
+    /\ work' = [work EXCEPT ![s] = "none"]
     /\ rowLock' = IF rowLock = s THEN None ELSE rowLock
 
-\* check_lease_held_in_transaction: the handler begins work that outlasts the
-\* lease it checked. Its result is written by Complete, in the same transaction.
-\* trace: not observed (the check reads without a lock, so its line has no place in the order of the row's writes; the trace spec takes it silently)
+LockRow(s) == rowLock = None /\ rowLock' = s
+
+\* check_lease_held_in_transaction: the handler writes a result that commits
+\* before the job completes. The row lock lasts until that commit.
+\* trace: not observed (the check changes no row; the trace spec takes it silently)
 Check(s) ==
     /\ held[s] > 0
-    /\ ~working[s]
-    /\ rowLock = None
+    /\ work[s] = "none"
     /\ CompleteOwns(s)
-    /\ working' = [working EXCEPT ![s] = TRUE]
-    /\ rowLock' = IF Design = "check_locks" THEN s ELSE None
+    /\ LockRow(s)
+    /\ work' = [work EXCEPT ![s] = "short"]
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, late, received, writes>>
+
+\* That transaction commits, also when the lease expired since the check.
+\* trace: not observed (the product commits its own rows; the trace spec takes it silently)
+CommitResult(s) ==
+    /\ work[s] = "short"
+    /\ EndWork(s)
+    /\ Record(s, "result")
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, late, received>>
+
+\* check_lease_held_without_lock: the handler begins work that outlasts the
+\* lease it checked. Its result is written by Complete, in the same transaction.
+\* trace: not observed (the check changes no row; the trace spec takes it silently)
+CheckWithoutLock(s) ==
+    /\ held[s] > 0
+    /\ work[s] = "none"
+    /\ CompleteOwns(s)
+    /\ IF Design = "check_locks" THEN LockRow(s) ELSE UNCHANGED rowLock
+    /\ work' = [work EXCEPT ![s] = "long"]
     /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, held, late, received, writes>>
 
 \* heartbeat: the runner renews the lease on its own connection. A long piece of
@@ -220,14 +243,14 @@ Check(s) ==
 Extend(s) ==
     /\ held[s] > 0
     /\ rowLock = None
-    /\ working' = [working EXCEPT ![s] = FALSE]
+    /\ work' = IF Owns(s) /\ work[s] # "long" THEN work ELSE [work EXCEPT ![s] = "none"]
     /\ held' = IF Owns(s) THEN held ELSE [held EXCEPT ![s] = 0]
     /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, late, rowLock, received, writes>>
 
 \* complete / complete_in_transaction.
 Complete(s) ==
     /\ held[s] > 0
-    /\ ~working[s]
+    /\ work[s] # "long"
     /\ RowFree(s)
     /\ EndWork(s)
     /\ IF CompleteOwns(s)
@@ -273,7 +296,7 @@ RequestCancel ==
     /\ IF status = "pending"
        THEN status' = "cancelled" /\ cancelReq' = FALSE /\ lockedBy' = None
        ELSE cancelReq' = TRUE /\ UNCHANGED <<status, lockedBy>>
-    /\ UNCHANGED <<attempts, leaseLive, held, late, rowLock, working, received, writes>>
+    /\ UNCHANGED <<attempts, leaseLive, held, late, rowLock, work, received, writes>>
 
 Release(s) == Complete(s) \/ (\E r \in BOOLEAN : Fail(s, r)) \/ Cancel(s)
 
@@ -289,33 +312,35 @@ Abandon(s) ==
 
 Next ==
     \/ \E s \in Slots :
-        \/ Claim(s) \/ Check(s) \/ Extend(s) \/ Release(s) \/ Abandon(s)
+        \/ Claim(s) \/ Check(s) \/ CommitResult(s) \/ CheckWithoutLock(s)
+        \/ Extend(s) \/ Release(s) \/ Abandon(s)
         \/ StopWaiting(s) \/ LateClaim(s) \/ LateClaimEmpty(s)
     \/ Sweep \/ Expire \/ RequestCancel
 
 \* Some idle slot eventually claims a claimable job, and the runner of a slot
 \* that holds an attempt keeps renewing its lease. An attempt between two pieces
 \* of work eventually ends, so a handler does not begin new work forever, but
-\* nothing makes it end during the work. Expiry and cancellation are not fair;
-\* they may never happen.
+\* nothing makes it end during the work. A short transaction commits. Expiry and
+\* cancellation are not fair; they may never happen.
 Fairness ==
     /\ WF_vars(\E s \in Slots : Claim(s) \/ LateClaim(s))
-    /\ \A s \in Slots : WF_vars(Extend(s)) /\ SF_vars(~working[s] /\ Release(s))
+    /\ \A s \in Slots : WF_vars(Extend(s)) /\ WF_vars(CommitResult(s))
+                       /\ SF_vars(work[s] # "long" /\ Release(s))
 
 Spec == Init /\ [][Next]_vars
 FairSpec == Spec /\ Fairness
 
 (* Safety *)
 
-\* Every owned write (success, failure, retry, cancel) came from the attempt
-\* that holds the lease. This is "succeeded implies completed by the latest
-\* attempt", applied to every terminal write.
+\* Every owned write (success, failure, retry, cancel) and every result that
+\* committed before its job completed came from the latest attempt. This is
+\* "succeeded implies completed by the latest attempt", applied to all of them.
 WriteByLatestAttempt == \A w \in writes : w.attempt = w.latest
 
 \* At most one terminal write per lease (attempt number).
 OneTerminalWritePerLease ==
     \A w1, w2 \in writes :
-        (w1.attempt = w2.attempt /\ w1.kind # "retry" /\ w2.kind # "retry") => w1 = w2
+        (w1.attempt = w2.attempt /\ w1.kind \in Terminal /\ w2.kind \in Terminal) => w1 = w2
 
 AttemptsBounded == attempts <= MaxAttempts
 
@@ -338,7 +363,7 @@ CInit ==
     /\ MaxAttempts = 3
     /\ Design = "fixed"
 
-WriteKinds == {"succeeded", "failed", "cancelled", "retry"}
+WriteKinds == Terminal \cup {"retry", "result"}
 
 TypeInv ==
     /\ TypeOK
@@ -349,14 +374,17 @@ TypeInv ==
 \* A terminal write ends the job: no status leaves Terminal, so no slot owns
 \* the lease again and no second terminal write can follow.
 TerminalWriteEndsJob ==
-    \A w \in writes : w.kind # "retry" => status \in Terminal
+    \A w \in writes : w.kind \in Terminal => status \in Terminal
 
 LateSlotIsIdle == \A s \in Slots : late[s] => held[s] = 0
 
-\* Only an attempt works, and no transaction holds the row lock over its work.
-WorkHoldsNoLock ==
-    /\ rowLock = None
-    /\ \A s \in Slots : working[s] => held[s] > 0
+\* Only an attempt has a transaction open. Exactly the short ones hold the row
+\* lock, and no other attempt starts meanwhile.
+LockCoversShortWork ==
+    \A s \in Slots :
+        /\ work[s] # "none" => held[s] > 0
+        /\ rowLock = s <=> work[s] = "short"
+        /\ work[s] = "short" => held[s] = attempts
 
 IndInv ==
     /\ TypeInv
@@ -365,7 +393,7 @@ IndInv ==
     /\ AttemptsBounded
     /\ EveryAttemptReceived
     /\ LateSlotIsIdle
-    /\ WorkHoldsNoLock
+    /\ LockCoversShortWork
     /\ TerminalWriteEndsJob
 
 \* Known bad: without TerminalWriteEndsJob the invariant is not inductive, so
@@ -377,7 +405,7 @@ IndInvWeakened ==
     /\ AttemptsBounded
     /\ EveryAttemptReceived
     /\ LateSlotIsIdle
-    /\ WorkHoldsNoLock
+    /\ LockCoversShortWork
 
 \* Every state of the types above that satisfies IndInv.
 IndInit ==
@@ -389,7 +417,7 @@ IndInit ==
     /\ held \in [Slots -> 0..MaxAttempts]
     /\ late \in [Slots -> BOOLEAN]
     /\ rowLock \in Slots \cup {None}
-    /\ working \in [Slots -> BOOLEAN]
+    /\ work \in [Slots -> {"none", "short", "long"}]
     /\ received \in 0..MaxAttempts
     /\ writes \in SUBSET [slot : Slots, attempt : 0..MaxAttempts,
                           latest : 0..MaxAttempts, kind : WriteKinds]
@@ -404,7 +432,7 @@ IndInitWeakened ==
     /\ held \in [Slots -> 0..MaxAttempts]
     /\ late \in [Slots -> BOOLEAN]
     /\ rowLock \in Slots \cup {None}
-    /\ working \in [Slots -> BOOLEAN]
+    /\ work \in [Slots -> {"none", "short", "long"}]
     /\ received \in 0..MaxAttempts
     /\ writes \in SUBSET [slot : Slots, attempt : 0..MaxAttempts,
                           latest : 0..MaxAttempts, kind : WriteKinds]
