@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{pin::pin, sync::Arc, time::Duration};
 
 use baukit_core::clock::Clock;
 use baukit_resilience::Backoff;
@@ -15,15 +15,20 @@ use crate::{
     metrics::{self, Outcome},
 };
 
-use super::{JobCancellation, JobHandler, SharedJitter, WorkerConfig};
+use super::{
+    JobCancellation, JobHandler, SharedJitter, WorkerConfig,
+    unwind::{Panicked, catch_panic},
+};
 
 const HEARTBEATS_PER_LEASE: u32 = 3;
+const PANICKED_LAST_ERROR: &str = "panicked";
 
 /// Shared state every attempt of one runner needs.
 pub(super) struct AttemptContext<H, S, C> {
     pub(super) clock: C,
     pub(super) store: Arc<S>,
     pub(super) handler: Arc<H>,
+    pub(super) job_types: &'static [&'static str],
     pub(super) config: WorkerConfig,
     /// Cancelled when drain begins, by shutdown or by a handler error that
     /// stops the worker; parent of every attempt's cancellation.
@@ -41,11 +46,13 @@ enum AttemptResult {
     Cancelled,
     LeaseLost,
     Interrupted,
+    Panicked,
 }
 
 enum Unsettled {
     LeaseLost,
     Store(StoreError),
+    Panicked,
     Fatal(RunnerError),
 }
 
@@ -93,25 +100,30 @@ async fn process_in_span<H: JobHandler, S: JobStore, C: Clock>(
 ) -> Result<(), RunnerError> {
     let started = Instant::now();
     let cancellation = JobCancellation::new(attempt_lease(context.as_ref(), &job), &context.drain);
-    let result = run_attempt(&context, &job, &cancellation).await;
+    let result = {
+        let attempt = pin!(run_attempt(&context, &job, &cancellation));
+        catch_panic(attempt).await
+    };
+    let result = result.unwrap_or_else(|Panicked| {
+        cancellation.cancel();
+        tracing::error!(job_id = %job.id, job_kind = %job.job_type, job_attempt = job.attempts, "job handler panicked");
+        AttemptResult::Panicked
+    });
     let stops_worker =
         matches!(&result, AttemptResult::Handled(Err(error)) if error.stops_worker());
     let settled = if cancellation.was_completed_in_transaction() {
         Ok(Outcome::Success)
     } else {
-        settle_attempt(&context, &job, result).await
+        catch_panic(pin!(settle_attempt(&context, &job, result)))
+            .await
+            .unwrap_or(Err(Unsettled::Panicked))
     };
     if stops_worker {
         context.drain.cancel();
     }
     match settled {
         Ok(outcome) => {
-            metrics::record(
-                &job.job_type,
-                context.handler.job_types(),
-                outcome,
-                started.elapsed(),
-            );
+            metrics::record(&job.job_type, context.job_types, outcome, started.elapsed());
             Ok(())
         }
         Err(Unsettled::LeaseLost) => {
@@ -121,6 +133,10 @@ async fn process_in_span<H: JobHandler, S: JobStore, C: Clock>(
         }
         Err(Unsettled::Store(error)) => {
             tracing::error!(job_id = %job.id, job_kind = %job.job_type, %error, "job outcome was not recorded; the lease expires and the job is reclaimed");
+            Ok(())
+        }
+        Err(Unsettled::Panicked) => {
+            tracing::error!(job_id = %job.id, job_kind = %job.job_type, "recording the job outcome panicked; an outcome that is not recorded leaves the job to be reclaimed after its lease");
             Ok(())
         }
         Err(Unsettled::Fatal(error)) => Err(error),
@@ -185,6 +201,9 @@ async fn settle_attempt<H: JobHandler, S: JobStore, C: Clock>(
         AttemptResult::TimedOut => {
             record_failure(context, job, &JobError::retryable("job timed out")).await
         }
+        AttemptResult::Panicked => {
+            record_failure(context, job, &JobError::retryable(PANICKED_LAST_ERROR)).await
+        }
         AttemptResult::Handled(Ok(())) => {
             let now = context.clock.now();
             if store.complete(&lease, now).await? {
@@ -226,7 +245,7 @@ async fn defer<H: JobHandler, S: JobStore, C: Clock>(
     job: &ClaimedJob,
     delay: Duration,
 ) -> Result<Outcome, Unsettled> {
-    metrics::record_deferral(&job.job_type, context.handler.job_types());
+    metrics::record_deferral(&job.job_type, context.job_types);
     let reason = if job.deferrals >= context.config.max_deferrals {
         ReleaseReason::DeferredPastCap
     } else {
