@@ -31,7 +31,8 @@ Work through the parts in order. The numbers run through all of them.
      `android-emulator.sh`, `android-host-lock.py`, `android-session.py`, `build-dependencies.sh` and
      `default-build-variant.py`, and the changed `android-adb.py`, `android-broker.sh`, `android-env.sh`,
      `android-sdk.sh`, `build-android.sh`, `build-ios.sh`, `install-maestro.sh`, `local.sh.example`,
-     `run-maestro.sh` and `test_android.py`.
+     `run-maestro.sh` and `test_android.py`. Also the new `mobile/scripts/fresh-start-link.test.mjs`, together with
+     step 28.
    - Strict: `docs/quality-gate.md`, `docs/gate-remote-hosts.md`, and in `scripts/` the files `quality-gate.sh`,
      `gate.py`, `gate.test.py`, `gate_admission.py`, `gate_counts.py`, `gate_counts.test.py`, the new
      `gate_keeper.py` and `gate_keeper.test.py`, `gate_locks.py`, `gate_locks.test.py`, the new `gate_processes.py`
@@ -345,8 +346,19 @@ These steps fail no check when you leave them out, except where the step says so
 
 ### Links and tabs in the mobile app
 
-28. Mobile apps with sign-in: open the link that starts the app. Without this step a link that starts the Android app
-    can end on the start screen, and a link that arrives while nobody is signed in is lost.
+28. Mobile apps: open the link that starts the app, and only once. Without this step a link that starts the Android app
+    can end on the start screen, and a link that arrives while nobody is signed in is lost. Android can also open an old
+    link again after it ended the app in the background, even for the next account.
+
+    All mobile apps:
+    - Copy `mobile/plugins/with-fresh-start-link.cjs` and `mobile/scripts/fresh-start-link.test.mjs`. Add
+      `'./plugins/with-fresh-start-link.cjs'` after `with-data-protection.cjs` in `mobile/app.config.ts` and the test to
+      `test:scripts` in `mobile/package.json`. Then prebuild again.
+    - If the prebuild stops, or you keep your own `mobile/android`, add the import and the two methods of the plugin to
+      your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before `super.onCreate`, and remove the
+      plugin.
+
+    Mobile apps with sign-in:
     - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx` and `session-restore.test.tsx`.
     - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
       another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
@@ -360,6 +372,8 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
+    - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(signedIn)` in `AuthGate`, as in the render. Tests that mock
+      `./sign-in-return` need `useLinkForOneAccount: jest.fn()`.
 
     To check, run `corepack pnpm exec jest src/cold-link src/opened-link src/session-restore src/native-intent`
     in `mobile/`.
