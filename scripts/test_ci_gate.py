@@ -16,6 +16,7 @@ GATE_PY = ROOT / "templates/common/__strict__/scripts/gate.py"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 # Deploy tool steps that run outside the `platform` job, mapped to their CI job.
 OWN_DEPLOY_JOBS = {
+    "trace-e2e": "trace-e2e",
     "platform-e2e": "platform-e2e",
     "platform-e2e-nodes": "platform-e2e-nodes",
     "models-inductive": "models-inductive",
@@ -402,12 +403,19 @@ class CiGateTests(unittest.TestCase):
                 with self.subTest(glob=glob):
                     self.assertEqual("platform-e2e" in tokens, "platform-e2e-nodes" in tokens)
 
+    def test_hosted_ci_runs_every_trace_lane(self):
+        lanes = re.search(r"^        lane: \[(.+)\]$", workflow_jobs()["trace-e2e"], re.M)
+        suite = (ROOT / "scripts/trace_e2e_suite.py").read_text()
+        listed = re.findall(r'^    Lane\(\n        "([^"]+)"', suite, re.M)
+        self.assertEqual(lanes.group(1).split(", "), listed)
+
     def test_plan_job_derives_platform_and_native_flags_from_gate_plan(self):
         plan_body = workflow_jobs()["plan"]
         self.assertIn("sh scripts/ci-gate.sh --tier release --plan --json", plan_body)
         self.assertIn('sh scripts/ci-gate.sh --affected "$base" --plan --json', plan_body)
         self.assertIn('native_android = "native-android" in steps', plan_body)
         self.assertIn('expo_device = "expo-device" in steps', plan_body)
+        self.assertIn('trace_e2e = "trace-e2e" in steps', plan_body)
         self.assertIn('platform_e2e = "platform-e2e" in steps', plan_body)
 
     def test_crate_integration_tests_select_the_rust_lane_not_fixtures_fuzz_or_proofs(self):

@@ -475,9 +475,9 @@ BffSessionFamily trace next to the JobLease ones. The generated realm turns on r
 detection (`revokeRefreshToken`), which is the IdP the model assumes.
 
 `scripts/trace-e2e.sh fixture PARENT NAME` generates that product as `PARENT/NAME` with
-`--backend --worker --web --auth oidc`, linked to this checkout's `rust/` and `typescript/`, and installs
-its web dependencies. It first runs `cargo clean -p baukit-cli` and rebuilds the CLI with an empty
-`RUSTC_WRAPPER`, because a cached CLI build can still embed the old templates.
+`--backend --worker --web --auth oidc`, linked to this checkout's `rust/` and `typescript/`, installs
+its web dependencies and builds `web/dist`, which the Playwright scenarios serve. It builds the CLI with an
+empty `RUSTC_WRAPPER`, because a cached CLI build can still embed the old templates.
 
 `scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against that product: `stack` (the Playwright stack specs),
 `refresh-cancel` (`e2e/faults`: `scripts/idp_delay_proxy.py` holds Keycloak's answer to the first refresh grant for 6 s, past a 3 s API
@@ -504,13 +504,38 @@ create either waits for the subject lock (the fixed design) or commits a `Reques
 the erase holds that lock (F-42), and prints which one it saw. The scenario fails unless collect
 accepts ErasureSaga, SyncPull and JobLease traces. It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
 accepted parts per model and removes the compose project. `REVERT` puts a fixed design back into that
-copy only: `joblease-attempt` (JobLease_current.cfg, F-05), `bff-inline-refresh`
+copy only: `joblease-attempt` (JobLease_current.cfg, F-05, a lease
+without its attempt and a runner without a local lease deadline), `bff-inline-refresh`
 (BffSessionFamily_current.cfg), `erasure-any-not-found` (F-40, a deleter that takes a bare 404 for
 a deleted account) or `erasure-lock-free-guard` (F-42, a request guard that reads the fence without
-the subject lock). Run the two erasure reverts with `delete-during-sync`. Run a scenario with its revert to see the trace rejected. The fixed
-build and each revert compile in their own image target cache (`CARGO_TARGET_CACHE_PREFIX`). Cargo
-judges freshness by file mtime, and the copy keeps the checkout's mtimes, so a fixed build sharing the
-cache a revert just used would ship the reverted crates.
+the subject lock). Each revert belongs to one scenario and one model, which the header of
+`scripts/trace-e2e.sh` lists, and any other pair is a usage error. A revert builds from its own
+`rust-REVERT` and `backend-REVERT` paths, so all variants share one image target cache
+(`CARGO_TARGET_CACHE_PREFIX`) and compile only baukit and the product again.
+
+Each scenario with a fault checks that the fault happened, and fails when it did not. `worker-kill` freezes `w1`
+until it holds a lease before it kills it, then checks that another attempt finished that job.
+`pg-restart` checks that PostgreSQL restarted with jobs still open, `f05` that the first process
+resumed with an attempt it had lost and let it go, `two-workers` that both workers claimed jobs, and `refresh-cancel` and
+`delete-during-sync` that the IdP proxy logged its fault.
+
+The exit status names the result, and the last line repeats it as `result=`:
+
+| Exit | Without a revert | With a revert |
+|---|---|---|
+| 0 | the scenario passed and collect accepted every trace | collect rejected a trace of the revert's model |
+| 1 | the scenario failed or its fault did not happen | the same, and collect rejected no trace |
+| 2 | usage or setup error, or collect gave no verdict | the same |
+| 3 | a model the scenario needs has no accepted trace | the same, and collect rejected no trace |
+| 4 | collect rejected a trace | collect rejected only traces of other models |
+| 5 | not used | the scenario passed and collect accepted every trace |
+
+A failed scenario leaves the service logs and the Playwright report in `OUT`.
+
+The gate step `trace-e2e` runs every scenario but `fixture-gate` and every revert through
+`scripts/trace_e2e_suite.py`, one lane per product, and prints a table. It is a release-only step: every
+release and nightly run has it, and a change to the script, the models, the web e2e templates or the
+traced crates selects it. The logs and traces land in `.ci-gate/trace-e2e/`.
 
 `scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform` added. With
 `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the `PostgresPlatformInbox`
