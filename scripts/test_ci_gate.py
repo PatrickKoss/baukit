@@ -16,6 +16,7 @@ GATE_PY = ROOT / "templates/common/__strict__/scripts/gate.py"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 # Deploy tool steps that run outside the `platform` job, mapped to their CI job.
 OWN_DEPLOY_JOBS = {
+    "trace-e2e": "trace-e2e",
     "platform-e2e": "platform-e2e",
     "platform-e2e-nodes": "platform-e2e-nodes",
     "models-inductive": "models-inductive",
@@ -287,6 +288,18 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("platform-e2e", planned("deploy/chart/baukit-app/values.yaml"))
         self.assertNotIn("platform-e2e", planned("rust/crates/baukit-core/src/lib.rs"))
 
+    def test_what_the_mutants_step_imports_from_the_templates_selects_it(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        shared = gate.shared_paths(settings)
+        for name in ("caught_mutants", "shared_postgres", "mutants_cargo"):
+            path = f"templates/backend/scripts/{name}.py"
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                selection = gate.select([path], settings["quality"]["affected"], shared)
+                names = {item.step.name for item in gate.plan(listed_steps(), selection)}
+                self.assertGreaterEqual(names, {"mutants", "cli-tests"})
+
     def test_policy_changes_select_the_kyverno_lane_and_rebuild_only_what_embeds_them(self):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
@@ -402,12 +415,56 @@ class CiGateTests(unittest.TestCase):
                 with self.subTest(glob=glob):
                     self.assertEqual("platform-e2e" in tokens, "platform-e2e-nodes" in tokens)
 
+    def test_hosted_ci_runs_every_trace_lane(self):
+        lanes = re.search(r"^        lane: \[(.+)\]$", workflow_jobs()["trace-e2e"], re.M)
+        suite = (ROOT / "scripts/trace_e2e_suite.py").read_text()
+        listed = re.findall(r'^    Lane\(\n        "([^"]+)"', suite, re.M)
+        self.assertEqual(lanes.group(1).split(", "), listed)
+
+    def test_the_trace_job_uses_the_toolchain_of_the_other_jobs_and_keeps_its_logs(self):
+        jobs = workflow_jobs()
+        setup = re.compile(r"- uses: (dtolnay/rust-toolchain@\S+).*\n +with:\n +toolchain: (\S+)")
+        self.assertEqual(setup.findall(jobs["trace-e2e"]), setup.findall(jobs["prep-cli"]))
+        # A job at its timeout is cancelled, not failed.
+        upload = jobs["trace-e2e"].split("- name: Upload logs and traces\n")[1]
+        self.assertIn("if: ${{ failure() || cancelled() }}\n", upload)
+
+    def test_every_file_the_trace_scenarios_run_selects_them(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        steps = listed_steps()
+        for path in (
+            "scripts/trace_to_tla.py",
+            "scripts/build-fixture-ts-packages.sh",
+            "scripts/fixture-ts-packages.txt",
+            "rust/crates/baukit-suite/examples/suite_hub_stand_in.rs",
+            "rust/crates/baukit-suite/examples/membership_hub_stand_in.rs",
+            "rust/crates/baukit-jobs/migrations/0001_baukit_jobs.sql",
+            "rust/crates/baukit-trace/src/lib.rs",
+            "templates/backend/__auth__/scripts/pkce-login.py",
+            "templates/backend/backend/Dockerfile.jinja",
+            "templates/backend/compose.yaml",
+            "cli/src/models/mod.rs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).exists())
+                selection = gate.select(
+                    [path],
+                    settings["quality"]["affected"],
+                    gate.shared_paths(settings),
+                    gate.docs_only_paths(settings),
+                )
+                self.assertFalse(selection.full, selection.reasons)
+                planned = {item.step.name for item in gate.plan(steps, selection)}
+                self.assertIn("trace-e2e", planned)
+
     def test_plan_job_derives_platform_and_native_flags_from_gate_plan(self):
         plan_body = workflow_jobs()["plan"]
         self.assertIn("sh scripts/ci-gate.sh --tier release --plan --json", plan_body)
         self.assertIn('sh scripts/ci-gate.sh --affected "$base" --plan --json', plan_body)
         self.assertIn('native_android = "native-android" in steps', plan_body)
         self.assertIn('expo_device = "expo-device" in steps', plan_body)
+        self.assertIn('trace_e2e = "trace-e2e" in steps', plan_body)
         self.assertIn('platform_e2e = "platform-e2e" in steps', plan_body)
 
     def test_crate_integration_tests_select_the_rust_lane_not_fixtures_fuzz_or_proofs(self):

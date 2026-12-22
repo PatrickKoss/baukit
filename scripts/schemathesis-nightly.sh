@@ -148,18 +148,23 @@ compose() {
 }
 
 remove_stack() {
-  status=$?
-  if ! compose down --volumes --remove-orphans; then
+  trap '' HUP INT TERM
+  status=$1
+  if ! in_own_session docker compose --project-name "$project" --file "$fixture/compose.yaml" \
+    --file "$override" down --volumes --remove-orphans; then
     echo "schemathesis-nightly: the compose project $project was not removed" >&2
     [ "$status" -ne 0 ] || status=1
   fi
   rm -f "$override"
+  trap - EXIT
   exit "$status"
 }
 
 run() {
   repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
   cd "$repo_root"
+  # shellcheck source=scripts/own-session.sh
+  . scripts/own-session.sh
   fixture_parent=$repo_root/.generated-fixture/contract-fuzz
   fixture=$fixture_parent/$name
   target=$repo_root/.generated-fixture/target/contract-fuzz
@@ -175,11 +180,12 @@ run() {
     -p "$name-bin" --bin api --bin migrate
 
   override=$(mktemp)
-  project=baukit-contract-fuzz-$$
+  project=baukit-contract-fuzz-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')
   compose_override >"$override"
-  trap remove_stack EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  trap 'remove_stack "$?"' EXIT
+  trap 'remove_stack 129' HUP
+  trap 'remove_stack 130' INT
+  trap 'remove_stack 143' TERM
   compose up --detach --wait postgres redis keycloak fuzz
   compose exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
     --env "BAUKIT_CONTRACT_FUZZ_EXAMPLES=$max_examples" --env "BAUKIT_CONTRACT_FUZZ_PHASES=$phases" \

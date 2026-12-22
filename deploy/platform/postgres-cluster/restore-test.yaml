@@ -176,13 +176,21 @@ spec:
                   restore_cluster="postgres-cluster-restore-test"
                   heartbeat=""
                   cleanup() {
+                    trap '' HUP INT TERM
                     [ -z "${heartbeat}" ] || kill "${heartbeat}" 2>/dev/null || true
                     : > "${WORK_DIR}/restore-done" || true
                     kubectl -n "${POD_NAMESPACE}" delete cluster "${restore_cluster}" \
                       --ignore-not-found=true --wait=false >/dev/null 2>&1 || true
                   }
+                  cleanup_and_exit() {
+                    cleanup
+                    trap - EXIT
+                    exit "$1"
+                  }
                   trap cleanup EXIT
-                  trap 'exit 143' TERM INT
+                  trap 'cleanup_and_exit 129' HUP
+                  trap 'cleanup_and_exit 130' INT
+                  trap 'cleanup_and_exit 143' TERM
                   # A shell runs a trap only after its foreground command, but at once during wait.
                   interruptible() {
                     "$@" &

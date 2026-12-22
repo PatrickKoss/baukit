@@ -7889,7 +7889,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in-ui.yaml
 
-=== 1756 mobile/Makefile
+=== 1985 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -7924,7 +7924,7 @@ e2e-mobile-live: e2e-android-live
 e2e-android:
 	@set -eu; \
 		export BAUKIT_QA_DEVICE_OWNER_PID="$${BAUKIT_QA_DEVICE_OWNER_PID:-$$$$}"; \
-		cleanup() { status=$$1; $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; python3 -c 'import os, signal, sys; os.setsid(); [signal.signal(name, signal.SIG_DFL) for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)]; os.execvp(sys.argv[1], sys.argv[1:])' $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
 		trap 'cleanup "$$?"' EXIT; \
 		trap 'cleanup 129' HUP; \
 		trap 'cleanup 130' INT; \
@@ -7934,7 +7934,7 @@ e2e-android:
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
 		trap 'cleanup "$$?"' EXIT; \
 		trap 'cleanup 129' HUP; \
 		trap 'cleanup 130' INT; \
@@ -9880,7 +9880,7 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_KEYCLOAK_PORT:-18081}:8080'
 
-=== 1201 mobile/scripts/qa/install-maestro.sh
+=== 1409 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
@@ -9902,7 +9902,19 @@ case "${1:-install}" in
 esac
 
 download_dir="$(mktemp -d)"
-trap 'rm -rf "$download_dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$download_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
@@ -14378,7 +14390,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 2199 scripts/check-release.sh
+=== 2455 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
@@ -14407,7 +14419,19 @@ if [[ -z ${BAUKIT_ROOT:-} ]]; then
   if [[ ! -d $BAUKIT_ROOT ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
-    trap 'rm -rf "$staging"' EXIT
+    clean_up() {
+      trap '' HUP INT TERM
+      rm -rf "$staging"
+    }
+    clean_up_and_exit() {
+      clean_up
+      trap - EXIT
+      exit "$1"
+    }
+    trap clean_up EXIT
+    trap 'clean_up_and_exit 129' HUP
+    trap 'clean_up_and_exit 130' INT
+    trap 'clean_up_and_exit 143' TERM
     git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
     require_commit "$staging/checkout" "$published" "the Baukit tag $version"
     python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||
@@ -14871,7 +14895,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1285 scripts/openapi-client.sh
+=== 1249 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
 
@@ -14914,10 +14938,8 @@ for output in $consumers; do
     echo "OpenAPI client generation requires current Node.js LTS with corepack or npx." >&2
     exit 1
   fi
-  marked=$(mktemp)
-  { echo '/** @generated */'; cat "$output"; } >"$marked"
-  cat "$marked" >"$output"
-  rm "$marked"
+  client=$(cat "$output")
+  printf '%s\n' '/** @generated */' "$client" >"$output"
 done
 
 === 328 scripts/openapi.sh
@@ -15339,7 +15361,7 @@ class StartProcessTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2701 scripts/promote.sh
+=== 2911 scripts/promote.sh
 #!/usr/bin/env bash
 # Copies the signed testing pins to deploy/gitops/production after verifying every signature and,
 # with scripts/check-release.sh, every digest the production overlay pins.
@@ -15363,7 +15385,19 @@ production_file=deploy/gitops/production/release.yaml
 source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
-trap gitops_cleanup_key EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  gitops_cleanup_key
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker)
@@ -15502,7 +15536,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3286 scripts/release.sh
+=== 3495 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend and web images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
@@ -15527,7 +15561,20 @@ source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
 attestations=$(mktemp -d)
-trap 'gitops_cleanup_key; rm -rf "$attestations"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  gitops_cleanup_key
+  rm -rf "$attestations"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker trivy)
@@ -15953,7 +16000,7 @@ if __name__ == "__main__":
   ]
 }
 
-=== 1645 scripts/with-loopback-network.sh
+=== 1763 scripts/with-loopback-network.sh
 #!/bin/sh
 set -eu
 
@@ -15962,33 +16009,19 @@ if [ $# -eq 0 ]; then
   exit 64
 fi
 
-if unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child true 2>/dev/null; then
-  exec unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child sh -c '
-    set -e
-    ip link set lo up
-    if ! ip link add online0 type veth peer name online1; then
-      echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
-      exit 69
-    fi
-    ip link set online0 addrgenmode none
-    ip link set online1 addrgenmode none
-    ip link set online1 up
-    ip link set online0 up
-    ip address add 192.0.2.1/32 dev online0
-    ip route add default dev online0
-    ip route add unreachable 0.0.0.0/1
-    ip route add unreachable 128.0.0.0/1
-    exec "$@"
-  ' with-loopback-network "$@"
-fi
-
-if ! unshare --user --map-root-user --net true 2>/dev/null; then
-  echo "with-loopback-network.sh: unprivileged user and network namespaces are unavailable" >&2
-  exit 69
-fi
-
-exec unshare --user --map-root-user --net sh -c '
+# A network namespace does not cover Unix sockets, so nss-resolve and nscd would look names up on the
+# host. The mount namespace leaves only sources that read this machine or use its own network.
+prepare=$(
+  cat <<'PREPARE'
   set -e
+  hosts_only=$(sed "s/^[[:space:]]*hosts:.*/hosts: files myhostname dns/" /etc/nsswitch.conf 2>/dev/null) || hosts_only=
+  if [ -n "$hosts_only" ]; then
+    mount -t tmpfs tmpfs /tmp
+    printf "%s\n" "$hosts_only" >/tmp/nsswitch.conf
+    mount --bind /tmp/nsswitch.conf /etc/nsswitch.conf
+    umount /tmp
+  fi
+  [ ! -d /run/nscd ] || mount -t tmpfs tmpfs /run/nscd
   ip link set lo up
   if ! ip link add online0 type veth peer name online1; then
     echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
@@ -16003,7 +16036,20 @@ exec unshare --user --map-root-user --net sh -c '
   ip route add unreachable 0.0.0.0/1
   ip route add unreachable 128.0.0.0/1
   exec "$@"
-' with-loopback-network "$@"
+PREPARE
+)
+
+if unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child true 2>/dev/null; then
+  exec unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child \
+    sh -c "$prepare" with-loopback-network "$@"
+fi
+
+if ! unshare --user --map-root-user --net --mount true 2>/dev/null; then
+  echo "with-loopback-network.sh: unprivileged user and network namespaces are unavailable" >&2
+  exit 69
+fi
+
+exec unshare --user --map-root-user --net --mount sh -c "$prepare" with-loopback-network "$@"
 
 === 437 web/.env.example
 # vite dev and vite preview serve /runtime-config.json from these values. The image reads the same
@@ -16564,7 +16610,7 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
-=== 1409 web/e2e/faults/refresh-cancel.spec.ts
+=== 2102 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
@@ -16573,10 +16619,16 @@ import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
 // request timeout the trace run sets, shorter than the 10 s IdP timeout.
 const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
+// The detached refresh stored the new token by then, so the first reload is signed in. The wait is for an
+// inline refresh. The deadline cuts it off after the IdP rotated, and its reservation makes every other
+// refresh answer 503 until 10 s after the first of them. The next one then sends the old refresh token.
+const RESERVATION_LAPSE_MS = 30_000;
+const RELOAD_INTERVAL_MS = 5_000;
 
 test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
   page,
 }) => {
+  test.setTimeout(IDP_HOLD_MS + COMMIT_SETTLE_MS + RESERVATION_LAPSE_MS + 30_000);
   const user = await signInNewUser(page);
 
   const refreshOutcomes: string[] = [];
@@ -16595,7 +16647,11 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   expect(refreshOutcomes).toHaveLength(1);
   expect(['503', 'failed']).toContain(refreshOutcomes[0]);
 
-  await page.reload();
+  await expect(async () => {
+    const refreshed = page.waitForResponse(refreshUrl);
+    await page.reload();
+    expect((await refreshed).status()).not.toBe(503);
+  }).toPass({ intervals: [RELOAD_INTERVAL_MS], timeout: RESERVATION_LAPSE_MS });
   await expect(signedIn(page, user)).toBeVisible();
 });
 

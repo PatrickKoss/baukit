@@ -5829,7 +5829,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 2199 scripts/check-release.sh
+=== 2455 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
@@ -5858,7 +5858,19 @@ if [[ -z ${BAUKIT_ROOT:-} ]]; then
   if [[ ! -d $BAUKIT_ROOT ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
-    trap 'rm -rf "$staging"' EXIT
+    clean_up() {
+      trap '' HUP INT TERM
+      rm -rf "$staging"
+    }
+    clean_up_and_exit() {
+      clean_up
+      trap - EXIT
+      exit "$1"
+    }
+    trap clean_up EXIT
+    trap 'clean_up_and_exit 129' HUP
+    trap 'clean_up_and_exit 130' INT
+    trap 'clean_up_and_exit 143' TERM
     git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
     require_commit "$staging/checkout" "$published" "the Baukit tag $version"
     python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||
@@ -6215,7 +6227,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1193 scripts/openapi-client.sh
+=== 1157 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
 
@@ -6258,10 +6270,8 @@ for output in $consumers; do
     echo "OpenAPI client generation requires current Node.js LTS with corepack or npx." >&2
     exit 1
   fi
-  marked=$(mktemp)
-  { echo '/** @generated */'; cat "$output"; } >"$marked"
-  cat "$marked" >"$output"
-  rm "$marked"
+  client=$(cat "$output")
+  printf '%s\n' '/** @generated */' "$client" >"$output"
 done
 
 === 328 scripts/openapi.sh
@@ -6589,7 +6599,7 @@ class StartProcessTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2701 scripts/promote.sh
+=== 2911 scripts/promote.sh
 #!/usr/bin/env bash
 # Copies the signed testing pins to deploy/gitops/production after verifying every signature and,
 # with scripts/check-release.sh, every digest the production overlay pins.
@@ -6613,7 +6623,19 @@ production_file=deploy/gitops/production/release.yaml
 source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
-trap gitops_cleanup_key EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  gitops_cleanup_key
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker)
@@ -6752,7 +6774,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3092 scripts/release.sh
+=== 3301 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
@@ -6777,7 +6799,20 @@ source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
 attestations=$(mktemp -d)
-trap 'gitops_cleanup_key; rm -rf "$attestations"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  gitops_cleanup_key
+  rm -rf "$attestations"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker trivy)

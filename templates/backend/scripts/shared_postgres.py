@@ -27,7 +27,8 @@ class SharedServer:
     """Starts a holder command on first use and stops it on exit.
 
     The holder prints what the tests need and removes its server when its stdin closes, which also
-    happens when this process is killed.
+    happens when this process is killed. The exit sends SIGTERM first, because a signal after the
+    end of stdin can interrupt the removal.
     """
 
     def __init__(self, holder: list[str], cwd: Path, name: str) -> None:
@@ -44,9 +45,9 @@ class SharedServer:
     def __exit__(self, *_: object) -> None:
         if self.holder is None:
             return
+        self.holder.terminate()
         with contextlib.suppress(OSError):
             self.holder.stdin.close()
-        self.holder.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.holder.wait(STOP_SECONDS)
         self.holder.stdout.close()

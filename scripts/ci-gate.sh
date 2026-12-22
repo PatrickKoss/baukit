@@ -89,6 +89,7 @@ vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 platform-e2e-nodes platform-e2e-nodes - selected -
+trace-e2e trace-e2e fixture-ts-packages,fixture-cli selected -
 release-diff release-diff - selected -
 STEPS
 }
@@ -241,6 +242,22 @@ step_platform_e2e_nodes() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize
   ./deploy/platform/e2e/run.sh --three-nodes
   count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e-nodes}/chainsaw-report.xml"
+}
+# The lanes run side by side, so the packages and the CLI they share are built once before them.
+step_trace_e2e() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  typescript_built fixture-ts-packages
+  cli_built fixture-cli
+  if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
+    corepack pnpm --dir typescript install --frozen-lockfile
+    scripts/build-fixture-ts-packages.sh
+  fi
+  if [ "${BAUKIT_CLI_BUILT:-0}" != 1 ]; then
+    cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  fi
+  counted env BAUKIT_TYPESCRIPT_BUILT=1 BAUKIT_CLI="$repository_root/cli/target/debug/baukit" \
+    python3 scripts/trace_e2e_suite.py --work .generated-fixture/trace-e2e --out .ci-gate/trace-e2e \
+    ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
 }
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy

@@ -36,6 +36,7 @@ mod dev_ports;
 mod docs_reference;
 mod doctor_mcp_mount;
 mod doctor_waivers;
+mod doctor_work_folders;
 mod evidence;
 #[cfg(unix)]
 mod extension_points;

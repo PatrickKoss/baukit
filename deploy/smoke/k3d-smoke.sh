@@ -3,6 +3,8 @@ set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 deploy_root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
+# shellcheck source=scripts/own-session.sh
+. "$deploy_root/../scripts/own-session.sh"
 chart=${BAUKIT_SMOKE_CHART:-$deploy_root/chart/baukit-app}
 registry_mirrors=$deploy_root/platform/registry-mirrors.sh
 observability_chart=${BAUKIT_SMOKE_OBSERVABILITY_CHART:-$deploy_root/observability}
@@ -47,24 +49,29 @@ api_forward_pid=""
 api_ops_forward_pid=""
 worker_ops_forward_pid=""
 
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    for pid in "$worker_ops_forward_pid" "$api_ops_forward_pid" "$api_forward_pid"; do
+clean_up() {
+    trap '' HUP INT TERM
+    for pid in "$worker_ops_forward_pid" "$api_ops_forward_pid" "$api_forward_pid" "${!:-}"; do
         if [ -n "$pid" ]; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
         fi
     done
     if [ "$created_cluster" = true ]; then
-        bash -c '. "$1" && registry_mirrors_detach "$2"' registry_mirrors_detach \
-            "$registry_mirrors" "k3d-$cluster_name" || true
-        k3d cluster delete "$cluster_name" >/dev/null 2>&1 || true
+        in_own_session bash "$registry_mirrors" detach "k3d-$cluster_name" || true
+        in_own_session k3d cluster delete "$cluster_name" >/dev/null 2>&1 || true
     fi
-    rm -r -- "$temporary_dir"
-    exit "$status"
+    rm -rf -- "$temporary_dir"
 }
-trap cleanup EXIT INT TERM
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 for command_name in curl docker helm k3d kubectl python3; do
     command -v "$command_name" >/dev/null 2>&1 || {

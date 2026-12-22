@@ -227,11 +227,12 @@ fn a_rejected_part_fails_with_its_file_line_and_event() -> Result<()> {
         out.join("JobLease/y.ndjson").display()
     );
     assert!(stdout.contains(&failure), "{stdout}");
-    assert!(stdout.contains("event: Bad"), "{stdout}");
-    assert!(
-        !stdout.contains("z.ndjson"),
-        "only the first rejected file: {stdout}"
+    let second = format!(
+        "FAIL  {}: expected accepted, got rejected at line 2",
+        out.join("JobLease/z.ndjson").display()
     );
+    assert!(stdout.contains(&second), "every rejected file: {stdout}");
+    assert_eq!(stdout.matches("event: Bad").count(), 2, "{stdout}");
     Ok(())
 }
 

@@ -215,9 +215,10 @@ const FAKE_MUTANTS_CARGO: &str = r#"#!/bin/sh
 [ "$*" != "mutants --version" ] || exit 0
 echo "tests with $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$DOCKER_CALLS"
 while [ "$1" != --output ]; do shift; done
-mkdir -p "$2/mutants.out"
-echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "CaughtMutant"}]}' \
-  > "$2/mutants.out/outcomes.json"
+mkdir -p "$2/mutants.out/log"
+echo 'error: mismatched types' > "$2/mutants.out/log/a.log"
+echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "Unviable",
+  "log_path": "log/a.log"}]}' > "$2/mutants.out/outcomes.json"
 "#;
 
 #[test]
@@ -256,5 +257,55 @@ fn the_strict_mutation_run_shares_one_postgres_server_and_removes_it() -> anyhow
         std::fs::read_to_string(calls)?,
         "run\ntests with postgres://postgres:postgres@127.0.0.1:54321/postgres\nremoved\n"
     );
+    Ok(())
+}
+
+const SIGNAL_AT: &str = r#"#!/bin/sh
+echo command >> "$COMMANDS"
+[ "$(wc -l < "$COMMANDS")" -ne "$STOP_AT" ] || kill -TERM "$PPID"
+"#;
+
+/// The shell traces each command it runs, and the trace prompt sends the signal, so each signal
+/// arrives at a known command.
+#[test]
+fn a_signal_at_any_command_leaves_no_test_server() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Backend], None))?;
+    let tools = parent.path().join("tools");
+    std::fs::create_dir(&tools)?;
+    for (name, body) in [("docker", FAKE_MUTANTS_DOCKER), ("signal_at", SIGNAL_AT)] {
+        std::fs::write(tools.join(name), body)?;
+        std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755))?;
+    }
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH")?);
+    let docker_calls_with_a_signal_at = |stop_at: usize| -> anyhow::Result<(String, usize)> {
+        let run = tempfile::tempdir()?;
+        let (calls, commands) = (run.path().join("calls"), run.path().join("commands"));
+        std::fs::write(&calls, "")?;
+        Command::new("sh")
+            .args(["-x", "scripts/quality-gate.sh", "--test-postgres"])
+            .current_dir(&root)
+            .stdin(std::process::Stdio::null())
+            .env("PATH", &path)
+            .env("PS4", "$(signal_at)")
+            .env("DOCKER_CALLS", &calls)
+            .env("COMMANDS", &commands)
+            .env("STOP_AT", stop_at.to_string())
+            .output()?;
+        let traced = std::fs::read_to_string(commands)?.lines().count();
+        Ok((std::fs::read_to_string(calls)?, traced))
+    };
+
+    let (calls, commands) = docker_calls_with_a_signal_at(0)?;
+    assert_eq!(calls, "run\nremoved\n");
+    for stop_at in 1..=commands {
+        let (calls, _) = docker_calls_with_a_signal_at(stop_at)?;
+        assert!(
+            calls.is_empty() || calls.ends_with("removed\n"),
+            "SIGTERM at command {stop_at} of {commands}: {calls:?}"
+        );
+    }
     Ok(())
 }

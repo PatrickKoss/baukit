@@ -1292,7 +1292,10 @@ echo finished >> "$EVENTS"
             self.tools / "make",
             r"""
 case "$*" in
-  *qa-android-down*) exit "${DOWN_STATUS:-0}" ;;
+  *qa-android-down*)
+    python3 -c 'import signal, sys; sys.exit(signal.getsignal(15) == signal.SIG_IGN)' || exit 5
+    exit "${DOWN_STATUS:-0}"
+    ;;
   *e2e-android-live*) exit "${FLOW_STATUS:-0}" ;;
 esac
 """,

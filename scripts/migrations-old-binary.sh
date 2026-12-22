@@ -9,6 +9,8 @@ set -eu
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 
 tests=$(python3 -c '
 import tomllib
@@ -32,16 +34,28 @@ scratch=$(mktemp -d)
 worktree=$scratch/release
 fifo=$scratch/stdin
 mkfifo "$fifo"
-cleanup() {
-  exec 3>&- 2>/dev/null || true
-  git worktree remove --force "$worktree" 2>/dev/null || true
+clean_up() {
+  trap '' HUP INT TERM
+  if [ -n "${!:-}" ]; then
+    kill "$!" 2>/dev/null || true
+    wait "$!" 2>/dev/null || true
+  fi
+  in_own_session git worktree remove --force "$worktree" 2>/dev/null || true
   rm -rf "$scratch"
 }
-trap cleanup EXIT INT TERM
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
-python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" &
-exec 3>"$fifo"
+exec 3<>"$fifo"
+python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" 3>&- &
 while [ ! -s "$scratch/url" ]; do
   kill -0 "$!" 2>/dev/null || { echo "migrations-old-binary: migrating HEAD failed" >&2; exit 1; }
   sleep 1

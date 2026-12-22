@@ -26,11 +26,25 @@ streams_per_connection=100
 sibling_interval_seconds=0.2
 
 dir=$(mktemp -d)
-metrics_pf=
-trap 'kill $metrics_pf 2>/dev/null || true; rm -rf "$dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  local running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
+  wait 2>/dev/null || true
+  rm -rf "$dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 kubectl -n traefik port-forward deploy/traefik :9100 >"$dir/metrics-pf.log" 2>&1 &
-metrics_pf=$!
 deadline=$(($(date +%s) + 30))
 until metrics_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/metrics-pf.log" | head -n 1) &&
   [ -n "$metrics_port" ]; do

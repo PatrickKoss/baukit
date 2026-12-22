@@ -45,6 +45,8 @@ type HubError = Box<dyn Error + Send + Sync>;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// `scripts/trace-e2e.sh` looks for this line as the proof of the fault.
+const FAULT: &str = "the removal arrived while the hub read was in flight";
 const STUDIO: Uuid = Uuid::from_u128(0x0a);
 const ATELIER: Uuid = Uuid::from_u128(0x0b);
 
@@ -225,6 +227,9 @@ async fn removal_during_a_read(
     let delivered = product
         .deliver(STUDIO, &subject, ("removed", "member"), clock)
         .await;
+    if delivered.is_ok() {
+        writeln!(std::io::stdout().lock(), "{FAULT}")?;
+    }
     hub.gate.notify_one();
     let overtaken = read.await??;
     delivered?;

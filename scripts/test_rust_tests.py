@@ -324,7 +324,10 @@ class RustTestsScriptTests(unittest.TestCase):
             with self.subTest(script=script):
                 if self.log.exists():
                     self.log.unlink()
-                caller = f"set -eu; . {script}; trap {remover} EXIT; {starter} caller {name}"
+                caller = (
+                    f"set -eu; . scripts/own-session.sh; . {script}; "
+                    f"trap {remover} EXIT; {starter} caller {name}"
+                )
                 result = run_process(
                     ["sh", "-c", caller],
                     cwd=ROOT,
@@ -369,7 +372,8 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertIsNotNone(real_curl)
         (self.bin_directory / "curl").unlink()
         caller = (
-            "set -eu; . scripts/nextest-keycloak.sh; trap remove_shared_keycloak EXIT; "
+            "set -eu; . scripts/own-session.sh; . scripts/nextest-keycloak.sh; "
+            "trap remove_shared_keycloak EXIT; "
             "shared_keycloak_ready_attempts=5; start_shared_keycloak caller test-kc; "
             'printf "%s %s %s\\n" "$BAUKIT_TEST_KEYCLOAK_URL" '
             '"$BAUKIT_TEST_KEYCLOAK_ADMIN_USERNAME" "$BAUKIT_TEST_KEYCLOAK_ADMIN_PASSWORD"'
