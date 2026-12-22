@@ -3,6 +3,8 @@
 #   models/<Name>/<Name>.cfg          must pass (fixed design)
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
 #   models/<Name>/<Name>_*_fixed.cfg  must pass (more fixed-design settings)
+# TLC's exit status has to agree with its output, so a run that crashes or cannot
+# parse a spec is neither a pass nor a violation.
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
 # lib/ (shared trace modules), smoke/ (the trace-check smoke spec) and tools/
 # (the trace batch runner) hold no models; models/trace-check.sh runs the trace specs.
@@ -39,6 +41,9 @@ tlc_cap=${TLC_WORKERS:-$budget}
 if [ "$tlc_cap" -gt "$budget" ]; then
     tlc_cap=$budget
 fi
+
+safety_violation=12
+liveness_violation=13
 
 tab=$(printf '\t')
 scratch=$(mktemp -d)
@@ -82,12 +87,17 @@ tlc() {
     (
         cd "$dir"
         exec java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$tmp_dir" -cp "$jar" tlc2.TLC \
-            -workers "$tlc_workers" -deadlock -cleanup -metadir "$state_dir" \
+            -workers "$tlc_workers" -deadlock -cleanup -noGenerateSpecTE -metadir "$state_dir" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 &
     child_pid=$!
-    wait "$child_pid" || true
+    tlc_status=0
+    wait "$child_pid" || tlc_status=$?
     child_pid=''
+}
+
+violation_status() {
+    [ "$1" -eq "$safety_violation" ] || [ "$1" -eq "$liveness_violation" ]
 }
 
 summary() {
@@ -106,23 +116,23 @@ run_job() {
         tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers" -Xmx2g
     fi
     if [ "$expect" = pass ]; then
-        if grep -q 'No error has been found' "$log"; then
+        if [ "$tlc_status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
             printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
             printf 'pass\n' >"$scratch/job-$idx.status"
         else
             {
-                printf 'FAIL  %s/%s expected pass: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                printf 'FAIL  %s/%s expected pass: %s(TLC exited %s)\n' "$spec" "$cfg" "$(summary "$log")" "$tlc_status"
                 tail -n 40 "$log"
             } >"$out"
             printf 'fail\n' >"$scratch/job-$idx.status"
         fi
     else
-        if grep -qE 'is violated|was violated|were violated' "$log"; then
+        if violation_status "$tlc_status" && grep -qE 'is violated|was violated|were violated' "$log"; then
             printf 'ok    %s/%s (expected violation): %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
             printf 'pass\n' >"$scratch/job-$idx.status"
         else
             {
-                printf 'FAIL  %s/%s expected violation: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                printf 'FAIL  %s/%s expected violation: %s(TLC exited %s)\n' "$spec" "$cfg" "$(summary "$log")" "$tlc_status"
                 tail -n 40 "$log"
             } >"$out"
             printf 'fail\n' >"$scratch/job-$idx.status"
