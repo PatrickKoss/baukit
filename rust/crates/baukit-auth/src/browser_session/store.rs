@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::crypto::SealedTokens;
 use answers::PostgresAnswers;
-use pooled_transaction::PooledTransaction;
+use pooled_transaction::{PooledTransaction, SILENT_BACKEND};
 use session_locks::{lock_sessions, try_lock_sessions};
 
 mod answers;
@@ -348,7 +348,11 @@ impl SessionStore for PostgresSessionStore {
         access: &SessionAccess,
         backend: Backend,
     ) -> Result<PostgresSessionTransaction, sqlx::Error> {
-        let mut open = PooledTransaction::given_up_on_drop(self.pool.acquire().await?, backend);
+        let mut open = PooledTransaction::given_up_on_drop(
+            self.pool.acquire().await?,
+            backend,
+            SILENT_BACKEND,
+        );
         open.begin().await?;
         open.connection()?
             .execute("SET LOCAL lock_timeout = '3s'")

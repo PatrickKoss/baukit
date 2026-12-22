@@ -201,7 +201,9 @@ Users still sign in again in these cases:
   binary does it with `state.pending_rotations().stored()`.
 - The database is away for more than 5 minutes after the refresh, or goes away more than twice while a
   request of the session waits.
-- One instance alone cannot reach the database while others can. They take it for dead.
+- One instance alone cannot reach the database while others can. They take it for dead. The same happens
+  to an instance whose round trip to the database takes 500 milliseconds or more. Stay below 100, so that it
+  can also open a new connection in time.
 - Its pool has a single connection, or product queries hold every connection of the pool. The owner needs
   one to answer.
 - The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
@@ -213,7 +215,7 @@ connections on it keeps one of them for that, unless `with_max_concurrent_refres
 a smaller pool it borrows one, and a query of your product waits for a connection for a second at most. With a
 single connection it waits for as long as a refresh takes, with its call to the IdP.
 
-When a commit hangs without an end, a process with a pool of 10 leaves at most 17 more server connections
+When a commit hangs without an end, a process with a pool of 10 leaves at most 18 more server connections
 behind, so size `max_connections` of PostgreSQL for that.
 
 ### Chart values

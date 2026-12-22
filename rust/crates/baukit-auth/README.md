@@ -767,8 +767,8 @@ session's token while that row stands:
   seconds, and an attempt that hangs costs its connection: it leaves the pool,
   and the background closes it once PostgreSQL answers. Until then it counts
   against the turns below, so a commit that hangs for ever cannot collect
-  connections. With a pool of 10, a process leaves at most 17 behind: two per
-  turn, and three of the answers below.
+  connections. With a pool of 10, a process leaves at most 18 behind: two per
+  turn, and four of the answers below.
 - An error that another attempt cannot help, such as a violated constraint, ends
   the attempts. The process keeps at most 256 tokens for the background and
   drops the ones above that with an error in the log. The browser still has the
@@ -777,8 +777,11 @@ session's token while that row stands:
   answers `503` with `Retry-After: 1`. The browser keeps its cookie.
 - While a process waits to store tokens, a task withdraws the challenges of its
   reservations once a second, within a second each time. In a pool of 5 or more
-  it keeps a connection for that. In a smaller one it takes a connection each
-  time and gives it back.
+  it keeps a connection for that, and one round trip to the database is an
+  answer. In a smaller one it borrows a connection each time, which takes a
+  second round trip. When product queries make it wait for more than a second,
+  it gives up and asks the pool again as the last in the queue, so a small pool
+  that is busy for long can keep it from answering.
 - A request that waited for a second in vain challenges the reservation, and
   the requests after it look whether the owner answered. A look counts for at
   most 1.6 seconds, however long ago the last one was. So the 10 seconds of a
@@ -787,7 +790,11 @@ session's token while that row stands:
   the user signs in again. If that call did not reach the IdP, the first owner
   gets its reservation back and can still store its token.
 - An owner stops answering when its process is gone, when it dropped the token,
-  or when it alone cannot reach the database.
+  or when it alone cannot reach the database in time. A round trip between them
+  may take 400 milliseconds on an open connection, and none answers at 500. A
+  new connection takes the owner four round trips more, and TCP and TLS add
+  theirs. So once the database closed all its connections, an owner more than
+  about 100 milliseconds away answers only after another query opened one.
 - `BrowserSessionState::pending_rotations()` returns a handle whose `stored()`
   waits until the running refreshes ended and their tokens are stored. Await it
   on shutdown for as long as the drain allows, at the same time as the
@@ -813,7 +820,7 @@ A live owner keeps its session through two outages of any length while requests
 wait for it, if the pool has two or more connections. It answers at most 1.3
 seconds and one round with the database after that is back, and the challenge
 stands two such gaps. These cases can still sign a user out: a third outage, an
-owner that alone cannot reach the database, product queries that hold every
+owner that alone cannot reach the database in time, product queries that hold every
 connection of the pool, a pool of one connection, a network that drops several
 idle connections of the pool without a reset, and a failover to an asynchronous
 replica that loses the reservation or the token.

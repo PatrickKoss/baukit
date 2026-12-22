@@ -1,5 +1,7 @@
 //! What an instance does about the challenges of its reservations.
 
+use std::sync::atomic::AtomicU64;
+
 use sqlx::PgPool;
 
 use super::{
@@ -255,6 +257,43 @@ async fn a_refresh_that_never_gets_its_locks_gives_back_only_a_reservation_of_it
     Ok(())
 }
 
+/// The commit that replaces the reservation of another request gets an error and arrives later.
+#[tokio::test(start_paused = true)]
+async fn a_takeover_whose_commit_arrives_after_its_error_keeps_its_reservation() -> TestResult {
+    let site = Site::in_memory().await?;
+    let other = site.peer(0)?;
+    let cookie = site.sign_in(None).await?;
+    cut_off(&site, &cookie).await?;
+    let earlier = reservation(&site).await?;
+    look_until_it_lapses(&other, &cookie, 2).await?;
+    other.store.late_reservations.store(1, Ordering::SeqCst);
+    let (status, _) = other.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    sleep(Duration::from_secs(10)).await;
+
+    let later = reservation(&site).await?;
+    assert_ne!(later.secret_hash, earlier.secret_hash, "the commit arrived");
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_answers_do_not_delay_the_next_ones() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    site.fail_commits(usize::MAX);
+    site.store.slow_answers.store(true, Ordering::SeqCst);
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    site.store.answers.store(0, Ordering::SeqCst);
+
+    sleep(Duration::from_secs(20)).await;
+
+    let answers = site.store.answers.load(Ordering::SeqCst);
+    assert!((19..=21).contains(&answers), "{answers}");
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_reservation_whose_commit_arrives_after_its_error_goes() -> TestResult {
     let site = Site::in_memory().await?;
@@ -500,6 +539,96 @@ async fn answers_that_hang_make_room_for_others() -> TestResult {
     .await?;
     assert_eq!(is_challenged(&pool, &claims[MAX_ANSWERS]).await?, None);
     drop(gate);
+    Ok(())
+}
+
+/// Where to reach the database when each round trip takes `delay` milliseconds.
+async fn slow_link(url: &str, delay: Arc<AtomicU64>) -> Result<String, TestError> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let mut url: url::Url = url.parse()?;
+    let host = url.host_str().ok_or("the host")?;
+    let database = format!("{host}:{}", url.port().ok_or("the port")?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    url.set_host(Some("127.0.0.1"))?;
+    let port = listener.local_addr()?.port();
+    url.set_port(Some(port)).map_err(|()| "the port")?;
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let (database, delay) = (database.clone(), Arc::clone(&delay));
+            tokio::spawn(async move {
+                let server = tokio::net::TcpStream::connect(database).await?;
+                let (mut requests, mut replies) = client.into_split();
+                let (mut answers, mut statements) = server.into_split();
+                let slowly = async {
+                    let mut buffer = vec![0; 65_536];
+                    loop {
+                        let read = requests.read(&mut buffer).await?;
+                        if read == 0 {
+                            return Ok(());
+                        }
+                        sleep(Duration::from_millis(delay.load(Ordering::SeqCst))).await;
+                        statements.write_all(&buffer[..read]).await?;
+                    }
+                };
+                tokio::select! {
+                    ended = slowly => ended,
+                    ended = tokio::io::copy(&mut answers, &mut replies) => ended.map(drop),
+                }
+            });
+        }
+    });
+    Ok(url.into())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_owner_far_from_the_database_answers() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let expiry = Timestamp::from_second(4_000_000_000)?;
+    for (keeps_connection, round_trip) in [(true, 500), (false, 200)] {
+        let delay = Arc::<AtomicU64>::default();
+        let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+        let far = pool_of(1, &url).await?;
+        let store = postgres_store(&far).await?;
+        let mut answers = store.answers(share(keeps_connection));
+        store.answer(&mut answers, &[], &[]).await?;
+        delay.store(round_trip, Ordering::SeqCst);
+        for _ in 0..5 {
+            let claim = challenged(&pool, expiry).await?;
+            store
+                .answer(&mut answers, std::slice::from_ref(&claim), &[])
+                .await?;
+            assert_eq!(is_challenged(&pool, &claim).await?, Some(false));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_kept_connection_that_stays_silent_costs_no_round() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let delay = Arc::<AtomicU64>::default();
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let store = postgres_store(&pool_of(2, &url).await?).await?;
+    let mut answers = store.answers(share(true));
+    store.answer(&mut answers, &[], &[]).await?;
+    let claim = challenged(&pool, Timestamp::from_second(4_000_000_000)?).await?;
+    let claims = std::slice::from_ref(&claim);
+
+    delay.store(Duration::from_hours(1).as_secs() * 1_000, Ordering::SeqCst);
+    let (answered, ()) = tokio::join!(store.answer(&mut answers, claims, &[]), async {
+        sleep(Duration::from_millis(100)).await;
+        delay.store(0, Ordering::SeqCst);
+    });
+
+    answered?;
+    assert_eq!(is_challenged(&pool, &claim).await?, Some(false));
     Ok(())
 }
 

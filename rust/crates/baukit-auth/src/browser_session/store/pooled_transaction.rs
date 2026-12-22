@@ -6,7 +6,7 @@ use tracing::{Instrument as _, Span};
 
 /// How long a connection without an answer counts as one the database still works on. A backend
 /// that hangs or whose network is gone may stay for longer, and nothing tells.
-const SILENT_BACKEND: Duration = Duration::from_mins(15);
+pub(super) const SILENT_BACKEND: Duration = Duration::from_mins(15);
 
 /// Counts a connection until the database is done with it, also after the pool forgot it.
 pub(in crate::browser_session) type Backend = Arc<OwnedSemaphorePermit>;
@@ -39,7 +39,7 @@ impl PooledTransaction {
         }
     }
 
-    /// A drop closes the connection, for a transaction that the database may not have begun.
+    /// A drop closes the connection, for one that may be dead.
     pub(super) const fn closed_on_drop(connection: PoolConnection<Postgres>) -> Self {
         Self {
             connection: Some(connection),
@@ -47,21 +47,16 @@ impl PooledTransaction {
         }
     }
 
-    /// From now on a drop leaves the `backend` taken until the database is done with the
-    /// connection, or was `silent` for that long.
-    pub(super) fn count_after_drop(&mut self, backend: Backend, silent: Duration) {
-        self.on_drop = OnDrop::CloseAfterAnswer(backend, silent);
-    }
-
     /// A drop frees the connection's place in the pool at once. The `backend` counts it until the
-    /// database is done with it.
+    /// database is done with it, or was `silent` for that long.
     pub(super) const fn given_up_on_drop(
         connection: PoolConnection<Postgres>,
         backend: Backend,
+        silent: Duration,
     ) -> Self {
         Self {
             connection: Some(connection),
-            on_drop: OnDrop::CloseAfterAnswer(backend, SILENT_BACKEND),
+            on_drop: OnDrop::CloseAfterAnswer(backend, silent),
         }
     }
 
@@ -88,6 +83,11 @@ impl PooledTransaction {
         statement: &'static str,
     ) -> Result<PoolConnection<Postgres>, sqlx::Error> {
         self.connection()?.execute(statement).await?;
+        self.ended()
+    }
+
+    /// Gives the connection back after statements that ended the transaction themselves.
+    pub(super) fn ended(mut self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
         self.connection.take().ok_or(sqlx::Error::PoolClosed)
     }
 }

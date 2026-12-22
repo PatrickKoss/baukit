@@ -21,8 +21,9 @@ const BACKENDS_PER_TURN: usize = 2;
 /// The most rotated refresh tokens that wait in memory for the database at the same time.
 pub(crate) const MAX_LATE_STORES: u32 = 256;
 
-/// The answers to challenges that the database works on at the same time. An outage leaves at most
-/// one of them silent, so an instance still answers after two outages.
+/// The answers on borrowed connections that the database works on at the same time. An outage leaves
+/// at most one of them silent, so an instance still answers after two outages. The kept connection
+/// may be dead, so it does not count.
 pub(crate) const MAX_ANSWERS: usize = 3;
 
 /// Bounds the session requests that hold a database connection while they wait for something else.

@@ -10,6 +10,9 @@ use super::{
 /// Less than one attempt may take, and more than a browser waits.
 pub(super) const SLOW_COMMIT: Duration = Duration::from_secs(9);
 
+/// Nearly as long as an answer may take.
+const SLOW_ANSWER: Duration = Duration::from_millis(900);
+
 /// How long a commit whose answer got lost still takes.
 const LATE_COMMIT: Duration = Duration::from_millis(5_500);
 
@@ -26,6 +29,10 @@ pub(super) struct MemoryStore {
     pub(super) slow_commits: Arc<AtomicUsize>,
     /// Fails that many answers to challenges.
     pub(super) failing_answers: AtomicUsize,
+    /// Counts the answers to challenges.
+    pub(super) answers: AtomicUsize,
+    /// Takes [`SLOW_ANSWER`] for each answer to challenges while set.
+    pub(super) slow_answers: AtomicBool,
     /// Panics in that many answers to challenges.
     pub(super) panicking_answers: AtomicUsize,
     /// Fails that many times to take the locks for the owner of a reservation.
@@ -76,6 +83,8 @@ impl MemoryStore {
             hanging_commits: Arc::default(),
             slow_commits: Arc::default(),
             failing_answers: AtomicUsize::default(),
+            answers: AtomicUsize::default(),
+            slow_answers: AtomicBool::default(),
             panicking_answers: AtomicUsize::default(),
             failing_holds: AtomicUsize::default(),
             late_reservations: Arc::default(),
@@ -168,6 +177,10 @@ impl SessionStore for MemoryStore {
         released: &[Claim],
     ) -> Result<Vec<Uuid>, sqlx::Error> {
         assert!(!take_one(&self.panicking_answers), "the test asked for it");
+        self.answers.fetch_add(1, Ordering::SeqCst);
+        if self.slow_answers.load(Ordering::SeqCst) {
+            tokio::time::sleep(SLOW_ANSWER).await;
+        }
         let _connection = self.connection().await?;
         if take_one(&self.failing_answers) {
             return Err(sqlx::Error::PoolTimedOut);
