@@ -1,0 +1,272 @@
+# Settings of `baukit check`
+
+`baukit check` reads its settings from `baukit-check.toml` at the checked root. The file is optional, and
+without it every default below applies. An unknown key, a value of the wrong type or a file size limit above
+its default is a config error with exit code 2.
+
+The [CLI reference](cli.md#baukit-check) says what each check looks for. This page says how to set it.
+
+## When a finding is false
+
+First show that it is false. Read what the rule protects, then name the fact in your code that makes the
+finding wrong. "The check is too strict" is no such fact. "One process writes this table, and the chart runs
+it with one replica" is one.
+
+Then pick the first of these that fits:
+
+1. A key that tells the check what it cannot know, such as `patterns.global-tables` for a table without owners.
+2. A waiver with a reason. It covers one finding, and it fails once that finding is gone.
+3. An excluded path, for code that is not yours, such as a vendored directory.
+4. `level = "report"` for a rule or a check, for the time you need to fix many findings.
+
+Coding agents may do 1 and 2 when they can show that the finding is false, and they name the entry in their
+final message. An excluded path, a lower level or a higher limit needs a yes from a person. If a rule is wrong
+for every product, open an issue in baukit too, because each waiver hides the bug in one repository only.
+
+## Settings that checks share
+
+`protocols` takes these keys. Write its name in place of `<check>`. The other checks have only the keys in
+their own section below.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `<check>.level` | `"enforce"` | `"enforce"` fails on a finding. `"report"` prints findings as `note:` lines and passes. `"off"` skips the check. |
+| `<check>.level-reason` | none | Why the level is lower. Without it the lower level is a finding and has no effect. |
+| `<check>.rules.<rule>.level` | the level of the check | The same three levels for one rule. It wins over the level of the check, so a rule on `"enforce"` still fails when the check is `"off"`. |
+| `<check>.rules.<rule>.reason` | none | Why the level of the rule is lower. Without it the lower level is a finding and has no effect. |
+| `<check>.exclude[].paths` | required | A glob from the checked root. `*` stays within one directory, `**` crosses them. |
+| `<check>.exclude[].reason` | none | Why the check does not apply there. An entry without one is a finding and excludes nothing. |
+| `<check>.waivers[].rule` | required | The rule whose finding you accept. |
+| `<check>.waivers[].reason` | none | Why the finding is false. A waiver without one is a finding and waives nothing. |
+
+A waiver also names its target with a key of the check, for example `table` for
+[`protocols`](#protocols).
+
+- Exceptions must stay in use. A waiver that matches no finding fails, and so does an `exclude` entry that
+  hides nothing. The check does not test the waivers of a rule on `"off"`, nor any `exclude` entry while a
+  rule is `"off"`.
+- Mistakes in the settings fail on every level: an unknown rule, a missing reason, a waiver that is out of use.
+- An excluded file is still read. A finding goes away only when all its places are excluded, so a table that
+  two crates write stays a finding until you exclude both.
+- The summary counts what you turned down, for example
+  `protocols: 2 waived, 1 path excluded, 1 rule on report`.
+
+Start with the whole check on `report`, then enforce it rule by rule:
+
+```toml
+[protocols]
+level = "report"
+level-reason = "First run after the upgrade, the findings are in issue 42."
+exclude = [{ paths = "vendor/**", reason = "Copied from upstream, which tests it." }]
+
+[protocols.rules]
+proto-ts-weblock = { level = "enforce" }
+```
+
+## `file-size`
+
+The section is `file_size`, with an underscore.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `file_size.rust-max-lines` | `1000` | The most lines of a Rust file. A value above the default is a config error. |
+| `file_size.ts-max-lines` | `500` | The most lines of a TypeScript file. A value above the default is a config error. |
+| `file_size.allowlist.<path>` | none | The line count of a file that is over the limit. The file may shrink but not grow. The entry fails when the file is gone or within the limit. |
+
+```toml
+[file_size]
+rust-max-lines = 800
+
+[file_size.allowlist]
+"src/legacy.rs" = 1240
+```
+
+## `suppressions`
+
+Each key is the number of suppressions of one kind that the repository may hold. A kind you leave out may
+occur 0 times. `baukit check suppressions --update` lowers each number to the current count and never raises one.
+
+| Key | Default | What it counts |
+| --- | --- | --- |
+| `suppressions.max.rust-allow` | `0` | `#[allow(...)]` |
+| `suppressions.max.rust-expect` | `0` | `#[expect(...)]` |
+| `suppressions.max.eslint-disable` | `0` | `eslint-disable` comments |
+| `suppressions.max.ast-grep-ignore` | `0` | `ast-grep-ignore` comments |
+| `suppressions.max.ts-expect-error` | `0` | `@ts-expect-error` |
+| `suppressions.max.ts-ignore` | `0` | `@ts-ignore`, which also fails by itself |
+| `suppressions.max.prettier-ignore` | `0` | `prettier-ignore` comments |
+| `suppressions.max.noqa` | `0` | `# noqa` |
+| `suppressions.max.type-ignore` | `0` | `# type: ignore` |
+| `suppressions.max.nosec` | `0` | `# nosec` |
+| `suppressions.max.shellcheck-disable` | `0` | `# shellcheck disable=` |
+| `suppressions.max.nolint` | `0` | `//nolint` in Go |
+
+The check ignores a kind it does not know, so a misspelled one leaves the real kind at 0.
+[`lint/README.md`](../../lint/README.md) shows the reason that each form needs.
+
+```toml
+[suppressions.max]
+rust-expect = 3
+noqa = 1
+```
+
+## `patterns`
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `patterns.adapter-crates` | `[]` | Directories under `backend/crates/` that hold adapters. `rust-ambient-time-rng` skips them. A directory that does not exist is a finding. |
+| `patterns.global-tables.<table>` | none | The reason why the rows of a table have no owner. `rust-sql-unscoped-by-id` skips queries on it. An entry without a reason, or one that no query needs, is a finding. |
+
+```toml
+[patterns]
+adapter-crates = ["shop-bank-client"]
+
+[patterns.global-tables]
+currencies = "Reference data that every user reads."
+```
+
+## `protocols`
+
+It takes the [shared settings](#settings-that-checks-share) and these:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `protocols.lease-columns` | `[]` | More column names that `proto-sql-lease` treats as a lease. |
+| `protocols.waivers[].table` | none | The target for `proto-sql-lease`, `proto-sql-claim` and `proto-sql-monotonic`. |
+| `protocols.waivers[].function` | none | The target for `proto-sql-foreign-lease`, `proto-ts-weblock` and `proto-ts-broadcast`, as `path#function`. |
+| `protocols.waivers[].protocol` | none | The target for `proto-register`, the `name` of an entry in `models/protocols.toml`. |
+
+```toml
+[protocols]
+lease-columns = ["held_until"]
+
+[[protocols.waivers]]
+rule = "proto-sql-lease"
+table = "seats"
+reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
+```
+
+## `maintenance`
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `maintenance.unpurged-tables.<table>` | none | The reason why expired rows of a table stay. An entry without a reason, or one the check does not need, is a finding. |
+
+```toml
+[maintenance.unpurged-tables]
+invoices = "Tax law asks for ten years."
+```
+
+## `security`
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `security.env-secrets.<path>` | none | The reason why a manifest passes secrets through the environment. An entry without a reason, or one for a manifest that passes none, is a finding. |
+
+```toml
+[security.env-secrets]
+"deploy/jobs/import.yaml" = "The vendor image reads its key only from the environment."
+```
+
+## `observability`, `runbooks` and `operability`
+
+These checks read `[observability]`. Without the section `observability` prints a note, and it fails when the
+repository emits metrics.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `observability.dashboards` | `[]` | Dashboard JSON files, or directories that hold them. |
+| `observability.rules` | `[]` | Files with alert and recording rules, or directories that hold them. |
+| `observability.sources` | `[]` | Directories whose Rust code emits metrics. An empty list reads every Rust file. |
+| `observability.metrics` | `[]` | Files that list further metrics, in the format of `check-metric-names.py --allowlist`. |
+| `observability.datasource-uids` | `[]` | Datasource uids that a dashboard may name instead of a variable. It also holds for the packs. |
+| `observability.metric-prefix` | none | The prefix that every metric from `sources` needs. |
+| `observability.runbooks` | none | The directory with one `<slug>.md` per alert. |
+| `observability.runbook-rules` | `[]` | Rule files that are not PromQL, such as Loki rules, whose alerts need runbooks. |
+| `observability.packs[].dashboards` | `[]` | As above, for a pack that is checked against its own metrics only. |
+| `observability.packs[].rules` | `[]` | As above, for the pack. |
+| `observability.packs[].metrics` | `[]` | As above, for the pack. |
+| `observability.packs[].catalog` | `true` | Whether the pack may use the metrics of baukit. |
+| `observability.packs[].runbooks` | none | As above, for the pack. |
+| `observability.packs[].runbook-rules` | `[]` | As above, for the pack. |
+
+```toml
+[observability]
+dashboards = ["deploy/observability/dashboards"]
+rules = ["deploy/observability/rules"]
+sources = ["backend/crates"]
+metric-prefix = "shop_"
+runbooks = "docs/runbooks"
+
+[[observability.packs]]
+dashboards = ["deploy/postgres/dashboards"]
+metrics = ["deploy/postgres/metrics.txt"]
+catalog = false
+```
+
+## `docs`
+
+The check runs only in a product, which has a `baukit.toml`.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `docs.max-lines` | `400` | The most lines of a doc. |
+| `docs.waivers[].path` | required | The file that the finding names. |
+| `docs.waivers[].kind` | required | The kind of the finding: `unindexed`, `adr`, `plan`, `plan-reference`, `tracker`, `status-log`, `stale-version`, `length`, `home-path` or `threat-model-todo`. |
+| `docs.waivers[].reason` | none | Why the finding is accepted. A waiver without one is a finding and waives nothing. |
+
+A waiver that matches no finding is a finding too.
+
+```toml
+[docs]
+max-lines = 300
+
+[[docs.waivers]]
+path = "docs/api/events.md"
+kind = "unindexed"
+reason = "Read by the event schema generator, not by people."
+```
+
+## `mutants`
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `mutants.max-excludes` | `0` | How many `exclude_re` and `exclude_globs` entries the cargo-mutants configs may hold together. |
+
+```toml
+[mutants]
+max-excludes = 2
+```
+
+## `policy`
+
+`baukit policy check` reads the same section.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `policy.sibling-values` | `[]` | Top-level keys of `deploy/values.yaml` that belong to another chart than `baukit-app`. |
+| `policy.non-tenant-namespaces` | `[]` | Namespaces in `deploy/gitops` that are no tenants. The tenant policies skip them with a note. |
+
+```toml
+[policy]
+sibling-values = ["suite"]
+non-tenant-namespaces = ["devices"]
+```
+
+## Settings in `baukit.toml`
+
+Some checks also read the product manifest. The [manifest reference](manifest.md) has the defaults and the
+rules for each key.
+
+| Setting | Check | What it changes |
+| --- | --- | --- |
+| `[proofs.caps]` | `proofs` | How many proofs of each kind a product may hold. A higher number needs `reason`. |
+| `[release] live` | `docs`, `data-inventory` | `true` turns on the findings that only matter once users are on the product. |
+| `[quality] docs_policy` | `docs` | `"enforce"` adds the check to the gate and to CI. |
+
+## Reference
+
+- [The baukit CLI](cli.md#baukit-check)
+- [Quality gates](quality-gates.md)
+- [`baukit.toml` reference](manifest.md)
+- [`lint/README.md`](../../lint/README.md)

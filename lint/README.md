@@ -284,7 +284,8 @@ Lines marked `note:` never fail the run.
 
 ## `baukit-check.toml`
 
-Optional, at the checked root. Limits may only go down; a higher value is a config error.
+Optional, at the checked root. Limits may only go down; a higher file size limit is a config error.
+[Settings of `baukit check`](../docs/guide/check-settings.md) lists every key with its default.
 
 ```toml
 [file_size]

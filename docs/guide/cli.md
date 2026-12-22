@@ -473,8 +473,9 @@ A waiver without a reason, or with a blank one, is a finding and waives nothing.
 matches no finding is a finding too, so waivers go when the file does. An unknown `kind` is a
 config error.
 
-`lint/README.md` documents `baukit-check.toml`, every suppression key and the bulk-suppression
-forms. The [quality gates guide](quality-gates.md) shows where the gate runs these rules.
+[Settings of `baukit check`](check-settings.md) lists every key of `baukit-check.toml` with its default, and
+says what to do when a finding is false. `lint/README.md` documents every suppression key and the
+bulk-suppression forms. The [quality gates guide](quality-gates.md) shows where the gate runs these rules.
 
 ### Fixes
 
