@@ -244,6 +244,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
         workers: int = 1,
         timeout: int = 60,
         classes_dir: Path | None = None,
+        worker_jvm_opts: tuple[str, ...] = (),
     ) -> None:
         assert TLA2TOOLS_JAR is not None
         manifest = work_root / "manifest.tsv"
@@ -273,6 +274,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 str(work_root / "workers"),
                 "--worker-jvm-opt",
                 "-XX:TieredStopAtLevel=1",
+                *(arg for opt in worker_jvm_opts for arg in ("--worker-jvm-opt", opt)),
             ],
             capture_output=True,
             text=True,
@@ -328,6 +330,24 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 self.assertNotEqual(code, 0, f"{job_id} unexpectedly returned 0:\n{log_text}")
                 self.assertIn("Invariant TraceIncomplete is violated", log_text, job_id)
             self.assertEqual(len(pids), 1, f"expected 1 persistent worker JVM, saw PIDs {pids}")
+
+    def test_a_warning_from_the_worker_jvm_does_not_replace_its_handshake(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            counter = MODELS / "smoke/Counter"
+            row, log_file, result_file = self._prepare_trace_job(
+                work, "j1", counter, counter / "traces/counts_after_reset.ndjson"
+            )
+            new_size_above_heap = ("-Xmx128m", "-XX:MaxNewSize=256m")
+
+            self._run_batch_manifest(work, [row], worker_jvm_opts=new_size_above_heap)
+
+            self._read_result(result_file)
+            self.assertIn(
+                "Invariant TraceIncomplete is violated", log_file.read_text(encoding="utf-8")
+            )
+            stderr = "".join(p.read_text() for p in (work / "workers").rglob("worker.stderr.log"))
+            self.assertIn("MaxNewSize", stderr)
 
     def test_corrupted_trace_fails_with_path_and_tlc_diagnostic(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
