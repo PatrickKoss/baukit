@@ -148,6 +148,29 @@ fn doctor_checks_the_api_port_on_the_service_that_owns_its_network() -> anyhow::
 }
 
 #[test]
+fn compose_services_listen_on_the_declared_container_ports() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = options(parent.path());
+    let root = generate_new(&options)?;
+    let manifest = root.join("baukit.toml");
+    let source = fs::read_to_string(&manifest)?
+        + "\n[ports]\napi = { host = 8080, container = 8000 }\nops = { host = 9090, container = 9000 }\n";
+    fs::write(&manifest, source)?;
+    for relative in ["Makefile", "compose.yaml", "deploy/values.yaml"] {
+        fs::remove_file(root.join(relative))?;
+    }
+    generate_new(&options)?;
+
+    let compose = fs::read_to_string(root.join("compose.yaml"))?;
+    assert_eq!(compose.matches("__HTTP__PORT: \"8000\"").count(), 2);
+    assert_eq!(compose.matches("__OPS__PORT: \"9000\"").count(), 2);
+    assert!(compose.contains("- \"8080:8000\""));
+    assert!(compose.contains("- \"127.0.0.1:9090:9000\""));
+    doctor(&root)?;
+    Ok(())
+}
+
+#[test]
 fn doctor_rejects_drift_in_every_web_port_consumer() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = parent.path();
