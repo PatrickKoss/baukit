@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;
+use serde::Deserialize;
 
-use super::{CheckContext, Finding, Rule, relative, walk};
+use super::{CheckContext, Finding, Rule, exceptions::Section, relative, walk};
 use crate::doctor_layout::module_directory;
 
 mod actions;
@@ -22,6 +24,52 @@ const TS_PACKAGE: &str = "@baukit/trace-validation";
 const TS_EMIT: &str = ".emit(";
 const TS_TRACE_RUN: &str = "new TraceRun(";
 const TS_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
+
+/// A model or an event without a line in the traces of a test run. `baukit models coverage` runs it.
+pub const TRACE_COVERAGE: &str = "trace-coverage";
+
+/// `[models]` in `baukit-check.toml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ModelsSection {}
+
+impl Section for ModelsSection {
+    const CHECK: &'static str = MODELS_DIR;
+    const RULES: &'static [&'static str] = &[TRACE_COVERAGE];
+    type Target = ModelTarget;
+}
+
+/// A whole model, or one event of its trace spec.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelTarget {
+    pub model: String,
+    pub event: Option<String>,
+}
+
+impl ModelTarget {
+    pub fn model(name: &str) -> Self {
+        Self {
+            model: name.to_owned(),
+            event: None,
+        }
+    }
+
+    pub fn event(model: &str, event: String) -> Self {
+        Self {
+            model: model.to_owned(),
+            event: Some(event),
+        }
+    }
+}
+
+impl fmt::Display for ModelTarget {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.event {
+            Some(event) => write!(formatter, "`{}: {event}`", self.model),
+            None => write!(formatter, "model `{}`", self.model),
+        }
+    }
+}
 
 /// Every model with a `models/<Name>/<Name>Trace.tla` has code that emits its events and a
 /// test that writes its traces, the trace spec and the code agree on the event names, and every

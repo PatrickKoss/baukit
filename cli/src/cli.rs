@@ -196,6 +196,16 @@ pub enum ModelsCommand {
         #[arg(long)]
         mutants: bool,
     },
+    /// Name every model, and every event of its trace spec, that no trace line under DIR has.
+    /// Exits 1 on a gap that `[models]` in baukit-check.toml does not waive, 2 when it cannot run.
+    Coverage {
+        /// Directory a test run wrote its NDJSON trace files into (BAUKIT_TRACE_DIR).
+        #[arg(value_name = "DIR")]
+        traces: PathBuf,
+        /// The repository root.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
     /// List, per model and SMT check, the commits since its `Synced:` sha that touched the files it
     /// guards or emits trace events from. A report: it always exits 0 once the history is readable.
     Stale {

@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail};
 
 use super::{
     CollectReport, TraceLine, check_golden,
+    coverage::unseen_events,
     declaration::{DECLARATION, Declaration, PairedTest, RunUnit},
     merge::find_traces,
     mutants, projection, run_trace_script,
@@ -22,7 +23,7 @@ use super::{
     tlc::Fetch,
     write_part,
 };
-use crate::check::{CheckOptions, CheckRequest, run_check, trace_spec_events};
+use crate::check::{CheckOptions, CheckRequest, run_check};
 
 const TRACE_DIR_VARIABLE: &str = "BAUKIT_TRACE_DIR";
 const COUNTS_VARIABLE: &str = "BAUKIT_GATE_COUNTS";
@@ -195,16 +196,16 @@ fn runs(traces: &Path, unit: RunUnit) -> Result<BTreeMap<PathBuf, Vec<TraceLine>
         .collect()
 }
 
-/// Events the trace spec maps that no paired test wrote.
+/// A note with the events of the trace spec that no paired test wrote.
 fn unseen(models: &Path, model: &str, seen: &BTreeSet<String>) -> Result<Option<String>> {
-    let path = models.join(model).join(format!("{model}Trace.tla"));
-    let Ok(spec) = fs::read_to_string(&path) else {
+    if !models
+        .join(model)
+        .join(format!("{model}Trace.tla"))
+        .is_file()
+    {
         return Ok(None);
-    };
-    let missing: Vec<String> = trace_spec_events(&spec)
-        .into_iter()
-        .filter(|event| !seen.contains(event))
-        .collect();
+    }
+    let missing = unseen_events(models, model, seen)?;
     Ok((!missing.is_empty()).then(|| {
         format!(
             "{model}: no paired test wrote the events {}",
@@ -226,7 +227,7 @@ fn check_event_names(root: &Path) -> Result<CollectReport> {
 }
 
 /// The models with a `<Name>Trace.tla`.
-fn traced_models(models: &Path) -> Result<Vec<String>> {
+pub(super) fn traced_models(models: &Path) -> Result<Vec<String>> {
     let mut names = model_names(models)?;
     names.retain(|name| models.join(name).join(format!("{name}Trace.tla")).is_file());
     Ok(names)
