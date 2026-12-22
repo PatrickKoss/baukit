@@ -11,9 +11,11 @@
 - When a sign-in of the PWA stopped, for example by a reload, the account from before stays signed in and the app says "Sign-in did not finish. Sign in again." on the sign-in screen and above the tabs.
 - In QA builds, an account that signs in while the old session is still being cleared stays signed in.
 - When the local data cannot be opened, a retry button opens it again.
+- A link that starts the Android app opens its screen after the app restored the session, also when Android reports the link late. Before, the app could open the start screen. Copy the new `mobile/src/opened-link.ts`, `opened-link.test.ts` and `cold-link.test.tsx`, and take `mobile/src/sign-in-return.ts`, `session-restore.test.tsx` and `mobile/app/+native-intent.ts` from a fresh render. If your `redirectSystemPath` handles more links, keep that code in `redirectPath` and call `rememberStartLink` and `rememberLaterLink` as the template does. Android calls `redirectPath` again for a late link, so it must not have side effects. If your start screen `/` redirects to another screen, a late link does not open. List each screen that a link opens in `LINKABLE_ROUTES` of `mobile/src/routes.ts`.
 
 ### Changed
 
+- In the native app, a link that arrives while nobody is signed in opens its screen after the next sign-in. Before, the app opened the start screen. The app uses a link once, keeps only its path, and only in memory. A sign-out, an account deletion and an expired session drop it, so the next account starts on the start screen. When the sign-in screen also has a `returnTo`, the newer of the two wins. The Expo web build still opens the start screen. The files are those of the link entry under Fixed.
 - Requests are bound to the confirmed profile and unbound in the tick in which the session changes. New text `status.accountChanged` (en, de).
 - A failed sign-out shows an error and keeps the account, its data and its preferences.
 - A running sign-out shows a status text and disables the button and the menu entry. Two clicks in the same moment send one sign-out. New texts `signingOut`, `finishingSignIn` and `signInStopped` (en, de) in `settings/copy.ts`.
@@ -21,6 +23,7 @@
 - These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
   - Mobile, in `mobile/app/`: `_layout.tsx`, `(auth)/sign-in.tsx`, `(tabs)/_layout.tsx`, `(tabs)/index.tsx`, `(tabs)/profile.tsx`. In `mobile/src/`: `api-session.ts`, `auth.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`, `next-account.ts`, `preference-sign-out.ts`, `profile-failure.tsx`, `profile-menu.tsx`, `server-profile.ts`, `settings/copy.ts`, `localization/en.ts`, `localization/de.ts`, `sign-in/port.ts`, `sign-in/qa-bootstrap.ts`, and `sign-in/browser-client.ts` when the product has it.
   - Mobile tests, in `mobile/src/`: `account-erasure.test.tsx`, `api-account-switch.test.ts`, `api-session.test.ts`, `authenticated-api.test.ts`, `authenticated-layout.test.tsx`, `local-data-blocked.test.tsx`, `local-data.test.tsx`, `oidc-auth.test.tsx`, `preference-sign-out.test.ts`, `profile-navigation.test.tsx`, `server-profile.test.tsx`, `sign-in-layout.test.tsx`, `tab-layout.test.tsx`, `sign-in/qa-bootstrap.test.ts`, with Clerk also `sign-in/production.test.tsx`, and `sign-in/browser-client.test.ts` and `web-sign-in-return.test.tsx` when the product has them.
+  - `mobile/docs/local-data-retention.md`, which says whose data is deleted after `profile_erased`.
 
 ## [0.51.3] - 2026-12-20
 

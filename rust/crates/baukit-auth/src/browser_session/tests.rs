@@ -1252,7 +1252,7 @@ async fn exchange_records_one_login_per_issued_session() -> TestResult {
 
 #[path = "memory_store_tests.rs"]
 mod memory_store;
-use memory_store::{MemoryStore, connection_pool};
+use memory_store::MemoryStore;
 
 #[path = "pending_rotation_tests.rs"]
 mod pending_rotation;

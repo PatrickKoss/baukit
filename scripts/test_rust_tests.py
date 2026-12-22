@@ -39,6 +39,7 @@ case "$1" in
       8080/tcp) echo "127.0.0.1:${FAKE_KEYCLOAK_PORT:-58080}" ;;
       *) echo 127.0.0.1:55432 ;;
     esac ;;
+  inspect) echo "${FAKE_CONTAINER_RUNNING:-true}" ;;
 esac
 """
 
@@ -389,6 +390,24 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), f"http://127.0.0.1:{port} admin baukit-test-admin")
         self.assertGreaterEqual(attempts["count"], ready_on_attempt)
         self.assertEqual(self.logged()[-1], "rm --force --volumes test-kc")
+
+    def test_a_shared_keycloak_that_exits_is_given_up_at_once(self):
+        caller = ". scripts/nextest-keycloak.sh; start_shared_keycloak caller test-kc"
+        result = run_process(
+            ["sh", "-c", caller],
+            cwd=ROOT,
+            env={
+                **self.environment,
+                "FAKE_CURL_STATUS": "7",
+                "FAKE_CONTAINER_RUNNING": "false",
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("never became ready, running=false", result.stderr)
+        self.assertEqual(sum(line.startswith("curl ") for line in self.logged()), 1)
 
     def test_a_different_nextest_version_is_refused_before_docker(self):
         result = self.run_script(FAKE_NEXTEST_VERSION="0.0.1")

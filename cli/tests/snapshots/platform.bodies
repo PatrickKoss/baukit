@@ -6338,7 +6338,7 @@ fn a_drain_shorter_than_the_release_reserve_is_rejected() {
     assert!(worker_drain_budget(worker.release_reserve, &worker).is_err());
 }
 
-=== 1533 backend/tests/worker_process.rs
+=== 1536 backend/tests/worker_process.rs
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
@@ -6357,7 +6357,7 @@ async fn worker_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<()
     )
     .await?;
     let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let ops = free_loopback_address()?;
+    let ops = free_loopback_address(&[])?;
     let workdir = tempfile::tempdir()?;
     let env = [
         (config_env("DATABASE__URL"), database_url.to_owned()),
@@ -7867,7 +7867,7 @@ export default library({
   "users": ["test"]
 }
 
-=== 2773 keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js
+=== 2806 keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js
 (() => {
   const STATE_PATTERN = /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
   const MODE_NAMES = { d: 'dark', l: 'light', s: 'system' };
@@ -7946,6 +7946,7 @@ export default library({
   const mode = MODE_NAMES[modeCode];
   if (mode === 'system') return;
   root.dataset.baukitTheme = mode;
+  root.style.colorScheme = mode;
   pinDarkMode(root, mode === 'dark');
 })();
 
@@ -7961,9 +7962,9 @@ loginAccountTitle=Neutral overlay sign in
   --baukit-accessible-test-overlay: loaded;
 }
 
-=== 48 keycloak/themes/baukit-accessible-test/login/theme.properties
+=== 63 keycloak/themes/baukit-accessible-test/login/theme.properties
 parent=baukit-accessible
-styles=css/fixture.css
+styles=css/styles.css css/fixture.css
 
 === 472 limits.json
 {
@@ -10462,7 +10463,7 @@ const apiStubs: Plugin = {
 
 export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
 
-=== 2102 web/e2e/faults/refresh-cancel.spec.ts
+=== 2240 web/e2e/faults/refresh-cancel.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
@@ -10473,9 +10474,11 @@ const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
 // The detached refresh stored the new token by then, so the first reload is signed in. The wait is for an
 // inline refresh. The deadline cuts it off after the IdP rotated, and its reservation makes every other
-// refresh answer 503 until 10 s after the first of them. The next one then sends the old refresh token.
+// refresh answer 503 while it stands. It lapses after 10 s without an answer from its owner, and each
+// refresh counts at most 1.6 s of them, so the page has to keep asking for about 14 s. The next refresh
+// then sends the old refresh token.
 const RESERVATION_LAPSE_MS = 30_000;
-const RELOAD_INTERVAL_MS = 5_000;
+const RELOAD_INTERVAL_MS = 250;
 
 test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
   page,

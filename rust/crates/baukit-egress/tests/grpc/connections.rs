@@ -4,7 +4,7 @@ use baukit_egress::{
     AddressPolicy, AllowedEndpoint, DestinationRejection, EgressError, EgressOptions,
     EgressTransport, GuardedGrpcChannel, HostAllowlist, StaticResolver, UnrecordedReason,
 };
-use tokio::net::TcpListener;
+use baukit_test::RefusingPort;
 use tonic::Code;
 
 use super::support::{
@@ -26,10 +26,8 @@ async fn unary_calls_share_one_connection() {
 
 #[tokio::test]
 async fn a_channel_builds_while_the_server_is_down_and_connects_later() {
-    let listener = TcpListener::bind((LOOPBACK, 0)).await.expect("bind");
-    let port = listener.local_addr().expect("address").port();
-    drop(listener);
-    let channel = channel(url(&format!("http://{HOST}:{port}")), loopback());
+    let closed = RefusingPort::new().expect("a free port");
+    let channel = channel(url(&format!("http://{HOST}:{}", closed.port())), loopback());
 
     let down = unary(&channel, ECHO, "x")
         .await

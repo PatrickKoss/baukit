@@ -408,11 +408,12 @@ async function assertPinnedDarkAppearance(page) {
     await page.evaluate(() => ({
       dark: document.documentElement.classList.contains('pf-v5-theme-dark'),
       theme: document.documentElement.dataset.baukitTheme,
+      colorScheme: getComputedStyle(document.documentElement).colorScheme,
       primary: getComputedStyle(document.documentElement)
         .getPropertyValue('--baukit-auth-primary')
         .trim(),
     })),
-    { dark: true, theme: 'dark', primary: '#1E1B4B' },
+    { dark: true, theme: 'dark', colorScheme: 'dark', primary: '#1E1B4B' },
   );
 }
 

@@ -40,6 +40,8 @@ public final class TraceBatchRunner {
     private static final int TIMEOUT_EXIT_CODE = 124;
     private static final int WORKER_STARTUP_TIMEOUT_SECONDS = 30;
     private static final String READY_PREFIX = "READY\t";
+    private static final List<String> JVM_WARNINGS_TO_STDERR =
+            List.of("-Xlog:disable", "-Xlog:all=warning:stderr");
     private static final String DONE_PREFIX = "DONE\t";
 
     private TraceBatchRunner() {}
@@ -359,6 +361,7 @@ public final class TraceBatchRunner {
 
         List<String> cmd = new ArrayList<>();
         cmd.add(config.javaBin);
+        cmd.addAll(JVM_WARNINGS_TO_STDERR);
         cmd.add("-XX:+UseParallelGC");
         cmd.addAll(config.workerJvmOpts);
         cmd.add("-Djava.io.tmpdir=" + tmpDir);

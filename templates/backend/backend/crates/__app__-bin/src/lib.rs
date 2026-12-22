@@ -59,7 +59,7 @@ mod data_keys;
 mod identity;
 mod identity_readiness;
 pub use browser_session::{
-    BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
+    BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
 pub use consent::ConsentConfig;
 pub use data_keys::{
@@ -707,6 +707,15 @@ fn local_backend_auth() -> baukit_auth::client_auth::ClientAuth {
     }
 }
 
+const REFUSED_KEYCLOAK_ADMIN: &str = "account deletion refuses its settings: \
+    auth.identity_admin_base_url must be an HTTPS URL, or HTTP on a loopback host in the local \
+    environment, without credentials, query or fragment, and auth.identity_admin_realm, \
+    auth.audience and auth.identity_admin_client_auth must name a client with a credential";
+const REFUSED_PROVIDER_API: &str = "account deletion refuses its settings: \
+    auth.identity_admin_base_url must be an HTTPS URL, or HTTP on a loopback host in the local \
+    environment, without credentials, query or fragment, and \
+    auth.identity_admin_client_secret must not be empty";
+
 /// The account deleter that `identity_erasure` gives the API and the deletion jobs.
 pub fn identity_deleter(
     auth: &AuthConfig,
@@ -737,14 +746,17 @@ pub fn identity_deleter(
                     .or_else(|| local.then(local_backend_auth))
                     .ok_or("auth.identity_admin_client_auth is required for identity erasure")?,
                 allow_local_http: local,
-            })?,
+            })
+            .map_err(|_| REFUSED_KEYCLOAK_ADMIN)?,
         ),
-        AuthProvider::Clerk => {
-            IdentityDeleter::Clerk(baukit_erasure::ClerkAccountDeleter::new(api_config()?)?)
-        }
-        AuthProvider::Workos => {
-            IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
-        }
+        AuthProvider::Clerk => IdentityDeleter::Clerk(
+            baukit_erasure::ClerkAccountDeleter::new(api_config()?)
+                .map_err(|_| REFUSED_PROVIDER_API)?,
+        ),
+        AuthProvider::Workos => IdentityDeleter::WorkOs(
+            baukit_erasure::WorkOsAccountDeleter::new(api_config()?)
+                .map_err(|_| REFUSED_PROVIDER_API)?,
+        ),
     })
 }
 

@@ -2,24 +2,47 @@
 
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit};
 
-use super::{super::store::TimedRow, *};
+use super::{
+    super::store::{AnswerShare, Backend, Claim, TimedRow},
+    *,
+};
 
-/// Less than one attempt may take, and with a hanging one before it more than a browser waits.
-pub(super) const SLOW_COMMIT: Duration = Duration::from_secs(4);
+/// Less than one attempt may take, and more than a browser waits.
+pub(super) const SLOW_COMMIT: Duration = Duration::from_secs(9);
+
+/// Nearly as long as an answer may take.
+const SLOW_ANSWER: Duration = Duration::from_millis(900);
+
+/// How long a commit whose answer got lost still takes.
+const LATE_COMMIT: Duration = Duration::from_millis(5_500);
 
 /// Sessions in memory. One transaction runs at a time, which stands for the locks.
 pub(super) struct MemoryStore {
     pub(super) rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
     /// Fails that many commits of a new session row.
     pub(super) failing_commits: Arc<AtomicUsize>,
+    /// Fails that many reads of the row of a cookie.
+    pub(super) failing_reads: Arc<AtomicUsize>,
     /// Reports that many commits of a new session row as failed although they go through.
     pub(super) lost_commits: Arc<AtomicUsize>,
     /// Never answers that many commits of a new session row, and does not store them either.
     pub(super) hanging_commits: Arc<AtomicUsize>,
     /// Takes [`SLOW_COMMIT`] for that many commits of a new session row.
     pub(super) slow_commits: Arc<AtomicUsize>,
-    /// Fails that many inserts of a reservation.
-    pub(super) failing_reservations: Arc<AtomicUsize>,
+    /// Fails that many answers to challenges.
+    pub(super) failing_answers: AtomicUsize,
+    /// Counts the answers to challenges.
+    pub(super) answers: AtomicUsize,
+    /// Takes [`SLOW_ANSWER`] for each answer to challenges while set.
+    pub(super) slow_answers: AtomicBool,
+    /// Panics in that many answers to challenges.
+    pub(super) panicking_answers: AtomicUsize,
+    /// Fails that many times to take the locks for the owner of a reservation.
+    pub(super) failing_holds: AtomicUsize,
+    /// Loses the answers to that many commits of a reservation, which arrive after a while.
+    pub(super) late_reservations: Arc<AtomicUsize>,
+    /// The backends of the commits that hang.
+    pub(super) silent: Arc<StdMutex<Vec<Backend>>>,
     /// Fails every transaction while set.
     pub(super) away: Arc<AtomicBool>,
     /// The clock of the database, which every instance on the same rows reads.
@@ -40,36 +63,40 @@ pub(super) fn connection_pool() -> Arc<Semaphore> {
 
 impl MemoryStore {
     pub(super) async fn new() -> Result<Self, TestError> {
-        let (ring, keys) = memory_keys().await?;
-        Ok(Self {
-            rows: Arc::default(),
-            failing_commits: Arc::default(),
-            lost_commits: Arc::default(),
-            hanging_commits: Arc::default(),
-            slow_commits: Arc::default(),
-            failing_reservations: Arc::default(),
-            away: Arc::default(),
-            clock: Arc::new(FakeClock::new()),
-            connections: connection_pool(),
-            ring,
-            keys,
-        })
+        let (ring, _) = memory_keys().await?;
+        Self::on(Arc::default(), Arc::new(FakeClock::new()), ring)
     }
 
     /// Another instance on the same database, with a connection and failures of its own.
     pub(super) fn peer(&self) -> Result<Self, TestError> {
+        let (rows, clock) = (Arc::clone(&self.rows), Arc::clone(&self.clock));
+        Self::on(rows, clock, self.ring.clone())
+    }
+
+    pub(super) fn on(
+        rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
+        clock: Arc<FakeClock>,
+        ring: MemoryKeyRingStore,
+    ) -> Result<Self, TestError> {
         Ok(Self {
-            rows: Arc::clone(&self.rows),
+            rows,
             failing_commits: Arc::default(),
+            failing_reads: Arc::default(),
             lost_commits: Arc::default(),
             hanging_commits: Arc::default(),
             slow_commits: Arc::default(),
-            failing_reservations: Arc::default(),
+            failing_answers: AtomicUsize::default(),
+            answers: AtomicUsize::default(),
+            slow_answers: AtomicBool::default(),
+            panicking_answers: AtomicUsize::default(),
+            failing_holds: AtomicUsize::default(),
+            late_reservations: Arc::default(),
+            silent: Arc::default(),
             away: Arc::default(),
-            clock: Arc::clone(&self.clock),
+            clock,
             connections: connection_pool(),
-            ring: self.ring.clone(),
-            keys: super::super::ring_tests::keys(self.ring.clone())?,
+            keys: super::super::ring_tests::keys(ring.clone())?,
+            ring,
         })
     }
 
@@ -105,10 +132,14 @@ impl MemoryStore {
             working: guard.clone(),
             guard,
             failing_commits: Arc::clone(&self.failing_commits),
+            failing_reads: Arc::clone(&self.failing_reads),
             lost_commits: Arc::clone(&self.lost_commits),
             hanging_commits: Arc::clone(&self.hanging_commits),
             slow_commits: Arc::clone(&self.slow_commits),
-            failing_reservations: Arc::clone(&self.failing_reservations),
+            late_reservations: Arc::clone(&self.late_reservations),
+            reserves: false,
+            silent: Arc::clone(&self.silent),
+            backend: None,
             clock: Arc::clone(&self.clock),
             away: Arc::clone(&self.away),
             stores_a_session: false,
@@ -122,10 +153,14 @@ pub(super) struct MemoryTransaction {
     guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
     working: BTreeMap<Uuid, SessionRow>,
     failing_commits: Arc<AtomicUsize>,
+    failing_reads: Arc<AtomicUsize>,
     lost_commits: Arc<AtomicUsize>,
     hanging_commits: Arc<AtomicUsize>,
     slow_commits: Arc<AtomicUsize>,
-    failing_reservations: Arc<AtomicUsize>,
+    late_reservations: Arc<AtomicUsize>,
+    reserves: bool,
+    silent: Arc<StdMutex<Vec<Backend>>>,
+    backend: Option<Backend>,
     clock: Arc<FakeClock>,
     away: Arc<AtomicBool>,
     stores_a_session: bool,
@@ -136,6 +171,61 @@ pub(super) struct MemoryTransaction {
 impl SessionStore for MemoryStore {
     type Keys = MemoryKeyRingStore;
     type Transaction = MemoryTransaction;
+    type Answers = ();
+
+    fn answers(&self, _: AnswerShare) {}
+
+    async fn answer(
+        &self,
+        (): &mut (),
+        open: &[Claim],
+        released: &[Claim],
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        assert!(!take_one(&self.panicking_answers), "the test asked for it");
+        self.answers.fetch_add(1, Ordering::SeqCst);
+        if self.slow_answers.load(Ordering::SeqCst) {
+            tokio::time::sleep(SLOW_ANSWER).await;
+        }
+        let _connection = self.connection().await?;
+        if take_one(&self.failing_answers) {
+            return Err(sqlx::Error::PoolTimedOut);
+        }
+        let mut rows = self.rows.lock().await;
+        for claim in open {
+            if let Some(row) = rows.get_mut(&claim.id)
+                && row.secret_hash == claim.owner
+            {
+                row.idle_expires_at = claim.unchallenged;
+            }
+        }
+        let mut deleted = Vec::new();
+        for claim in released {
+            if rows
+                .get(&claim.id)
+                .is_some_and(|row| row.secret_hash == claim.owner)
+            {
+                rows.remove(&claim.id);
+                deleted.push(claim.id);
+            }
+        }
+        Ok(deleted)
+    }
+
+    async fn begin_bounded(
+        &self,
+        access: &SessionAccess,
+        backend: Backend,
+        _: Duration,
+    ) -> Result<MemoryTransaction, sqlx::Error> {
+        if take_one(&self.failing_holds) {
+            return Err(sqlx::Error::PoolTimedOut);
+        }
+        let transaction = self.begin(access).await?;
+        Ok(MemoryTransaction {
+            backend: Some(backend),
+            ..transaction
+        })
+    }
 
     fn keys(&self) -> &ManagedKeys<MemoryKeyRingStore> {
         &self.keys
@@ -165,13 +255,15 @@ fn clear_tokens(row: &mut SessionRow) {
 }
 
 impl SessionTransaction for MemoryTransaction {
-    fn close_unless_committed(&mut self) {}
-
     fn lock(
         &mut self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
-        std::future::ready(Ok(self.working.get(&id).cloned()))
+        std::future::ready(if take_one(&self.failing_reads) {
+            Err(sqlx::Error::WorkerCrashed)
+        } else {
+            Ok(self.working.get(&id).cloned())
+        })
     }
 
     fn lock_timed(
@@ -194,6 +286,13 @@ impl SessionTransaction for MemoryTransaction {
         std::future::ready(Ok(timed))
     }
 
+    fn read_timed(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<TimedRow>, sqlx::Error>> + Send {
+        self.lock_timed(id)
+    }
+
     fn signed_in_since(
         &mut self,
         subject: &str,
@@ -213,15 +312,12 @@ impl SessionTransaction for MemoryTransaction {
         &mut self,
         row: &SessionRow,
     ) -> impl Future<Output = Result<(), RowWriteError>> + Send {
-        if is_reservation(row) && take_one(&self.failing_reservations) {
-            let cause = sqlx::Error::PoolTimedOut;
-            return std::future::ready(Err(RowWriteError::Other(Box::new(cause))));
-        }
         let version = row.tokens.as_ref().map(|tokens| tokens.key_version);
         if version.is_some_and(|version| !self.data_keys.contains(&version)) {
             return std::future::ready(Err(RowWriteError::KeyGone));
         }
         self.stores_a_session |= row.tokens.is_some();
+        self.reserves |= is_reservation(row);
         let mut row = row.clone();
         if row.id == row.family_id {
             row.created_at = self.clock.now();
@@ -306,8 +402,20 @@ impl SessionTransaction for MemoryTransaction {
             return Err(sqlx::Error::PoolTimedOut);
         }
         if self.stores_a_session && take_one(&self.hanging_commits) {
+            if let Ok(mut silent) = self.silent.lock() {
+                silent.extend(self.backend.take());
+            }
             drop(self);
             return std::future::pending().await;
+        }
+        if self.reserves && take_one(&self.late_reservations) {
+            let rows = Arc::clone(OwnedMutexGuard::mutex(&self.guard));
+            let working = std::mem::take(&mut self.working);
+            tokio::spawn(async move {
+                tokio::time::sleep(LATE_COMMIT).await;
+                *rows.lock().await = working;
+            });
+            return Err(sqlx::Error::WorkerCrashed);
         }
         if self.stores_a_session && take_one(&self.slow_commits) {
             tokio::time::sleep(SLOW_COMMIT).await;

@@ -12,8 +12,8 @@
 //! shortest sequence that leaves the replica wrong.
 //!
 //! With `BAUKIT_TRACE_DIR` set, every case writes
-//! `SyncPull/sync_model-<case>.ndjson` for `models/trace-check.sh`. Ids are
-//! handed out in increasing order, as the trace needs. Table `notes` is the
+//! `SyncPull/sync_model-<case>.ndjson` for `models/trace-check.sh`. Ids arrive
+//! out of order, as from parallel requests. Table `notes` is the
 //! model's table 1, `tags` table 2.
 use std::{
     cell::Cell,
@@ -361,9 +361,9 @@ impl<'a> Device<'a> {
     }
 }
 
-/// Ids grow with the slot, so the trace numbers rows in id order.
+/// The ids of neighbouring slots do not grow in slot order.
 fn id(slot: usize) -> Uuid {
-    Uuid::from_u128(u128::try_from(slot).unwrap_or(u128::MAX) + 1)
+    Uuid::from_u128((u128::try_from(slot).unwrap_or(u128::MAX) ^ 5) + 1)
 }
 
 async fn read_table(

@@ -623,7 +623,8 @@ async fn a_failed_revocation_logs_its_cause_without_the_token() -> TestResult {
 
 #[tokio::test(start_paused = true)]
 async fn a_hanging_idp_leaves_connections_to_other_requests() -> TestResult {
-    const HANG: Duration = Duration::from_secs(60);
+    /// Longer than a request waits for its turn.
+    const HANG: Duration = Duration::from_millis(1_200);
     let harness = harness(FakeIdp {
         refresh_delay: Some(HANG),
         ..FakeIdp::default()

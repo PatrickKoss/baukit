@@ -76,7 +76,8 @@ differ from `SyncPull.cfg`, besides the page size:
 - Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
   use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
   that stands for `Uuid::max()` in a drained cursor.
-- A row's table is its parity (`TraceTableOf`), and row numbers follow the id order the queries sort by.
+- A row's table is its parity (`TraceTableOf`). The queries sort by revision, then id, so a row number has to
+  follow the id order only against the other row of the same write.
 
 ### Emission points
 
@@ -87,9 +88,10 @@ SyncPull lines. `tests/pull_trace.rs` uses the same `SyncTrace`. Without the `tr
 method only runs the step it wraps.
 
 `SyncTrace` numbers an owner's rows in the order it first sees their ids, skipping one number when needed so
-the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
-An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
-`SyncTrace::finish` returns the first such error. Every line carries `args.owner`. A trace from
+the parity names the table. Ids may arrive in any order, as they do when two requests of one owner create rows at
+once. Two rows of one write that are numbered against their id order, a third table, or more than 511 rows stop
+that owner's lines, and `SyncTrace::finish` returns the first such error. The model starts without rows, so it
+rejects the first `Begin` of a process that did not see the owner's earlier writes, for example after a restart. Every line carries `args.owner`. A trace from
 `SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow`, `Finish` and `Abort`.
 `SyncPullTrace.project` reads `owner client`: the trace splits by owner, then each owner splits by client,
 and the owner's writes and purges, which carry no client, go into every client's part. Each part is then
@@ -157,6 +159,7 @@ catches the revert.
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
 | `traces/pull_trace_seed1_highest_cut_rejected_at_165.ndjson` | rejected at 165 | the first 165 lines of seed 1 with the merged-page fix reverted |
 | `traces/pull_trace_page3_seed1_highest_cut_rejected_at_129.ndjson` | rejected at 129 | the first 129 lines of page-3 seed 1 with the merged-page fix reverted |
+| `traces/process_without_earlier_writes_rejected_at_1.ndjson` | rejected at 1 | a restarted process pulls for an owner whose 8 writes it did not log |
 | `traces/pull_fails_after_begin.ndjson` | accepted | a pull fails after `Begin`, logs `Abort`, and the next pull starts from the old cursor |
 | `traces/failed_pull_without_abort_rejected_at_10.ndjson` | rejected at 10 | the same run without the `Abort` line: the next `Begin` finds a pull still open |
 | `traces/aborted_pull_moves_cursor_rejected_at_12.ndjson` | rejected at 12 | after the `Abort` the next pull reads as if the failed pull had moved the cursor |

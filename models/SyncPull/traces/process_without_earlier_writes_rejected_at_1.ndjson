@@ -1,0 +1,2 @@
+{"v":1,"model":"SyncPull","seq":1,"clock":1,"node":"client","event":"Begin","args":{"isolation":"RC","resync":false},"state":{"hi":8}}
+{"v":1,"model":"SyncPull","seq":2,"clock":2,"node":"client","event":"ReadTable","args":{"limit":2,"rows":0,"table":1},"state":{}}

@@ -16,8 +16,8 @@ async fn api_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<(), B
     )
     .await?;
     let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let http = free_loopback_address()?;
-    let ops = free_loopback_address()?;
+    let http = free_loopback_address(&[])?;
+    let ops = free_loopback_address(&[http])?;
     let workdir = tempfile::tempdir()?;
     let env = [
         (config_env("DATABASE__URL"), database_url.to_owned()),

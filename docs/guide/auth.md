@@ -181,6 +181,62 @@ sign in many times from one address pass.
 Erasure and cleanup are wired too. `PostgresProfileErasure` deletes the subject's session rows, and
 the daily [maintenance run](jobs.md#one-run-for-every-purge) deletes ended sessions and old API tokens.
 
+### Sessions during a database outage
+
+The IdP accepts each refresh token once, so a new one that the API cannot store costs the user the
+session. The API therefore reserves the session in PostgreSQL before it calls the IdP, keeps the new
+token in memory when the commit fails, and tries for 5 minutes to store it. Requests of the session
+answer `503` meanwhile and keep the cookie. A commit that hangs answers after 7.5 seconds.
+
+Another instance may only use the old token when the first one is gone. It takes over once the owner
+left 7 requests of the session in a row unanswered while the database took their writes. So when a process
+dies during its IdP call or while it waits to store a token, the session answers `503` to 7 more requests.
+The generated web app leaves the retry to the user, who has to try 7 times. A client that asks every 15
+seconds by itself waits about 105 seconds.
+
+Users still sign in again in these cases:
+
+- The process dies after the IdP answered and before the token is stored. On a normal stop the generated
+  API waits for the tokens within its drain budget, at the same time as for its background tasks. Your own
+  binary does it with `state.pending_rotations().stored()`.
+- The database is away for more than 5 minutes after the refresh, or goes away more than twice while a
+  request of the session waits.
+- One instance alone cannot reach the database while others can. They take it for dead. The same happens
+  to an instance whose round trip to the database takes 500 milliseconds or more. Above 100, an instance
+  whose connections the database closed stands one outage and not two.
+- Its pool has a single connection, or product queries keep the owner waiting for a connection for more
+  than about 8 seconds, or more than the pool's `acquire_timeout` if that is shorter (5 seconds by
+  default). The owner needs one to answer, and after `acquire_timeout` it queues again at the back.
+- Three connections go silent in the middle of an answer within 15 minutes. The instance then borrows no
+  connection for its answers until 15 minutes after the first of them, unless PostgreSQL answers on one
+  earlier.
+- The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
+  hands them out one after the other. The owner needs a second for each.
+- A failover to an asynchronous replica loses the reservation or the stored token.
+
+When the network drops connections in the middle of a transaction, or while they wait for the session's
+lock, the session is blocked for at most 30 seconds. With an IdP request timeout above 22 seconds it is that
+timeout plus 8 seconds. PostgreSQL ends the transactions then, also when your pool sets no
+`idle_in_transaction_session_timeout` and no `lock_timeout`. Requests of the session wait meanwhile or get
+`503`, and the user stays signed in. A request whose waits add up to more than `http.request_timeout` gets
+`504 request_timeout` instead. The connection of a session's
+transaction leaves the pool at most 30 seconds after the request sent its last statement on it. The
+connection of any other query leaves a pool of `baukit_ops` within `statement_timeout` plus 5 seconds after
+the request ended, 34 seconds by default. In the generated worker it is 605 seconds, because its
+`statement_timeout` is the job timeout. A pool that you build by hand has no such limit. In every
+pool, a connection that the network drops right after its last answer can keep its place for about 15
+minutes. An erasure inside your own transaction, like the one in
+`PostgresProfileErasure`, keeps your pool's settings. When it runs into your `lock_timeout`, the whole
+transaction fails and deletes nothing, and the caller has to send the request again.
+
+Give the pool of the API at least 2 connections. While tokens wait, the owner answers once a second. From 5
+connections on it keeps one of them for that, unless `with_max_concurrent_refreshes` leaves none to spare. In
+a smaller pool it borrows one, and a query of your product waits for a connection for a second at most. With a
+single connection it waits for as long as a refresh takes, with its call to the IdP.
+
+When a commit hangs without an end, a process with a pool of 10 leaves at most 18 more server connections
+behind, so size `max_connections` of PostgreSQL for that.
+
 ### Chart values
 
 The `baukit-app` chart turns the settings into environment variables. Its defaults, from
