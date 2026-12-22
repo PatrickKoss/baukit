@@ -125,8 +125,8 @@ crates and packages your product uses.
     `AppShell` puts into its context without `accountConsent`. An own screen that shows the choice reads `consent`
     from `useAnalyticsConsent()`, not `preferences.analyticsConsent`. Products that pass `accountConsent` to
     `AppShell` behave as before.
-17. Strict products: copy `scripts/gate.py`, and with a backend `scripts/mutants.py` and `scripts/mutants.test.py`,
-    together with the `scripts/process_runner.py` of step 14. They import `running_process` and `wait_for_end` from it.
+17. Products with a backend: copy `scripts/mutants.py` and `scripts/mutants.test.py`. Strict products: copy
+    `scripts/gate.py`. Both need the `scripts/process_runner.py` of step 14, which has the new `running_process`.
     Mobile products: copy `mobile/scripts/qa/android-host-lock.py`. In own scripts whose handler of a stop signal raises,
     start programs with `running_process` and wait with `wait_for_end` instead of `Popen.wait` with a timeout.
 
