@@ -56,8 +56,7 @@ if ! chromium_present; then
 fi
 
 cleanup() {
-    local status=$?
-    trap - EXIT INT TERM
+    local status=$1
     if [[ -f "$keep_info" ]]; then
         local KEYCLOAK_26_8_2_URL=""
         local KEYCLOAK_26_8_2_PROJECT=""
@@ -78,11 +77,13 @@ cleanup() {
         fi
         rm -f "$keep_info" "${KEYCLOAK_26_8_2_COMPOSE:-}"
     fi
+    trap - EXIT
     exit "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'cleanup "$?"' EXIT
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 # The product has no web/, like a product whose web app is the Expo build, and keeps Playwright
 # in e2e/.

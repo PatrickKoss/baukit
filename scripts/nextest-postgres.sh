@@ -1,8 +1,8 @@
 #!/bin/sh
 # Sourced by the scripts that run Rust tests under cargo-nextest against one shared PostgreSQL
-# server (rust-tests.sh, generated-fixture-gate.sh). The caller sets the traps: an EXIT trap
-# that calls remove_shared_postgres, and INT and TERM traps that exit, so the server goes on
-# success, failure and interrupt.
+# server (rust-tests.sh, generated-fixture-gate.sh). The caller calls remove_shared_postgres in
+# its EXIT trap and in its HUP, INT and TERM traps, so the server goes on success, failure and
+# interrupt, also when a second signal cuts off the first removal.
 
 shared_postgres_image="postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 shared_postgres_ready_attempts=120

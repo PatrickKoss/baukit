@@ -148,12 +148,13 @@ compose() {
 }
 
 remove_stack() {
-  status=$?
+  status=$1
   if ! compose down --volumes --remove-orphans; then
     echo "schemathesis-nightly: the compose project $project was not removed" >&2
     [ "$status" -ne 0 ] || status=1
   fi
   rm -f "$override"
+  trap - EXIT
   exit "$status"
 }
 
@@ -175,11 +176,12 @@ run() {
     -p "$name-bin" --bin api --bin migrate
 
   override=$(mktemp)
-  project=baukit-contract-fuzz-$$
+  project=baukit-contract-fuzz-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')
   compose_override >"$override"
-  trap remove_stack EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  trap 'remove_stack "$?"' EXIT
+  trap 'remove_stack 129' HUP
+  trap 'remove_stack 130' INT
+  trap 'remove_stack 143' TERM
   compose up --detach --wait postgres redis keycloak fuzz
   compose exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
     --env "BAUKIT_CONTRACT_FUZZ_EXAMPLES=$max_examples" --env "BAUKIT_CONTRACT_FUZZ_PHASES=$phases" \

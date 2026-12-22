@@ -78,9 +78,25 @@ redis_pid=
 kc_pid=
 shared_env_dir=
 
-trap '[ -z "$pg_pid" ] || kill "$pg_pid" 2>/dev/null || true; [ -z "$redis_pid" ] || kill "$redis_pid" 2>/dev/null || true; [ -z "$kc_pid" ] || kill "$kc_pid" 2>/dev/null || true; remove_shared_postgres; remove_shared_redis; remove_shared_keycloak; [ -z "$shared_env_dir" ] || rm -rf "$shared_env_dir"; insta_end' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+  for starting_pid in $pg_pid $redis_pid $kc_pid; do
+    kill "$starting_pid" 2>/dev/null || true
+  done
+  remove_shared_postgres
+  remove_shared_redis
+  remove_shared_keycloak
+  [ -z "$shared_env_dir" ] || rm -rf "$shared_env_dir"
+  insta_end
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 run_id="baukit-rust-tests-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 shared_env_dir=$(mktemp -d)
@@ -167,4 +183,4 @@ cargo test --manifest-path rust/Cargo.toml "$@" --features "$features" --doc -- 
 if [ "$*" = --workspace ]; then
   insta_reject_unreferenced rust-tests "${BAUKIT_INSTA_SNAPSHOT_ROOT:-rust}" || status=1
 fi
-exit "$status"
+clean_up_and_exit "$status"

@@ -13,6 +13,7 @@ remove_and_exit() {
 }
 
 trap remove_shared_postgres EXIT
+trap 'remove_and_exit 129' HUP
 trap 'remove_and_exit 130' INT
 trap 'remove_and_exit 141' PIPE
 trap 'remove_and_exit 143' TERM

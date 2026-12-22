@@ -14,8 +14,9 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 app={{ context.app_name }}
 env_prefix={{ context.app_env }}
-run="$app-image-smoke-$$"
-database="image_smoke_$$"
+run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+run="$app-image-smoke-$run_id"
+database="image_smoke_$(printf '%s' "$run_id" | tr - _)"
 ready_attempts=240
 ops_port=9090
 work=$(mktemp -d)
@@ -30,9 +31,15 @@ cleanup() {
     --command "DROP ROLE IF EXISTS $database" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
+cleanup_and_exit() {
+  cleanup
+  trap - EXIT
+  exit "$1"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'cleanup_and_exit 129' HUP
+trap 'cleanup_and_exit 130' INT
+trap 'cleanup_and_exit 143' TERM
 
 fail() {
   echo "backend image smoke: $1" >&2

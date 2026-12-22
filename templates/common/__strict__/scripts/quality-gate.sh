@@ -69,6 +69,7 @@ clean_up_and_exit() {
   exit "$1"
 }
 trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
 trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
@@ -502,7 +503,7 @@ compose_redis_image() {
 start_test_redis() {
   test_redis_image=$(compose_redis_image)
   [ -n "$test_redis_image" ] || return 0
-  test_redis_container="{{ context.app_name }}-test-redis-$$"
+  test_redis_container="{{ context.app_name }}-test-redis-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
   docker run --detach --name "$test_redis_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
@@ -537,7 +538,7 @@ start_test_postgres() {
     echo "quality gate: compose.yaml names no image for its postgres service" >&2
     exit 1
   fi
-  test_postgres_container="{{ context.app_name }}-test-postgres-$$"
+  test_postgres_container="{{ context.app_name }}-test-postgres-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
   docker run --detach --name "$test_postgres_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \

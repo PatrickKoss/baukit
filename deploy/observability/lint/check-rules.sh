@@ -17,9 +17,22 @@ fi
 
 work_dir=$(mktemp -d)
 pids=()
-trap 'for pid in "${pids[@]:-}"; do [ -n "$pid" ] && kill "$pid" 2>/dev/null || true; done; rm -rf -- "$work_dir"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+    local pid
+    for pid in "${pids[@]}"; do
+        kill "$pid" 2>/dev/null || true
+    done
+    rm -rf -- "$work_dir"
+}
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 max_jobs=${BAUKIT_GATE_WORKERS:-$(nproc 2>/dev/null || echo 4)}
 case "$max_jobs" in
@@ -104,4 +117,4 @@ done
 if [ "$status" -eq 0 ] && [ -n "${BAUKIT_GATE_COUNTS:-}" ] && [ -s "$counts_out" ]; then
     cat "$counts_out" >>"$BAUKIT_GATE_COUNTS"
 fi
-exit "$status"
+clean_up_and_exit "$status"

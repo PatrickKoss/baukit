@@ -76,8 +76,9 @@ services:
       - "127.0.0.1::8080"
 YAML
 
-project_26_7_5="{{ context.app_name }}-keycloak-theme-$$-26-7-5"
-project_26_8_2="{{ context.app_name }}-keycloak-theme-$$-26-8-2"
+run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+project_26_7_5="{{ context.app_name }}-keycloak-theme-$run_id-26-7-5"
+project_26_8_2="{{ context.app_name }}-keycloak-theme-$run_id-26-8-2"
 image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
 image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
 active_versions=""
@@ -139,18 +140,19 @@ cleanup() {
 }
 
 finish() {
-  status=$?
-  trap - EXIT INT TERM
+  status=$1
   if ! cleanup; then
     [ "$status" -ne 0 ] || status=1
   fi
   rm -f "$theme_compose"
   rm -rf "$work_dir"
+  trap - EXIT
   exit "$status"
 }
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'finish "$?"' EXIT
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
 active_versions="26.7.5 26.8.2"
 
