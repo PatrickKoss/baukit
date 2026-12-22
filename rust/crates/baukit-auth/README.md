@@ -909,20 +909,21 @@ an access token, because every response since may be lost:
 - Otherwise it is reuse. The backend revokes the family, locally and at the
   IdP, and answers `401`.
 
-A refresh that waits for the reservation of another one looks at its cookie
-again up to 40 times, 25 milliseconds apart. The other refresh can end in
-between, and the browser can already have used the cookie that it got. The
-waiting request came before that, so its cookie is no sign of theft. It answers
-`503` with `Retry-After`, gets no token and leaves the family alone. Only its
-first look can find a reuse. When the same old cookie comes in a new request
+A refresh can be held up in the backend, because it waits for a connection or for
+another refresh of the same session. Meanwhile the browser can already use the
+cookie that the other refresh brought. The backend therefore compares when the
+request arrived with when a newer cookie was first used. A request that arrived
+before that proves no theft. It answers `503` with `Retry-After`, gets no token
+and leaves the family alone. When the same old cookie comes in a new request
 after that `503`, the backend revokes the family.
 
-A request that is held up before its first look, in the network or while it
-waits for a connection, counts from that look. If the browser used a newer
-cookie by then, the family is revoked although nobody stole anything. The server
-cannot tell the two apart. Releases before 0.51.4 did the same. The browser
-client refreshes in one tab at a time, which leaves requests that a closed or
-reloaded page left behind.
+The age of a request comes from the monotonic clock of its instance, and the
+time of the use from the database, so the clocks of the instances need not
+agree. A request that is held up in the network, before it reaches the backend,
+counts from its arrival. If the browser used a newer cookie by then, the family
+is revoked although nobody stole anything. The browser client refreshes in one
+tab at a time, so only a request that a closed or reloaded page left behind can
+be such a one.
 
 The TLA+ model in `models/BffSessionFamily/` covers the rotation and grace
 rules. Its README lists the lost-response cases that still log a user out.

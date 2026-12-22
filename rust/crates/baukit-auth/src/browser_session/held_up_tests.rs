@@ -1,14 +1,22 @@
-//! What a request finds when it looks at its session again, after it waited for another one.
+//! What a request with an old cookie finds that was held up while the browser used a newer one.
 
 use super::*;
 
 /// Between the polls of a request that waits.
 const POLL: Duration = Duration::from_millis(25);
 
+/// Lets time pass on the clocks of the instances. The first one shares its with the database.
+fn pass(sites: &[&Site<MemoryStore>], seconds: i64) {
+    for site in sites {
+        site.clock.advance(SignedDuration::from_secs(seconds));
+    }
+}
+
 /// Two requests with the cookie `old` at once. The first one rotates, and the other one has seen
 /// that it does and waits.
 struct Race {
     site: Site<MemoryStore>,
+    peer: Site<MemoryStore>,
     old: String,
     newer: String,
     waiting: Refreshing,
@@ -44,6 +52,7 @@ impl Race {
         assert!(!waiting.is_finished());
         Ok(Self {
             site,
+            peer,
             old,
             newer,
             waiting,
@@ -51,6 +60,7 @@ impl Race {
     }
 
     async fn use_the_newer_cookie(&self) -> Result<String, TestError> {
+        pass(&[&self.site, &self.peer], 1);
         let (status, newest) = self.site.refresh(&self.newer).await?;
         assert_eq!(status, StatusCode::OK);
         assert!(!self.waiting.is_finished());
@@ -84,6 +94,89 @@ async fn a_request_that_waited_shares_a_newer_cookie_that_nobody_used() -> TestR
 
     assert_eq!((status, kept), (StatusCode::OK, race.old));
     assert_eq!(race.site.refresh(&race.newer).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// A refresh on another instance that waits for a connection, so it has not looked at its session.
+struct Queued {
+    peer: Site<MemoryStore>,
+    refreshing: Refreshing,
+    connections: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Queued {
+    async fn start(site: &Site<MemoryStore>, cookie: &str) -> Result<Self, TestError> {
+        let peer = site.peer(0)?;
+        let connections = Arc::clone(&peer.store.connections)
+            .acquire_many_owned(CONNECTIONS)
+            .await?;
+        let refreshing = peer.start_refresh(cookie);
+        sleep(Duration::from_millis(10)).await;
+        assert!(!refreshing.is_finished());
+        Ok(Self {
+            peer,
+            refreshing,
+            connections,
+        })
+    }
+
+    async fn answer(self) -> Result<StatusCode, TestError> {
+        drop(self.connections);
+        Ok(self.refreshing.await??.0)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_waited_for_a_connection_while_a_newer_cookie_was_used_is_no_reuse()
+-> TestResult {
+    let site = Site::in_memory().await?;
+    let old = site.sign_in(None).await?;
+    let queued = Queued::start(&site, &old).await?;
+    let (_, newer) = site.refresh(&old).await?;
+    pass(&[&site, &queued.peer], 1);
+    let (_, newest) = site.refresh(&newer).await?;
+    pass(&[&site, &queued.peer], 60);
+
+    assert_eq!(queued.answer().await?, StatusCode::SERVICE_UNAVAILABLE);
+
+    assert!(site.idp.is_live(0));
+    let (status, newest) = site.refresh(&newest).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(site.refresh(&old).await?.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(site.refresh(&newest).await?.0, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_cookie_that_arrives_after_the_newer_one_was_used_ends_the_session_however_long_it_waits()
+-> TestResult {
+    let site = Site::in_memory().await?;
+    let old = site.sign_in(None).await?;
+    let (_, newer) = site.refresh(&old).await?;
+    site.wait(1).await?;
+    let (_, newest) = site.refresh(&newer).await?;
+    let stolen = Queued::start(&site, &old).await?;
+    pass(&[&site, &stolen.peer], 60);
+
+    assert_eq!(stolen.answer().await?, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(site.refresh(&newest).await?.0, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_waited_until_the_lost_response_cap_passed_ends_nothing() -> TestResult {
+    let site = Site::in_memory().await?;
+    let old = site.sign_in(None).await?;
+    let (_, unused) = site.refresh(&old).await?;
+    site.wait(299).await?;
+    let queued = Queued::start(&site, &old).await?;
+    pass(&[&site, &queued.peer], 2);
+
+    assert_eq!(queued.answer().await?, StatusCode::SERVICE_UNAVAILABLE);
+
+    assert_eq!(site.refresh(&old).await?.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(site.refresh(&unused).await?.0, StatusCode::UNAUTHORIZED);
     Ok(())
 }
 
@@ -146,5 +239,43 @@ async fn requests_that_wait_on_postgres_survive_the_use_of_the_newer_cookie() ->
         assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
     }
     assert!(gave_way > 0, "no request waited while the cookie was used");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_request_that_waits_for_a_postgres_connection_is_judged_by_its_arrival() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
+    let narrow = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(postgres.connection_url())
+        .await?;
+    let site = on_postgres(&pool).await?;
+    let busy = Site::new(
+        postgres_store(&narrow).await?,
+        Arc::clone(&site.idp),
+        clock_at(Timestamp::now(), true),
+    )?;
+    let old = site.sign_in(None).await?;
+    let all = async || tokio::try_join!(narrow.acquire(), narrow.acquire());
+
+    let connections = all().await?;
+    let sent_before = busy.start_refresh(&old);
+    sleep(POLL).await;
+    let (_, newer) = site.refresh(&old).await?;
+    let (_, newest) = site.refresh(&newer).await?;
+    drop(connections);
+    assert_eq!(sent_before.await??.0, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, head) = site.refresh(&newest).await?;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(site.refresh(&head).await?.0, StatusCode::OK);
+    let connections = all().await?;
+    let sent_after = busy.start_refresh(&newest);
+    sleep(POLL).await;
+    drop(connections);
+    assert_eq!(sent_after.await??.0, StatusCode::UNAUTHORIZED);
     Ok(())
 }

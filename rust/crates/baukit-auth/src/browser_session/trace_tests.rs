@@ -549,6 +549,7 @@ async fn bff_session_second_look_trace_matches_the_model() -> TestResult {
         let uses_the_new_cookie = async {
             let rotated = refresh(&browser.jar).await?;
             let newer = cookie_pair(&rotated.set_cookie.ok_or("the first tab rotates")?)?;
+            browser.clock.advance(SignedDuration::from_secs(1));
             refresh(&newer).await
         };
         let waits = async {

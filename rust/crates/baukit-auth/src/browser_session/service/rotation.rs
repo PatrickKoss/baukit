@@ -96,19 +96,13 @@ impl Rotation {
     }
 }
 
+/// The cookie of a refresh, and when the request came in.
+type Presentation<'a> = (&'a SessionCredential, std::time::Instant);
+
 /// What a refresh does with the presented cookie: `T` holds the locks, `R` says what rotates.
 pub(super) enum Step<T, R = Rotation> {
     Served(Issued),
     Rotate(T, Box<R>),
-}
-
-/// Which look of one request at its session this is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Look {
-    First,
-    /// An earlier look found that the cookie could still rotate, and the request waited without a
-    /// lock. The browser may have got and used a newer cookie since.
-    Again,
 }
 
 /// The row that says that one request is rotating a head at the IdP.
@@ -325,12 +319,15 @@ impl Reply {
 }
 
 impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
+    /// `arrived` is when the request came in, before it waited for anything.
+    ///
     /// Refreshes in a detached task, so a dropped request cannot lose a rotated token. The task
     /// holds its turn while a transaction is open during the IdP call. It outlives the answer when
     /// the database does not take the rotated token at once, and then leaves the request's span.
     pub(crate) async fn refresh(
         self: &Arc<Self>,
         credential: &SessionCredential,
+        arrived: std::time::Instant,
     ) -> Result<Issued, SessionError> {
         let refreshing = self.owned.refreshing();
         let turn = self.limits.refresh().await?;
@@ -341,7 +338,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let refresh = async move {
             let _refreshing = refreshing;
             let unstored = service
-                .refresh_detached(&credential, turn, Reply(Some(reply)))
+                .refresh_detached((&credential, arrived), turn, Reply(Some(reply)))
                 .instrument(request)
                 .await;
             if let Some(Unstored {
@@ -361,7 +358,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// Answers the browser, and returns the rotation that the database did not take by then.
     async fn refresh_detached(
         self: &Arc<Self>,
-        credential: &SessionCredential,
+        presented: Presentation<'_>,
         connections: StoreTurn,
         mut reply: Reply,
     ) -> Option<Unstored<'_>> {
@@ -371,7 +368,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         }
         let mut turn = self.trace.turn().await;
         let (transaction, rotated) = match self
-            .rotate_at_idp(&mut turn, credential, &connections.backend)
+            .rotate_at_idp(&mut turn, presented, &connections.backend)
             .await
         {
             Ok(Step::Served(issued)) => {
@@ -466,11 +463,11 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     async fn rotate_at_idp(
         self: &Arc<Self>,
         turn: &mut Turn<'_>,
-        credential: &SessionCredential,
+        presented: Presentation<'_>,
         backend: &Backend,
     ) -> Result<Step<S::Transaction, Rotated>, SessionError> {
         let successor = SessionCredential::generate(&self.random)?;
-        let (lapsed, owning, rotation) = match self.reserve(turn, credential, &successor).await? {
+        let (lapsed, owning, rotation) = match self.reserve(turn, presented, &successor).await? {
             Step::Served(issued) => return Ok(Step::Served(issued)),
             Step::Rotate((lapsed, owning), rotation) => (lapsed, owning, *rotation),
         };
@@ -540,25 +537,24 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// wait it challenges the other request, so that the reservation of a dead process lapses. It
     /// returns a lapsed reservation that it replaced.
     ///
-    /// A cookie that it could still rotate at the first look is no reuse at a later one. The browser
-    /// sent it before the newer cookie was used, so the request answers that it has to come again.
-    ///
     /// This instance answers for the reservation from before its commit, whose answer may get lost.
     async fn reserve(
         self: &Arc<Self>,
         turn: &mut Turn<'_>,
-        credential: &SessionCredential,
+        presented: Presentation<'_>,
         owner: &SessionCredential,
     ) -> Result<Step<(Option<Found>, Owning)>, SessionError> {
+        let (credential, arrived) = presented;
         let access = SessionAccess::Presented(credential.id);
-        let (mut polls, mut look) = (0, Look::First);
+        let mut polls = 0;
         loop {
             let mut transaction = self.store.begin(&access).await?;
             let row = locked_match(&mut transaction, credential).await?;
-            let (mut transaction, rotation) = match self.step(turn, transaction, row, look).await? {
-                Step::Served(issued) => return Ok(Step::Served(issued)),
-                Step::Rotate(transaction, rotation) => (transaction, rotation),
-            };
+            let (mut transaction, rotation) =
+                match self.step(turn, transaction, row, arrived).await? {
+                    Step::Served(issued) => return Ok(Step::Served(issued)),
+                    Step::Rotate(transaction, rotation) => (transaction, rotation),
+                };
             let (head, now) = (&rotation.head, rotation.now);
             let mut found = Reservation::of(&mut transaction, head).await?;
             if let Some(seen) = &found
@@ -592,7 +588,6 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             }
             drop(transaction);
             polls += 1;
-            look = Look::Again;
             let presented = &rotation.presented;
             let waits = self.trace.waits(turn, presented.family_id, presented.id);
             waits.await;

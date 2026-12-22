@@ -237,7 +237,8 @@ impl SessionTrace {
         self.0.waits(turn, family, presented)
     }
 
-    /// The request waited, and a newer cookie was used meanwhile: `LookAgain`, `GiveWay`.
+    /// The request was held up while a newer cookie was used: `LookAgain`, `GiveWay`. It logs nothing
+    /// when that was its first look, because no line said then that it arrived.
     pub(crate) fn gave_way<'a>(
         &'a self,
         turn: &'a Turn<'_>,
@@ -706,6 +707,9 @@ mod imp {
             let Some(rows) = self.rows(family, presented) else {
                 return;
             };
+            if matches!(step, Step::GiveWay) && !turn.waits {
+                return;
+            }
             let (sink, tab) = (&inner.sink, turn.tab());
             if turn.waits {
                 lines::look_again(sink, tab, family).await;

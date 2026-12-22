@@ -155,7 +155,7 @@ impl Site<MemoryStore> {
     /// Another instance on the same database, whose own clock is `ahead` seconds fast.
     fn peer(&self, ahead: i64) -> Result<Self, TestError> {
         let now = self.store.clock.now() + SignedDuration::from_secs(ahead);
-        let clock = clock_at(now);
+        let clock = clock_at(now, false);
         Ok(Self {
             database_clock: Some(Arc::clone(&self.store.clock)),
             ..Self::new(self.store.peer()?, Arc::clone(&self.idp), clock)?
@@ -759,14 +759,17 @@ async fn fail_postgres_commits(pool: &sqlx::PgPool, failures: i64) -> TestResult
     Ok(())
 }
 
-fn clock_at(now: Timestamp) -> Arc<FakeClock> {
-    let clock = FakeClock::new();
+fn clock_at(now: Timestamp, ticks: bool) -> Arc<FakeClock> {
+    let clock = FakeClock {
+        ticks,
+        ..FakeClock::new()
+    };
     clock.advance(now.duration_since(clock.now()));
     Arc::new(clock)
 }
 
 async fn on_postgres(pool: &sqlx::PgPool) -> Result<Site<PostgresSessionStore>, TestError> {
-    let clock = clock_at(Timestamp::now());
+    let clock = clock_at(Timestamp::now(), true);
     let site = Site::new(postgres_store(pool).await?, Arc::default(), clock)?;
     Ok(Site {
         database: Some(pool.clone()),
@@ -942,5 +945,5 @@ mod answers;
 #[path = "late_store_tests.rs"]
 mod late_store;
 
-#[path = "second_look_tests.rs"]
-mod second_look;
+#[path = "held_up_tests.rs"]
+mod held_up;
