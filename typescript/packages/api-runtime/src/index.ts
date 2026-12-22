@@ -27,7 +27,7 @@ export {
   type DeviceNetwork,
   type DeviceNetworkState,
   type NetworkConnectivity,
-} from './network-connectivity.js';
+} from '@baukit/async';
 export {
   unverifiedTokenAccount,
   type ClearSessionOptions,

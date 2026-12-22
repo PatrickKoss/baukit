@@ -16995,7 +16995,7 @@ export default defineConfig({
   },
 });
 
-=== 2416 web/e2e/playwright.stack.config.ts
+=== 1670 web/e2e/playwright.stack.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -17003,15 +17003,7 @@ const webRoot = fileURLToPath(new URL('..', import.meta.url));
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '5173');
-const defaultStorageStateFile =
-  process.env['E2E_WEB_PORT'] === undefined
-    ? 'stack-auth-state.json'
-    : `stack-auth-state-${String(port)}.json`;
-const storageStatePath =
-  process.env['E2E_STACK_STORAGE_STATE'] ??
-  fileURLToPath(new URL(`../test-results/${defaultStorageStateFile}`, import.meta.url));
 const baseURL = `http://localhost:${String(port)}`;
-const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -17042,22 +17034,10 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [
     {
-      name: 'desktop-chromium-auth',
-      testMatch: unauthenticatedSpecs,
-      use: {
-        ...devices['Desktop Chrome'],
-        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: { cookies: [], origins: [] },
-      },
-    },
-    {
       name: 'desktop-chromium',
-      testMatch: '*.spec.ts',
-      testIgnore: unauthenticatedSpecs,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: storageStatePath,
       },
     },
   ],
@@ -17173,13 +17153,14 @@ for (const theme of THEMES) {
   });
 }
 
-=== 1060 web/e2e/stack/global-setup.ts
+=== 745 web/e2e/stack/global-setup.ts
 import { chromium, type FullConfig } from '@playwright/test';
 import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
-import { recordIssuedTokens, signInNewUser, writeCookieOnlyStorageState } from './session';
+import { signInNewUser } from './session';
 
+/** Fails the run before its first spec when a new user cannot sign in. */
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const baseURL = config.projects[0]?.use.baseURL;
   if (baseURL === undefined) {
@@ -17189,31 +17170,17 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ baseURL });
-    try {
-      const issuedTokens = recordIssuedTokens(context);
-      const page = await context.newPage();
-      await signInNewUser(page);
-      const tokens = await issuedTokens();
-      const state = await context.storageState();
-      await writeCookieOnlyStorageState(state, tokens);
-    } finally {
-      await context.close();
-    }
+    await signInNewUser(await browser.newPage({ baseURL }));
   } finally {
     await browser.close();
   }
 }
 
-=== 512 web/e2e/stack/global-teardown.ts
-import { rmSync } from 'node:fs';
-
-import { storageStatePath } from './session';
+=== 345 web/e2e/stack/global-teardown.ts
 import { checkTraces, spawnRun, traceCheckFromEnv } from './trace-check';
 
-/** Cleans up the cookie-only auth state and fails the run when a backend trace breaks its TLA+ model. */
+/** Fails the run when a backend trace breaks its TLA+ model. */
 export default function globalTeardown(): void {
-  rmSync(storageStatePath, { force: true });
   const check = traceCheckFromEnv(process.env);
   if (check === undefined) {
     return;
@@ -17248,6 +17215,46 @@ test('a new Keycloak user signs in and sees their subject', async ({ page }) => 
 
   await expect(page.getByText(`Signed in as ${user.subject}`)).toBeVisible();
   await expect(page.getByText('Organization org_local')).toBeVisible();
+});
+
+=== 842 web/e2e/stack/signed-in.spec.ts
+import { expect } from '@playwright/test';
+
+import { signedIn, signInButton } from './session';
+import { test } from './signed-in';
+
+test('a page starts signed in and stays so after a reload', async ({ page, user }) => {
+  await expect(signedIn(page, user)).toBeVisible();
+  await page.reload();
+  await expect(signedIn(page, user)).toBeVisible();
+});
+
+test('a page starts signed in when the test does not ask for the user', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText(/^Signed in as /u)).toBeVisible();
+});
+
+test('a test can sign its user out', async ({ page, user }) => {
+  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(signInButton(page)).toBeVisible();
+  await expect(signedIn(page, user)).toHaveCount(0);
+});
+
+=== 444 web/e2e/stack/signed-in.ts
+import type { KeycloakTestUser } from '@baukit/auth-node/keycloak-testing';
+import { test as base } from '@playwright/test';
+
+import { signInNewUser } from './session';
+
+/** `test` for specs whose `page` starts signed in as `user`, who is new for each test. */
+export const test = base.extend<{ user: KeycloakTestUser }>({
+  user: [
+    async ({ page }, use) => {
+      await use(await signInNewUser(page));
+    },
+    { auto: true },
+  ],
 });
 
 === 3584 web/e2e/stack/trace-check.test.ts
