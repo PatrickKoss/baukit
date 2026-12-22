@@ -79,7 +79,8 @@ if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
 if arguments[0] == "nextest":
-    # The unmutated tests: those in the file `fails-without-a-mutant` fail in their second run.
+    # The unmutated tests: `fails-without-a-mutant` names those that fail, and
+    # `failing-turn` the run they fail in. Like nextest, only the last run sets the exit status.
     named = re.findall(r"binary_id\\(=(\\S+)\\) & test\\(=(\\S+)\\)", " ".join(arguments))
     with (state / "unmutated").open("a") as runs:
         url = os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL")
@@ -90,11 +91,13 @@ if arguments[0] == "nextest":
         sys.exit(101)
     path = state / "fails-without-a-mutant"
     unstable = path.read_text().split() if path.exists() else []
+    path = state / "failing-turn"
+    failing_turn = int(path.read_text()) if path.exists() else 2
     for turn in (1, 2):
         for binary, test in named:
-            word = "FAIL" if test in unstable and turn == 2 else "PASS"
+            word = "FAIL" if test in unstable and turn == failing_turn else "PASS"
             print(f"{word:>12} [   0.010s] [{turn}/2] (1/1) {binary} {test}")
-    sys.exit(100 if any(test in unstable for _, test in named) else 0)
+    sys.exit(100 if failing_turn == 2 and any(test in unstable for _, test in named) else 0)
 own, _, for_tests = " ".join(arguments).partition(" -- ")
 package = arguments[arguments.index("--package") + 1] if "--package" in own else None
 if package is None and "--workspace" not in for_tests:

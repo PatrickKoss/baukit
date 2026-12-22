@@ -76,10 +76,15 @@ class CaughtTest(UnmutatedRun):
         self.list_mutants(rust=[mutant("store")])
         self.caught_by({STORE: [SECOND_RUN, "reliable"]})
         self.fails_without_a_mutant(SECOND_RUN)
-        status, output = self.step()
-        self.assertEqual(status, 1, output)
-        self.assertNotIn("no verdict", output)
-        self.assertIn(STORE, self.recorded())
+        for turn in (1, 2):
+            with self.subTest(failing_turn=turn):
+                (self.state / "failing-turn").write_text(str(turn))
+                (self.root / ".ci-gate/mutants/progress.json").unlink(missing_ok=True)
+                status, output = self.step()
+                self.assertEqual(status, 1, output)
+                self.assertIn(f"fails without a mutant too: store {SECOND_RUN}", output)
+                self.assertNotIn("no verdict", output)
+                self.assertIn(STORE, self.recorded())
 
     def test_a_failed_build_catches_only_when_the_unmutated_code_builds(self) -> None:
         self.list_mutants(rust=[mutant("store")])

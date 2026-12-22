@@ -726,6 +726,7 @@ def confirm_caught(
     passed, failed = test_results(log)
     reliable = passed - failed if status is not None else set()
     built = status in (0, NEXTEST_TEST_RUN_FAILED)
+    red = status != 0 or bool(failed)
     unproven = [
         name
         for name, verdict in caught.items()
@@ -734,16 +735,16 @@ def confirm_caught(
     drop_outcomes_of(run, unproven)
     if status is None:
         print("mutants: no time left to run the failed tests without a mutant")
-    elif status != 0:
+    elif red:
         print(ANSI_STYLE.sub("", log), file=sys.stderr)
-        print(f"mutants: the unmutated tests exited {status}; the run fails")
+        print(f"mutants: the unmutated tests failed and exited {status}; the run fails")
         for binary, test in sorted(failed):
             print(f"fails without a mutant too: {binary} {test}")
     for name in unproven:
         print(f"no verdict, no failed test is known to pass without the mutant: {name}")
     if status is None:
         return None
-    return BASELINE_FAILED if status != 0 or unproven else 0
+    return BASELINE_FAILED if red or unproven else 0
 
 
 def run_without_mutant(
