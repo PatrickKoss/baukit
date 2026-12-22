@@ -21,6 +21,7 @@
 - These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
   - Mobile, in `mobile/app/`: `_layout.tsx`, `(auth)/sign-in.tsx`, `(tabs)/_layout.tsx`, `(tabs)/index.tsx`, `(tabs)/profile.tsx`. In `mobile/src/`: `api-session.ts`, `auth.ts`, `authenticated-api.ts`, `delete-profile.ts`, `local-data.ts`, `next-account.ts`, `preference-sign-out.ts`, `profile-failure.tsx`, `profile-menu.tsx`, `server-profile.ts`, `settings/copy.ts`, `localization/en.ts`, `localization/de.ts`, `sign-in/port.ts`, `sign-in/qa-bootstrap.ts`, and `sign-in/browser-client.ts` when the product has it.
   - Mobile tests, in `mobile/src/`: `account-erasure.test.tsx`, `api-account-switch.test.ts`, `api-session.test.ts`, `authenticated-api.test.ts`, `authenticated-layout.test.tsx`, `local-data-blocked.test.tsx`, `local-data.test.tsx`, `oidc-auth.test.tsx`, `preference-sign-out.test.ts`, `profile-navigation.test.tsx`, `server-profile.test.tsx`, `sign-in-layout.test.tsx`, `tab-layout.test.tsx`, `sign-in/qa-bootstrap.test.ts`, with Clerk also `sign-in/production.test.tsx`, and `sign-in/browser-client.test.ts` and `web-sign-in-return.test.tsx` when the product has them.
+  - `mobile/docs/local-data-retention.md`, which says whose data is deleted after `profile_erased`.
 
 ## [0.51.3] - 2026-12-20
 
