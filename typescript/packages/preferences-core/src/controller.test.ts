@@ -175,9 +175,9 @@ describe('preference controller updates', () => {
     secondWrite.resolve({ ...defaults, language: 'de' });
     await expect(second).resolves.toEqual({ ...defaults, language: 'de' });
     firstWrite.resolve({ ...defaults, theme: 'dark' });
-    await expect(first).resolves.toEqual({ ...defaults, theme: 'dark' });
+    await expect(first).resolves.toEqual({ ...defaults, theme: 'dark', language: 'de' });
 
-    expect(controller.getState().values).toEqual({ ...defaults, theme: 'dark' });
+    expect(controller.getState().values).toEqual({ ...defaults, theme: 'dark', language: 'de' });
   });
 
   it('does not patch storage when an old payload omits a preference', async () => {

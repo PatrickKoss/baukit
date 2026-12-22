@@ -824,6 +824,9 @@ importers:
       '@baukit/type-guards':
         specifier: ^0.51.3
         version: link:../type-guards
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
