@@ -181,6 +181,24 @@ const app = createApiRuntime({ ...environment, cooldown });
 const erasure = createApiRuntime({ ...environment, cooldown, retry: false });
 ```
 
+On React Native, pass the device network state, because `navigator.onLine` is undefined there:
+
+```ts
+import * as Network from 'expo-network';
+import { OriginCooldown, trackNetworkConnectivity } from '@baukit/api-runtime';
+
+const cooldown = new OriginCooldown({ isOffline: () => connectivity.isOffline() }, Date.now);
+const connectivity = trackNetworkConnectivity(Network, () => {
+  cooldown.reconnected();
+});
+```
+
+Failures while `isOffline()` is true do not count, and no state holds back a request. Only
+`isConnected: false` is offline. `isInternetReachable` says nothing about your own server: on Android it
+is false whenever the system cannot reach its own probe hosts. Never use it to stop or delay a request.
+When it goes from false to true, the cooldown from network failures ends early. The
+[async README](../async/README.md#device-network-state) has the full rule.
+
 ## Idempotent mutations
 
 `@baukit/api-runtime/idempotency` keeps one `Idempotency-Key` per account, operation, and body until the outcome is definite or the key expires. The server half is `baukit-http`'s `IdempotencyKeyRule`, and the protocol is [replay-safe mutations](../../../docs/platform/replay-safe-mutations.md).

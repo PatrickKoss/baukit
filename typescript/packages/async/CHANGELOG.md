@@ -4,6 +4,7 @@
 
 ### Added
 
+- `trackNetworkConnectivity(network, onReconnect)` follows the device network state. It moved here from `@baukit/api-runtime`, which still exports it, so `@baukit/sync-client/expo` follows the same rule.
 - `withTimeLimit(work, milliseconds)` rejects when `work` has not settled in time.
 
 ## 0.51.3

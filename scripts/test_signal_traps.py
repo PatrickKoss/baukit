@@ -23,7 +23,7 @@ EXIT_ONLY_TRAP = re.compile(
 BACKGROUND_SUBSHELL = re.compile(r"^( *)\($.*?^\1\) &$", re.MULTILINE | re.DOTALL)
 SOURCED = "sourced, and the script that sources it removes what it starts"
 KEPT = "what it starts stays up after the script by design"
-EMULATORS = "the lease and its keeper end an emulator whose script died"
+CONTAINER = "its trap and its background process are in the container, which ends with docker run"
 WITHOUT_STOP_TRAPS = {
     "deploy/platform/local-git-http.sh": SOURCED,
     "scripts/insta-snapshots.sh": SOURCED,
@@ -36,25 +36,17 @@ WITHOUT_STOP_TRAPS = {
     "templates/mobile/mobile/scripts/qa/services.sh": KEPT,
     "deploy/platform/redis-ha/redis-ha.sh": "the first process of a container, which ends with it",
     "scripts/ci-gate.sh": "its EXIT traps remove one folder each, and it starts no process",
-    "scripts/expo-android-conformance.sh": EMULATORS,
-    "templates/mobile/mobile/Makefile": EMULATORS,
-    "templates/mobile/mobile/scripts/qa/android-broker.sh": EMULATORS,
-    "templates/mobile/mobile/scripts/qa/android-env.sh": EMULATORS,
-    "templates/mobile/mobile/scripts/qa/run-maestro.sh": EMULATORS,
+    "templates/mobile/mobile/scripts/qa/android-env.sh": "android-broker.sh, which it sources, has them",
+    "templates/web/web/scripts/playwright-image.sh": CONTAINER,
 }
 FUNCTION = re.MULTILINE | re.DOTALL
-IGNORES_STOP_SIGNALS = re.compile(r"\s*(?:local status=\$\?.*\n\s*)?trap '' HUP INT TERM[;\n]")
+IGNORES_STOP_SIGNALS = re.compile(r"\s*(?:local status=(?:\$\?|\"\$1\").*\n\s*)?trap '' HUP INT TERM[;\n]")
 CLIENT = re.compile(r"^\s*(?:if )?(?:! )?(?:docker|k3d|helm|kubectl|flux)\b", re.MULTILINE)
 INTERRUPTIBLE_CLEANUPS = {
     "scripts/trace-e2e.sh": ["end_background_jobs", 'rm -f -- "${bake_file:-}"'],
     "scripts/schemathesis-nightly.sh": [
         'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true'
     ],
-}
-EXITS_ONLY = {
-    "templates/mobile/mobile/Makefile",
-    "templates/mobile/mobile/scripts/qa/android-broker.sh",
-    "templates/mobile/mobile/scripts/qa/run-maestro.sh",
 }
 
 
@@ -165,7 +157,7 @@ class SignalTrapsTest(unittest.TestCase):
             for name, text in tracked(".sh", ".yaml", ".yml").items()
             if EXIT_ONLY_TRAP.search(BACKGROUND_SUBSHELL.sub("", text))
         }
-        self.assertEqual(found, EXITS_ONLY)
+        self.assertEqual(found, set())
 
 
 if __name__ == "__main__":

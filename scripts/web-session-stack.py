@@ -512,7 +512,6 @@ def run_shared(
         created_realm = realm_name
 
         web_port = free_loopback_port()
-        storage_state = fixture / "web" / "test-results" / f"stack-auth-state-{web_port}.json"
         allocation = SharedAllocation(db_url=db_url, redis_url=redis_db_url, realm_name=realm_name)
         stack_env = StackEnvironment(
             backend=shared_backend_environment(fixture, ports, services, allocation),
@@ -523,7 +522,6 @@ def run_shared(
                 "E2E_KEYCLOAK_ADMIN_USERNAME": services.keycloak_admin_username,
                 "E2E_KEYCLOAK_ADMIN_PASSWORD": services.keycloak_admin_password,
                 "E2E_WEB_PORT": str(web_port),
-                "E2E_STACK_STORAGE_STATE": str(storage_state),
             },
         )
         run_inside(fixture, binaries, ports, stack_env, web_port=web_port)

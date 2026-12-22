@@ -477,11 +477,6 @@ class WebSessionStackTest(unittest.TestCase):
         self.assertEqual(stack_env.playwright["E2E_KEYCLOAK_REALM"], realm_name)
         self.assertEqual(stack_env.playwright["E2E_KEYCLOAK_URL"], f"http://127.0.0.1:{kc_port}")
         self.assertEqual(stack_env.playwright["E2E_WEB_PORT"], str(web_port))
-        self.assertTrue(
-            stack_env.playwright["E2E_STACK_STORAGE_STATE"].endswith(
-                f"stack-auth-state-{web_port}.json"
-            )
-        )
 
     def _run_shared_services_case(self, *, fail_run: bool) -> None:
         kc_port, kc_events = _start_fake_keycloak(self)

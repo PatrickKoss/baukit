@@ -7805,7 +7805,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in-ui.yaml
 
-=== 1646 mobile/Makefile
+=== 1985 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -7840,19 +7840,21 @@ e2e-mobile-live: e2e-android-live
 e2e-android:
 	@set -eu; \
 		export BAUKIT_QA_DEVICE_OWNER_PID="$${BAUKIT_QA_DEVICE_OWNER_PID:-$$$$}"; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-android-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; python3 -c 'import os, signal, sys; os.setsid(); [signal.signal(name, signal.SIG_DFL) for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)]; os.execvp(sys.argv[1], sys.argv[1:])' $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		trap 'cleanup "$$?"' EXIT; \
+		trap 'cleanup 129' HUP; \
+		trap 'cleanup 130' INT; \
+		trap 'cleanup 143' TERM; \
 		$(MAKE) --no-print-directory qa-android; \
 		$(MAKE) --no-print-directory e2e-android-live
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		trap 'cleanup "$$?"' EXIT; \
+		trap 'cleanup 129' HUP; \
+		trap 'cleanup 130' INT; \
+		trap 'cleanup 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 
@@ -9552,6 +9554,117 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
+=== 714 mobile/scripts/qa/android-emulator.sh
+#!/usr/bin/env bash
+# Usage: android-emulator.sh COMMAND... -port PORT ARGS...
+# Runs the emulator behind android-adb-relay.py, which owns the adb port PORT + 1. The emulator
+# replaces this shell, so it keeps the process id, the output and the exit status.
+set -euo pipefail
+
+command=("$@")
+index=0
+while [[ "${command[index]:?a -port argument is required}" != -port ]]; do
+  index=$((index + 1))
+done
+console_port="${command[index + 1]}"
+
+read -r emulator_adb_port server_port < <(
+  exec python3 "$(dirname "$0")/android-adb-relay.py" "$console_port" "$$"
+) || exit 1
+command[index]=-ports
+command[index + 1]="$console_port,$emulator_adb_port"
+export ANDROID_ADB_SERVER_PORT="$server_port"
+exec "${command[@]}"
+
+=== 2692 mobile/scripts/qa/android-session.py
+"""Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
+
+Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
+
+SESSION_FILE holds the pid of the session, which owns the device leases and the host lock.
+PIDS_FILE holds the processes in charge of the emulators: the script that starts or stops them, and
+in between the emulators themselves. Removes SESSION_FILE and exits 0 once the user is gone:
+
+- the terminal of the start closed, or without a terminal, no QA command touched SESSION_FILE for
+  IDLE_SECONDS
+- every process in PIDS_FILE exited
+
+Exits 1 once SESSION_FILE is gone or holds another pid, because a stop or a new start took over.
+"""
+
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+SUPERSEDED = 1
+USAGE_ERROR = 2
+ARGUMENTS = 3
+POLL_SECONDS = 0.5
+
+
+@dataclass(frozen=True)
+class Session:
+    file: Path
+    pids: Path
+    idle_seconds: float
+    terminal_shell: int | None
+
+
+def running_processes() -> set[int]:
+    listing = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,stat="], capture_output=True, text=True, check=True
+    )
+    processes = (line.split() for line in listing.stdout.splitlines())
+    return {int(pid) for pid, state, *_ in processes if not state.startswith("Z")}
+
+
+def terminal_shell() -> int | None:
+    """The shell whose exit closes the controlling terminal, if there is a terminal."""
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))
+    except OSError:
+        return None
+    return os.getsid(0)
+
+
+def user_gone(session: Session) -> bool:
+    pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
+    running = running_processes()
+    if pids and running.isdisjoint(pids):
+        return True
+    if session.terminal_shell is not None:
+        return session.terminal_shell not in running
+    return time.time() - session.file.stat().st_mtime > session.idle_seconds
+
+
+def wait_for_end(session: Session) -> int:
+    owner = session.file.read_text(encoding="utf-8")
+    try:
+        while session.file.read_text(encoding="utf-8") == owner:
+            if user_gone(session):
+                session.file.unlink()
+                return 0
+            time.sleep(POLL_SECONDS)
+    except FileNotFoundError:
+        return SUPERSEDED
+    return SUPERSEDED
+
+
+def main() -> int:
+    arguments = sys.argv[1:]
+    if len(arguments) != ARGUMENTS:
+        print(__doc__, file=sys.stderr)
+        return USAGE_ERROR
+    file, pids, idle_seconds = arguments
+    return wait_for_end(Session(Path(file), Path(pids), float(idle_seconds), terminal_shell()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
 === 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
 // host-wide cache namespaced by Gradle version so incompatible versions never collide.
@@ -9624,6 +9737,39 @@ if (useCcache) {
       }
     }
   }
+}
+
+=== 1426 mobile/scripts/qa/build-dependencies.sh
+# shellcheck shell=bash
+
+native_build_lock_seconds=3600
+
+take_native_build_lock() {
+  local lock="${root:?}/mobile/.qa/native-build.lock"
+  mkdir -p "${lock%/*}"
+  exec 8>>"$lock"
+  python3 "$root/mobile/scripts/qa/android-host-lock.py" lock 8 "$lock" "$native_build_lock_seconds" </dev/null
+}
+
+# pnpm compares its own records with the lockfile, not with the packages on disk.
+IFS= read -r -d '' missing_packages_check <<'CHECK' || true
+const { dependencies, devDependencies } = require("./package.json");
+const installed = (name) => require("node:fs").existsSync(`node_modules/${name}/package.json`);
+const missing = Object.keys({ ...dependencies, ...devDependencies }).filter((name) => !installed(name));
+if (missing.length > 0) {
+  console.error(`qa: mobile/node_modules lacks ${missing.join(", ")}. Delete mobile/node_modules before you install, because pnpm may skip packages that it installed before`);
+  process.exit(1);
+}
+CHECK
+
+qa_install_dependencies() {
+  if [[ -z "${BAUKIT_GATE_STEP:-}" ]]; then
+    corepack pnpm --dir "$root/mobile" install --frozen-lockfile
+    return
+  fi
+  pnpm_config_verify_deps_before_run=error corepack pnpm --dir "$root/mobile" exec node -e "$missing_packages_check" && return
+  echo "qa: gate step $BAUKIT_GATE_STEP does not install, and mobile/node_modules is missing or older than mobile/pnpm-lock.yaml. Run 'sh scripts/quality-gate.sh --step mobile-install' first" >&2
+  return 1
 }
 
 === 685 mobile/scripts/qa/default-build-variant.py
@@ -9949,55 +10095,6 @@ case "$action" in
     exit 2
     ;;
 esac
-
-=== 3204 mobile/scripts/qa/local.sh.example
-# shellcheck shell=bash
-# Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
-# run-maestro.sh source it after their own defaults, so assignments here win.
-#
-# Set in every script before the hooks run:
-#   root        repository root
-#   state_dir   BAUKIT_QA_STATE_DIR or mobile/.qa
-#   api_port    BAUKIT_QA_API_PORT, default 18080
-#   keycloak_port  BAUKIT_QA_KEYCLOAK_PORT, default 18081
-#
-# android-env.sh also sets adb, serials, qa_apk_variant and the functions adb_bounded, adb_checked,
-# apply_reverse and prepare_device. services.sh also sets compose, the stop_pid_file helper
-# and the other service ports. stop_pid_file PID_FILE NAME EXPECTED_BINARY stops the process in PID_FILE
-# only when its command line starts with EXPECTED_BINARY (absolute path, as the process was started),
-# and otherwise refuses and keeps PID_FILE. Call it from qa_stop_services, for example
-# stop_pid_file "$state_dir/worker.pid" worker "$qa_backend_bin_dir/worker". run-maestro.sh also sets mobile_dir,
-# platform, devices and debug_dir.
-#
-# Variables: qa_app_id, qa_ios_bundle_id, qa_apk_path, qa_apk_variant (release or debug, default BAUKIT_QA_APK_VARIANT, else
-# release for an app with expo-dev-client and debug for others; BAUKIT_QA_IOS_CONFIGURATION, Release or Debug, has the
-# same default on iOS),
-# qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
-# qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
-# Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
-# and BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS (default 600) hold emulator starts while the host is loaded, BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS
-# (default 120) bounds the first start of the keyboard before the flows, BAUKIT_QA_DEVICE_BROKER (lease emulators from
-# this pruefstand URL), BAUKIT_QA_DEVICE_BROKER_ARGS (extra pruefstand lease flags), BAUKIT_QA_DEVICE_PORT_FORWARD
-# (lease through kubectl port-forward in this kube context), BAUKIT_QA_IOS_SCHEME (default: app.json expo.name,
-# else the Xcode workspace name). Builds keep a Metro cache per EXPO_PUBLIC_* value set under state_dir.
-# Functions: qa_build_apk, qa_prepare_device, qa_build_env, qa_install_dependencies,
-# qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
-# qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
-# and qa_services_start, qa_services_stop.
-#
-# Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
-# for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
-# device gets its own maestro process.
-#
-# The bootstrapped session belongs to BAUKIT_QA_USERNAME (default test) on every device. Shards that need a user each
-# mint their own session in the hook, for realm users test and test-2:
-# qa_maestro_env() {
-#   (($1 > 0)) || return 0
-#   export BAUKIT_QA_USERNAME="test-$(($1 + 1))"
-#   prepare_qa_session_bootstrap
-# }
-
-qa_app_id=com.example.app
 
 === 3769 mobile/scripts/qa/maestro-lint.py
 """Reject Maestro steps that hide a failure or break with the layout.
@@ -17051,7 +17148,7 @@ export default defineConfig({
   },
 });
 
-=== 2416 web/e2e/playwright.stack.config.ts
+=== 1670 web/e2e/playwright.stack.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -17059,15 +17156,7 @@ const webRoot = fileURLToPath(new URL('..', import.meta.url));
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '5173');
-const defaultStorageStateFile =
-  process.env['E2E_WEB_PORT'] === undefined
-    ? 'stack-auth-state.json'
-    : `stack-auth-state-${String(port)}.json`;
-const storageStatePath =
-  process.env['E2E_STACK_STORAGE_STATE'] ??
-  fileURLToPath(new URL(`../test-results/${defaultStorageStateFile}`, import.meta.url));
 const baseURL = `http://localhost:${String(port)}`;
-const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -17098,22 +17187,10 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [
     {
-      name: 'desktop-chromium-auth',
-      testMatch: unauthenticatedSpecs,
-      use: {
-        ...devices['Desktop Chrome'],
-        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: { cookies: [], origins: [] },
-      },
-    },
-    {
       name: 'desktop-chromium',
-      testMatch: '*.spec.ts',
-      testIgnore: unauthenticatedSpecs,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: storageStatePath,
       },
     },
   ],
@@ -17229,13 +17306,14 @@ for (const theme of THEMES) {
   });
 }
 
-=== 1060 web/e2e/stack/global-setup.ts
+=== 745 web/e2e/stack/global-setup.ts
 import { chromium, type FullConfig } from '@playwright/test';
 import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
-import { recordIssuedTokens, signInNewUser, writeCookieOnlyStorageState } from './session';
+import { signInNewUser } from './session';
 
+/** Fails the run before its first spec when a new user cannot sign in. */
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const baseURL = config.projects[0]?.use.baseURL;
   if (baseURL === undefined) {
@@ -17245,31 +17323,17 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ baseURL });
-    try {
-      const issuedTokens = recordIssuedTokens(context);
-      const page = await context.newPage();
-      await signInNewUser(page);
-      const tokens = await issuedTokens();
-      const state = await context.storageState();
-      await writeCookieOnlyStorageState(state, tokens);
-    } finally {
-      await context.close();
-    }
+    await signInNewUser(await browser.newPage({ baseURL }));
   } finally {
     await browser.close();
   }
 }
 
-=== 512 web/e2e/stack/global-teardown.ts
-import { rmSync } from 'node:fs';
-
-import { storageStatePath } from './session';
+=== 345 web/e2e/stack/global-teardown.ts
 import { checkTraces, spawnRun, traceCheckFromEnv } from './trace-check';
 
-/** Cleans up the cookie-only auth state and fails the run when a backend trace breaks its TLA+ model. */
+/** Fails the run when a backend trace breaks its TLA+ model. */
 export default function globalTeardown(): void {
-  rmSync(storageStatePath, { force: true });
   const check = traceCheckFromEnv(process.env);
   if (check === undefined) {
     return;
@@ -17304,6 +17368,46 @@ test('a new Keycloak user signs in and sees their subject', async ({ page }) => 
 
   await expect(page.getByText(`Signed in as ${user.subject}`)).toBeVisible();
   await expect(page.getByText('Organization org_local')).toBeVisible();
+});
+
+=== 842 web/e2e/stack/signed-in.spec.ts
+import { expect } from '@playwright/test';
+
+import { signedIn, signInButton } from './session';
+import { test } from './signed-in';
+
+test('a page starts signed in and stays so after a reload', async ({ page, user }) => {
+  await expect(signedIn(page, user)).toBeVisible();
+  await page.reload();
+  await expect(signedIn(page, user)).toBeVisible();
+});
+
+test('a page starts signed in when the test does not ask for the user', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText(/^Signed in as /u)).toBeVisible();
+});
+
+test('a test can sign its user out', async ({ page, user }) => {
+  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(signInButton(page)).toBeVisible();
+  await expect(signedIn(page, user)).toHaveCount(0);
+});
+
+=== 444 web/e2e/stack/signed-in.ts
+import type { KeycloakTestUser } from '@baukit/auth-node/keycloak-testing';
+import { test as base } from '@playwright/test';
+
+import { signInNewUser } from './session';
+
+/** `test` for specs whose `page` starts signed in as `user`, who is new for each test. */
+export const test = base.extend<{ user: KeycloakTestUser }>({
+  user: [
+    async ({ page }, use) => {
+      await use(await signInNewUser(page));
+    },
+    { auto: true },
+  ],
 });
 
 === 3584 web/e2e/stack/trace-check.test.ts
@@ -18786,75 +18890,6 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(generateTokens({ sourceDirectory: directory }), /fail WCAG contrast/);
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
-
-=== 2514 web/scripts/playwright-image.sh
-#!/bin/sh
-# Runs the Playwright CLI of web/node_modules in one pinned image, so fonts, rendering and the
-# browsers' system libraries are the same on every machine. The container has no network.
-set -eu
-
-image=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
-
-web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-root=$(dirname -- "$web")
-
-installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
-case "$image" in
-  *":v$installed-"*) ;;
-  *)
-    echo "playwright-image: @playwright/test is $installed, but the image is $image; change both together" >&2
-    exit 1
-    ;;
-esac
-
-# The container runs under the Docker daemon's cgroup, outside the step's memory limit, so it gets
-# that limit itself: the gate's BAUKIT_GATE_MEMORY_BYTES, else this process's cgroup memory.max.
-memory_limit() {
-  if [ -n "${BAUKIT_GATE_MEMORY_BYTES:-}" ]; then
-    echo "$BAUKIT_GATE_MEMORY_BYTES"
-    return
-  fi
-  cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null || true)
-  limit=$(cat "${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}$cgroup/memory.max" 2>/dev/null || true)
-  case "$limit" in
-    '' | *[!0-9]*) ;;
-    *) echo "$limit" ;;
-  esac
-}
-
-arguments=$#
-user="$(id -u):$(id -g)"
-# Rootless Docker maps root in the container to the user who runs it; another user there could not
-# write the checkout.
-case "$(docker info --format '{{json .SecurityOptions}}')" in
-  *rootless*) user=0:0 ;;
-esac
-cpus="${BAUKIT_PLAYWRIGHT_CPUS:-${E2E_WORKERS:-2}}"
-set -- "$@" --rm --init --shm-size=512m --pids-limit=512 --cpus="$cpus" --network none --platform linux/amd64 \
-  --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
-if [ -n "${BAUKIT_DOCKER_CGROUP_PARENT:-}" ]; then
-  set -- "$@" --cgroup-parent "$BAUKIT_DOCKER_CGROUP_PARENT"
-fi
-memory=$(memory_limit)
-if [ -n "$memory" ]; then
-  set -- "$@" --memory "$memory" --memory-swap "$memory"
-fi
-for name in CI E2E_WORKERS E2E_WEB_PORT E2E_WEBKIT_SKIP E2E_ALL_PURPOSES PLAYWRIGHT_JSON_OUTPUT_FILE; do
-  set -- "$@" --env "$name"
-done
-report=${PLAYWRIGHT_JSON_OUTPUT_FILE:-}
-if [ -n "$report" ]; then
-  mkdir -p "$(dirname -- "$report")"
-  report_directory=$(CDPATH='' cd -- "$(dirname -- "$report")" && pwd)
-  set -- "$@" --volume "$report_directory:$report_directory"
-fi
-set -- "$@" "$image" node node_modules/@playwright/test/cli.js
-while [ "$arguments" -gt 0 ]; do
-  set -- "$@" "$1"
-  shift
-  arguments=$((arguments - 1))
-done
-exec docker run "$@"
 
 === 874 web/scripts/screenshots.sh
 #!/bin/sh

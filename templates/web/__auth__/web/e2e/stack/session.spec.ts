@@ -20,6 +20,7 @@ test('a reload restores the session from the HttpOnly cookie and storage holds n
 }) => {
   const issuedTokens = recordIssuedTokens(context);
   const user = await signInNewUser(page);
+  expectNoToken(await persistedBrowserState(page), await issuedTokens());
 
   await page.reload();
   await expect(signedIn(page, user)).toBeVisible();

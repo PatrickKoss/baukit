@@ -58,6 +58,7 @@ from gate_results import (
     path_dependency_reason,
     probe_commands,
     repo_id,
+    step_environment,
 )
 from process_runner import run_process, start_process
 
@@ -899,6 +900,7 @@ class OpenRequest:
     gate: GateFacts
     admission: bool
     plan_only: bool
+    emulator_steps: frozenset[str] = frozenset()
 
 
 def left_here(step: RemoteStep, environment: Mapping[str, str]) -> str | None:
@@ -961,7 +963,12 @@ def open_remote(
     except RemoteError as error:
         return Remote(), [f"remote: off ({error})"]
     prefer = remote_mode(request.environment) == SWITCH_PREFER
-    stays = {name: left_here(step, request.environment) for name, step in wanted.items()}
+    stays = {
+        name: left_here(
+            step, step_environment(request.environment, emulators=name in request.emulator_steps)
+        )
+        for name, step in wanted.items()
+    }
     lines = [line for line in stays.values() if line]
     leaving = {name: step for name, step in wanted.items() if stays[name] is None}
     if not leaving:

@@ -75,7 +75,9 @@ class Repository:
         self.git("add", "-A")
         self.git("commit", "-qm", "change")
 
-    def request(self, settings=None, environment=None, no_cache=False, prober=None):
+    def request(
+        self, settings=None, environment=None, no_cache=False, prober=None, emulator_steps=()
+    ):
         machinery = results.Machinery(self.root / "settings.toml", ())
         environment = {"XDG_CACHE_HOME": str(self.root / "cache"), **(environment or {})}
         return results.CacheRequest(
@@ -86,6 +88,7 @@ class Repository:
             environment,
             no_cache,
             prober or (lambda command: f"0:{command} 1.0"),
+            frozenset(emulator_steps),
         )
 
     def open(self, clock=None, **request):
@@ -273,9 +276,17 @@ class KeyTests(unittest.TestCase):
             "BAUKIT_GATE_LOG_DIR": "/x",
             "BAUKIT_QA_DEVICE_OWNER_PID": "4242",
             "BAUKIT_GATE_RUN_ID": "0f3c",
+            "BAUKIT_GATE_STEP": "android-build",
             "CARGO_HOME": "/y",
         }
         self.assertEqual(self.repository.keys(), self.repository.keys(environment=environment))
+
+    def test_emulator_settings_key_only_the_emulator_steps(self):
+        before = self.repository.keys(emulator_steps=["playwright"])
+        after = self.repository.keys(
+            emulator_steps=["playwright"], environment={"BAUKIT_QA_ANDROID_EMULATORS": "1"}
+        )
+        self.assertEqual({name for name in before if before[name] != after[name]}, {"playwright"})
 
     def test_runs_requested_at_different_times_share_the_keys(self):
         first = self.repository.keys(environment={"BAUKIT_GATE_REQUESTED_AT": "1000"})
