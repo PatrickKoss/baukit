@@ -164,6 +164,12 @@ const starts: Record<string, Start> = {
   'the navigator hides while the session comes': {
     steps: [[RESTORING, false], [SIGNED_IN, false], [SIGNED_IN]],
   },
+  'the navigator hides as the app restores the session': {
+    steps: [[SIGNED_IN, false], [SIGNED_IN]],
+  },
+  'the navigator hides as the user signs in': {
+    steps: [[SIGNED_OUT], [SIGNED_IN, false], [SIGNED_IN]],
+  },
   'the user signs in': { steps: [[SIGNED_OUT], [SIGNED_IN]] },
   'the user signs in before the navigator': {
     navigatorHidden: true,

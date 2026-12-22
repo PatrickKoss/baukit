@@ -90,22 +90,26 @@ function startRoute(
   return link?.missed === true && current === START_ROUTE ? link.href : null;
 }
 
+function hasNavigator(container: ReturnType<typeof useNavigationContainerRef>): boolean {
+  const root = container.current?.getRootState();
+  return root?.routes[root.index]?.state?.stale === false;
+}
+
 /**
- * Whether the navigator of the root layout has rendered. Until then Expo Router still opens the
- * link that started the app by itself, `usePathname` does not show it on Android, and a navigation
- * would replace it.
+ * Tells an effect whether the navigator of the root layout is there. Until it has rendered, Expo
+ * Router still opens the link that started the app by itself, `usePathname` does not show it on
+ * Android, and a navigation would replace it. The effect has to ask, because the navigator can go
+ * in the commit that runs the effect.
  */
-function useNavigatorIsMounted(): boolean {
+function useNavigatorCheck(): () => boolean {
   const container = useNavigationContainerRef();
   const subscribe = useCallback(
     (listener: () => void) => container.addListener('state', listener),
     [container],
   );
-  const isMounted = (): boolean => {
-    const root = container.current?.getRootState();
-    return root?.routes[root.index]?.state?.stale === false;
-  };
-  return useSyncExternalStore(subscribe, isMounted, () => false);
+  const isMounted = useCallback(() => hasNavigator(container), [container]);
+  const hasRendered = useSyncExternalStore(subscribe, isMounted, () => false);
+  return useCallback(() => hasRendered && isMounted(), [hasRendered, isMounted]);
 }
 
 /**
@@ -113,9 +117,10 @@ function useNavigatorIsMounted(): boolean {
  * opens a screen that needs no session, such as an invitation. A sign-in there stays on that screen.
  */
 function useNavigationDropsLink(
-  keepsLink: boolean,
+  signedIn: boolean,
   pathname: string,
   link: OpenedLink | null,
+  navigatorIsMounted: () => boolean,
 ): void {
   const onSignInScreen = useSegments()[0] === SIGN_IN_GROUP;
   const before = useRef({ pathname, link });
@@ -123,11 +128,11 @@ function useNavigationDropsLink(
     const { current } = before;
     const isOlder = link === current.link && pathname !== current.pathname;
     before.current = { pathname, link };
-    if (keepsLink || onSignInScreen || pathname === START_ROUTE) return;
-    if (link === null) return;
+    if (signedIn || onSignInScreen || pathname === START_ROUTE) return;
+    if (link === null || !navigatorIsMounted()) return;
     if (link.route === pathname) consumeOpenedLink();
     else if (isOlder || link.missed) endOpenedLink();
-  }, [keepsLink, link, onSignInScreen, pathname]);
+  }, [link, navigatorIsMounted, onSignInScreen, pathname, signedIn]);
 }
 
 /**
@@ -151,9 +156,9 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
   const { returnTo } = useGlobalSearchParams();
   const pathname = usePathname();
-  const navigatorIsMounted = useNavigatorIsMounted();
+  const navigatorIsMounted = useNavigatorCheck();
   const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
-  useNavigationDropsLink(signedIn || !navigatorIsMounted, pathname, link);
+  useNavigationDropsLink(signedIn, pathname, link, navigatorIsMounted);
   const pending = useRef<AppRoute | null>(null);
   const linkBeforeReturnTo = useRef<OpenedLink | null>(null);
   const opened = useRef(link === null ? pathname : START_ROUTE);
@@ -167,7 +172,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
       phase.current = phaseWithoutSession(phase.current, authReady);
       return;
     }
-    if (!navigatorIsMounted) return;
+    if (!navigatorIsMounted()) return;
     phase.current = phaseWithSession(phase.current, pathname, restoredOn.current);
     const started = startRoute(phase.current, link, opened.current, pathname);
     const requested = isNewerLink(link, linkBeforeReturnTo.current) ? null : pending.current;
