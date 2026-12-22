@@ -383,8 +383,10 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
       another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
       `rememberLaterLink`. For a link that Android reports late, `redirectPath` runs twice, first for the start
-      screen and then for the link. So it only maps a path. Code that stores, sends or counts something goes to the
-      end of `redirectSystemPath`, right before its `return`. There it does not see a late link.
+      screen and then for the link. Code that sends or counts something goes to the end of
+      `redirectSystemPath`, right before its `return`. There it does not see a late link. Code that keeps a value of
+      the link for a later screen, such as an invitation token, stays in `redirectPath`, or a late link loses the
+      value. It has to give the same result when it runs twice, and when Android reports an old link again.
     - `mobile/src/sign-in-return.ts`: take the file of the render and drop a workaround of yours for links that open
       the start screen. Put only your other changes back. A rule of yours for the screen after a restored session
       belongs into `startRoute`. Leave the order of the effect in `useSignInReturn` as it is. Do not keep your old
@@ -397,10 +399,13 @@ These steps fail no check when you leave them out, except where the step says so
       The app keeps the query in memory only, until the screen is open or the session ends. Do not log or store
       `href` of `OpenedLink`.
     - `useSignInReturn` replaces no screen before the navigator of the root layout has rendered. Until then Expo Router
-      still opens the link by itself. If your layout shows a loading screen in place of the navigator, keep
-      `useSignInReturn` above it, and do not call `router.replace` there for the link.
+      still opens the link by itself. Do not call `router.replace` for the link yourself.
+    - Call `useSignInReturn` in a component that stays mounted during a sign-in, above every provider that mounts
+      anew for an account and above every loading screen that takes the place of the navigator. A hook that mounts
+      anew forgets that nobody was signed in, and the link is lost.
     - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(showsScreens)` in `AuthGate`, as in the render. Tests that mock
-      `./sign-in-return` need `useLinkForOneAccount: jest.fn()`.
+      `./sign-in-return` need `useLinkForOneAccount: jest.fn()`. Tests that mock `expo-router` and render the layout
+      need `useNavigationContainerRef`.
 
     To check, run `corepack pnpm exec jest src/cold-link src/link-query src/opened-link src/session-restore src/native-intent`
     in `mobile/`.
