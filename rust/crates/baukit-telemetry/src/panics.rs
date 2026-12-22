@@ -15,7 +15,6 @@ use crate::{DeploymentEnvironment, MetricLabel};
 pub const PANICS_TOTAL: &str = "panics_total";
 
 const PANIC_TARGET: &str = "baukit::panic";
-const PANIC_MESSAGE: &str = "panicked";
 const UNKNOWN_FILE: &str = "unknown";
 const REGISTRY_SOURCES: &str = "/registry/src/";
 const GIT_CHECKOUTS: &str = "/git/checkouts/";
@@ -62,7 +61,7 @@ fn report(location: Option<&Location<'_>>) {
         tracing::error!(
             target: PANIC_TARGET,
             { code.filepath = file, code.lineno = line },
-            "{PANIC_MESSAGE}"
+            "panicked"
         );
     } else {
         report_without_subscriber(file, line);
@@ -75,7 +74,7 @@ fn report_without_subscriber(file: &str, line: u32) {
         "timestamp": format!("{:.9}", SystemClock.now()),
         "level": "ERROR",
         "target": PANIC_TARGET,
-        "message": PANIC_MESSAGE,
+        "message": "panicked",
         "code.filepath": file,
         "code.lineno": line,
     });
