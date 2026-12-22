@@ -13,10 +13,14 @@ stop() {
         wait "$!" 2>/dev/null || true
     fi
 }
+# dash drops a signal that reaches a new child before it reset its traps, so a stop removes the headers
+# file first and the child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
 clean_up() {
     trap '' HUP INT TERM
+    rm -f "$headers"
     stop
-    rm -f "$headers" "$log"
+    rm -f "$log"
 }
 clean_up_and_exit() {
     clean_up
@@ -31,7 +35,11 @@ trap 'clean_up_and_exit 143' TERM
 # Usage: serve ENV_ARGUMENT..., which env(1) applies to vite.
 serve() {
     stop
-    (cd "$web" && exec env "$@" node node_modules/vite/bin/vite.js preview --port "$port" --strictPort) >"$log" 2>&1 &
+    (
+        [ -e "$headers" ] || exit 143
+        cd "$web"
+        exec env "$@" node node_modules/vite/bin/vite.js preview --port "$port" --strictPort
+    ) >"$log" 2>&1 &
     attempt=0
     until curl -sfI "http://localhost:$port/" >"$headers"; do
         attempt=$((attempt + 1))

@@ -34,8 +34,13 @@ scratch=$(mktemp -d)
 worktree=$scratch/release
 fifo=$scratch/stdin
 mkfifo "$fifo"
+# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and the child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+stop_file=$scratch/stop
 clean_up() {
   trap '' HUP INT TERM
+  echo stopping >"$stop_file" || true
   if [ -n "${!:-}" ]; then
     kill "$!" 2>/dev/null || true
     wait "$!" 2>/dev/null || true
@@ -55,7 +60,10 @@ trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
 exec 3<>"$fifo"
-python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" 3>&- &
+(
+  [ ! -e "$stop_file" ] || exit 143
+  exec python3 scripts/check-migrations.py serve
+) <"$fifo" >"$scratch/url" 3>&- &
 while [ ! -s "$scratch/url" ]; do
   kill -0 "$!" 2>/dev/null || { echo "migrations-old-binary: migrating HEAD failed" >&2; exit 1; }
   sleep 1

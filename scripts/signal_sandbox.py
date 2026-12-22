@@ -24,8 +24,17 @@ import unittest
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
+from fork_stops import (
+    ForkStop,
+    Stopped,
+    assert_stopped_at_each_fork,
+    build_library,
+    preloaded,
+    wait_for_the_end,
+)
 from process_runner import start_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -375,6 +384,50 @@ def assert_cleaned_up(
                 }
                 test.assertEqual(statuses, {}, "the script does not end with 128 + the signal")
                 test.assertGreater(len(proofs), len(ends) / 2, "most runs prove nothing")
+
+
+def run_to_a_fork(
+    script: Script, library: Path, stop: ForkStop, programs_hang: bool
+) -> Stopped | None:
+    with tempfile.TemporaryDirectory() as directory:
+        sandbox = Sandbox(Path(directory))
+        command = preloaded(library, sandbox.state / "forks", stop, script(sandbox))
+        for name in ("commands", "trace"):
+            (sandbox.state / name).touch()
+        with start_process(
+            [*IN_ITS_OWN_GROUP, *command],
+            cwd=sandbox.root,
+            env={
+                **sandbox.environment,
+                "STOP_AT": "",
+                "STOP_SIGNAL": "HUP",
+                "HANGS_UNTIL": "0" if programs_hang else "",
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as process:
+            return wait_for_the_end(process, sandbox.state / "forks", stop, sandbox.left)
+
+
+def assert_cleaned_up_at_each_fork(
+    test: unittest.TestCase,
+    scripts: Mapping[str, Script],
+    own_status: int = 129,
+    hang: bool = False,
+) -> None:
+    """Stops each script right after each of its forks, see fork_stops.py."""
+    test.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
+    with tempfile.TemporaryDirectory() as directory:
+        library = build_library(Path(directory))
+        for name, script in scripts.items():
+            with test.subTest(name):
+                assert_stopped_at_each_fork(
+                    test,
+                    partial(run_to_a_fork, script, library, programs_hang=hang),
+                    own_status,
+                )
 
 
 def assert_names_of_its_own(test: unittest.TestCase, scripts: Mapping[str, Script]) -> None:
