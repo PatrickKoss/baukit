@@ -14,7 +14,7 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Proves == Min(age, 1)` -> `Proves == age`
-\* Synced: df2623df5a16e8a0ce8a0e53568af31bdc9f6a39
+\* Synced: 2ad6af0c11495abc0664d0c8ee0412af11d1c431
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
    See README.md for the mapping to baukit-auth browser_session. *)
