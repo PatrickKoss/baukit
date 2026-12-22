@@ -68,6 +68,8 @@ spec:
             baukit:http_requests_5xx:slo_burn_rate{{ $tier.long }}{ {{- $match -}} } > {{ $tier.burn }}
             and on (product, service, environment)
             sum by (product, service, environment) (increase(http_requests_total{ {{- $selector -}} }[{{ $tier.long }}])) >= 100
+            and on (product, service, environment)
+            sum by (product, service, environment) (increase(http_requests_total{ {{- $selector }},status=~"5.."}[{{ $tier.long }}])) >= 5
           for: {{ $tier.for }}
           labels:
             severity: {{ $tier.severity }}
@@ -83,6 +85,12 @@ spec:
             baukit:http_request_latency:slo_burn_rate{{ $tier.long }}{ {{- $match -}} } > {{ $tier.burn }}
             and on (product, service, environment)
             sum by (product, service, environment) (increase(http_requests_total{ {{- $selector -}} }[{{ $tier.long }}])) >= 100
+            and on (product, service, environment)
+            (
+              sum by (product, service, environment) (increase(http_request_duration_seconds_count{ {{- $selector -}} }[{{ $tier.long }}]))
+              -
+              sum by (product, service, environment) (increase(http_request_duration_seconds_bucket{ {{- $selector }},le={{ $class.latency.target | quote }}}[{{ $tier.long }}]))
+            ) >= 5
           for: {{ $tier.for }}
           labels:
             severity: {{ $tier.severity }}

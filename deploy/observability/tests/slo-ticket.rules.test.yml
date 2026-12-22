@@ -122,3 +122,59 @@ tests:
         exp_samples:
           - labels: 'baukit:http_requests_under_target:ratio5m{product="fixture",service="fixture-api",environment="test",route="/items"}'
             value: 0.75
+
+  - name: 4 slow and 4 failed requests out of 360 in three days open no ticket
+    interval: 1h
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="test",route="/items",status="200"}'
+        values: '0+5x110'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="test",route="/items",status="500"}'
+        values: '0x80 1 2 3 4x26'
+      - series: 'http_request_duration_seconds_bucket{product="fixture",service="fixture-api",environment="test",route="/items",status="200",le="0.5"}'
+        values: '0+5x80 404+4x3 421+5x25'
+      - series: 'http_request_duration_seconds_count{product="fixture",service="fixture-api",environment="test",route="/items",status="200"}'
+        values: '0+5x110'
+    alert_rule_test:
+      - eval_time: 4d
+        alertname: BaukitErrorBudgetBurnTicket
+        exp_alerts: []
+      - eval_time: 4d
+        alertname: BaukitLatencyBudgetBurnTicket
+        exp_alerts: []
+
+  - name: 10% slow and 10% failed requests out of 360 in three days open both tickets
+    interval: 2h
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="test",route="/items",status="200"}'
+        values: '0+9x60'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="test",route="/items",status="500"}'
+        values: '0+1x60'
+      - series: 'http_request_duration_seconds_bucket{product="fixture",service="fixture-api",environment="test",route="/items",status="200",le="0.5"}'
+        values: '0+9x60'
+      - series: 'http_request_duration_seconds_count{product="fixture",service="fixture-api",environment="test",route="/items",status="200"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 4d
+        alertname: BaukitErrorBudgetBurnTicket
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: test
+              severity: warning
+            exp_annotations:
+              summary: 5xx errors spend the error budget faster than it accrues
+              description: 'The 1d and 3d windows exceed 1x the 5xx budget for fixture-api in test, so the 30-day budget runs out before the month ends.'
+              runbook_url: RUNBOOK_BASE_URL/error-budget-burn-ticket
+      - eval_time: 4d
+        alertname: BaukitLatencyBudgetBurnTicket
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: test
+              severity: warning
+            exp_annotations:
+              summary: Slow requests spend the latency budget faster than it accrues
+              description: 'More than 1% of requests took over 0.5s in the 1d and 3d windows for fixture-api in test.'
+              runbook_url: RUNBOOK_BASE_URL/latency-budget-burn-ticket
