@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod failure_level;
 mod global_init;
 mod protocol_events;
 mod sdk_disabled;

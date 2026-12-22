@@ -168,6 +168,45 @@ failed and why. Bare `err` would add an ERROR event per layer, and an alert on E
 count one failure three times. `baukit check` (the `ob-adapter-span` and `ob-service-span` rules)
 rejects bare `err` and `err(level = "error")` on adapter and service methods.
 
+### Expected refusals
+
+An answer such as "no free slot" or "not entitled" is a normal result of a product rule, and at WARN
+it hides the faults next to it. Implement `ExpectedRefusal` for the error type, leave `err` out of the
+attribute and make one `log_failure` call the whole body of the method:
+
+```rust,ignore
+use baukit_core::refusal::ExpectedRefusal;
+use baukit_trace::log_failure;
+
+impl ExpectedRefusal for BookingError {
+    fn is_expected_refusal(&self) -> bool {
+        match self {
+            Self::NoFreeSlot | Self::NotEntitled => true,
+            Self::Store(_) => false,
+        }
+    }
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn book(&self, request: BookingRequest) -> Result<Booking, BookingError> {
+    log_failure(async {
+        let slot = self.slots.free(request.day).await?;
+        self.reserve(slot.ok_or(BookingError::NoFreeSlot)?).await
+    })
+    .await
+}
+```
+
+A refusal logs `request refused` at INFO with the text in the `refusal` field, and the exported span
+keeps its status unset. Every other error logs at WARN and fails the span, as `err(level = "warn")`
+does. Match every variant without a wildcard, so a new one does not compile until you classify it.
+Both events have the target `baukit_trace::failure`.
+
+Each instrumented method that passes the refusal on needs this form, otherwise its own
+`err(level = "warn")` logs the WARN. The two rules accept it, and still reject `err(level = "info")`,
+which would also hide a lost database. They also reject a `?`, a `return` or a statement around the
+`log_failure` call, because an error that leaves there is never logged.
+
 Work with no HTTP boundary above it, such as a job handler, decides for itself what counts as an
 ERROR and logs it with `tracing::error!`.
 

@@ -30,6 +30,7 @@ pub mod maintenance;
 pub mod media_grant;
 #[cfg(feature = "pagination")]
 pub mod pagination;
+pub mod refusal;
 pub mod rng;
 #[cfg(feature = "sqlx-postgres")]
 pub mod savepoint;
