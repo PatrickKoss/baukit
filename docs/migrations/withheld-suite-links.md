@@ -17,6 +17,6 @@ withheld event.
    the new schema. The migration also stamps the links whose events 0.46 withheld, from the `job_outbox` rows
    that are still there.
 3. A product with its own `SuiteLinkStore` that deletes unused links does the same in `withhold_delivery` and
-   `cleanup`.
+   `cleanup`. Since 0.52.0 `cleanup` revokes an unused link and enqueues `suite.links.revoke` instead of deleting it.
 
 Links that the cleanup deleted before the upgrade don't come back. Their users connect the products again.
