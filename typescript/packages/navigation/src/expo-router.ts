@@ -31,8 +31,8 @@ export function useGoBack(fallback: Href): () => void {
  * Returns the action of a button that names where it goes, such as "Back to items". It always arrives
  * at `destination`, on every platform. When a screen below in the stack shows `destination`, it pops
  * back to it, so that screen keeps its state. Otherwise it replaces the current screen with
- * `destination`, also on a screen of `Tabs` without a stack of its own, where `router.dismissTo` does
- * nothing. It never follows browser history.
+ * `destination`, also in another tab and on a screen of `Tabs` without a stack of its own, where
+ * `router.dismissTo` does nothing. It never follows browser history.
  */
 export function useGoUp(destination: Href): () => void {
   const router = useRouter();
