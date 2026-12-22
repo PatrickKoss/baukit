@@ -160,8 +160,8 @@ pub async fn purge_erasure_fences(
     }
 }
 
-/// Starts the hub erasure reporter in hub mode, and starts it again after a panic. Standalone mode receives no erasure requests,
-/// so it starts nothing.
+/// Starts the hub erasure reporter in hub mode, and starts it again after a panic. Standalone mode
+/// receives no erasure requests, so it starts nothing.
 ///
 /// # Errors
 ///
