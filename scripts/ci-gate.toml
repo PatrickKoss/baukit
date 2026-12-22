@@ -440,6 +440,7 @@ migrations = 30
 "scripts/fixture-ts-packages.txt" = ["fixtures", "native-android", "platform-e2e", "trace-e2e"]
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
+"scripts/backend-profile-smoke.py" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]
 "scripts/expo-android-conformance.sh" = ["expo-device"]
 "scripts/expo-conformance.sh" = ["expo-device"]

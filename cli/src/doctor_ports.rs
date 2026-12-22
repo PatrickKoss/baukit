@@ -441,6 +441,8 @@ pub(crate) struct ComposeFile {
 #[derive(Deserialize)]
 pub(crate) struct ComposeService {
     #[serde(default)]
+    network_mode: Option<String>,
+    #[serde(default)]
     ports: Vec<ComposePort>,
 }
 
@@ -549,6 +551,15 @@ fn default_compose_service<'a>(compose: &ComposeFile, port_name: &'a str) -> &'a
     }
 }
 
+/// The service that publishes the ports of `name`: another one when `name` joins its network namespace.
+fn publishing_service<'a>(compose: &'a ComposeFile, name: &'a str) -> &'a str {
+    compose
+        .services
+        .get(name)
+        .and_then(|service| service.network_mode.as_deref()?.strip_prefix("service:"))
+        .unwrap_or(name)
+}
+
 fn validate_declared_compose_ports(
     compose: &ComposeFile,
     manifest: &Manifest,
@@ -565,6 +576,7 @@ fn validate_declared_compose_ports(
             .service
             .as_deref()
             .unwrap_or_else(|| default_compose_service(compose, name));
+        let service_name = publishing_service(compose, service_name);
         let Some(service) = compose.services.get(service_name) else {
             continue;
         };

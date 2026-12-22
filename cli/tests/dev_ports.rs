@@ -128,6 +128,26 @@ fn declared_dev_ports_render_all_consumers_and_pass_doctor() -> anyhow::Result<(
 }
 
 #[test]
+fn doctor_checks_the_api_port_on_the_service_that_owns_its_network() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&options(parent.path()))?;
+    let manifest = root.join("baukit.toml");
+    let source = fs::read_to_string(&manifest)?;
+    for (host, container, accepted) in [(8080, 8080, true), (8080, 8088, false)] {
+        fs::write(
+            &manifest,
+            format!("{source}\n[ports]\napi = {{ host = {host}, container = {container} }}\n"),
+        )?;
+        let refused = doctor(&root).err().map(|error| format!("{error:#}"));
+        let reported = refused.is_some_and(|error| {
+            error.contains("service `trace-net` must publish declared ports.api")
+        });
+        assert_eq!(reported, !accepted, "{host}:{container}");
+    }
+    Ok(())
+}
+
+#[test]
 fn doctor_rejects_drift_in_every_web_port_consumer() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = parent.path();

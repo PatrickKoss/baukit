@@ -290,7 +290,10 @@ class FixtureBranchOrderTests(unittest.TestCase):
     def test_one_flavor_starts_its_backend_image_beside_its_other_branches(self):
         smoke = 'sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"'
         self.assertEqual(self.code.count(smoke), 1)
-        self.assertIn(smoke, self.function_body("image_checks"))
+        body = self.function_body("image_checks")
+        self.assertIn(smoke, body)
+        profile = 'if "$mcp"; then python3 scripts/backend-profile-smoke.py "$fixture"; fi'
+        self.assertLess(body.index(smoke), body.index(profile))
         start = self.loop.index("start_fixture_branch image image_checks")
         self.assertIn(
             'if [[ "$flavor" == auth && "$skip_image" != 1 ]]; then',
