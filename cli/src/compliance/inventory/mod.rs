@@ -7,6 +7,7 @@
 //! product, so a renamed route or a removed `DELETE` fails it.
 
 pub mod documents;
+pub mod keys;
 pub mod model;
 pub mod product;
 pub mod sql;

@@ -50,7 +50,9 @@ for a new syncable table. Every syncable table has five columns:
 
 Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_idx ON <table>
 (owner_id, revision)`. Clients choose ids, so a bare `id` key lets one owner overwrite another
-owner's row. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
+owner's row, or learn from the conflict that the id exists. `baukit check data-inventory` fails on a
+unique key of a synced table without `owner_id`, unless
+[`data-inventory.global-keys`](check-settings.md#data-inventory) gives a reason. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
 `WHERE`.
 
 Never `DELETE` a syncable row. Set `deleted_at` and allocate a new revision. A hard delete drops

@@ -92,6 +92,13 @@ impl Purge {
     }
 }
 
+/// Whether a table with these columns is synced to clients.
+pub(super) fn is_synced(columns: &BTreeSet<String>) -> bool {
+    TOMBSTONE_COLUMNS
+        .iter()
+        .all(|column| columns.contains(*column))
+}
+
 /// The tables of `schema` whose rows expire.
 fn expiring_tables(schema: &Schema) -> Vec<(&str, Purge)> {
     schema
@@ -108,10 +115,7 @@ fn expiring_tables(schema: &Schema) -> Vec<(&str, Purge)> {
             if let Some(shipped) = shipped {
                 return Some((name, Purge::Crate(shipped)));
             }
-            TOMBSTONE_COLUMNS
-                .iter()
-                .all(|column| columns.contains(*column))
-                .then_some((name, Purge::Tombstones))
+            is_synced(columns).then_some((name, Purge::Tombstones))
         })
         .collect()
 }

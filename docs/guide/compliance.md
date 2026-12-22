@@ -85,6 +85,10 @@ fails when:
 
 - a column a migration creates is not classified, or a classified column no migration creates;
 - a migration uses a statement the reader does not follow;
+- a synced table, one with `owner_id`, `revision` and `deleted_at`, has a primary key, unique constraint
+  or unique index without `owner_id`. A client picks the ID, so a second account learns from the
+  conflict that the first one has it. [`data-inventory.global-keys`](check-settings.md#data-inventory)
+  accepts a table with a reason;
 - a personal table lacks erasure or export, or names a delete text or route the product lacks;
 - a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
@@ -101,7 +105,8 @@ fails when:
 [Store readiness](store-readiness.md) covers the rest of an app store submission.
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
-`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,
+`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It reads primary keys,
+unique constraints and unique indexes. It ignores other indexes and constraints, comments,
 functions, triggers, roles, grants, row level security and policies, views (materialized ones
 too, since their columns come from classified tables), temporary tables and data statements,
 including `WITH` queries. Anything else, such as `CREATE FOREIGN TABLE` or a `DO`

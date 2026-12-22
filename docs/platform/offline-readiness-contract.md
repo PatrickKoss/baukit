@@ -146,9 +146,9 @@ underneath its own engine:
   `check_pull_conformance`.
 - Owner isolation on the server is the product's job, because the product owns push and pull SQL.
   Clients choose row ids, so two owners can send the same id. Key syncable tables by
-  `PRIMARY KEY (owner_id, id)`, or keep the owner in the `WHERE` of every write. A bare
-  `ON CONFLICT (id)` upsert on a global id lets one owner's push overwrite another owner's row. The
-  safe upsert names the owner in the conflict target and the update's `WHERE`:
+  `PRIMARY KEY (owner_id, id)`. With a global id key, one owner's push overwrites another owner's row
+  or fails and so shows that the id exists. `baukit check data-inventory` refuses such a key. The
+  upsert names the owner in the conflict target and the update's `WHERE`:
 
   ```sql
   INSERT INTO product_records (owner_id, id, deleted_at, revision)

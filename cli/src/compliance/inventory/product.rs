@@ -9,7 +9,10 @@ use std::{
 use anyhow::{Context, Result};
 use regex::Regex;
 
-use super::sql::{self, Schema};
+use super::{
+    keys::Keys,
+    sql::{self, Schema},
+};
 use crate::manifest::read_manifest;
 
 const DEFAULT_MIGRATIONS: &str = "backend/migrations";
@@ -41,6 +44,7 @@ pub struct Product {
     pub migrations_dir: String,
     pub has_migrations: bool,
     pub schema: Schema,
+    pub keys: Keys,
     pub migration_problems: Vec<MigrationProblem>,
     /// Concatenated non-test backend Rust source.
     pub backend_source: String,
@@ -114,6 +118,7 @@ fn read_migrations(root: &Path, directory: &str, product: &mut Product) -> Resul
     for file in files {
         let text = fs::read_to_string(&file)
             .with_context(|| format!("failed to read {}", file.display()))?;
+        product.keys.apply(&text);
         if let Err(error) = sql::apply(&mut product.schema, &text) {
             product.migration_problems.push(MigrationProblem {
                 path: relative(root, &file),

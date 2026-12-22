@@ -219,6 +219,17 @@ reason = "The refund endpoint is not built yet."
 invoices = "Tax law asks for ten years."
 ```
 
+## `data-inventory`
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `data-inventory.global-keys.<table>` | none | The reason why a synced table may have a unique key without `owner_id`. An entry without a reason, or one the check does not need, is a finding. |
+
+```toml
+[data-inventory.global-keys]
+invoices = "The server creates every ID, and no route takes one from a client."
+```
+
 ## `test-programs`
 
 It has no settings. A file under `src/` or `tests/` that nothing compiles needs a `mod` line, or you delete it. Test data written in

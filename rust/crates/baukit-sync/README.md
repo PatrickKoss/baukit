@@ -169,7 +169,7 @@ Every syncable table carries the same five columns:
 
 | Column | Purpose |
 |---|---|
-| `id` | Client-generated UUID primary key, so a row can be written offline before the server sees it. |
+| `id` | Client-generated UUID, unique per owner, so a row can be written offline before the server sees it. |
 | `owner_id` | The partition a pull is scoped to. |
 | `updated_at` | Last-writer-wins input, if the product resolves conflicts that way. |
 | `deleted_at` | Tombstone. A deletion must stay pullable, so rows are marked, never removed. |
@@ -185,9 +185,9 @@ forever.
 ### Keep the owner in the key
 
 A client generates `id`, so two owners can send the same one, by accident or on purpose. Key the
-table by `PRIMARY KEY (owner_id, id)`. A table that keeps a global `id` key must still put the owner
-in the `WHERE` of every write. Never upsert with a bare `ON CONFLICT (id)` on a global id: the
-second owner's push overwrites the first owner's row. Put the owner in the conflict target and in
+table by `PRIMARY KEY (owner_id, id)`. With a global `id` key, a push of an ID that another account
+uses either overwrites that account's row or fails, and the failure tells the caller that the ID
+exists. `baukit check data-inventory` refuses such a key. Put the owner in the conflict target and in
 the update's `WHERE`:
 
 ```sql
