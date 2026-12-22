@@ -42,25 +42,37 @@ fi
 
 tab=$(printf '\t')
 scratch=$(mktemp -d)
+# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and each child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+stop_file="$scratch/stop"
 worker_pids=''
-child_pid=''
+ended_pid=''
 
+write_stop_file() {
+    echo stopping >"$stop_file" || true
+}
+exit_if_stopping() {
+    [ ! -e "$stop_file" ] || exit 143
+}
+stop_last_child() {
+    if [ "${!:-}" != "$ended_pid" ]; then
+        kill "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
+        ended_pid=$!
+    fi
+}
 cleanup() {
     trap '' HUP INT TERM
-    if [ -n "$child_pid" ]; then
-        kill "$child_pid" 2>/dev/null || true
-        wait "$child_pid" 2>/dev/null || true
-        child_pid=''
-    fi
-    if [ -n "$worker_pids" ]; then
-        for pid in $worker_pids; do
-            kill "$pid" 2>/dev/null || true
-        done
-        for pid in $worker_pids; do
-            wait "$pid" 2>/dev/null || true
-        done
-        worker_pids=''
-    fi
+    write_stop_file
+    for pid in $worker_pids; do
+        kill "$pid" 2>/dev/null || true
+    done
+    stop_last_child
+    for pid in $worker_pids; do
+        wait "$pid" 2>/dev/null || true
+    done
+    worker_pids=''
     rm -rf "$scratch"
 }
 cleanup_and_exit() {
@@ -87,14 +99,14 @@ tlc() {
     # share the directory delete each other's modules.
     mkdir -p "$tmp_dir"
     (
+        exit_if_stopping
         cd "$dir"
         exec java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$tmp_dir" -cp "$jar" tlc2.TLC \
             -workers "$tlc_workers" -deadlock -cleanup -metadir "$state_dir" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 &
-    child_pid=$!
-    wait "$child_pid" || true
-    child_pid=''
+    wait "$!" || true
+    ended_pid=$!
 }
 
 summary() {
@@ -140,8 +152,9 @@ run_job() {
 run_worker() {
     slot_workers=$1
     trap - EXIT
-    child_pid=''
-    trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' HUP INT TERM
+    ended_pid=${!:-}
+    trap 'trap "" HUP INT TERM; write_stop_file; stop_last_child; exit 143' HUP INT TERM
+    exit_if_stopping
     for idx in $queue_ids; do
         # uutils mkdir before 0.11 (Ubuntu 26.04) can return 0 on a concurrent EEXIST;
         # noclobber uses O_EXCL directly in the shell
@@ -247,6 +260,7 @@ if [ "$total_jobs" -gt 0 ]; then
         for pid in $worker_pids; do
             wait "$pid" || true
         done
+        ended_pid=$!
         worker_pids=''
     fi
 fi
