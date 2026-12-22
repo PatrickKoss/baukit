@@ -13,6 +13,9 @@ crates and packages your product uses.
    `baukit:http_requests_over_target:increase3d` and `baukit:traefik_service_requests_5xx:increase1h`.
 3. Bare metal servers: copy `audit-log-maxbackup=60` from `deploy/platform/k3s/baremetal/config.yaml` and
    check that `/var/log/kubernetes/audit` has 6.4 GB free. Then restart k3s, one server at a time.
+4. [overflow-checks.md](overflow-checks.md): set `overflow-checks = true` for release builds, add `overflow` to
+   the `baukit check` lists, and copy the supervised erasure tasks. Panics now have a metric, an alert and a
+   log line with the source line.
 
 ## Upgrading 0.51.2 to 0.51.3
 
