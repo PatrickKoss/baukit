@@ -23,8 +23,6 @@ list_containers() {
 stop_containers() {
   local -a ids
   list_containers || return 1
-  ((${#ids[@]} == 0)) || run_docker stop -t "$kill_seconds" "${ids[@]}" >/dev/null || true
-  list_containers || return 1
   ((${#ids[@]} == 0)) || run_docker rm --force "${ids[@]}" >/dev/null || true
   list_containers || return 1
   ((${#ids[@]} == 0)) || { echo "Emulator containers still run: ${ids[*]}" >&2; return 1; }

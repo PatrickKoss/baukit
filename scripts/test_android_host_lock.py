@@ -3,9 +3,13 @@ import importlib.util
 import json
 import os
 import signal
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import test_android_qa as qa
 from process_runner import run_process, start_process
@@ -131,6 +135,26 @@ class HostLockCommandTests(unittest.TestCase):
                 except BlockingIOError:
                     self.assertLess(time.monotonic(), deadline, f"{path} stays locked")
                     time.sleep(0.1)
+
+    def test_an_emulator_of_a_deleted_project_that_ignores_a_polite_signal_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = HOST_LOCK.StateDirectory(directory)
+            self.addCleanup(os.close, state.descriptor)
+            renderer = Path(directory, "renderer")
+            renderer.mkdir()
+            ignoring = "import signal, time; signal.signal(15, signal.SIG_IGN); print(flush=True)"
+            emulator = start_process(
+                [sys.executable, "-c", f"{ignoring}; time.sleep(600)", "-avd", "qa"],
+                cwd=renderer,
+                stdout=subprocess.PIPE,
+            )
+            self.addCleanup(emulator.stdout.close)
+            self.addCleanup(emulator.wait)
+            self.addCleanup(emulator.kill)
+            emulator.stdout.readline()
+        with patch.object(HOST_LOCK, "TERM_SECONDS", 0):
+            state.kill_emulators()
+        self.assertEqual(emulator.wait(RELEASE_TIMEOUT_SECONDS), -signal.SIGKILL)
 
     def test_a_process_that_reused_the_pid_of_the_owner_is_not_the_owner(self):
         started = HOST_LOCK.start_of(os.getpid())

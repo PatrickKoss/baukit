@@ -215,8 +215,6 @@ class Containers:
 
     def end(self) -> None:
         if ids := self.ids():
-            docker("stop", "-t", str(KILL_SECONDS), *ids)
-        if ids := self.ids():
             docker("rm", "--force", *ids)
 
     def manual_stop(self) -> list[str]:
@@ -306,11 +304,12 @@ class Session:
             deadline = time.monotonic() + KILL_SECONDS
             while any(process.alive() for process in emulators) and time.monotonic() < deadline:
                 time.sleep(POLL_SECONDS)
-        return "" if any(process.alive() for process in emulators) else self.drop_leases()
+        return self.drop_leases()
 
     def drop_leases(self) -> str:
+        """Give the slots back once no emulator uses them; return what stood in the way."""
         path = self.pool / "pool.lock"
-        if not self.leases():
+        if self.emulators() or not self.leases():
             return ""
         try:
             with path.open("a+") as lock:
@@ -431,8 +430,7 @@ def main(argv: list[str]) -> int:
         )
         while session.left():
             time.sleep(POLL_SECONDS)
-            if not session.emulators():
-                session.drop_leases()
+            session.drop_leases()
     session.containers.file.unlink(missing_ok=True)
     os.close(lock)
     reply(problem or STOPPED)

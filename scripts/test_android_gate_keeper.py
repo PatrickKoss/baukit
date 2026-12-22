@@ -44,7 +44,12 @@ stop() {
   fi
   release_emulator_host
 }
+write_lease() {
+  [[ -z "${LEASE:-}" ]] ||
+    printf 'owner_pid=%s\navd=\n' "$BAUKIT_QA_DEVICE_OWNER_PID" > "$LEASE"
+}
 printf '%s' "$$" > "$PWD/pid-$2"
+[[ -z "${SESSIONS:-}" ]] || : > "$SESSIONS/$BAUKIT_GATE_EMULATOR_SESSION"
 [[ "${STUBBORN:-}" != "$2" ]] || trap '' TERM
 if [[ "${LEAVES_CHILD:-}" == "$2" ]]; then
   sleep 600 </dev/null >/dev/null 2>&1 &
@@ -55,8 +60,11 @@ case "$2" in
   android-boot)
     acquire_emulator_host
     start
-    [[ -z "${LEASE:-}" ]] ||
-      printf 'owner_pid=%s\navd=\n' "$BAUKIT_QA_DEVICE_OWNER_PID" > "$LEASE"
+    write_lease
+    ;;
+  smoke)
+    start
+    write_lease
     ;;
 esac
 if [[ " ${WAITS:-} " == *" $2 "* || "$2" == until-* ]]; then
@@ -196,6 +204,31 @@ class FailingStopTests(KeeperTestCase):
         self.assertEqual(self.events("second"), [])
         lease.unlink()
         self.assert_passes(second, "second")
+
+    def test_a_gate_without_a_stop_command_names_what_ends_the_rest(self):
+        pool = self.root / "pool"
+        lease = pool / "slot-0.lease"
+        (pool / "pool.lock").mkdir(parents=True)
+        first = self.gate(
+            "first",
+            "smoke mobile - selected -",
+            '[quality]\nemulator_steps = ["smoke"]\n',
+            LEASE=str(lease),
+            BAUKIT_QA_ANDROID_POOL_DIR=str(pool),
+        )
+        self.assert_fails(first, "first", rf"run 'rm {lease}'")
+        lease.unlink()
+
+    def test_the_record_of_a_session_with_containers_goes_after_the_stop(self):
+        sessions = self.root / "cache/baukit/emulator-containers"
+        tools = self.root / "bin"
+        for directory in (sessions, tools):
+            directory.mkdir(parents=True)
+        (tools / "docker").write_text("#!/bin/sh\n")
+        (tools / "docker").chmod(0o755)
+        path = f"{tools}:{os.environ['PATH']}"
+        self.assert_passes(self.gate("first", SESSIONS=str(sessions), PATH=path), "first")
+        self.assertEqual(list(sessions.iterdir()), [])
 
 
 class DeadGateTests(KeeperTestCase):

@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -1102,6 +1104,25 @@ class WaitsForTests(unittest.TestCase):
         self.assertEqual(runner.budget.reserved, 0)
         runner.record("playwright", 5, "failed with exit 1")
         self.assertEqual(runner.budget.reserved, 8)
+
+
+class BusyLockTests(unittest.TestCase):
+    def test_a_step_fails_when_a_short_lock_stays_held(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
+        context = gate.RunContext([], Path(directory.name), {})
+        runner = gate.Runner(planned, context, budget=budget)
+        step = next(step for step in STEPS if step.name == "images")
+        busy = gate.LockBusyError("queue.lock is still locked, by pid 7")
+        with (
+            unittest.mock.patch.object(runner, "run_somewhere", side_effect=busy),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertFalse(runner.run_step("images", step, Path(directory.name, "log")))
+        self.assertEqual(runner.status["images"], "failed without a lock")
+        self.assertIn("images failed: queue.lock is still locked, by pid 7", output.getvalue())
 
 
 TEARDOWN_SCRIPT = """\

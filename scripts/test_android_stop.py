@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import unittest
@@ -320,6 +321,13 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         self.assertIsNone(self.owner.poll())
         for process in (other, no_emulator, recreated):
             self.assertTrue(qa.process_running(process.pid))
+
+    def test_a_deleted_project_ends_its_emulators_without_its_lock_file_too(self):
+        self.boot()
+        emulator = self.emulator_in(self.root / "project-a")
+        self.lock.unlink()
+        shutil.rmtree(self.root / "project-a")
+        self.assertEqual(emulator.wait(host_lock.RELEASE_TIMEOUT_SECONDS), -signal.SIGTERM)
 
     def test_a_deleted_state_directory_alone_ends_the_emulators_too(self):
         self.boot()

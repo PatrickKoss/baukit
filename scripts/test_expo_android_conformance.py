@@ -346,7 +346,6 @@ case "$1" in
     cd "$containers" && grep -lx "${5#label=}" * 2>/dev/null
     exit 0
     ;;
-  stop) [[ -e "$EVENTS.stubborn" ]] || { cd "$containers" && rm -f "${@:4}"; } ;;
   rm) [[ -e "$EVENTS.stubborn" ]] || { cd "$containers" && rm -f "${@:3}"; } ;;
 esac
 """

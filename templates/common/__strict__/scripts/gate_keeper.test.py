@@ -29,7 +29,6 @@ DOCKER = """#!/bin/sh
 command="$1"
 case "$command" in
   ps) cd "$CONTAINERS" && grep -lx "${5#label=}" * 2>/dev/null; exit 0 ;;
-  stop) [ ! -e "$CONTAINERS/../stubborn" ] || exit 1; shift 3 ;;
   rm) shift 2 ;;
 esac
 cd "$CONTAINERS" && rm "$@"
@@ -173,12 +172,6 @@ class ContainerTests(KeeperTestCase):
         self.assertEqual(self.session.left(), [])
         self.assertFalse(own.exists())
         self.assertTrue(other.exists())
-
-    def test_a_container_that_does_not_stop_is_removed(self):
-        self.container("c1")
-        (self.root / "stubborn").touch()
-        self.session.end()
-        self.assertEqual(self.session.left(), [])
 
     def test_a_docker_that_does_not_answer_counts_as_a_container_left(self):
         (self.root / "no-daemon").touch()

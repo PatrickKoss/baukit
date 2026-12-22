@@ -314,9 +314,7 @@ class Project:
         return self.state.deleted() or not Path(self.stop_directory).is_dir()
 
     def stop(self) -> bool:
-        if not self.deleted() and stop_emulators(self.stop_directory, self.state_dir):
-            return True
-        return self.deleted() and self.state.kill_emulators()
+        return not self.deleted() and stop_emulators(self.stop_directory, self.state_dir)
 
     def manual_stop(self, lock: str) -> str:
         if self.deleted():
@@ -348,7 +346,7 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_director
         while owner.alive() and not (state and state.deleted()):
             time.sleep(POLL_SECONDS)
         if project and not project.stop():
-            while guards_its_path(lock) and not (project.deleted() and state.kill_emulators()):
+            while not (project.deleted() and state.kill_emulators()) and guards_its_path(lock):
                 write_holder(lock, {**holder, "command": project.manual_stop(lock.name)})
                 time.sleep(POLL_SECONDS)
     finally:
