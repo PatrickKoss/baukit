@@ -256,6 +256,13 @@ The inbound HTTP route returns 422 `suite_payload_invalid`; delivery treats
 422 as a permanent rejection. Use `domain::validation` field validators to
 share bounds with typed parsers. Keep `InvalidData` for corrupt stored data.
 
+Convert the `sqlx::Error` of a product query with `?` or `SuiteStoreError::from`, also in a product
+type that wraps `SuiteApi`. The conversion returns `Unavailable` when the database cannot be reached,
+`Timeout` for a lock or statement timeout and `InvalidData` or `Storage` for every other error. The
+suite routes answer `Unavailable` with 503 `suite_unavailable`, `Retry-After` and
+`x-baukit-unavailable-scope: service`. A query mapped to `Storage` by hand turns the same outage into a
+500, which a peer or a client does not take as a reason to wait.
+
 Return `Capped` when an owner reached a permanent cap. Ingest records the event
 and returns 200, so the sender stops. Return
 `SuiteStoreError::QuotaExceeded { retry_after_seconds }` for a quota that

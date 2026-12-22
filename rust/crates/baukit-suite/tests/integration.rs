@@ -6,6 +6,8 @@ mod ring;
 
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod compose;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod database_failure;
 #[cfg(feature = "jobs")]
 mod delivery_withheld;
 #[cfg(feature = "platform")]

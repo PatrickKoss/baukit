@@ -159,6 +159,10 @@ Errors use the Baukit error envelope. Protocol codes include `suite_disabled`
 `suite_quota_exceeded` (429, from an applier quota that resets),
 `suite_peer_unreachable` (502) and `suite_unavailable` (503).
 Envelope validation retains the `event_*` codes from `baukit-events`.
+Every route that reads the database returns 503 `suite_unavailable` with `Retry-After: 5` and
+`x-baukit-unavailable-scope: service` while the database is unreachable. A statement that the database
+refuses is a fault of the service and returns 500. Product code behind the routes keeps this
+distinction when it converts its `sqlx::Error` with `SuiteStoreError::from`.
 An absent applier returns 503 with `Retry-After: 300` before persisting activity.
 Other users' links and requests return 404 `not_found`.
 
