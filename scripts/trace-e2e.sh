@@ -633,11 +633,12 @@ wait_for_running() {
 
 # The browser runs in its own network namespace: other lanes and gates create Docker networks, and Chromium
 # aborts its requests with ERR_NETWORK_CHANGED when one appears on its host.
+# One test runs at a time: the API names three requests at once for the trace, and a test opens two tabs.
 playwright() {
   (cd "$FIXTURE/web" && E2E_TRACE_DIR=$TRACES BAUKIT_MODELS_DIR=$REPO/models BAUKIT_BIN=$BAUKIT_BIN \
     E2E_TRACE_COMPOSE_FILE=$RENDERED CI=true \
     python3 "$REPO/scripts/loopback_relay.py" --port "$API_PORT" --port "$KEYCLOAK_PORT" -- \
-    corepack pnpm exec playwright test --config "$@")
+    corepack pnpm exec playwright test --workers 1 --config "$@")
 }
 
 # Retries a condition for up to WAIT_SECONDS; $1 names it in the error.
@@ -1306,7 +1307,7 @@ scenario_delete_during_sync() {
   erase_barrier_release &
   releaser=$!
   # The proxy answers the deletion with a bare 404, which the fixed deleter must not take for success.
-  E2E_ERASURE_STATE=failed playwright e2e/playwright.stack.config.ts --workers 1 e2e/stack/sync.spec.ts || status=$?
+  E2E_ERASURE_STATE=failed playwright e2e/playwright.stack.config.ts e2e/stack/sync.spec.ts || status=$?
   wait "$releaser"
   exec 7>&-
   reason=$(cat "$OUT/barrier.reason")

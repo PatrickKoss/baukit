@@ -670,6 +670,7 @@ esac
 """
 )
 # Plays the browser run of `stack`, which signs out, erases an account and pulls twice.
+# As in the API, the requests of several tests at once run out of the model's tabs.
 STACK_PYTHON = f"""#!/bin/sh
 case "$1" in */loopback_relay.py) ;; *) exec {sys.executable} "$@" ;; esac
 write_events() {{
@@ -678,7 +679,10 @@ write_events() {{
     printf '{{"model":"%s","event":"%s"}}\\n' "$1" "$event"
   done >>"$BAUKIT_TRACE_HOST_DIR/$1/api-0.ndjson"
 }}
-write_events BffSessionFamily "CommitStore Logout"
+case "$*" in
+  *"--workers 1"*) write_events BffSessionFamily "CommitStore Logout" ;;
+  *) write_events BffSessionFamily "Overflow" ;;
+esac
 write_events SyncPull "Finish Erase Finish"
 write_events ErasureSaga "EraseCommit Inline"
 """
