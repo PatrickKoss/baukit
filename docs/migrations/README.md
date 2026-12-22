@@ -83,6 +83,22 @@ crates and packages your product uses.
       `@media (prefers-color-scheme: ...)` ignores the mode that the application asked for.
     - Add `login-theme` after `overflow` to the `baukit check` lists in `.github/workflows/ci.yml` and `CLAUDE.md`.
       Strict products copy `scripts/quality-gate.sh` and `docs/quality-gate.md`.
+11. `baukit check proofs` reads the header of every TLA+ model under `models/`. Each `<Name>/<Name>.tla`, and each
+    other module there that declares variables, needs at least one `Guards:` and one `Mutant:` line. Trace specs
+    and `models/lib` need none. Write each line in a `\*` comment, with paths from the repo root:
+
+    ```tla
+    \* Guards: backend/crates/app/src/payment.rs
+    \* Mutant: models/Payment/Payment.tla: `/\ attempt = held[s]` -> `/\ TRUE`
+    \* Omits: backend/crates/app/src/payment.rs::refund (a refund starts after the payment ended)
+    ```
+
+    The old text of a mutant occurs once in its file, `Mutant:` lines not counted. The check does not run the
+    mutant, so make the change once and see that `baukit models check <Name>` fails.
+    Add an `Omits:` line for each function that writes the same state and has no action in the model. It needs a
+    reason and a function that exists. A `\*` comment that already starts with `Actor:`, `Store:`, `Ghost:`,
+    `Hide:`, `States:`, `Scenario:` or `Omits:` must follow the [grammar](../verification.md#proof-headers), so
+    reword a comment that only happens to start like that.
 
 ## Upgrading 0.51.2 to 0.51.3
 
