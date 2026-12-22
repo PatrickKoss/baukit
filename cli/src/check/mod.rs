@@ -11,6 +11,7 @@ mod config;
 mod continuity;
 mod data_inventory;
 mod docs;
+pub mod exceptions;
 mod file_size;
 mod flags;
 mod fuzz_lockfile;
@@ -127,6 +128,11 @@ pub struct CheckContext<'a> {
 trait Rule {
     fn name(&self) -> &'static str;
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>>;
+
+    /// One line that counts the exceptions the settings hold for this rule.
+    fn exceptions(&self, _config: &CheckConfig) -> Option<String> {
+        None
+    }
 }
 
 fn all_rules() -> Vec<Box<dyn Rule>> {
@@ -194,10 +200,14 @@ pub fn run_check(request: &CheckRequest) -> Result<CheckReport> {
         config: &config,
         options: request.options,
     };
+    run_rules(&rules, &context)
+}
+
+fn run_rules(rules: &[Box<dyn Rule>], context: &CheckContext<'_>) -> Result<CheckReport> {
     let mut report = CheckReport::default();
     let mut summaries = Vec::new();
     for rule in rules {
-        let findings = rule.run(&context)?;
+        let findings = rule.run(context)?;
         let errors = findings
             .iter()
             .filter(|finding| finding.severity == Severity::Error)
@@ -209,6 +219,11 @@ pub fn run_check(request: &CheckRequest) -> Result<CheckReport> {
         summaries.push(summary_line(rule.name(), errors));
     }
     report.lines.extend(summaries);
+    report.lines.extend(
+        rules
+            .iter()
+            .filter_map(|rule| rule.exceptions(context.config)),
+    );
     Ok(report)
 }
 

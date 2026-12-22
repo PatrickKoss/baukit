@@ -7,8 +7,9 @@ use std::{
 use anyhow::{Context, Result};
 
 use super::{
-    CONFIG_FILE, CheckContext, Finding, Rule,
+    CheckConfig, CheckContext, Finding, Rule,
     config::{DocsFindingKind as Kind, DocsWaiver},
+    exceptions::{PathTarget, Waivable, Waiver, waive, waived_summary},
     relative, walk,
 };
 use crate::{manifest::ReleaseManifest, security_txt::CivilDate};
@@ -68,7 +69,26 @@ impl Rule for Docs {
         };
         let docs = &context.config.docs;
         let problems = problems(context.root, &product, docs.max_lines, CivilDate::today()?)?;
-        Ok(apply_waivers(problems, &docs.waivers))
+        let waivers: Vec<Waiver<PathTarget>> = docs.waivers.iter().map(Waiver::from).collect();
+        let (mut findings, open) = waive(NAME, &waivers, problems);
+        findings.extend(open.into_iter().map(Problem::into_finding));
+        Ok(findings)
+    }
+
+    fn exceptions(&self, config: &CheckConfig) -> Option<String> {
+        waived_summary(NAME, config.docs.waivers.len())
+    }
+}
+
+impl From<&DocsWaiver> for Waiver<PathTarget> {
+    fn from(waiver: &DocsWaiver) -> Self {
+        Self {
+            rule: waiver.kind.key().to_owned(),
+            target: PathTarget {
+                path: waiver.path.clone(),
+            },
+            reason: waiver.reason.clone(),
+        }
     }
 }
 
@@ -104,7 +124,7 @@ impl Product {
 #[derive(Debug)]
 struct Problem {
     kind: Kind,
-    path: String,
+    target: PathTarget,
     line: Option<usize>,
     message: String,
 }
@@ -113,7 +133,9 @@ impl Problem {
     fn new(kind: Kind, path: &str, message: impl Into<String>) -> Self {
         Self {
             kind,
-            path: path.to_owned(),
+            target: PathTarget {
+                path: path.to_owned(),
+            },
             line: None,
             message: message.into(),
         }
@@ -127,7 +149,7 @@ impl Problem {
     fn into_finding(self) -> Finding {
         let finding = Finding::error(
             NAME,
-            self.path,
+            self.target.path,
             format!("{}: {}", self.kind.key(), self.message),
         );
         match self.line {
@@ -137,51 +159,16 @@ impl Problem {
     }
 }
 
-fn apply_waivers(problems: Vec<Problem>, waivers: &[DocsWaiver]) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    let mut valid = Vec::new();
-    for waiver in waivers {
-        if waiver
-            .reason
-            .as_deref()
-            .is_some_and(|reason| !reason.trim().is_empty())
-        {
-            valid.push(waiver);
-        } else {
-            findings.push(Finding::error(
-                NAME,
-                CONFIG_FILE,
-                format!(
-                    "the docs waiver for `{}` ({}) has no reason; say why the finding is acceptable",
-                    waiver.path,
-                    waiver.kind.key()
-                ),
-            ));
-        }
+impl Waivable for Problem {
+    type Target = PathTarget;
+
+    fn rule(&self) -> &str {
+        self.kind.key()
     }
-    let waives = |waiver: &DocsWaiver, problem: &Problem| {
-        waiver.path == problem.path && waiver.kind == problem.kind
-    };
-    for waiver in &valid {
-        if !problems.iter().any(|problem| waives(waiver, problem)) {
-            findings.push(Finding::error(
-                NAME,
-                CONFIG_FILE,
-                format!(
-                    "the docs waiver for `{}` ({}) matches no finding; remove it",
-                    waiver.path,
-                    waiver.kind.key()
-                ),
-            ));
-        }
+
+    fn target(&self) -> &PathTarget {
+        &self.target
     }
-    findings.extend(
-        problems
-            .into_iter()
-            .filter(|problem| !valid.iter().any(|waiver| waives(waiver, problem)))
-            .map(Problem::into_finding),
-    );
-    findings
 }
 
 fn problems(
