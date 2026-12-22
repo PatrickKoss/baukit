@@ -102,6 +102,14 @@ case $1 in
     rm -f "server-$container" ;;
 esac
 """
+SIGNAL_AT = """#!/bin/sh
+cd "$FAKE_STATE"
+echo command >> commands
+number=$(wc -l < commands)
+for at in $STOP_AT; do
+  if [ "$number" -eq "$at" ]; then kill -TERM "$PPID"; exit; fi
+done
+"""
 FAKE_CARGO = """#!INTERPRETER
 import json, os, re, sys, time
 from pathlib import Path
@@ -341,6 +349,43 @@ class MutationRun(unittest.TestCase):
 
     def servers(self) -> list[Path]:
         return list(self.state.glob("server-*"))
+
+
+class ServerHolderTest(MutationRun):
+    """The shell traces each command it runs, and the trace prompt sends the signals.
+
+    So every signal arrives at a known command, on a loaded host too.
+    """
+
+    def stop_at(self, *commands: int) -> tuple[int, int]:
+        """The commands traced and the servers left, with SIGTERM at the named commands."""
+        for path in self.state.iterdir():
+            path.unlink()
+        environment = {
+            **self.environment,
+            "PS4": "$(signal_at)",
+            "STOP_AT": " ".join(map(str, commands)),
+        }
+        run_process(
+            ["sh", "-x", "scripts/shared-postgres.sh", "one"],
+            cwd=self.root,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=WAIT_SECONDS,
+        )
+        return len((self.state / "commands").read_text().split()), len(self.servers())
+
+    def test_a_signal_at_any_command_leaves_no_server(self) -> None:
+        program = Path(self.environment["PATH"].split(os.pathsep)[0], "signal_at")
+        program.write_text(SIGNAL_AT)
+        program.chmod(0o755)
+        count, _ = self.stop_at()
+        self.assertIn("rm one", self.docker_calls())
+        for first in range(1, count + 1):
+            for second in range(first, first + 4):
+                with self.subTest(first=first, second=second):
+                    self.assertEqual(self.stop_at(first, second)[1], 0)
 
 
 class SharedServerTest(MutationRun):

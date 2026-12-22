@@ -6,10 +6,16 @@ set -eu
 # shellcheck source=scripts/nextest-postgres.sh
 . "$(dirname -- "$0")/nextest-postgres.sh"
 
+remove_and_exit() {
+  remove_shared_postgres
+  trap - EXIT
+  exit "$1"
+}
+
 trap remove_shared_postgres EXIT
-trap 'exit 130' INT
-trap 'exit 141' PIPE
-trap 'exit 143' TERM
+trap 'remove_and_exit 130' INT
+trap 'remove_and_exit 141' PIPE
+trap 'remove_and_exit 143' TERM
 start_shared_postgres shared-postgres.sh "$1"
 printf '%s\n' "$BAUKIT_TEST_POSTGRES_SERVER_URL"
 cat >/dev/null

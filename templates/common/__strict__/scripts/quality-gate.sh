@@ -58,9 +58,19 @@ test_redis_container=
 remove_test_redis() {
   [ -z "$test_redis_container" ] || docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
 }
-trap 'remove_temporary_paths; remove_test_postgres; remove_test_redis' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+  remove_temporary_paths
+  remove_test_postgres
+  remove_test_redis
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 baukit_remote=https://github.com/PatrickKoss/baukit.git
 baukit_clone_retry_seconds=5
@@ -1270,7 +1280,7 @@ case "${1:-}" in
 {% if context.backend %}  # Holds the server of start_test_postgres for mutants.py: prints its URL and removes it when
   # stdin closes, which also happens when the caller is killed.
   --test-postgres)
-    trap 'exit 141' PIPE
+    trap 'clean_up_and_exit 141' PIPE
     start_test_postgres
     printf '%s\n' "$BAUKIT_TEST_POSTGRES_SERVER_URL"
     cat >/dev/null

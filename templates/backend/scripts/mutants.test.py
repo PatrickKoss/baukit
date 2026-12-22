@@ -12,6 +12,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import BinaryIO
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
@@ -104,6 +105,39 @@ class SelectionPatchTest(unittest.TestCase):
                 "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,0 +2,1 @@\n+two\n@@ -1,0 +3,1 @@\n+three\n"
                 "--- a/src/b.rs\n+++ b/src/b.rs\n@@ -0,0 +1,1 @@\n+only\n",
             )
+
+
+WAIT_SECONDS = 20
+
+
+class ClosesSlowly:
+    """The stdin of a holder. After it closes, nothing happens until the holder removes its server."""
+
+    def __init__(self, stdin: BinaryIO, removing: Path) -> None:
+        self.stdin = stdin
+        self.removing = removing
+
+    def close(self) -> None:
+        self.stdin.close()
+        gives_up = time.monotonic() + WAIT_SECONDS
+        while not self.removing.exists() and time.monotonic() < gives_up:
+            time.sleep(0.01)
+
+
+class SharedServerTest(unittest.TestCase):
+    def test_a_holder_that_removes_its_server_is_not_stopped_again(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "holder.sh").write_text(
+                "trap 'touch removing; sleep 1; touch removed' EXIT\n"
+                "trap 'exit 143' TERM\n"
+                "echo url\n"
+                "cat >/dev/null\n"
+            )
+            with mutants.SharedPostgres(["sh", "holder.sh"], root) as server:
+                self.assertEqual(server.url(None), "url")
+                server.holder.stdin = ClosesSlowly(server.holder.stdin, root / "removing")
+            self.assertTrue((root / "removed").exists())
 
 
 class NodeModulesTest(unittest.TestCase):
