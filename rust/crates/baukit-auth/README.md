@@ -863,9 +863,10 @@ keeps its cookie too.
 A read of the data keys fails after 5 seconds and closes its connection. Any other
 query outside a transaction, like the lookup of an API token, ends with its request.
 Its connection leaves a pool from `baukit_ops::pool_options` within that pool's
-`statement_timeout` plus 5 seconds, 34 seconds by default. A pool that you build by
-hand has no such rule, and a dead connection can keep its place in it until the
-process restarts. In every pool a connection that the network drops right after its
+`statement_timeout` plus 5 seconds, 34 seconds by default. The generated worker sets
+`statement_timeout` to the job timeout, so its limit is 605 seconds by default. A pool
+that you build by hand has no such rule, and a dead connection can keep its place in it
+until the process restarts. In every pool a connection that the network drops right after its
 last answer keeps its place until TCP gives up, on Linux after about 15 minutes.
 
 After a crash during the IdP call the session answers `503` to seven more

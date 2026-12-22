@@ -23,7 +23,7 @@ Work through the parts in order. The numbers run through all of them.
      `mutants.py`, `mutants.test.py`, `shared_postgres.py`, `check-release.sh`, `openapi-client.sh`, `promote.sh`
      and `release.sh`. With sign-in also `test-keycloak-theme-patches.sh`.
    - Web: `scripts/with-loopback-network.sh`, `scripts/with-loopback-network.test.py`, and in `web/scripts/` the
-     files `image-smoke.sh`, `playwright-image.sh` and `playwright-image.test.mjs`.
+     files `image-smoke.sh`, `playwright-image.sh`, `playwright-image.test.mjs` and `ui-explore.test.mjs`.
    - Mobile: `.github/workflows/native.yml`, and in `mobile/scripts/qa/` the new `android-adb-relay.py`,
      `android-emulator.sh`, `android-host-lock.py`, `android-session.py`, `build-dependencies.sh` and
      `default-build-variant.py`, and the changed `android-adb.py`, `android-broker.sh`, `android-env.sh`,
@@ -31,9 +31,9 @@ Work through the parts in order. The numbers run through all of them.
      `run-maestro.sh` and `test_android.py`.
    - Strict: `docs/quality-gate.md`, `docs/gate-remote-hosts.md`, and in `scripts/` the files `quality-gate.sh`,
      `gate.py`, `gate.test.py`, `gate_admission.py`, `gate_counts.py`, `gate_counts.test.py`, the new
-     `gate_keeper.py` and `gate_keeper.test.py`, `gate_locks.py`, `gate_locks.test.py`, the new
-     `gate_processes.py`, `gate_remote.py`, `gate_remote.test.py`, `gate_results.py` and `gate_results.test.py`.
-     With a backend also `check-migrations-immutable.test.sh`.
+     `gate_keeper.py` and `gate_keeper.test.py`, `gate_locks.py`, `gate_locks.test.py`, the new `gate_processes.py`
+     and `baukit_cli.py`, `gate_remote.py`, `gate_remote.test.py`, `gate_results.py` and `gate_results.test.py`. With
+     a backend also `check-migrations-immutable.test.sh`.
 
    Bump `@baukit/api-runtime`, `@baukit/async` and `@baukit/sync-client` together, because code moved between them.
    A product with a path source to a baukit checkout also adds an override for `@baukit/api-runtime` next to the
@@ -48,15 +48,16 @@ Work through the parts in order. The numbers run through all of them.
 
    The coverage build now has a folder of its own, `backend/target/llvm-cov-target`. Without the clean, binaries
    from the old gate stay instrumented and keep writing `default_*.profraw` files where they run. The new folder
-   needs disk space for a second build of the backend. The HTML report stays in `backend/target/llvm-cov`. If you
-   set `CARGO_TARGET_DIR` in the `env` of a `[[paired]]` test in `models/verify.toml` only to keep that test away
-   from the coverage build, remove it.
-3. Two files that `baukit check` does not compare. Merge them by hand.
+   needs disk space for a second build of the backend. The HTML report stays in `backend/target/llvm-cov`.
+3. Files that `baukit check` does not compare. Merge them by hand.
    - Mobile: the `e2e-android` and `e2e-ios` targets in `mobile/Makefile`, and in the root `Makefile` too when the
      product has a backend. With the old targets a stop signal can end the cleanup before the emulators are
      returned. The new cleanup calls `python3`.
    - Products without a backend: copy the root `.gitignore`, or add its lines to yours. They are `/.env`,
      `/.quality-gate/`, `__pycache__/` and `/.tools/`. Without them `git status` shows the gate's output.
+   - Backends: `backend/tests/support/service_process.rs`, `backend/tests/api_process.rs` and, with a worker,
+     `backend/tests/worker_process.rs`. The processes under test take ports that no other test gets.
+     `free_loopback_address` now takes the addresses that are already in use, so change your own calls too.
 4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
    osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
@@ -129,6 +130,9 @@ Work through the parts in order. The numbers run through all of them.
       `mobile/scripts/qa/local.sh` install nothing while `BAUKIT_GATE_STEP` is set.
     - The gate holds `mobile/.qa/native-build.lock` around `mobile-install`, also around your own
       `step_mobile_install`. Remove a lock on that file from the function, or it waits for itself.
+    - Remove a `CARGO_TARGET_DIR` that you set in `models/verify.toml` or in the gate only to keep your crates out of
+      the baukit CLI's build folder or away from the coverage build. The gate now starts the CLI through
+      `scripts/baukit_cli.py`, and its commands see your own `CARGO_TARGET_DIR`, or none.
     - A script of yours that searches the repository lists the files with `git ls-files`. A plain `find` also reads
       the copies of the source that a mutation test makes.
 12. Strict web and mobile products: move files that only a Jest or Playwright configuration imports. Otherwise an
@@ -315,18 +319,68 @@ These steps fail no check when you leave them out, except where the step says so
     set". An outage of the key set now logs one error line per fetch, or per minute and cause. Before, each request
     logged one. Alert on the rate of `5xx` answers, not on the number of lines.
 
+### Links and tabs in the mobile app
+
+28. Mobile apps with sign-in: open the link that starts the app. Without this step a link that starts the Android app
+    can end on the start screen, and a link that arrives while nobody is signed in is lost.
+    - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx` and `session-restore.test.tsx`.
+    - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
+      another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
+      `rememberLaterLink`. For a link that Android reports late, `redirectPath` runs twice, first with `/` and then
+      with the link. So it only maps a path. Move code that stores, sends or counts something out of it.
+    - `mobile/src/sign-in-return.ts`: take the file of the render and drop a workaround of yours for links that open
+      the start screen. Put only your other changes back, and leave the order of the effect in `useSignInReturn` as
+      it is. Do not keep your old version. It never empties the kept link, and the next account could open it.
+    - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
+      link to another screen opens the start screen after the sign-in, and nothing reports it.
+    - If your start screen `/` redirects to another screen, a late link does not open.
+
+    To check, run `corepack pnpm exec jest src/cold-link src/opened-link src/session-restore src/native-intent`
+    in `mobile/`.
+
+### Database connections
+
+29. Backends that build a PostgreSQL pool of their own: give it the rule for connections that no longer answer. When a
+    timeout or a disconnected client drops a query, a pool from `baukit_ops` now closes its connection after
+    `statement_timeout` plus 5 seconds. That is 34 seconds by default, and 605 in the generated worker, whose
+    `statement_timeout` is the job timeout. In a pool of your own, a connection that the network dropped can keep its
+    place until the process restarts. To find out whether you have one:
+
+    ```sh
+    grep -rnE 'PgPoolOptions|PgPool::connect|after_release' backend --include='*.rs' --exclude-dir=target
+    ```
+
+    Hits in tests do not matter. Without another hit there is nothing to do. For each other hit:
+    - Build the pool with `baukit_ops::connect_pool(&config.database)`, or start from `baukit_ops::pool_options` and
+      add your settings:
+
+      ```rust
+      let pool = baukit_ops::pool_options(&config.database)
+          .max_connections(4)
+          .connect_with(baukit_ops::connect_options(&config.database)?)
+          .await?;
+      ```
+
+    - `pool_options` sets `after_release`, and a callback of your own replaces it. Move your code to `before_acquire`
+      or `after_connect`, or wait in your callback for `connection.flush()` with a time limit first.
+
+    Three connections keep their place longer, also in a pool from `baukit_ops`. One that the network drops right
+    after its last answer, and one whose statement is larger than the socket's send buffer, stay until TCP gives up,
+    on Linux after about 15 minutes. One that a task of your own waits on without a time limit stays as long as the
+    task waits.
+
 ### Local stack in compose.yaml
 
 `baukit check` does not compare `compose.yaml`. Merge these parts from a fresh render of your own `baukit.toml`,
 so that the ports are yours.
 
-28. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
+30. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
     `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
     Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
-29. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
+31. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
-30. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
+32. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
     network of `trace-net`, which publishes its ports. With the old services, `docker compose --profile backend up`
     starts the API without a migrated database.
     - With sign-in, clear `<APP>__AUTH__IDENTITY_ADMIN_BASE_URL` in `.env` if it names the host `keycloak`. The API
@@ -334,16 +388,16 @@ so that the ports are yours.
     - To check, run `docker compose --profile backend up --build` and wait until `backend` is healthy.
     - After `trace-net` restarts, run `docker compose up --force-recreate` with the same profile. The other services
       stay in its old network until then.
-31. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
+33. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
     `<APP>__OPS__PORT` in `backend` and `trace-api` to the container ports. A worker in `compose.yaml` takes the ops
     port plus 1, a second one plus 2. Publish `host:container` on `trace-net`. `baukit doctor` fails when the API
     does not listen on the port that `compose.yaml` publishes for it.
-32. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
+34. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
     `InvalidName` hold a `TextFault` in place of the rejected text. Change the patterns, or the build fails.
 
 ### Browser sessions
 
-33. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
+35. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
     product still builds, but a stop while the database is away can sign users out. Merge these parts from the fresh
     render:
     - `crates/<app>-bin/src/browser_session.rs`: call `state.pending_rotations()` before
@@ -359,19 +413,33 @@ so that the ports are yours.
 
     [Sessions during a database outage](../guide/auth.md#sessions-during-a-database-outage) lists what still signs a
     user out.
+36. Backends with browser sessions: check these settings and your own code. Requests and purges on a dead connection
+    now fail instead of waiting without an end.
+    - Give the API's pool at least 2 connections, better 5. With one, a database outage can sign users out.
+    - Leave room in `max_connections` of PostgreSQL. A process with a pool of 10 can leave 18 more connections behind
+      when commits hang.
+    - Session transactions set their own `lock_timeout` of 20 seconds and `idle_in_transaction_session_timeout` of 10
+      seconds or more. Your pool's values no longer apply there, so a request can wait 20 seconds for a lock instead
+      of 5.
+    - Code that calls `erase_subject_browser_sessions` on a pool: SQLSTATE 55P03 means that nothing was deleted, and
+      you can call it again. An I/O error after 25 seconds leaves open whether the deletion happened. Call it again
+      on a new connection. In your own transaction your own limits stay.
+    - A read of the data keys gives up after 5 seconds in the credential vault, and after 10 seconds in a session
+      request, or 3 inside its transaction. The request answers `503`. A purge batch gives up after 5 minutes, and the
+      next maintenance run goes on.
 
 ### Optional
 
-34. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
+37. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
     `localization/en.ts` and `de.ts` differ from the fresh render, because they share the texts of the sign-in. The
     app works the same without them. Merging them keeps the next comparison with a render short.
-35. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
+38. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
     `KEYCLOAK_BROWSER_RUNNER=<baukit>/scripts/loopback_relay.py make keycloak-theme-browser-test`, where `<baukit>`
     is a checkout of baukit 0.51.4. The browser then runs in a network of its own. This needs Linux with
     unprivileged user namespaces.
-36. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
+39. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
     `Tabs`. The new `@baukit/navigation` works without it.
-37. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
+40. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
     and decimals keep their last digit without a change of yours. If you compare a stored fingerprint of a parsed
     body for idempotent requests, a retry that was sent before the upgrade and repeated after it can get one `409`
     when it holds a long decimal.
@@ -380,7 +448,7 @@ so that the ports are yours.
 
 These steps are for the people who run them, not for products.
 
-38. Hosts and platforms, not products:
+41. Hosts and platforms, not products:
     - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail there.
       See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
