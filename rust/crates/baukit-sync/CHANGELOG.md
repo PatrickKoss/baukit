@@ -10,6 +10,7 @@ All notable changes to `baukit-sync` are documented here.
 
 ### Fixed
 
+- `SyncTrace` accepts row ids in any order. Before, an owner's trace stopped when two requests created rows at once and the higher id committed first. Only the two rows of one write still have to be numbered in id order.
 - `SyncTrace::commit_write` fails when the product's writes hid a failed statement or ended the transaction through sqlx. Before, it reported success and logged the write although PostgreSQL had rolled it back. It costs one more round trip. `ROLLBACK` as SQL text stays unnoticed.
 
 ## [0.51.3] - 2026-12-20

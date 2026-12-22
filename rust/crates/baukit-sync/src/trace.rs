@@ -7,12 +7,13 @@
 //! this file. `tests/pull_trace.rs` drives the same calls. Without the
 //! `trace-validation` feature every method only runs the wrapped step.
 //!
-//! The model numbers rows in id order and gives each of its two tables one
-//! parity. The trace numbers an owner's rows in the order this process first
-//! sees them, so ids must arrive in increasing order (UUIDv7 ids written by one
-//! process do). A new id below one already numbered, a third table, or more
-//! than 511 rows per owner stops that owner's lines and is returned by
-//! [`SyncTrace::finish`]. Every line carries the owner in `args.owner`, which
+//! The trace numbers an owner's rows in the order this process first sees them,
+//! and gives each of the model's two tables one parity. The model compares two
+//! numbers only when both rows carry one revision, so ids may arrive in any
+//! order, and only the two rows of one write must be numbered in id order. Two
+//! rows numbered the other way round, a third table, or more than 511 rows per
+//! owner stops that owner's lines and is returned by [`SyncTrace::finish`].
+//! Every line carries the owner in `args.owner`, which
 //! `SyncPullTrace.project` splits on. A trace made with
 //! [`SyncTrace::for_client`] also names the pulling device in `args.client` on
 //! `Begin`, `ReadTable`, `ReadRow`, `Finish` and `Abort`. The projection gives each
@@ -520,26 +521,19 @@ mod imp {
     #[derive(Debug, Default)]
     struct Rows {
         numbers: HashMap<Uuid, i64>,
-        highest: Option<(Uuid, i64)>,
+        highest: i64,
         stopped: bool,
     }
 
     impl Rows {
-        /// The row's number, numbering a new id above every numbered one with
-        /// the parity of its table (`TraceTableOf`).
+        /// The row's number. A new row gets one above every other, with the
+        /// parity of its table (`TraceTableOf`).
         fn number(&mut self, row: &TracedRow) -> Result<i64, String> {
             if let Some(number) = self.numbers.get(&row.id) {
                 return Ok(*number);
             }
             let table = lines::model_table(row.table)?;
-            let (above, last) = self.highest.unwrap_or((Uuid::nil(), 0));
-            if row.id < above {
-                return Err(format!(
-                    "row {} arrived after the higher id {above}",
-                    row.id
-                ));
-            }
-            let mut next = last + 1;
+            let mut next = self.highest + 1;
             if (next % 2) + 1 != table {
                 next += 1;
             }
@@ -547,7 +541,7 @@ mod imp {
                 return Err(format!("more rows than RowBound {ROW_BOUND}"));
             }
             self.numbers.insert(row.id, next);
-            self.highest = Some((row.id, next));
+            self.highest = next;
             Ok(next)
         }
 
@@ -555,7 +549,7 @@ mod imp {
             self.numbers
                 .get(&id)
                 .copied()
-                .ok_or_else(|| format!("row {id} was never written or read"))
+                .ok_or_else(|| "a row was never written or read".to_owned())
         }
     }
 
@@ -627,9 +621,7 @@ mod imp {
             match number(rows) {
                 Ok(value) => Some((&inner.sink, value)),
                 Err(problem) => {
-                    report_lost_events(format_args!(
-                        "SyncPull stopped for owner {owner}: {problem}"
-                    ));
+                    report_lost_events(format_args!("SyncPull stopped for an owner: {problem}"));
                     *rows = Rows {
                         stopped: true,
                         ..Rows::default()
@@ -713,6 +705,9 @@ mod imp {
                         lines::model_table(row.table)?,
                         row.live,
                     ));
+                }
+                if !numbered.is_sorted() {
+                    return Err("rows of one write are numbered against their id order".to_owned());
                 }
                 Ok(numbered)
             });
@@ -882,10 +877,7 @@ mod lines {
                 sink.emit(record).await;
             }
             _ => {
-                report_lost_events(format_args!(
-                    "SyncPull has no write of {} rows, owner {owner}",
-                    rows.len()
-                ));
+                report_lost_events(format_args!("SyncPull has no write of {} rows", rows.len()));
             }
         }
     }
