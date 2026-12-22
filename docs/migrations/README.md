@@ -10,17 +10,22 @@ the steps name. A product on 0.51.0 applies the 0.51.1 steps below first. "Stric
 `profile = "strict"` in `baukit.toml`. "Sign-in" means a product with `auth` in `baukit.toml`. `<app>` is the
 product name, in file paths as well as in crate names.
 
-Steps 1 to 5 keep the build and the gate green. Steps 6 to 8 change the database. Steps 9 to 17 change how the
-product behaves, and most of them fail no check when you leave them out. Steps 18 to 20 are optional.
+Steps 1 to 5 keep the build and the gate green. Steps 6 to 8 change the database. Steps 9 to 18 change how the
+product behaves, and most of them fail no check when you leave them out. Steps 19 to 22 are optional.
 
 1. All products: bump the pins, install the 0.51.4 CLI and skills, and
    [copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files). `baukit check` fails
    until they match. In this release they are:
    - Mobile: `.github/workflows/native.yml`, and in `mobile/scripts/qa/` the files `android-env.sh`,
-     `build-android.sh`, `build-ios.sh`, `local.sh.example`, `run-maestro.sh`, `test_android.py` and the new
-     `default-build-variant.py`. Step 16 names the settings of your own that change with them.
+     `build-android.sh`, `build-ios.sh`, `local.sh.example`, `run-maestro.sh`, `test_android.py`, `android-broker.sh`,
+     `android-adb.py` and the new `default-build-variant.py`, `android-emulator.sh`, `android-adb-relay.py`,
+     `android-host-lock.py` and `android-session.py`. Steps 16 and 17 name the settings of your own that change
+     with them.
    - Sign-in: `scripts/test-keycloak-theme-patches.sh`, when the product has it.
-   - Strict: `docs/quality-gate.md`.
+   - Strict: `docs/quality-gate.md` and, in `scripts/`, `quality-gate.sh`, `gate.py`, `gate.test.py`,
+     `gate_admission.py`, `gate_locks.py`, `gate_locks.test.py`, `gate_results.py` and the new `gate_keeper.py`,
+     `gate_keeper.test.py` and `gate_processes.py`. In a mobile product they need the `mobile/scripts/qa/` files
+     above in the same commit.
 
    A product with a path source to a baukit checkout also adds an override for `@baukit/api-runtime` next to
    the one for `@baukit/async` in `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml`. Without it,
@@ -195,18 +200,38 @@ product behaves, and most of them fail no check when you leave them out. Steps 1
     - Sign-in with Keycloak: keep `KC_HOSTNAME` in `compose.yaml` on `localhost`, and request tokens in your own
       tools through `localhost` too. The token of the Maestro sign-in names that issuer, and the backend refuses
       another one.
-17. Backends with alerts on log lines: "JWKS fetch failed" replaces "JWKS refresh failed; serving the stale key
+17. Mobile products with Android emulators in the gate, in own scripts or on a shared host. The first boot after
+    the update is a cold boot.
+    - Remove `BAUKIT_QA_ANDROID_POOL_BASE_PORT` if you set it as a workaround. The pool now picks free ports from
+      5554 to 5585 itself. The ADB port plus 10000 and plus 20000 must be free too, or the start stops and names
+      the port.
+    - Strict: add own gate steps that start emulators to `quality.emulator_steps`. Without that, your step
+      waits for the emulator lock that its own gate holds, until the wait runs out.
+    - Strict: a step that runs an emulator in Docker sets the container label `baukit.emulator-session` to
+      `BAUKIT_GATE_EMULATOR_SESSION`, and creates a file of that name in
+      `${XDG_CACHE_HOME:-~/.cache}/baukit/emulator-containers` before it starts the container.
+      Without both, the gate does not find the container when it stops.
+    - A script of yours that runs `android-env.sh` sets `BAUKIT_QA_DEVICE_OWNER_PID` to the process that uses the
+      emulators. Its claim on them ends with that process.
+    - One project at a time runs local emulators on a host. Another one waits up to 3600 seconds, or 7200 in the
+      gate, and `BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS` changes both. After a plain `make qa-android`, run
+      `make qa-android-down` when you are done. Otherwise others wait until your terminal closes.
+18. Backends with alerts on log lines: "JWKS fetch failed" replaces "JWKS refresh failed; serving the stale key
     set". An outage of the key set now logs one error line per fetch, or per minute and cause. Before, each request
     logged one. Alert on the rate of `5xx` answers, not on the number of lines.
-18. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test
+19. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test
     and `localization/en.ts` and `de.ts` differ from the fresh render, because they share the texts of the
     sign-in. The app works the same without them. Merging them keeps the next comparison
     with a render short.
     The render also moves `bind_listeners` out of `serve` in `backend/crates/<app>-bin/src/bin/api.rs`. Copy that
     too when clippy reports `too_many_lines` for `serve` after step 9.
-19. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen
+20. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
+    `KEYCLOAK_BROWSER_RUNNER=<baukit>/scripts/loopback_relay.py make keycloak-theme-browser-test`, where
+    `<baukit>` is a checkout of baukit 0.51.4. The browser then runs in a network of its own. This needs Linux
+    with unprivileged user namespaces.
+21. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen
     below `Tabs`. The new `@baukit/navigation` works without it.
-20. Hosts and platforms, not products:
+22. Hosts and platforms, not products:
     - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail
       there. See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to
