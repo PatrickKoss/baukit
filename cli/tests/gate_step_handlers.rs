@@ -182,7 +182,7 @@ const FAKE_MUTANTS_CARGO: &str = r#"#!/bin/sh
 echo "tests with $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$DOCKER_CALLS"
 while [ "$1" != --output ]; do shift; done
 mkdir -p "$2/mutants.out"
-echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "CaughtMutant"}]}' \
+echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "Unviable"}]}' \
   > "$2/mutants.out/outcomes.json"
 "#;
 
