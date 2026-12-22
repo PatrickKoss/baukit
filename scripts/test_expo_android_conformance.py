@@ -345,6 +345,7 @@ case "$1" in
     ;;
   ps)
     [[ ! -e "$EVENTS.no-daemon" ]] || exit 1
+    kill -0 "$TEST_RUNNER_PID" 2>/dev/null || exit 0
     cd "$containers" && grep -lx "${5#label=}" * 2>/dev/null
     exit 0
     ;;

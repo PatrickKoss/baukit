@@ -24,6 +24,7 @@ export root="$MOBILE" state_dir="$PWD/mobile/.qa"
 mkdir -p "$state_dir"
 source "$root/mobile/scripts/qa/android-broker.sh"
 note() { printf '%s %s %s\n' "$PROJECT" "$1" "$2" >> "$TRACE"; }
+nap() { timeout --foreground "$1" tail --pid="$TEST_RUNNER_PID" -s 0.05 -f /dev/null || true; }
 stop_emulators() {
   if [[ -e "$state_dir/up" ]]; then
     rm "$state_dir/up"
@@ -41,11 +42,11 @@ case "$2" in
   android-e2e)
     [[ -z "${E2E_STATUS:-}" ]] || exit "$E2E_STATUS"
     note uses emulators
-    sleep "${E2E_SECONDS:-0.3}"
+    nap "${E2E_SECONDS:-0.3}"
     stop_emulators
     ;;
   android-stop) stop_emulators ;;
-  between) sleep "${BETWEEN_SECONDS:-0}" ;;
+  between) nap "${BETWEEN_SECONDS:-0.01}" ;;
   until-*)
     note runs "$2"
     until [[ -e "$PWD/$2" ]] || ! kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
