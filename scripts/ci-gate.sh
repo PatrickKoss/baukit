@@ -57,7 +57,7 @@ cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
-baukit-check cli cli-check selected -
+baukit-check cli cli-clippy always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
 fixture-ts-packages ts ts-install selected fixtures,native-android
@@ -257,6 +257,7 @@ step_media_grants() {
   count junit "$node_report"
 }
 step_scripts_tests() {
+  python3 scripts/list-proofs.py --check
   counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {

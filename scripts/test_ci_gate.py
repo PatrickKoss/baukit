@@ -543,6 +543,42 @@ class FuzzModeTests(unittest.TestCase):
         )
 
 
+class RustTestSelectionTests(unittest.TestCase):
+    def rust_test_arguments(self, **env):
+        stubs = 'workers=4\nassertion_output=$PWD/out\ncounted() { echo "$*"; }\n'
+        body = step_body("rust_tests")
+        script = f"gate_mode=$BAUKIT_GATE_MODE\n{stubs}run() {{\n{body}}}\nrun"
+        with tempfile.TemporaryDirectory() as directory:
+            output = run_process(
+                ["sh", "-euc", script],
+                capture_output=True,
+                text=True,
+                check=True,
+                cwd=directory,
+                env={"PATH": os.environ["PATH"], **env},
+            ).stdout
+        return [line.split("scripts/rust-tests.sh ")[1] for line in output.splitlines()[:1]]
+
+    def test_a_run_of_all_crates_tests_the_workspace(self):
+        listed = {"BAUKIT_GATE_RUST_PACKAGES": "baukit-sync baukit-jobs"}
+        for env in (
+            {"BAUKIT_GATE_MODE": "full", **listed},
+            {"BAUKIT_GATE_MODE": "affected"},
+            {"BAUKIT_GATE_MODE": "affected", "BAUKIT_GATE_RUST_PACKAGES": "all"},
+        ):
+            with self.subTest(env=env):
+                self.assertEqual(self.rust_test_arguments(**env), ["--workspace"])
+
+    def test_an_affected_run_with_a_package_list_tests_those_crates(self):
+        env = {
+            "BAUKIT_GATE_MODE": "affected",
+            "BAUKIT_GATE_RUST_PACKAGES": "baukit-sync baukit-jobs",
+        }
+        self.assertEqual(
+            self.rust_test_arguments(**env), ["--package baukit-sync --package baukit-jobs"]
+        )
+
+
 class SelectionTests(unittest.TestCase):
     def planned(self, path):
         gate = load_gate()
@@ -652,6 +688,104 @@ class SelectionTests(unittest.TestCase):
             {"fuzz", "kani", "proof-mutants"}, self.planned(".github/workflows/nightly.yml")
         )
         self.assertIn("ts-check", self.planned(".github/workflows/release.yml"))
+
+    def test_every_run_checks_the_repository_against_the_baukit_rules(self):
+        for path in (
+            "CLAUDE.md",
+            "docs/guide/jobs.md",
+            "rust/crates/baukit-core/tests/integration.rs",
+            "typescript/packages/async/src/index.ts",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("baukit-check", self.planned(path))
+
+    def test_hosted_ci_checks_the_repository_whatever_changed(self):
+        jobs = workflow_jobs()
+        self.assertEqual(
+            [name for name in jobs if "baukit-check" in job_steps(jobs[name])], ["baukit-check"]
+        )
+        self.assertNotRegex(jobs["baukit-check"], r"(?m)^    (if|needs):")
+
+    def test_the_baukit_check_does_not_bring_back_cached_cli_tests(self):
+        """A step that runs pulls in the steps of its `after` list, also when they have a pass."""
+        steps = {step.name: step for step in listed_steps()}
+        for name in steps["baukit-check"].after:
+            self.assertEqual(steps[name].mode, "always")
+
+    def test_a_file_a_step_reads_outside_its_lane_selects_the_step(self):
+        gradle = "templates/mobile/mobile/scripts/qa"
+        packages = "typescript/packages"
+        for path, step in (
+            ("docs/guide/cli.md", "cli-tests"),
+            ("docs/guide/manifest.md", "cli-tests"),
+            (".github/workflows/nightly.yml", "cli-tests"),
+            (".github/workflows/release.yml", "cli-tests"),
+            ("rust/Cargo.toml", "openapi-breaking"),
+            ("models/JobLease/JobLease.tla", "proof-mutants"),
+            (f"{gradle}/build-cache.init.gradle", "expo-device"),
+            (f"{gradle}/native-jobs.init.gradle", "expo-device"),
+            (f"{packages}/type-guards/src/index.ts", "model-traces"),
+            (f"{packages}/async/src/index.ts", "twin-diff"),
+            (f"{packages}/trace-validation/src/index.ts", "twin-diff"),
+            (f"{packages}/type-guards/src/index.ts", "twin-diff"),
+        ):
+            with self.subTest(path=path, step=step):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertIn(step, self.planned(path))
+
+    def test_every_script_under_deploy_and_examples_selects_ts_check(self):
+        listing = run_process(
+            ["git", "ls-files", "deploy", "examples"],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=ROOT,
+        ).stdout.splitlines()
+        scripts = [path for path in listing if re.search(r"\.[cm]?[jt]sx?$", path)]
+        self.assertIn("deploy/platform/e2e/echo/requests.js", scripts)
+        for path in scripts:
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertTrue(planned is None or "ts-check" in planned, planned)
+
+
+class CacheProbeTests(unittest.TestCase):
+    """Steps that build sources which don't select them key on those sources through a probe."""
+
+    def probe_output(self, name, edit=None):
+        cache = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())["quality"]["cache"]
+        command = cache["probes"][name]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in command.split("HEAD:")[1:]:
+                (root / path.strip()).mkdir()
+                (root / path.strip() / "file").write_text("before")
+            if edit:
+                (root / edit).write_text("after")
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            for arguments in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "sources"]):
+                run_process([*git, *arguments], cwd=root, check=True, capture_output=True)
+            return run_process(
+                ["sh", "-c", command], cwd=root, check=True, capture_output=True, text=True
+            ).stdout
+
+    def test_a_changed_source_changes_the_keys_of_the_steps_that_build_it(self):
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        step_probes = settings["quality"]["cache"]["step_probes"]
+        for step in ("platform-e2e", "platform-e2e-nodes", "release-diff"):
+            self.assertIn("product-sources", step_probes[step])
+        before = self.probe_output("product-sources")
+        self.assertEqual(self.probe_output("product-sources"), before)
+        for folder in ("cli", "rust", "templates", "typescript"):
+            with self.subTest(folder=folder):
+                self.assertNotEqual(self.probe_output("product-sources", f"{folder}/file"), before)
+
+    def test_the_steps_that_compare_with_the_last_release_key_on_its_tag(self):
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        for step in ("openapi-breaking", "release-diff"):
+            with self.subTest(step=step):
+                probes = settings["quality"]["cache"]["step_probes"][step]
+                self.assertIn("previous-release", probes)
 
 
 if __name__ == "__main__":
