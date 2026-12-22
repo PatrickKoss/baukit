@@ -53,6 +53,8 @@ export interface PurchaseFlowOptions {
 interface Identity {
   readonly generation: number;
   readonly suiteSubject: string;
+  /** Counts the operations, so a read that started later has the higher number. */
+  readonly startedAs: number;
 }
 
 interface Revisioned {
@@ -86,6 +88,9 @@ export class PurchaseFlow {
   readonly #stopCustomerUpdates: () => void;
   #state: PurchaseState = SIGNED_OUT;
   #generation = 0;
+  #started = 0;
+  /** The operation that read the held value, or that found none. */
+  readonly #readBy = { entitlement: 0, creditBalance: 0 };
   #busy = false;
   #disposed = false;
 
@@ -307,20 +312,25 @@ export class PurchaseFlow {
     key: K,
   ): void {
     this.#assertGeneration(identity.generation);
+    const isOlderRead = identity.startedAs < this.#readBy[key];
     if (value === null) {
+      if (isOlderRead) return;
+      this.#readBy[key] = identity.startedAs;
       if (this.#state[key] !== null) this.#setState({ ...this.#state, [key]: null });
       return;
     }
     if (value.suiteSubject !== identity.suiteSubject) throw new PurchaseError('subject_mismatch');
     const current = this.#state[key];
-    if (current !== null && value.revision < current.revision) return;
+    if (current === null ? isOlderRead : value.revision < current.revision) return;
+    this.#readBy[key] = Math.max(this.#readBy[key], identity.startedAs);
     this.#setState({ ...this.#state, [key]: value });
   }
 
   #identity(): Identity {
     const { suiteSubject } = this.#state;
     if (suiteSubject === null) throw new PurchaseError('not_identified');
-    return { generation: this.#generation, suiteSubject };
+    this.#started += 1;
+    return { generation: this.#generation, suiteSubject, startedAs: this.#started };
   }
 
   #restart(): number {
