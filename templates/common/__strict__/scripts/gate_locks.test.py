@@ -1177,7 +1177,7 @@ class FakeKeeper:
         self.finished = 0
         self.problem = ""
 
-    def finish(self):
+    def finish(self, _cut_short):
         self.finished += 1
         if self.finished == 1:
             os.close(self.lock)
