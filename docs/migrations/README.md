@@ -110,6 +110,10 @@ crates and packages your product uses.
 14. Every product: copy `scripts/process_runner.py` and `scripts/process_runner.test.py` from a fresh render. A program
     that runs out of time now ends with everything it started. Start a program that has to outlive its caller with
     `start_new_session=True`.
+15. Strict products: copy `scripts/gate.py`, and with a backend `scripts/mutants.py` and `scripts/mutants.test.py`,
+    together with the `scripts/process_runner.py` of step 14. They import `running_process` and `wait_for_end` from it.
+    Mobile products: copy `mobile/scripts/qa/android-host-lock.py`. In own scripts whose handler of a stop signal raises,
+    start programs with `running_process` and wait with `wait_for_end` instead of `Popen.wait` with a timeout.
 
 ## Upgrading to 0.51.4
 
