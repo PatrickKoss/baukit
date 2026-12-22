@@ -103,6 +103,7 @@ The routes live under `/auth/session`:
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
+  A request that arrived before the newer cookie was used, and was held up in the backend, gets `503` instead.
   Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
   access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
