@@ -40,7 +40,7 @@ class AndroidHostLockTests(unittest.TestCase):
     def setUp(self):
         qa.AndroidQaTests.setUp(self)
         self.prepare_start()
-        self.owner = start_process([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.owner = qa.start_sleeper(self)
         self.addCleanup(end_holder, self, self.root / "xdg-cache/baukit/android-emulators.lock")
         self.addCleanup(self.stop_owner)
 
@@ -100,7 +100,7 @@ class AndroidHostLockTests(unittest.TestCase):
         os.kill(self.owner.pid, signal.SIGKILL)
         self.owner.wait()
         self.attached.unlink(missing_ok=True)
-        self.owner = start_process([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.owner = qa.start_sleeper(self)
         self.assert_boots("project-b")
 
     def test_a_failed_boot_frees_the_lock(self):
@@ -133,12 +133,6 @@ class HostLockCommandTests(unittest.TestCase):
         command, _ = self.command("release", str(self.lock), str(self.state))
         return run_process(command, capture_output=True, text=True, check=False)
 
-    def child(self, seconds=600):
-        process = start_process([sys.executable, "-c", f"import time; time.sleep({seconds})"])
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        return process
-
     def await_free(self, path):
         with path.open("a") as lock:
             deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
@@ -156,9 +150,10 @@ class HostLockCommandTests(unittest.TestCase):
             self.addCleanup(os.close, state.descriptor)
             renderer = Path(directory, "renderer")
             renderer.mkdir()
-            ignoring = "import signal, time; signal.signal(15, signal.SIG_IGN); print(flush=True)"
+            ignoring = "import signal; signal.signal(15, signal.SIG_IGN); print(flush=True)"
+            program = f"{ignoring}\n{qa.until_the_runner_ends()}"
             emulator = start_process(
-                [sys.executable, "-c", f"{ignoring}; time.sleep(600)", "-avd", "qa"],
+                [sys.executable, "-c", program, "-avd", "qa"],
                 cwd=renderer,
                 stdout=subprocess.PIPE,
             )
@@ -185,16 +180,12 @@ class HostLockCommandTests(unittest.TestCase):
     def test_a_lock_that_stays_held_is_named_with_the_process_that_holds_it(self):
         path = self.root / "pool.lock"
         with path.open("a") as lock:
-            holder = start_process(["sleep", "600"], pass_fds=(lock.fileno(),))
-            self.addCleanup(holder.wait)
-            self.addCleanup(holder.kill)
+            holder = qa.start_sleeper(self, pass_fds=(lock.fileno(),))
             fcntl.flock(lock, fcntl.LOCK_EX)
         busy = self.take(path, "0.2")
         self.assertEqual(busy.returncode, 1)
-        self.assertIn(
-            f"{path} is still locked after 0.2 s, by pid {holder.pid} (sleep 600)",
-            busy.stderr.replace("/usr/bin/sleep", "sleep").replace("/bin/sleep", "sleep"),
-        )
+        named = rf"is still locked after 0.2 s, by pid {holder.pid} \(\S*python\S* -c "
+        self.assertRegex(busy.stderr, named)
         holder.kill()
         self.assertEqual(self.take(path, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
 
@@ -202,25 +193,27 @@ class HostLockCommandTests(unittest.TestCase):
         callers = self.root / "caller.lock"
         with callers.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            acquired = self.acquire(self.child().pid, pass_fds=(lock.fileno(),))
+            acquired = self.acquire(qa.start_sleeper(self).pid, pass_fds=(lock.fileno(),))
         self.assertEqual(acquired.returncode, 0, acquired.stderr)
         self.await_free(callers)
         self.assertEqual(self.release().returncode, 0)
 
     def test_a_zombie_owner_frees_the_lock(self):
-        owner = self.child()
+        owner = qa.start_sleeper(self)
         self.assertEqual(self.acquire(owner.pid).returncode, 0)
         os.kill(owner.pid, signal.SIGKILL)
         self.await_free(self.lock)
 
     def test_a_waiter_ends_with_its_owner(self):
-        self.assertEqual(self.acquire(self.child().pid).returncode, 0)
-        waiter = self.acquire(self.child(1).pid, wait="60", timeout=RELEASE_TIMEOUT_SECONDS)
+        self.assertEqual(self.acquire(qa.start_sleeper(self).pid).returncode, 0)
+        short_lived = start_process(["sleep", "1"])
+        self.addCleanup(short_lived.wait)
+        waiter = self.acquire(short_lived.pid, wait="60", timeout=RELEASE_TIMEOUT_SECONDS)
         self.assertEqual(waiter.returncode, 1)
         self.assertIn("ended before it got", waiter.stderr)
 
     def test_release_leaves_a_process_that_reused_the_pid_alone(self):
-        stranger = self.child()
+        stranger = qa.start_sleeper(self)
         with self.lock.open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             holder = {"pid": str(stranger.pid), "started": "1", "state_dir": str(self.state)}

@@ -32,7 +32,8 @@ start() {
     [[ -e "$other" && "$other" != "$own" ]] || continue
     ! kill -0 "$(<"$other")" 2>/dev/null || note "OVERLAPS ${other##*/}"
   done
-  setsid sh -c 'while sleep 0.05; do :; done' emulator -avd qa </dev/null >/dev/null 2>&1 &
+  local loop='while kill -0 "$TEST_RUNNER_PID" && sleep 0.05; do :; done'
+  setsid sh -c "$loop" emulator -avd qa </dev/null >/dev/null 2>&1 &
   printf '%s' "$!" > "$own"
   note boots
 }
@@ -52,7 +53,7 @@ printf '%s' "$$" > "$PWD/pid-$2"
 [[ -z "${SESSIONS:-}" ]] || : > "$SESSIONS/$BAUKIT_GATE_EMULATOR_SESSION"
 [[ "${STUBBORN:-}" != "$2" ]] || trap '' TERM
 if [[ "${LEAVES_CHILD:-}" == "$2" ]]; then
-  sleep 600 </dev/null >/dev/null 2>&1 &
+  sh -c 'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done' </dev/null >/dev/null 2>&1 &
   printf '%s' "$!" > "$PWD/child"
 fi
 note begins "$2"
@@ -66,7 +67,7 @@ case "$2" in
 esac
 if [[ " ${WAITS:-} " == *" $2 "* || "$2" == until-* ]]; then
   note waits "$2"
-  until [[ -e "$PWD/until-${2#until-}" || ! -d "$PWD" ]]; do sleep 0.02; done
+  until [[ -e "$PWD/until-${2#until-}" ]] || ! kill -0 "$TEST_RUNNER_PID"; do sleep 0.02; done
 fi
 [[ "${KILLED:-}" != "$2" ]] || kill -KILL $$
 case "$2" in

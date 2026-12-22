@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import signal
-import sys
 import time
 import unittest
 from pathlib import Path
@@ -15,7 +14,6 @@ from pathlib import Path
 import test_android_host_lock as host_lock
 import test_android_qa as qa
 import test_android_warm_pool as warm_pool
-from process_runner import start_process
 
 DEADLINE_SECONDS = 30
 IDLE_LONG_AGO = "1.0\n"
@@ -34,11 +32,7 @@ def await_true(test, condition, message):
 
 def sleeper(test, *arguments, cwd=None):
     """A process whose command line others can read, which takes a moment after its start."""
-    process = start_process(
-        [sys.executable, "-c", "import time; time.sleep(600)", *arguments], cwd=cwd
-    )
-    test.addCleanup(process.wait)
-    test.addCleanup(process.kill)
+    process = qa.start_sleeper(test, *arguments, cwd=cwd)
     command_line = Path(f"/proc/{process.pid}/cmdline")
     await_true(test, command_line.read_bytes, "the process shows no command line")
     return process
@@ -272,7 +266,8 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         original = script.with_name("android-env.original.sh")
         script.rename(original)
         script.write_text(
-            f'touch "{stopping}"\nwhile [ ! -e "{finish}" ]; do sleep 0.05; done\n'
+            f'touch "{stopping}"\nwhile [ ! -e "{finish}" ]'
+            ' && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done\n'
             f'mv "{original}" "$0"\nexec bash "$0" "$@"\n'
         )
 
@@ -286,7 +281,7 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
             self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
         )
         holder = json.loads(self.lock.read_text())
-        self.owner = start_process([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.owner = qa.start_sleeper(self)
         blocked = self.android("project-b", "boot")
         self.assertEqual(blocked.returncode, 1)
         for part in (str(self.root / "project-a"), f"pid {holder['pid']}", "make qa-android-down"):

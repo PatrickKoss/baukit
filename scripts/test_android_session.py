@@ -15,7 +15,7 @@ EMULATOR = """
 trap 'exit 0' TERM
 echo "{}" >> "$EVENTS"
 touch "$ATTACHED"
-while [[ -f "$ATTACHED" ]]; do sleep 0.05; done
+while [[ -f "$ATTACHED" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
 
 

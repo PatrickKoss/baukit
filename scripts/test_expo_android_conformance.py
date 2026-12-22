@@ -243,6 +243,7 @@ class ExpoAndroidSerialTest(unittest.TestCase):
         environment = os.environ.copy()
         environment.pop("ANDROID_SERIAL", None)
         environment["XDG_CACHE_HOME"] = str(Path(directory.name) / "cache")
+        environment["TEST_RUNNER_PID"] = str(os.getpid())
         if serial:
             environment["ANDROID_SERIAL"] = serial
         if extra_env:
@@ -297,7 +298,8 @@ class ExpoAndroidSerialTest(unittest.TestCase):
 
     def test_cleanup_kills_an_emulator_that_ignores_emu_kill(self) -> None:
         result = self.run_driver(
-            "EMULATOR_EXIT_SECONDS=1\nadb() { :; }\nsleep 600 &\nemulator_pid=$!\n"
+            "EMULATOR_EXIT_SECONDS=1\nadb() { :; }\n"
+            'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done &\nemulator_pid=$!\n'
             "android_serial=emulator-5554\nstart=$SECONDS\nexpo_android_cleanup\n"
             'kill -0 "$emulator_pid" 2>/dev/null && exit 3\necho $((SECONDS - start))\n'
         )
@@ -321,7 +323,7 @@ esac
     EMULATOR = """#!/usr/bin/env bash
 printf 'emulator %s\\n' "$*" >> "$EVENTS"
 [[ ! -e "$EVENTS.broken" ]] || exit 134
-while [[ -f "$EVENTS" ]]; do sleep 0.1; done
+while [[ -f "$EVENTS" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done
 """
 
     # A container is a file that holds its label. It outlives its client, like a real one.
@@ -339,7 +341,7 @@ case "$1" in
       shift
     done
     echo "$label" > "$containers/$name"
-    while [[ -e "$containers/$name" ]]; do sleep 0.05; done
+    while [[ -e "$containers/$name" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
     ;;
   ps)
     [[ ! -e "$EVENTS.no-daemon" ]] || exit 1
@@ -399,6 +401,7 @@ esac
                 "XDG_CACHE_HOME": str(self.root / "cache"),
                 "ANDROID_SERIAL": self.serial,
                 "EVENTS": str(self.events),
+                "TEST_RUNNER_PID": str(os.getpid()),
                 "SAVE_REPLY": save_reply,
                 **settings,
             },
@@ -483,7 +486,13 @@ esac
 
     def docker_environment(self) -> dict[str, str]:
         path = f"{self.root / 'sdk/bin'}:{os.environ['PATH']}"
-        return {**os.environ, "PATH": path, "EVENTS": str(self.events)}
+        runner = str(os.getpid())
+        return {
+            **os.environ,
+            "PATH": path,
+            "EVENTS": str(self.events),
+            "TEST_RUNNER_PID": runner,
+        }
 
     def test_a_run_in_a_gate_labels_its_container_with_the_session_of_the_gate(self) -> None:
         in_gate = {"BAUKIT_GATE_ANDROID_HOST_LOCK": "held", "BAUKIT_GATE_EMULATOR_SESSION": "s1"}

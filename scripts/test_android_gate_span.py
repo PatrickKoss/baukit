@@ -1,3 +1,4 @@
+import os
 import re
 import sys
 import time
@@ -20,16 +21,18 @@ host_lock = importlib.util.module_from_spec(spec)
 sys.modules["host_lock"] = host_lock
 spec.loader.exec_module(host_lock)
 path, own, switch = map(pathlib.Path, sys.argv[2:5])
+runner = int(sys.argv[5])
 holder = {"pid": str(os.getpid()), "started": host_lock.start_of(os.getpid())}
 with host_lock.open_lock(path) as lock:
     assert host_lock.try_lock(lock)
     host_lock.write_holder(lock, {**holder, "state_dir": "/another/project"})
     print("holds", flush=True)
-    while not switch.exists():
+    while not switch.exists() and os.getppid() == runner:
         time.sleep(0.02)
     host_lock.write_holder(lock, {**holder, "state_dir": str(own)})
     print("switched", flush=True)
-    time.sleep(600)
+    while os.getppid() == runner:
+        time.sleep(0.1)
 """
 
 
@@ -68,6 +71,7 @@ class SpanTestCase(GateTestCase):
                     str(self.host_lock),
                     str(self.root / project / "mobile/.qa"),
                     str(switch),
+                    str(os.getpid()),
                 ],
                 stdout=output,
                 stderr=output,

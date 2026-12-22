@@ -20,7 +20,7 @@ touch "$DESCRIPTORS"
 SLEEPING_EMULATOR = """
 echo '{}' >> "$EVENTS"
 echo "$$" > "$EMULATOR_PID"
-while [[ -e "$EMULATOR_PID" ]]; do sleep 0.05; done
+while [[ -e "$EMULATOR_PID" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
 
 EXIT_AFTER_FIRST_PROBE = """
@@ -105,10 +105,7 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(relayed.read_text().strip(), str(self.sdk / "emulator/emulator"))
 
     def long_lived_emulator(self, avd):
-        command = ["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", avd]
-        emulator = start_process(command, env=self.environment)
-        self.addCleanup(emulator.wait)
-        self.addCleanup(emulator.kill)
+        emulator = test_android_qa.start_sleeper(self, "-avd", avd)
         (self.state / "android-emulator-5556.pid").write_text(f"{emulator.pid}\n")
         return emulator
 

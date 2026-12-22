@@ -39,8 +39,13 @@ report = socket.create_connection(("127.0.0.1", int(os.environ["ANDROID_ADB_SERV
 service = f"host:emulator:{port}"
 report.sendall(f"{len(service):04x}{service}".encode())
 report.close()
-while True:
-    client, _ = adbd.accept()
+adbd.settimeout(0.1)
+while Path("/proc", os.environ["TEST_RUNNER_PID"]).exists():
+    try:
+        client, _ = adbd.accept()
+    except TimeoutError:
+        continue
+    client.settimeout(None)
     while data := client.recv(65536):
         client.sendall(data)
     client.close()
@@ -81,6 +86,7 @@ class AndroidAdbRelayTests(unittest.TestCase):
         self.environment = {
             **os.environ,
             "STATE": str(self.state),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "ANDROID_ADB_SERVER_PORT": str(self.adb_server.getsockname()[1]),
         }
 

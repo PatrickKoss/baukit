@@ -25,7 +25,7 @@ trap 'echo "pruefstand got SIGTERM" >> "$EVENTS"; exit 0' TERM
 for ((n = 1; n <= $5; n++)); do
   echo "ANDROID_SERIAL=127.0.0.1:4100$n LEASE_ID=lease-$n EXPIRES_AT=2026-11-24T12:00:00Z"
 done
-while :; do sleep 0.1; done
+while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done
 """
 GATE_STEPS = """\
 if [ "$1" = --list-steps ]; then
@@ -50,8 +50,9 @@ esac
 GATE_SCRIPTS = Path(__file__).resolve().parents[1] / "templates/common/__strict__/scripts"
 PROCESS_RUNNER = Path(__file__).resolve().parents[1] / "templates/common/scripts"
 OWNER_UNTIL_FILE = """\
-import pathlib, sys, time
-while not pathlib.Path(sys.argv[1]).exists():
+import os, pathlib, sys, time
+runner = os.getppid()
+while not pathlib.Path(sys.argv[1]).exists() and os.getppid() == runner:
     time.sleep(0.1)
 """
 # Longer than the lease watchdog's 2 s poll, so a watchdog keyed to the boot step would fire.

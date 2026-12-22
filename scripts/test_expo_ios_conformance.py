@@ -51,7 +51,7 @@ printf 'corepack %s\n' "$*" >> "$EVENTS"
 case "$*" in
   *"expo prebuild"*) mkdir -p "$3/ios/Conformance.xcworkspace" ;;
   *"expo start"*)
-    sleep 600 &
+    while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done &
     echo "$!" > "$STATE/metro"
     wait
     ;;
@@ -184,6 +184,7 @@ class ExpoIosTestCase(unittest.TestCase):
             "HOME": str(self.root),
             "EVENTS": str(self.events),
             "STATE": str(self.state),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "BAUKIT_IOS_RESULT_SECONDS": "2",
         }
 

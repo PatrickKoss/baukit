@@ -48,7 +48,7 @@ case "$2" in
   between) sleep "${BETWEEN_SECONDS:-0}" ;;
   until-*)
     note runs "$2"
-    until [[ -e "$PWD/$2" || ! -d "$PWD" ]]; do sleep 0.05; done
+    until [[ -e "$PWD/$2" ]] || ! kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
     note ended "$2"
     ;;
   fails) exit 4 ;;
@@ -104,6 +104,7 @@ class GateTestCase(unittest.TestCase):
                     "PROJECT": project,
                     "STEPS": steps,
                     "TRACE": str(self.trace),
+                    "TEST_RUNNER_PID": str(os.getpid()),
                     "BAUKIT_GATE_CORES": "8",
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                     "BAUKIT_GATE_CACHE": "off",
@@ -288,9 +289,7 @@ class OneGateTests(GateTestCase):
 
     def test_the_gate_replaces_the_session_of_its_own_project(self):
         state_dir = self.root / "first/mobile/.qa"
-        owner = start_process([sys.executable, "-c", "import time; time.sleep(600)"])
-        self.addCleanup(owner.wait)
-        self.addCleanup(owner.kill)
+        owner = qa.start_sleeper(self)
         run_process(
             [
                 sys.executable,
@@ -366,9 +365,7 @@ class BrokerFallbackTests(broker.BrokerTestCase):
         )
 
     def test_a_failed_lease_waits_for_the_host_lock_without_the_android_lock(self):
-        owner = start_process([sys.executable, "-c", "import time; time.sleep(600)"])
-        self.addCleanup(owner.wait)
-        self.addCleanup(owner.kill)
+        owner = qa.start_sleeper(self)
         host_lock = Path(self.environment["XDG_CACHE_HOME"], "baukit/android-emulators.lock")
         run_process(
             [

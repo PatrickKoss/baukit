@@ -113,7 +113,7 @@ running="$POOL_STATE/running-emulator-$port"
 printf '%s' "$avd" > "$running"
 trap 'rm -f "$running"' EXIT
 trap 'exit 143' TERM
-while [[ -e "$running" ]]; do sleep 0.05; done
+while [[ -e "$running" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
 
 
@@ -442,7 +442,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
                 "android-env.sh",
                 "start",
                 BAUKIT_QA_ANDROID_EMULATORS="2",
-                BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600",
+                BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="120",
             )
             self.assertEqual(start.returncode, 0, start.stderr)
             running = sorted(path.name for path in self.pool_state.glob("running-*"))

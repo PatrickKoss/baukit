@@ -99,10 +99,22 @@ def process_running(pid):
 
 
 def fake_emulator(test, avd, port):
+def until_the_runner_ends():
+    """A program that sleeps while the process that starts it runs the tests."""
+    return f"import os, time\nwhile os.getppid() == {os.getpid()}: time.sleep(0.1)"
+
+
+def start_sleeper(test, *arguments, **options):
+    process = start_process([sys.executable, "-c", until_the_runner_ends(), *arguments], **options)
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    return process
+
+
     """A process with the command line of an emulator, until the fake adb gets `emu kill`."""
     alive = Path(f"{test.events}.alive-{port}")
     alive.touch()
-    loop = 'while [ -e "$0" ]; do sleep 0.05; done'
+    loop = 'while [ -e "$0" ] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done'
     command = ["sh", "-c", loop, str(alive), "-avd", avd, "-port", str(port), "-x"]
     emulator = start_process(command, env=test.environment)
     test.addCleanup(emulator.wait)
@@ -155,6 +167,7 @@ class AndroidQaTests(unittest.TestCase):
             "ANDROID_AVD_HOME": str(self.root / "avd"),
             "EVENTS": str(self.events),
             "ATTACHED": str(self.attached),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "FOREIGN": str(self.root / "foreign"),
             "QA_STATE": str(self.state),
             "FAILURE": "",
@@ -270,7 +283,7 @@ with Path(os.environ['EVENTS']).open('a') as output:
 RENDERER
 while [[ "$1" != -port ]]; do shift; done
 touch "$EVENTS.alive-$2"
-while [[ -e "$EVENTS.alive-$2" ]]; do sleep 0.05; done
+while [[ -e "$EVENTS.alive-$2" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """,
         )
 

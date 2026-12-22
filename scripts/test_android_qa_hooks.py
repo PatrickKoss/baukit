@@ -343,7 +343,10 @@ class AndroidQaHookTests(unittest.TestCase):
 
     def test_a_run_past_the_deadline_is_stopped_with_exit_124(self):
         self.flows("a.yaml")
-        self.executable(self.tools / "maestro", "while true; do echo tick; sleep 0.1; done\n")
+        self.executable(
+            self.tools / "maestro",
+            'while kill -0 "$TEST_RUNNER_PID"; do echo tick; sleep 0.1; done\n',
+        )
         result = run_process(
             ["bash", str(self.scripts / "run-maestro.sh"), "android"],
             env={
