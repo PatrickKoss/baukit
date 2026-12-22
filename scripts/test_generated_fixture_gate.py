@@ -292,7 +292,10 @@ class FixtureBranchOrderTests(unittest.TestCase):
         self.assertEqual(self.code.count(smoke), 1)
         body = self.function_body("image_checks")
         self.assertIn(smoke, body)
-        profile = 'if "$mcp"; then python3 scripts/backend-profile-smoke.py "$fixture"; fi'
+        profile = (
+            'if [[ "$flavor" == auth ]]; then'
+            ' python3 scripts/backend-profile-smoke.py "$fixture"; fi'
+        )
         self.assertLess(body.index(smoke), body.index(profile))
         start = self.loop.index("start_fixture_branch image image_checks")
         self.assertIn(
@@ -449,6 +452,38 @@ class FixtureBranchRunTests(unittest.TestCase):
         at_cleanup = (self.directory / "at-cleanup").read_text().splitlines()
         self.assertNotIn(sleeper, [line.strip() for line in at_cleanup])
         self.assertEqual(self.running(sleeper), 0)
+
+    def test_a_stopped_branch_can_still_print_while_it_cleans_up(self):
+        process = start_process(
+            [
+                "bash",
+                "-c",
+                self.script(
+                    """
+                    trap stop_fixture_branches EXIT
+                    trap 'exit 143' TERM
+                    cleaning() {
+                        trap 'sleep 0.5; echo removing; echo removed; touch "$dir/clean"; exit' TERM
+                        touch "$dir/started"
+                        while :; do sleep 0.1; done
+                    }
+                    start_fixture_branch image cleaning "$dir"
+                    wait_fixture_branches
+                    """
+                ),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        deadline = time.monotonic() + 20
+        while not (self.directory / "started").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 143)
+        self.assertIn("[image] removed", output)
+        self.assertTrue((self.directory / "clean").exists())
 
     @staticmethod
     def pids_running(command):

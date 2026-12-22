@@ -395,7 +395,7 @@ backend_checks() {
 
 image_checks() {
     sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"
-    if "$mcp"; then python3 scripts/backend-profile-smoke.py "$fixture"; fi
+    if [[ "$flavor" == auth ]]; then python3 scripts/backend-profile-smoke.py "$fixture"; fi
 }
 
 web_checks() {

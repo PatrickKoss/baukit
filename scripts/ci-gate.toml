@@ -441,6 +441,7 @@ migrations = 30
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/backend-profile-smoke.py" = ["fixtures"]
+"scripts/UpstreamReset.java" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]
 "scripts/expo-android-conformance.sh" = ["expo-device"]
 "scripts/expo-conformance.sh" = ["expo-device"]

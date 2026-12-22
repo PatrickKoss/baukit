@@ -74,16 +74,20 @@ fixture_running_pids() {
     done
 }
 
-# Sends TERM to every process of the running branches, waits until they ended, and sends KILL to
-# what still runs after fixture_branch_stop_polls polls of 0.1 s.
+# Sends TERM to every process of the running branches except the sed that prefixes their lines,
+# waits until they ended, and sends KILL to what still runs after fixture_branch_stop_polls polls
+# of 0.1 s. The sed ends at end of file, so the cleanup of a branch can still write its output.
 fixture_branch_stop_polls=100
 stop_fixture_branches() {
-    local pid poll tree=() running=()
+    local pid poll tree=() stopped=() running=()
     ((${#fixture_branch_name_of[@]})) || return 0
     for pid in "${!fixture_branch_name_of[@]}"; do
         mapfile -t -O "${#tree[@]}" tree < <(fixture_process_tree "$pid")
+        mapfile -t -O "${#stopped[@]}" stopped < <(
+            fixture_process_tree "$pid" | grep -vxF -f <(pgrep -P "$pid" -x sed)
+        )
     done
-    kill -TERM "${tree[@]}" 2>/dev/null || true
+    kill -TERM "${stopped[@]}" 2>/dev/null || true
     wait "${!fixture_branch_name_of[@]}" 2>/dev/null || true
     for ((poll = 0; poll < fixture_branch_stop_polls; poll++)); do
         mapfile -t running < <(fixture_running_pids "${tree[@]}")

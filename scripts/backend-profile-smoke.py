@@ -4,7 +4,11 @@
 It runs the images that the product's scripts/backend-image-smoke.sh built. The override below
 moves only host ports and picks those images, so a default in compose.yaml that the API refuses
 fails here. The test user of the realm then deletes its account, which the API does through the
-identity admin URL.
+identity admin URL. Last, a second forwarder in `trace-net` serves an upstream that resets every
+connection, and each client must see its connection end.
+
+A stop signal ends the run after it removed the stack. The containers carry the labels that
+reap-test-containers.sh reads, for a run that was killed.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import http.client
 import json
 import os
 import signal
+import subprocess
 import tempfile
 import time
 import urllib.parse
@@ -27,6 +32,23 @@ from process_runner import run_process
 READY_TIMEOUT_SECONDS = 300
 ERASURE_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 15
+RESET_TIMEOUT_SECONDS = 60
+# stop_fixture_branches sends KILL after 10 s.
+STOP_TIMEOUT_SECONDS = 1
+REMOVE_ATTEMPTS = 3
+STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+STACK_SERVICES = ("postgres", "redis", "keycloak", "trace-net", "backend-migrate", "backend")
+UPSTREAM_RESET = Path(__file__).with_name("UpstreamReset.java")
+RESET_COMMAND = """
+mkdir /tmp/reset
+cat >/tmp/reset/UpstreamReset.java
+sed -e 's/new ServerSocket([0-9]*,/new ServerSocket(18081,/' \\
+    -e 's/"keycloak", 8080/"127.0.0.1", 18080/' \\
+    /tmp/ForwardToKeycloak.java >/tmp/reset/ForwardToKeycloak.java
+java -Xmx64m /tmp/reset/ForwardToKeycloak.java &
+trap 'kill "$!"' EXIT
+java -Xmx64m /tmp/reset/UpstreamReset.java 18081 18080 "$!"
+"""
 
 
 def image_id(tag: str) -> str:
@@ -38,23 +60,30 @@ def image_id(tag: str) -> str:
     ).stdout.strip()
 
 
+def cleanup_labels() -> dict[str, str]:
+    return {
+        "dev.baukit.test": "true",
+        "dev.baukit.test.pid": str(os.getpid()),
+        "dev.baukit.test.started-at": str(int(time.time())),
+        "dev.baukit.test.binary": Path("/proc/self/exe").readlink().name,
+        "dev.baukit.test.pid-ns": str(Path("/proc/self/ns/pid").readlink()),
+        "dev.baukit.test.host": os.uname().nodename,
+    }
+
+
 def override_yaml(images: dict[str, str], api_port: int) -> str:
-    services = "".join(
-        f"  {service}:\n    build: !reset null\n    image: {image}\n    pull_policy: never\n"
-        for service, image in images.items()
+    settings = {
+        "postgres": "    ports: !reset []\n",
+        "redis": "    ports: !reset []\n",
+        "keycloak": f"    ports: !override\n      - 127.0.0.1::{KEYCLOAK_CONTAINER_PORT}\n",
+        "trace-net": f"    ports: !override\n      - 127.0.0.1::{api_port}\n",
+    }
+    for service, image in images.items():
+        settings[service] = f"    build: !reset null\n    image: {image}\n    pull_policy: never\n"
+    labels = json.dumps(cleanup_labels())
+    return "services:\n" + "".join(
+        f"  {service}:\n    labels: {labels}\n{settings[service]}" for service in STACK_SERVICES
     )
-    return f"""services:
-{services}  postgres:
-    ports: !reset []
-  redis:
-    ports: !reset []
-  keycloak:
-    ports: !override
-      - 127.0.0.1::{KEYCLOAK_CONTAINER_PORT}
-  trace-net:
-    ports: !override
-      - 127.0.0.1::{api_port}
-"""
 
 
 class Stack:
@@ -74,6 +103,26 @@ class Stack:
 
     def run(self, *arguments: str, **options):
         return run_process([*self.command, *arguments], **options)
+
+    def remove(self) -> None:
+        """Removes the stack without the caller's output, whose reader may be gone.
+
+        A stop signal can reach docker compose too, so an interrupted removal starts again.
+        """
+        for _ in range(REMOVE_ATTEMPTS):
+            removed = self.run(
+                "down",
+                "--volumes",
+                "--remove-orphans",
+                "--timeout",
+                str(STOP_TIMEOUT_SECONDS),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            if not removed.returncode:
+                return
+        raise SystemExit(f"the backend profile stack is still there: {removed.stdout}")
 
     def address(self, service: str, port: int) -> str:
         output = self.run(
@@ -138,6 +187,21 @@ def delete_test_account(keycloak: str, api: str, realm: str) -> None:
         time.sleep(1)
 
 
+def check_upstream_reset(stack: Stack) -> None:
+    stack.run(
+        "exec",
+        "--no-TTY",
+        "trace-net",
+        "sh",
+        "-ec",
+        RESET_COMMAND,
+        input=UPSTREAM_RESET.read_text(),
+        text=True,
+        timeout=RESET_TIMEOUT_SECONDS,
+        check=True,
+    )
+
+
 def smoke(fixture: Path) -> None:
     realm = json.loads((fixture / "keycloak/realm.json").read_text())["realm"]
     images = {
@@ -163,17 +227,25 @@ def smoke(fixture: Path) -> None:
                 raise SystemExit("the backend profile does not start with its defaults")
             keycloak = stack.address("keycloak", KEYCLOAK_CONTAINER_PORT)
             delete_test_account(keycloak, stack.address("trace-net", api_port), realm)
+            check_upstream_reset(stack)
         finally:
-            stack.run("down", "--volumes", "--remove-orphans", check=True)
+            handle_stop_signals(signal.SIG_IGN)
+            stack.remove()
     print("backend profile: the api starts with its defaults and deletes an account", flush=True)
 
 
+def handle_stop_signals(handler) -> None:
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, handler)
+
+
 def stop_on_signal(signum: int, _frame) -> None:
+    handle_stop_signals(signal.SIG_IGN)
     raise SystemExit(128 + signum)
 
 
 def main() -> None:
-    signal.signal(signal.SIGTERM, stop_on_signal)
+    handle_stop_signals(stop_on_signal)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     smoke(parser.parse_args().fixture.resolve())
