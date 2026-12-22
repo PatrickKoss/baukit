@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -12,6 +13,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -333,9 +335,11 @@ for entry in plan["mutants"]:
     if entry.get("leaves_the_mutant"):
         Path(entry["file"]).write_text("mutated")
     log = f"{len(outcomes)}.log"
-    failed = entry["failed_tests"]
+    failed = shown = entry["failed_tests"]
+    if plan.get("settings_hide_the_tests") and os.environ.get("NEXTEST_STATUS_LEVEL") != "pass":
+        shown = []
     (output / log).write_text(
-        "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in failed)
+        "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
         + "     SIGTERM [   0.010s] (2/9) app cut_short\\n"
     )
     outcomes.append(
@@ -485,9 +489,17 @@ def planned(
 
 
 class DiffStepTest(unittest.TestCase):
-    """Runs the script in a product repository against a cargo that follows a plan."""
+    """Runs the script in a product repository against a cargo that follows a plan.
+
+    `nohup` and a background job of a shell ignore signals, and every child inherits that.
+    """
 
     def setUp(self) -> None:
+        for stop, handler in (
+            (signal.SIGINT, signal.default_int_handler),
+            (signal.SIGHUP, signal.SIG_DFL),
+        ):
+            self.addCleanup(signal.signal, stop, signal.signal(stop, handler))
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name)
@@ -554,25 +566,29 @@ class DiffStepTest(unittest.TestCase):
         plan = {"mutants": entries, "builds_cut_short": builds_cut_short, **settings}
         (self.base / "plan.json").write_text(json.dumps(plan))
 
-    def start(self, *arguments: str) -> subprocess.Popen:
+    @contextlib.contextmanager
+    def start(self, *arguments: str) -> Iterator[subprocess.Popen]:
+        """The running step. A check that fails kills it, so the exit does not wait for its end."""
         (self.base / "calls").write_text("")
         (self.base / "clock").write_text("0")
         script = str(self.base / "on_a_test_clock.py")
-        return subprocess.Popen(
+        with subprocess.Popen(
             [sys.executable, script, "diff", "--base", "HEAD", *arguments],
             cwd=self.root,
             env=self.environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-        )
+        ) as process:
+            try:
+                yield process
+            except BaseException:
+                process.kill()
+                raise
 
     def step(self, *arguments: str) -> tuple[int, str]:
         with self.start(*arguments) as process:
-            try:
-                output, _ = process.communicate(timeout=120)
-            finally:
-                process.kill()
+            output, _ = process.communicate(timeout=120)
         return process.returncode, output
 
     def calls(self) -> list[str]:
@@ -675,6 +691,12 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual((status, self.recorded()), (1, ""), output)
         self.assertIn("fails without a mutant too: app quiet", output)
 
+    def test_nextest_settings_that_hide_a_failure_do_not_hide_what_caught_a_mutant(self) -> None:
+        self.plan(planned("route"), settings_hide_the_tests=True)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("replace route", self.recorded())
+
     def test_a_failure_without_a_readable_test_is_no_verdict_and_fails_the_run(self) -> None:
         self.plan(planned("route", failed_tests=("not a test name",)))
         status, output = self.step()
@@ -699,7 +721,6 @@ class DiffStepTest(unittest.TestCase):
 
     def test_an_interrupted_check_keeps_no_caught_mutant(self) -> None:
         self.plan(planned("route"), unmutated_hangs="in time")
-        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
         for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             with self.subTest(stop.name), self.start() as process:
                 self.wait_for(lambda: self.calls()[-1:] == ["unmutated tests hang"])

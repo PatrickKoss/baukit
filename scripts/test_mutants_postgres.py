@@ -86,6 +86,7 @@ case $1 in
     if [ -f start-fails ]; then exit 1; fi
     while [ "$1" != --name ]; do shift; done
     touch "server-$2"
+    echo "$2" >> names
     echo id ;;
   exec)
     if [ -f never-ready ]; then
@@ -148,6 +149,11 @@ if arguments[0] == "nextest":
         runs.write(json.dumps({"tests": tests, "url": url, "runs": turns}) + "\\n")
     if (state / "unmutated-hangs").exists():
         time.sleep(600)
+    if (state / "unmutated-ignores-the-stop").exists():
+        signal.signal(signal.SIGTERM, lambda *_: (state / "was-stopped").touch())
+        (state / "ignores-the-stop").write_text(str(os.getpid()))
+        while True:
+            time.sleep(600)
     if (state / "unmutated-builds").exists():
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         os.system('echo $$ > "$FAKE_STATE/compiler"; trap "" INT; exec sleep 600')
@@ -232,6 +238,8 @@ def log_of(number, mutant):
         f"{'FAIL':>12} [   0.010s] (1/9) {mutant['package']} {test}\\n"
         for test in caught_by(mutant)
     )
+    if (state / "settings-hide-the-tests").exists():
+        failed = failed if os.environ.get("NEXTEST_STATUS_LEVEL") == "pass" else ""
     disk = (state / "disk-full").read_text() if (state / "disk-full").exists() else ""
     (output / f"{number}.log").write_text(failed + disk)
     return f"{number}.log"
@@ -437,6 +445,14 @@ class SharedServerTest(MutationRun):
         self.assertEqual(status, 0, output)
         self.assertIn("tested 2 in", output)
         self.assert_one_server_for_every_package()
+
+    def test_two_runs_never_share_the_name_of_a_server(self) -> None:
+        for _ in range(2):
+            self.step()
+        names = (self.state / "names").read_text().split()
+        for name in names:
+            self.assertRegex(name, r"-\d+-[0-9a-f]{8}$")
+        self.assertEqual(len({name.rpartition("-")[2] for name in names}), len(names))
 
     def test_the_diff_without_a_budget_shares_one_server_and_removes_it(self) -> None:
         status, output = self.step("rust-diff", "--base", "HEAD", "--no-budget")

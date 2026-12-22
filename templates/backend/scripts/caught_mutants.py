@@ -67,15 +67,18 @@ class Caught:
     seconds: float
 
 
-def test_results(log: str) -> tuple[set[Test], set[Test]]:
-    """The tests that passed and those that failed in nextest's output, by binary id and name."""
+def test_results(log: str, *, cut_short: bool = False) -> tuple[set[Test], set[Test]]:
+    """The tests that passed and those that failed in nextest's output, by binary id and name.
+
+    A run that was `cut_short` kills the tests that still run, which is no failure of theirs.
+    """
     passed, failed = set(), set()
     for line in TEST_STATUS.finditer(ANSI_STYLE.sub("", log)):
         test = (line["binary"], line["test"])
         status = ATTEMPT.sub("", line["status"])
         if status in TEST_PASSED:
             passed.add(test)
-        elif TEST_FAILED.fullmatch(status):
+        elif TEST_FAILED.fullmatch(status) and not (cut_short and status.startswith("SIG")):
             failed.add(test)
     return passed, failed
 
@@ -203,17 +206,21 @@ class Unmutated:
         """One run: its exit status, None out of time, the tests that passed, and its output."""
         status, output = self.run_tests(command)
         log = ANSI_STYLE.sub("", output)
-        passed, failed = test_results(log)
-        # Out of time, nextest kills what still runs, and that is no failure of the test.
-        if status is not None and (status != 0 or failed):
+        passed, failed = test_results(log, cut_short=status is None)
+        if status or failed:
             self.red = True
             self.failed |= failed
             print(log, file=sys.stderr)
-            print(f"mutants: the unmutated tests failed and exited {status}; the run fails")
+            ended = "were cut short" if status is None else f"exited {status}"
+            print(f"mutants: the unmutated tests failed and {ended}; the run fails")
         return status, passed - failed, log
 
     def check(
-        self, command: list[str], tests: set[Test], seconds: float, seconds_left: float
+        self,
+        command: list[str],
+        tests: set[Test],
+        seconds: float,
+        seconds_left: Callable[[], float],
     ) -> None:
         """Run `tests` alone several times, once next to all others, then alone while it is cheap.
 
@@ -228,7 +235,7 @@ class Unmutated:
         status, together, _ = self.run(unmutated_command(command, None))
         self.cut_short = status is None
         self.reliable = tests & alone & together
-        spare = min(seconds * REPEAT_SHARE, REPEAT_SECONDS, seconds_left)
+        spare = min(seconds * REPEAT_SHARE, REPEAT_SECONDS, seconds_left())
         if not self.red and not self.cut_short and (runs := further_runs(log, spare)):
             self.run(unmutated_command(command, tests, runs))
         self.reliable -= self.failed
@@ -237,7 +244,7 @@ class Unmutated:
 def further_runs(log: str, seconds: float) -> int:
     """How many runs fit into `seconds`, from the time UNMUTATED_RUNS of them took."""
     summary = SUMMARY.search(log)
-    if summary is None:
+    if summary is None or seconds <= 0:
         return 0
     each = float(summary["seconds"]) / UNMUTATED_RUNS
     return MOST_UNMUTATED_RUNS if each == 0 else min(MOST_UNMUTATED_RUNS, int(seconds / each))
@@ -283,7 +290,7 @@ def confirm_command(
     tests = {test for verdict in caught.values() for test in verdict.failed}
     seconds = sum(verdict.seconds for verdict in caught.values())
     unmutated = Unmutated(run_tests)
-    unmutated.check(command, tests, seconds, seconds_left())
+    unmutated.check(command, tests, seconds, seconds_left)
     unproven = [
         name
         for name, verdict in caught.items()
