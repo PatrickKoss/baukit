@@ -12,9 +12,9 @@ VARIABLES l
 TraceSchema ==
     [Begin |-> [args |-> {"tab"}, state |-> {"cookie", "nrows"}],
      Replay |-> [args |-> {"tab"}, state |-> {"access", "loggedOut"}],
-     IdpRefresh |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
-     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
-     RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
+     IdpRefresh |-> [args |-> {"tab"}, state |-> {"loggedOut"}, optional |-> {"idpCur"}],
+     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows"}, optional |-> {"cookie", "delivered"}],
+     RecoverHead |-> [args |-> {"tab"}, state |-> {"loggedOut"}, optional |-> {"idpCur"}],
      GraceLapse |-> [args |-> {"row"}, state |-> {}],
      Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone", "revoked"}],
      SignIn |-> [args |-> {"tab"}, state |-> {"cookie", "revoked"}],

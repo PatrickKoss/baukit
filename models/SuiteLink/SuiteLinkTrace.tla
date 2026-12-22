@@ -11,8 +11,8 @@ VARIABLES l
 TraceSchema ==
     [Start |-> [args |-> {}, state |-> {}],
      Authorize |-> [args |-> {}, state |-> {}],
-     CompletePrepare |-> [args |-> {"c"}, state |-> {"result"}],
-     ExchangeAtA |-> [args |-> {"c"}, state |-> {"delivered", "link", "ok"}],
+     CompletePrepare |-> [args |-> {"c"}, state |-> {}, optional |-> {"result"}],
+     ExchangeAtA |-> [args |-> {"c"}, state |-> {"link", "ok"}, optional |-> {"delivered"}],
      Persist |-> [args |-> {"c"}, state |-> {"result"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema

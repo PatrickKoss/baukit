@@ -15,7 +15,7 @@ TraceSchema ==
      ChangeRole |-> [args |-> {}, state |-> {}],
      DeliverEvent |-> [args |-> {"replica"}, state |-> {}],
      CachedRequest |-> [args |-> {"replica"}, state |-> {"role"}],
-     StartRead |-> [args |-> {"replica"}, state |-> {"member", "role"}],
+     StartRead |-> [args |-> {"replica"}, state |-> {"member"}, optional |-> {"role"}],
      FinishRead |-> [args |-> {"replica"}, state |-> {"role"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
@@ -51,6 +51,7 @@ IsStartRead ==
     /\ IsEvent("StartRead")
     /\ StartRead(logline.args.replica)
     /\ Logged(logline.state, "member", rd'[logline.args.replica].member)
+    /\ logline.state.member => HasKeys(logline.state, {"role"})
     /\ Logged(logline.state, "role", rd'[logline.args.replica].role)
 
 \* membership() returned. It answers the role only when it stored the entry:

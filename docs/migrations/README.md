@@ -3,6 +3,11 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.51 to 0.52
+
+1. Products with a trace spec under `models/`: every `state` key of an event is required now. Move the keys the
+   code cannot always log to `optional`. See [trace-state-keys.md](trace-state-keys.md).
+
 ## Upgrading 0.51.2 to 0.51.3
 
 1. Strict products with `web/`: the copied `scripts/gate.py` gives Playwright at most 4 workers instead of 8. To

@@ -82,6 +82,8 @@ TraceInit == Init /\ TraceCursorInit
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
 ```
 
+Every `args` and `state` key of an event is required, and a line without one is invalid. `Logged` compares a key only when the line has it, so a missing key would check nothing. When the code cannot log a state key on every line, list it in a third set, `optional |-> {"locked_by"}`, and say when it must be there: `logline.args.owned => HasKeys(logline.state, {"locked_by"})`.
+
 An action nothing logs, such as `Expire`, goes in `Silent`. Keep those few, because each one can explain away a bad trace. Copy the last three lines of `JobLeaseTrace.cfg` (`TraceProgress`, `TraceIncomplete`, `CHECK_DEADLOCK`) and the constants of the fixed config. `BaukitTrace.tla` is built into the CLI.
 
 The model covers one row, but a real trace mixes many. `JobLeaseTrace.project` holds `job`, so each job's lines are checked on their own. Split this way only when no statement couples two rows.

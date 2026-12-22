@@ -218,7 +218,7 @@ usable, and a logout with an old cookie that deleted a session whose new cookie 
 as a reuse. `second_sign_in_then_purge.ndjson` is
 the first schedule with today's code, followed by a purge. `stale_logout_revokes_live_family.ndjson` is driver seed 5 of
 `bff_session_end`, where somebody with a copied old cookie logs out and the family is revoked.
-`stale_logout_keeps_live_family_rejected_at_8.ndjson` is the same seed in 0.46.0, where the logout ended nothing
-and the next cookie still refreshed.
+`stale_logout_keeps_live_family_rejected_at_7.ndjson` is the same seed in 0.46.0, where the logout ended nothing
+and logged neither `gone` nor `revoked`.
 `logout_after_lost_response_ends_family.ndjson` is seed 3, a logout 30 s after a lost response.
 `purge_of_live_family_rejected_at_4.ndjson` is a purge that deletes a family in use.
