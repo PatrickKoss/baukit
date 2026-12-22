@@ -7,6 +7,7 @@
 - A data subject operation fails its attempt, and the worker retries it, when `DataSubjectProduct`, `DataSubjectExportProduct` or the audit sink ended the lent transaction and returned `Ok`, also with `COMMIT` or `ROLLBACK` as SQL text. Before, an erasure got a signed receipt although the rows were still there, an export could stay pending forever, and a request was accepted without its locks. `PostgresConsentStore::record` checks after every change, so a failed call stores no change. The exception is a hook that sent `COMMIT`: what was written before it stays stored, and only the wrong success is prevented.
 - `PostgresConsentStore::record` fails when the audit sink returned `Ok` after a failed database statement. Before, it reported the decision as saved although PostgreSQL had rolled it back, so a withdrawn consent stayed granted.
 - A consent decision of a request that ends after the erasure of its profile is refused when the request runs inside `baukit_erasure::with_write_fence`.
+- A decimal with 16 or 17 digits keeps its exact value when an exported document is read. Before, a build without `baukit-test` could read it one step off.
 
 ## [0.51.3] - 2026-12-20
 
