@@ -41,6 +41,43 @@ import gate
 
 gate.end_process_trees([int(sys.argv[2])], 15)
 """
+ON_A_TEST_CLOCK = """
+import os, runpy, select, subprocess, sys, time
+from pathlib import Path
+from threading import local
+
+POLL_SECONDS = 0.05
+AFTER_EVERY_BUDGET = 1e6
+
+
+class Clock(local):
+    "Stands still until a fake ends the budget. A wait starts at the time its thread read last."
+
+    last_read = 0.0
+
+    def monotonic(self):
+        self.last_read = AFTER_EVERY_BUDGET if budget_end.exists() else 0.0
+        return self.last_read
+
+
+clock = Clock()
+budget_end = Path(os.environ["FAKE_STATE"], "budget-end")
+real_select = select.select
+
+
+def select_on_the_clock(readers, writers, errors, timeout=None):
+    ends = None if timeout is None else clock.last_read + timeout
+    while not (ready := real_select(readers, [], [], POLL_SECONDS)[0]):
+        if ends is not None and clock.monotonic() >= ends:
+            break
+    return ready, [], []
+
+
+time.monotonic = clock.monotonic
+select.select = select_on_the_clock
+sys.path.insert(0, "scripts")
+runpy.run_path("scripts/mutants.py", run_name="__main__")
+"""
 FAKE_DOCKER = f"""#!/bin/sh
 cd "$FAKE_STATE"
 case $1 in
@@ -50,7 +87,11 @@ case $1 in
     while [ "$1" != --name ]; do shift; done
     touch "server-$2"
     echo id ;;
-  exec) [ ! -f never-ready ] ;;
+  exec)
+    if [ -f never-ready ]; then
+      touch budget-end
+      exit 1
+    fi ;;
   port) echo 127.0.0.1:{PORT} ;;
   ps) if [ -f leftovers.json ]; then echo ids; fi ;;
   inspect) cat leftovers.json ;;
@@ -122,7 +163,10 @@ with (state / "runs").open("a") as runs:
 builds = Path.cwd().parents[5].glob("*/target/mutants/shard-*")
 with (state / "builds").open("a") as found:
     found.write(" ".join(sorted(path.parts[-4] for path in builds)) + "\\n")
-if (state / "hangs").exists() or (package is None and (state / "hangs-workspace").exists()):
+uses_up_the_budget = (state / f"uses-up-the-budget-{package or 'workspace'}").exists()
+if uses_up_the_budget:
+    (state / "budget-end").touch()
+if uses_up_the_budget or (state / "hangs").exists():
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.1)
@@ -212,13 +256,16 @@ class MutationRun(unittest.TestCase):
         )
         for name in COPIED:
             shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
-        module = "templates/backend/scripts/shared_postgres.py"
-        self.write(module, (SCRIPTS.parent / module).read_text())
+        for name in ("caught_mutants.py", "shared_postgres.py"):
+            module = f"templates/backend/scripts/{name}"
+            self.write(module, (SCRIPTS.parent / module).read_text())
         self.write(".gitignore", "target/\n.ci-gate/\n__pycache__/\n")
         self.write("cli/Cargo.toml", "[workspace]\n")
         for package in ("store", "api"):
             self.write(f"rust/src/{package}.rs", "fn f() {}\n")
         self.list_mutants(rust=[mutant("store"), mutant("api")])
+        self.on_a_test_clock = Path(directory.name) / "on_a_test_clock.py"
+        self.on_a_test_clock.write_text(ON_A_TEST_CLOCK)
         programs = Path(directory.name) / "bin"
         programs.mkdir()
         for name, text in (
@@ -248,8 +295,9 @@ class MutationRun(unittest.TestCase):
     @contextlib.contextmanager
     def start(self, *arguments: str, **options) -> Iterator[subprocess.Popen]:
         """The running step. A check that fails kills it, so the exit does not wait for its end."""
+        (self.state / "budget-end").unlink(missing_ok=True)
         with start_process(
-            [sys.executable, "scripts/mutants.py", *arguments],
+            [sys.executable, str(self.on_a_test_clock), *arguments],
             cwd=self.root,
             env=self.environment,
             stdout=subprocess.PIPE,
@@ -271,6 +319,9 @@ class MutationRun(unittest.TestCase):
     def runs(self) -> list[dict]:
         path = self.state / "runs"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def use_up_the_budget_in(self, package: str) -> None:
+        (self.state / f"uses-up-the-budget-{package}").touch()
 
     def docker_calls(self) -> list[str]:
         path = self.state / "docker-calls"
@@ -357,9 +408,7 @@ class SharedServerTest(MutationRun):
 
     def test_the_server_start_counts_against_the_budget(self) -> None:
         (self.state / "never-ready").touch()
-        started = time.monotonic()
         status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
-        self.assertLess(time.monotonic() - started, WAIT_SECONDS)
         self.assertEqual((status, self.runs()), (0, []), output)
         self.assertIn("PostgreSQL server was not ready in time", output)
         self.assertIn("0 mutants tested, build not finished after", output.splitlines()[-1])
@@ -372,7 +421,7 @@ class SharedServerTest(MutationRun):
         self.assertIn("the shared PostgreSQL server did not start", output)
 
     def test_the_budget_stop_removes_the_server(self) -> None:
-        (self.state / "hangs").touch()
+        self.use_up_the_budget_in("store")
         self.step("rust-diff", "--base", "HEAD", "--budget", "3")
         self.assertEqual(len(self.runs()), 1)
         self.assertEqual(self.servers(), [])

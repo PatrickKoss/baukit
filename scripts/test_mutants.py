@@ -147,6 +147,7 @@ class BudgetedStepTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.tested: list[str] = []
+        self.now = 0.0
         self.build_seconds = 0.0
         self.packages = [{"name": "demo", "features": {}}]
         self.caught_by_the_workspace: set[str] = set()
@@ -155,6 +156,7 @@ class BudgetedStepTest(unittest.TestCase):
         policy = mutants.survivor_policy()
         for target, name, value in (
             (mutants, "ROOT", self.root),
+            (mutants.time, "monotonic", lambda: self.now),
             (mutants, "rust_diff_file", lambda workspace, *_: Path(workspace)),
             (mutants, "listed_mutants", self.listed),
             (mutants, "run_cargo_mutants", self.run_cargo),
@@ -192,10 +194,16 @@ class BudgetedStepTest(unittest.TestCase):
             "span": {"start": {"line": 1}},
         }
 
+    def in_time(self, seconds: float, deadline: float) -> bool:
+        """Let the seconds pass, or those until the deadline."""
+        ends = self.now + seconds
+        self.now = min(ends, deadline)
+        return ends <= deadline
+
     def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
         whole_workspace = run.package is None
         seconds = self.workspace_seconds if whole_workspace else self.build_seconds
-        if time.monotonic() + seconds > deadline:
+        if not self.in_time(seconds, deadline):
             return None
         outcomes = [{"scenario": "Baseline", "summary": "Success"}]
         for flag, pattern in zip(run.filters[::2], run.filters[1::2], strict=True):
@@ -222,7 +230,7 @@ class BudgetedStepTest(unittest.TestCase):
         return 0
 
     def run_turbo(self, packages: list[str], arguments: list[str], deadline: float) -> int | None:
-        if time.monotonic() + self.build_seconds > deadline:
+        if not self.in_time(self.build_seconds, deadline):
             return None
         self.tested.append(arguments[1])
         name = arguments[1].partition(":")[0]

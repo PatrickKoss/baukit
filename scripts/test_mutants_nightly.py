@@ -118,7 +118,7 @@ class NightlyRunTest(MutationRun):
         self.assertIn("failed and does not count as covered", output)
 
     def test_a_shard_cut_off_by_its_time_limit_is_not_covered(self) -> None:
-        (self.state / "hangs").touch()
+        self.use_up_the_budget_in("store")
         status, output = self.nightly(ANY_DAY, "--time-limit", "3")
         self.assertEqual((status, self.timing(), self.servers()), (1, {}, []))
         self.assertIn("was cut off and does not count as covered", output)
@@ -296,7 +296,7 @@ class WorkspaceTestsTest(MutationRun):
             self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
 
     def test_a_shard_without_time_for_it_names_it_and_is_not_covered(self) -> None:
-        (self.state / "hangs-workspace").touch()
+        self.use_up_the_budget_in("workspace")
         status, output = self.step("rust-full", "--shard", "1", "--time-limit", "5")
         self.assertEqual(status, 1, output)
         self.assertIn(f"missed by its own package: {self.missed['name']}", output)

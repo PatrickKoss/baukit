@@ -66,6 +66,7 @@ from threading import Event
 from types import ModuleType
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "templates/backend/scripts"))
+from caught_mutants import INSTA_ENVIRONMENT, confirm_caught, drop_caught, drop_outcomes
 from process_runner import run_process, start_process
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 from step_count import environment_without_counts, note
@@ -110,29 +111,12 @@ CRITICAL_NIGHT_LIMIT_SECONDS = 15 * 60
 KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
 # cargo-mutants: 0 all caught, 2 missed mutants, 3 timeouts. Survivors are the policy's call.
 CARGO_FINISHED = {0, 2, 3}
-# What cargo-mutants exits with when the unmutated tests fail.
-BASELINE_FAILED = 4
-# A test that fails on every second run only shows that when it runs twice.
-UNMUTATED_RUNS = 2
 # How far the unmutated run may pass the deadline.
 UNMUTATED_GRACE_SECONDS = 60
-NEXTEST_TEST_RUN_FAILED = 100
-NEXTEST_BUILD_FAILED = 101
-ANSI_STYLE = re.compile(r"\x1b\[[0-9;]*m")
-# nextest aligns a status to 12 columns. It indents what a test printed, so that never matches.
-TEST_STATUS = re.compile(
-    r"^(?=.{12} \[) *(?P<status>[A-Z][A-Z0-9 +-]*?) \[[ >\d.]+s\] "
-    r"(?:\[ *\d+/\d+\] )?(?:\( *\d+/\d+\) )?(?P<binary>\S+) (?P<test>\S+)$",
-    re.MULTILINE,
-)
-TEST_PASSED = {"PASS", "LEAK"}
-TEST_FAILED = re.compile(r"FAIL|FAIL \+ LEAK|XFAIL|LEAK-FAIL|TIMEOUT|ABORT.*|SIG[A-Z0-9]+")
 TS_SOURCE = re.compile(r"^typescript/packages/(?P<package>[^/]+)/(?P<file>src/.+\.tsx?)$")
 TS_SKIPPED = re.compile(r"\.test\.tsx?$|\.d\.ts$|/test-support(?:/|\.tsx?$)")
 # Package directory, then source file, to its changed line ranges.
 Ranges = dict[str, dict[str, list[tuple[int, int]]]]
-# nextest's binary id and the name of the test in it.
-Test = tuple[str, str]
 HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@", re.MULTILINE)
 
 
@@ -641,149 +625,46 @@ def run_cargo_mutants(
         str(run.output),
         *selection,
     ]
-    confirmed = False
+    outcomes = cargo_outcomes(run.output)
     try:
         with start_process(command, cwd=copy / workspace, env=environment) as process:
             status = wait_until(process, deadline, run.stopped)
         if status is not None and status not in CARGO_FINISHED:
             tests = run.package or "the workspace"
             print(f"mutants: cargo mutants for {tests} exited {status}", file=sys.stderr)
-        without_mutants = confirm_caught(run, environment, deadline)
-        confirmed = True
+        without_mutants = confirm_caught(
+            outcomes, partial(run_without_mutant, run, environment, deadline)
+        )
+    except BaseException:
+        drop_caught(outcomes)
+        raise
     finally:
-        if not confirmed:
-            drop_outcomes_of(run, [name_of(outcome) for outcome in caught_outcomes(run)])
         if workspace == DATABASE_WORKSPACE:
             remove_leftover_containers(copy)
     return status if without_mutants == 0 else without_mutants
 
 
-@dataclass(frozen=True)
-class Caught:
-    """Why cargo-mutants calls a mutant caught: the tests that failed, or a build that did."""
-
-    command: list[str]
-    failed: set[Test]
-    build_failed: bool
-
-
-def test_results(log: str) -> tuple[set[Test], set[Test]]:
-    """The tests that passed and those that failed in nextest's output, by binary id and name."""
-    passed, failed = set(), set()
-    for line in TEST_STATUS.finditer(ANSI_STYLE.sub("", log)):
-        test = (line["binary"], line["test"])
-        if line["status"] in TEST_PASSED:
-            passed.add(test)
-        elif TEST_FAILED.fullmatch(line["status"]):
-            failed.add(test)
-    return passed, failed
-
-
-def caught_outcomes(run: CargoRun) -> list[dict]:
-    path = cargo_outcomes(run.output)
-    if not path.is_file():
-        return []
-    outcomes = json.loads(path.read_text()).get("outcomes", [])
-    return [outcome for outcome in outcomes if outcome.get("summary") == "CaughtMutant"]
-
-
-def name_of(outcome: dict) -> str:
-    return outcome["scenario"]["Mutant"]["name"]
-
-
-def caught_mutants(run: CargoRun) -> dict[str, Caught]:
-    logs = cargo_outcomes(run.output).parent
-    found = {}
-    for outcome in caught_outcomes(run):
-        tests = outcome["phase_results"][-1]
-        log = (logs / outcome["log_path"]).read_text(errors="replace")
-        found[name_of(outcome)] = Caught(
-            tests["argv"],
-            test_results(log)[1],
-            tests["process_status"] == {"Failure": NEXTEST_BUILD_FAILED},
-        )
-    return found
-
-
-def confirm_caught(
-    run: CargoRun, environment: dict[str, str], deadline: float | None
-) -> int | None:
-    """Drop the verdict of each caught mutant whose failing tests also fail without it.
-
-    Returns 0 when the unmutated code passes, BASELINE_FAILED when it does not, and None when the
-    time ran out.
-    """
-    caught = caught_mutants(run)
-    if not caught:
-        return 0
-    if run.stopped.is_set():
-        drop_outcomes_of(run, caught)
-        return None
-    tests = {test for verdict in caught.values() for test in verdict.failed}
-    status, log = run_without_mutant(
-        run, next(iter(caught.values())).command, tests, environment, deadline
-    )
-    passed, failed = test_results(log)
-    reliable = passed - failed if status is not None else set()
-    built = status in (0, NEXTEST_TEST_RUN_FAILED)
-    red = status != 0 or bool(failed)
-    unproven = [
-        name
-        for name, verdict in caught.items()
-        if not verdict.failed & reliable and not (verdict.build_failed and built)
-    ]
-    drop_outcomes_of(run, unproven)
-    if status is None:
-        print("mutants: no time left to run the failed tests without a mutant")
-    elif red:
-        print(ANSI_STYLE.sub("", log), file=sys.stderr)
-        print(f"mutants: the unmutated tests failed and exited {status}; the run fails")
-        for binary, test in sorted(failed):
-            print(f"fails without a mutant too: {binary} {test}")
-    for name in unproven:
-        print(f"no verdict, no failed test is known to pass without the mutant: {name}")
-    if status is None:
-        return None
-    return BASELINE_FAILED if red or unproven else 0
-
-
 def run_without_mutant(
-    run: CargoRun,
-    command: list[str],
-    tests: set[Test],
-    environment: dict[str, str],
-    deadline: float | None,
+    run: CargoRun, environment: dict[str, str], deadline: float | None, command: list[str]
 ) -> tuple[int | None, str]:
-    """Run `tests` on the unmutated copy with the command, server and build of the mutants."""
+    """Run a test command on the unmutated copy against the server and build of the mutants."""
+    if run.stopped.is_set():
+        return None, ""
     sync_copy(run.copy)
-    selection = [
-        part
-        for binary, test in sorted(tests)
-        for part in ("-E", f"binary_id(={binary}) & test(={test})")
-    ] or ["-E", "none()"]
-    repeated = ["--no-fail-fast", "--no-tests=pass", "--stress-count", str(UNMUTATED_RUNS)]
-    # cargo-mutants sets the same two for its test runs.
-    insta = {"INSTA_UPDATE": "no", "INSTA_FORCE_PASS": "0"}
     ends = None if deadline is None else max(deadline, time.monotonic() + UNMUTATED_GRACE_SECONDS)
-    print(f"mutants: running the {len(tests)} tests that failed again without a mutant")
     path = run.output / "unmutated.log"
     with (
         path.open("w") as log,
         start_process(
-            [*command, *selection, *repeated],
+            command,
             cwd=run.copy / run.workspace,
-            env={**environment, **insta},
+            env={**environment, **INSTA_ENVIRONMENT},
             stdout=log,
             stderr=subprocess.STDOUT,
         ) as process,
     ):
         status = wait_until(process, ends, run.stopped)
     return status, path.read_text(errors="replace")
-
-
-def drop_outcomes_of(run: CargoRun, names: Iterable[str]) -> None:
-    if dropped := set(names):
-        drop_outcomes(cargo_outcomes(run.output), dropped)
 
 
 def jobserver_tasks() -> str:
@@ -861,10 +742,6 @@ def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
             phases = outcome.get("phase_results", []) + by_name[name].get("phase_results", [])
             outcomes.append({**by_name[name], "phase_results": phases})
     path.write_text(json.dumps({**report, "outcomes": outcomes}, indent=2) + "\n")
-
-
-def drop_outcomes(path: Path, names: set[str]) -> None:
-    replace_outcomes(path, names, Path())
 
 
 def run_with_every_feature(

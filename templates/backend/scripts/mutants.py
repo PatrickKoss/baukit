@@ -50,6 +50,11 @@ A mutant stops its test run at the first failing test (`--max-fail=1:immediate` 
 backend/.cargo/mutants.toml), so cargo-mutants calls cargo through scripts/mutants_cargo.py, which
 removes the containers and networks the stopped tests left before and after each test run. It finds
 them by the `dev.baukit.test.manifest-dir` label that baukit-test puts on its containers.
+
+A failing test catches a mutant only when it passes without the mutant. After each cargo-mutants
+call the tests that failed run twice on the unmutated code, against the servers the mutants used,
+for at most half of `first_run` past the budget. A mutant that no other test caught gets no
+verdict, and the run fails.
 """
 
 from __future__ import annotations
@@ -69,12 +74,14 @@ import sys
 import time
 import tomllib
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
+from functools import partial
 from pathlib import Path, PurePosixPath
 
+from caught_mutants import INSTA_ENVIRONMENT, confirm_caught, drop_caught
 from mutants_cargo import CARGO_VARIABLE, STARTED_VARIABLE, TREE_VARIABLE
 from process_runner import run_process, start_process
 from shared_postgres import (
@@ -303,9 +310,13 @@ def unmutated_tests_over(state: Path, first_run: float) -> str | None:
     return f"the unmutated tests take {seconds:.0f} s, more than the first_run budget"
 
 
+def longest_test_seconds(first_run: float) -> int:
+    return max(MINIMUM_TEST_TIMEOUT_SECONDS, math.floor(first_run / 2))
+
+
 def skip_baseline(state: Path, root: Path, first_run: float) -> list[str]:
     """Arguments that skip the unmutated tests, with a timeout that ends before `first_run`."""
-    longest = max(MINIMUM_TEST_TIMEOUT_SECONDS, math.floor(first_run / 2))
+    longest = longest_test_seconds(first_run)
     path = state / BASELINE
     seconds = json.loads(path.read_text()).get("test_seconds") if path.is_file() else None
     if seconds is None:
@@ -371,20 +382,36 @@ def link_node_modules(tree: Path, wanted: set[str]) -> None:
             link.symlink_to(installed, target_is_directory=True)
 
 
-def wait_until(process: subprocess.Popen, deadline: float | None) -> int | None:
-    """The exit status, or None after stopping the process at the deadline.
+def interrupt(process: subprocess.Popen) -> None:
+    """Make cargo-mutants stop its build or test and keep the outcomes it has written."""
+    process.send_signal(signal.SIGINT)
 
-    SIGINT makes cargo-mutants stop its build or test and keep the outcomes it has written.
-    """
+
+def terminate_group(process: subprocess.Popen) -> None:
+    """Stop a test run the way cargo-mutants does, which scripts/mutants_cargo.py relies on."""
+    os.killpg(process.pid, signal.SIGTERM)
+
+
+def kill_group(process: subprocess.Popen) -> None:
+    os.killpg(process.pid, signal.SIGKILL)
+
+
+def wait_until(
+    process: subprocess.Popen,
+    deadline: float | None,
+    stop: Callable[[subprocess.Popen], None] = interrupt,
+    kill: Callable[[subprocess.Popen], None] = subprocess.Popen.kill,
+) -> int | None:
+    """The exit status, or None after stopping the process at the deadline."""
     timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
     try:
         return process.wait(timeout)
     except BaseException as error:
-        process.send_signal(signal.SIGINT)
+        stop(process)
         try:
             process.wait(STOP_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
-            process.kill()
+            kill(process)
         if isinstance(error, subprocess.TimeoutExpired):
             return None
         raise
@@ -458,13 +485,45 @@ def has_target_artifacts(directory: Path) -> bool:
     return directory.is_dir() and any(entry.name != STAMP_FILE for entry in directory.iterdir())
 
 
+@dataclass(frozen=True)
+class Limits:
+    """When the mutants stop, and when the tests of the unmutated code after them do."""
+
+    mutants: float | None = None
+    unmutated: float | None = None
+
+
+NO_LIMITS = Limits()
+
+
+def run_without_mutant(
+    tree: Path, environment: dict[str, str], path: Path, ends: float | None, command: list[str]
+) -> tuple[int | None, str]:
+    """Run a test command on the unmutated copy against the servers and build of the mutants."""
+    copy_repository(tree)
+    with (
+        path.open("w") as log,
+        start_process(
+            command,
+            cwd=tree / WORKSPACE,
+            env={**environment, **INSTA_ENVIRONMENT},
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        ) as process,
+    ):
+        status = wait_until(process, ends, terminate_group, kill_group)
+    return status, path.read_text(errors="replace")
+
+
 def cargo_mutants(
     servers: SharedServers,
     state: Path,
     output: Path,
     extra: list[str],
-    deadline: float | None = None,
+    limits: Limits = NO_LIMITS,
 ) -> int | None:
+    """Run cargo-mutants, then confirm what it caught. None when a time limit ended either."""
     tree = state / "tree"
     copy_repository(tree)
     shutil.rmtree(output, ignore_errors=True)
@@ -488,22 +547,36 @@ def cargo_mutants(
         STARTED_VARIABLE: str(servers.started),
         "CARGO_TARGET_DIR": str(target_dir(state)),
     }
-    shared = servers.environment(deadline)
+    shared = servers.environment(limits.mutants)
     if shared is None:
         return None
     environment |= shared
+    outcomes = outcomes_path(output)
     try:
         with start_process(command, cwd=tree / WORKSPACE, env=environment) as process:
-            status = wait_until(process, deadline)
+            status = wait_until(process, limits.mutants)
+        if status is not None and status not in CARGO_FINISHED:
+            print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
+        without_mutants = confirm_caught(
+            outcomes,
+            partial(
+                run_without_mutant, tree, environment, output / "unmutated.log", limits.unmutated
+            ),
+        )
+    except BaseException:
+        drop_caught(outcomes)
+        raise
     finally:
         remove_leftover_containers(tree, servers.started)
-    if status is not None and status not in CARGO_FINISHED:
-        print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
-    return status
+    return status if without_mutants == 0 else without_mutants
+
+
+def outcomes_path(output: Path) -> Path:
+    return output / "mutants.out" / "outcomes.json"
 
 
 def read_outcomes(output: Path) -> dict:
-    path = output / "mutants.out" / "outcomes.json"
+    path = outcomes_path(output)
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
@@ -612,8 +685,10 @@ class BudgetedRun:
             status: int | None = None
             try:
                 baseline = skip_baseline(self.state, ROOT, self.first_run)
+                grace = longest_test_seconds(self.first_run)
+                limits = Limits(self.deadline, self.deadline + grace)
                 status = cargo_mutants(
-                    self.servers, self.state, output, [*baseline, *selection], self.deadline
+                    self.servers, self.state, output, [*baseline, *selection], limits
                 )
             finally:
                 recorded = self.record(read_outcomes(output))

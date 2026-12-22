@@ -6,9 +6,11 @@ import contextlib
 import io
 import json
 import signal
+import sys
 import tempfile
 import time
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -16,6 +18,7 @@ from test_mutants import mutants
 from test_mutants_nightly import COMMANDS, KERNEL, kernel_mutant
 from test_mutants_postgres import PORT, WAIT_SECONDS, MutationRun, mutant
 
+caught_mutants = sys.modules["caught_mutants"]
 STORE = mutant("store")["name"]
 API = mutant("api")["name"]
 SECOND_RUN = "fails_on_every_second_run"
@@ -28,6 +31,7 @@ NEXTEST_LOG = """\
   stdout ---
             FAIL [   0.010s] (1/1) inner printed_by_a_test
         LEAK [   0.004s] ( 6/120) store leaks
+     SIGTERM [   0.004s] ( 7/120) store cut_short_by_the_first_failure
         SLOW [> 60.000s] (  ---/120) store still_runs
 """
 
@@ -141,7 +145,7 @@ class WorkspaceRetestTest(UnmutatedRun):
 
 class NextestLogTest(unittest.TestCase):
     def test_reads_failures_but_not_what_a_test_printed(self) -> None:
-        passed, failed = mutants.test_results(NEXTEST_LOG)
+        passed, failed = caught_mutants.test_results(NEXTEST_LOG)
         self.assertEqual(passed, {("store", "kernels::passes"), ("store", "leaks")})
         self.assertEqual(
             failed,
@@ -158,7 +162,7 @@ class NextestLogTest(unittest.TestCase):
             "\x1b[31;1m        FAIL\x1b[0m [   0.004s] [\x1b[1m2\x1b[0m/\x1b[1m2\x1b[0m] (1/1) "
             "\x1b[35;1mstore\x1b[0m \x1b[36mroles::\x1b[0m\x1b[34;1mexist\x1b[0m\n"
         )
-        self.assertEqual(mutants.test_results(line), (set(), {("store", "roles::exist")}))
+        self.assertEqual(caught_mutants.test_results(line), (set(), {("store", "roles::exist")}))
 
 
 class OutOfTimeTest(unittest.TestCase):
@@ -178,7 +182,6 @@ class OutOfTimeTest(unittest.TestCase):
             }
             outcomes.write_text(json.dumps({"outcomes": [caught]}))
             run = mutants.CargoRun("rust", "store", "diff", output, [])
-            started = time.monotonic()
             with (
                 mock.patch.multiple(
                     mutants,
@@ -191,8 +194,9 @@ class OutOfTimeTest(unittest.TestCase):
                 ),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                status = mutants.confirm_caught(run, {"PATH": "/usr/bin:/bin"}, started)
-            self.assertLess(time.monotonic() - started, WAIT_SECONDS)
+                environment = {"PATH": "/usr/bin:/bin"}
+                run_tests = partial(mutants.run_without_mutant, run, environment, time.monotonic())
+                status = mutants.confirm_caught(outcomes, run_tests)
             self.assertIsNone(status)
             self.assertEqual(json.loads(outcomes.read_text())["outcomes"], [])
 
