@@ -132,7 +132,7 @@ jobs:
           CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
         run: |
           docs_rule=$(python3 -c 'import tomllib; print("docs" if tomllib.load(open("baukit.toml", "rb")).get("quality", {}).get("docs_policy") == "enforce" else "")')
-          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
+          cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size portable-paths suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs protocols data-inventory maintenance compliance runbooks architecture test-programs ${docs_rule:+"$docs_rule"} --root .
       - name: Check the TLA+ models and their golden traces
         env:
           CARGO_TARGET_DIR: {% raw %}${{ runner.temp }}/baukit-cli-target{% endraw %}
