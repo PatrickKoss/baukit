@@ -485,7 +485,7 @@ def process_avd_home(environ: Path) -> str | None:
     variables = dict(entry.split("=", 1) for entry in entries if "=" in entry)
     if home := variables.get("ANDROID_AVD_HOME"):
         return home
-    moved = variables.keys() & {"ANDROID_USER_HOME", "ANDROID_SDK_HOME"}
+    moved = variables.keys() & {"ANDROID_EMULATOR_HOME", "ANDROID_SDK_HOME", "ANDROID_USER_HOME"}
     if moved or not variables.get("HOME"):
         return None
     return f"{variables['HOME']}/.android/avd"

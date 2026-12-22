@@ -30,7 +30,7 @@ trap 'echo "lease got SIGTERM" >> "$EVENTS"; exit 143' TERM
 echo "ANDROID_SERIAL=10.0.0.1:5555 LEASE_ID=lease-1 EXPIRES_AT=2026-11-24T12:00:00Z"
 echo "$$" > "$LEASE_CLIENT_PID.tmp"
 mv "$LEASE_CLIENT_PID.tmp" "$LEASE_CLIENT_PID"
-while :; do sleep 0.1; done
+while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done
 """
 
 
@@ -91,6 +91,7 @@ class AndroidScriptsTest(unittest.TestCase):
             **caller_environment(),
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "ANDROID_AVD_HOME": str(self.avds),
             "BAUKIT_QA_ANDROID_AVD": "test-qa",
             "BAUKIT_QA_ANDROID_ARCHITECTURE": "x86_64",
@@ -1707,7 +1708,14 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         for probe in ("exit 7", "exec sleep 60"):
             with self.subTest(probe=probe):
                 emulator = subprocess.Popen(
-                    ["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", "test-qa"],
+                    [
+                        "sh",
+                        "-c",
+                        'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done',
+                        "sh",
+                        "-avd",
+                        "test-qa",
+                    ],
                     env=self.environment,
                 )
                 self.addCleanup(emulator.wait)
@@ -1946,8 +1954,10 @@ class SeedCloneTest(unittest.TestCase):
             (process / "environ").write_bytes(b"HOME=/home/dev\0")
             self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
             self.assertTrue(self.android_adb.avd_running(default, Path(proc)))
-            (process / "environ").write_bytes(b"HOME=/home/dev\0ANDROID_USER_HOME=/moved\0")
-            self.assertTrue(self.android_adb.avd_running(self.base, Path(proc)))
+            for moved in (b"ANDROID_EMULATOR_HOME", b"ANDROID_SDK_HOME", b"ANDROID_USER_HOME"):
+                with self.subTest(moved=moved):
+                    (process / "environ").write_bytes(b"HOME=/home/dev\0" + moved + b"=/moved\0")
+                    self.assertTrue(self.android_adb.avd_running(self.base, Path(proc)))
 
     def test_a_foreign_process_that_starts_a_program_does_not_run_the_avd(self) -> None:
         with (
