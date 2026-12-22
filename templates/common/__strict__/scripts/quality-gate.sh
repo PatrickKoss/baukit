@@ -764,7 +764,7 @@ verify_kani_crate() {
 step_kani() {
   set --
   for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ]; then
+    if [ "$gate_mode" = affected ] && { [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ] || ! has_token backend; }; then
       case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
         *" $crate "*) ;;
         *) continue ;;
