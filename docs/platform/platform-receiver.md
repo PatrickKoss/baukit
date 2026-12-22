@@ -42,7 +42,8 @@ external call. Erasure remains a product handler responsibility. Call
 revision cursor for the subject. A late `entitlements.changed` still pulls a
 snapshot. Build the cache with `with_erasure_fence(erasures)`, so that it creates no
 row for a subject that was ever erased. The event is acknowledged and its receipt is
-stored, so the hub does not send it again. The erasure has to fence the suite subject:
+stored, so the hub does not send it again. A read that asked the hub before the erasure
+and ends after it stores nothing either, also in a worker without `with_write_fence`. The erasure has to fence the suite subject:
 return it from `ProductErasure::further_subjects` when it differs from the login
 subject. A product without `baukit-erasure` checks that the subject still exists
 before it forwards to `EntitlementEventHandler::prepare_at`, and before read-through
@@ -80,8 +81,19 @@ can construct `EventContext::detached()` or
 `ORGANIZATION_CACHE_TTL_SECONDS`. Wrap the product's event handler in
 `MembershipEvictionHandler::new(plan, next)` so `organization.membership_changed`,
 `seat.changed` and `organization.updated` evict the cached role and grant on this
-replica. A hub read that was in flight when the event arrived is discarded, not
-cached. Check roles with `require_role(plan, org, subject, role)`; `Billing` does
+replica. A membership read that was in flight when the event arrived is discarded, not
+cached.
+
+The organization's grant sits in the shared `EntitlementCache`, so one replica gets
+`organization.updated` for all of them. The handler calls
+`EntitlementCache::require_revision` with the event's revision. An older row becomes an
+expired one that keeps this revision. A summary that left the hub before the change and
+arrives after the event is not stored, and the request that waited for it asks the hub once more.
+If the hub still answers an older revision, the request fails with `entitlements_unavailable`.
+A custom `EntitlementCache` implements `require_revision` in one atomic step. Do not
+implement it as `forget`, because without the revision the late answer is stored again.
+
+Check roles with `require_role(plan, org, subject, role)`; `Billing` does
 not satisfy `Member`. `StandaloneAccountPlan::new` takes an
 `OrganizationMembership` port. `NoOrganizationMembers` admits nobody.
 
@@ -220,7 +232,7 @@ A request can act for a hub organization instead of the account's own plan. `req
 
 A request names its organization with the `X-Organization-Id` header (`ORGANIZATION_HEADER`), a UUID. `FeatureSubject` is an Axum extractor: a `PlanOrganization(id)` extension, which the authentication layer inserts for an organization-owned token, gives `Organization`; otherwise the header and `PlanSubject` give `Member`; without the header, `PlanSubject` gives `Account`. A worker builds `FeatureSubject::Organization(id)` itself. A member's own plan never applies to an organization request, and an organization's grant never applies to the account's own requests.
 
-Enable it with `HubAccountPlan::new(...)?.with_organizations(Arc::new(HubOrganizations::new(hub)))`, which needs `organizations:read`. The grant is the hub's `GET /platform/v1/organizations/{id}` summary: its `tier` and `features`, which the hub derives from the plan's `organizationProducts`, and no features while the organization is suspended. The kit stores it in the `EntitlementCache` under the subject `organization_cache_subject(id)` (`organization:<id>`) for `ORGANIZATION_CACHE_TTL_SECONDS` (60), so a lost grant applies within 60 seconds. Membership comes from paging `GET /platform/v1/accounts/{suiteSubject}/organizations`; the kit keeps a confirmed membership in memory for the same 60 seconds and never caches a refusal. `StandaloneAccountPlan` gives every organization the configured grant and leaves membership to the product's authentication. Without `with_organizations`, and in `AccountPlan` implementations that don't override the organization methods, every organization subject answers `organization_not_accessible`.
+Enable it with `HubAccountPlan::new(...)?.with_organizations(Arc::new(HubOrganizations::new(hub)))`, which needs `organizations:read`. The grant is the hub's `GET /platform/v1/organizations/{id}` summary: its `tier` and `features`, which the hub derives from the plan's `organizationProducts`, and no features while the organization is suspended. The kit stores it in the `EntitlementCache` under the subject `organization_cache_subject(id)` (`organization:<id>`) for `ORGANIZATION_CACHE_TTL_SECONDS` (60). The 60 seconds start when the answer arrives. Without an `organization.updated` event, a lost grant therefore applies after at most 60 seconds plus the time the hub call took. With `MembershipEvictionHandler` it applies on every replica once one of them has handled the event. Membership comes from paging `GET /platform/v1/accounts/{suiteSubject}/organizations`; the kit keeps a confirmed membership in memory for the same 60 seconds and never caches a refusal. `StandaloneAccountPlan` gives every organization the configured grant and leaves membership to the product's authentication. Without `with_organizations`, and in `AccountPlan` implementations that don't override the organization methods, every organization subject answers `organization_not_accessible`.
 
 `GET /me/entitlement` with `X-Organization-Id` returns the organization's plan to a member: `suiteSubject` is the member, `organization` is `{organizationId, name}`, and `plansUrl` and `billing` are null, because members never buy for the organization. The account body omits `organization`. `GET /me/credits` ignores the header.
 
@@ -382,7 +394,8 @@ for them.
 An unknown or invisible organization returns `OrganizationError::NotFound`. A
 summary for another organization or product is `HubError::InvalidResponse`.
 `organization.updated` carries only `organizationId` and `revision`, so read the
-summary for current values when it arrives.
+summary for current values when it arrives. `MembershipEvictionHandler` does this for
+the cached grant.
 
 `HubOrganizations::members(id, cursor)` reads one page of the members who can
 use the calling product. For a business product these are the seat holders. For

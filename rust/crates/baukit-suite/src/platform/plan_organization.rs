@@ -13,6 +13,8 @@ pub const ORGANIZATION_CACHE_TTL_SECONDS: i64 = 60;
 /// The request header that names the organization a request acts for.
 pub const ORGANIZATION_HEADER: &str = "x-organization-id";
 const MAX_MEMBERSHIP_PAGES: usize = 100;
+/// How often `refresh` asks for the summary when an event overtakes the answer.
+const SUMMARY_ATTEMPTS: usize = 2;
 
 /// Who a feature check is for.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -276,7 +278,11 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: Clock> HubOrganizationPlans<
         *epoch = epoch.wrapping_add(1);
     }
 
-    pub(crate) async fn evict_organization(&self, organization_id: Uuid) -> Result<(), PlanError> {
+    pub(crate) async fn evict_organization(
+        &self,
+        organization_id: Uuid,
+        revision: u64,
+    ) -> Result<(), PlanError> {
         {
             let mut members = self.lock_members();
             members
@@ -289,7 +295,11 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: Clock> HubOrganizationPlans<
             *epoch = epoch.wrapping_add(1);
         }
         self.cache
-            .forget(&organization_cache_subject(organization_id))
+            .require_revision(
+                &organization_cache_subject(organization_id),
+                &organization_cache_product(&self.product_id),
+                revision,
+            )
             .await
             .map_err(|_| PlanError::EntitlementsUnavailable)
     }
@@ -298,6 +308,28 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: Clock> HubOrganizationPlans<
         &self,
         organization_id: Uuid,
     ) -> Result<OrganizationEntitlement, PlanError> {
+        for _ in 0..SUMMARY_ATTEMPTS {
+            let (name, pulled) = self.pull(organization_id).await?;
+            self.cache
+                .store(&pulled)
+                .await
+                .map_err(|_| PlanError::EntitlementsUnavailable)?;
+            let newest = self
+                .cache
+                .revision(&pulled.subject, &pulled.product_id)
+                .await
+                .map_err(|_| PlanError::EntitlementsUnavailable)?;
+            if newest <= pulled.revision {
+                return Ok(organization_entitlement(organization_id, name, pulled));
+            }
+        }
+        Err(PlanError::EntitlementsUnavailable)
+    }
+
+    async fn pull(
+        &self,
+        organization_id: Uuid,
+    ) -> Result<(Option<String>, EntitlementSnapshot), PlanError> {
         let summary = self
             .grants
             .summary(organization_id)
@@ -324,15 +356,7 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: Clock> HubOrganizationPlans<
             valid_until: self.now().saturating_add(ORGANIZATION_CACHE_TTL_SECONDS),
             grace_until: None,
         };
-        self.cache
-            .store(&snapshot)
-            .await
-            .map_err(|_| PlanError::EntitlementsUnavailable)?;
-        Ok(organization_entitlement(
-            organization_id,
-            summary.name,
-            snapshot,
-        ))
+        Ok((summary.name, snapshot))
     }
 
     pub(crate) async fn current(
@@ -516,7 +540,7 @@ impl<P: AccountPlan, N: PlatformEventHandler> MembershipEvictionHandler<P, N> {
             }
             PlatformEventKind::OrganizationUpdated(changed) => {
                 self.plan
-                    .evict_organization(changed.organization_id)
+                    .evict_organization(changed.organization_id, changed.revision)
                     .await
                     .map_err(|_| PlatformError::Unavailable)?;
             }

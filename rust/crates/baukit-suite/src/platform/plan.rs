@@ -118,10 +118,12 @@ pub trait AccountPlan: Send + Sync + 'static {
     ) -> impl Future<Output = ()> + Send {
         async move {}
     }
-    /// Drops every cached membership and the cached grant of an organization.
+    /// Drops every cached membership of an organization, and its cached grant below `revision`, the
+    /// revision of the `organization.updated` event. A grant below it is not served again.
     fn evict_organization(
         &self,
         _organization_id: Uuid,
+        _revision: u64,
     ) -> impl Future<Output = Result<(), PlanError>> + Send {
         async move { Ok(()) }
     }
@@ -639,9 +641,17 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
             organizations.evict(organization_id, suite_subject);
         }
     }
-    async fn evict_organization(&self, organization_id: Uuid) -> Result<(), PlanError> {
+    async fn evict_organization(
+        &self,
+        organization_id: Uuid,
+        revision: u64,
+    ) -> Result<(), PlanError> {
         match &self.organizations {
-            Some(organizations) => organizations.evict_organization(organization_id).await,
+            Some(organizations) => {
+                organizations
+                    .evict_organization(organization_id, revision)
+                    .await
+            }
             None => Ok(()),
         }
     }

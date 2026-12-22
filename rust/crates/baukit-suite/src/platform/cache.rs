@@ -51,6 +51,18 @@ impl EntitlementSnapshot {
         }
         Ok(())
     }
+    /// A free snapshot that no read serves. It only holds `revision`.
+    pub(crate) fn expired_at(subject: &str, product_id: &str, revision: u64) -> Self {
+        Self {
+            subject: subject.into(),
+            product_id: product_id.into(),
+            tier: FREE_TIER.into(),
+            features: Vec::new(),
+            revision,
+            valid_until: 0,
+            grace_until: None,
+        }
+    }
     pub(crate) fn is_free(&self) -> bool {
         self.tier == FREE_TIER && self.features.is_empty()
     }
@@ -118,9 +130,19 @@ pub trait EntitlementCache: Send + Sync + 'static {
         subject: &str,
         product_id: &str,
     ) -> impl Future<Output = Result<u64, PlatformError>> + Send;
-    /// Remove every product snapshot and revision cursor for this subject.
-    /// A late event can create the row again, unless the cache checks the
-    /// erasure, as `PostgresEntitlementCache::with_erasure_fence` does.
+    /// Serve and store nothing older than `revision`. A snapshot below it becomes an expired free
+    /// one at `revision`, also when there is none, so [`Self::store`] ignores an older answer that
+    /// arrives late. A snapshot at or above `revision` stays.
+    fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> impl Future<Output = Result<(), PlatformError>> + Send;
+    /// Remove every product snapshot and revision cursor for this subject, for an erasure.
+    /// After a change use [`Self::require_revision`]. Without the cursor an older answer that
+    /// arrives late is stored again. A late event or read can also create the row again, unless the
+    /// cache checks the erasure, as `PostgresEntitlementCache::with_erasure_fence` does.
     fn forget(&self, subject: &str) -> impl Future<Output = Result<(), PlatformError>> + Send;
     /// Ignore older revisions and shorter-lived repeats of the same revision. An adapter may
     /// store nothing for a subject without a row, so do not read the row back.
@@ -202,6 +224,17 @@ impl EntitlementCache for InMemoryEntitlementCache {
             .await
             .get(&(subject.into(), product_id.into()))
             .map_or(0, |s| s.revision))
+    }
+    async fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> Result<(), PlatformError> {
+        self.store(&EntitlementSnapshot::expired_at(
+            subject, product_id, revision,
+        ))
+        .await
     }
     async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
         self.entries
@@ -332,6 +365,9 @@ impl EntitlementCache for NoEntitlementBackend {
         match *self {}
     }
     async fn revision(&self, _: &str, _: &str) -> Result<u64, PlatformError> {
+        match *self {}
+    }
+    async fn require_revision(&self, _: &str, _: &str, _: u64) -> Result<(), PlatformError> {
         match *self {}
     }
     async fn forget(&self, _: &str) -> Result<(), PlatformError> {

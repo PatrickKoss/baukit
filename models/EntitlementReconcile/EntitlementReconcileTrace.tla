@@ -1,7 +1,8 @@
 ---------------------- MODULE EntitlementReconcileTrace ----------------------
 (* Trace spec for EntitlementReconcile, fixed design. One line per hub change,
    clock tick, hub answer and cache write of one subject. Nothing is silent.
-   rev and tier are the hub's answer for Pull and Prepare, and the stored row
+   rev and tier are the hub's answer for Pull and Prepare, 0 and "none" when
+   it knows no entitlements, and the stored row
    afterwards for every other line. See README.md. *)
 EXTENDS EntitlementReconcile
 
@@ -11,6 +12,8 @@ Row == {"rev", "tier"}
 
 TraceSchema ==
     [HubChange |-> [args |-> {"tier"}, state |-> {"rev"}],
+     SetActive |-> [args |-> {"active"}, state |-> {}],
+     Erase |-> [args |-> {}, state |-> {}],
      Tick |-> [args |-> {}, state |-> {"now"}],
      CachedRead |-> [args |-> {"request"}, state |-> Row],
      Pull |-> [args |-> {"request"}, state |-> Row],
@@ -34,6 +37,16 @@ IsHubChange ==
     /\ HubChange(logline.args.tier)
     /\ Logged(logline.state, "rev", Len(hub'))
 
+IsSetActive ==
+    /\ IsEvent("SetActive")
+    /\ SetActive(logline.args.active)
+
+IsErase ==
+    /\ IsEvent("Erase")
+    /\ Erase
+
+HubAnswer(entitlement) == IF active THEN entitlement ELSE None
+
 IsTick ==
     /\ IsEvent("Tick")
     /\ Tick
@@ -47,7 +60,7 @@ IsCachedRead ==
 IsPull ==
     /\ IsEvent("Pull")
     /\ Pull(logline.args.request)
-    /\ Matches(pull'[logline.args.request])
+    /\ Matches(HubAnswer(pull'[logline.args.request].got))
 
 IsStore ==
     /\ IsEvent("Store")
@@ -61,7 +74,7 @@ IsAbandon ==
 IsPrepare ==
     /\ IsEvent("Prepare")
     /\ Prepare(logline.args.delivery, logline.args.event)
-    /\ Matches(ready'[logline.args.delivery].got)
+    /\ Matches(HubAnswer(ready'[logline.args.delivery].got))
 
 IsAbandonEvent ==
     /\ IsEvent("AbandonEvent")
@@ -80,6 +93,8 @@ IsDuplicate ==
 
 TraceNext ==
     \/ IsHubChange
+    \/ IsSetActive
+    \/ IsErase
     \/ IsTick
     \/ IsCachedRead
     \/ IsPull

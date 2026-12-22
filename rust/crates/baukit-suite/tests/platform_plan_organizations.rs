@@ -136,6 +136,16 @@ impl EntitlementCache for ShiftedCache {
     async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError> {
         self.inner.revision(subject, product_id).await
     }
+    async fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> Result<(), PlatformError> {
+        self.inner
+            .require_revision(subject, product_id, revision)
+            .await
+    }
     async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
         self.inner.forget(subject).await
     }

@@ -2,7 +2,10 @@ use super::inbox_trace::pre_read_outcome;
 use super::*;
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use baukit_core::savepoint::{BEGIN_LENT, take_back_transaction};
-use baukit_erasure::{ErasureError, PostgresErasureStore, try_begin_fenced_write};
+use baukit_erasure::{
+    ErasureError, PostgresErasureStore, WriteFence, try_begin_fenced_write,
+    try_begin_fenced_write_or,
+};
 use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
@@ -197,7 +200,7 @@ impl PostgresEntitlementCache {
             erasures: None,
         }
     }
-    /// Keeps a late platform event from creating a row for an erased subject.
+    /// Keeps a late platform event or read from creating a row for an erased subject.
     ///
     /// The event writes under the subject lock of `erasures`. Once an erasure fenced its subject,
     /// an event only updates a row that is there. A person who signs in again gets the row from
@@ -205,6 +208,9 @@ impl PostgresEntitlementCache {
     /// event does not count, because the platform can also send one between the erasure and the
     /// next sign-in. An event that stores nothing is handled, so the inbox writes its receipt and
     /// the platform does not send it again.
+    ///
+    /// A read outside [`baukit_erasure::with_write_fence`], such as one of a worker, follows the
+    /// same rule. Inside it the login time of the session decides.
     ///
     /// The subject of the entitlement has to be a subject that the erasure fences. Name it in
     /// [`baukit_erasure::ProductErasure::further_subjects`] when it is not the login itself.
@@ -342,6 +348,16 @@ impl EntitlementCache for PostgresEntitlementCache {
         .map_err(|error| storage(&error))?;
         u64::try_from(revision.unwrap_or(0)).map_err(|_| PlatformError::Invalid)
     }
+    async fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> Result<(), PlatformError> {
+        let expired = EntitlementSnapshot::expired_at(subject, product_id, revision);
+        let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
+        Self::store_in_transaction(&expired, &mut connection).await
+    }
     async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
         let mut connection = self.pool.acquire().await.map_err(|error| storage(&error))?;
         Self::forget_in_transaction(subject, &mut connection).await
@@ -354,14 +370,21 @@ impl EntitlementCache for PostgresEntitlementCache {
         seen: Option<&EntitlementSnapshot>,
         snapshot: &EntitlementSnapshot,
     ) -> Result<(), PlatformError> {
-        match try_begin_fenced_write(&self.pool).await {
+        let begun = match &self.erasures {
+            Some(erasures) => {
+                let fence = WriteFence::new(erasures.clone(), &snapshot.subject, None);
+                try_begin_fenced_write_or(&fence).await
+            }
+            None => try_begin_fenced_write(&self.pool).await,
+        };
+        match begun {
             Ok(Some(mut transaction)) => {
                 Self::upsert_in_transaction(seen, snapshot, &mut transaction).await?;
                 return transaction.commit().await.map_err(|error| storage(&error));
             }
             Ok(None) => {}
             Err(ErasureError::ProfileErased) => {
-                tracing::info!("no entitlement row for a session of an erased profile");
+                tracing::info!("a read creates no entitlement row for an erased subject");
             }
             Err(error) => return Err(erasure(&error)),
         }

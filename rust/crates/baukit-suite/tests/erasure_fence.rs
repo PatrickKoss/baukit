@@ -198,6 +198,29 @@ async fn a_read_that_ends_after_the_erasure_stores_no_entitlement() -> TestResul
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn a_worker_read_that_ends_after_the_erasure_stores_no_entitlement() -> TestResult {
+    let world = World::new().await?;
+    assert_eq!(
+        world.event("before", 1, "pro").await?,
+        ReceiptOutcome::Applied
+    );
+    let seen = world.cache.retained(SUBJECT, PRODUCT).await?;
+    let answer = world.hub.pull(SUBJECT, PRODUCT).await?;
+    world.erase().await?;
+    world.cache.store_after(seen.as_ref(), &answer).await?;
+    assert_eq!(world.stored().await?, None);
+
+    let again = Some(Timestamp::now() + SignedDuration::from_secs(1));
+    assert_eq!(world.read_tier(again).await?, "pro");
+    *world.hub.0.lock().await = (2, "free");
+    let changed = world.hub.pull(SUBJECT, PRODUCT).await?;
+    world.cache.store(&changed).await?;
+    assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn an_entitlement_read_inside_an_open_write_does_not_wait() -> TestResult {
     let world = World::new().await?;
     let entitlements = world.entitlements();

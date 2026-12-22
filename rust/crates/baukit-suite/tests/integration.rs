@@ -16,12 +16,12 @@ mod hub_organizations_trace;
 mod peer_breaker;
 #[cfg(feature = "platform")]
 mod platform;
-#[cfg(all(feature = "platform", feature = "postgres"))]
-mod platform_held_answers;
 #[cfg(feature = "platform")]
 mod platform_custom_inbox;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod platform_free_answers;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_held_answers;
 #[cfg(feature = "platform")]
 mod platform_hub;
 #[cfg(feature = "platform")]

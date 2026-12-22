@@ -420,11 +420,11 @@ report it:
 | BffSessionFamily | a refresh rolled back after the IdP rotated the token logs out an honest browser, and a second sign-in leaves the first family alive |
 | ErasureSaga | an erasure completes while product rows survive (F-40), and a lock-free admission lets a fenced session write (F-42) |
 | ClientAccountSwitch | an erase signal deletes another account's partition (F-38), a push carries another subject's token (F-53), a push leaves after erasure (F-54), a late call leaves the store, push or analytics on the previous account, and a deletion or a sign-out reaches the next account |
-| MembershipCache | a Billing member passes a Member check, and a removed member stays cached after the removal event |
+| MembershipCache | a Billing member passes a Member check, a removed member stays cached after the removal event, and a late summary brings back the grant of a suspended organization |
 | KeyRotation | designs that were rejected before the code was written: without the foreign key a row loses its data key, and without a database read on a cache miss an instance cannot open a new row |
 | SendOnce | a worker sends a notification without holding the delivery claim |
 | ClientSync | an answer settles a newer edit of the same row, a page or a late refusal replaces an edit, and a pulled row that the device skips while an edit is pending never shows up |
-| EntitlementReconcile | an event deletes the cached entitlement, so the row falls behind the event |
+| EntitlementReconcile | an event deletes the cached entitlement, so the row falls behind the event. Free answers raise the revision, so a purchase is refused. A read that ends after an erasure stores the row again |
 | CreditSpend | a retry under a shared key gets a released hold back, and a worker runs the job although the settle failed |
 | JwksFlight | a client that hangs up during the first key fetch blocks sign-in for a cooldown, and a new key is called unknown while its fetch runs. Two rejected fixes: a fetch in its own task alone, and a cooldown stamped at the end alone. Two more: a replaced fetch that still stores its older set, and a fetch lost with its runtime that starts a cooldown |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |

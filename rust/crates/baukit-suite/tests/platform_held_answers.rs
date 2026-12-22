@@ -1,5 +1,3 @@
-#![cfg(test)]
-#![cfg(all(feature = "platform", feature = "postgres"))]
 //! Hub answers that arrive after the event about a newer revision.
 //!
 //! Two replicas share one entitlement cache. The hub answers a summary at once, and the answer
@@ -193,13 +191,6 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
         Ok(())
     }
 
-    async fn features(&self, replica: usize) -> Result<Vec<String>, PlanError> {
-        Ok(self.replicas[replica]
-            .organization_current(STUDIO)
-            .await?
-            .features)
-    }
-
     async fn a_held_summary_does_not_undo_a_suspension(&self) -> TestResult {
         self.hub.holds_next.store(true, Ordering::SeqCst);
         let plan = Arc::clone(&self.replicas[0]);
@@ -223,31 +214,128 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             seen.iter().all(|grant| *grant == (6, Vec::new())),
             "a suspended organization got {seen:?}"
         );
-        let _ = (&self.cache, self.features(0).await?);
+        Ok(())
+    }
+
+    async fn an_event_leaves_an_expired_row_that_keeps_only_the_revision(&self) -> TestResult {
+        let subject = organization_cache_subject(STUDIO);
+        let product_id = organization_cache_product(PRODUCT);
+        let row = || self.cache.retained(&subject, &product_id);
+        let expired = |revision| EntitlementSnapshot {
+            subject: subject.clone(),
+            product_id: product_id.clone(),
+            tier: "free".into(),
+            features: Vec::new(),
+            revision,
+            valid_until: 0,
+            grace_until: None,
+        };
+        self.deliver(6).await?;
+        assert_eq!(row().await?, Some(expired(6)));
+        assert_eq!(self.cache.get(&subject, &product_id, 0).await?, None);
+        self.hub.set(6, OrganizationStatus::Active);
+        self.replicas[0].organization_refresh(STUDIO).await?;
+        let stored = row().await?;
+        self.cache
+            .require_revision(&subject, &product_id, 6)
+            .await?;
+        self.cache
+            .require_revision(&subject, &product_id, 5)
+            .await?;
+        assert_eq!(row().await?, stored);
+        self.cache
+            .require_revision(&subject, &product_id, 7)
+            .await?;
+        assert_eq!(row().await?, Some(expired(7)));
+        Ok(())
+    }
+
+    async fn a_hub_that_stays_behind_the_event_gives_no_grant(&self) -> TestResult {
+        self.deliver(6).await?;
+        assert_eq!(
+            self.replicas[0].organization_current(STUDIO).await,
+            Err(PlanError::EntitlementsUnavailable)
+        );
         Ok(())
     }
 }
 
-#[tokio::test]
-async fn a_held_summary_does_not_undo_a_suspension_in_memory() -> TestResult {
-    World::new(
-        InMemoryEntitlementCache::default(),
-        InMemoryPlatformInbox::default(),
-    )?
-    .a_held_summary_does_not_undo_a_suspension()
-    .await
+macro_rules! in_both_caches {
+    ($($name:ident),+ $(,)?) => {
+        mod in_memory {
+            use super::*;
+            $(#[tokio::test]
+            async fn $name() -> TestResult {
+                World::new(InMemoryEntitlementCache::default(), InMemoryPlatformInbox::default())?
+                    .$name()
+                    .await
+            })+
+        }
+        mod in_postgres {
+            use super::*;
+            $(#[tokio::test]
+            #[ignore = "requires Docker PostgreSQL"]
+            async fn $name() -> TestResult {
+                let database = baukit_test::start_postgres().await?;
+                let pool = PgPool::connect(database.connection_url()).await?;
+                sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
+                World::new(
+                    PostgresEntitlementCache::new(pool.clone()),
+                    PostgresPlatformInbox::new(pool),
+                )?
+                .$name()
+                .await
+            })+
+        }
+    };
+}
+in_both_caches!(
+    a_held_summary_does_not_undo_a_suspension,
+    an_event_leaves_an_expired_row_that_keeps_only_the_revision,
+    a_hub_that_stays_behind_the_event_gives_no_grant,
+);
+
+/// The statements of the release before `require_revision`, for a product that goes back to it.
+mod previous_release {
+    pub const GET: &str = "SELECT revision FROM platform_entitlement_cache WHERE subject=$1 AND product_id=$2 AND valid_until>$3";
+    pub const UPSERT: &str = "INSERT INTO platform_entitlement_cache(subject,product_id,tier,features,revision,valid_until,grace_until) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(subject,product_id) DO UPDATE SET tier=EXCLUDED.tier,features=EXCLUDED.features,revision=EXCLUDED.revision,valid_until=EXCLUDED.valid_until,grace_until=EXCLUDED.grace_until,updated_at=now() WHERE platform_entitlement_cache.revision < EXCLUDED.revision OR (platform_entitlement_cache.revision=EXCLUDED.revision AND platform_entitlement_cache.valid_until < EXCLUDED.valid_until)";
 }
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn a_held_summary_does_not_undo_a_suspension_in_postgres() -> TestResult {
+async fn the_previous_release_reads_the_row_of_an_event_as_expired() -> TestResult {
     let database = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(database.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    World::new(
-        PostgresEntitlementCache::new(pool.clone()),
-        PostgresPlatformInbox::new(pool),
-    )?
-    .a_held_summary_does_not_undo_a_suspension()
-    .await
+    let subject = organization_cache_subject(STUDIO);
+    let product_id = organization_cache_product(PRODUCT);
+    PostgresEntitlementCache::new(pool.clone())
+        .require_revision(&subject, &product_id, 6)
+        .await?;
+    let served = async || {
+        sqlx::query_scalar::<_, i64>(previous_release::GET)
+            .bind(&subject)
+            .bind(&product_id)
+            .bind(START)
+            .fetch_optional(&pool)
+            .await
+    };
+    let store = async |revision: i64| {
+        sqlx::query(previous_release::UPSERT)
+            .bind(&subject)
+            .bind(&product_id)
+            .bind("business")
+            .bind(sqlx::types::Json([FEATURE]))
+            .bind(revision)
+            .bind(START + ORGANIZATION_CACHE_TTL_SECONDS)
+            .bind(None::<i64>)
+            .execute(&pool)
+            .await
+    };
+    assert_eq!(served().await?, None);
+    store(5).await?;
+    assert_eq!(served().await?, None);
+    store(6).await?;
+    assert_eq!(served().await?, Some(6));
+    Ok(())
 }
