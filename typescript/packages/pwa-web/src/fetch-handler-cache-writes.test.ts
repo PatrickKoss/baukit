@@ -53,6 +53,10 @@ function browser(cached: Readonly<Record<string, string>> = {}) {
   return { cache, ports, putCache, respond };
 }
 
+function settled(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 describe('a cache that refuses the write', () => {
   it.each([
     ['network-first', PAGE, CACHE_STRATEGIES.cacheFirst],
@@ -78,4 +82,53 @@ describe('a cache that refuses the write', () => {
       expect(onRevalidateError).toHaveBeenCalledWith(QUOTA);
     },
   );
+});
+
+describe('answers that arrive in another order than their requests', () => {
+  it('keeps the newer page when a slow older request answers after it', async () => {
+    const { cache, ports, respond } = browser({ [PAGE.url]: 'old page' });
+    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports, networkTimeoutMs: 0 });
+
+    await expect(answer(listener, PAGE)).resolves.toBe('old page');
+    const reload = answer(listener, PAGE);
+    await respond(1, 'page 2');
+    await reload;
+    await respond(0, 'page 1');
+    await settled();
+
+    expect(cache.get(PAGE.url)).toBe('page 2');
+  });
+
+  it('keeps the newer file when an older background refresh answers after it', async () => {
+    const { cache, ports, respond } = browser({ [ICON.url]: 'old icon' });
+    const listener = createFetchListener({
+      appOrigin: APP_ORIGIN,
+      staticStrategy: CACHE_STRATEGIES.staleWhileRevalidate,
+      ports,
+    });
+
+    await answer(listener, ICON);
+    await answer(listener, ICON);
+    await respond(1, 'icon 2');
+    await settled();
+    await respond(0, 'icon 1');
+    await settled();
+
+    expect(cache.get(ICON.url)).toBe('icon 2');
+  });
+
+  it('stores the older answer when the newer request fails to be stored', async () => {
+    const { cache, ports, putCache, respond } = browser({ [PAGE.url]: 'old page' });
+    const listener = createFetchListener({ appOrigin: APP_ORIGIN, ports, networkTimeoutMs: 0 });
+    putCache.mockRejectedValueOnce(QUOTA);
+
+    await answer(listener, PAGE);
+    await answer(listener, PAGE);
+    await respond(1, 'page 2');
+    await settled();
+    await respond(0, 'page 1');
+    await settled();
+
+    expect(cache.get(PAGE.url)).toBe('page 1');
+  });
 });
