@@ -1,4 +1,4 @@
-//! [`QueryPort`] over `curl`, the CLI's one outbound HTTP path (see `models::tlc::CurlFetch`). The
+//! [`QueryPort`] over `curl`, the CLI's one outbound HTTP path (see `tools::CurlFetch`). The
 //! CLI has no async runtime or HTTP client crate, so each future runs curl and is ready at once.
 
 use std::{future::Future, process::Command};

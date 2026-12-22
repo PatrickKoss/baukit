@@ -360,7 +360,7 @@
         "/^deploy/tools\\.toml$/"
       ],
       "matchStrings": [
-        "\\[tools\\.(?<depName>[a-z0-9-]+)\\]\\nversion = \"(?<currentValue>[^\"]+)\"\\nurl = \"https://github\\.com/(?<packageName>[^/\"]+/[^/\"]+)/releases/"
+        "\\[(?:cli-)?tools\\.(?<depName>[a-z0-9-]+)\\]\\nversion = \"(?<currentValue>[^\"]+)\"\\nurl = \"https://github\\.com/(?<packageName>[^/\"]+/[^/\"]+)/releases/"
       ],
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^(?:kustomize/)?v?(?<version>\\d.*)$"

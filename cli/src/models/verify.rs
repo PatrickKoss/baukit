@@ -19,11 +19,12 @@ use super::{
     merge::find_traces,
     mutants, projection, run_trace_script,
     scripts::{BaukitSpecs, TRACE_SCRIPT, TlcSource, Workspace, model_names},
-    split,
-    tlc::Fetch,
-    write_part,
+    split, write_part,
 };
-use crate::check::{CheckOptions, CheckRequest, run_check};
+use crate::{
+    check::{CheckOptions, CheckRequest, run_check},
+    tools::Fetch,
+};
 
 const TRACE_DIR_VARIABLE: &str = "BAUKIT_TRACE_DIR";
 const COUNTS_VARIABLE: &str = "BAUKIT_GATE_COUNTS";

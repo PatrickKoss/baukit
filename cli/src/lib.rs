@@ -43,6 +43,7 @@ mod release_age;
 pub mod release_check;
 mod rust_paths;
 pub mod security_txt;
+pub mod tools;
 mod ts_aliases;
 
 pub use ports::{PortDeclaration, PortMapping};
