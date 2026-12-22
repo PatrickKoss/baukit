@@ -16,7 +16,6 @@ from pathlib import Path
 import proof_headers
 from proof_headers import Artifact, Mutant
 from proof_scratch import Outcome, Output, ScratchCopy, Verdict, execute
-from step_count import environment_without_counts
 
 MODEL_CHECK = "models/check.sh"
 CONFIG_SUFFIX = ".cfg"
@@ -26,7 +25,7 @@ VIOLATION = re.compile(
     r".*\(TLC exited (?:12|13)\)$",
     re.MULTILINE,
 )
-COUNTEREXAMPLE = re.compile(r"^\w+-smt: sat (?P<query>(?!policy-pin:)[^:]+):", re.MULTILINE)
+COUNTEREXAMPLE = re.compile(r"^\w+-smt: sat (?P<query>(?!policy-pin:)[^:\n]+)", re.MULTILINE)
 EGRESS_POLICY = "rust/crates/baukit-egress/src/policy.rs"
 EGRESS_TABLES = "fixtures/egress/generated-v1.json"
 EXPORT_EGRESS_TABLES = [
@@ -84,15 +83,13 @@ def collect(root: Path) -> list[ArtifactProof]:
 
 
 class ArtifactRunner:
-    def __init__(self, copy: ScratchCopy, work: Path, timeout: int, tla2tools: str):
+    def __init__(self, copy: ScratchCopy, work: Path, timeout: int, environment: dict[str, str]):
         self.copy = copy
         self.timeout = timeout
         self.temporary = work / "tmp"
         self.environment = {
-            **environment_without_counts(),
-            "CARGO_TARGET_DIR": str(work / "build"),
+            **environment,
             "PYTHONDONTWRITEBYTECODE": "1",
-            "TLA2TOOLS_JAR": tla2tools,
             "TMPDIR": str(self.temporary),
         }
 

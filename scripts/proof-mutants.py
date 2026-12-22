@@ -294,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         proofs = select(arguments, copied, copy)
         runner = Runner(copy, work, arguments.timeout)
         artifact_runner = proof_artifacts.ArtifactRunner(
-            copy, work, arguments.timeout, runner.environment["TLA2TOOLS_JAR"]
+            copy, work, arguments.timeout, runner.environment
         )
         artifacts = [proof for proof in proofs if isinstance(proof, proof_artifacts.ArtifactProof)]
         failures = run_proofs(runner, [proof for proof in proofs if proof not in artifacts])
