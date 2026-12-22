@@ -20,7 +20,8 @@
 //! which the model allows. A trace write that fails drops the rest of that
 //! request's lines and never fails the request. When the step it describes took
 //! place, `baukit_trace::report_lost_events` says so. A step whose transaction
-//! is broken did not take place, so its missing line is only logged.
+//! is broken did not take place, so its missing line is only logged. So is a
+//! missing `Cancel`, which leaves its worker in flight too.
 
 /// The SuiteInbox trace output of one inbox. [`super::PostgresPlatformInbox::new`]
 /// reads it from the environment; [`super::PostgresPlatformInbox::with_trace`]
@@ -362,7 +363,7 @@ pub(crate) mod imp {
                         Err(error) => Err(error.into()),
                     };
                     if let Err(error) = result {
-                        report_lost_events(format_args!("SuiteInbox Cancel: {error}"));
+                        tracing::warn!(%error, message = "suite inbox cancel was not logged");
                     }
                 }
                 .in_current_span(),
@@ -445,6 +446,23 @@ pub(crate) mod imp {
                 let read = unprepared.pre_read(&pool, sql, "e1", b"").await;
                 assert_eq!(read.is_ok(), sql.contains("bytea"));
             }
+            Ok(())
+        }
+
+        /// The model lets a cancelled worker stay in flight, so a closed pool loses nothing.
+        #[tokio::test]
+        async fn a_cancel_without_its_line_is_no_loss() -> Result<(), Box<dyn std::error::Error>> {
+            if !in_child() {
+                let reported = reported_by(module_path!(), "a_cancel_without_its_line_is_no_loss")?;
+                assert_eq!(reported, Vec::<String>::new());
+                return Ok(());
+            }
+            let pool = PgPool::connect_lazy("postgres://localhost/unused")?;
+            pool.close().await;
+            let mut cancelled = request(&tracer()?);
+            cancelled.pool = Some(pool);
+            drop(cancelled);
+            tokio::task::yield_now().await;
             Ok(())
         }
 
