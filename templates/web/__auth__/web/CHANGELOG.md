@@ -22,6 +22,8 @@
 - These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
   - Web, in `web/src/`: `App.tsx`, `app-panels.tsx`, `api-session.ts`, `auth-session.ts`, `authenticated-api.ts`, `delete-profile.ts`, `identity-panel.tsx`, `local-data.ts`, `profile-menu.ts`, `settings/copy.ts`, `styles.css`, `localization/en.ts`, `localization/de.ts`, `sign-in/port.ts`, `sign-in/provider-client.ts`.
   - Web tests, in `web/src/`: `App.test.tsx`, `accessibility.test.tsx`, `account-erasure.test.tsx`, `api-session.test.ts`, `api.test.ts`, `app-panels.test.tsx`, `authenticated-api.test.ts`, `consent-startup.test.tsx`, `local-data.test.tsx`, `profile-menu.test.ts`, with Clerk also `sign-in/production.test.ts`.
+- Products with a backend: `e2e/faults/refresh-cancel.spec.ts` reloads until no refresh answers `503`, because the backend now reserves a session while it refreshes. The old spec reloaded once and could fail. Copy it.
+- `docs/local-data-retention.md` says whose data is deleted after `profile_erased`. Copy it.
 
 ## [0.51.3] - 2026-12-20
 

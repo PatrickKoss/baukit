@@ -36,10 +36,10 @@ ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills
 29d5855734f3ad1a95ce78e119bd86c639493fb9b60da61e1e249b55ef690b97  .agents/skills/baukit-ship/SKILL.md
 d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills/baukit-simulation/SKILL.md
 86b70e848846c9bb14487d6b46ea0777262c7beb54e9b2c3aeb4ac14f8907df3  .agents/skills/baukit-threat-model/SKILL.md
-8c0fcc18440c4c00273233b8ec4aafbbab8b5757c3a6409ff2b48fa1490b130d  .agents/skills/baukit-upgrade/SKILL.md
+de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .agents/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .agents/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .agents/skills/qa/references/native-mobile.md
-382289b57b2abcee5cfc21e2c8240106bdf9eeec45fd20de78d4f92cabca5564  .baukit/template-files.toml
+4b4c7ef4486bdd9e043246008c9acce8f0f60738b2a4d0e97c4c90efea8ab304  .baukit/template-files.toml
 38953fb9ab66250891abfac5684aed406f208a5027df65f265c96404216f0744  .claude/skills/baukit-accessibility/SKILL.md
 50e29b59bbb74862944b24f3d7e941f73d2c255a139f55105a56ba60a8e76653  .claude/skills/baukit-add-endpoint/SKILL.md
 5529efe8682d4e92773281a40e3caa06d669bbba10d6f4485dae07e78f147667  .claude/skills/baukit-add-integration/SKILL.md
@@ -78,7 +78,7 @@ ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .claude/skills
 29d5855734f3ad1a95ce78e119bd86c639493fb9b60da61e1e249b55ef690b97  .claude/skills/baukit-ship/SKILL.md
 d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .claude/skills/baukit-simulation/SKILL.md
 86b70e848846c9bb14487d6b46ea0777262c7beb54e9b2c3aeb4ac14f8907df3  .claude/skills/baukit-threat-model/SKILL.md
-8c0fcc18440c4c00273233b8ec4aafbbab8b5757c3a6409ff2b48fa1490b130d  .claude/skills/baukit-upgrade/SKILL.md
+de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .claude/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .claude/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .claude/skills/qa/references/native-mobile.md
 3361044d84340eaffea4dea5b218b108851f3a03cec2ea8efe40e88fda0038c7  .github/corepack/package-lock.json
