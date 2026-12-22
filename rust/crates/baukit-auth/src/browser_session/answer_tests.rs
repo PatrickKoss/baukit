@@ -491,7 +491,7 @@ async fn an_answer_changes_only_the_reservations_of_its_owner() -> TestResult {
     ] {
         assert_eq!(is_challenged(&pool, claim).await?, expected);
     }
-    drop(holder);
+    holder.rollback().await?;
     let deleted = store.answer(&mut answers, &[], &still_held).await?;
     assert_eq!(deleted, [locked.id]);
     assert_eq!(is_challenged(&pool, &locked).await?, None);
