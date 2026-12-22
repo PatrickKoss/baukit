@@ -20,6 +20,7 @@ from pathlib import Path
 from threading import Event, Timer
 from unittest import mock
 
+from process_runner import running_process
 from test_mutants import mutants
 from test_mutants_nightly import COMMANDS, KERNEL, kernel_mutant
 from test_mutants_postgres import PORT, WAIT_SECONDS, MutationRun, mutant
