@@ -24,6 +24,13 @@ A route change closes an open overlay. `AccessibleDialog` in the template listen
 
 Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing.
 
+Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the user is signed in, and nothing reports it.
+
+The native app keeps a link that arrives while nobody is signed in and opens it after the next sign-in, once. It
+keeps the link in memory only, so one case stays open: Android ends the process after a sign-out, and the user
+reopens the app from the list of recent apps. Android can then report the old link again, and the next account
+starts on that screen, with its own data.
+
 A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
 
 ```ts
