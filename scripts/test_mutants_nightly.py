@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import unittest
@@ -16,12 +17,25 @@ from pathlib import Path
 from threading import Event
 from unittest import mock
 
+import yaml
 from test_mutants import mutants
 from test_mutants_postgres import MutationRun, mutant
 
 ANY_DAY = date(2026, 12, 12)
 CYCLE = [ANY_DAY + timedelta(days=night) for night in range(mutants.NIGHTS)]
 JOBS = range(1, mutants.NIGHT_JOBS + 1)
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+RUST_MUTANTS = re.compile(r"--step mutants(-full)?$", re.MULTILINE)
+
+
+def installed_tools(steps: list[dict]) -> set[str]:
+    return {
+        tool for step in steps for tool in step.get("with", {}).get("install_args", "").split()
+    }
+
+
+def runs_rust_mutants(steps: list[dict]) -> bool:
+    return any(RUST_MUTANTS.search(step.get("run", "")) for step in steps)
 
 
 class RotationTest(unittest.TestCase):
@@ -52,6 +66,34 @@ class RotationTest(unittest.TestCase):
         self.assertEqual(shards, list(range(1, mutants.CRITICAL_NIGHT_SHARDS + 1)))
 
 
+class WorkflowTest(unittest.TestCase):
+    def test_every_job_with_rust_mutants_installs_what_the_cli_tests_call(self) -> None:
+        jobs = {
+            name: job.get("steps", [])
+            for workflow in ("ci", "nightly")
+            for name, job in yaml.safe_load(
+                (WORKFLOWS / f"{workflow}.yml").read_text()
+            )["jobs"].items()
+        }
+        needed = installed_tools(jobs["cli"])
+        self.assertTrue(needed)
+        testing = {name: steps for name, steps in jobs.items() if runs_rust_mutants(steps)}
+        self.assertGreaterEqual(set(testing), {"mutants", "mutants-critical", "mutants-full"})
+        for name, steps in testing.items():
+            with self.subTest(job=name):
+                self.assertLessEqual(needed, installed_tools(steps))
+
+    def test_each_critical_job_of_a_night_has_a_runner(self) -> None:
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        for name, count in (
+            ("mutants-critical", mutants.CRITICAL_NIGHT_JOBS),
+            ("mutants-full", mutants.NIGHT_JOBS),
+        ):
+            with self.subTest(job=name):
+                numbers = jobs[name]["strategy"]["matrix"]["job"]
+                self.assertEqual(numbers, list(range(1, count + 1)))
+
+
 class NightlyRunTest(MutationRun):
     def setUp(self) -> None:
         super().setUp()
@@ -78,10 +120,14 @@ class NightlyRunTest(MutationRun):
         listed = {"rust": self.names, "cli": [{**mutant("store"), "name": "cli store"}]}
         (self.state / "mutants.json").write_text(json.dumps(listed))
         self.write("scripts/install-deploy-tools.sh", "")
-        status, output = self.nightly()
-        self.assertEqual(status, 0, output)
-        builds = (self.state / "builds").read_text().splitlines()
-        self.assertEqual(set(builds), {"rust", "cli"})
+        for in_the_target_of_the_checkout in ("0", "1"):
+            self.environment[mutants.WORKSPACE_TARGET_VARIABLE] = in_the_target_of_the_checkout
+            (self.state / "builds").unlink(missing_ok=True)
+            with self.subTest(in_the_target_of_the_checkout=in_the_target_of_the_checkout):
+                status, output = self.nightly()
+                self.assertEqual(status, 0, output)
+                builds = (self.state / "builds").read_text().splitlines()
+                self.assertEqual(set(builds), {"rust", "cli"})
 
     def timing(self) -> dict:
         path = self.root / ".ci-gate/mutants/timing.json"

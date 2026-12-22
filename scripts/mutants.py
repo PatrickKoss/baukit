@@ -584,8 +584,12 @@ def policy_tools() -> dict[str, str]:
     return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
 
 
+def builds_in_the_checkout(run: CargoRun) -> bool:
+    return os.environ.get(WORKSPACE_TARGET_VARIABLE) == "1" and run.label in ("diff", "shard-1")
+
+
 def cargo_target_dir(run: CargoRun) -> Path:
-    if os.environ.get(WORKSPACE_TARGET_VARIABLE) == "1" and run.label in ("diff", "shard-1"):
+    if builds_in_the_checkout(run):
         return ROOT / run.workspace / "target"
     override = os.environ.get(TARGET_DIR_VARIABLE, "").strip()
     if override and run.label in ("diff", "shard-1"):
@@ -1032,7 +1036,8 @@ class ShardRun:
         return self.finished and CARGO_FINISHED.issuperset(self.statuses)
 
     def test(self, database: SharedPostgres, deadline: float | None, stopped: Event) -> None:
-        for workspace_runs in by_workspace(self.runs):
+        workspaces = by_workspace(self.runs)
+        for workspace_runs in workspaces:
             completed: list[CargoRun] = []
             try:
                 for run in workspace_runs:
@@ -1054,7 +1059,14 @@ class ShardRun:
                 if stopped.is_set():
                     return
             finally:
-                for directory in {run.copy.parent for run in workspace_runs}:
+                builds = {run.copy.parent for run in workspace_runs}
+                if workspace_runs is not workspaces[-1]:
+                    builds |= {
+                        cargo_target_dir(run)
+                        for run in workspace_runs
+                        if builds_in_the_checkout(run)
+                    }
+                for directory in builds:
                     shutil.rmtree(directory, ignore_errors=True)
             if self.statuses and self.statuses[-1] is None:
                 break
