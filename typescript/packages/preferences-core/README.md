@@ -41,10 +41,27 @@ firing. In serialized mode, queued writes continue against their captured store 
 after `stop()`. Consumers do not need their own mounted flag around `onVisibleChange`.
 
 In serialized mode, an identity switch cancels queued writes for the old identity. In optimistic
-mode, a waiting write still goes to the store of the identity that made it. A write already sent to the old
-store may settle, but it cannot publish values or start an old queued patch against the new store.
+mode, a waiting write still goes to the store of the identity that made it. A write already sent
+to the old store may settle, but it cannot publish values or start an old queued patch against the
+new store.
 A cancelled queued update and a successful stale in-flight update resolve to the current
 identity's values. A failed in-flight store call still rejects with its store error.
+
+## Values from a sync
+
+Call `refresh()` after something other than the controller wrote to the store, such as a sync run.
+Without it, a synced value shows only after the next `hydrate()`.
+
+- An update that starts before or during the read wins for its keys. The other keys take the stored
+  values.
+- `onVisibleChange` runs only when a value differs by `Object.is`. A normalizer that returns a new
+  object each time counts as a change.
+- No `sideEffect` runs, and `status` stays as it is.
+- A failed read keeps the shown values and rejects.
+- A read that started before `switchIdentity` publishes nothing and resolves to the values of the
+  current identity.
+
+## Wire values
 
 Wire codecs distinguish three states by checking whether a payload owns a field:
 
@@ -69,9 +86,9 @@ runs only after the write.
 ## Migration
 
 Existing callers do not need to change. Calls without `updateMode` still use optimistic visibility
-and may have overlapping store writes to different preferences. Callers that currently maintain their own write queue can
-set `updateMode: "serialized"`, read `pendingCount` from `getState()`, and remove that queue. Their
-UI must expect committed visibility while updates are pending.
+and may have overlapping store writes to different preferences. Callers that currently maintain
+their own write queue can set `updateMode: "serialized"`, read `pendingCount` from `getState()`, and
+remove that queue. Their UI must expect committed visibility while updates are pending.
 
 ## Appearance
 

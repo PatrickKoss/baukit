@@ -26,6 +26,13 @@ export interface SerializedPreferenceControllerState<
 export interface PreferenceController<TValues extends object> {
   getState(): PreferenceControllerState<TValues>;
   hydrate(): Promise<TValues>;
+  /**
+   * Reads the store again and shows what something else wrote to it, such as a sync. An update that
+   * starts before or during the read wins for its keys. It publishes only when a value differs, runs
+   * no side effect and leaves `status` alone. A failed read keeps the shown values and rejects. A
+   * read that an identity switch overtook publishes nothing and resolves to the current values.
+   */
+  refresh(): Promise<TValues>;
   update(patch: Partial<TValues>): Promise<TValues>;
   applyWireValue<TKey extends PreferenceKey<TValues>>(
     key: TKey,
@@ -101,6 +108,24 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
       this.#setVisible(this.#visibleValues(), 'ready', asError(error), revision);
       throw asError(error);
     }
+  }
+
+  async refresh(): Promise<TValues> {
+    const revision = this.#identityRevision;
+    const overlapping = this.#values;
+    const read = overlapping.start();
+    try {
+      const stored = await this.#store.read();
+      overlapping.succeed(read, normalizePreferences(this.#definitions, stored));
+    } catch (error) {
+      overlapping.fail(read);
+      throw asError(error);
+    }
+    const next = this.#visibleValues();
+    if (this.#changedKeys(this.#state.values, next, next).length > 0) {
+      this.#setVisible(next, this.#state.status, null, revision);
+    }
+    return this.#state.values;
   }
 
   update(patch: Partial<TValues>): Promise<TValues> {

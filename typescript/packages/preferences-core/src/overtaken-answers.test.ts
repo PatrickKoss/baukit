@@ -82,6 +82,7 @@ async function settled(): Promise<void> {
 
 const step = fc.oneof(
   fc.record({ kind: fc.constant('read' as const) }),
+  fc.record({ kind: fc.constant('refresh' as const), fails: fc.boolean() }),
   fc.record({
     kind: fc.constant('update' as const),
     key: fc.constantFrom(...KEYS),
@@ -164,8 +165,9 @@ describe.each(['optimistic', 'serialized'] as const)('%s preferences', (updateMo
         call(controller.hydrate());
         let value = INITIAL.theme;
         for (const next of steps) {
-          server.nextFails = next.kind === 'update' && next.fails;
+          server.nextFails = 'fails' in next && next.fails;
           if (next.kind === 'read') call(controller.hydrate());
+          if (next.kind === 'refresh') call(controller.refresh());
           if (next.kind === 'update') call(controller.update({ [next.key]: (value += 1) }));
           if (next.kind === 'handle') server.handle(next.pick);
           if (next.kind === 'answer') server.answer(next.pick);
