@@ -83,7 +83,8 @@ function createDeviceConsent(
 interface PreferenceAnswers {
   /**
    * Starts `operation` and applies its answer, unless another subject took over in the meantime or
-   * the answer is what `shown` already has.
+   * the answer is what `shown` already has. After a failure it applies the preferences without the
+   * failed change.
    */
   readonly applyAnswer: (
     operation: () => Promise<AppPreferences>,
@@ -123,7 +124,18 @@ function usePreferenceAnswers(
       }
       const answer = operation();
       const { identity } = runtime;
-      const values = await answer;
+      let values: AppPreferences;
+      try {
+        values = await answer;
+      } catch (error) {
+        if (identity === runtime.identity) {
+          await ignoreFailure(
+            applyPreferences(runtime.preferences),
+            'the caller gets the first one',
+          );
+        }
+        throw error;
+      }
       if (identity === runtime.identity && values !== shown) {
         lastUsed.write(values);
         await applyPreferences(values);

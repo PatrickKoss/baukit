@@ -125,7 +125,8 @@ crates and packages your product uses.
     Products without sign-in, and apps that copied `usePreferenceActions` to store the analytics choice on the
     device: a refusal now stops analytics before the app saves it. It stays stopped for the session when the save
     fails, also after another setting changes or a sync writes the preferences. A sync no longer starts analytics for
-    a grant that is still being saved. The settings and the start screen say when the choice was not saved. Copy also
+    a grant that is still being saved. When that save fails, analytics follows the choice that the sync stored. The
+    settings and the start screen say when the choice was not saved. Copy also
     `mobile/src/settings/analytics-choice.tsx`, `mobile/src/app-shell-refusal.test.tsx` and
     `mobile/src/unsaved-choice.test.tsx`. In `mobile/app/(tabs)/index.tsx` show `AnalyticsChoice` also while `notice`
     is `not_saved`. If you changed `app-shell.tsx`, take over `createDeviceConsent` with its calls in

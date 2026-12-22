@@ -254,3 +254,19 @@ it('applies the saved grant of an account while a grant of the one before is sti
   });
   expect(mockConsent).toBe('granted');
 });
+
+it('keeps a change that was saved while the read of the account failed', async () => {
+  const view = await render(shell(green.id));
+  expect(await screen.findByText('de green')).toBeTruthy();
+  const read = holdRead();
+  await view.rerender(shell(plum.id));
+
+  await act(async () => {
+    await app.updatePreferences({ language: 'de' });
+    read.fail();
+    await waitTurns(20);
+  });
+
+  expect(screen.getByText(/^de /)).toBeTruthy();
+  expect(mockLanguage).toBe('de');
+});
