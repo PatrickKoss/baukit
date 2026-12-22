@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use baukit_flags::{ErrorCode, EvaluationContext, FlagPort, FlagdOfrep, Flags, Reason};
+use baukit_test::RefusingPort;
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -21,10 +22,8 @@ async fn evaluate_against(
 
 #[tokio::test]
 async fn a_closed_port_returns_the_default() -> Result<(), Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
-    let (result, elapsed) = evaluate_against(&format!("http://127.0.0.1:{port}")).await?;
+    let closed = RefusingPort::new()?;
+    let (result, elapsed) = evaluate_against(&format!("http://{}", closed.address())).await?;
     assert!(result.value);
     assert_eq!(result.reason, Reason::Error);
     assert_eq!(result.error_code, Some(ErrorCode::ProviderNotReady));

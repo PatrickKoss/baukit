@@ -16,6 +16,7 @@ use baukit_egress::{
     EgressTransport, GuardedConnector, HostAllowlist, ResolveError, Resolver, UnrecordedReason,
 };
 use baukit_resilience::deadline::{self, Deadline};
+use baukit_test::RefusingPort;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -285,9 +286,8 @@ fn outcomes(recorder: &DebuggingRecorder) -> Vec<(String, String, u64)> {
 async fn refused_tunnels_open_the_circuit_and_count_as_requests() {
     let recorder = DebuggingRecorder::new();
     let _guard = metrics::set_default_local_recorder(&recorder);
-    let (listener, open_port) = listen().await;
-    let (closed, closed_port) = listen().await;
-    drop(closed);
+    let (_listener, open_port) = listen().await;
+    let closed = RefusingPort::new().expect("a free port");
     let resolver = Arc::new(baukit_egress::StaticResolver::new().with_host(HOST, [LOOPBACK]));
     let options = EgressOptions::default().with_policy(AddressPolicy::AllowLoopback);
     let connector =
@@ -297,16 +297,15 @@ async fn refused_tunnels_open_the_circuit_and_count_as_requests() {
         .connect_tunnel(&tunnel_url(HOST, open_port))
         .await
         .expect("the open port accepts");
-    drop(listener);
     for _ in 0..10 {
         let error = connector
-            .connect_tunnel(&tunnel_url(HOST, closed_port))
+            .connect_tunnel(&tunnel_url(HOST, closed.port()))
             .await
             .expect_err("the port is closed");
         assert!(matches!(error, EgressError::Transport(_)), "{error:?}");
     }
     let error = connector
-        .connect_tunnel(&tunnel_url(HOST, closed_port))
+        .connect_tunnel(&tunnel_url(HOST, closed.port()))
         .await
         .expect_err("the circuit is open");
 
