@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `accountHintKey(storageKeyPrefix)` and `readAccountHint(value)` give browser tests the `localStorage` key and the parsed value of the account hint. A saved browser state needs the hint next to the session cookie, or the page starts signed out.
+
 ### Fixed
 
 - A call for a token never gets the token of a session that began later.

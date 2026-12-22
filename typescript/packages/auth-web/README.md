@@ -69,6 +69,8 @@ Session calls are the only calls with `credentials: 'include'`. Each sends `X-Ba
 
 - The access token, its expiry and subject live in the client object. Reload means one refresh.
 - `localStorage[<storageKeyPrefix>:account]` holds `{ subject, signedInAt }` and nothing else.
+  `accountHintKey(storageKeyPrefix)` returns this key and `readAccountHint(value)` parses the value, for browser
+  tests that save a signed-in state.
   `account()` reads it, so an offline reload can open the right local profile. `hasSession()` is
   true while a token is in memory or the hint exists.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and

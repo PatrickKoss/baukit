@@ -5,6 +5,8 @@ import {
   BROWSER_SESSION_HEADER,
   BrowserSessionClient,
   OidcError,
+  accountHintKey,
+  readAccountHint,
   type SessionExpiredEvent,
 } from './index.js';
 import {
@@ -64,6 +66,10 @@ describe('BrowserSessionClient', () => {
     ).toEqual(['product:account', 'product:session-generation', 'product:session-sign-in']);
     expect(browser.localStorage.getItem('product:session-generation')).toBe('1');
     expect(JSON.parse(required(browser.localStorage.getItem('product:account')))).toEqual({
+      subject: 'user-1',
+      signedInAt: 1_000_000,
+    });
+    expect(readAccountHint(browser.localStorage.getItem(accountHintKey('product')))).toEqual({
       subject: 'user-1',
       signedInAt: 1_000_000,
     });
