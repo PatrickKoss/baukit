@@ -72,6 +72,8 @@ done
 case "$*" in
   "run --rm "*) echo "script-src 'self'" ;;
   run\\ *)
+    echo $$ >> processes
+    [ "$STOP_SIGNAL" != INT ] || sleep 0.5
     touch "left-container-${name:=unnamed}"
     signal_at
     echo "$name" ;;
@@ -466,6 +468,11 @@ class Run:
         callers = [n for n, line in enumerate(self.commands) if line.startswith("trace")]
         return callers[first_exit] + 2
 
+    def programs_until(self, last: int) -> list[int]:
+        """The numbers of the fake programs from the last trap on, and `last`."""
+        numbers = range(self.after_the_traps(), last)
+        return [n for n in numbers if self.commands[n - 1].startswith("fake")] + [last]
+
     def first_with_something_left(self) -> int:
         start = self.after_the_traps()
         numbers = range(start, len(self.commands) + 1)
@@ -516,11 +523,16 @@ def run(name: str, stop: Stop = NO_STOP) -> Run:
 
 
 def stops(name: str) -> Iterator[Stop]:
-    """One signal at each command once something can be left, and two at each cleanup command."""
+    """One signal at each command once something can be left, and two at each cleanup command.
+
+    SIGINT comes at the programs before that too: a background job ignores it, so a `docker run` can
+    go on during the cleanup.
+    """
     undisturbed = run(name)
     first = undisturbed.first_with_something_left()
     end = len(undisturbed.commands)
-    yield from (Stop((first,), signal=name) for name in ("INT", "HUP"))
+    yield from (Stop((number,), signal="INT") for number in undisturbed.programs_until(first))
+    yield Stop((first,), signal="HUP")
     yield from (Stop((number,)) for number in range(first, end + 1))
     for start in [Stop((first,)), Stop((end + 1,), waiting=True)][: 1 + (name in WAITING)]:
         cleaned_up = len(run(name, start).commands)

@@ -82,6 +82,8 @@ clean_up() {
   for starting_pid in $pg_pid $redis_pid $kc_pid; do
     kill "$starting_pid" 2>/dev/null || true
   done
+  # A background job ignores SIGINT, so its `docker run` can create the container after a removal.
+  wait || true
   remove_shared_postgres
   remove_shared_redis
   remove_shared_keycloak
@@ -109,6 +111,7 @@ if selection_needs_package "baukit-auth baukit-erasure baukit-mcp baukit-test" "
 fi
 
 (
+  trap 'exit 143' TERM
   start_shared_postgres rust-tests.sh "$shared_postgres_container"
   printf "BAUKIT_TEST_POSTGRES_SERVER_URL='%s'\nexport BAUKIT_TEST_POSTGRES_SERVER_URL\n" \
     "$BAUKIT_TEST_POSTGRES_SERVER_URL" >"$shared_env_dir/postgres.env"
@@ -117,6 +120,7 @@ pg_pid=$!
 
 if [ -n "$shared_redis_container" ]; then
   (
+    trap 'exit 143' TERM
     start_shared_redis rust-tests.sh "$shared_redis_container"
     printf "BAUKIT_TEST_REDIS_URL='%s'\nexport BAUKIT_TEST_REDIS_URL\n" \
       "$BAUKIT_TEST_REDIS_URL" >"$shared_env_dir/redis.env"
@@ -128,6 +132,7 @@ fi
 
 if [ -n "$shared_keycloak_container" ]; then
   (
+    trap 'exit 143' TERM
     start_shared_keycloak rust-tests.sh "$shared_keycloak_container"
     printf "BAUKIT_TEST_KEYCLOAK_URL='%s'\nexport BAUKIT_TEST_KEYCLOAK_URL\n" \
       "$BAUKIT_TEST_KEYCLOAK_URL" >"$shared_env_dir/keycloak.env"
