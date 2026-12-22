@@ -158,6 +158,33 @@ async fn a_disconnect_reaches_the_peer_after_a_cleanup_of_the_unused_link() -> T
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn a_cleanup_keeps_a_revoked_link_for_30_days() -> TestResult {
+    let (db, context, owner) = authorizer_fixture().await?;
+    let links = SuiteLinkService::new(Arc::clone(&context));
+    let now = Timestamp::now();
+    let mut revoked = Vec::new();
+    for days in [0, 29, 31] {
+        let (link, _) = exchange_link(&links, owner, None, None).await?;
+        sqlx::query("UPDATE suite_links SET status='revoked', revoked_at=$2 WHERE id=$1")
+            .bind(link.id)
+            .bind((now - SignedDuration::from_hours(24 * days)).to_sqlx())
+            .execute(&db.pool)
+            .await?;
+        revoked.push(link.id);
+    }
+
+    assert_eq!(context.store.cleanup(now).await?.revoked_links, 1);
+
+    let mut kept = Vec::new();
+    for id in &revoked {
+        kept.push(context.store.find_link(*id).await?.is_some());
+    }
+    assert_eq!(kept, [true, true, false]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn an_erasure_ends_the_link_on_the_peer() -> TestResult {
     let (alpha, beta) = linked_sides().await?;
 
