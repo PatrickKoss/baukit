@@ -251,6 +251,11 @@ to 0.7 times the unmutated run and its build. The job log prints how long the sl
 take. Raise `CRITICAL_NIGHT_SHARDS` when that comes near the limit, and update `CRITICAL_SECONDS`
 when the tests of a package become slower.
 
+At most six of the nine run at once, set with `max-parallel` in `nightly.yml`, because the night already
+holds 18 of the 20 runners at its peak and other runs need some. The other three wait for a runner of the
+six. The 25 minutes count from the start of a job, so waiting costs it nothing. All nine end within 50
+minutes of the first start, before the slowest nightly job may.
+
 A job stops by itself before GitHub's time limit. Such a shard, and one in which cargo-mutants fails
 in a package, prints that it does not count as covered, fails the job and stores no timing. The
 date does not make up for it: run the shard by hand with the printed command, or wait a cycle. A

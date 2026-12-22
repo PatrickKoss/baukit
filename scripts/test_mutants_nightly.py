@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -114,6 +115,14 @@ class WorkflowTest(unittest.TestCase):
             with self.subTest(job=name):
                 numbers = jobs[name]["strategy"]["matrix"]["job"]
                 self.assertEqual(numbers, list(range(1, count + 1)))
+
+    def test_waiting_critical_jobs_leave_runners_free_and_do_not_lengthen_the_night(self) -> None:
+        jobs = workflow_jobs("nightly")
+        critical = jobs["mutants-critical"]
+        together = critical["strategy"]["max-parallel"]
+        self.assertEqual(together, 6)
+        rounds = math.ceil(mutants.CRITICAL_NIGHT_JOBS / together)
+        self.assertLess(rounds * critical["timeout-minutes"], jobs["kani-full"]["timeout-minutes"])
 
     def test_a_critical_job_ends_before_its_runner_does(self) -> None:
         job = workflow_jobs("nightly")["mutants-critical"]
