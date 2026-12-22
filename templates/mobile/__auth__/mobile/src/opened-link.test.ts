@@ -1,7 +1,7 @@
 import { Linking, Platform } from 'react-native';
 
 import { redirectSystemPath } from '../app/+native-intent';
-import { forgetOpenedLink, getOpenedLink } from './opened-link';
+import { consumeOpenedLink, getOpenedLink } from './opened-link';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { registerSignInRedirector } from './sign-in/redirect-hook';
 
@@ -11,7 +11,7 @@ beforeEach(() => {
   jest.replaceProperty(Platform, 'OS', 'android');
   initialUrl.mockResolvedValue(null);
   jest.spyOn(Linking, 'getInitialURL').mockImplementation(initialUrl);
-  forgetOpenedLink();
+  consumeOpenedLink();
 });
 
 afterEach(() => {
@@ -55,7 +55,25 @@ it('keeps nothing of a link that the sign-in client takes', async () => {
   expect(getOpenedLink()).toBeNull();
 });
 
-it('keeps nothing of a link that a running app receives', () => {
+it('keeps a link that the running app receives, until a newer one comes', () => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?access_token=secret`, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+  redirectSystemPath({ path: `${PRODUCT_NAME}://profile`, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/profile', missed: false });
+});
+
+it.each([
+  `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=authorization-code`,
+  `${PRODUCT_NAME}://missing`,
+])('keeps the link from before when the running app receives %s', (path) => {
   redirectSystemPath({ path: `${PRODUCT_NAME}://settings`, initial: false });
+  redirectSystemPath({ path, initial: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+});
+
+it('keeps nothing on the web', () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  redirectSystemPath({ path: '/settings', initial: true });
+  redirectSystemPath({ path: '/settings', initial: false });
   expect(getOpenedLink()).toBeNull();
 });

@@ -3,7 +3,9 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 {% endif %}import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
 import {
-  forgetOpenedLink,
+  consumeOpenedLink,
+  dropLinkOfEndedSession,
+  endOpenedLink,
   getOpenedLink,
   subscribeOpenedLink,
   type OpenedLink,
@@ -39,33 +41,46 @@ function takeSignInReturn(): AppRoute | null {
 {% endif %}
 /**
  * `guarded`: the route guard may have left the opened route, because the session is not there yet.
+ * `signedOut`: there is no session, and an opened link waits for the next sign-in.
  * `restored`: the session is there, and only a link that Expo Router missed may still open.
+ * `over`: the session is there, and Expo Router opens every link.
  */
-type StartPhase = 'new' | 'guarded' | 'restored' | 'over';
+type Phase = 'new' | 'guarded' | 'signedOut' | 'restored' | 'over';
 
-function phaseWithoutSession(phase: StartPhase, authReady: boolean): StartPhase {
-  if (authReady) return 'over';
-  return phase === 'new' ? 'guarded' : phase;
+function phaseWithoutSession(phase: Phase, authReady: boolean): Phase {
+  if (phase === 'restored' || phase === 'over') {
+    endOpenedLink();
+    return 'signedOut';
+  }
+  if (phase === 'signedOut') return phase;
+  if (!authReady) return 'guarded';
+  dropLinkOfEndedSession();
+  return 'signedOut';
+}
+
+/** Android reports a missed link late, so it is older than a `returnTo`. */
+function isNewerLink(link: OpenedLink | null, linkBeforeReturnTo: OpenedLink | null): boolean {
+  return link !== null && !link.missed && link !== linkBeforeReturnTo;
 }
 
 function startRoute(
-  phase: StartPhase,
+  phase: Phase,
   link: OpenedLink | null,
   opened: string,
   current: string,
 ): AppRoute | null {
   if (phase === 'over') return null;
-  if (phase === 'guarded') {
-    const route = link?.route ?? opened;
+  if (phase === 'guarded' || phase === 'signedOut') {
+    const route = link?.route ?? (phase === 'guarded' ? opened : START_ROUTE);
     return route === START_ROUTE || route === current ? null : parseAppRoute(route);
   }
   return link?.missed === true && current === START_ROUTE ? link.route : null;
 }
 
 /**
- * Opens the `returnTo` route of the sign-in screen once the user has signed in. When the app
- * restores the session at its start, it opens the route of that start, which the route guard left
- * meanwhile.
+ * Opens the `returnTo` route of the sign-in screen once the user has signed in, or the link that
+ * opened the native app meanwhile. The newer of the two wins. When the app restores the session at
+ * its start, it opens the route of that start, which the route guard left meanwhile.
  */
 export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const router = useRouter();
@@ -73,26 +88,29 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   const pathname = usePathname();
   const link = useSyncExternalStore(subscribeOpenedLink, getOpenedLink, getOpenedLink);
   const pending = useRef<AppRoute | null>(null);
+  const linkBeforeReturnTo = useRef<OpenedLink | null>(null);
   const opened = useRef(pathname);
   const restoredOn = useRef<string | null>(null);
-  const phase = useRef<StartPhase>('new');
+  const phase = useRef<Phase>('new');
   useEffect(() => {
     if (!signedIn) {
-      pending.current = parseAppRoute(returnTo);
+      const requested = parseAppRoute(returnTo);
+      if (requested !== pending.current) linkBeforeReturnTo.current = getOpenedLink();
+      pending.current = requested;
       phase.current = phaseWithoutSession(phase.current, authReady);
-      if (phase.current === 'over') forgetOpenedLink();
       return;
     }
     const userLeft = pathname !== START_ROUTE && pathname !== restoredOn.current;
     if (phase.current === 'restored' && userLeft) phase.current = 'over';
     const started = startRoute(phase.current, link, opened.current, pathname);
+    const requested = isNewerLink(link, linkBeforeReturnTo.current) ? null : pending.current;
 {% if context.pwa and not context.web %}    const remembered = takeSignInReturn();
-    const route = pending.current ?? remembered ?? started;
-{% else %}    const route = pending.current ?? started;
+    const route = requested ?? remembered ?? started;
+{% else %}    const route = requested ?? started;
 {% endif %}    pending.current = null;
     if (route !== null || link?.missed === false) phase.current = 'over';
     if (phase.current === 'over') {
-      forgetOpenedLink();
+      consumeOpenedLink();
     } else if (phase.current !== 'restored') {
       phase.current = 'restored';
       restoredOn.current = pathname;

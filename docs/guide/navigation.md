@@ -24,7 +24,7 @@ A route change closes an open overlay. `AccessibleDialog` in the template listen
 
 Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing.
 
-Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the app has restored the session, and nothing reports it.
+Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the user is signed in, and nothing reports it.
 
 A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
 

@@ -1,5 +1,5 @@
 import { appScheme } from '../src/app-scheme';
-import { rememberOpenedLink } from '../src/opened-link';
+import { rememberLaterLink, rememberStartLink } from '../src/opened-link';
 import { OIDC_REDIRECT_PATH } from '../src/product';
 import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
@@ -20,6 +20,7 @@ export function redirectSystemPath({
   readonly initial: boolean;
 }): string {
   const target = redirectPath(path);
-  if (initial) rememberOpenedLink(path, target, redirectPath);
+  if (initial) rememberStartLink(path, target, redirectPath);
+  else rememberLaterLink(target);
   return target;
 }

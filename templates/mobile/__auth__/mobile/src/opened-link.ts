@@ -6,18 +6,31 @@ import { parseAppRoute, type AppRoute } from './routes';
 
 const START_ROUTE = '/';
 
-/** The link that started the app. `missed` says that Expo Router opened the start screen instead. */
+/**
+ * A link that opened the app. `missed` says that Expo Router opened the start screen instead,
+ * because Android reported the link too late.
+ */
 export interface OpenedLink {
   readonly route: AppRoute;
   readonly missed: boolean;
 }
 
+/** Android reports the last link again when it creates the activity anew, also to the next account. */
+interface LastLink {
+  readonly route: AppRoute;
+  readonly session: 'none' | 'running' | 'ended';
+}
+
 type Redirect = (path: string) => string;
 
 let openedLink: OpenedLink | null = null;
+let changes = 0;
+let lastLink: LastLink | null = null;
 const listeners = new Set<() => void>();
 
 function setOpenedLink(next: OpenedLink | null): void {
+  changes += 1;
+  if (next === openedLink) return;
   openedLink = next;
   for (const listener of listeners) listener();
 }
@@ -36,32 +49,65 @@ function toOpenedLink(target: string, missed: boolean): OpenedLink | null {
   return route === null || route === START_ROUTE ? null : { route, missed };
 }
 
+function rememberStart(link: OpenedLink | null): void {
+  if (link === null || link.route !== lastLink?.route) {
+    lastLink = link === null ? null : { route: link.route, session: 'none' };
+  }
+  setOpenedLink(lastLink?.session === 'ended' ? null : link);
+}
+
 async function rememberLateLink(redirect: Redirect): Promise<void> {
+  const asked = changes;
   const link = await Linking.getInitialURL();
-  const late = link === null ? null : toOpenedLink(redirect(link), true);
-  if (late !== null) setOpenedLink(late);
+  if (asked === changes) rememberStart(link === null ? null : toOpenedLink(redirect(link), true));
 }
 
 /**
- * Keeps the route of the link that started the app on Android, without its query. There
+ * Keeps the route of the link that started the app, without its query, in memory. On Android
  * `usePathname` says `/` until a screen has rendered, and Expo Router starts with `/` when the link
  * takes longer than 150 ms.
  * https://github.com/expo/expo/blob/main/packages/expo-router/src/fork/useLinking.native.ts
  */
-export function rememberOpenedLink(path: string, target: string, redirect: Redirect): void {
-  if (Platform.OS !== 'android') return;
-  setOpenedLink(toOpenedLink(target, false));
-  if (linkPath(path) === START_ROUTE) {
+export function rememberStartLink(path: string, target: string, redirect: Redirect): void {
+  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'android' && linkPath(path) === START_ROUTE) {
+    setOpenedLink(null);
     void ignoreFailure(rememberLateLink(redirect), 'without a link the start screen stays');
+  } else {
+    rememberStart(toOpenedLink(target, false));
   }
+}
+
+/** Keeps the route of a link that the running app receives. Other links leave the kept one. */
+export function rememberLaterLink(target: string): void {
+  if (Platform.OS === 'web') return;
+  const link = toOpenedLink(target, false);
+  if (link === null) return;
+  lastLink = { route: link.route, session: 'none' };
+  setOpenedLink(link);
 }
 
 export function getOpenedLink(): OpenedLink | null {
   return openedLink;
 }
 
-export function forgetOpenedLink(): void {
-  if (openedLink !== null) setOpenedLink(null);
+/** Drops the link, because a session has opened it or something newer. */
+export function consumeOpenedLink(): void {
+  if (openedLink !== null && lastLink !== null) lastLink = { ...lastLink, session: 'running' };
+  setOpenedLink(null);
+}
+
+/** Drops the link when a session ends, so that the next account does not open it. */
+export function endOpenedLink(): void {
+  consumeOpenedLink();
+  dropLinkOfEndedSession();
+}
+
+/** Drops a link that a session opened before it ended while no screen was there to notice. */
+export function dropLinkOfEndedSession(): void {
+  if (lastLink?.session !== 'running') return;
+  lastLink = { ...lastLink, session: 'ended' };
+  setOpenedLink(null);
 }
 
 export function subscribeOpenedLink(listener: () => void): () => void {
