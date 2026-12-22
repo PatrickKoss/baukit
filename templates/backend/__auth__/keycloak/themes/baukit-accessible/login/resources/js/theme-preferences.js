@@ -76,5 +76,6 @@
   const mode = MODE_NAMES[modeCode];
   if (mode === 'system') return;
   root.dataset.baukitTheme = mode;
+  root.style.colorScheme = mode;
   pinDarkMode(root, mode === 'dark');
 })();
