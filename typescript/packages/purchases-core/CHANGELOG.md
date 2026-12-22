@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- An answer without a plan from an older read no longer removes a plan that a later read or a purchase brought.
+- After an account change the next account can buy right away, also while a purchase of the one before still waits. Before, it got `busy`.
+
 ## 0.51.3
 
 ### Patch Changes
