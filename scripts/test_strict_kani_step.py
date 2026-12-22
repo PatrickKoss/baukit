@@ -12,7 +12,6 @@ GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 FUNCTIONS = (
     "kani_crates",
     "use_kani",
-    "has_token",
     "verify_kani_crate",
     "step_kani",
     "step_proof_mutants",
@@ -109,13 +108,17 @@ class StrictKaniStepTests(unittest.TestCase):
     def test_an_affected_run_verifies_every_crate_when_the_whole_workspace_changed(self):
         self.write_crate("shop-domain", HARNESS)
         self.write_crate("shop-api", HARNESS)
-        scope = {"BAUKIT_GATE_MODE": "affected", "BAUKIT_GATE_RUST_PACKAGES": ""}
-        _, calls = self.run_step(**scope, BAUKIT_GATE_TOKENS="docs web")
+        affected = {"BAUKIT_GATE_MODE": "affected"}
+        _, calls = self.run_step(**affected, BAUKIT_GATE_RUST_PACKAGES="none")
         self.assertEqual(calls, [])
-        result, calls = self.run_step(**scope, BAUKIT_GATE_TOKENS="docs backend")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        verified = {call.split()[2] for call in calls if " -p " in call}
-        self.assertEqual(verified, {"shop-api", "shop-domain"})
+        for tokens in ("backend:deps kani", "kani rust-tests", ""):
+            with self.subTest(tokens=tokens):
+                scope = {**affected, "BAUKIT_GATE_TOKENS": tokens}
+                result, calls = self.run_step(**scope, BAUKIT_GATE_RUST_PACKAGES="all")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                verified = {call.split()[2] for call in calls if " -p " in call}
+                self.assertEqual(verified, {"shop-api", "shop-domain"})
+                (self.root / "cargo.log").unlink()
 
     def test_a_harness_that_kani_skipped_or_verified_vacuously_fails(self):
         self.write_crate("shop-domain", HARNESS)

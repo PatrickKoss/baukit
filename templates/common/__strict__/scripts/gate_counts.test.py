@@ -107,6 +107,23 @@ class VerdictTests(StepTest):
         self.run_command("empty", "the", "change", "touches", "no", "spec")
         self.assertIn("checked 0, skipped 0 (the change touches no spec)", self.finish()[1])
 
+    def test_the_result_names_covered_tests_and_the_step_that_covered_this_one(self):
+        self.run_command("checked", "20", "tests")
+        for spec in ("a", "b"):
+            self.run_command("covered", "6", f"{spec}.spec.ts on webkit")
+        self.assertEqual(self.finish()[0], 0)
+        found = counts.StepCounts(**json.loads((self.work / "lint.json").read_text()))
+        self.assertEqual((found.checked, found.covered, found.covered_by), (20, 12, None))
+        self.file.unlink()
+        self.run_command("empty", "playwright", "ran", "them")
+        self.run_command("covered-by", "playwright")
+        status, output, _ = self.finish()
+        self.assertEqual(
+            (status, output), (0, "gate: lint checked 0, skipped 0 (playwright ran them)\n")
+        )
+        found = counts.StepCounts(**json.loads((self.work / "lint.json").read_text()))
+        self.assertEqual((found.covered, found.covered_by), (0, "playwright"))
+
     def test_a_step_that_cannot_count_is_listed(self):
         self.run_command("uncounted", "prints text")
         self.assertEqual(self.finish()[1], "gate: lint not counted: prints text\n")

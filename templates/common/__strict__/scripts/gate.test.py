@@ -276,6 +276,45 @@ class StepTableTests(unittest.TestCase):
             gate.parse_steps("a fast - always -\na web - always -\n")
 
 
+class RustScopeTests(unittest.TestCase):
+    MEMBERS = {"domain": "backend/crates/domain", "api": "backend/crates/api"}
+    DEPENDENTS = {"domain": {"api"}, "api": set()}
+
+    def scope(self, tokens, *changed):
+        return gate.rust_scope(
+            list(changed), frozenset(tokens), "backend", self.MEMBERS, self.DEPENDENTS
+        )
+
+    def test_a_changed_crate_names_itself_and_its_dependents(self):
+        for tokens in ({"backend"}, {"kani"}, {"rust-tests", "kani"}, {"another-step"}):
+            with self.subTest(tokens=tokens):
+                changed = self.scope(tokens, "backend/crates/domain/src/lib.rs", "web/src/a.ts")
+                self.assertEqual(changed, "api domain")
+
+    def test_a_file_of_the_workspace_itself_means_every_crate(self):
+        for tokens in ({"backend"}, {"kani"}, {"rust-tests"}):
+            for path in ("backend/Cargo.toml", "backend/crates/gone/src/lib.rs", "api.graphql"):
+                with self.subTest(tokens=tokens, path=path):
+                    self.assertEqual(self.scope(tokens, path), "all")
+
+    def test_a_change_that_selects_no_rust_code_means_no_crate(self):
+        self.assertEqual(self.scope({"images"}, "backend/Dockerfile"), "none")
+        self.assertEqual(self.scope({"web"}, "web/src/a.ts"), "none")
+        self.assertEqual(self.scope(set(), "backend/crates/api/README.md"), "none")
+
+    def test_the_run_states_all_or_none(self):
+        def stated(mode, tokens, changed, workspace="missing/Cargo.toml"):
+            environment = {}
+            selection = gate.Selection(mode == "full", [], frozenset(tokens))
+            line = gate.rust_packages(workspace, mode, selection, changed, environment)
+            return environment["BAUKIT_GATE_RUST_PACKAGES"], line
+
+        self.assertEqual(stated("full", (), []), ("all", None))
+        self.assertEqual(stated("affected", ("backend",), ["x"], None), ("all", None))
+        unrelated = stated("affected", ("web",), ["web/src/a.ts"])
+        self.assertEqual(unrelated, ("none", "rust packages: none"))
+
+
 class PackageTests(unittest.TestCase):
     def metadata(self, root):
         def package(name, directory, dependencies=()):

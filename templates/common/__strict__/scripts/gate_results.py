@@ -13,6 +13,13 @@ and only they see a docs_only file. The inputs come from the step's globs over t
 tree, not from the changed files, so a full run and an affected run on the same commit
 give a step the same key, and a pass in one counts for the other.
 
+A step that starts the product (`started_products`) reads code of other lanes than the ones that
+select it. Its inputs are every file that selects any lane, except the lanes it does not start.
+`contract-breaking` compares with the last release, so its key holds the newest `v*` tag.
+
+A pass whose counts name another step in `covered_by` says that step did the work. It counts only
+while the cached pass of that step, with its `covered` tests, counts too.
+
 A scoped step narrows its own work in an affected run (a package subset, tests changed
 since the base), so its key also holds the run scope: mode, tokens, Rust packages and
 the resolved base. `DEFAULT_SCOPED` plus `[quality.cache] scoped` name those steps.
@@ -89,6 +96,9 @@ DEFAULT_PROBES = {
         'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "$sdk"/system-images/*/*'
     ),
 }
+WEB_TOKENS = frozenset({"web", "web-e2e", "playwright"})
+MOBILE_TOKENS = frozenset({"mobile", "android-build", "android-boot", "android-e2e"})
+RELEASE_STEPS = frozenset({"contract-breaking"})
 RUST_PROBES = frozenset({"rustc", "cargo", "rustc-nightly"})
 PROBE_TIMEOUT_SECONDS = 30
 PROBE_WORKERS = 8
@@ -371,12 +381,34 @@ def classify(paths: Iterable[str], inputs: InputMap) -> dict[str, frozenset[str]
     return {path: inputs.tokens_of(path) for path in paths}
 
 
-def step_inputs(step: StepSpec, classes: Mapping[str, frozenset[str] | None]) -> list[str]:
+def started_products(settings: dict) -> dict[str, frozenset[str]]:
+    """Map each step that starts the product to the tokens whose files it does not start."""
+    started = {"android-e2e": WEB_TOKENS, "full-stack-e2e": frozenset()}
+    if settings.get("quality", {}).get("webkit_config"):
+        started["webkit-repeats"] = MOBILE_TOKENS
+    return started
+
+
+def step_inputs(
+    step: StepSpec,
+    classes: Mapping[str, frozenset[str] | None],
+    started: Mapping[str, frozenset[str]] | None = None,
+) -> list[str]:
     if step.mode in EVERY_CHANGE_MODES:
         return sorted(classes)
+    unread = (started or {}).get(step.name)
     return sorted(
-        path for path, tokens in classes.items() if tokens is None or tokens & step.tokens
+        path
+        for path, tokens in classes.items()
+        if tokens is None or tokens & step.tokens or (unread is not None and tokens - unread)
     )
+
+
+def newest_release(git: Git) -> str:
+    """The tag `contract-breaking.py` compares with, and its commit."""
+    tags = git("tag", "--list", "v[0-9]*", "--merged", "HEAD", "--sort=-v:refname") or ""
+    tag = next(iter(tags.split()), "")
+    return f"{tag} {git('rev-list', '-n', '1', tag)}" if tag else ABSENT
 
 
 def sha256(parts: Iterable[str]) -> str:
@@ -584,21 +616,32 @@ def open_cache(
     scoped = scoped_steps(request.settings)
     scope = run_scope(request.environment, git) if any(s.name in scoped for s in keyed) else []
     specs = {step.name: step for step in keyed}
+    started = started_products(request.settings)
+    release = f"release={newest_release(git)}" if RELEASE_STEPS & specs.keys() else ""
 
     def key_for(name: str, tools: Mapping[str, str], rustc_wrapper: str) -> str:
         step = specs[name]
         parts = [
             *shared_parts,
             *(scope if name in scoped else []),
+            *([release] if name in RELEASE_STEPS else []),
             *step_tools(step, tools, request.settings, rustc_wrapper),
         ]
-        return step_key(step, parts, step_inputs(step, classes), blobs)
+        return step_key(step, parts, step_inputs(step, classes, started), blobs)
 
     keys = {name: key_for(name, versions, wrapper) for name in specs}
     directory = cache_root(request.environment) / repo_id(git)
     cache = ResultCache(directory, keys, head, git, clock, key_for=key_for)
     never_text = f"; never cached: {', '.join(sorted(never))}" if never else ""
     return cache, f"cache: on in {directory}{never_text}"
+
+
+def is_covered(cached: Mapping[str, Entry], entry: Entry) -> bool:
+    """Whether the step that did this pass's work, if any, is a cached pass that did it."""
+    if entry.counts is None or entry.counts.covered_by is None:
+        return True
+    provider = cached.get(entry.counts.covered_by)
+    return provider is not None and provider.counts is not None and provider.counts.covered > 0
 
 
 def cached_steps(
@@ -608,13 +651,17 @@ def cached_steps(
 
     A cached step produces nothing, so a step that runs after it must find what the
     provider would have built (installed packages, a build) and the provider runs too.
+    A pass that another step covered goes too, unless that step's pass stays.
     """
     if cache is None:
         return {}
     cached = {name: entry for name in after if (entry := cache.lookup(name)) is not None}
     changed = True
     while changed:
-        changed = False
+        uncovered = [name for name, entry in cached.items() if not is_covered(cached, entry)]
+        for name in uncovered:
+            del cached[name]
+        changed = bool(uncovered)
         for name, dependencies in after.items():
             if name in cached:
                 continue

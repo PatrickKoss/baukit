@@ -499,11 +499,12 @@ class KaniSelectionTests(unittest.TestCase):
         return result.stdout.strip()
 
     def test_affected_run_without_a_package_list_verifies_every_crate(self):
-        # gate.py fills BAUKIT_GATE_RUST_PACKAGES only for a `backend` lane, which baukit lacks.
-        self.assertEqual(
-            self.kani_command(BAUKIT_GATE_MODE="affected"),
-            "env BAUKIT_GATE_WORKERS=4 python3 scripts/proof_kani.py",
-        )
+        for packages in ({}, {"BAUKIT_GATE_RUST_PACKAGES": "all"}):
+            with self.subTest(packages=packages):
+                self.assertEqual(
+                    self.kani_command(BAUKIT_GATE_MODE="affected", **packages),
+                    "env BAUKIT_GATE_WORKERS=4 python3 scripts/proof_kani.py",
+                )
 
     def test_affected_run_with_a_package_list_verifies_those_crates(self):
         packages = {"BAUKIT_GATE_MODE": "affected", "BAUKIT_GATE_RUST_PACKAGES": "baukit-sync"}

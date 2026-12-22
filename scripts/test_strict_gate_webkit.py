@@ -1,10 +1,12 @@
+import re
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from process_runner import run_process
-from test_strict_gate_helpers import PROCESS_RUNNER, ROOT, gate_function
+from test_strict_gate_helpers import GATE, PROCESS_RUNNER, ROOT, gate_function
 
 GATE_COUNTS = ROOT / "templates/common/__strict__/scripts/gate_counts.py"
 CRITICAL = "e2e/tests/checkout.spec.ts"
@@ -76,6 +78,7 @@ manifest_value() {
 }
 corepack() { python3 playwright.py "$@"; }
 playwright_test() { corepack "$@"; }
+changed_since_base() { :; }
 """
     + "".join(map(gate_function, FUNCTIONS))
     + 'run_counted_step "$1"\n'
@@ -201,6 +204,144 @@ class WebkitRepeatsTests(unittest.TestCase):
         (self.root / "log/counts/playwright").write_text("".join(records))
         self.gate("webkit-repeats")
         self.assert_every_test_ran(REPEATS)
+
+
+def table_line(name, after=None):
+    """The step's line in the shipped step table, with another `after` when one is given."""
+    table = re.sub(r"\{%.*?%\}", "", GATE.read_text())
+    fields = re.search(rf"^{name} \S+ \S+ (?:selected|always) \S+$", table, re.M).group().split()
+    return " ".join([*fields[:2], after or fields[2], *fields[3:]])
+
+
+GATE_RUN = """if [ "$1" = --list-steps ]; then
+  cat step-table
+  exit 0
+fi
+if [ "$2" = playwright ] && [ -f playwright-uses-the-image ]; then
+  export BAUKIT_PLAYWRIGHT_IMAGE=1
+fi
+set -- "$2"
+"""
+SPEC = f"web/{CRITICAL}"
+
+
+class CachedWebkitRepeatsTests(unittest.TestCase):
+    """Runs the real gate.py with its result cache over the shipped table lines of both steps."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "repo"
+        (self.root / "scripts").mkdir(parents=True)
+        for module in GATE_COUNTS.parent.glob("gate*.py"):
+            if not module.name.endswith(".test.py"):
+                shutil.copy(module, self.root / "scripts")
+        shutil.copy(PROCESS_RUNNER, self.root / "scripts")
+        self.set_repeats(REPEATS)
+        self.write("playwright.py", FAKE_PLAYWRIGHT)
+        self.write("steps.sh", GATE_RUN + SCRIPT)
+        table = [table_line("playwright", after="-"), table_line("webkit-repeats")]
+        self.write("step-table", "\n".join(table) + "\n")
+        self.write(".gitignore", "log/\nwebkit-runs\nplaywright-uses-the-image\n")
+        self.write(SPEC, "first\n")
+        self.write("web/e2e/playwright.config.ts", "")
+        self.git("init", "-q")
+        self.commit()
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def set_repeats(self, repeats):
+        self.repeats = repeats
+        affected = '[quality.affected]\n"web/e2e/**" = ["web-e2e"]\n"docs/**" = []\n'
+        self.write("baukit.toml", f"[quality]\nwebkit_repeats = {repeats}\n{affected}")
+
+    def git(self, *arguments):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        run_process(["git", *identity, *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "change")
+
+    def gate(self, *arguments):
+        """Runs the gate and returns how often each critical test ran on WebKit in that run."""
+        runs = self.root / "webkit-runs"
+        runs.unlink(missing_ok=True)
+        command = ["scripts/gate.py", "run", "--script", "sh steps.sh", "--settings", "baukit.toml"]
+        result = run_process(
+            [sys.executable, *command, "--log-dir", "log", *arguments],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(self.root.parent),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "CRITICAL": CRITICAL,
+                "REPEATS": str(self.repeats),
+                "BAUKIT_GATE_ADMISSION": "off",
+                "BAUKIT_GATE_CORES": "2",
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.output = result.stdout
+        ran = runs.read_text().splitlines() if runs.exists() else []
+        return [
+            ran.count(f"{project} {purpose}")
+            for project in ("webkit-desktop", "mobile-safari")
+            for purpose in ("plain", "logic")
+        ]
+
+    def cached(self):
+        plan = self.gate("--plan") and self.output
+        return set(re.findall(r"web/(\S+) \([^\n]*cached, passed", plan))
+
+    def test_an_unchanged_tree_runs_no_browser_again(self):
+        for repeats in (1, REPEATS):
+            with self.subTest(repeats=repeats):
+                self.set_repeats(repeats)
+                self.commit()
+                self.assertEqual(self.gate(), [repeats] * 4)
+                self.assertEqual(self.gate(), [0] * 4)
+
+    def test_a_changed_critical_spec_runs_on_webkit_again(self):
+        for repeats in (1, REPEATS):
+            with self.subTest(repeats=repeats):
+                self.set_repeats(repeats)
+                self.commit()
+                self.gate()
+                self.write(SPEC, f"changed for {repeats}\n")
+                self.commit()
+                self.assertEqual(self.gate(), [repeats] * 4)
+
+    def test_a_changed_spec_runs_here_when_playwright_moves_to_an_image_host(self):
+        self.gate()
+        self.write("playwright-uses-the-image", "")
+        self.write(SPEC, "changed\n")
+        self.commit()
+        self.assertEqual(self.gate(), [REPEATS] * 4)
+
+    def test_a_pass_through_playwright_counts_only_with_the_pass_that_ran_the_tests(self):
+        self.gate()
+        self.assertEqual(self.cached(), {"playwright", "webkit-repeats"})
+        self.assertEqual(self.gate("--only", "webkit-repeats"), [0] * 4)
+        for entry in (self.root.parent / ".cache/baukit/gate-results").rglob("playwright-*.json"):
+            entry.unlink()
+        self.write("playwright-uses-the-image", "")
+        self.assertEqual(self.cached(), set())
+        self.assertEqual(self.gate(), [REPEATS] * 4)
+        self.assertEqual(self.cached(), {"playwright", "webkit-repeats"})
+
+    def test_an_unrelated_change_keeps_both_passes(self):
+        self.gate()
+        self.write("docs/a.md", "text\n")
+        self.commit()
+        self.assertEqual(self.gate(), [0] * 4)
 
 
 if __name__ == "__main__":

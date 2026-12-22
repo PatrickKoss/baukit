@@ -9,6 +9,7 @@ A step appends records to the file in BAUKIT_GATE_COUNTS, one per line:
     empty REASON            the run or the manifest gives the step nothing to do
     uncounted REASON        the tool reports no number
     covered NUMBER TESTS    NUMBER of its tests did the work of a later step in this gate run
+    covered-by STEP         STEP did this step's work in this gate run
 
 Scripts write these lines themselves. `gate_counts.py` writes them from a tool's report:
 `files WHAT PATTERN...`, `lines WHAT`, `cargo-targets MANIFEST`, `junit FILE...`, `jest FILE`,
@@ -52,7 +53,8 @@ RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 SHARD = "shard"
 COVERED = "covered"
 KINDS_WITH_NUMBER = ("checked", "skipped", SHARD, COVERED)
-KINDS = (*KINDS_WITH_NUMBER, "empty", "uncounted")
+COVERED_BY = "covered-by"
+KINDS = (*KINDS_WITH_NUMBER, COVERED_BY, "empty", "uncounted")
 USAGE_EXIT = 2
 SKIPPED_TESTS = "skipped by the test run"
 UNTRACKED_DIRECTORIES = {".git", "node_modules", "target", ".quality-gate"}
@@ -79,6 +81,8 @@ class StepCounts:
     skipped: int
     detail: str
     uncounted: str | None = None
+    covered: int = 0
+    covered_by: str | None = None
 
     def describe(self) -> str:
         if self.uncounted is not None and self.checked == 0:
@@ -134,6 +138,8 @@ def summarize(records: list[Record], allowed: str | None = None) -> StepCounts:
         sum(skipped.values()),
         "; ".join(parts),
         "; ".join(uncounted) if uncounted else None,
+        sum(merged(records, COVERED).values()),
+        next(iter(merged(records, COVERED_BY)), None),
     )
 
 
@@ -148,7 +154,7 @@ def verdict(step: str, records: list[Record], allowed: str | None, settings: str
     zero = [what for what, number in checked.items() if number == 0]
     if any(record.kind == SHARD for record in records):
         return None
-    only_skipped = all(record.kind in ("skipped", COVERED) for record in records)
+    only_skipped = all(record.kind in ("skipped", COVERED, COVERED_BY) for record in records)
     if allowed is None and (zero or only_skipped):
         return (
             f"gate: {step} checked {', '.join(f'0 {what}' for what in zero) or 'nothing'}. "

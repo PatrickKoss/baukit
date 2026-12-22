@@ -187,6 +187,12 @@ has_token() {
   return 1
 }
 
+# Prints the files under these pathspecs that differ from the base of an affected run.
+changed_since_base() {
+  git diff --name-only --no-renames --merge-base "$BAUKIT_GATE_BASE" -- "$@" \
+    && git ls-files --others --exclude-standard -- "$@"
+}
+
 list_steps() {
   cat <<'STEPS'
 {% if context.backend %}openapi fast - always -
@@ -222,12 +228,12 @@ images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
 web-lint web web-build always -
-web-unit web web-lint selected -
+web-unit web web-lint selected web-e2e
 {% if not context.backend %}model-traces web web-unit{% if context.mobile %},mobile-install{% endif %} selected models
 {% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
-webkit-repeats web playwright selected -
+webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
 mobile-lint mobile mobile-typecheck always -
@@ -565,13 +571,15 @@ step_rust_tests() {
   nextest_threads=${NEXTEST_TEST_THREADS:-$(manifest_value gate.nextest-threads 8)}
   use_nextest_report
   if [ "$gate_mode" = affected ]; then
-    set --
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
-    done
-    if [ "$#" -eq 0 ]; then
-      set -- --workspace
-    fi
+    case "${BAUKIT_GATE_RUST_PACKAGES:-all}" in
+      all | none) set -- --workspace ;;
+      *)
+        set --
+        for package in $BAUKIT_GATE_RUST_PACKAGES; do
+          set -- "$@" --package "$package"
+        done
+        ;;
+    esac
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets --no-run
     start_test_postgres
     start_test_redis
@@ -764,13 +772,9 @@ verify_kani_crate() {
 step_kani() {
   set --
   for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ] && { [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ] || ! has_token backend; }; then
-      case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
-        *" $crate "*) ;;
-        *) continue ;;
-      esac
-    fi
-    set -- "$@" "$crate"
+    case " ${BAUKIT_GATE_RUST_PACKAGES:-all} " in
+      " all " | *" $crate "*) set -- "$@" "$crate" ;;
+    esac
   done
   if [ "$#" -eq 0 ]; then
     echo "quality gate: no crate to verify with kani"
@@ -1003,10 +1007,15 @@ webkit_critical_projects=webkit-desktop-critical,mobile-safari-critical
 
 step_playwright() {
   covers_repeats=false
+  narrowed=false
   set -- --config e2e/playwright.config.ts \
     --project=desktop-chromium --project=mobile-chrome \
     --project=webkit-desktop --project=mobile-safari
   if [ "$gate_mode" = affected ] && ! has_token web; then
+    playwright_setup=$(changed_since_base ':(glob)web/e2e/*')
+    [ -n "$playwright_setup" ] || narrowed=true
+  fi
+  if [ "$narrowed" = true ]; then
     grep=$(printf '%s\n' "${BAUKIT_GATE_TOKENS:-}" | tr -s ' ' '\n' | sed -n 's/^playwright:\(@.*\)$/\1/p' | paste -sd '|' -)
     if has_token web-e2e || [ -z "$grep" ]; then
       set -- "$@" --only-changed="$BAUKIT_GATE_BASE"
@@ -1038,12 +1047,12 @@ step_playwright() {
   else
     playwright_test "$@" --reporter=line,html,json
   fi
-  if [ "$gate_mode" = affected ] && ! has_token web; then
+  if [ "$narrowed" = true ]; then
     count --or-empty "no spec depends on the change" playwright "$playwright_report"
   else
     count playwright "$playwright_report"
   fi
-  if [ -d web/e2e/screenshots ] && { [ "$gate_mode" != affected ] || has_token web || has_token web-e2e; }; then
+  if [ -d web/e2e/screenshots ] && { [ "$narrowed" = false ] || has_token web-e2e; }; then
     case ${BAUKIT_GATE_SHARD:-1/1} in
       1/*) sh web/scripts/screenshots.sh ;;
     esac
@@ -1074,6 +1083,7 @@ step_webkit_repeats() {
     "$gate_log_dir/counts/playwright" "$webkit_repeats" "$webkit_critical_projects" "$@"); then
     echo "quality gate: playwright already ran the critical paths on WebKit, $covered tests with $webkit_repeats repeats"
     count empty "playwright ran them, $covered tests with $webkit_repeats repeats"
+    count covered-by playwright
     return
   fi
   set -- "$@" --project=webkit-desktop --project=mobile-safari \
@@ -1149,6 +1159,14 @@ step_mobile_unit() {
   jest_report=$gate_log_dir/counts/jest.json
   rm -f "$jest_report"
   if [ "$gate_mode" = affected ]; then
+    jest_setup=$(changed_since_base ':(glob)mobile/*' ':(glob)mobile/src/test/**' \
+      ':(glob)mobile/**/__mocks__/**' ':(exclude,glob)mobile/*.md')
+    if [ -n "$jest_setup" ]; then
+      corepack "$pnpm_package" --dir mobile exec jest \
+        --maxWorkers="$workers" --json --outputFile="$jest_report"
+      count jest "$jest_report"
+      return
+    fi
     corepack "$pnpm_package" --dir mobile exec jest --changedSince="$BAUKIT_GATE_BASE" \
       --maxWorkers="$workers" --passWithNoTests --json --outputFile="$jest_report"
     count --or-empty "no unit test depends on the change" jest "$jest_report"

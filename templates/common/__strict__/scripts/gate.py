@@ -166,6 +166,10 @@ CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
 TIERS = ("full", "release")
 DEFAULT_TIER = "full"
+RUST_PACKAGES_VARIABLE = "BAUKIT_GATE_RUST_PACKAGES"
+ALL_PACKAGES = "all"
+NO_PACKAGES = "none"
+RUST_TOKENS = frozenset({"backend", "kani", "rust-tests"})
 ONLY_REASON = "named by --only"
 # A full tier runs a release-only step when a path changed since the merge base with this ref
 # selects it.
@@ -540,6 +544,29 @@ def affected_packages(
                 chosen.add(dependent)
                 pending.append(dependent)
     return sorted(chosen)
+
+
+def rust_scope(
+    changed: list[str],
+    tokens: frozenset[str],
+    workspace: str,
+    members: dict[str, str],
+    dependents: dict[str, set[str]],
+) -> str:
+    """The crates an affected run works on: names, ALL_PACKAGES or NO_PACKAGES."""
+    if not tokens:
+        return NO_PACKAGES
+    if tokens & RUST_TOKENS:
+        return " ".join(
+            affected_packages(changed, workspace, members, dependents) or [ALL_PACKAGES]
+        )
+    in_crates = [
+        path
+        for path in changed
+        if any(path.startswith(directory + "/") for directory in members.values())
+    ]
+    packages = affected_packages(in_crates, workspace, members, dependents)
+    return " ".join(packages or [NO_PACKAGES])
 
 
 def total_memory_mb(meminfo: Path = Path("/proc/meminfo")) -> int | None:
@@ -1864,14 +1891,16 @@ def rust_packages(
     changed: list[str],
     environment: dict[str, str],
 ) -> str | None:
-    environment["BAUKIT_GATE_RUST_PACKAGES"] = ""
-    if not (
-        cargo_workspace
-        and mode == "affected"
-        and "backend" in {base_token(t) for t in selection.tokens}
-    ):
+    """State the crates of this run in the environment. Returns the plan line of an affected run."""
+    environment[RUST_PACKAGES_VARIABLE] = ALL_PACKAGES
+    if not cargo_workspace or mode != "affected":
         return None
     manifest = Path(cargo_workspace)
+    tokens = frozenset(base_token(token) for token in selection.tokens)
+    workspace = manifest.parent.as_posix()
+    if not tokens & RUST_TOKENS and not any(path.startswith(f"{workspace}/") for path in changed):
+        environment[RUST_PACKAGES_VARIABLE] = NO_PACKAGES
+        return f"rust packages: {NO_PACKAGES}"
     metadata = json.loads(
         run_process(
             [
@@ -1889,9 +1918,9 @@ def rust_packages(
         ).stdout
     )
     members, dependents = workspace_members(metadata, Path.cwd())
-    packages = affected_packages(changed, manifest.parent.as_posix(), members, dependents)
-    environment["BAUKIT_GATE_RUST_PACKAGES"] = " ".join(packages or [])
-    return "rust packages: " + (", ".join(packages) if packages else "all")
+    packages = rust_scope(changed, tokens, workspace, members, dependents)
+    environment[RUST_PACKAGES_VARIABLE] = packages
+    return f"rust packages: {packages.replace(' ', ', ')}"
 
 
 def step_nextest_threads(settings: dict) -> int:
