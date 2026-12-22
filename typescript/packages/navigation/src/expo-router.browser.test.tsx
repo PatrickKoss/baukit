@@ -24,6 +24,7 @@ const screens = {
   '/orders/gift': 'Gift',
   '/plans': 'Plans',
   '/settings': 'Settings',
+  '/help': 'Help',
 } as const;
 type Path = keyof typeof screens;
 
@@ -88,6 +89,36 @@ describe('a visit of four screens', () => {
   it('does not show a screen twice after a replace with the screen before it', async () => {
     await act('Replace with /', '/');
     await browserBack('/library');
+  });
+});
+
+describe('a replace after a cold start in a section with a stack', () => {
+  it('leaves no second entry when the user returns to the first screen', async () => {
+    await start('/library');
+    writeNote(app, 'kept');
+    await act('Open /orders/gift', '/orders/gift');
+    await act('Up', '/library');
+    expect(note(app)).toBe('kept');
+    await act('Back', '/');
+  });
+
+  it('leaves no entry for a screen that the stack of the section still holds', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    await act('Replace with /library/8', '/library/8');
+    await act('Back', '/library/7');
+    await act('Back', '/library');
+  });
+
+  it('returns to the first screen with its own parameters after a screen in between', async () => {
+    await start('/library');
+    await act('Open /plans', '/plans');
+    await act('Open /', '/');
+    press(app, 'Replace with /library?filter=open');
+    await expectScreen(app, 'Library open', '/library');
+    await browserBack('/plans');
+    await browserBack('/library');
+    expect(app.window.location.search).toBe('');
   });
 });
 
@@ -176,6 +207,15 @@ describe('useGoUp', () => {
     await act('Open /library', '/library');
     await act('Open /settings', '/settings');
     await act('Up', '/');
+  });
+
+  it('leaves a screen above the tabs for a section as the user left it', async () => {
+    await start('/library');
+    writeNote(app, 'kept');
+    await act('Open /plans', '/plans');
+    await act('Open /help', '/help');
+    await act('Up', '/library');
+    expect(note(app)).toBe('kept');
   });
 });
 

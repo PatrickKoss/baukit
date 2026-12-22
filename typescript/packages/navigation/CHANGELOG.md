@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 - `useGoUp(destination)` also works on a screen that is a tab itself, because its folder below `Tabs` has no `Stack` layout. Expo Router sends `router.dismissTo` to the tab navigator there, which ignores it, so the button did nothing and no build logged a message. `useGoUp` now replaces the screen whenever the navigator that gets the action is not a stack. `router.canDismiss()` does not tell this: it is also true because of a stack around the tabs. A product that added a nested `Stack` as a workaround can keep it.
+- `useGoUp(destination)` also reaches a destination in another tab. The tab navigator gets that action too, so the button did nothing.
+- `fullTabHistory` leaves no Back press that changes nothing when a section has its own `Stack`. After a cold start the tab history does not name the first screen of the section, because only the nested stack knows it. A `router.replace` or `useGoUp` back to that screen therefore added it a second time. The same happened when the stack of the section still held the earlier screen, also without a cold start. `fullTabHistory` now compares with the screen that the section shows.
+- After a cold start on a screen with parameters, such as `/library?filter=open`, Back returns to it with those parameters when `router.replace` opened the same screen with others. It showed the later parameters before.
 
 ## 0.51.3
 

@@ -35,6 +35,59 @@ describe('useGoUp on native', () => {
     await start('/library/7', 'Item 7');
     await press('Up', 'Library');
   });
+
+  it('leaves a screen above the tabs for a section without a stack', async () => {
+    await start('/library', 'Library');
+    await press('Open /settings', 'Settings');
+    await press('Up', 'Today');
+    expect(router.canDismiss()).toBe(false);
+    await press('Back', 'Library');
+  });
+
+  it('leaves a screen above the tabs for a section with a stack', async () => {
+    await start('/library', 'Library');
+    await press('Open /plans', 'Plans');
+    await press('Open /help', 'Help');
+    await press('Up', 'Library');
+    expect(router.canDismiss()).toBe(false);
+    await press('Back', 'Plans');
+  });
+});
+
+describe('fullTabHistory on native, after a cold start in a section with a stack', () => {
+  it('leaves no second entry when the user returns to the first screen', async () => {
+    await start('/library', 'Library');
+    await press('Open /orders/gift', 'Gift');
+    await press('Up', 'Library');
+    expect(router.canGoBack()).toBe(false);
+  });
+
+  it('leaves no entry for a screen that the stack of the section still holds', async () => {
+    await start('/library/7', 'Item 7');
+    await press('Open /plans', 'Plans');
+    await press('Replace with /library/8', 'Item 8');
+    await press('Back', 'Item 7');
+    await press('Back', 'Library');
+    expect(router.canGoBack()).toBe(false);
+  });
+
+  it('returns to the first screen with its own parameters', async () => {
+    await start('/library?filter=open', 'Library open');
+    await press('Open /plans', 'Plans');
+    await press('Replace with /library', 'Library');
+    await press('Back', 'Library open');
+    expect(router.canGoBack()).toBe(false);
+  });
+
+  it('returns to the first screen with its own parameters after a screen in between', async () => {
+    await start('/library', 'Library');
+    await press('Open /plans', 'Plans');
+    await press('Open /', 'Today');
+    await press('Replace with /library?filter=open', 'Library open');
+    await press('Back', 'Plans');
+    await press('Back', 'Library');
+    expect(router.canGoBack()).toBe(false);
+  });
 });
 
 describe('useGoUp on native, on a screen of the tabs without a stack of its own', () => {

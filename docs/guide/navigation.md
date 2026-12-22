@@ -61,20 +61,20 @@ The fallback is the screen's semantic parent. A detail screen falls back to its 
 
 In an Expo Router app, call `useGoBack(fallback)` from `@baukit/navigation/expo-router`. It returns the action for the back control and works on Android, iOS and the web, also after a reload. `baukit/no-bare-router-back` reports a `router.back()` without a fallback.
 
-A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` from the same module instead. It always arrives at that destination. When a screen below in the stack shows it, the button pops back to it, so that screen keeps its state, as Android and iOS do. Otherwise it replaces the current screen with the destination, also on a screen that is a tab itself because its folder has no `Stack` layout. `router.dismissTo` does nothing on such a screen and logs no message, so do not call it directly. A destination inside another section opens above the screen where the user left that section. `useGoUp` never follows browser history, which can lead elsewhere: a section that reopens on its last detail screen has the screen the user came from behind it, not the list. Keep `useGoBack` for a control labelled only "Back".
+A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` from the same module instead. It always arrives at that destination. When a screen below in the stack shows it, the button pops back to it, so that screen keeps its state, as Android and iOS do. Otherwise it replaces the current screen with the destination, also on a screen that is a tab itself because its folder has no `Stack` layout, and when the destination is in another tab. `router.dismissTo` does nothing in both cases and logs no message, so do not call it directly. A destination inside another section opens above the screen where the user left that section. `useGoUp` never follows browser history, which can lead elsewhere: a section that reopens on its last detail screen has the screen the user came from behind it, not the list. Keep `useGoBack` for a control labelled only "Back".
 
 ## Back in an Expo Router app
 
 Back shows the screens in the order the user saw them. These settings from the mobile template do that:
 
 - `Tabs` sets `backBehavior="fullHistory"`. Without it, Back on any tab opens the first tab. `baukit/tabs-back-behavior` requires the prop. Set it to another value when a section has a fixed parent.
-- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. Use it only with `fullHistory`.
+- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. With `fullTabHistory` the new screen takes the place of the open one, and two entries in a row never show the same screen, also after a cold start. A screen with other parameters, such as `/library?filter=open`, keeps an entry of its own. Use it only with `fullHistory`.
 - The root layout calls `useWebHistorySnapshot()`. Expo Router saves the first page of a visit before its screens exist, so browser Back built that page again without the text the user had typed. The hook saves it again once the screens are there.
 - The tab bar calls `pressSection(tabs, name)` for another section. That section opens on the screen the user left. `tabs` is the argument of `tabBar`, and `name` is the route below the tab layout. The template uses the route name as the `id` of each navigation item.
 - The layout of a nested `Stack` exports `unstable_settings = { initialRouteName }`. Back from a deep link into the section then shows its first screen.
 - A route with a parameter belongs into a `Stack`, not into `Tabs` with `href: null`. A tab exists once, so the second item replaces the first one, and Back skips it. `baukit/no-hidden-parameter-tab` reports it.
 
-The hook reads a module inside Expo Router. `expo-router.browser.test.tsx` in the package runs it against a real route tree in Chromium and WebKit. The peer range accepts only the Expo Router minor version that the test covers.
+`useWebHistorySnapshot`, `useGoUp` and `fullTabHistory` read modules inside Expo Router. `expo-router.browser.test.tsx` in the package runs them against a real route tree in Chromium and WebKit. The peer range accepts only the Expo Router minor version that the test covers.
 
 ## Scroll position
 

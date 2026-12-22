@@ -13,6 +13,7 @@ import {
 const HREFS = [
   '/',
   '/library',
+  '/library?filter=open',
   '/library/7',
   '/library/8',
   '/orders',
@@ -21,6 +22,7 @@ const HREFS = [
   '/orders/gift',
   '/plans',
   '/settings',
+  '/help',
 ] as const;
 
 function Press({ name, onPress }: { readonly name: string; readonly onPress: () => void }) {
@@ -66,9 +68,9 @@ function Item() {
   return <Screen name={`Item ${id}`} parent="/library" />;
 }
 
-function Orders() {
+function Filtered({ name }: { readonly name: string }) {
   const { filter } = useLocalSearchParams<{ filter?: string }>();
-  return <Screen name={filter === undefined ? 'Orders' : `Orders ${filter}`} />;
+  return <Screen name={filter === undefined ? name : `${name} ${filter}`} />;
 }
 
 const openOrders: Href = { pathname: '/orders', params: { filter: 'open' } };
@@ -109,9 +111,9 @@ const routes: Record<string, { default: ComponentType; unstable_settings?: objec
     default: () => <Stack screenOptions={hiddenHeader} />,
     unstable_settings: { initialRouteName: 'index' },
   },
-  './(tabs)/library/index.tsx': { default: () => <Screen name="Library" /> },
+  './(tabs)/library/index.tsx': { default: () => <Filtered name="Library" /> },
   './(tabs)/library/[id].tsx': { default: Item },
-  './(tabs)/orders/index.tsx': { default: Orders },
+  './(tabs)/orders/index.tsx': { default: () => <Filtered name="Orders" /> },
   './(tabs)/orders/history.tsx': {
     default: () => <Screen name="Order history" parent="/orders" />,
   },
@@ -119,6 +121,7 @@ const routes: Record<string, { default: ComponentType; unstable_settings?: objec
   './(tabs)/orders/gift.tsx': { default: () => <Screen name="Gift" parent="/library" /> },
   './(tabs)/plans.tsx': { default: () => <Screen name="Plans" /> },
   './settings.tsx': { default: () => <Screen name="Settings" /> },
+  './help.tsx': { default: () => <Screen name="Help" parent="/library" /> },
 };
 
 /** The route tree as `renderRouter` of `expo-router/testing-library` takes it. */
@@ -128,7 +131,7 @@ export const expoRoutes = Object.fromEntries(
 
 /**
  * Tabs with a stack inside `library`, a folder `orders` without a layout, whose screens are therefore
- * tabs themselves, and a screen above the tabs.
+ * tabs themselves, and two screens above the tabs.
  */
 export const expoTree = Object.assign((id: string): unknown => routes[id], {
   keys: () => Object.keys(routes),

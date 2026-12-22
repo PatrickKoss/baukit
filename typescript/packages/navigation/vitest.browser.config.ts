@@ -90,6 +90,7 @@ export default defineConfig({
       'expo-router/build/global-state/stateUtils.js',
       'expo-router/build/global-state/store.js',
       'expo-router/build/global-state/storeContext.js',
+      'expo-router/build/useScreens.js',
       'react-dom/client',
       'react-router',
       'react-router/dom',
