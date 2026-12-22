@@ -167,6 +167,8 @@ PARTIAL = "partial"
 # One cargo-mutants call tests at most this many mutants.
 BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
+STOP_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+POLL_SECONDS = 0.05
 # The gate stores no pass of a step that leaves this file in its log directory.
 NO_STORE_SUFFIX = ".no-store"
 STEP = "mutants"
@@ -486,12 +488,34 @@ def link_node_modules(tree: Path, wanted: set[str]) -> None:
             link.symlink_to(installed, target_is_directory=True)
 
 
+@contextlib.contextmanager
+def stop_signals_held() -> Iterator[None]:
+    """Deliver a stop signal after the block instead of inside it."""
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
+def wait_for_end(process: subprocess.Popen, ends: float | None) -> int | None:
+    """The exit status, or None when the process still runs at the time `ends`.
+
+    `Popen.wait` can keep its lock when a signal handler raises inside it, and then never sees the
+    process end.
+    """
+    while True:
+        with stop_signals_held():
+            status = process.poll()
+        if status is not None or (ends is not None and time.monotonic() >= ends):
+            return status
+        time.sleep(POLL_SECONDS)
+
+
 def interrupt(process: subprocess.Popen) -> None:
     """Make cargo-mutants stop its build or test and keep the outcomes it has written."""
     process.send_signal(signal.SIGINT)
-    try:
-        process.wait(STOP_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
+    if wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS) is None:
         process.kill()
 
 
@@ -500,8 +524,7 @@ def terminate_group(process: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(STOP_GRACE_SECONDS)
+            wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS)
         finally:
             os.killpg(process.pid, signal.SIGKILL)
 
@@ -512,14 +535,14 @@ def wait_until(
     stop: Callable[[subprocess.Popen], None] = interrupt,
 ) -> int | None:
     """The exit status, or None after stopping the process at the deadline."""
-    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
     try:
-        return process.wait(timeout)
-    except BaseException as error:
+        status = wait_for_end(process, deadline)
+    except BaseException:
         stop(process)
-        if isinstance(error, subprocess.TimeoutExpired):
-            return None
         raise
+    if status is None:
+        stop(process)
+    return status
 
 
 @dataclass

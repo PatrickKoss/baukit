@@ -111,6 +111,12 @@ class SelectionPatchTest(unittest.TestCase):
 
 
 WAIT_SECONDS = 20
+CHILD = """
+import signal, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+print("ready", flush=True)
+time.sleep(60)
+"""
 
 
 class ClosesSlowly:
@@ -125,6 +131,51 @@ class ClosesSlowly:
         gives_up = time.monotonic() + WAIT_SECONDS
         while not self.removing.exists() and time.monotonic() < gives_up:
             time.sleep(0.01)
+
+
+class StopsWhenLocked:
+    """The lock of a process. A stop signal arrives right after it is taken for the first time."""
+
+    def __init__(self, lock: contextlib.AbstractContextManager) -> None:
+        self.lock = lock
+        self.arrived = False
+
+    def acquire(self, *arguments: object) -> bool:
+        taken = self.lock.acquire(*arguments)
+        if taken and not self.arrived:
+            self.arrived = True
+            os.kill(os.getpid(), signal.SIGTERM)
+        return taken
+
+    def release(self) -> None:
+        self.lock.release()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
+class WaitTest(unittest.TestCase):
+    def test_a_stop_while_the_process_is_locked_ends_it_without_the_grace_time(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, mutants.raise_interrupt)
+        for stop, sent in (
+            (mutants.interrupt, signal.SIGINT),
+            (mutants.terminate_group, signal.SIGTERM),
+        ):
+            with self.subTest(stop=stop.__name__):
+                process = subprocess.Popen(
+                    [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, start_new_session=True
+                )
+                self.addCleanup(process.stdout.close)
+                self.addCleanup(process.kill)
+                process.stdout.readline()
+                process._waitpid_lock = StopsWhenLocked(process._waitpid_lock)
+                with self.assertRaises(KeyboardInterrupt):
+                    mutants.wait_until(process, time.monotonic() + WAIT_SECONDS, stop)
+                self.assertEqual(process.returncode, -sent)
 
 
 class SharedServerTest(unittest.TestCase):
