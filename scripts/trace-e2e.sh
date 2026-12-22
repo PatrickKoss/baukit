@@ -60,8 +60,6 @@ EXIT_REJECTED=4
 EXIT_NOT_REJECTED=5
 WAIT_SECONDS=120
 KILL_ATTEMPTS=40
-# Keycloak needs 125 s with half a core. The generated check gives up after about 80 s.
-KEYCLOAK_HEALTH_RETRIES=150
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
@@ -503,11 +501,9 @@ started_services() { traced_services | grep -v '^trace-migrate$'; }
 workers() { traced_services | grep -c '^trace-worker-' || true; }
 has_auth() { grep -q '^  keycloak:' "$FIXTURE/compose.yaml"; }
 
-keycloak_service() {
-  printf '  keycloak:\n    healthcheck:\n      retries: %s\n' "$KEYCLOAK_HEALTH_RETRIES"
-  [ "$SCENARIO" != suite-link ] \
-    || printf '    volumes:\n      - %s/keycloak/realm.json:/opt/keycloak/data/import/%s-realm.json:ro\n' \
-      "$FIXTURE-peer" "$APP-peer"
+peer_realm() {
+  printf '  keycloak:\n    volumes:\n      - %s/keycloak/realm.json:/opt/keycloak/data/import/%s-realm.json:ro\n' \
+    "$FIXTURE-peer" "$APP-peer"
 }
 
 # A revert builds from its own paths, backend-REVERT and rust-REVERT, so cargo gives its baukit crates their
@@ -565,11 +561,10 @@ prepare() {
       [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
     printf '  postgres:\n    ports: !override\n      - 127.0.0.1::5432\n'
-    ! has_auth || keycloak_service
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
     [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
     [ "$SCENARIO" != membership-cache ] || membership_hub_service
-    [ "$SCENARIO" != suite-link ] || suite_peer_services
+    [ "$SCENARIO" != suite-link ] || { peer_realm; suite_peer_services; }
   } >"$OVERRIDE"
   full_config -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" \
     | python3 "$REPO/scripts/trace_e2e_projects.py" label "$FIXTURE" >"$LABELS.part"

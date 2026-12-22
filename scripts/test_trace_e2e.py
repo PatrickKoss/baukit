@@ -458,14 +458,6 @@ class TraceE2ePlatformTest(unittest.TestCase):
         postgres = self.override("two-workers").split("  postgres:")[1]
         self.assertIn("ports: !override\n      - 127.0.0.1::5432\n", postgres)
 
-    def test_keycloak_gets_more_probes_than_the_generated_health_check(self) -> None:
-        self.assertNotIn("  keycloak:", self.override("two-workers"))
-        services = ("keycloak", *TRACED)
-        self.assertIn(
-            "  keycloak:\n    healthcheck:\n      retries: 150\n",
-            self.override("two-workers", services),
-        )
-
     def test_no_scenario_defines_a_service_twice(self) -> None:
         (self.tools.root / "tvp-app-peer").mkdir()
         built_web = self.tools.root / "tvp-app/web/dist"
@@ -477,7 +469,7 @@ class TraceE2ePlatformTest(unittest.TestCase):
             with self.subTest(scenario):
                 override = self.override(scenario, ("keycloak", *TRACED))
                 services = re.findall(r"^  (\S+):$", override, re.M)
-                self.assertIn("keycloak", services)
+                self.assertEqual("keycloak" in services, scenario == "suite-link")
                 self.assertEqual(len(services), len(set(services)), services)
 
 

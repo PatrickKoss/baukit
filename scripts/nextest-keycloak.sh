@@ -6,7 +6,7 @@
 shared_keycloak_image="quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
 shared_keycloak_admin_username="admin"
 shared_keycloak_admin_password="baukit-test-admin"
-shared_keycloak_ready_attempts=180
+shared_keycloak_ready_attempts=300
 shared_keycloak_container=
 
 # reap-test-containers.sh keeps a container while its pid label runs the executable its binary
@@ -49,8 +49,9 @@ start_shared_keycloak() {
   until curl --silent --show-error --fail --max-time 2 \
     "$base_url/realms/master/.well-known/openid-configuration" >/dev/null 2>&1; do
     attempt=$((attempt + 1))
-    if [ "$attempt" -ge "$shared_keycloak_ready_attempts" ]; then
-      echo "$1: the shared Keycloak server never became ready" >&2
+    running=$(docker inspect --format '{{.State.Running}}' "$shared_keycloak_container")
+    if [ "$running" != true ] || [ "$attempt" -ge "$shared_keycloak_ready_attempts" ]; then
+      echo "$1: the shared Keycloak server never became ready, running=$running" >&2
       docker logs "$shared_keycloak_container" >&2 || true
       return 1
     fi
