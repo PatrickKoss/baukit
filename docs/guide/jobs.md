@@ -526,8 +526,10 @@ checks that in three places:
   traced process and stops with exit 2 when it finds that text.
 - Each scenario names the events that end its traces, such as `Persist` twice for `suite-link` or one
   `Finish` for every page `sync` pulled. `closing_events` in the script lists them. Without them the run ends
-  with exit 3. The browser specs of `stack` and `delete-during-sync` run side by side with other requests, so
-  their list ends at the last event that always comes and a few later lines are not covered by it.
+  with exit 3. The browser specs of `stack` and `delete-during-sync` run side by side, so the number of their
+  events varies. After them the script pulls one more page, and in `stack` it also signs in once more. Each of
+  the two must add a line to its trace. The sink drops every line after its first error, so a line that arrives
+  proves that no earlier one is missing.
 
 Every container, network, volume and image of a run has the label `dev.baukit.trace-e2e.product` with the
 product's directory, and labels for the host and user, the directory's device and a lock file under

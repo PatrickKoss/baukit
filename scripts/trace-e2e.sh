@@ -415,6 +415,8 @@ RENDERED=$OUT/compose.rendered.json
 FAULT=$OUT/fault
 # One line for every page the script pulled.
 PULLS=$OUT/pulls
+# The lines a scenario's last requests must have written, as closing_events prints them.
+CLOSING=$OUT/closing
 SERVICE_LOGS=$OUT/traced-services.log
 HUB_ERRORS=$OUT/hub.err
 # TRACE_LOST_MESSAGE of baukit-trace, which a traced process prints when it loses an event.
@@ -536,7 +538,7 @@ lock_project() {
 prepare() {
   local services service
   lock_project
-  rm -rf "$TRACES" "$FAULT" "$PULLS" "$LABELS" "$OUT/services.log" "$OUT/test-results"
+  rm -rf "$TRACES" "$FAULT" "$PULLS" "$CLOSING" "$LABELS" "$OUT/services.log" "$OUT/test-results"
   mkdir -p "$TRACES"
   : >"$HUB_ERRORS"
   : >"$PULLS"
@@ -781,27 +783,43 @@ scenario_f05() {
   compose stop trace-worker-1 trace-worker-2 >/dev/null
 }
 
-# An access token for the `test` user of product $1's realm (default: the fixture's) through the web
-# client, from the product's own headless PKCE helper. The API accepts only tokens whose `azp` is a
-# listed client.
-sync_token() {
-  local app=${1:-$APP}
-  python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$app" "$app-web" <<'PY'
-import http.cookiejar, importlib.util, sys, urllib.request
-spec = importlib.util.spec_from_file_location("pkce_login", sys.argv[1])
+# Signs the `test` user of product $1's realm in through the web client, with the product's own headless PKCE
+# helper, and prints the access token. The API accepts only tokens whose `azp` is a listed client. With $2, the
+# URL of the API's exchange route, the code goes there as from a browser instead of to Keycloak.
+headless_login() {
+  python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$1" "$1-web" "${2:-}" <<'PY'
+import http.cookiejar, importlib.util, json, sys, urllib.parse, urllib.request
+helper_path, issuer, client_id, exchange_url = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("pkce_login", helper_path)
 helper = importlib.util.module_from_spec(spec)
 sys.modules["pkce_login"] = helper
 spec.loader.exec_module(helper)
-redirect = "http://localhost:5173/"
+origin = "http://localhost:5173"
 client = urllib.request.build_opener(
     urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy=helper.LocalDevelopmentCookiePolicy())),
-    helper.CallbackRedirectHandler(redirect),
+    helper.CallbackRedirectHandler(origin + "/"),
 )
-request = helper.LoginRequest(username="test", password="development-password", client_id=sys.argv[3],
-                              redirect_uri=redirect, scope="openid profile email")
-print(helper.login(client, helper.discover(client, sys.argv[2]), request))
+metadata = helper.discover(client, issuer)
+
+def exchange_code(opener, request):
+    grant = dict(urllib.parse.parse_qsl(request.data.decode()))
+    body = {"code": grant["code"], "codeVerifier": grant["code_verifier"], "redirectUri": grant["redirect_uri"]}
+    headers = {"content-type": "application/json", "origin": origin, "x-baukit-session": "1"}
+    with opener.open(urllib.request.Request(exchange_url, json.dumps(body).encode(), headers), timeout=20) as response:
+        return {"access_token": json.load(response)["accessToken"]}
+
+if exchange_url:
+    helper.open_json = exchange_code
+request = helper.LoginRequest(username="test", password="development-password", client_id=client_id,
+                              redirect_uri=origin + "/", scope="openid profile email")
+print(helper.login(client, metadata, request))
 PY
 }
+
+sync_token() { headless_login "${1:-$APP}"; }
+
+# Writes one SignIn to BffSessionFamily.
+browser_sign_in() { headless_login "$APP" "$API_URL/auth/session/exchange"; }
 
 # Without auth the product owns every item as one anonymous owner, so SYNC_TOKEN stays empty.
 sync_call() {
@@ -827,6 +845,35 @@ with open(sys.argv[2], "a") as log:
         log.write("%s %s %s\n" % (change["id"], change["revision"], change["deleted"]))
 print(str(page["more"]).lower())' "$cursor" "$OUT/$1.changes"
   echo "$1" >>"$PULLS"
+}
+
+events_written() {
+  { find "$TRACES" -name '*.ndjson' -exec cat {} + | grep -F "\"model\":\"$1\"" || true; } \
+    | grep -cF "\"event\":\"$2\"" || [ $? = 1 ]
+}
+
+# Runs the scenario's last request, which writes one $2 event of model $1, and demands one more line than
+# before. A sink drops every line after its first error, so this line proves that no earlier one is missing.
+closes_with() {
+  local model=$1 event=$2 written events
+  shift 2
+  written=$(events_written "$model" "$event")
+  "$@" >/dev/null
+  events=$(repeated "$event" $((written + 1)))
+  echo "$model$events" >>"$CLOSING"
+}
+
+# One more pull after the browsers are done, by a user whose account no spec erases.
+closing_pull() {
+  rm -f "$OUT"/closing.*
+  SYNC_TOKEN=$(sync_token)
+  closes_with SyncPull Finish sync_pull closing
+}
+
+scenario_stack() {
+  playwright e2e/playwright.stack.config.ts || return
+  closes_with BffSessionFamily SignIn browser_sign_in
+  closing_pull
 }
 
 report_changes() {
@@ -920,6 +967,7 @@ closing_events() {
   local worker_count pulls finishes purges
   case $SCENARIO in
     stack)
+      cat "$CLOSING"
       echo "BffSessionFamily Logout"
       echo "SyncPull Erase"
       echo "ErasureSaga EraseCommit Inline"
@@ -929,6 +977,7 @@ closing_events() {
     two-workers | worker-kill) echo "JobLease Complete" ;;
     f05) echo "JobLease Claim Claim Complete" ;;
     delete-during-sync)
+      cat "$CLOSING"
       echo "SyncPull Erase"
       echo "ErasureSaga EraseCommit Inline Claim WorkerDelete"
       echo "JobLease Complete"
@@ -1244,7 +1293,8 @@ scenario_delete_during_sync() {
   [[ $reason == "a create "* ]] || return 1
   proxy_logged "answering a bare 404 to a user deletion"
   fault_happened "$reason, and the deleter got a bare 404"
-  return "$status"
+  [ "$status" = 0 ] || return "$status"
+  closing_pull
 }
 
 # The proxy's log proves that the fault reached Keycloak's client.
@@ -1364,7 +1414,7 @@ verdict() {
 
 run_scenario() {
   case $SCENARIO in
-    stack) playwright e2e/playwright.stack.config.ts ;;
+    stack) scenario_stack ;;
     refresh-cancel) scenario_refresh_cancel ;;
     two-workers) scenario_two_workers ;;
     worker-kill) scenario_worker_kill ;;

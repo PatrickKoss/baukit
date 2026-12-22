@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -642,12 +643,46 @@ case "$*" in
     cd "$BAUKIT_TRACE_HOST_DIR"
     write_events JobLease "${FAKE_JOB_EVENTS:-Claim Claim Complete}" >database.ndjson
     mkdir -p BffSessionFamily
-    write_events BffSessionFamily "CommitStore Begin Replay" >BffSessionFamily/api-0.ndjson
+    write_events BffSessionFamily "CommitStore Begin Replay" >BffSessionFamily/replay.ndjson
     exit "${FAKE_EXPORT_STATUS:-0}"
     ;;
 esac
 """
 )
+# Plays the browser run of `stack`, which signs out, erases an account and pulls twice.
+STACK_PYTHON = f"""#!/bin/sh
+case "$1" in */loopback_relay.py) ;; *) exec {sys.executable} "$@" ;; esac
+write_events() {{
+  mkdir -p "$BAUKIT_TRACE_HOST_DIR/$1"
+  for event in $2; do
+    printf '{{"model":"%s","event":"%s"}}\\n' "$1" "$event"
+  done >>"$BAUKIT_TRACE_HOST_DIR/$1/api-0.ndjson"
+}}
+write_events BffSessionFamily "SignIn Logout"
+write_events SyncPull "Finish Erase Finish"
+write_events ErasureSaga "EraseCommit Inline"
+"""
+STACK_PKCE_HELPER = """import os
+from pathlib import Path
+from http.cookiejar import CookiePolicy
+from urllib.request import BaseHandler
+
+class LocalDevelopmentCookiePolicy(CookiePolicy): pass
+class CallbackRedirectHandler(BaseHandler):
+    def __init__(self, redirect): pass
+class LoginRequest:
+    def __init__(self, **fields): self.fields = fields
+def discover(client, issuer): return {}
+def open_json(client, request): return {"access_token": "keycloak"}
+KEYCLOAK = open_json
+def login(client, metadata, request):
+    if open_json is KEYCLOAK: return "token"
+    if "FAKE_LOST_SIGN_IN" not in os.environ:
+        trace = Path(os.environ["BAUKIT_TRACE_HOST_DIR"], "BffSessionFamily/api-0.ndjson")
+        with trace.open("a") as lines:
+            lines.write('{"model":"BffSessionFamily","event":"SignIn"}\\n')
+    return "token"
+"""
 GATE_BAUKIT = """#!/bin/sh
 printf '%s\\n' "$FAKE_COLLECT"
 exit "$FAKE_COLLECT_STATUS"
@@ -820,6 +855,24 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", FAKE_LOST_PULLS="1")
         self.assertEqual(code, 3, output)
         self.assertRegex(output, r"result=no SyncPull trace holds Finish( Finish)* in this order")
+
+    def test_the_browser_scenario_ends_with_a_line_of_every_lossy_trace(self) -> None:
+        self.tools.replace("python3", STACK_PYTHON)
+        (self.fixture / "scripts").mkdir()
+        (self.fixture / "scripts/pkce-login.py").write_text(STACK_PKCE_HELPER)
+        (self.fixture / "web/dist").mkdir(parents=True)
+        (self.fixture / "web/dist/index.html").touch()
+        models = ("JobLease", "BffSessionFamily", "SyncPull")
+        accepted = "\n".join(f"ok out/{model}/part-0.ndjson" for model in models)
+        services = ("keycloak", *TRACED)
+        code, output = self.scenario(services, accepted, 0, "stack")
+        self.assertEqual(code, 0, output)
+        code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_PULLS="1")
+        self.assertEqual(code, 3, output)
+        self.assertIn("no SyncPull trace holds Finish Finish Finish in this order", output)
+        code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_SIGN_IN="1")
+        self.assertEqual(code, 3, output)
+        self.assertIn("no BffSessionFamily trace holds SignIn SignIn in this order", output)
 
     def test_a_process_that_reports_lost_events_is_a_setup_error(self) -> None:
         accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
