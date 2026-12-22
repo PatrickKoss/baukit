@@ -53,6 +53,12 @@ fuzz() {
     --output-sanitize true
 }
 
+stop_api() {
+  trap '' HUP INT TERM
+  kill "$api_pid" 2>/dev/null || true
+  wait "$api_pid" 2>/dev/null || true
+}
+
 # Runs inside the Schemathesis container, which shares its network namespace with Keycloak, so
 # the fixture's default issuer http://localhost:8081 resolves for the backend and the login alike.
 run_inside() {
@@ -61,7 +67,7 @@ run_inside() {
   "$binaries/migrate"
   "$binaries/api" >"$report_dir/api.log" 2>&1 &
   api_pid=$!
-  trap 'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true' EXIT
+  trap stop_api EXIT
   python3 - "$ops_port" "$ready_timeout_seconds" <<'PY'
 import sys
 import time
