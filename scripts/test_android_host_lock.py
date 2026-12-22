@@ -23,6 +23,18 @@ sys.modules[SPEC.name] = HOST_LOCK
 SPEC.loader.exec_module(HOST_LOCK)
 
 
+def await_free(test, path):
+    with path.open("a") as lock:
+        deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                test.assertLess(time.monotonic(), deadline, f"{path} stays locked")
+                time.sleep(0.1)
+
+
 class AndroidHostLockTests(unittest.TestCase):
     def setUp(self):
         qa.AndroidQaTests.setUp(self)
@@ -35,8 +47,10 @@ class AndroidHostLockTests(unittest.TestCase):
     prepare_start = qa.AndroidQaTests.prepare_start
 
     def stop_owner(self):
+        """The holder of the lock works in the project until it frees the lock."""
         self.owner.kill()
         self.owner.wait()
+        await_free(self, self.root / "xdg-cache/baukit/android-emulators.lock")
 
     def android(self, project, action, **overrides):
         return self.run_script(
@@ -125,17 +139,6 @@ class HostLockCommandTests(unittest.TestCase):
         self.addCleanup(process.kill)
         return process
 
-    def await_free(self, path):
-        with path.open("a") as lock:
-            deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
-            while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    return
-                except BlockingIOError:
-                    self.assertLess(time.monotonic(), deadline, f"{path} stays locked")
-                    time.sleep(0.1)
-
     def test_an_emulator_of_a_deleted_project_that_ignores_a_polite_signal_ends(self):
         with tempfile.TemporaryDirectory() as directory:
             state = HOST_LOCK.StateDirectory(directory)
@@ -190,14 +193,14 @@ class HostLockCommandTests(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             acquired = self.acquire(self.child().pid, pass_fds=(lock.fileno(),))
         self.assertEqual(acquired.returncode, 0, acquired.stderr)
-        self.await_free(callers)
+        await_free(self, callers)
         self.assertEqual(self.release().returncode, 0)
 
     def test_a_zombie_owner_frees_the_lock(self):
         owner = self.child()
         self.assertEqual(self.acquire(owner.pid).returncode, 0)
         os.kill(owner.pid, signal.SIGKILL)
-        self.await_free(self.lock)
+        await_free(self, self.lock)
 
     def test_a_waiter_ends_with_its_owner(self):
         self.assertEqual(self.acquire(self.child().pid).returncode, 0)
