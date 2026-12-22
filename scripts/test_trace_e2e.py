@@ -59,7 +59,9 @@ FAKE_COREPACK = """#!/bin/sh
 echo "corepack $*" >>"$FAKE_LOG"
 """
 COMPOSE_CONFIG = (
-    '{"services":{"trace-api":{"environment":{"TVG__HTTP__PORT":"8180","TVG__OPS__PORT":"9190"}},'
+    '{"services":{"trace-api":{"network_mode":"service:trace-net",'
+    '"environment":{"TVG__HTTP__PORT":"8000","TVG__OPS__PORT":"9000"}},'
+    '"trace-net":{"ports":[{"target":8000,"published":"8180"},{"target":9000,"published":"9190"}]},'
     '"keycloak":{"ports":[{"target":8080,"published":"8181"}]}}}'
 )
 ANSWER_CONFIG = f"""case "$*" in *" config --format json"*) echo '{COMPOSE_CONFIG}' ;; esac
@@ -443,6 +445,7 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertIn("TVP_APP__PLATFORM_HUB__API_URL: http://localhost:8097", api)
         self.assertIn("TVP_APP__PLATFORM_HUB__IDENTITY_DOMAIN:", api)
         self.assertIn("HUB_LISTEN: 127.0.0.1:8097", hub)
+        self.assertIn("HUB_API_URL: http://localhost:8000\n", hub)
         self.assertIn("network_mode: service:trace-net", hub)
 
     def test_the_api_of_a_linked_product_gets_its_peer_in_every_scenario(self) -> None:
@@ -450,6 +453,13 @@ class TraceE2ePlatformTest(unittest.TestCase):
         (self.tools.root / "tvp-app-peer").mkdir()
         api = self.override("f05").split("  trace-api:")[1].split("  trace-worker-1:")[0]
         self.assertIn("SUITE_LINK_SETTINGS:", api)
+
+    def test_the_linked_products_reach_each_other_on_the_ports_inside_their_network(self) -> None:
+        (self.tools.root / "tvp-app-peer").mkdir()
+        override = self.override("suite-link", ("keycloak", *TRACED))
+        peer = override.split("  peer-api:")[1]
+        self.assertIn('"alpha": {"api_url": "http://localhost:8000"', peer)
+        self.assertIn("- 127.0.0.1:8198:8198\n", override)
 
     def test_other_scenarios_keep_the_api_standalone(self) -> None:
         self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
@@ -529,6 +539,23 @@ class TraceE2eImagesTest(unittest.TestCase):
             self.assertEqual(spec["args"]["BAUKIT_DESTINATION"], str(ROOT / "rust"))
             self.assertNotIn("cache-from", spec)
             self.assertNotIn("cache-to", spec)
+
+    def test_a_stopped_image_build_removes_its_bake_file(self) -> None:
+        fixture = self.tools.root / "tvb"
+        fixture.mkdir()
+        bake_files = self.tools.root / "bake-files"
+        bake_files.mkdir()
+        self.tools.replace("rsync", "#!/bin/sh\n")
+        self.tools.replace("docker", "#!/bin/sh\nexec /bin/sleep 60\n")
+        env = self.tools.env(TMPDIR=str(bake_files))
+        for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum):
+                command = ["bash", str(SCRIPT), "images", str(fixture), "repo/x", "local"]
+                with start_process(command, env=env, start_new_session=True) as process:
+                    wait_for(lambda: list(bake_files.iterdir()))
+                    os.killpg(process.pid, signum)
+                    self.assertEqual(process.wait(timeout=30), 128 + signum)
+                self.assertEqual(list(bake_files.iterdir()), [])
 
     def test_images_shares_one_buildkit_cache_scope_across_targets(self) -> None:
         _, gha_bake = self.run_bake(
@@ -697,6 +724,15 @@ def login(client, metadata, request):
 GATE_BAUKIT = """#!/bin/sh
 printf '%s\\n' "$FAKE_COLLECT"
 exit "$FAKE_COLLECT_STATUS"
+"""
+
+
+SIGNALLED_DOWN = """import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+os.killpg(os.getpgid(os.getppid()), signal.SIGTERM)
+time.sleep(0.2)
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write("removed\\n")
 """
 
 
@@ -930,7 +966,7 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
                 return False
         return True
 
-    def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
+    def terminated_run(self) -> None:
         self.tools.replace("sleep", '#!/bin/sh\necho $$ >"$FAKE_LOG.pid"\nexec /bin/sleep 60\n')
         write_compose(self.fixture)
         env = self.tools.env(BAUKIT_BIN=str(self.tools.bin / "baukit"))
@@ -943,7 +979,9 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
             "f05",
         ]
         pid_file = self.tools.root / "calls.log.pid"
-        with start_process(command, env=env, stdout=subprocess.PIPE, text=True) as process:
+        with start_process(
+            command, env=env, stdout=subprocess.PIPE, text=True, start_new_session=True
+        ) as process:
             wait_for(lambda: pid_file.exists() and pid_file.read_text().strip())
             self.assertFalse(self.project_lock_is_free())
             process.terminate()
@@ -952,8 +990,29 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         self.assertEqual(process.returncode, -signal.SIGTERM, output)
         self.assertNotIn("result=", output)
         self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())
+
+    def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
+        self.terminated_run()
         calls = [call for call in self.tools.calls() if call.startswith("docker compose ")]
         self.assertIn(" down ", calls[-1])
+
+    def test_a_second_signal_does_not_cut_off_the_cleanup(self) -> None:
+        down = self.tools.root / "down.py"
+        down.write_text(SIGNALLED_DOWN)
+        cleanup = (
+            f'[ ! -e "$FAKE_LOG.pid" ] || case "$*" in *" down "*) exec python3 {down} ;; esac\n'
+        )
+        self.tools.replace("docker", GATE_DOCKER.replace("#!/bin/sh\n", f"#!/bin/sh\n{cleanup}", 1))
+        self.terminated_run()
+        self.assertIn("removed", self.tools.calls())
+
+    def test_a_barrier_that_nobody_reads_ends_the_scenario(self) -> None:
+        self.tools.replace("mkfifo", '#!/bin/sh\nexec /usr/bin/mkfifo -m 200 "$1"\n')
+        dist = self.fixture / "web/dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").touch()
+        code, output = self.scenario(TRACED, "", 0, "delete-during-sync")
+        self.assertEqual(code, 1, output)
 
     def test_a_revert_that_goes_unnoticed_differs_from_one_without_a_trace(self) -> None:
         backend = self.fixture / "backend"

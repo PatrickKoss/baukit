@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import signal
@@ -10,9 +12,8 @@ import time
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from fixture_ports import FixturePorts
 from process_runner import start_process
 
 SCRIPT = Path(__file__).with_name("backend-profile-smoke.py")
@@ -23,6 +24,31 @@ SPEC.loader.exec_module(SMOKE)
 
 
 class BackendProfileSmokeTest(unittest.TestCase):
+    def failed_smoke(self, failing: tuple[str, ...], **patches: object) -> SystemExit:
+        """The end of a smoke whose compose commands in `failing` fail. The last command stays."""
+        self.commands: list[list[str]] = []
+
+        def run(command: list[str], **_options: object) -> CompletedProcess:
+            self.commands.append(command)
+            return CompletedProcess(
+                command, int(any(f in command for f in failing)), "sha256:a", ""
+            )
+
+        environment = {"APP__HTTP__PORT": "8088", "APP__OPS__PORT": "9098"}
+        config = {"services": {"trace-api": {"environment": environment}}}
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            (fixture / "keycloak").mkdir()
+            (fixture / "keycloak/realm.json").write_text('{"realm": "demo"}')
+            replaced = {"run_process": run, "run_to_its_end": run, "ignore_stop_signals": Mock()}
+            with (
+                patch.multiple(SMOKE, **{**replaced, **patches}),
+                patch.object(SMOKE, "compose_config", return_value=config),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                SMOKE.smoke(fixture)
+        return raised.exception
+
     def test_the_override_leaves_the_settings_of_the_product_alone(self) -> None:
         override = SMOKE.override_yaml({"backend": "sha256:a", "backend-migrate": "sha256:b"}, 8088)
         self.assertIn("127.0.0.1::8088", override)
@@ -35,26 +61,21 @@ class BackendProfileSmokeTest(unittest.TestCase):
         )
 
     def test_an_api_that_refuses_its_defaults_fails_and_leaves_no_stack(self) -> None:
-        commands = []
-
-        def run(command: list[str], **_options: object) -> CompletedProcess:
-            commands.append(command)
-            return CompletedProcess(command, int("up" in command), "sha256:a\n", "")
-
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory)
-            (fixture / "keycloak").mkdir()
-            (fixture / "keycloak/realm.json").write_text('{"realm": "demo"}')
-            with (
-                patch.object(SMOKE, "run_process", side_effect=run),
-                patch.object(SMOKE, "handle_stop_signals"),
-                patch.object(SMOKE, "fixture_ports", return_value=FixturePorts(8088, 9098, 8089)),
-                self.assertRaisesRegex(SystemExit, "does not start with its defaults"),
-            ):
-                SMOKE.smoke(fixture)
-        project = commands[-1][commands[-1].index("--project-name") + 1]
+        self.assertIn("does not start with its defaults", str(self.failed_smoke(("up",)).code))
+        project = self.commands[-1][self.commands[-1].index("--project-name") + 1]
         self.assertTrue(project.startswith("baukit-backend-profile-"))
-        self.assertIn("down", commands[-1])
+        self.assertIn("down", self.commands[-1])
+
+    def test_a_stop_signal_right_after_the_checks_still_removes_the_stack(self) -> None:
+        stopped = Mock(side_effect=SystemExit(128 + signal.SIGTERM))
+        self.assertEqual(self.failed_smoke(("up",), ignore_stop_signals=stopped).code, 143)
+        self.assertIn("down", self.commands[-1])
+
+    def test_a_stack_that_stays_does_not_hide_the_first_failure(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            failure = self.failed_smoke(("up", "down"))
+        self.assertIn("does not start with its defaults", str(failure.code))
+        self.assertIn("still there", errors.getvalue())
 
 
 FAKE_DOCKER = """#!/usr/bin/env bash
@@ -117,8 +138,8 @@ class StoppedSmokeTest(unittest.TestCase):
 
     def test_an_interrupted_removal_starts_again(self) -> None:
         results = [CompletedProcess([], 130, "canceled", ""), CompletedProcess([], 0, "", "")]
-        with patch.object(SMOKE, "run_process", side_effect=results) as run:
-            SMOKE.Stack(self.state, self.state / "override.yaml").remove()
+        with patch.object(SMOKE, "run_to_its_end", side_effect=results) as run:
+            self.assertEqual(SMOKE.Stack(self.state, self.state / "override.yaml").remove(), "")
         self.assertEqual(run.call_count, 2)
 
 

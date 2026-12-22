@@ -50,6 +50,8 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/own-session.sh
+. "$REPO/scripts/own-session.sh"
 SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves membership-cache suite-link fixture-gate"
 REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard membership-no-epoch suitelink-fresh-prepare"
 DRAIN_SECONDS=180
@@ -93,6 +95,7 @@ stop_at_a_failure() {
 }
 
 end_background_jobs() {
+  trap '' HUP INT TERM
   local running
   running=$(jobs -p)
   end_processes "$running"
@@ -257,11 +260,25 @@ copy_baukit_rust() {
   rsync -a --exclude target "$REPO/rust/" "$1/baukit-rust/"
 }
 
+remove_bake_file() {
+  trap '' HUP INT TERM
+  rm -f -- "$bake_file"
+}
+
+remove_bake_file_and_exit() {
+  remove_bake_file
+  trap - EXIT
+  exit "$1"
+}
+
 build_images() {
-  local fixture=$1 repository=$2 tag=$3 bake_file status=0
+  local fixture=$1 repository=$2 tag=$3 status=0
   copy_baukit_rust "$fixture"
   bake_file=$(mktemp "${TMPDIR:-/tmp}/trace-e2e-bake.XXXXXX.json")
-  trap 'rm -f -- "${bake_file:-}"' EXIT INT TERM
+  trap remove_bake_file EXIT
+  trap 'remove_bake_file_and_exit 129' HUP
+  trap 'remove_bake_file_and_exit 130' INT
+  trap 'remove_bake_file_and_exit 143' TERM
   python3 - "$fixture" "$repository" "$tag" "$REPO/rust" \
     "${BAUKIT_BUILDKIT_CACHE_FROM:-}" "${BAUKIT_BUILDKIT_CACHE_TO:-}" "${CARGO_BUILD_JOBS:-}" >"$bake_file" <<'PY'
 import json
@@ -333,8 +350,8 @@ json.dump({"group": {"default": {"targets": ["api", "worker", "migrate"]}}, "tar
 sys.stdout.write("\n")
 PY
   docker buildx bake --file "$bake_file" --allow="fs.read=$fixture" --load default || status=$?
-  rm -f -- "$bake_file"
-  trap - EXIT INT TERM
+  remove_bake_file
+  trap - EXIT HUP INT TERM
   return "$status"
 }
 
@@ -425,24 +442,27 @@ group_id=$(id -g)
 BAUKIT_TRACE_USER=$user_id:$group_id
 [ "$SCENARIO" = f05 ] && export BAUKIT_TRACE_WORKER_2_ID=w1
 
-compose() { docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" -f "$LABELS" --profile trace "$@"; }
+COMPOSE=(docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" -f "$LABELS" --profile trace)
+compose() { "${COMPOSE[@]}" "$@"; }
 # Every profile, so the labels reach the peer and the hub too.
 full_config() { docker compose "$@" --profile '*' config --format json; }
 
 # The host ports come from the generated product, so one generated with --port-offset runs beside
-# one with the default ports.
+# one with the default ports. The API may listen on another port inside trace-net, which only the services
+# that share its network reach.
 ports=$(python3 "$REPO/scripts/fixture_ports.py" "$FIXTURE")
-read -r API_PORT _ KEYCLOAK_PORT <<<"$ports"
+read -r API_PORT _ API_NET_PORT KEYCLOAK_PORT <<<"$ports"
 API_URL=http://localhost:$API_PORT
+API_NET_URL=http://localhost:$API_NET_PORT
 KEYCLOAK_URL=http://localhost:$KEYCLOAK_PORT
 sql() { compose exec -T postgres psql -U postgres -d "$DATABASE" -tAc "$1"; }
 
-remove_project() { compose --profile peer down -v --remove-orphans --rmi local; }
+remove_project() { in_own_session "${COMPOSE[@]}" --profile peer down -v --remove-orphans --rmi local; }
 
 cleanup() {
   [ ! -f "$LABELS" ] || remove_project >"$OUT/down.log" 2>&1 \
     || echo "could not remove the Compose project $PROJECT, see $OUT/down.log" >&2
-  bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
+  in_own_session bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
 }
 
 # The API reaches Keycloak through scripts/idp_delay_proxy.py, which holds Keycloak's answer to the first
@@ -1107,7 +1127,7 @@ membership_cache_api() {
 membership_hub_service() {
   printf '  trace-hub:\n    profiles: [trace-hub]\n    image: %s\n    user: "%s"\n' "$MEMBERSHIP_HUB_IMAGE" "$BAUKIT_TRACE_USER"
   printf '    network_mode: service:trace-net\n    entrypoint: [/hub]\n    environment:\n'
-  printf '      HUB_LISTEN: 127.0.0.1:%s\n      HUB_API_URL: %s\n' "$MEMBERSHIP_HUB_PORT" "$API_URL"
+  printf '      HUB_LISTEN: 127.0.0.1:%s\n      HUB_API_URL: %s\n' "$MEMBERSHIP_HUB_PORT" "$API_NET_URL"
   printf '      HUB_RECEIVER_SECRET: %s\n      HUB_SOURCE_APP: %s\n' "$SUITE_HUB_SECRET" "$SUITE_HUB_SOURCE"
   printf '      HUB_DATABASE_URL: postgres://postgres:postgres@postgres:5432/%s\n' "$DATABASE"
   printf '      HUB_USER_TOKEN:\n      BAUKIT_TRACE_DIR: /traces\n    volumes:\n'
@@ -1175,7 +1195,7 @@ suite_peer_services() {
   printf '      %s__DATABASE__URL: %s\n      %s__RATE_LIMIT__REDIS_URL: redis://redis:6379/1\n' "$prefix" "$database" "$prefix"
   printf '      %s__HTTP__BIND_ADDRESS: 0.0.0.0\n      %s__HTTP__PORT: "%s"\n' "$prefix" "$prefix" "$SUITE_PEER_PORT"
   printf '      %s__OPS__PORT: "%s"\n' "$prefix" "$SUITE_PEER_OPS_PORT"
-  suite_link_settings beta "$SUITE_PEER_URL" alpha "$API_URL"
+  suite_link_settings beta "$SUITE_PEER_URL" alpha "$API_NET_URL"
 }
 
 suite_peer_sql() { compose exec -T postgres psql -U postgres -d "${DATABASE}_peer" -qtAc "$1"; }
@@ -1201,7 +1221,7 @@ scenario_suite_link() {
   compose up -d --no-deps --wait peer-api || { compose logs --no-color peer-api | tail -20 >&2; return 1; }
   ALPHA_TOKEN=$(sync_token)
   BETA_TOKEN=$(sync_token "$APP-peer")
-  export ALPHA_TOKEN BETA_TOKEN ALPHA_URL=$API_URL BETA_URL=$SUITE_PEER_URL
+  export ALPHA_TOKEN BETA_TOKEN ALPHA_URL=$API_URL ALPHA_NET_URL=$API_NET_URL BETA_URL=$SUITE_PEER_URL
   python3 "$REPO/scripts/suite_link_e2e.py" authorize "$OUT/link.json"
   suite_link_barrier &
   barrier=$!
@@ -1235,8 +1255,8 @@ erase_barrier_hold() {
        FOR EACH STATEMENT EXECUTE FUNCTION trace_e2e_erase_barrier()" >/dev/null
   rm -f "$OUT/barrier.fifo"
   mkfifo "$OUT/barrier.fifo"
-  compose exec -T postgres psql -U postgres -d "$DATABASE" -q <"$OUT/barrier.fifo" >"$OUT/barrier.log" 2>&1 &
-  exec 7>"$OUT/barrier.fifo"
+  exec 7<>"$OUT/barrier.fifo"
+  compose exec -T postgres psql -U postgres -d "$DATABASE" -q <"$OUT/barrier.fifo" >"$OUT/barrier.log" 2>&1 7>&- &
   echo "SELECT pg_advisory_lock($ERASE_BARRIER_KEY);" >&7
   wait_until "the script holds the erase barrier" sql_is "SELECT count(*) FROM pg_locks WHERE $BARRIER_LOCK AND granted" 1
 }
@@ -1447,6 +1467,7 @@ decided=
 # project that cleanup removes.
 on_exit() {
   local status=$? running
+  trap '' HUP INT TERM
   running=$(descendants $$)
   end_processes "$running"
   cleanup

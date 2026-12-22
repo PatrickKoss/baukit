@@ -14,11 +14,13 @@ reap-test-containers.sh reads, for a run that was killed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -26,8 +28,9 @@ import uuid
 from http import HTTPStatus
 from pathlib import Path
 
-from fixture_ports import KEYCLOAK_CONTAINER_PORT, fixture_ports
+from fixture_ports import KEYCLOAK_CONTAINER_PORT, compose_config, listening_ports
 from process_runner import run_process
+from stop_signals import STOP_SIGNALS, end_on_stop_signals, run_to_its_end
 
 READY_TIMEOUT_SECONDS = 300
 ERASURE_TIMEOUT_SECONDS = 30
@@ -36,7 +39,6 @@ RESET_TIMEOUT_SECONDS = 60
 # stop_fixture_branches sends KILL after 10 s.
 STOP_TIMEOUT_SECONDS = 1
 REMOVE_ATTEMPTS = 3
-STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 STACK_SERVICES = ("postgres", "redis", "keycloak", "trace-net", "backend-migrate", "backend")
 UPSTREAM_RESET = Path(__file__).with_name("UpstreamReset.java")
 RESET_COMMAND = """
@@ -104,25 +106,24 @@ class Stack:
     def run(self, *arguments: str, **options):
         return run_process([*self.command, *arguments], **options)
 
-    def remove(self) -> None:
-        """Removes the stack without the caller's output, whose reader may be gone.
+    def remove(self) -> str:
+        """Removes the stack and returns why it is still there, or an empty string.
 
-        A stop signal can reach docker compose too, so an interrupted removal starts again.
+        It keeps the output of docker compose, because the reader of the caller's may be gone.
         """
+        down = [*self.command, "down", "--volumes", "--remove-orphans"]
+        output = ""
         for _ in range(REMOVE_ATTEMPTS):
-            removed = self.run(
-                "down",
-                "--volumes",
-                "--remove-orphans",
-                "--timeout",
-                str(STOP_TIMEOUT_SECONDS),
+            removed = run_to_its_end(
+                [*down, "--timeout", str(STOP_TIMEOUT_SECONDS)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
             )
             if not removed.returncode:
-                return
-        raise SystemExit(f"the backend profile stack is still there: {removed.stdout}")
+                return ""
+            output = removed.stdout
+        return f"the backend profile stack is still there: {output}"
 
     def address(self, service: str, port: int) -> str:
         output = self.run(
@@ -202,50 +203,58 @@ def check_upstream_reset(stack: Stack) -> None:
     )
 
 
+def check_stack(stack: Stack, api_port: int, realm: str) -> None:
+    started = stack.run(
+        "up", "--detach", "--wait", "--wait-timeout", str(READY_TIMEOUT_SECONDS), "backend"
+    )
+    if started.returncode:
+        stack.run("logs", "--tail", "50", "backend", "backend-migrate", "trace-net")
+        raise SystemExit("the backend profile does not start with its defaults")
+    keycloak = stack.address("keycloak", KEYCLOAK_CONTAINER_PORT)
+    delete_test_account(keycloak, stack.address("trace-net", api_port), realm)
+    check_upstream_reset(stack)
+
+
+def ignore_stop_signals() -> None:
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
+def check_and_remove(stack: Stack, api_port: int, realm: str) -> None:
+    """Checks the stack and removes it on every way out. The first failure is the one it raises.
+
+    The inner `finally` may still raise for a stop signal, so the removal is outside of it.
+    """
+    try:
+        try:
+            check_stack(stack, api_port, realm)
+        finally:
+            ignore_stop_signals()
+    except BaseException:
+        if left := stack.remove():
+            with contextlib.suppress(OSError):
+                print(left, file=sys.stderr, flush=True)
+        raise
+    if left := stack.remove():
+        raise SystemExit(left)
+
+
 def smoke(fixture: Path) -> None:
     realm = json.loads((fixture / "keycloak/realm.json").read_text())["realm"]
     images = {
         "backend": image_id(f"{fixture.name}-api:image-smoke"),
         "backend-migrate": image_id(f"{fixture.name}-migrate:image-smoke"),
     }
-    api_port = fixture_ports(fixture).api
+    api_port, _ = listening_ports(compose_config(fixture))
     with tempfile.TemporaryDirectory(prefix="baukit-backend-profile-") as temporary:
         override = Path(temporary) / "compose.yaml"
         override.write_text(override_yaml(images, api_port))
-        stack = Stack(fixture, override)
-        try:
-            started = stack.run(
-                "up",
-                "--detach",
-                "--wait",
-                "--wait-timeout",
-                str(READY_TIMEOUT_SECONDS),
-                "backend",
-            )
-            if started.returncode:
-                stack.run("logs", "--tail", "50", "backend", "backend-migrate", "trace-net")
-                raise SystemExit("the backend profile does not start with its defaults")
-            keycloak = stack.address("keycloak", KEYCLOAK_CONTAINER_PORT)
-            delete_test_account(keycloak, stack.address("trace-net", api_port), realm)
-            check_upstream_reset(stack)
-        finally:
-            handle_stop_signals(signal.SIG_IGN)
-            stack.remove()
+        check_and_remove(Stack(fixture, override), api_port, realm)
     print("backend profile: the api starts with its defaults and deletes an account", flush=True)
 
 
-def handle_stop_signals(handler) -> None:
-    for signum in STOP_SIGNALS:
-        signal.signal(signum, handler)
-
-
-def stop_on_signal(signum: int, _frame) -> None:
-    handle_stop_signals(signal.SIG_IGN)
-    raise SystemExit(128 + signum)
-
-
 def main() -> None:
-    handle_stop_signals(stop_on_signal)
+    end_on_stop_signals()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     smoke(parser.parse_args().fixture.resolve())
