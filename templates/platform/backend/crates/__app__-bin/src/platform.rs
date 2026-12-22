@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use axum::Router;
 {% if context.auth_enabled %}use baukit_erasure::PostgresErasureStore;
+{% else %}use baukit_runtime::{LoopSpec, RestartPolicy, ShutdownToken, TaskSupervisor, supervised_loop};
 {% endif %}use baukit_suite::platform::{
     EitherHandler, EntitlementEventHandler, EntitlementSource, Entitlements,
     PostgresEntitlementCache, PostgresPlatformInbox,
 };
 {% if context.auth_enabled %}use baukit_suite::platform::{MembershipEvictionHandler, MembershipTrace};
-{% endif %}{% if not context.auth_enabled %}use baukit_telemetry::tracing::Instrument as _;
 {% endif %}use sqlx::PgPool;
 
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::HubErasureCompletions;
@@ -25,10 +25,12 @@ use {{ context.app_crate }}_services::LoggingPlatformEvents;
 
 use crate::ProductConfig;
 {% if not context.auth_enabled %}
+const ERASURE_REPORTS: &str = "platform_erasure_reports";
 const ERASURE_REPORT_BATCH: u32 = 100;
 /// Erased-subject fences outlive the receipt replay window.
 const ERASURE_FENCE_DAYS: i64 = 30;
 const ERASURE_FENCE_PURGE_BATCH: u32 = 1000;
+const ERASURE_REPORT_RESTARTS: usize = 3;
 pub const ERASURE_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 {% endif %}
 pub type ProductEntitlements<S = HubTicketSource> = Entitlements<PostgresEntitlementCache, S>;
@@ -158,30 +160,42 @@ pub async fn purge_erasure_fences(
     }
 }
 
-/// Starts the hub erasure reporter in hub mode. Standalone mode receives no erasure requests,
+/// Starts the hub erasure reporter in hub mode, and starts it again after a panic. Standalone mode receives no erasure requests,
 /// so it starts nothing.
 ///
 /// # Errors
 ///
 /// Returns an error when the hub erasure settings are invalid.
 pub fn spawn_erasure_reports(
+    tasks: &mut TaskSupervisor,
     pool: PgPool,
     config: &ProductConfig,
-    shutdown: baukit_runtime::ShutdownToken,
-) -> Result<Option<tokio::task::JoinHandle<()>>, Box<dyn std::error::Error>> {
+    shutdown: &ShutdownToken,
+) -> Result<(), Box<dyn std::error::Error>> {
     if config.platform.standalone() {
-        return Ok(None);
+        return Ok(());
     }
-    let completions = HubErasureCompletions::new(&config.platform, &config.platform_hub)?;
-    let erasures = PostgresPlatformErasures::new(pool);
-    let spec = baukit_runtime::LoopSpec::new("platform_erasure_reports", ERASURE_REPORT_INTERVAL)?;
-    let reports = async move {
-        baukit_runtime::supervised_loop(spec, &shutdown, || async {
-            report_erasures(&erasures, &completions).await?;
-            purge_erasure_fences(&erasures).await.map(|_| ())
-        })
-        .await;
+    let completions = Arc::new(HubErasureCompletions::new(
+        &config.platform,
+        &config.platform_hub,
+    )?);
+    let erasures = Arc::new(PostgresPlatformErasures::new(pool));
+    let spec = LoopSpec::new(ERASURE_REPORTS, ERASURE_REPORT_INTERVAL)?;
+    let restart = RestartPolicy::Restart {
+        max_restarts: ERASURE_REPORT_RESTARTS,
     };
-    Ok(Some(tokio::spawn(reports.in_current_span())))
+    let shutdown = shutdown.child_token();
+    tasks.spawn(ERASURE_REPORTS, restart, move || {
+        let (erasures, completions) = (Arc::clone(&erasures), Arc::clone(&completions));
+        let (spec, shutdown) = (spec.clone(), shutdown.clone());
+        async move {
+            supervised_loop(spec, &shutdown, || async {
+                report_erasures(&erasures, completions.as_ref()).await?;
+                purge_erasure_fences(&erasures).await.map(|_| ())
+            })
+            .await;
+        }
+    });
+    Ok(())
 }
 {% endif -%}
