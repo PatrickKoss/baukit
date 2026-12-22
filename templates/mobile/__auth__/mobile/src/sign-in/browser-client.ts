@@ -1,4 +1,9 @@
-{% if context.pwa and not context.web %}import type { ClearSessionOptions, OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
+{% if context.pwa and not context.web %}import type {
+  ClearSessionOptions,
+  OidcSession,
+  SessionExpiredEvent,
+  SignInOptions,
+} from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
 import { ignoreFailure } from '@baukit/async';
 
@@ -8,7 +13,8 @@ type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reas
 
 /** The calls shared by the `@baukit/auth-web` browser clients (OIDC session, Clerk, WorkOS). */
 export interface BrowserProviderClient {
-  login(): Promise<void>;
+  /** The vendor SDKs take no options. */
+  login(options?: SignInOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
@@ -120,8 +126,8 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
         if (mapped !== undefined) listener(mapped);
       }),
     accessToken,
-    signIn: async () => {
-      await provider().login();
+    signIn: async (options) => {
+      await provider().login(options);
       const token = await accessToken();
       const session = current();
       if (token === undefined || session === undefined) {

@@ -10,6 +10,7 @@
 - When another tab cleared the session during a sign-out that failed, the text says that the server did not confirm the sign-out. Before, it said "You are still signed in." next to the sign-in button.
 - A failed sign-out is forgotten when the session ends later in another way, for example in another tab. Before, the app still said that the server did not confirm the sign-out.
 - When the local account data cannot be opened, a retry button opens it again.
+- The Keycloak sign-in page opens in the light or dark mode of the app. Before, it followed the device. Copy `web/src/sign-in/provider-client.ts` and the new `web/src/sign-in/appearance.test.ts`.
 
 ### Changed
 

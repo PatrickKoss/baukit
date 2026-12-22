@@ -67,6 +67,11 @@ Work through the parts in order. The numbers run through all of them.
      set to dark shows a sign-in page with white text on white. If your own theme has colors under
      `@media (prefers-color-scheme: ...)`, they still follow the device and not the app. Look at the page in both
      modes, each on a device set to the other one.
+   - Sign-in with Keycloak in a browser: `web/src/sign-in/provider-client.ts` with the new `appearance.test.ts` next
+     to it, and in a PWA without a web app `mobile/src/sign-in/browser-client.ts` with
+     `mobile/src/web-sign-in-storage.test.ts`. Without them the sign-in page follows the device and not the mode of
+     the app. If the product has its own web client, call
+     `client.login({ stateDecoration: appearanceStateDecoration({ mode }) })` with the mode the app shows.
 4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
    osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
