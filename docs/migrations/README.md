@@ -378,7 +378,8 @@ These steps fail no check when you leave them out, except where the step says so
       plugin.
 
     Mobile apps with sign-in:
-    - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx` and `session-restore.test.tsx`.
+    - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx`, `link-query.test.tsx` and
+      `session-restore.test.tsx`.
     - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
       another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
       `rememberLaterLink`. For a link that Android reports late, `redirectPath` runs twice, first for the start
@@ -391,14 +392,17 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
-    - A late link, and a link that waited for the session, open their screen without the query. If a screen of yours
-      reads a value from the link, such as a one-time code, leave it out of `LINKABLE_ROUTES`, or keep a version of
-      your own that passes the query on. It must drop the link when the session ends, as the render does. A link to a
-      screen outside `LINKABLE_ROUTES` that Android reports in time opens with its query, as before.
+    - A late link, and a link that waited for the session, open their screen with the query of the link and without its
+      fragment. A screen that reads a one-time code from the link can be in `LINKABLE_ROUTES`. It gets the code once.
+      The app keeps the query in memory only, until the screen is open or the session ends. Do not log or store
+      `href` of `OpenedLink`.
+    - `useSignInReturn` replaces no screen before the navigator of the root layout has rendered. Until then Expo Router
+      still opens the link by itself. If your layout shows a loading screen in place of the navigator, keep
+      `useSignInReturn` above it, and do not call `router.replace` there for the link.
     - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(showsScreens)` in `AuthGate`, as in the render. Tests that mock
       `./sign-in-return` need `useLinkForOneAccount: jest.fn()`.
 
-    To check, run `corepack pnpm exec jest src/cold-link src/opened-link src/session-restore src/native-intent`
+    To check, run `corepack pnpm exec jest src/cold-link src/link-query src/opened-link src/session-restore src/native-intent`
     in `mobile/`.
 
 30. Mobile apps with sign-in: close the screens of one account before the next one sees them. When another account

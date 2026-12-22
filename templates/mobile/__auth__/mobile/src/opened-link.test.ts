@@ -1,7 +1,7 @@
 import { Linking, Platform } from 'react-native';
 
 import { redirectSystemPath } from '../app/+native-intent';
-import { consumeOpenedLink, getOpenedLink } from './opened-link';
+import { consumeOpenedLink, endOpenedLink, getOpenedLink } from './opened-link';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { registerSignInRedirector } from './sign-in/redirect-hook';
 
@@ -20,14 +20,19 @@ afterEach(() => {
 });
 
 it.each([
-  [`${PRODUCT_NAME}://workspace/items`, '/workspace/items'],
-  [`${PRODUCT_NAME}:///workspace/items/`, '/workspace/items'],
-  ['/workspace/items', '/workspace/items'],
-  ['https://app.example.test/settings#top', '/settings'],
-  [`${PRODUCT_NAME}://settings?access_token=secret`, '/settings'],
-])('keeps the route of %s without its query', (path, route) => {
+  [`${PRODUCT_NAME}://workspace/items`, '/workspace/items', ''],
+  [`${PRODUCT_NAME}:///workspace/items/`, '/workspace/items', ''],
+  ['/workspace/items', '/workspace/items', ''],
+  ['https://app.example.test/settings#top', '/settings', ''],
+  [
+    `${PRODUCT_NAME}://settings?code=one%2Btime&next=a?b#secret`,
+    '/settings',
+    '?code=one%2Btime&next=a?b',
+  ],
+  [`${PRODUCT_NAME}://settings#access_token=secret?code=one`, '/settings', ''],
+])('keeps the route and the query of %s, not its fragment', (path, route, query) => {
   redirectSystemPath({ path, initial: true });
-  expect(getOpenedLink()).toEqual({ route, missed: false });
+  expect(getOpenedLink()).toEqual({ route, href: `${route}${query}`, missed: false });
 });
 
 it.each([
@@ -56,10 +61,14 @@ it('keeps nothing of a link that the sign-in client takes', async () => {
 });
 
 it('keeps a link that the running app receives, until a newer one comes', () => {
-  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?access_token=secret`, initial: false });
-  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?code=one`, initial: false });
+  expect(getOpenedLink()).toEqual({
+    route: '/settings',
+    href: '/settings?code=one',
+    missed: false,
+  });
   redirectSystemPath({ path: `${PRODUCT_NAME}://profile`, initial: false });
-  expect(getOpenedLink()).toEqual({ route: '/profile', missed: false });
+  expect(getOpenedLink()).toEqual({ route: '/profile', href: '/profile', missed: false });
 });
 
 it.each([
@@ -68,7 +77,7 @@ it.each([
 ])('keeps the link from before when the running app receives %s', (path) => {
   redirectSystemPath({ path: `${PRODUCT_NAME}://settings`, initial: false });
   redirectSystemPath({ path, initial: false });
-  expect(getOpenedLink()).toEqual({ route: '/settings', missed: false });
+  expect(getOpenedLink()).toEqual({ route: '/settings', href: '/settings', missed: false });
 });
 
 it('keeps nothing on the web', () => {
@@ -76,4 +85,14 @@ it('keeps nothing on the web', () => {
   redirectSystemPath({ path: '/settings', initial: true });
   redirectSystemPath({ path: '/settings', initial: false });
   expect(getOpenedLink()).toBeNull();
+});
+
+it('takes a link with a new code for a new link, and the same link for the one of the last session', () => {
+  const link = `${PRODUCT_NAME}://settings?code=one`;
+  redirectSystemPath({ path: link, initial: true });
+  endOpenedLink();
+  redirectSystemPath({ path: link, initial: true });
+  expect(getOpenedLink()).toBeNull();
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?code=two`, initial: true });
+  expect(getOpenedLink()?.href).toBe('/settings?code=two');
 });
