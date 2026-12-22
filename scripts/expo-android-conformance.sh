@@ -14,6 +14,9 @@ EXPO_ANDROID_REPO="$(cd "$EXPO_ANDROID_SCRIPTS/.." && pwd)"
 EXPO_ANDROID_QA="$EXPO_ANDROID_REPO/templates/mobile/mobile/scripts/qa"
 EMULATOR_HOST_LOCK_SCRIPT="$EXPO_ANDROID_QA/android-host-lock.py"
 EMULATOR_HOST_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock"
+# The keeper of a gate looks for containers only when the file of its session is here.
+EMULATOR_CONTAINERS="${XDG_CACHE_HOME:-$HOME/.cache}/baukit/emulator-containers"
+SNAPSHOT_LOCK_SECONDS=1800
 # shellcheck source=scripts/expo-conformance.sh
 source "$EXPO_ANDROID_SCRIPTS/expo-conformance.sh"
 
@@ -48,7 +51,7 @@ expo_android_init() {
     exit 1
   fi
   emulator_pid=""
-  docker_emulator=""
+  emulator_session="${BAUKIT_GATE_EMULATOR_SESSION:-run-$$-$(date +%s%N)}"
   metro_pid=""
   trap expo_android_cleanup EXIT
 }
@@ -57,14 +60,31 @@ expo_android_init() {
 # shellcheck disable=SC2329
 expo_android_cleanup() {
   if [[ -n "$metro_pid" ]]; then kill -- "-$metro_pid" 2>/dev/null || true; fi
-  if [[ -n "$docker_emulator" ]]; then
-    docker stop "$docker_emulator" >/dev/null 2>&1 || true
+  if [[ -e "$EMULATOR_CONTAINERS/$emulator_session" ]]; then
+    # The process that holds the host lock tries again once this run ended.
+    expo_android_stop_containers "$emulator_session" || exit 1
   elif [[ -n "$emulator_pid" ]]; then
     expo_adb emu kill >/dev/null 2>&1 || true
   fi
   if [[ -n "$emulator_pid" ]]; then expo_android_reap "$emulator_pid"; fi
   python3 "$EMULATOR_HOST_LOCK_SCRIPT" release "$EMULATOR_HOST_LOCK" "$example_dir"
 }
+
+# Argument: a session.
+expo_android_stop_containers() {
+  bash "$EXPO_ANDROID_SCRIPTS/expo-android-stop.sh" /dev/null "$avd_name" "$EMULATOR_CONTAINERS/$1"
+}
+
+# The host lock is held, so whatever another run left in a container belongs to nobody.
+expo_android_stop_stale_containers() {
+  local session
+  mkdir -p "$EMULATOR_CONTAINERS"
+  for session in "$EMULATOR_CONTAINERS"/*; do
+    [[ ! -e "$session" ]] || expo_android_stop_containers "${session##*/}" || return
+  done
+}
+
+expo_android_can_use_kvm() { [[ -r /dev/kvm && -w /dev/kvm ]]; }
 
 expo_android_reap() {
   local pid="$1"
@@ -137,8 +157,9 @@ expo_android_wait_boot() {
 # Generated projects take the same lock, because every emulator on a host shares one adb server.
 expo_android_acquire_host() {
   [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" != held ]] || return 0
-  printf 'exec bash %q %q %q\n' "$EXPO_ANDROID_SCRIPTS/expo-android-stop.sh" \
-    "$artifacts/emulator.pid" "$avd_name" > "$artifacts/android-env.sh"
+  printf 'exec bash %q %q %q %q\n' "$EXPO_ANDROID_SCRIPTS/expo-android-stop.sh" \
+    "$artifacts/emulator.pid" "$avd_name" "$EMULATOR_CONTAINERS/$emulator_session" \
+    > "$artifacts/android-env.sh"
   python3 "$EMULATOR_HOST_LOCK_SCRIPT" acquire "$EMULATOR_HOST_LOCK" "$$" "$example_dir" \
     "${BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS:-3600}" "$artifacts"
 }
@@ -175,22 +196,19 @@ expo_android_boot() {
     "${guest_args[@]}"
   )
 
-  if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+  if expo_android_can_use_kvm; then
     if [[ "${BAUKIT_CONFORMANCE_WIPE:-0}" == 1 ]]; then
       emulator_args+=(-no-snapshot -wipe-data)
     elif [[ -f "$snapshot_ready" ]]; then
       emulator_args+=(-snapshot "$snapshot_name" -no-snapshot-save)
     else
       mkdir -p "$avd_dir"
-      if command -v flock >/dev/null 2>&1; then
-        exec {snapshot_lock_fd}>"$snapshot_lock"
-        flock "$snapshot_lock_fd"
-      fi
+      exec {snapshot_lock_fd}>"$snapshot_lock"
+      python3 "$EMULATOR_HOST_LOCK_SCRIPT" lock "$snapshot_lock_fd" "$snapshot_lock" \
+        "$SNAPSHOT_LOCK_SECONDS"
       if [[ -f "$snapshot_ready" ]]; then
-        if [[ -n "$snapshot_lock_fd" ]]; then
-          exec {snapshot_lock_fd}>&-
-          snapshot_lock_fd=""
-        fi
+        exec {snapshot_lock_fd}>&-
+        snapshot_lock_fd=""
         emulator_args+=(-snapshot "$snapshot_name" -no-snapshot-save)
       else
         seed_snapshot=1
@@ -213,10 +231,13 @@ expo_android_boot() {
     # Some WSL/Linux hosts expose KVM without granting the current login group
     # access. A short-lived container keeps the current uid but selects KVM's
     # gid, avoiding chmod, setfacl, group edits, or other host-system mutation.
-    docker_emulator="baukit-conformance-emulator-$$"
+    # It outlives a killed docker client, so its label tells whose it is.
+    expo_android_stop_stale_containers
+    : > "$EMULATOR_CONTAINERS/$emulator_session"
     (
       exec bash "$EXPO_ANDROID_QA/android-emulator.sh" docker run --rm \
-        --name "$docker_emulator" \
+        --name "baukit-conformance-emulator-$emulator_session" \
+        --label "baukit.emulator-session=$emulator_session" \
         --device /dev/kvm \
         --user "$(id -u):$(stat -c %g /dev/kvm)" \
         --network host \

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
+import random
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -321,10 +324,41 @@ printf 'emulator %s\\n' "$*" >> "$EVENTS"
 while [[ -f "$EVENTS" ]]; do sleep 0.1; done
 """
 
+    # A container is a file that holds its label. It outlives its client, like a real one.
+    DOCKER = """#!/usr/bin/env bash
+printf 'docker %s\\n' "$*" >> "$EVENTS"
+containers="$EVENTS.containers"
+mkdir -p "$containers"
+case "$1" in
+  run)
+    while (($#)); do
+      case "$1" in
+        --name) name="$2" ;;
+        --label) label="$2" ;;
+      esac
+      shift
+    done
+    echo "$label" > "$containers/$name"
+    while [[ -e "$containers/$name" ]]; do sleep 0.05; done
+    ;;
+  ps)
+    [[ ! -e "$EVENTS.no-daemon" ]] || exit 1
+    cd "$containers" && grep -lx "${5#label=}" * 2>/dev/null
+    exit 0
+    ;;
+  stop) [[ -e "$EVENTS.stubborn" ]] || { cd "$containers" && rm -f "${@:4}"; } ;;
+  rm) [[ -e "$EVENTS.stubborn" ]] || { cd "$containers" && rm -f "${@:3}"; } ;;
+esac
+"""
+    WITHOUT_KVM = "expo_android_can_use_kvm() { false; }\n"
+    CONTAINER_RUNS = 'until compgen -G "$EVENTS.containers/*" >/dev/null; do sleep 0.02; done\n'
+    KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
+
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self.serial = f"emulator-{2 * random.SystemRandom().randrange(6000, 7000)}"
         self.events = self.root / "events"
         self.avd = self.root / "avd/test-api-36.avd"
         self.avd.mkdir(parents=True)
@@ -333,6 +367,7 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
         for tool, body in (
             ("platform-tools/adb", self.ADB),
             ("emulator/emulator", self.EMULATOR),
+            ("bin/docker", self.DOCKER),
         ):
             path = self.root / "sdk" / tool
             path.parent.mkdir(parents=True)
@@ -340,12 +375,12 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
             path.chmod(0o755)
 
     def boot(
-        self, save_reply: str, before: str = "", after: str = "", **settings: str
+        self, save_reply: str, before: str = "", after: str = "", trap: str = "-", **settings: str
     ) -> subprocess.CompletedProcess[str]:
         self.events.unlink(missing_ok=True)
         driver = (
             'set -euo pipefail\nsource "$1"\nexpo_android_init "$2" dev.baukit.conformance\n'
-            f"trap - EXIT\n{before}expo_android_boot\n{after}"
+            f"trap {trap} EXIT\n{before}expo_android_boot\n{after}"
         )
         return run_process(
             [
@@ -358,11 +393,12 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
             ],
             env={
                 **os.environ,
+                "PATH": f"{self.root / 'sdk/bin'}:{os.environ['PATH']}",
                 "ANDROID_SDK_ROOT": str(self.root / "sdk"),
                 "ANDROID_AVD_HOME": str(self.root / "avd"),
                 "BAUKIT_ANDROID_AVD": "test-api-36",
                 "XDG_CACHE_HOME": str(self.root / "cache"),
-                "ANDROID_SERIAL": "emulator-5554",
+                "ANDROID_SERIAL": self.serial,
                 "EVENTS": str(self.events),
                 "SAVE_REPLY": save_reply,
                 **settings,
@@ -410,8 +446,73 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
         killed = self.boot("OK", after="kill -KILL $$\n")
         self.assertEqual(killed.returncode, -signal.SIGKILL)
         emulator = int((self.root / "examples/conformance/artifacts/emulator.pid").read_text())
+        self.await_free_host_lock()
+        self.assertFalse(process_running(emulator))
 
-        with (self.root / "cache/baukit/android-emulators.lock").open("a") as lock:
+    @property
+    def host_lock(self) -> Path:
+        return self.root / "cache/baukit/android-emulators.lock"
+
+    def containers(self) -> list[str]:
+        return sorted(path.name for path in Path(f"{self.events}.containers").iterdir())
+
+    def sessions(self) -> list[Path]:
+        return list((self.root / "cache/baukit/emulator-containers").iterdir())
+
+    def test_a_killed_run_frees_the_host_lock_after_its_container_stopped(self) -> None:
+        killed = self.boot("OK", self.WITHOUT_KVM, self.KILLED_WITH_CLIENT)
+        self.assertEqual(killed.returncode, -signal.SIGKILL, killed.stderr)
+        self.await_free_host_lock()
+        self.assertEqual(self.containers(), [])
+        self.assertEqual(self.sessions(), [])
+
+    def test_a_container_that_does_not_stop_keeps_the_host_lock(self) -> None:
+        stubborn = Path(f"{self.events}.stubborn")
+        stubborn.touch()
+        self.boot("OK", self.WITHOUT_KVM, self.KILLED_WITH_CLIENT)
+        deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+        while "command" not in (holder := json.loads(self.host_lock.read_text())):
+            self.assertLess(time.monotonic(), deadline, "no command is named")
+            time.sleep(0.05)
+        self.assertEqual(len(self.containers()), 1)
+        self.assertTrue(holder["command"].endswith("/artifacts/android-env.sh"), holder)
+        stubborn.unlink()
+        stop = run_process(["sh", "-c", holder["command"]], env=self.docker_environment())
+        self.assertEqual(stop.returncode, 0)
+        self.assertEqual(self.containers(), [])
+        self.host_lock.unlink()
+
+    def docker_environment(self) -> dict[str, str]:
+        path = f"{self.root / 'sdk/bin'}:{os.environ['PATH']}"
+        return {**os.environ, "PATH": path, "EVENTS": str(self.events)}
+
+    def test_a_run_in_a_gate_labels_its_container_with_the_session_of_the_gate(self) -> None:
+        in_gate = {"BAUKIT_GATE_ANDROID_HOST_LOCK": "held", "BAUKIT_GATE_EMULATOR_SESSION": "s1"}
+        self.boot("OK", self.WITHOUT_KVM, self.KILLED_WITH_CLIENT, **in_gate)
+        self.assertEqual([path.name for path in self.sessions()], ["s1"])
+        launch = next(line for line in self.events.read_text().splitlines() if "run --rm" in line)
+        self.assertIn(" --label baukit.emulator-session=s1 ", launch)
+
+        later = {**in_gate, "BAUKIT_GATE_EMULATOR_SESSION": "s2"}
+        cleanup = "expo_android_cleanup"
+        boot = self.boot("OK", self.WITHOUT_KVM, self.CONTAINER_RUNS, cleanup, **later)
+        self.assertEqual(boot.returncode, 0, boot.stderr)
+        self.assertEqual((self.containers(), self.sessions()), ([], []))
+
+    def test_a_run_fails_when_its_container_does_not_stop(self) -> None:
+        Path(f"{self.events}.stubborn").touch()
+        gate = {"BAUKIT_GATE_ANDROID_HOST_LOCK": "held", "BAUKIT_GATE_EMULATOR_SESSION": "s1"}
+        boot = self.boot(
+            "OK", self.WITHOUT_KVM, self.CONTAINER_RUNS, trap="expo_android_cleanup", **gate
+        )
+        self.assertEqual(boot.returncode, 1)
+        self.assertIn("Emulator containers still run: baukit-conformance-emulator-s1", boot.stderr)
+        self.assertEqual([path.name for path in self.sessions()], ["s1"])
+        Path(f"{self.events}.stubborn").unlink()
+        shutil.rmtree(f"{self.events}.containers")
+
+    def await_free_host_lock(self) -> None:
+        with self.host_lock.open("a") as lock:
             deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
             while True:
                 try:
@@ -420,7 +521,6 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
                 except BlockingIOError:
                     self.assertLess(time.monotonic(), deadline, "the lock stays held")
                     time.sleep(0.05)
-            self.assertFalse(process_running(emulator))
 
     def test_the_stop_command_spares_a_process_that_reused_the_pid(self) -> None:
         stranger = start_process(["sleep", "60"])
@@ -451,7 +551,7 @@ while [[ -f "$EVENTS" ]]; do sleep 0.1; done
 
         self.assertEqual(boot.returncode, 0, boot.stderr)
         launch = next(line for line in self.events.read_text().splitlines() if "-avd" in line)
-        self.assertRegex(launch, r" -ports 5554,\d+ ")
+        self.assertRegex(launch, rf" -ports {self.serial.removeprefix('emulator-')},\d+ ")
         self.assertNotIn(" -port ", launch)
 
     def test_each_memory_size_gets_its_own_snapshot(self) -> None:
