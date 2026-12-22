@@ -699,6 +699,7 @@ class DiffStepTest(unittest.TestCase):
 
     def test_an_interrupted_check_keeps_no_caught_mutant(self) -> None:
         self.plan(planned("route"), unmutated_hangs="in time")
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
         for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             with self.subTest(stop.name), self.start() as process:
                 self.wait_for(lambda: self.calls()[-1:] == ["unmutated tests hang"])

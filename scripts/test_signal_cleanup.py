@@ -37,6 +37,7 @@ PARALLEL_RUNS = 4
 EXIT_ONLY_TRAP = re.compile(
     r"\btrap\s+(['\"])\s*exit\s+\d+\s*;?\s*\1\s+[A-Z ]*\b(?:INT|TERM|HUP)\b"
 )
+BACKGROUND_SUBSHELL = re.compile(r"^( *)\($.*?^\1\) &$", re.MULTILINE | re.DOTALL)
 TRAP_CUT_OFF_BY_THE_PROMPT = re.compile(r"trap: line \d+: unexpected EOF while looking for")
 EMULATOR_SCRIPTS = {
     "templates/mobile/mobile/Makefile",
@@ -542,6 +543,7 @@ def stops(name: str) -> Iterator[Stop]:
 
 class SignalCleanupTest(unittest.TestCase):
     def test_a_signal_at_any_command_leaves_nothing(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
         with ThreadPoolExecutor(PARALLEL_RUNS) as pool:
             for name in SCRIPTS:
                 with self.subTest(name):
@@ -570,7 +572,7 @@ class SignalCleanupTest(unittest.TestCase):
             name
             for name in listed.stdout.split("\0")
             if (name.endswith((".sh", ".yaml", ".yml")) or Path(name).name.startswith("Makefile"))
-            and EXIT_ONLY_TRAP.search((ROOT / name).read_text())
+            and EXIT_ONLY_TRAP.search(BACKGROUND_SUBSHELL.sub("", (ROOT / name).read_text()))
         }
         self.assertEqual(found, EMULATOR_SCRIPTS)
 

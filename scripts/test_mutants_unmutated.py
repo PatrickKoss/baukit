@@ -175,6 +175,7 @@ class CaughtTest(UnmutatedRun):
         self.list_mutants(rust=[mutant("store")])
         (self.state / "unmutated-builds").touch()
         compiler = self.state / "compiler"
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
         for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             with self.subTest(stop.name):
                 compiler.unlink(missing_ok=True)
