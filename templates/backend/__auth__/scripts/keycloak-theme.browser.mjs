@@ -454,30 +454,6 @@ async function assertClientErrorLooksLikeServerError(page) {
   assert.equal(clientError, await errorColor(page, '#input-error-username'));
 }
 
-async function pixelColor(page, x, y) {
-  const image = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
-  return page.evaluate(async (base64) => {
-    const picture = new Image();
-    picture.src = `data:image/png;base64,${base64}`;
-    await picture.decode();
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
-    context.drawImage(picture, 0, 0);
-    return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
-  }, image.toString('base64'));
-}
-
-async function assertFocusRingIsWhole(page) {
-  await page.addStyleTag({
-    content: '#password:focus { outline: 4px solid rgb(255, 0, 255); outline-offset: 2px; }',
-  });
-  await page.locator('#password').focus();
-  const field = await page.locator('#password').boundingBox();
-  const middle = Math.round(field.y + field.height / 2);
-  const inRing = Math.round(field.x + field.width) + 4;
-  assert.deepEqual(await pixelColor(page, inRing, middle), [255, 0, 255]);
-}
-
 async function testChildOverlay(page) {
   await updateRealm({
     loginTheme: 'baukit-accessible-test',
@@ -502,7 +478,6 @@ async function testChildOverlay(page) {
   await page.locator('#kc-login').click();
   assert.equal(await page.locator('[data-baukit-client-error]').count(), 2);
   await assertClientErrorLooksLikeServerError(page);
-  await assertFocusRingIsWhole(page);
   console.log('PASS child overlay with internationalization');
 }
 

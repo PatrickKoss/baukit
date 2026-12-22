@@ -56,11 +56,6 @@ class FakeElement {
     this.ownerDocument.register(child);
   }
 
-  prepend(child) {
-    child.parentElement = this;
-    this.children.unshift(child);
-  }
-
   closest(selector) {
     let current = this;
     while (current) {
@@ -149,7 +144,6 @@ class FakeDocument {
     this.readyState = 'complete';
     this.root = new FakeElement(this, 'main');
     this.body = this.root;
-    this.head = new FakeElement(this, 'head');
     this.listeners = new Map();
   }
 

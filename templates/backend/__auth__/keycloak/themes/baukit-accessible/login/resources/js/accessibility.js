@@ -11,8 +11,6 @@
     'pf-v5-c-helper-text__item-text pf-m-error kc-feedback-text',
   ];
   const CLIENT_ERROR_TEXT_SELECTOR = '.kc-feedback-text';
-  const FOCUS_RING_ABOVE_NEIGHBOR =
-    ':where(.pf-v5-c-input-group__item, .pf-v6-c-input-group__item):where(:focus-within) { z-index: 1; }';
 
   function attributeTokens(element, name) {
     return (element.getAttribute(name) ?? '').split(/\s+/u).filter(Boolean);
@@ -234,13 +232,6 @@
     if (registration) initializeForm(registration, true);
   }
 
-  function keepFocusRingAboveNeighbor() {
-    const style = document.createElement('style');
-    style.textContent = FOCUS_RING_ABOVE_NEIGHBOR;
-    document.head.prepend(style);
-  }
-
-  keepFocusRingAboveNeighbor();
   if (document.readyState === 'loading') {
     document.addEventListener('readystatechange', initialize, { once: true });
   } else {
