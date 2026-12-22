@@ -187,6 +187,7 @@ impl<'a> Machine<'a> {
                 Completer::Done => {}
             }
         }
+        trace_event!(self.sink, model: MODEL, node: "alpha", event: "Settled", args: {}, state: {});
         Ok(())
     }
 

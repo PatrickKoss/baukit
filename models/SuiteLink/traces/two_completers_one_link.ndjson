@@ -6,3 +6,4 @@
 {"v":1,"model":"SuiteLink","seq":6,"clock":6,"node":"c1","event":"Persist","args":{"c":"c1"},"state":{"result":"Li"}}
 {"v":1,"model":"SuiteLink","seq":7,"clock":7,"node":"c2","event":"ExchangeAtA","args":{"c":"c2"},"state":{"delivered":true,"link":"Li","ok":true}}
 {"v":1,"model":"SuiteLink","seq":8,"clock":8,"node":"c2","event":"Persist","args":{"c":"c2"},"state":{"result":"Li"}}
+{"v":1,"model":"SuiteLink","seq":9,"clock":9,"node":"alpha","event":"Settled","args":{},"state":{}}
