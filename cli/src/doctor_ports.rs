@@ -444,6 +444,38 @@ pub(crate) struct ComposeService {
     network_mode: Option<String>,
     #[serde(default)]
     ports: Vec<ComposePort>,
+    #[serde(default)]
+    environment: serde_yaml_ng::Value,
+}
+
+impl ComposeService {
+    /// The value of the first variable whose name ends in `suffix`.
+    fn setting(&self, suffix: &str) -> Option<String> {
+        match &self.environment {
+            serde_yaml_ng::Value::Mapping(variables) => variables
+                .iter()
+                .find(|(name, _)| name.as_str().is_some_and(|name| name.ends_with(suffix)))
+                .and_then(|(_, value)| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| value.as_u64().map(|port| port.to_string()))
+                }),
+            serde_yaml_ng::Value::Sequence(variables) => variables
+                .iter()
+                .filter_map(|variable| variable.as_str()?.split_once('='))
+                .find(|(name, _)| name.ends_with(suffix))
+                .map(|(_, value)| value.to_owned()),
+            _ => None,
+        }
+    }
+
+    fn mappings(&self) -> impl Iterator<Item = (u16, u16)> {
+        self.ports.iter().filter_map(|port| {
+            port.literal_mapping()
+                .or_else(|| port.parameterized_default_mapping())
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -516,6 +548,18 @@ impl ComposePort {
 const POSTGRES_CONTAINER_PORT: u16 = 5432;
 const KEYCLOAK_CONTAINER_PORT: u16 = 8080;
 const REDIS_CONTAINER_PORT: u16 = 6379;
+/// The ports of baukit-config when a product sets none.
+const DEFAULT_API_PORT: u16 = 8080;
+const DEFAULT_OPS_PORT: u16 = 9090;
+/// The services of the generated compose.yaml that run the API.
+const API_SERVICES: [&str; 3] = ["api", "backend", "trace-api"];
+
+/// Resolves `<<` keys, so a setting from a shared anchor counts for each service that merges it.
+fn parse_compose(source: &str) -> Result<ComposeFile> {
+    let mut document: serde_yaml_ng::Value = serde_yaml_ng::from_str(source)?;
+    document.apply_merge()?;
+    Ok(serde_yaml_ng::from_value(document)?)
+}
 
 /// Checks compose.yaml port mappings and returns the host port Redis publishes.
 pub(crate) fn validate_compose_ports(
@@ -528,7 +572,7 @@ pub(crate) fn validate_compose_ports(
     if !path.is_file() {
         return Ok(ports.redis);
     }
-    let compose: ComposeFile = serde_yaml_ng::from_str(&crate::doctor_layout::read_text(&path)?)
+    let compose = parse_compose(&crate::doctor_layout::read_text(&path)?)
         .context("could not parse compose.yaml")?;
     let mut mappings = vec![("postgres", POSTGRES_CONTAINER_PORT, ports.postgres)];
     if uses_bundled_keycloak(root, manifest)? {
@@ -538,6 +582,7 @@ pub(crate) fn validate_compose_ports(
         mappings.push(("redis", REDIS_CONTAINER_PORT, ports.redis));
     }
     validate_declared_compose_ports(&compose, manifest, failures);
+    validate_compose_listeners(root, &compose, ports, failures)?;
     validate_offset_compose_ports(&compose, manifest, &mappings, failures);
     Ok(compose_redis_port(&compose, manifest).unwrap_or(ports.redis))
 }
@@ -580,14 +625,7 @@ fn validate_declared_compose_ports(
         let Some(service) = compose.services.get(service_name) else {
             continue;
         };
-        let actual = service
-            .ports
-            .iter()
-            .filter_map(|port| {
-                port.literal_mapping()
-                    .or_else(|| port.parameterized_default_mapping())
-            })
-            .collect::<Vec<_>>();
+        let actual = service.mappings().collect::<Vec<_>>();
         let expected = (container, mapping.host);
         if !actual.contains(&expected)
             || actual
@@ -600,6 +638,70 @@ fn validate_declared_compose_ports(
             ));
         }
     }
+}
+
+/// Checks that the API listens on the container ports that compose.yaml publishes for it. Without a
+/// setting there it listens on the port in `config/local.toml`, or else on the default of baukit-config.
+fn validate_compose_listeners(
+    root: &Path,
+    compose: &ComposeFile,
+    ports: &PortConfiguration,
+    failures: &mut Vec<String>,
+) -> Result<()> {
+    let config = root.join("config/local.toml");
+    let config: toml::Table = if config.is_file() {
+        toml::from_str(&doctor_layout::read_text(&config)?)
+            .context("could not parse config/local.toml")?
+    } else {
+        toml::Table::new()
+    };
+    let configured = |section: &str, default: u16| {
+        config
+            .get(section)
+            .and_then(|settings| settings.get("port")?.as_integer())
+            .and_then(|port| u16::try_from(port).ok())
+            .unwrap_or(default)
+    };
+    let listeners = [
+        (
+            "__HTTP__PORT",
+            ports.api,
+            configured("http", DEFAULT_API_PORT),
+        ),
+        (
+            "__OPS__PORT",
+            ports.ops,
+            configured("ops", DEFAULT_OPS_PORT),
+        ),
+    ];
+    for name in API_SERVICES {
+        let Some(service) = compose.services.get(name) else {
+            continue;
+        };
+        let publisher = publishing_service(compose, name);
+        let Some(published) = compose.services.get(publisher) else {
+            continue;
+        };
+        for (suffix, host, fallback) in listeners {
+            let Some((container, _)) = published.mappings().find(|mapping| mapping.1 == host)
+            else {
+                continue;
+            };
+            let listening = match service.setting(suffix) {
+                None => Some(fallback),
+                Some(value) => value
+                    .parse()
+                    .ok()
+                    .or_else(|| compose_parameter_default(&value)),
+            };
+            if listening.is_some_and(|port| port != container) {
+                failures.push(format!(
+                    "compose.yaml service `{name}` must set *{suffix} to {container}, the container port that `{publisher}` publishes on {host}"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_offset_compose_ports(

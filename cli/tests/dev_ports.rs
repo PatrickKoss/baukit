@@ -167,6 +167,41 @@ fn compose_services_listen_on_the_declared_container_ports() -> anyhow::Result<(
     assert!(compose.contains("- \"8080:8000\""));
     assert!(compose.contains("- \"127.0.0.1:9090:9000\""));
     doctor(&root)?;
+    for (setting, value) in [("__HTTP__PORT", 8000), ("__OPS__PORT", 9000)] {
+        for (index, service) in ["backend", "trace-api"].into_iter().enumerate() {
+            for wrong in ["", "      DEV_PORTS_PRODUCT__SETTING: \"8123\"\n"] {
+                let line = format!("      DEV_PORTS_PRODUCT{setting}: \"{value}\"\n");
+                let (start, _) = compose.match_indices(&line).nth(index).expect("setting");
+                let mut edited = compose.clone();
+                edited.replace_range(
+                    start..start + line.len(),
+                    &wrong.replace("__SETTING", setting),
+                );
+                fs::write(root.join("compose.yaml"), edited)?;
+                let error = format!("{:#}", doctor(&root).expect_err("a wrong listening port"));
+                let expected = format!("service `{service}` must set *{setting} to {value}");
+                assert!(error.contains(&expected), "{expected}: {error}");
+            }
+        }
+    }
+    let unset = compose
+        .lines()
+        .filter(|line| !line.contains("__HTTP__PORT: ") && !line.contains("__OPS__PORT: \"9000\""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(root.join("compose.yaml"), unset)?;
+    let config = root.join("config/local.toml");
+    let mut local: toml::Table = toml::from_str(&fs::read_to_string(&config)?)?;
+    for (section, port) in [("http", 8000), ("ops", 9000)] {
+        local
+            .entry(section)
+            .or_insert_with(|| toml::Table::new().into())
+            .as_table_mut()
+            .expect("a table")
+            .insert("port".to_owned(), port.into());
+    }
+    fs::write(config, toml::to_string(&local)?)?;
+    doctor(&root)?;
     Ok(())
 }
 

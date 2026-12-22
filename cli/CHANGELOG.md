@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - The auth template adds `0027_identity_erasure_cancelled_job.sql`, so new platform products get `backend/migrations/0028_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+- `baukit doctor` compares the ports the API listens on in `compose.yaml` with the container ports published for them. It fails when `backend`, `api` or `trace-api` lacks the `__HTTP__PORT` or `__OPS__PORT` that unequal `host` and `container` values need.
 
 ## [0.51.3] - 2026-12-20
 
