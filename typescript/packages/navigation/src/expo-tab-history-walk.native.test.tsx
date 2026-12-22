@@ -6,12 +6,15 @@ import { VisitModel, type Step } from './test-support/visit-model.js';
 
 const WALKS = 30;
 const STEPS = 10;
+/** A walk takes 0.15 s, and up to 0.9 s on a busy machine. Only a walk that hangs needs this long. */
+const WALK_TIMEOUT_MS = 30_000;
 
 const STARTS = ['/', '/library', '/library?filter=open', '/library/7', '/plans?q=1', '/orders'];
 const HREFS = [
   '/',
   '/library',
   '/library?filter=open',
+  '/library?q=2',
   '/library/7',
   '/library/7?q=1',
   '/library/8',
@@ -141,4 +144,5 @@ async function walk(seed: number): Promise<void> {
 it.each(Array.from({ length: WALKS }, (_, index) => index + 1))(
   'shows what the user saw, in reverse, on random walk %i',
   walk,
+  WALK_TIMEOUT_MS,
 );

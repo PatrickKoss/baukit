@@ -56,6 +56,12 @@ function Screen({ name, parent = '/' }: { readonly name: string; readonly parent
       <TextInput accessibilityLabel="Note" />
       <Press name="Back" onPress={goBack} />
       <Press name="Up" onPress={goUp} />
+      <Press
+        name="Filter q=1"
+        onPress={() => {
+          router.setParams({ q: '1' });
+        }}
+      />
       {HREFS.map((href) => (
         <View key={href}>
           <Press

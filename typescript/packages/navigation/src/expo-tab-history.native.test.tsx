@@ -1,5 +1,6 @@
 import { act, screen } from '@testing-library/react-native';
 import { router, Stack } from 'expo-router';
+import { store } from 'expo-router/build/global-state/store.js';
 
 import { press, start } from './test-support/expo-native.js';
 import { expoRoutes } from './test-support/expo-tree.js';
@@ -48,6 +49,18 @@ describe('fullTabHistory on native, after a cold start in a section with a stack
     expect(router.canGoBack()).toBe(false);
   });
 });
+
+function tabState() {
+  const tabs = store.navigationRef.getRootState().routes[0]?.state?.routes[0]?.state;
+  if (tabs?.stale !== false) throw new Error('The tabs have not mounted.');
+  return tabs;
+}
+
+/** Opens a tab with parameters that an address cannot hold. */
+const openTab = (type: 'NAVIGATE' | 'REPLACE', name: string, params: object) =>
+  act(() => {
+    store.navigationRef.dispatch({ type, target: tabState().key, payload: { name, params } });
+  });
 
 describe('fullTabHistory on native, on a walk through several screens', () => {
   it('opens a section whose screen got a parameter of another type', async () => {
@@ -107,6 +120,59 @@ describe('fullTabHistory on native, on a walk through several screens', () => {
     await press('Replace with /plans', 'Plans');
     await press('Open /plans?q=1', 'Plans q1');
     expect(router.canGoBack()).toBe(false);
+  });
+
+  it('has no Back to a screen whose parameters have the same content', async () => {
+    await start('/', 'Today');
+    await openTab('NAVIGATE', 'plans', { filter: { tags: ['a', { id: 1 }] } });
+    await press('Open /orders', 'Orders');
+    await openTab('REPLACE', 'plans', { filter: { tags: ['a', { id: 1 }] } });
+    await press('Back', 'Today');
+  });
+
+  it('returns to a screen whose parameters had other content', async () => {
+    await start('/', 'Today');
+    await openTab('NAVIGATE', 'plans', { filter: { tags: ['a', { id: 1 }] } });
+    await press('Open /orders', 'Orders');
+    await openTab('REPLACE', 'plans', { filter: { tags: ['a', { id: 2 }] } });
+    await press('Back', 'Plans');
+    await press('Back', 'Today');
+  });
+
+  it('keeps every screen that differs when replaces led back to the section twice', async () => {
+    await start('/library', 'Library');
+    await press('Open /plans', 'Plans');
+    await press('Replace with /library', 'Library');
+    await press('Open /library?filter=open', 'Library open');
+    await press('Open /plans', 'Plans');
+    await press('Replace with /library?filter=open', 'Library open');
+    await press('Back', 'Library');
+    expect(router.canGoBack()).toBe(false);
+  });
+
+  it('keeps the first screen when replaces led back to it twice and away twice', async () => {
+    await start('/', 'Today');
+    await press('Open /plans', 'Plans');
+    await press('Replace with /', 'Today');
+    await press('Open /plans', 'Plans');
+    await press('Replace with /', 'Today');
+    await press('Replace with /orders', 'Orders');
+    await press('Back', 'Today');
+    await press('Replace with /plans', 'Plans');
+    await press('Back', 'Today');
+    expect(router.canGoBack()).toBe(false);
+  });
+
+  it('does not grow when the user returns to the same screen again and again', async () => {
+    await start('/library', 'Library');
+    const size = () => JSON.stringify(tabState().history).length;
+    const sizes: number[] = [];
+    for (let round = 0; round < 4; round += 1) {
+      await press('Open /plans', 'Plans');
+      await press('Replace with /library', 'Library');
+      sizes.push(size());
+    }
+    expect(sizes.at(-1)).toBe(sizes[1]);
   });
 
   it('follows the identity that the app gives its screens', async () => {

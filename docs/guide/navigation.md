@@ -65,7 +65,7 @@ A button whose label names its destination, such as "Back to items", calls `useG
 
 ## Back in an Expo Router app
 
-Back shows the screens in the order the user saw them. These settings from the mobile template do that:
+Back shows the screens in the order the user saw them, with one limit. As in plain Expo Router, a `router.replace` out of a section also drops the screens that the section's `Stack` still holds from that order. These settings from the mobile template do that:
 
 - `Tabs` sets `backBehavior="fullHistory"`. Without it, Back on any tab opens the first tab. `baukit/tabs-back-behavior` requires the prop. Set it to another value when a section has a fixed parent.
 - `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. With `fullTabHistory` the new screen takes the place of the open one. Back between tabs skips an entry with the same screen and parameters as the open one. When only such entries are left, `router.canGoBack()` returns false. A section opened with other parameters, such as `/library?filter=open`, gets an entry of its own, and Back restores the parameters of the entry before. A nested `Stack` handles Back before the tabs do, so a screen pushed twice there shows twice. Use `fullTabHistory` only with `fullHistory`.

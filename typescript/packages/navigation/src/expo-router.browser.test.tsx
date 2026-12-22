@@ -155,6 +155,22 @@ describe('a replace that opens a section again', () => {
     await browserBack('/library/7');
   });
 
+  it('keeps the entry of another screen of the same section', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    await act('Replace with /library/8', '/library/8');
+    await browserBack('/library/7');
+  });
+
+  it('leaves no entry for a screen that got its earlier parameters again', async () => {
+    await startAt('/plans?q=1', 'Plans q1', '/plans');
+    await act('Open /', '/');
+    await act('Replace with /plans', '/plans');
+    press(app, 'Filter q=1');
+    await expectScreen(app, 'Plans q1', '/plans');
+    await expect.poll(entry).toBe(0);
+  });
+
   it('leaves no entry for a screen that opened again in place', async () => {
     await startAt('/plans?q=1', 'Plans q1', '/plans');
     await act('Open /', '/');
