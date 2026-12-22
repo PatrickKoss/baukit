@@ -55,6 +55,7 @@ class Mutant:
     file: str
     old: str
     new: str
+    config: str | None = None
 
 
 @dataclass(frozen=True)
@@ -358,7 +359,8 @@ def header_errors(proof: Proof, root: Path) -> list[str]:
 ARTIFACT_PLAN_ID = re.compile(r"^(?P<id>[MS]-\d{2,})\b")
 ARTIFACT_GUARDS = re.compile(r"^Guards: (?P<path>[\w.-]+(?:/[\w.-]+)*)$")
 ARTIFACT_MUTANT = re.compile(
-    r"^Mutant: (?P<file>[\w.-]+(?:/[\w.-]+)*): `(?P<old>[^`]+)` -> `(?P<new>[^`]*)`$"
+    r"^Mutant: (?P<file>[\w.-]+(?:/[\w.-]+)*): `(?P<old>[^`]+)` -> `(?P<new>[^`]*)`"
+    r"(?: with (?P<config>[\w.-]+))?$"
 )
 TLA_COMMENT = re.compile(r"^\s*\\\*\s?(?P<text>.*)$")
 DOCSTRING = re.compile(r'\A(?:#[^\n]*\n)*"""(?P<body>.*?)"""', re.DOTALL)
@@ -398,11 +400,12 @@ class Artifact:
 
     M-01: or S-01: plan id at the start of a comment line of a model, or a docstring line of a check
     Guards: path/to/guarded/file-or-directory
-    Mutant: path/to/FILE: `old text` -> `new text`
+    Mutant: path/to/FILE: `old text` -> `new text` with Config
 
-    `old text` occurs exactly once in FILE, not counting `Mutant:` lines. `MODEL_LINES` is the
-    grammar of the lines that only a model has. It covers their syntax, not whether a named
-    variable, action or set exists.
+    `old text` occurs exactly once in FILE, not counting `Mutant:` lines. Only a model may have
+    `with Config`. It names the config in the model's directory that catches the mutant, and
+    `<Name>` is the default. `MODEL_LINES` is the grammar of the lines that only a model has. It
+    covers their syntax, not whether a named variable, action or set exists.
     """
 
     path: str
@@ -478,17 +481,32 @@ def collect_artifacts(root: Path) -> list[Artifact]:
     return [artifact(path, root) for path in artifact_files(root)]
 
 
+def locate_in_artifact(mutant: Mutant, text: str) -> list[int]:
+    """The offsets of the old text, `Mutant:` lines not counted."""
+    offsets = [found.start() for found in re.finditer(re.escape(mutant.old), text)]
+    return [
+        offset
+        for offset in offsets
+        if "Mutant: " not in text[text.rfind("\n", 0, offset) + 1 :].split("\n", 1)[0]
+    ]
+
+
 def _artifact_mutant_error(mutant: Mutant, root: Path) -> str | None:
     if mutant.old == mutant.new:
         return f"mutant `{mutant.old}` changes nothing"
     path = root / mutant.file
     if not path.is_file():
         return f"`Mutant: {mutant.file}` names no file"
-    lines = path.read_text(encoding="utf-8").split("\n")
-    count = "\n".join(line for line in lines if "Mutant: " not in line).count(mutant.old)
+    count = len(locate_in_artifact(mutant, path.read_text(encoding="utf-8")))
     if count == 1:
         return None
     return f"mutant text `{mutant.old}` occurs {count} times in {mutant.file}"
+
+
+def _config_error(config: str, path: str, root: Path) -> str | None:
+    if path.endswith(".tla") and (root / path).with_name(f"{config}.cfg").is_file():
+        return None
+    return f"`with {config}` names no config of the model"
 
 
 def _omission_error(omission: Omission, root: Path) -> str | None:
@@ -515,5 +533,10 @@ def artifact_errors(found: Artifact, root: Path) -> list[str]:
         f"`Guards: {guard}` names no file" for guard in found.guards if not (root / guard).exists()
     ]
     errors += [error for mutant in found.mutants if (error := _artifact_mutant_error(mutant, root))]
+    errors += [
+        error
+        for mutant in found.mutants
+        if mutant.config and (error := _config_error(mutant.config, found.path, root))
+    ]
     errors += [error for omitted in found.omissions if (error := _omission_error(omitted, root))]
     return [f"{found.path}: {error}" for error in errors]
