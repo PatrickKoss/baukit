@@ -4,6 +4,15 @@
   const CONTROL_SELECTOR = 'input, select, textarea';
   const REQUIRED_MARKER_SELECTOR = '.pf-v5-c-form__label-required, .pf-v6-c-form__label-required';
   const FORM_GROUP_SELECTOR = '.pf-v5-c-form__group, .pf-v6-c-form__group';
+  const CLIENT_ERROR_CLASS = 'pf-v5-c-form__helper-text';
+  const CLIENT_ERROR_INNER_CLASSES = [
+    'pf-v5-c-helper-text',
+    'pf-v5-c-helper-text__item pf-m-error',
+    'pf-v5-c-helper-text__item-text pf-m-error kc-feedback-text',
+  ];
+  const CLIENT_ERROR_TEXT_SELECTOR = '.kc-feedback-text';
+  const FOCUS_RING_ABOVE_NEIGHBOR =
+    ':where(.pf-v5-c-input-group__item, .pf-v6-c-input-group__item):where(:focus-within) { z-index: 1; }';
 
   function attributeTokens(element, name) {
     return (element.getAttribute(name) ?? '').split(/\s+/u).filter(Boolean);
@@ -96,7 +105,15 @@
     error.setAttribute('data-baukit-client-error', 'true');
     error.setAttribute('role', 'alert');
     error.setAttribute('aria-live', 'assertive');
-    error.textContent = control.validationMessage;
+    error.setAttribute('class', CLIENT_ERROR_CLASS);
+    let inner = error;
+    for (const className of CLIENT_ERROR_INNER_CLASSES) {
+      const child = document.createElement('div');
+      child.setAttribute('class', className);
+      inner.append(child);
+      inner = child;
+    }
+    inner.textContent = control.validationMessage;
 
     const group = control.closest(FORM_GROUP_SELECTOR);
     if (group) group.append(error);
@@ -111,7 +128,7 @@
 
     function showClientError() {
       const error = document.getElementById(clientErrorId(control)) ?? createClientError(control);
-      error.textContent = control.validationMessage;
+      error.querySelector(CLIENT_ERROR_TEXT_SELECTOR).textContent = control.validationMessage;
       control.setAttribute('aria-invalid', 'true');
       addAttributeToken(control, 'aria-describedby', error.id);
     }
@@ -133,12 +150,18 @@
     return { control, clearClientError, showClientError };
   }
 
-  function focusServerError(form) {
+  function nobodyMovedTheFocus() {
+    const active = document.activeElement;
+    if (!active || active === document.body) return true;
+    return active.autofocus && active.value === active.defaultValue;
+  }
+
+  function announceServerError(form) {
     const invalidControl = Array.from(form.querySelectorAll(CONTROL_SELECTOR)).find(
       (control) => isVisibleControl(control) && makeServerErrorLive(control),
     );
     if (invalidControl) {
-      invalidControl.focus();
+      if (nobodyMovedTheFocus()) invalidControl.focus();
       return;
     }
 
@@ -149,7 +172,7 @@
     alert.setAttribute('role', 'alert');
     alert.setAttribute('aria-live', 'assertive');
     alert.setAttribute('tabindex', '-1');
-    alert.focus();
+    if (nobodyMovedTheFocus()) alert.focus();
   }
 
   function initializeForm(form, registration) {
@@ -201,7 +224,7 @@
       true,
     );
 
-    focusServerError(form);
+    announceServerError(form);
   }
 
   function initialize() {
@@ -211,8 +234,15 @@
     if (registration) initializeForm(registration, true);
   }
 
+  function keepFocusRingAboveNeighbor() {
+    const style = document.createElement('style');
+    style.textContent = FOCUS_RING_ABOVE_NEIGHBOR;
+    document.head.prepend(style);
+  }
+
+  keepFocusRingAboveNeighbor();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initialize, { once: true });
+    document.addEventListener('readystatechange', initialize, { once: true });
   } else {
     initialize();
   }
