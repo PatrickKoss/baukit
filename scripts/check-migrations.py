@@ -23,6 +23,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 from process_runner import run_process
 from release_diff import git, release_below_head
@@ -37,6 +38,7 @@ READY_ATTEMPTS = 60
 READY_POLL_SECONDS = 1.0
 RESTRICT_PREFIXES = ("\\restrict ", "\\unrestrict ")
 CONTAINER_LABEL = "baukit.check-migrations=1"
+STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
 
 @dataclass(frozen=True)
@@ -253,13 +255,21 @@ def serve(plan: Plan) -> int:
     return 0
 
 
+def stop(number: int, _: object) -> NoReturn:
+    """Ends the script once; a second signal must not cut off the removal of the container."""
+    for name in STOP_SIGNALS:
+        signal.signal(name, signal.SIG_IGN)
+    sys.exit(128 + number)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("command", choices=["order", "lint", "double-apply", "serve"])
     args = parser.parse_args(argv)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    for name in STOP_SIGNALS:
+        signal.signal(name, stop)
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
     if errors:
