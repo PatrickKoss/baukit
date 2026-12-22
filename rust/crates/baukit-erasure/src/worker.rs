@@ -107,7 +107,8 @@ impl<D: IdentityAccountDeleter, S: ErasureStore> IdentityDeletionHandler<D, S> {
 impl<D, S: ErasureStore> IdentityDeletionHandler<D, S> {
     /// `Claim` and `WorkerDelete` for an attempt whose request reached the provider, in
     /// `work` when the attempt's outcome commits there. The claim is logged with the answer,
-    /// because a deferred job consumes no attempt and the model has no step for it.
+    /// because a deferral up to `WorkerConfig::max_deferrals` consumes no attempt and the model
+    /// has no step for it.
     async fn trace_attempt(
         &self,
         work: Option<&mut S::UnitOfWork>,

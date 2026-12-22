@@ -88,7 +88,8 @@ pub enum IdentityDeletionError {
     Permanent,
     /// The provider's circuit is open or its client is saturated; no request was sent.
     ///
-    /// The job runner defers the job by `retry_after` without consuming an attempt.
+    /// The job runner defers the job by `retry_after`. The first `WorkerConfig::max_deferrals`
+    /// deferrals consume no attempt, each later one does, and the last attempt fails the erasure.
     #[error("identity provider unavailable")]
     Unavailable {
         /// Time until the provider's client admits a call again.

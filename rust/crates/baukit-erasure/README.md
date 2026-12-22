@@ -234,9 +234,12 @@ credential and said nothing about the account. A 403 is permanent.
 `max_attempts` and the `WorkerConfig` delays decide how long an outage or a credential
 rotation may last. With the default delays, 100 attempts end after about 3.8 hours on
 average and after 7.6 hours at the latest. 12 attempts last 9 minutes on average.
+While the provider's circuit is open, the worker defers the job by the circuit's remaining
+time. The first `WorkerConfig::max_deferrals` deferrals, 100 by default, consume no attempt.
+Each later one does, so an outage that outlasts both ends in a failed operation.
 
-Alert on failed operations. Repair credentials or permissions, then reset the
-job's attempts and status to pending to rerun it. Never delete failed identity
+Alert on failed operations. Repair credentials or permissions, then rerun the job with
+`PostgresJobStore::requeue_failed`, which also reopens the operation. Never delete failed identity
 jobs through general retention cleanup. The fence remains active. Successful
 completion deletes the job payload in the same transaction as the receipt update.
 
