@@ -13,6 +13,10 @@ product name, in file paths as well as in crate names.
 Steps 1 to 5 keep the build and the gate green. Steps 6 to 8 change the database. Steps 9 to 18 change how the
 product behaves, and most of them fail no check when you leave them out. Steps 19 to 22 are optional.
 
+Step 9 makes `serve` in `backend/crates/<app>-bin/src/bin/api.rs` longer than the 80 lines that clippy allows. Copy
+`bind_listeners` and its call from the fresh render in the same commit, or the gate fails with `too_many_lines`.
+If clippy then names a function in `compose.rs`, copy `rate_limits` from there in the same way.
+
 1. All products: bump the pins, install the 0.51.4 CLI and skills, and
    [copy the template-owned files](../guide/upgrading.md#copy-the-template-owned-files). `baukit check` fails
    until they match. In this release they are:
@@ -223,8 +227,6 @@ product behaves, and most of them fail no check when you leave them out. Steps 1
     and `localization/en.ts` and `de.ts` differ from the fresh render, because they share the texts of the
     sign-in. The app works the same without them. Merging them keeps the next comparison
     with a render short.
-    The render also moves `bind_listeners` out of `serve` in `backend/crates/<app>-bin/src/bin/api.rs`. Copy that
-    too when clippy reports `too_many_lines` for `serve` after step 9.
 20. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
     `KEYCLOAK_BROWSER_RUNNER=<baukit>/scripts/loopback_relay.py make keycloak-theme-browser-test`, where
     `<baukit>` is a checkout of baukit 0.51.4. The browser then runs in a network of its own. This needs Linux
