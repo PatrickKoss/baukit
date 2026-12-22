@@ -5,7 +5,6 @@ import { Text } from 'react-native';
 import type { AppPreferenceRecord } from './app-preferences';
 
 const mockSetConsent = jest.fn();
-const mockInitializeI18n = jest.fn(() => Promise.resolve());
 let mockRecords: InMemoryRecordStore<AppPreferenceRecord>;
 
 jest.mock('./analytics', () => ({
@@ -20,7 +19,7 @@ jest.mock('@baukit/purchases-core/react', () => ({
   PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
 }));
 jest.mock('./localization/i18n', () => ({
-  initializeI18n: mockInitializeI18n,
+  initializeI18n: jest.fn(() => Promise.resolve()),
   supportedLocales: ['en', 'de'],
 }));
 jest.mock('expo-sqlite', () => ({
@@ -32,6 +31,7 @@ jest.mock('./record-store', () => ({
 jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
 
 import { AppShell, useAppPreferences } from './app-shell';
+import { initializeI18n } from './localization/i18n';
 
 const stored: AppPreferenceRecord = {
   id: 'device',
@@ -71,20 +71,17 @@ beforeEach(async () => {
 it.each([
   { change: 'rises', before: 1, after: 2 },
   { change: 'starts again at 0', before: 5, after: 0 },
-])(
-  'shows and applies synced preferences when the revision $change',
-  async ({ before, after }) => {
-    const view = await render(shell(before));
-    expect(await screen.findByText('en light granted')).toBeTruthy();
+])('shows and applies synced preferences when the revision $change', async ({ before, after }) => {
+  const view = await render(shell(before));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
 
-    await mockRecords.put(synced);
-    await view.rerender(shell(after));
+  await mockRecords.put(synced);
+  await view.rerender(shell(after));
 
-    expect(await screen.findByText('de dark denied')).toBeTruthy();
-    expect(mockInitializeI18n).toHaveBeenLastCalledWith('de');
-    expect(mockSetConsent).toHaveBeenLastCalledWith('denied');
-  },
-);
+  expect(await screen.findByText('de dark denied')).toBeTruthy();
+  expect(initializeI18n).toHaveBeenLastCalledWith('de');
+  expect(mockSetConsent).toHaveBeenLastCalledWith('denied');
+});
 
 it('keeps the shown preferences and reports the error when the read fails', async () => {
   const view = await render(shell(1));
