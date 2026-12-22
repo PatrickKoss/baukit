@@ -218,24 +218,28 @@ describe('SyncScheduler retry', () => {
     scheduler.stop();
   });
 
-  it('stops retrying when the app is backgrounded during the delay', async () => {
-    const environment = retryEnvironment();
-    const { run } = failingRun(5);
-    const { options } = retryOptions();
-    const scheduler = new SyncScheduler(run, environment, {
-      intervalMs: INTERVAL_MS,
-      retry: options,
-    });
+  it.each([false, true])(
+    'stops retrying when the app is backgrounded during the delay, follow-up requested: %s',
+    async (requested) => {
+      const environment = retryEnvironment();
+      const { run } = failingRun(5);
+      const { options } = retryOptions();
+      const scheduler = new SyncScheduler(run, environment, {
+        intervalMs: INTERVAL_MS,
+        retry: options,
+      });
 
-    scheduler.start();
-    await settle();
-    environment.setActive(false);
-    environment.elapseRetryDelay();
-    await settle();
+      scheduler.start();
+      await settle();
+      if (requested) void scheduler.requestFollowUp();
+      environment.setActive(false);
+      environment.elapseRetryDelay();
+      await settle();
 
-    expect(run).toHaveBeenCalledTimes(1);
-    scheduler.stop();
-  });
+      expect(run).toHaveBeenCalledTimes(1);
+      scheduler.stop();
+    },
+  );
 
   it('ends the delay without another run when scheduling stops', async () => {
     const environment = retryEnvironment();
