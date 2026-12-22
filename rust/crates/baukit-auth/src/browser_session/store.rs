@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32};
+use std::{fmt, num::NonZeroU32, sync::Arc};
 
 use baukit_core::{
     maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
@@ -9,16 +9,20 @@ use baukit_credential_vault::managed::{
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{Executor as _, PgExecutor, PgPool};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::crypto::SealedTokens;
-use pooled_transaction::PooledTransaction;
+use answers::PostgresAnswers;
+use pooled_transaction::{PooledTransaction, SILENT_BACKEND};
 use session_locks::{lock_sessions, try_lock_sessions};
 
+mod answers;
 mod pooled_transaction;
 mod session_locks;
 
+pub(super) use pooled_transaction::Backend;
 pub use session_locks::SessionErasureTarget;
 #[cfg(test)]
 pub(super) use session_locks::subject_key;
@@ -70,6 +74,24 @@ impl fmt::Debug for SessionRow {
     }
 }
 
+/// A reservation that this instance owns.
+#[derive(Clone)]
+pub struct Claim {
+    pub(crate) id: Uuid,
+    pub(crate) owner: Vec<u8>,
+    /// The expiry of the reservation while nobody challenges it.
+    pub(crate) unchallenged: Timestamp,
+}
+
+/// What the answers to challenges may use of the connections.
+#[derive(Clone)]
+pub struct AnswerShare {
+    /// Counts the answers that the database works on.
+    pub(crate) backends: Arc<Semaphore>,
+    /// Whether one connection may stay out of the pool between the answers.
+    pub(crate) keeps_connection: bool,
+}
+
 /// Which sessions a transaction works on.
 #[derive(Clone)]
 pub enum SessionAccess {
@@ -118,8 +140,33 @@ pub trait SessionStore: Send + Sync + 'static {
         access: &SessionAccess,
     ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 
+    /// The connection that answers challenges, once it is open.
+    type Answers: Send;
+
+    /// Starts to answer with that share of the connections.
+    fn answers(&self, share: AnswerShare) -> Self::Answers;
+
+    /// Withdraws the challenges of the `open` claims and deletes the `released` ones, without any
+    /// lock of a family. It returns the ids of the deleted ones. It commits without waiting for a
+    /// replica, because one that hangs would keep the owner from answering. It fails after a
+    /// second, and the server ends the statements soon when they cannot go on.
+    fn answer(
+        &self,
+        answers: &mut Self::Answers,
+        open: &[Claim],
+        released: &[Claim],
+    ) -> impl Future<Output = Result<Vec<Uuid>, sqlx::Error>> + Send;
+
+    /// Like [`Self::begin`], but the server ends the wait for the locks after a while. Dropping
+    /// the transaction without `commit` frees its connection at once and does not wait for the
+    /// database, which may hold the locks for longer. The `backend` stays taken for as long.
+    fn begin_bounded(
+        &self,
+        access: &SessionAccess,
+        backend: Backend,
+    ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
+
     /// Like [`Self::begin`], but returns `None` instead of waiting for another transaction.
-    /// Dropping the future frees its connection at once.
     fn try_begin(
         &self,
         access: &SessionAccess,
@@ -129,6 +176,28 @@ pub trait SessionStore: Send + Sync + 'static {
 impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
     type Keys = S::Keys;
     type Transaction = S::Transaction;
+    type Answers = S::Answers;
+
+    fn answers(&self, share: AnswerShare) -> Self::Answers {
+        S::answers(self, share)
+    }
+
+    fn answer(
+        &self,
+        answers: &mut Self::Answers,
+        open: &[Claim],
+        released: &[Claim],
+    ) -> impl Future<Output = Result<Vec<Uuid>, sqlx::Error>> + Send {
+        S::answer(self, answers, open, released)
+    }
+
+    fn begin_bounded(
+        &self,
+        access: &SessionAccess,
+        backend: Backend,
+    ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
+        S::begin_bounded(self, access, backend)
+    }
 
     fn keys(&self) -> &ManagedKeys<Self::Keys> {
         S::keys(self)
@@ -172,9 +241,6 @@ pub struct TimedRow {
 
 /// One open session-store transaction. Dropping it without `commit` rolls back.
 pub trait SessionTransaction: Send {
-    /// From now on, dropping it without `commit` frees its connection at once and does not wait for
-    /// the database. The database may hold the locks for longer.
-    fn close_unless_committed(&mut self);
     /// Loads a row and holds its lock until commit or drop.
     fn lock(
         &mut self,
@@ -182,6 +248,11 @@ pub trait SessionTransaction: Send {
     ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send;
     /// Like [`Self::lock`], with times of the database's clock.
     fn lock_timed(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<TimedRow>, sqlx::Error>> + Send;
+    /// Like [`Self::lock_timed`], without the lock.
+    fn read_timed(
         &mut self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<TimedRow>, sqlx::Error>> + Send;
@@ -257,6 +328,38 @@ impl PostgresSessionStore {
 impl SessionStore for PostgresSessionStore {
     type Keys = PostgresKeyRingStore;
     type Transaction = PostgresSessionTransaction;
+    type Answers = PostgresAnswers;
+
+    fn answers(&self, share: AnswerShare) -> PostgresAnswers {
+        PostgresAnswers::new(share)
+    }
+
+    async fn answer(
+        &self,
+        answers: &mut PostgresAnswers,
+        open: &[Claim],
+        released: &[Claim],
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        answers.send(&self.pool, open, released).await
+    }
+
+    async fn begin_bounded(
+        &self,
+        access: &SessionAccess,
+        backend: Backend,
+    ) -> Result<PostgresSessionTransaction, sqlx::Error> {
+        let mut open = PooledTransaction::given_up_on_drop(
+            self.pool.acquire().await?,
+            backend,
+            SILENT_BACKEND,
+        );
+        open.begin().await?;
+        open.connection()?
+            .execute("SET LOCAL lock_timeout = '3s'")
+            .await?;
+        lock_sessions(open.connection()?, access).await?;
+        Ok(self.opened(open))
+    }
 
     fn keys(&self) -> &ManagedKeys<PostgresKeyRingStore> {
         &self.keys
@@ -281,10 +384,8 @@ impl SessionStore for PostgresSessionStore {
         access: &SessionAccess,
     ) -> Result<Option<PostgresSessionTransaction>, sqlx::Error> {
         let mut open = PooledTransaction::new(self.pool.acquire().await?);
-        open.close_unless_committed(true);
         open.begin().await?;
         if try_lock_sessions(open.connection()?, access).await? {
-            open.close_unless_committed(false);
             return Ok(Some(self.opened(open)));
         }
         open.roll_back().await?;
@@ -378,11 +479,41 @@ fn sealed_tokens(
     })
 }
 
-impl SessionTransaction for PostgresSessionTransaction {
-    fn close_unless_committed(&mut self) {
-        self.open.close_unless_committed(true);
-    }
+macro_rules! timed_row {
+    () => {
+        concat!(
+            "SELECT ",
+            columns!(),
+            ", clock_timestamp() AS read_at,
+                 COALESCE((
+                     SELECT max(used.last_used_at) FROM baukit_auth_browser_sessions used
+                     WHERE used.family_id = session.family_id
+                         AND (used.id = used.family_id OR used.last_used_at <> used.created_at)
+                 ), created_at) AS refreshed_at
+                 FROM baukit_auth_browser_sessions session WHERE id = $1"
+        )
+    };
+}
 
+impl PostgresSessionTransaction {
+    async fn timed(
+        &mut self,
+        sql: &'static str,
+        id: Uuid,
+    ) -> Result<Option<TimedRow>, sqlx::Error> {
+        let timed: Option<StoredTimedRow> = sqlx::query_as(sql)
+            .bind(id)
+            .fetch_optional(self.open.connection()?)
+            .await?;
+        Ok(timed.map(|timed| TimedRow {
+            row: timed.row.into(),
+            read_at: timed.read_at.to_jiff(),
+            refreshed_at: timed.refreshed_at.to_jiff(),
+        }))
+    }
+}
+
+impl SessionTransaction for PostgresSessionTransaction {
     async fn lock(&mut self, id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
         let row: Option<StoredRow> = sqlx::query_as(concat!(
             "SELECT ",
@@ -396,25 +527,11 @@ impl SessionTransaction for PostgresSessionTransaction {
     }
 
     async fn lock_timed(&mut self, id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
-        let timed: Option<StoredTimedRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            columns!(),
-            ", clock_timestamp() AS read_at,
-                 COALESCE((
-                     SELECT max(used.last_used_at) FROM baukit_auth_browser_sessions used
-                     WHERE used.family_id = session.family_id
-                         AND (used.id = used.family_id OR used.last_used_at <> used.created_at)
-                 ), created_at) AS refreshed_at
-                 FROM baukit_auth_browser_sessions session WHERE id = $1 FOR UPDATE"
-        ))
-        .bind(id)
-        .fetch_optional(self.open.connection()?)
-        .await?;
-        Ok(timed.map(|timed| TimedRow {
-            row: timed.row.into(),
-            read_at: timed.read_at.to_jiff(),
-            refreshed_at: timed.refreshed_at.to_jiff(),
-        }))
+        self.timed(concat!(timed_row!(), " FOR UPDATE"), id).await
+    }
+
+    async fn read_timed(&mut self, id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
+        self.timed(timed_row!(), id).await
     }
 
     async fn signed_in_since(
@@ -553,7 +670,7 @@ impl SessionTransaction for PostgresSessionTransaction {
     }
 
     async fn commit(self) -> Result<(), sqlx::Error> {
-        self.open.commit().await
+        self.open.commit().await.map(drop)
     }
 }
 

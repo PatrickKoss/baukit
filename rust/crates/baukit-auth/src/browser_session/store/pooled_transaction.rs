@@ -1,23 +1,62 @@
-use sqlx::{Executor as _, PgConnection, Postgres, pool::PoolConnection};
-use tokio::runtime::Handle;
-use tracing::Instrument as _;
+use std::{sync::Arc, time::Duration};
+
+use sqlx::{Connection as _, Executor as _, PgConnection, Postgres, pool::PoolConnection};
+use tokio::{runtime::Handle, sync::OwnedSemaphorePermit};
+use tracing::{Instrument as _, Span};
+
+/// How long a connection without an answer counts as one the database still works on. A backend
+/// that hangs or whose network is gone may stay for longer, and nothing tells.
+pub(super) const SILENT_BACKEND: Duration = Duration::from_mins(15);
+
+/// Counts a connection until the database is done with it, also after the pool forgot it.
+pub(in crate::browser_session) type Backend = Arc<OwnedSemaphorePermit>;
 
 /// A transaction that can give its connection up.
 ///
 /// `sqlx::Transaction` returns the connection of a dropped transaction to the pool once PostgreSQL
 /// answered the rollback. It waits without a limit, and until then the pool counts the connection.
 /// This type sends the statements itself, so that it keeps the connection and can close it.
-pub(super) struct PooledTransaction {
+pub struct PooledTransaction {
     /// `None` once the transaction ended.
     connection: Option<PoolConnection<Postgres>>,
-    closes: bool,
+    on_drop: OnDrop,
+}
+
+/// What a drop does with the connection of an open transaction.
+enum OnDrop {
+    RollBack,
+    Close,
+    /// Closes it once the database answers, or after the limit. The backend counts it until then.
+    CloseAfterAnswer(Backend, Duration),
 }
 
 impl PooledTransaction {
+    /// A drop returns the connection to the pool once the database answered the rollback.
     pub(super) const fn new(connection: PoolConnection<Postgres>) -> Self {
         Self {
             connection: Some(connection),
-            closes: false,
+            on_drop: OnDrop::RollBack,
+        }
+    }
+
+    /// A drop closes the connection, for one that may be dead.
+    pub(super) const fn closed_on_drop(connection: PoolConnection<Postgres>) -> Self {
+        Self {
+            connection: Some(connection),
+            on_drop: OnDrop::Close,
+        }
+    }
+
+    /// A drop frees the connection's place in the pool at once. The `backend` counts it until the
+    /// database is done with it, or was `silent` for that long.
+    pub(super) const fn given_up_on_drop(
+        connection: PoolConnection<Postgres>,
+        backend: Backend,
+        silent: Duration,
+    ) -> Self {
+        Self {
+            connection: Some(connection),
+            on_drop: OnDrop::CloseAfterAnswer(backend, silent),
         }
     }
 
@@ -31,23 +70,25 @@ impl PooledTransaction {
             .ok_or(sqlx::Error::PoolClosed)
     }
 
-    /// Whether a drop closes the connection, which frees its place in the pool at once.
-    pub(super) const fn close_unless_committed(&mut self, closes: bool) {
-        self.closes = closes;
-    }
-
-    pub(super) async fn commit(self) -> Result<(), sqlx::Error> {
+    pub(super) async fn commit(self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
         self.end("COMMIT").await
     }
 
-    pub(super) async fn roll_back(self) -> Result<(), sqlx::Error> {
+    pub(super) async fn roll_back(self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
         self.end("ROLLBACK").await
     }
 
-    async fn end(mut self, statement: &'static str) -> Result<(), sqlx::Error> {
+    async fn end(
+        mut self,
+        statement: &'static str,
+    ) -> Result<PoolConnection<Postgres>, sqlx::Error> {
         self.connection()?.execute(statement).await?;
-        self.connection = None;
-        Ok(())
+        self.ended()
+    }
+
+    /// Gives the connection back after statements that ended the transaction themselves.
+    pub(super) fn ended(mut self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
+        self.connection.take().ok_or(sqlx::Error::PoolClosed)
     }
 }
 
@@ -56,13 +97,31 @@ impl Drop for PooledTransaction {
         let Some(connection) = self.connection.take() else {
             return;
         };
-        match Handle::try_current() {
-            Ok(runtime) if !self.closes => {
+        let Ok(runtime) = Handle::try_current() else {
+            drop(connection.detach());
+            return;
+        };
+        match std::mem::replace(&mut self.on_drop, OnDrop::Close) {
+            OnDrop::Close => drop(connection.detach()),
+            OnDrop::CloseAfterAnswer(backend, silent) => {
+                let closed = close_after_answer(connection.detach(), backend, silent);
+                runtime.spawn(closed.instrument(Span::none()));
+            }
+            OnDrop::RollBack => {
                 runtime.spawn(roll_back(connection).in_current_span());
             }
-            _ => drop(connection.detach()),
         }
     }
+}
+
+async fn close_after_answer(mut connection: PgConnection, backend: Backend, silent: Duration) {
+    if tokio::time::timeout(silent, connection.ping())
+        .await
+        .is_err()
+    {
+        tracing::warn!("the database never answered on a connection that a session gave up");
+    }
+    drop((connection, backend));
 }
 
 async fn roll_back(mut connection: PoolConnection<Postgres>) {

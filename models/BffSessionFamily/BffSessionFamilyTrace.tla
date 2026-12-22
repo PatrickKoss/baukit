@@ -108,17 +108,17 @@ IsPurge ==
     /\ Logged(logline.state, "gone", gone')
 
 TraceNext ==
-    \/ IsBegin
-    \/ IsReplay
-    \/ IsIdpRefresh
-    \/ IsCommitStore
-    \/ IsStoreFailed
-    \/ IsStoreAbandoned
-    \/ IsRecoverHead
-    \/ IsGraceLapse
-    \/ IsLogout
-    \/ IsSignIn
-    \/ IsPurge
+    \/ Served(IsBegin)
+    \/ Served(IsReplay)
+    \/ Served(IsIdpRefresh)
+    \/ Served(IsCommitStore)
+    \/ Served(IsStoreFailed)
+    \/ Served(IsStoreAbandoned)
+    \/ Served(IsRecoverHead)
+    \/ Served(IsGraceLapse)
+    \/ Served(IsLogout)
+    \/ Served(IsSignIn)
+    \/ Served(IsPurge)
 
 TraceInit == Init /\ TraceCursorInit
 
