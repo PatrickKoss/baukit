@@ -205,6 +205,9 @@ verdict, its shard does not count as covered, and the next `mutants` run tests i
 about as much as one more mutant. It may pass the time limit by a minute. If it does not finish by
 then, the caught mutants of that call get no verdict either.
 
+When no test passes in the unmutated run of cargo-mutants, no mutant of that call gets a verdict. The
+run fails and its shard does not count as covered.
+
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step

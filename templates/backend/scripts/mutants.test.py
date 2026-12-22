@@ -266,13 +266,22 @@ with open(os.environ["FAKE_BASELINES"], "a") as baselines:
         if plan.get("slow_baseline"):
             use_up_the_budget()
         with open(log / "baseline.log", "a") as ended:
+            if not plan.get("baseline_runs_no_test"):
+                ended.write("        PASS [   0.010s] (1/1) app passes\\n")
             ended.write("*** result: Success\\n")
         baselines.write("run\\n")
         phases = [
             {"phase": "Build", "duration": 0.5},
             {"phase": "Test", "duration": plan.get("baseline_test_seconds", 1)},
         ]
-        outcomes.append({"scenario": "Baseline", "summary": "Success", "phase_results": phases})
+        outcomes.append(
+            {
+                "scenario": "Baseline",
+                "summary": "Success",
+                "log_path": "log/baseline.log",
+                "phase_results": phases,
+            }
+        )
         (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 patterns = [arguments[i + 1] for i, part in enumerate(arguments) if part == "--re"]
 for entry in plan["mutants"]:
@@ -601,6 +610,12 @@ class DiffStepTest(unittest.TestCase):
                 self.assertNotIn("replace route", self.recorded())
                 self.assertNotIn("cut_short", " ".join(self.docker_calls()))
         self.assertIn("replace both", self.recorded())
+
+    def test_unmutated_code_without_a_test_gives_no_mutant_a_verdict(self) -> None:
+        self.plan(planned("route", changed=True), baseline_runs_no_test=True)
+        status, output = self.step("--no-budget")
+        self.assertEqual(status, 1, output)
+        self.assertIn("the unmutated run ran no test", output)
 
     def test_a_failed_build_catches_only_when_the_unmutated_code_builds(self) -> None:
         self.plan(planned("route", failed_tests=()), unmutated_build_fails=True)

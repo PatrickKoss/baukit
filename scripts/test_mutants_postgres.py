@@ -160,9 +160,12 @@ if "--jobserver-tasks" in arguments:
 (state / "jobserver-tasks").write_text(tasks)
 with (state / "runs").open("a") as runs:
     runs.write(json.dumps(run) + "\\n")
-builds = Path.cwd().parents[5].glob("*/target/mutants/shard-*")
+Path(os.environ["CARGO_TARGET_DIR"], "debug").mkdir(parents=True, exist_ok=True)
+checkout = Path.cwd().parents[5]
+builds = {path.parts[-4] for path in checkout.glob("*/target/mutants/shard-*")}
+builds |= {path.parts[-3] for path in checkout.glob("*/target/debug")}
 with (state / "builds").open("a") as found:
-    found.write(" ".join(sorted(path.parts[-4] for path in builds)) + "\\n")
+    found.write(" ".join(sorted(builds)) + "\\n")
 uses_up_the_budget = (state / f"uses-up-the-budget-{package or 'workspace'}").exists()
 if uses_up_the_budget:
     (state / "budget-end").touch()
@@ -207,7 +210,10 @@ def log_of(number, mutant):
 
 
 tests = ["cargo", "nextest", "run"]
-outcomes = [{"scenario": "Baseline", "summary": "Success"}]
+passed = "        PASS [   0.010s] (1/1) store ok\\n"
+without_tests = (state / "baseline-runs-no-test").exists()
+(output / "baseline.log").write_text("" if without_tests else passed)
+outcomes = [{"scenario": "Baseline", "summary": "Success", "log_path": "baseline.log"}]
 outcomes += [
     {
         "scenario": {"Mutant": mutant},

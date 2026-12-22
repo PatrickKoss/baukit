@@ -111,6 +111,24 @@ class CaughtTest(UnmutatedRun):
         self.assertEqual((process.returncode, self.recorded()), (130, ""))
 
 
+class BaselineTest(UnmutatedRun):
+    def test_a_baseline_that_ran_no_test_gives_no_verdict_and_covers_no_shard(self) -> None:
+        self.write(f"rust/{KERNEL}", "fn f() {}\n")
+        self.list_mutants(rust=[kernel_mutant(1)])
+        (self.state / "baseline-runs-no-test").touch()
+        for summary in ("CaughtMutant", "MissedMutant", "Unviable"):
+            for name in ("untraced", "workspace"):
+                verdicts = json.dumps({kernel_mutant(1)["name"]: summary})
+                (self.state / f"{name}.json").write_text(verdicts)
+            for command in COMMANDS:
+                with self.subTest(command=command, summary=summary):
+                    status, output = self.step(*command)
+                    self.assertEqual(status, 1, output)
+                    self.assertIn("the unmutated run ran no test", output)
+                    self.assertNotIn(" is covered", output)
+                    self.assertEqual(self.recorded(), "")
+
+
 class WorkspaceRetestTest(UnmutatedRun):
     """A guarded mutant that its package misses and the tests of the workspace seem to catch."""
 

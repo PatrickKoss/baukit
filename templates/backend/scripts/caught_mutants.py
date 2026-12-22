@@ -82,6 +82,20 @@ def caught_mutants(path: Path) -> dict[str, Caught]:
     return found
 
 
+def baseline_ran_no_test(path: Path) -> bool:
+    """Whether cargo-mutants accepted an unmutated run in which no test passed.
+
+    nextest fails a run without tests, unless its settings say `no-tests = "pass"`.
+    """
+    if not path.is_file():
+        return False
+    for outcome in json.loads(path.read_text()).get("outcomes", []):
+        if outcome.get("scenario") == "Baseline" and outcome.get("summary") == "Success":
+            log = (path.parent / outcome["log_path"]).read_text(errors="replace")
+            return not test_results(log)[0]
+    return False
+
+
 def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     dropped = set(names)
     if not dropped:
@@ -114,9 +128,13 @@ def unmutated_command(caught: Iterable[Caught]) -> list[str]:
 def confirm_caught(path: Path, run_tests: RunTests) -> int | None:
     """Drop the verdict of each caught mutant whose failed tests also fail without it.
 
-    Returns 0 when the unmutated code passes, BASELINE_FAILED when it does not, and None when the
-    time ran out.
+    Without a test in the baseline, no mutant keeps a verdict. Returns 0 when the unmutated code
+    passes, BASELINE_FAILED when it does not, and None when the time ran out.
     """
+    if baseline_ran_no_test(path):
+        path.write_text(json.dumps({"outcomes": []}) + "\n")
+        print("mutants: the unmutated run ran no test, so no mutant has a verdict; the run fails")
+        return BASELINE_FAILED
     caught = caught_mutants(path)
     if not caught:
         return 0
