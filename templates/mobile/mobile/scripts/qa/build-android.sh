@@ -9,9 +9,8 @@ default_apk_variant="$(python3 "$root/mobile/scripts/qa/default-build-variant.py
 qa_apk_variant="${BAUKIT_QA_APK_VARIANT:-$default_apk_variant}"
 qa_bundle_entry="${BAUKIT_QA_BUNDLE_ENTRY:-node_modules/expo-router/entry.js}"
 qa_build_env() { :; }
-qa_install_dependencies() {
-  corepack pnpm --dir "$root/mobile" install --frozen-lockfile
-}
+# shellcheck source=build-dependencies.sh
+source "$root/mobile/scripts/qa/build-dependencies.sh"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
 {% endif %}local_hooks="$root/mobile/scripts/qa/local.sh"
@@ -162,6 +161,7 @@ print(f"{slug}-{short_hash}")
 PYKEY
 }
 
+take_native_build_lock
 qa_install_dependencies
 corepack pnpm --dir "$root/mobile" run tokens
 prebuild_hash="$(compute_prebuild_hash)"

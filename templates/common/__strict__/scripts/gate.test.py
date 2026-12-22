@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -20,8 +22,10 @@ sys.modules["gate"] = gate
 spec.loader.exec_module(gate)
 gate_results = sys.modules["gate_results"]
 gate_admission = sys.modules["gate_admission"]
+gate_processes = sys.modules["gate_processes"]
 gate_sched = sys.modules["gate_sched"]
 GIB_KIB = 1024 * 1024
+MAX_PID_ORDER_ATTEMPTS = 50
 
 STEPS = gate.parse_steps(
     textwrap.dedent("""
@@ -1187,6 +1191,25 @@ class WaitsForTests(unittest.TestCase):
         self.assertEqual(runner.budget.reserved, 8)
 
 
+class BusyLockTests(unittest.TestCase):
+    def test_a_step_fails_when_a_short_lock_stays_held(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
+        context = gate.RunContext([], Path(directory.name), {})
+        runner = gate.Runner(planned, context, budget=budget)
+        step = next(step for step in STEPS if step.name == "images")
+        busy = gate.LockBusyError("queue.lock is still locked, by pid 7")
+        with (
+            unittest.mock.patch.object(runner, "run_somewhere", side_effect=busy),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertFalse(runner.run_step("images", step, Path(directory.name, "log")))
+        self.assertEqual(runner.status["images"], "failed without a lock")
+        self.assertIn("images failed: queue.lock is still locked, by pid 7", output.getvalue())
+
+
 TEARDOWN_SCRIPT = """\
 if [ "$1" = --list-steps ]; then
   printf '%s\\n' "$STEPS"; exit 0
@@ -1202,6 +1225,7 @@ case "$2" in
   android-e2e) pause "${E2E_SECONDS:-0}" ;;
   long) pause "${LONG_SECONDS:-0}" ;;
   broken) exit 3 ;;
+  android-stop) exit "${STOP_STATUS:-0}" ;;
 esac
 """
 
@@ -1235,6 +1259,60 @@ class InterruptDuringStartTests(unittest.TestCase):
         self.assertEqual(torn_down, [True])
 
 
+class LaneEndTests(unittest.TestCase):
+    def runner(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
+        context = gate.RunContext([], Path(directory.name), {})
+        return gate.Runner(planned, context, budget=budget)
+
+    def test_a_lane_that_fails_counts_as_ended(self):
+        def fail(_lane, _steps):
+            raise ValueError("broken")
+
+        lanes = gate.LaneThreads(fail)
+        with self.assertRaises(ValueError):
+            lanes.run("web", [])
+        self.assertFalse(lanes.running())
+        self.assertTrue(lanes.change.is_set())
+        self.assertTrue(lanes.over(1, 0))
+
+    def test_an_interrupted_run_ends_after_its_lanes_recorded_their_steps(self):
+        runner = self.runner()
+        waited, recorded = threading.Event(), []
+        self.addCleanup(waited.set)
+
+        def record_once_somebody_waits(lane, _steps):
+            waited.wait()
+            recorded.append(lane)
+
+        runner.run_lane = record_once_somebody_waits
+        runner.cancel = lambda _grace: None
+        runner.tear_down = lambda: None
+        with (
+            unittest.mock.patch.object(gate.LaneThreads, "over", side_effect=KeyboardInterrupt),
+            unittest.mock.patch.object(gate.time, "sleep", lambda _seconds: waited.set()),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            runner.run()
+        self.assertEqual(sorted(recorded), sorted(runner.lanes()))
+
+    def test_after_a_second_signal_a_lane_that_hangs_gets_only_a_moment(self):
+        runner = self.runner()
+        runner.interrupts.received = 2
+        lanes = gate.LaneThreads(runner.run_lane)
+        lanes.begun.add("web")
+        with (
+            unittest.mock.patch.object(gate, "LAST_GRACE_SECONDS", 0),
+            unittest.mock.patch.object(gate.time, "sleep", side_effect=AssertionError("waits")),
+        ):
+            runner.await_lanes(lanes)
+        self.assertTrue(lanes.running())
+
+
 class TeardownTests(unittest.TestCase):
     def gate_process(self, root, steps, environment=None, settings_text="", **options):
         script = root / "steps.sh"
@@ -1258,6 +1336,7 @@ class TeardownTests(unittest.TestCase):
             text=True,
             env={
                 "PATH": "/usr/bin:/bin",
+                "XDG_CACHE_HOME": str(root / "cache"),
                 "BAUKIT_GATE_CORES": "4",
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                 "BAUKIT_GATE_CACHE": "off",
@@ -1300,13 +1379,12 @@ class TeardownTests(unittest.TestCase):
         self.assertIn("ran android-boot", ran)
         self.assertNotIn("ran android-e2e", ran)
         self.assertEqual(ran.count("ran android-stop"), 1, output)
-        self.assertIn("android-boot ran without its follow-up; running android-stop", output)
 
     def test_boot_without_e2e_planned_runs_the_stop(self):
         _, ran = self.run_gate(["android-boot mobile - selected -"])
         self.assertEqual(ran, ["ran android-boot", "ran android-stop"])
 
-    def test_e2e_that_ran_stops_itself_and_the_gate_never_stops_again(self):
+    def test_the_stop_proves_once_that_the_emulators_of_e2e_are_gone(self):
         for failing in (False, True):
             with self.subTest(failing=failing):
                 e2e = "android-e2e mobile android-boot selected -"
@@ -1319,36 +1397,49 @@ class TeardownTests(unittest.TestCase):
                     ]
                 _, ran = self.run_gate(steps)
                 self.assertIn("ran android-e2e", ran)
-                self.assertEqual(ran.count("ran android-stop"), 0)
+                self.assertEqual(ran.count("ran android-stop"), 1)
+                self.assertLess(ran.index("ran android-e2e"), ran.index("ran android-stop"))
 
     def owners(self, root):
         return dict(line.split() for line in (root / "ran.owner").read_text().splitlines())
 
-    def test_every_step_and_teardown_gets_the_gate_pid_as_device_owner(self):
+    def test_the_process_that_outlives_the_gate_owns_the_devices(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(root, ["android-boot mobile - selected -"])
             output, _ = process.communicate(timeout=60)
-            self.assertEqual(
-                self.owners(root),
-                {"android-boot": str(process.pid), "android-stop": str(process.pid)},
-                output,
-            )
+            owners = self.owners(root)
+            self.assertEqual(owners["android-boot"], owners["android-stop"], output)
+            self.assertNotIn(owners["android-boot"], ("unset", str(process.pid)))
 
-    def test_a_caller_device_owner_wins(self):
+    def test_the_device_owner_of_an_outer_gate_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(
-                root, ["android-boot mobile - selected -"], {"BAUKIT_QA_DEVICE_OWNER_PID": "4242"}
+                root,
+                ["android-boot mobile - selected -"],
+                {"BAUKIT_QA_DEVICE_OWNER_PID": "4242", "BAUKIT_GATE_ANDROID_HOST_LOCK": "held"},
             )
             output, _ = process.communicate(timeout=60)
             self.assertEqual(
                 self.owners(root), {"android-boot": "4242", "android-stop": "4242"}, output
             )
 
-    def test_no_stop_when_boot_is_not_planned(self):
+    def test_e2e_without_boot_is_stopped_too(self):
         _, ran = self.run_gate(["android-e2e mobile - selected -"])
-        self.assertEqual(ran, ["ran android-e2e"])
+        self.assertEqual(ran, ["ran android-e2e", "ran android-stop"])
+
+    def test_a_failed_stop_of_an_inner_gate_fails_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                ["android-boot mobile - selected -"],
+                {"STOP_STATUS": "5", "BAUKIT_GATE_ANDROID_HOST_LOCK": "held"},
+            )
+            output, _ = process.communicate(timeout=60)
+            self.assertEqual(process.returncode, 1, output)
+            self.assertIn("gate: failed lanes: android-stop failed", output)
 
     def test_boot_with_e2e_cached_runs_the_stop(self):
         step = gate.Step("android-boot", "mobile", (), "selected", frozenset({"android-boot"}))
@@ -1408,7 +1499,7 @@ class TeardownTests(unittest.TestCase):
                     "android-e2e mobile android-boot selected -",
                     "long other - selected -",
                 ],
-                {"LONG_SECONDS": "60"},
+                {"LONG_SECONDS": "60", "BAUKIT_GATE_EMULATOR_CORES": "1"},
                 '[quality.waits_for]\nandroid-e2e = ["long"]\n',
             )
             lines = []
@@ -1466,7 +1557,7 @@ def running(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return pid in gate.live_parents()
+    return pid in gate_processes.live_parents()
 
 
 class ProcessTreeTests(unittest.TestCase):
@@ -1479,7 +1570,7 @@ class ProcessTreeTests(unittest.TestCase):
             while time.monotonic() < deadline and not (pids.exists() and pids.read_text()):
                 time.sleep(0.05)
             started = time.monotonic()
-            gate.end_process_trees([shell.pid], 1)
+            gate_processes.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             self.assertLess(time.monotonic() - started, 5)
             assert_all_gone(self, [shell.pid, *(int(pid) for pid in pids.read_text().split())])
@@ -1492,7 +1583,67 @@ class ProcessTreeTests(unittest.TestCase):
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
                 time.sleep(0.05)
-            gate.end_process_trees([shell.pid], 10)
+            gate_processes.end_process_trees([shell.pid], 10)
+            self.assertEqual(shell.wait(timeout=5), 143)
+            self.assertTrue(cleaned.exists())
+
+    def test_end_process_trees_signals_a_shell_before_its_child(self):
+        def kill_and_let_the_process_react(pid, signum):
+            os_kill(pid, signum)
+            time.sleep(0.1)
+
+        os_kill = os.kill
+        with tempfile.TemporaryDirectory() as directory:
+            ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
+            script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            for _ in range(MAX_PID_ORDER_ATTEMPTS):
+                shell = subprocess.Popen(["sh", "-c", script])
+                deadline = time.monotonic() + 10
+                child = None
+                while time.monotonic() < deadline and not (ready.exists() and child):
+                    time.sleep(0.05)
+                    children = gate_processes.tree_of(
+                        [shell.pid], gate_processes.live_parents()
+                    ) - {shell.pid}
+                    child = next(iter(children), None)
+                if next(iter({shell.pid, child})) == child:
+                    break
+                shell.kill()
+                shell.wait(timeout=5)
+                os_kill(child, signal.SIGKILL)
+                ready.unlink()
+            else:
+                self.fail("the set of both pids always starts with the shell")
+            with unittest.mock.patch.object(
+                gate_processes.os, "kill", kill_and_let_the_process_react
+            ):
+                gate_processes.end_process_trees([shell.pid], 5)
+            shell.wait(timeout=5)
+            self.assertTrue(cleaned.exists())
+
+    def test_end_process_trees_signals_each_process_of_a_group_once(self):
+        def react_after(send):
+            def send_and_let_the_process_react(pid, signum):
+                send(pid, signum)
+                time.sleep(0.1)
+
+            return send_and_let_the_process_react
+
+        with tempfile.TemporaryDirectory() as directory:
+            ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
+            script = (
+                f"trap 'trap - TERM; sleep 1; touch {cleaned}; exit 143' TERM; "
+                f"touch {ready}; while :; do sleep 0.05; done"
+            )
+            shell = subprocess.Popen(["sh", "-c", script], start_new_session=True)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not ready.exists():
+                time.sleep(0.05)
+            with (
+                unittest.mock.patch.object(gate_processes.os, "kill", react_after(os.kill)),
+                unittest.mock.patch.object(gate_processes.os, "killpg", react_after(os.killpg)),
+            ):
+                gate_processes.end_process_trees([shell.pid], 10)
             self.assertEqual(shell.wait(timeout=5), 143)
             self.assertTrue(cleaned.exists())
 
@@ -1504,7 +1655,7 @@ class ProcessTreeTests(unittest.TestCase):
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
                 time.sleep(0.05)
-            gate.end_process_trees([shell.pid], 1)
+            gate_processes.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             assert_all_gone(self, [shell.pid, int(pid.read_text())])
 
@@ -1519,7 +1670,7 @@ class ProcessTreeTests(unittest.TestCase):
             ):
                 time.sleep(0.05)
             orphan_pid = int(orphan_pid_file.read_text().strip())
-            gate.end_process_trees([shell.pid], 1)
+            gate_processes.end_process_trees([shell.pid], 1)
             shell.wait(timeout=5)
             assert_all_gone(self, [shell.pid, orphan_pid])
 
@@ -1560,6 +1711,7 @@ class RunnerTests(unittest.TestCase):
                 check=False,
                 env={
                     "PATH": "/usr/bin:/bin",
+                    "XDG_CACHE_HOME": str(root / "cache"),
                     "BAUKIT_GATE_CORES": "4",
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                     "BAUKIT_GATE_CACHE": "off",
@@ -1783,6 +1935,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("grant android-boot 4", ran)
         self.assertIn("grant b none", ran)
+
+    def test_only_emulator_steps_get_the_emulator_settings(self):
+        body = 'echo "emulators $2 ${BAUKIT_QA_ANDROID_EMULATORS:-none}" >> "$(dirname "$0")/ran"\n'
+        result, ran, _, _ = self.run_gate(
+            [
+                "android-boot mobile - selected -",
+                "device-tour mobile - selected -",
+                "b web - selected -",
+            ],
+            [],
+            settings_text='[quality]\nemulator_steps = ["device-tour"]\n',
+            script_body=body,
+            env={"BAUKIT_QA_ANDROID_EMULATORS": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("emulators android-boot 1", ran)
+        self.assertIn("emulators device-tour 1", ran)
+        self.assertIn("emulators b none", ran)
+        self.assertIn(
+            "emulator settings: only android-boot, device-tour get BAUKIT_QA_ANDROID_EMULATORS",
+            result.stdout,
+        )
 
     def test_android_e2e_starts_after_the_waited_steps_finish(self):
         body = textwrap.dedent("""\
