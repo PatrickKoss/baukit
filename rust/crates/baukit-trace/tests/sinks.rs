@@ -51,27 +51,28 @@ fn trace_run_rejects_path_like_test_names() {
 #[test]
 fn an_invalid_key_or_name_is_described_without_its_text() {
     let secret = "jo@example.org";
+    let record = |model: &str, node: &str, event: &str| TraceRecord::new(model, node, event);
     let of = |record: TraceRecord| encode_line(1, 1, &record).unwrap_err();
     let cases = [
         (
-            of(TraceRecord::new("JobLease", "w1", "Claim").arg(format!("{secret} x"), 1)),
+            of(record("JobLease", "w1", "Claim").arg(format!("{secret} x"), 1)),
             "invalid key, the character at byte 14 is not allowed: \
              keys are printable ASCII without space, quote or backslash",
         ),
         (
-            of(TraceRecord::new("JobLease", "w1", "Claim").arg("", 1)),
+            of(record("JobLease", "w1", "Claim").arg("", 1)),
             "invalid key, it is empty: keys are printable ASCII without space, quote or backslash",
         ),
         (
-            of(TraceRecord::new(secret, "w1", "Claim")),
+            of(record(secret, "w1", "Claim")),
             "invalid model, the character at byte 2 is not allowed",
         ),
         (
-            of(TraceRecord::new("JobLease", "w1", "1Claim")),
+            of(record("JobLease", "w1", "1Claim")),
             "invalid event, the character at byte 0 is not allowed",
         ),
         (
-            of(TraceRecord::new("JobLease", "", "Claim")),
+            of(record("JobLease", "", "Claim")),
             "invalid node, it is empty",
         ),
         (
