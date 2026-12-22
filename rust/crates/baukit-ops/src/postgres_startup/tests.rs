@@ -7,7 +7,7 @@ use std::{
 };
 
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
-use baukit_test::start_postgres;
+use baukit_test::{PostgresTestOptions, start_postgres};
 use tokio::{
     io::copy_bidirectional,
     net::{TcpSocket, TcpStream},
@@ -215,7 +215,11 @@ async fn wrong_password_fails_without_waiting_for_the_budget() {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn either_login_migrates_what_the_other_one_created() {
-    let container = start_postgres().await.expect("start PostgreSQL");
+    let container = PostgresTestOptions::new()
+        .with_own_container()
+        .start()
+        .await
+        .expect("start a PostgreSQL of its own, because its roles would outlive the test");
     let admin = PgPool::connect(container.connection_url())
         .await
         .expect("connect as superuser");
