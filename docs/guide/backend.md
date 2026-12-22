@@ -257,7 +257,8 @@ cargo test --manifest-path backend/Cargo.toml --test integration openapi_drift
 
 All modules share one process under `cargo test`. Telemetry installs process-global recorders, so take
 the Prometheus handle from `support::telemetry` instead of a second `TelemetryBuilder`. The
-`test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs.
+`test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs. It fails on a
+test file without a `mod` line, because Cargo would never compile it.
 
 `backend/Cargo.toml` sets how much debug info each profile keeps:
 

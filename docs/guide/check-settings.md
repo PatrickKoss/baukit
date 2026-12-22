@@ -175,6 +175,12 @@ reason = "The refund endpoint is not built yet."
 invoices = "Tax law asks for ten years."
 ```
 
+## `test-programs`
+
+It has no settings. A test file that nothing compiles needs a `mod` line, or you delete it. Test data written in
+Rust passes once it lies in a folder of its own that the test names, for example
+`compile_fail("tests/ui/*.rs")`.
+
 ## `security`
 
 | Key | Default | What it does |

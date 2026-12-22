@@ -5,6 +5,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use baukit_cli::{Component, generate_new};
+
+use crate::snapshot_flavors::snapshot_flavors;
 
 const FINDINGS_EXIT: i32 = 1;
 const USAGE_EXIT: i32 = 2;
@@ -452,5 +455,24 @@ fn nested_ruff_config_and_broad_gitleaks_allowlist_are_findings() -> Result<()> 
         "{output}"
     );
     assert!(output.ends_with("suppressions: 2 findings\n"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn every_generated_test_file_compiles_with_and_without_a_worker() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    for (flavor, generated) in snapshot_flavors(parent.path()) {
+        for worker in [false, true] {
+            if !generated.components.backend() && worker {
+                continue;
+            }
+            let mut options = generated.clone();
+            options.components.set(Component::Worker, worker);
+            let root = generate_new(&options)?;
+            let (code, output) = baukit_check(&root, &["test-programs"])?;
+            ensure!(code == 0, "{flavor}, worker {worker}: {output}");
+            fs::remove_dir_all(root)?;
+        }
+    }
     Ok(())
 }

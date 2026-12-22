@@ -42,6 +42,11 @@ crates and packages your product uses.
    - A name under `[suppressions.max]` that is no kind of suppression is a config error, which lists the kinds.
    - An entry in `[file_size.allowlist]` for a file without a limit, such as a test or generated code, is a
      finding. Delete it.
+7. `baukit check test-programs` fails on a Rust file under `tests/` that Cargo never compiles. This happens when a
+   crate has `autotests = false`, or the file lies in a subdirectory, and no `mod` line names it. Add the line to
+   `backend/tests/main.rs` or the `mod.rs` beside the file, then run the tests in it, because nothing ran them
+   before. Delete the file if another test covers the same behaviour.
+   A product without a worker deletes `backend/tests/support/outbound_job.rs`, which only the worker tests use.
 
 ## Upgrading 0.51.2 to 0.51.3
 

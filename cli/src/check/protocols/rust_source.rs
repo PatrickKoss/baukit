@@ -12,7 +12,9 @@ use std::{
 use proc_macro2::{Delimiter, LexError, TokenStream, TokenTree};
 use regex::Regex;
 
-use crate::check::rust_tokens::{after_item, is_ident, is_punct, is_test_attribute};
+use crate::check::rust_tokens::{
+    after_item, is_ident, is_punct, is_test_attribute, path_attribute, string_literal,
+};
 
 pub static PLACEHOLDER: LazyLock<Result<Regex, regex::Error>> =
     LazyLock::new(|| Regex::new(r"\{([A-Za-z_][A-Za-z0-9_]*)\}"));
@@ -330,18 +332,6 @@ impl Walk<'_> {
     }
 }
 
-/// The file of `#[path = "file.rs"]`.
-fn path_attribute(attribute: TokenStream) -> Option<PathBuf> {
-    match trees(attribute).as_slice() {
-        [name, equals, TokenTree::Literal(file)]
-            if is_ident(name, "path") && is_punct(equals, '=') =>
-        {
-            string_literal(&file.to_string()).map(PathBuf::from)
-        }
-        _ => None,
-    }
-}
-
 fn is_joining_macro(tokens: &[TokenTree]) -> bool {
     matches!(tokens.first(), Some(TokenTree::Ident(name))
         if JOINING_MACROS.iter().any(|joining| name == joining))
@@ -430,33 +420,4 @@ fn joined_literals(tokens: &[TokenTree]) -> Option<(String, &[TokenTree])> {
         rest = after;
     }
     Some((text, rest))
-}
-
-/// The value of a plain or raw string literal.
-fn string_literal(literal: &str) -> Option<String> {
-    if let Some(raw) = literal.strip_prefix('r') {
-        let raw = raw.trim_matches('#');
-        return raw.strip_prefix('"')?.strip_suffix('"').map(str::to_owned);
-    }
-    literal.strip_prefix('"')?.strip_suffix('"').map(unescaped)
-}
-
-fn unescaped(text: &str) -> String {
-    let mut value = String::with_capacity(text.len());
-    let mut rest = text.chars();
-    while let Some(character) = rest.next() {
-        if character != '\\' {
-            value.push(character);
-            continue;
-        }
-        match rest.next() {
-            Some('\n' | '\r') => {
-                rest = rest.as_str().trim_start().chars();
-            }
-            Some('n' | 'r' | 't') => value.push(' '),
-            Some(escaped) => value.push(escaped),
-            None => {}
-        }
-    }
-    value
 }

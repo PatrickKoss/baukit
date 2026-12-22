@@ -1,6 +1,8 @@
 //! Token patterns that several rules look for in Rust source.
 
-use proc_macro2::{Delimiter, Group, TokenTree};
+use std::path::PathBuf;
+
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 /// Whether `#[cfg(test)]` or `#[cfg(all(test, ..))]` starts here.
 pub fn is_test_attribute(tokens: &[TokenTree]) -> bool {
@@ -46,4 +48,45 @@ pub fn is_punct(token: &TokenTree, character: char) -> bool {
 
 pub fn is_ident(token: &TokenTree, name: &str) -> bool {
     matches!(token, TokenTree::Ident(ident) if ident == name)
+}
+
+/// The file of `#[path = "file.rs"]`.
+pub fn path_attribute(attribute: TokenStream) -> Option<PathBuf> {
+    match attribute.into_iter().collect::<Vec<_>>().as_slice() {
+        [name, equals, TokenTree::Literal(file)]
+            if is_ident(name, "path") && is_punct(equals, '=') =>
+        {
+            string_literal(&file.to_string()).map(PathBuf::from)
+        }
+        _ => None,
+    }
+}
+
+/// The value of a plain or raw string literal.
+pub fn string_literal(literal: &str) -> Option<String> {
+    if let Some(raw) = literal.strip_prefix('r') {
+        let raw = raw.trim_matches('#');
+        return raw.strip_prefix('"')?.strip_suffix('"').map(str::to_owned);
+    }
+    literal.strip_prefix('"')?.strip_suffix('"').map(unescaped)
+}
+
+fn unescaped(text: &str) -> String {
+    let mut value = String::with_capacity(text.len());
+    let mut rest = text.chars();
+    while let Some(character) = rest.next() {
+        if character != '\\' {
+            value.push(character);
+            continue;
+        }
+        match rest.next() {
+            Some('\n' | '\r') => {
+                rest = rest.as_str().trim_start().chars();
+            }
+            Some('n' | 'r' | 't') => value.push(' '),
+            Some(escaped) => value.push(escaped),
+            None => {}
+        }
+    }
+    value
 }
