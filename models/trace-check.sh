@@ -101,7 +101,7 @@ run_tlc() {
     (
         cd "$dir"
         timeout "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
-            tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
+            tlc2.TLC -workers 1 -cleanup -noGenerateSpecTE -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
     ) >"$log" 2>&1 || status=$?
     verdict_of "$status" "$log" >"$work/verdict"
     problem=$(sed -n 's/^<<"trace schema error", [0-9]*, "\(.*\)">>$/: \1/p' "$log" | head -n 1)

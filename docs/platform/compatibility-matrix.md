@@ -23,7 +23,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | cargo-fuzz | 0.13.2 | pinned via `mise.toml`; the `fuzz` gate step runs each target with its oracle on nightly |
 | Kani | 0.68.0 | pinned via `mise.toml`; `kani` runs on pull requests, `kani-full` nightly |
 | Verus | 0.2026.12.06.d8ac11a | pinned via `mise.toml` with its bundled z3 |
-| TLC | 1.7.4 | `tla2tools.jar` pinned in `deploy/tools.toml`; 1.8.0 is a pre-release |
+| TLC | 1.8.0 | `tla2tools.jar` pinned in `deploy/tools.toml` |
 
 ## Backend (Rust)
 

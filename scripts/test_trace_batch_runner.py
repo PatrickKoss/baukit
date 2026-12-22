@@ -551,6 +551,125 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 self.assertIn("No error has been found", log_text, job_id)
             self.assertEqual(len(pids), 1, f"expected 1 worker JVM, saw {pids}")
 
+    def test_system_property_set_by_a_spec_does_not_reach_the_next_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            spec_dir = work / "Property"
+            spec_dir.mkdir()
+            (spec_dir / "Property.tla").write_text(
+                "---- MODULE Property ----\n"
+                "EXTENDS Naturals, TLC\n"
+                "VARIABLE x\n"
+                'ASSUME TLCGet("-Dbaukit.probe") = "-Dbaukit.probe"\n'
+                "Init == x = 0\n"
+                'Next == x = 0 /\\ x\' = 1 /\\ TLCSet("-Dbaukit.probe", "leaked")\n'
+                "====\n",
+                encoding="utf-8",
+            )
+            (spec_dir / "Property.cfg").write_text(
+                "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n", encoding="utf-8"
+            )
+            rows = []
+            outputs = []
+            for job_id in ("sets", "reads"):
+                job_dir = work / job_id
+                outputs.append((job_dir / "tlc.log", job_dir / "result.tsv"))
+                files = [str(job_dir / name) for name in ("states", "tlc.log", "result.tsv")]
+                rows.append(
+                    "\t".join(
+                        [job_id, str(spec_dir), "Property.tla", "Property.cfg", "", *files, ""]
+                    )
+                )
+            self._run_batch_manifest(work, rows, workers=1)
+            for log_file, result_file in outputs:
+                code, _ = self._read_result(result_file)
+                self.assertEqual(code, 0, log_file.read_text(encoding="utf-8"))
+
+    def test_runner_without_its_state_reset_misjudges_later_traces(self) -> None:
+        assert TLA2TOOLS_JAR is not None
+        reset_call = "resetTlcStaticState(specDir, jsonProp);"
+        source = RUNNER_SRC.read_text(encoding="utf-8")
+        self.assertEqual(source.count(reset_call), 1)
+        traces = (
+            MODELS / "smoke/Counter/traces/counts_after_reset.ndjson",
+            MODELS / "SendOnce/traces/repeated_release_keeps_newer_claim.ndjson",
+            MODELS / "CreditSpend/traces/retry_after_failed_enqueue.ndjson",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            broken_src = work / "TraceBatchRunner.java"
+            broken_src.write_text(source.replace(reset_call, ""), encoding="utf-8")
+            broken_classes = work / "classes"
+            run_process(
+                ["javac", "-cp", str(TLA2TOOLS_JAR), "-d", str(broken_classes), str(broken_src)],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            accepted = {}
+            for runner, classes in (("shipped", self._classes_dir), ("broken", broken_classes)):
+                jobs = [
+                    self._prepare_trace_job(
+                        work / runner, f"j{index}", trace.parent.parent, trace
+                    )
+                    for index, trace in enumerate(traces)
+                ]
+                self._run_batch_manifest(
+                    work / runner, [row for row, _, _ in jobs], classes_dir=classes
+                )
+                accepted[runner] = [
+                    "Invariant TraceIncomplete is violated" in log.read_text(encoding="utf-8")
+                    for _, log, _ in jobs
+                ]
+            self.assertEqual(accepted["shipped"], [True, True, True])
+            self.assertTrue(accepted["broken"][0])
+            self.assertIn(False, accepted["broken"])
+
+    def test_scripts_leave_no_trace_exploration_spec_beside_the_models(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            shutil.copytree(MODELS / "lib", models / "lib")
+            shutil.copytree(MODELS / "tools", models / "tools")
+            shutil.copytree(MODELS / "smoke/Counter", models / "Counter")
+            for script in (CHECK_SCRIPT, TRACE_CHECK):
+                shutil.copy(script, models / script.name)
+            (Path(tmp) / "scripts").mkdir()
+            shutil.copy(ROOT / "scripts/trace_to_tla.py", Path(tmp) / "scripts")
+            unsafe = models / "Unsafe"
+            unsafe.mkdir()
+            (unsafe / "Unsafe.tla").write_text(
+                "---- MODULE Unsafe ----\n"
+                "EXTENDS Naturals\n"
+                "VARIABLE x\n"
+                "Init == x = 0\n"
+                "Next == x < 3 /\\ x' = x + 1\n"
+                "Safe == x < 2\n"
+                "====\n",
+                encoding="utf-8",
+            )
+            config = "INIT Init\nNEXT Next\n"
+            (unsafe / "Unsafe.cfg").write_text(config, encoding="utf-8")
+            (unsafe / "Unsafe_current.cfg").write_text(
+                f"{config}INVARIANT Safe\n", encoding="utf-8"
+            )
+            before = sorted(models.rglob("*"))
+            trace = str(models / "Counter/traces/counts_after_reset.ndjson")
+            for batch, *command in (
+                ("1", "check.sh", "Unsafe"),
+                ("1", "trace-check.sh", trace),
+                ("0", "trace-check.sh", trace),
+            ):
+                result = run_process(
+                    ["sh", str(models / command[0]), *command[1:]],
+                    capture_output=True,
+                    text=True,
+                    env=self._trace_check_env(self._classes_dir, TRACE_CHECK_BATCH=batch),
+                    timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(sorted(models.rglob("*")), before)
+
     def test_projected_traces_match_fallback_and_report_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
