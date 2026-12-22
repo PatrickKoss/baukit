@@ -143,7 +143,8 @@ the product handler. A pull with the wrong subject or product, or a revision
 below the notification, fails and the hub retries. Invalid pull responses also return 503, since the signed
 notification itself may be valid. Delayed events cannot overwrite a newer cache
 revision.
-Equal revisions only replace snapshots when their deadline increases. Refresh
+Equal revisions only replace snapshots when their deadline increases. A cached free
+snapshot without features is the exception, see below. Refresh
 once a day as well as on events, and pull current state after enabling a receiver
 because the hub does not backfill notifications emitted while it was disabled.
 
@@ -157,13 +158,21 @@ do not block each other. A newer revision arriving during the pull wins.
 `has_entitlement(subject, feature, now)` checks a feature key;
 `has_tier(subject, tier, now)` compares the tier exactly. Neither method infers a
 tier hierarchy. When the source reports `NoEntitlements`, the API caches a
-`free` tier with no features for `FREE_CACHE_TTL_SECONDS` (60 seconds), keeping
-the previous revision cursor. A missing hub snapshot therefore grants the free
-tier on first use. Other source or storage failures fail closed: the read returns
+`free` tier with no features for `FREE_CACHE_TTL_SECONDS` (60 seconds). It takes the
+revision after that of a cached paid snapshot, so a paid answer that was under way
+cannot replace it, and keeps the revision of a cached free one. A missing hub
+snapshot therefore grants the free tier on first use. Other source or storage failures fail closed: the read returns
 an error and never serves an expired paid grant or silently substitutes free.
 Expired rows retain revision cursors so older grants cannot return.
 `EntitlementCache::revision(subject, product_id)` reads that cursor without
 returning an expired grant.
+
+The hub counts its revision per account and does not count these free answers, so a
+cached free snapshot can have a higher revision than the hub's next plan. The hub's
+answer therefore replaces it at any revision when the pull began after the snapshot
+was stored and nothing else was stored since. A custom `EntitlementCache` implements
+`store_after` and `store_after_in_context` for this. With their defaults, an account
+that buys after free answers can stay without its plan.
 
 Without `hub_issuer`, the same API returns `standalone_default` for every subject
 and makes no hub calls. Use `settings.platform.entitlements(cache, None)?`. Set
