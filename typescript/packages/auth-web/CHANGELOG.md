@@ -33,6 +33,7 @@
 
 ### Added
 
+- `OidcError.providerError` holds the provider's OAuth `error` code from the callback, such as `access_denied`, when it uses only the RFC 6749 character set. `code` stays `authorization_failed`.
 - `hasCallback()` on `BrowserSessionClient` and `OidcClient` tells whether the page came back from the provider and `handleCallback()` has yet to finish the sign-in. Read it before `handleCallback()`, which removes the parameters from the address, and show "Finishing sign-in" until that call settles. It can take 65 seconds when another tab holds the session.
 - `logout({ onSignedOut })`. It runs after the session ended and before the page leaves. Close local data and mark the app signed out there, not before `logout()`. A product that keeps the old order looks signed out after a failed logout and is signed in again on reload. Show an error when `logout()` rejects. The changelog of the generated web and mobile apps lists the files to copy.
 - `ClerkWebClient` and `WorkOsWebClient` emit `account_changed`, and Clerk also `signed_out`. Handle `account_changed` by closing the old account's data and loading the profile again, not as a sign-out.

@@ -6,6 +6,7 @@ import type {
   NativeOidcConfig,
   OidcProviderMetadata,
   OidcSession,
+  SignInOptions,
 } from './index.js';
 import { OidcError } from './oidc-errors.js';
 import { withProviderDeadline } from './provider-deadline.js';
@@ -362,6 +363,9 @@ export function isProviderMetadata(value: unknown): value is RawProviderMetadata
 export function assertAuthorizationSucceeded(
   result: AuthorizationResult,
 ): asserts result is Extract<AuthorizationResult, { readonly type: 'success' }> {
+  if (result.type === 'error') {
+    throw new OidcError('authorization_failed', { providerError: result.error });
+  }
   if (result.type !== 'success' || result.code.length === 0) {
     throw new OidcError('authorization_failed');
   }
@@ -383,4 +387,13 @@ export function endSessionUrl(
   url.searchParams.set('post_logout_redirect_uri', config.postLogoutRedirectUri);
   if (idToken !== undefined) url.searchParams.set('id_token_hint', idToken);
   return url.toString();
+}
+
+/** `register` asks for the registration form even when the next sign-in must re-authenticate. */
+export function signInPrompt(
+  entry: SignInOptions['entry'],
+  forceLogin: boolean,
+): { readonly prompt?: 'login' | 'create' } {
+  if (entry === 'register') return { prompt: 'create' };
+  return forceLogin ? { prompt: 'login' } : {};
 }

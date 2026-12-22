@@ -7,6 +7,7 @@ interface AuthRequestConfig {
 }
 
 const authRequestConfigs: AuthRequestConfig[] = [];
+const promptResults: unknown[] = [];
 const DEFAULT_STATE = 'auth-session-state';
 
 interface OpenOptions {
@@ -32,10 +33,11 @@ vi.mock('expo-auth-session', () => ({
 
     public promptAsync(_discovery: unknown, options?: OpenOptions) {
       if (!showsNewPage(options)) return Promise.resolve({ type: 'error', params: {} });
-      return Promise.resolve({ type: 'success', params: { code: 'code', state: this.state } });
+      return Promise.resolve(
+        promptResults.shift() ?? { type: 'success', params: { code: 'code', state: this.state } },
+      );
     }
   },
-  Prompt: { Login: 'login' },
   ResponseType: { Code: 'code' },
 }));
 
@@ -136,6 +138,24 @@ describe('createExpoBrowserFlow', () => {
       expectedState: DEFAULT_STATE,
     });
   });
+  it.each(['login', 'create'] as const)('sends prompt=%s to the provider', async (prompt) => {
+    await createExpoBrowserFlow().authorize({ ...request, prompt });
+
+    expect(authRequestConfigs[0]?.extraParams).toEqual({ prompt });
+  });
+
+  it.each([
+    { sent: 'access_denied', kept: 'access_denied' },
+    { sent: 'bad"code', kept: undefined },
+    { sent: undefined, kept: undefined },
+  ])('keeps the provider error $sent as $kept', async ({ sent, kept }) => {
+    promptResults.push({ type: 'error', params: sent === undefined ? {} : { error: sent } });
+
+    const result = await createExpoBrowserFlow().authorize(request);
+
+    expect(result).toEqual(kept === undefined ? { type: 'error' } : { type: 'error', error: kept });
+  });
+
   it('prefixes the decoration to a random nonce', async () => {
     const browser = createExpoBrowserFlow({ randomBytes: zeroBytes });
 
