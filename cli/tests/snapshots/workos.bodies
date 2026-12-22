@@ -7454,9 +7454,10 @@ export default library({
   pinDarkMode(root, mode === 'dark');
 })();
 
-=== 71 keycloak/themes/baukit-accessible/login/theme.properties
+=== 102 keycloak/themes/baukit-accessible/login/theme.properties
 parent=keycloak.v2
 scripts=js/accessibility.js js/theme-preferences.js
+kcMarginTopClass=pf-v5-u-mt-md
 
 === 42 keycloak/themes/baukit-accessible-test/login/messages/messages_en.properties
 loginAccountTitle=Neutral overlay sign in
@@ -15568,8 +15569,11 @@ def sign_in(request: SignIn) -> str:
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
 
-=== 1262 scripts/process_runner.py
+=== 2631 scripts/process_runner.py
+import contextlib
+import os
 import shutil
+import signal
 import subprocess
 
 
@@ -15579,6 +15583,39 @@ def start_process(command: list[str], **options) -> subprocess.Popen:
         raise SystemExit(f"{command[0]} is not on PATH")
     argv = [executable, *command[1:]]
     return subprocess.Popen(argv, **options)  # noqa: S603 -- fixed program resolved by shutil.which, argv list, no shell
+
+
+def children_of(parents: set[int]) -> set[int]:
+    if shutil.which("ps") is None:
+        return set()
+    listing = run_process(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True)
+    processes = (map(int, line.split()) for line in listing.stdout.splitlines())
+    return {pid for pid, parent in processes if parent in parents}
+
+
+def signal_in_session(pid: int, session: int, number: signal.Signals) -> bool:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if os.getsid(pid) == session:
+            os.kill(pid, number)
+            return True
+    return False
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """Kills the process and its descendants, except those that moved to a session of their own."""
+    try:
+        session = os.getsid(process.pid)
+    except ProcessLookupError:
+        return
+    stopped: set[int] = set()
+    seen: set[int] = set()
+    found = {process.pid}
+    while found:
+        seen |= found
+        stopped |= {pid for pid in found if signal_in_session(pid, session, signal.SIGSTOP)}
+        found = children_of(stopped) - seen
+    for pid in stopped:
+        signal_in_session(pid, session, signal.SIGKILL)
 
 
 def run_process(
@@ -15594,6 +15631,10 @@ def run_process(
     with start_process(command, **options) as process:
         try:
             stdout, stderr = process.communicate(stdin_data, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if process.poll() is None:
+                kill_tree(process)
+            raise
         except BaseException:
             process.kill()
             raise
@@ -15601,115 +15642,6 @@ def run_process(
     if check and returncode:
         raise subprocess.CalledProcessError(returncode, process.args, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(process.args, returncode, stdout, stderr)
-
-=== 3709 scripts/process_runner.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import subprocess
-import sys
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-SCRIPT = Path(__file__).with_name("process_runner.py")
-SPEC = importlib.util.spec_from_file_location("process_runner", SCRIPT)
-if SPEC is None or SPEC.loader is None:
-    raise RuntimeError(f"cannot load {SCRIPT}")
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
-run_process = MODULE.run_process
-start_process = MODULE.start_process
-
-SLEEP_SECONDS = 60
-TIMEOUT_SECONDS = 0.5
-FAILURE_CODE = 3
-
-
-def python(code: str) -> list[str]:
-    return [sys.executable, "-c", code]
-
-
-class RunProcessTest(unittest.TestCase):
-    def test_returns_the_completed_process(self) -> None:
-        completed = run_process(python("pass"))
-
-        self.assertEqual(completed.returncode, 0)
-        self.assertIsNone(completed.stdout)
-
-    def test_check_raises_on_a_failing_exit(self) -> None:
-        code = f"raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True)
-
-        self.assertEqual(raised.exception.returncode, FAILURE_CODE)
-
-    def test_a_failing_exit_is_returned_without_check(self) -> None:
-        completed = run_process(python(f"raise SystemExit({FAILURE_CODE})"))
-
-        self.assertEqual(completed.returncode, FAILURE_CODE)
-
-    def test_capture_output_with_text_returns_strings(self) -> None:
-        code = "import sys; print('out'); print('err', file=sys.stderr)"
-
-        completed = run_process(python(code), capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "out\n")
-        self.assertEqual(completed.stderr, "err\n")
-
-    def test_check_carries_the_captured_output(self) -> None:
-        code = f"print('boom'); raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True, capture_output=True, text=True)
-
-        self.assertEqual(raised.exception.output, "boom\n")
-
-    def test_input_reaches_stdin(self) -> None:
-        code = "import sys; print(sys.stdin.read().upper(), end='')"
-
-        completed = run_process(python(code), input="hello", capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "HELLO")
-
-    def test_timeout_kills_the_child_and_raises(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_process(python(code), timeout=TIMEOUT_SECONDS)
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit) as raised:
-            run_process(["baukit-no-such-executable"])
-
-        self.assertEqual(str(raised.exception), "baukit-no-such-executable is not on PATH")
-
-
-class StartProcessTest(unittest.TestCase):
-    def test_returns_a_live_popen(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        process = start_process(python(code))
-        try:
-            self.assertIsInstance(process, subprocess.Popen)
-            self.assertIsNone(process.poll())
-        finally:
-            process.kill()
-            process.wait()
-
-    def test_passes_options_to_popen(self) -> None:
-        process = start_process(python("print('piped')"), stdout=subprocess.PIPE, text=True)
-        with process:
-            self.assertEqual(process.communicate()[0], "piped\n")
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit):
-            start_process(["baukit-no-such-executable"])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 === 2911 scripts/promote.sh
 #!/usr/bin/env bash
