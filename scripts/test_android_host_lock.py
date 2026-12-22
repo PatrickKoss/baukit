@@ -23,16 +23,17 @@ sys.modules[SPEC.name] = HOST_LOCK
 SPEC.loader.exec_module(HOST_LOCK)
 
 
-def await_free(test, path):
-    with path.open("a") as lock:
-        deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return
-            except BlockingIOError:
-                test.assertLess(time.monotonic(), deadline, f"{path} stays locked")
-                time.sleep(0.1)
+def end_holder(test, path):
+    """The holder of the lock writes to the project of the test, so it ends before that goes."""
+    holder = json.loads(path.read_text() or "{}") if path.exists() else {}
+    pid = int(holder.get("pid", 0))
+    if not pid or HOST_LOCK.start_of(pid) != holder["started"]:
+        return
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+    while qa.process_running(pid):
+        test.assertLess(time.monotonic(), deadline, f"the holder {pid} runs on")
+        time.sleep(0.05)
 
 
 class AndroidHostLockTests(unittest.TestCase):
@@ -40,6 +41,7 @@ class AndroidHostLockTests(unittest.TestCase):
         qa.AndroidQaTests.setUp(self)
         self.prepare_start()
         self.owner = start_process([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.addCleanup(end_holder, self, self.root / "xdg-cache/baukit/android-emulators.lock")
         self.addCleanup(self.stop_owner)
 
     executable = qa.AndroidQaTests.executable
@@ -47,10 +49,8 @@ class AndroidHostLockTests(unittest.TestCase):
     prepare_start = qa.AndroidQaTests.prepare_start
 
     def stop_owner(self):
-        """The holder of the lock works in the project until it frees the lock."""
         self.owner.kill()
         self.owner.wait()
-        await_free(self, self.root / "xdg-cache/baukit/android-emulators.lock")
 
     def android(self, project, action, **overrides):
         return self.run_script(
@@ -139,6 +139,17 @@ class HostLockCommandTests(unittest.TestCase):
         self.addCleanup(process.kill)
         return process
 
+    def await_free(self, path):
+        with path.open("a") as lock:
+            deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline, f"{path} stays locked")
+                    time.sleep(0.1)
+
     def test_an_emulator_of_a_deleted_project_that_ignores_a_polite_signal_ends(self):
         with tempfile.TemporaryDirectory() as directory:
             state = HOST_LOCK.StateDirectory(directory)
@@ -193,14 +204,14 @@ class HostLockCommandTests(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             acquired = self.acquire(self.child().pid, pass_fds=(lock.fileno(),))
         self.assertEqual(acquired.returncode, 0, acquired.stderr)
-        await_free(self, callers)
+        self.await_free(callers)
         self.assertEqual(self.release().returncode, 0)
 
     def test_a_zombie_owner_frees_the_lock(self):
         owner = self.child()
         self.assertEqual(self.acquire(owner.pid).returncode, 0)
         os.kill(owner.pid, signal.SIGKILL)
-        await_free(self, self.lock)
+        self.await_free(self.lock)
 
     def test_a_waiter_ends_with_its_owner(self):
         self.assertEqual(self.acquire(self.child().pid).returncode, 0)
