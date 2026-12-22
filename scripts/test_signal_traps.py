@@ -46,9 +46,6 @@ IGNORES_STOP_SIGNALS = re.compile(
 CLIENT = re.compile(r"^\s*(?:if )?(?:! )?(?:docker|k3d|helm|kubectl|flux)\b", re.MULTILINE)
 INTERRUPTIBLE_CLEANUPS = {
     "scripts/trace-e2e.sh": ["end_background_jobs", 'rm -f -- "${bake_file:-}"'],
-    "scripts/schemathesis-nightly.sh": [
-        'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true'
-    ],
 }
 
 
