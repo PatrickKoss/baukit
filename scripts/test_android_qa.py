@@ -20,6 +20,12 @@ PORTS_PER_EMULATOR = 2
 CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
 CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
 
+RUN_UNTIL_KILLED = """
+while [[ "$1" != -port ]]; do shift; done
+touch "$EVENTS.alive-$2"
+while [[ -e "$EVENTS.alive-$2" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
+"""
+
 
 def port_in_use(port: int) -> bool:
     try:
@@ -290,10 +296,8 @@ with Path(os.environ['EVENTS']).open('a') as output:
     threads = os.environ['LP_NUM_THREADS']
     output.write(json.dumps({'configuration': configuration, 'threads': threads}) + '\\n')
 RENDERER
-while [[ "$1" != -port ]]; do shift; done
-touch "$EVENTS.alive-$2"
-while [[ -e "$EVENTS.alive-$2" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
-""",
+"""
+            + RUN_UNTIL_KILLED,
         )
 
     def executable(self, path, body):
@@ -485,7 +489,7 @@ while [[ -e "$EVENTS.alive-$2" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; 
                 self.executable(
                     self.sdk / "emulator/emulator",
                     '{ flock 9; printf \'{"args": "%s"}\\n\' "$*" >> "$EVENTS"; } '
-                    '9>"$EVENTS.lock"\n',
+                    '9>"$EVENTS.lock"\n' + RUN_UNTIL_KILLED,
                 )
                 result = self.run_script("android-env.sh", "start")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -580,7 +584,8 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
 echo "$*" >> "$EVENTS.launches"
 [[ " $* " != *" -snapshot "* || ! -e "$EVENTS.broken" ]] || exit 134
 printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
-""",
+"""
+            + RUN_UNTIL_KILLED,
         )
         launches = Path(f"{self.events}.launches")
 
@@ -605,9 +610,8 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
             """
 echo "$*" >> "$EVENTS.launches"
 printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
-touch "$EVENTS.alive-5556"
-while [ -e "$EVENTS.alive-5556" ] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
-""",
+"""
+            + RUN_UNTIL_KILLED,
         )
         launches = Path(f"{self.events}.launches")
 
