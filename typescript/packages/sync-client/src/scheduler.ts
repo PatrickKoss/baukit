@@ -197,7 +197,7 @@ export class SyncScheduler {
       .then(() => this.runUntilSettled())
       .finally(() => {
         this.inFlight = null;
-        return this.restartRequested ? this.trigger() : undefined;
+        return this.restartRequested || this.rerunRequested ? this.trigger() : undefined;
       });
     this.inFlight = task;
     return task;
@@ -255,7 +255,9 @@ export class SyncScheduler {
       }
       this.retry?.onRetryScheduled?.({ error: failure.error, retryIndex, delayMs });
       const wake = await this.waitForRetry(delayMs);
-      if (this.stoppedSinceRun() || (wake === 'elapsed' && this.started && !this.active)) {
+      if (this.stoppedSinceRun()) return;
+      if (wake === 'elapsed' && this.started && !this.active) {
+        this.rerunRequested = false;
         return;
       }
       retryIndex = wake === 'triggered' ? 0 : retryIndex + 1;
