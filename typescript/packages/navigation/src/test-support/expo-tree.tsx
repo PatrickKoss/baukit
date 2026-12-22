@@ -1,4 +1,4 @@
-import { useRouter, Stack, Tabs, useLocalSearchParams, type Href } from 'expo-router';
+import { Stack, Tabs, useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import type { ComponentType } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
@@ -15,12 +15,14 @@ const HREFS = [
   '/library',
   '/library?filter=open',
   '/library/7',
+  '/library/7?q=1',
   '/library/8',
   '/orders',
   '/orders/history',
   '/orders/receipt',
   '/orders/gift',
   '/plans',
+  '/plans?q=1',
   '/settings',
   '/help',
 ] as const;
@@ -33,6 +35,16 @@ function Press({ name, onPress }: { readonly name: string; readonly onPress: () 
   );
 }
 
+/** The path, and the parameters of this screen that the path does not name. */
+function Address() {
+  const path = usePathname();
+  const segments = path.split('/');
+  const query = Object.entries(useLocalSearchParams<Record<string, string>>())
+    .filter(([, value]) => !segments.includes(value))
+    .map(([name, value]) => `${name}=${value}`);
+  return <Text testID="address">{[path, ...query].join(' ')}</Text>;
+}
+
 function Screen({ name, parent = '/' }: { readonly name: string; readonly parent?: Href }) {
   const router = useRouter();
   const goBack = useGoBack(parent);
@@ -40,6 +52,7 @@ function Screen({ name, parent = '/' }: { readonly name: string; readonly parent
   return (
     <View>
       <Text accessibilityRole="header">{name}</Text>
+      <Address />
       <TextInput accessibilityLabel="Note" />
       <Press name="Back" onPress={goBack} />
       <Press name="Up" onPress={goUp} />
@@ -64,13 +77,23 @@ function Screen({ name, parent = '/' }: { readonly name: string; readonly parent
 }
 
 function Item() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  return <Screen name={`Item ${id}`} parent="/library" />;
+  const { id, q } = useLocalSearchParams<{ id: string; q?: string }>();
+  return <Screen name={q === undefined ? `Item ${id}` : `Item ${id} q${q}`} parent="/library" />;
 }
 
 function Filtered({ name }: { readonly name: string }) {
   const { filter } = useLocalSearchParams<{ filter?: string }>();
   return <Screen name={filter === undefined ? name : `${name} ${filter}`} />;
+}
+
+function Plans() {
+  const { q } = useLocalSearchParams<{ q?: string }>();
+  return <Screen name={q === undefined ? 'Plans' : `Plans q${q}`} />;
+}
+
+function Files() {
+  const { rest } = useLocalSearchParams<{ rest: string | string[] }>();
+  return <Screen name={`Files ${String(rest)}`} parent="/library" />;
 }
 
 const openOrders: Href = { pathname: '/orders', params: { filter: 'open' } };
@@ -113,13 +136,14 @@ const routes: Record<string, { default: ComponentType; unstable_settings?: objec
   },
   './(tabs)/library/index.tsx': { default: () => <Filtered name="Library" /> },
   './(tabs)/library/[id].tsx': { default: Item },
+  './(tabs)/library/files/[...rest].tsx': { default: Files },
   './(tabs)/orders/index.tsx': { default: () => <Filtered name="Orders" /> },
   './(tabs)/orders/history.tsx': {
     default: () => <Screen name="Order history" parent="/orders" />,
   },
   './(tabs)/orders/receipt.tsx': { default: () => <Screen name="Receipt" parent={openOrders} /> },
   './(tabs)/orders/gift.tsx': { default: () => <Screen name="Gift" parent="/library" /> },
-  './(tabs)/plans.tsx': { default: () => <Screen name="Plans" /> },
+  './(tabs)/plans.tsx': { default: Plans },
   './settings.tsx': { default: () => <Screen name="Settings" /> },
   './help.tsx': { default: () => <Screen name="Help" parent="/library" /> },
 };

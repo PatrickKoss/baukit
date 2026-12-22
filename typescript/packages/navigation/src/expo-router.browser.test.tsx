@@ -28,9 +28,14 @@ const screens = {
 } as const;
 type Path = keyof typeof screens;
 
+async function startAt(url: string, name: string, path: Path): Promise<void> {
+  app = openFrame(url);
+  await expectStarted(app, name, path);
+  ({ navigation } = app.window);
+}
+
 async function start(path: Path): Promise<void> {
-  app = openFrame(path);
-  await expectStarted(app, screens[path], path);
+  await startAt(path, screens[path], path);
 }
 
 async function act(control: string, path: Path): Promise<void> {
@@ -46,6 +51,14 @@ async function browserBack(path: Path): Promise<void> {
 async function browserForward(path: Path): Promise<void> {
   app.window.history.forward();
   await expectScreen(app, screens[path], path);
+}
+
+let navigation: Navigation;
+
+const entry = () => navigation.currentEntry?.index;
+
+function withoutNavigationApi(): void {
+  Object.defineProperty(app.window, 'navigation', { value: undefined });
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
@@ -122,8 +135,7 @@ describe('a replace after a cold start in a section with a stack', () => {
   });
 
   it('returns to the first screen with its own parameters after opening the section again', async () => {
-    app = openFrame('/library?filter=open');
-    await expectStarted(app, 'Library open', '/library');
+    await startAt('/library?filter=open', 'Library open', '/library');
     await act('Open /plans', '/plans');
     await act('Open /library', '/library');
     expect(app.window.location.search).toBe('');
@@ -131,6 +143,26 @@ describe('a replace after a cold start in a section with a stack', () => {
     app.window.history.back();
     await expectScreen(app, 'Library open', '/library');
     expect(app.window.location.search).toBe('?filter=open');
+  });
+});
+
+describe('a replace that opens a section again', () => {
+  it('leaves the browser on the entry before when another replace leads away', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    await act('Replace with /library/8', '/library/8');
+    await act('Replace with /', '/');
+    await browserBack('/library/7');
+  });
+
+  it('leaves no entry for a screen that opened again in place', async () => {
+    await startAt('/plans?q=1', 'Plans q1', '/plans');
+    await act('Open /', '/');
+    await act('Replace with /plans', '/plans');
+    press(app, 'Open /plans?q=1');
+    await expectScreen(app, 'Plans q1', '/plans');
+    await expect.poll(entry).toBe(0);
+    await act('Back', '/');
   });
 });
 
@@ -186,6 +218,40 @@ describe('useGoBack', () => {
     await start('/plans');
     await act('Open /library/8', '/library/8');
     await act('Back', '/plans');
+  });
+});
+
+describe('useGoBack in a browser without the Navigation API', () => {
+  it('opens another screen with each press after a replace opened the section again', async () => {
+    await start('/library/7');
+    withoutNavigationApi();
+    await act('Open /plans', '/plans');
+    await act('Replace with /library/8', '/library/8');
+    await act('Back', '/library/7');
+    await act('Back', '/library');
+    await act('Back', '/');
+  });
+
+  it('skips the entry of a screen that the stack showed already', async () => {
+    await start('/');
+    await act('Open /library/7', '/library/7');
+    await act('Open /plans', '/plans');
+    await act('Replace with /library/8', '/library/8');
+    withoutNavigationApi();
+    await act('Back', '/library/7');
+    await act('Back', '/');
+    await expect.poll(entry).toBe(0);
+  });
+
+  it('returns to the section as the user left it when another replace led away', async () => {
+    await start('/library/7');
+    withoutNavigationApi();
+    await act('Open /plans', '/plans');
+    await act('Replace with /library/8', '/library/8');
+    await act('Replace with /', '/');
+    await act('Back', '/library/8');
+    await act('Back', '/library/7');
+    await act('Back', '/library');
   });
 });
 

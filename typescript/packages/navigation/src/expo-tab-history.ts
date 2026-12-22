@@ -1,130 +1,177 @@
 import type { Tabs } from 'expo-router';
 import { store } from 'expo-router/build/global-state/store.js';
-import { getSingularId } from 'expo-router/build/useScreens.js';
 import type { ComponentProps } from 'react';
-import { Platform } from 'react-native';
 
 type RouterOverride = NonNullable<ComponentProps<typeof Tabs>['UNSTABLE_router']>;
-type TabHistory = Parameters<
-  ReturnType<RouterOverride>['getStateForAction'] & object
->[0]['history'];
-type Params = TabHistory[number]['params'];
+type GetStateForAction = NonNullable<ReturnType<RouterOverride>['getStateForAction']>;
+type TabState = Parameters<GetStateForAction>[0];
+type Params = TabState['history'][number]['params'];
+
+type NavigatorState = ReturnType<typeof store.navigationRef.getRootState>;
+type NestedState = NavigatorState['routes'][number]['state'];
 
 interface Shown {
   readonly name: string;
-  readonly key?: string | undefined;
+  readonly key?: string;
   readonly params?: Params;
-  readonly state?: ShownState | undefined;
 }
 
-interface ShownState {
-  readonly type?: string | undefined;
-  readonly index?: number | undefined;
-  readonly routes: readonly Shown[];
-}
+/** An entry of the tab history, with what `Tabs` cannot read from it later. */
+type Visit = TabState['history'][number] & {
+  /** The open screen of each nested navigator when the user left the section, from the outside in. */
+  readonly left?: readonly Shown[];
+  /** The entry before, while it shows the same screen as this one. */
+  readonly merged?: Visit;
+};
+
+const OPENING = new Set(['JUMP_TO', 'NAVIGATE', 'NAVIGATE_DEPRECATED', 'REPLACE']);
+const CHANGING = new Set(['SET_PARAMS', 'REPLACE_PARAMS']);
 
 const isParams = (value: unknown): value is object =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const inKeyOrder = (_key: string, value: unknown): unknown =>
-  isParams(value)
-    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1)))
-    : value;
+function isSameValue(left: unknown, right: unknown): boolean {
+  if (!Array.isArray(left) || !Array.isArray(right)) return Object.is(left, right);
+  return left.length === right.length && left.every((item, at) => Object.is(item, right[at]));
+}
 
 /** Expo Router builds a new object for the parameters of each action, so they compare by content. */
-const contentOf = (params: Params) => JSON.stringify(params ?? {}, inKeyOrder);
+function isSame(left: Params, right: Params): boolean {
+  const before = new Map<string, unknown>(Object.entries(left ?? {}));
+  const after = new Map<string, unknown>(Object.entries(right ?? {}));
+  return [...new Set([...before.keys(), ...after.keys()])].every((name) =>
+    isSameValue(before.get(name), after.get(name)),
+  );
+}
 
-const openChild = ({ state }: Shown) => state?.routes[state.index ?? state.routes.length - 1];
+const isMounted = (state: NestedState): state is NavigatorState => state?.stale === false;
 
-const idOf = ({ name, params }: Shown) => getSingularId(name, { params });
+function findNested(state: NestedState, key: string): NestedState {
+  if (!isMounted(state)) return undefined;
+  const route = state.routes.find((candidate) => candidate.key === key);
+  if (route !== undefined) return route.state;
+  return state.routes.map((candidate) => findNested(candidate.state, key)).find(isMounted);
+}
 
-/** The nested screen that `params` name, as in `{ screen: 'index', params: {} }`. */
-function namedChild(params: Params): Shown | undefined {
-  if (params === undefined || !('screen' in params) || typeof params.screen !== 'string') {
-    return undefined;
-  }
+/** The state of the navigator inside a section, which the state of `Tabs` lacks after a cold start. */
+function nestedState(key: string): NavigatorState | undefined {
+  if (!store.navigationRef.isReady()) return undefined;
+  const nested = findNested(store.navigationRef.getRootState(), key);
+  return isMounted(nested) ? nested : undefined;
+}
+
+function openScreens(state: NestedState): readonly Shown[] {
+  const open = isMounted(state) ? state.routes[state.index] : undefined;
+  if (open === undefined) return [];
+  return [{ key: open.key, name: open.name, params: open.params }, ...openScreens(open.state)];
+}
+
+/** The nested screens that `params` name, as in `{ screen: 'index', params: {} }`. */
+function namedScreens(params: Params): readonly Shown[] {
+  if (params === undefined || !('screen' in params) || typeof params.screen !== 'string') return [];
   const nested = 'params' in params && isParams(params.params) ? params.params : undefined;
-  return { name: params.screen, params: nested };
+  return [{ name: params.screen, params: nested }, ...namedScreens(nested)];
+}
+
+/** Whether `next` shows the screen that `before`, the entry before it, showed last. */
+function showsSame(before: Visit, next: Visit): boolean {
+  if (before.key !== next.key) return false;
+  if (before.left === undefined || before.left.length === 0) {
+    return isSame(before.params, next.params);
+  }
+  const named = namedScreens(next.params);
+  if (named.length === 0) return true;
+  return (
+    named.length === before.left.length &&
+    named.every(({ name }, at) => name === before.left?.[at]?.name) &&
+    isSame(named.at(-1)?.params, before.left.at(-1)?.params)
+  );
+}
+
+/** `history` with the entry that its last one was merged with back in place. */
+function unmerged(history: readonly Visit[]): readonly Visit[] {
+  const last = history.at(-1);
+  if (last?.merged === undefined) return history;
+  const { merged, ...single } = last;
+  return [...history.slice(0, -1), merged, single];
+}
+
+/** `history` with `next` in place of its last entry. Neighbours with the same screen become one. */
+function changeLast(history: readonly Visit[], { key, type, params }: Visit): Visit[] {
+  const next: Visit = { key, type, params };
+  const earlier = unmerged(history).slice(0, -1);
+  const before = earlier.at(-1);
+  if (before === undefined || !showsSame(before, next)) return [...earlier, next];
+  return [...earlier.slice(0, -1), { ...next, merged: before }];
+}
+
+function addLast(history: readonly Visit[], next: Visit): Visit[] {
+  const last = history.at(-1);
+  if (last === undefined) return [next];
+  return [...history.slice(0, -1), { ...last, left: openScreens(nestedState(last.key)) }, next];
 }
 
 /**
- * What opening `params` does to the open screen of `route`. A stack puts the new screen above it, but
- * overwrites it when both have the same id.
+ * `state` with the parameters its open screen had in `left`, or `undefined` when it has them still or
+ * another screen is open. A stack overwrites its open screen when the user opens it with others.
  */
-function effectOn(route: Shown, params: Params): 'none' | 'covers' | 'overwrites' {
-  const open = openChild(route);
-  const next = namedChild(params);
-  if (open === undefined || next === undefined) {
-    return contentOf(route.params) === contentOf(params) ? 'none' : 'overwrites';
-  }
-  if (idOf(open) !== idOf(next)) return route.state?.type === 'stack' ? 'covers' : 'overwrites';
-  return effectOn(open, next.params);
+function withParamsOf(
+  state: NestedState,
+  [screen, ...inner]: readonly Shown[],
+): NavigatorState | undefined {
+  const open = isMounted(state) ? state.routes[state.index] : undefined;
+  if (!isMounted(state) || open === undefined || open.key !== screen?.key) return undefined;
+  const nested = withParamsOf(open.state, inner);
+  const isChanged = inner.length === 0 ? !isSame(open.params, screen.params) : nested !== undefined;
+  if (!isChanged) return undefined;
+  const route =
+    nested === undefined ? { ...open, params: screen.params } : { ...open, state: nested };
+  return { ...state, routes: state.routes.map((other) => (other === open ? route : other)) };
 }
 
-/** The parameters that open `route` as it is now. After a cold start only its navigator knows them. */
-function paramsOf(route: Shown): Params {
-  const open = openChild(route);
-  if (open === undefined) return route.params;
-  return { ...route.params, screen: open.name, params: paramsOf(open) };
-}
-
-function findRoute(state: ShownState | undefined, key: string): Shown | undefined {
-  for (const route of state?.routes ?? []) {
-    const found = route.key === key ? route : findRoute(route.state, key);
-    if (found !== undefined) return found;
+/** The state from which Back opens the last entry that shows another screen than the open one. */
+function beforeBack(state: TabState): TabState | undefined {
+  const history = unmerged(state.history);
+  const last = history.at(-1);
+  if (last === undefined) return undefined;
+  for (let at = history.length - 2; at >= 0; at -= 1) {
+    const visit = history[at];
+    if (visit === undefined) return undefined;
+    const nested = nestedState(visit.key);
+    const restored = withParamsOf(nested, visit.left ?? []);
+    const isOther =
+      nested === undefined ? !isSame(visit.params, last.params) : restored !== undefined;
+    if (visit.key === last.key && !isOther) continue;
+    const routes =
+      restored === undefined
+        ? state.routes
+        : state.routes.map((route) =>
+            route.key === visit.key ? { ...route, state: restored } : route,
+          );
+    return { ...state, routes, history: [...history.slice(0, at + 1), last] };
   }
   return undefined;
 }
 
-/** The route with the state of its mounted navigators, which the state of `Tabs` can lack. */
-const mountedRoute = (key: string) =>
-  store.navigationRef.isReady() ? findRoute(store.navigationRef.getRootState(), key) : undefined;
-
-/**
- * The effect of opening `next` on the screen its section showed last, and `earlier` with the
- * parameters of that screen when `next` overwrites it, so that Back opens it again.
- */
-function openAfter(earlier: TabHistory, next: TabHistory[number]) {
-  const index = earlier.map(({ key }) => key).lastIndexOf(next.key);
-  const entry = earlier[index];
-  if (entry === undefined) return { effect: 'none', earlier } as const;
-  const mounted = mountedRoute(next.key);
-  const left = mounted?.state === undefined ? { name: next.key, params: entry.params } : mounted;
-  const effect = effectOn(left, next.params);
-  if (effect !== 'overwrites') return { effect, earlier };
-  const named = { ...entry, params: paramsOf(left) };
-  return { effect, earlier: [...earlier.slice(0, index), named, ...earlier.slice(index + 1)] };
-}
-
-/**
- * `history` with its last screen replaced by `next`, so that each Back shows another screen. A stack
- * that keeps the screen before goes back to it by itself. On the web that screen keeps its entry,
- * because Expo Router removes a browser entry for each entry that the tab history loses.
- */
-function replaceLast(history: TabHistory, next: TabHistory[number]): TabHistory {
-  const { effect, earlier } = openAfter(history.slice(0, -1), next);
-  const reached = effect === 'none' || (effect === 'covers' && Platform.OS !== 'web');
-  const repeats = reached && earlier.at(-1)?.key === next.key;
-  return [...(repeats ? earlier.slice(0, -1) : earlier), next];
-}
-
 /**
  * Makes `router.replace` between tabs replace the open screen in the tab history. Expo Router drops
- * another entry instead, so Back then opens the wrong screen or leaves the app. Back always shows
- * another screen, with the parameters it had, also after a cold start. Pass it to `Tabs` as
- * `UNSTABLE_router`, together with `backBehavior="fullHistory"`.
+ * another entry instead, so Back then opens the wrong screen or leaves the app. Back skips an entry
+ * that shows the open screen. Pass it to `Tabs` as `UNSTABLE_router`, together with
+ * `backBehavior="fullHistory"`.
  */
 export const fullTabHistory: RouterOverride = (original) => ({
   getStateForAction(state, action, options) {
-    const isReplace = action.type === 'REPLACE';
-    const jump = isReplace ? { ...action, type: 'JUMP_TO' as const } : action;
+    if (action.type === 'GO_BACK') {
+      const from = beforeBack(state);
+      return from === undefined ? null : original.getStateForAction(from, action, options);
+    }
+    const jump = action.type === 'REPLACE' ? { ...action, type: 'JUMP_TO' as const } : action;
     const changed = original.getStateForAction(state, jump, options);
-    const history = changed?.history;
-    const opened = history?.at(-1);
-    if (changed === null || history === undefined || opened === undefined) return changed;
-    if (isReplace) return { ...changed, history: replaceLast(state.history, opened) };
-    if (history.length <= state.history.length) return changed;
-    const { earlier } = openAfter(history.slice(0, -1), opened);
-    return { ...changed, history: [...earlier, opened] };
+    const opened = changed?.history?.at(-1);
+    if (changed === null || opened === undefined) return changed;
+    if (!OPENING.has(action.type) && !CHANGING.has(action.type)) return changed;
+    const adds = action.type !== 'REPLACE' && state.history.at(-1)?.key !== opened.key;
+    const history = adds ? addLast(state.history, opened) : changeLast(state.history, opened);
+    return { ...changed, history };
   },
 });

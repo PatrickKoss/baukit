@@ -68,13 +68,13 @@ A button whose label names its destination, such as "Back to items", calls `useG
 Back shows the screens in the order the user saw them. These settings from the mobile template do that:
 
 - `Tabs` sets `backBehavior="fullHistory"`. Without it, Back on any tab opens the first tab. `baukit/tabs-back-behavior` requires the prop. Set it to another value when a section has a fixed parent.
-- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. With `fullTabHistory` the new screen takes the place of the open one, and Back always shows another screen, also after a cold start. A screen with other parameters, such as `/library?filter=open`, keeps an entry of its own, and Back opens it with those parameters. Use it only with `fullHistory`.
+- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. With `fullTabHistory` the new screen takes the place of the open one. Back between tabs skips an entry with the same screen and parameters as the open one. When only such entries are left, `router.canGoBack()` returns false. A section opened with other parameters, such as `/library?filter=open`, gets an entry of its own, and Back restores the parameters of the entry before. A nested `Stack` handles Back before the tabs do, so a screen pushed twice there shows twice. Use `fullTabHistory` only with `fullHistory`.
 - The root layout calls `useWebHistorySnapshot()`. Expo Router saves the first page of a visit before its screens exist, so browser Back built that page again without the text the user had typed. The hook saves it again once the screens are there.
 - The tab bar calls `pressSection(tabs, name)` for another section. That section opens on the screen the user left. `tabs` is the argument of `tabBar`, and `name` is the route below the tab layout. The template uses the route name as the `id` of each navigation item.
 - The layout of a nested `Stack` exports `unstable_settings = { initialRouteName }`. Back from a deep link into the section then shows its first screen.
 - A route with a parameter belongs into a `Stack`, not into `Tabs` with `href: null`. A tab exists once, so the second item replaces the first one, and Back skips it. `baukit/no-hidden-parameter-tab` reports it.
 
-`useWebHistorySnapshot`, `useGoUp` and `fullTabHistory` read modules inside Expo Router. `expo-router.browser.test.tsx` in the package runs them against a real route tree in Chromium and WebKit. The peer range accepts only the Expo Router minor version that the test covers.
+`useWebHistorySnapshot`, `useGoUp` and `fullTabHistory` read modules inside Expo Router. Tests in the package run them against a real route tree, on the web in Chromium and WebKit, and compare random walks through the tabs on native with the screens the user saw. The peer range accepts only the Expo Router minor version that the test covers.
 
 ## Scroll position
 
