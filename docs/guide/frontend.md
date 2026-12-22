@@ -106,7 +106,7 @@ The [localization contract](../platform/localization-contract.md) holds the rule
 
 `@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
 
-The mobile template keeps appearance, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. The preferences-core README covers update modes, migration and the adapter test suite.
+The mobile template keeps appearance, locale and analytics consent in `src/app-preferences.ts`, stored in a `RecordStore` from `@baukit/data-contracts`. When a sync writes these preferences, [show them](data-and-sync.md#show-synced-preferences) with `refresh()`. The preferences-core README covers update modes, migration and the adapter test suite.
 
 ## Analytics and consent
 
