@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 use super::{
-    comments::SuppressionKind, exceptions::Settings, models::ModelsSection,
-    overflow::OverflowSection, protocols::ProtocolsSection,
+    comments::SuppressionKind, exceptions::Settings, login_theme::LoginThemeSection,
+    models::ModelsSection, overflow::OverflowSection, protocols::ProtocolsSection,
 };
 
 pub const CONFIG_FILE: &str = "baukit-check.toml";
@@ -38,6 +38,8 @@ pub struct CheckConfig {
     pub protocols: Settings<ProtocolsSection>,
     #[serde(default)]
     pub overflow: Settings<OverflowSection>,
+    #[serde(default, rename = "login-theme")]
+    pub login_theme: Settings<LoginThemeSection>,
     #[serde(default)]
     pub security: SecurityConfig,
 }

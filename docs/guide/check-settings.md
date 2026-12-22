@@ -25,8 +25,8 @@ for every product, open an issue in baukit too, because each waiver hides the bu
 
 ## Settings that checks share
 
-`overflow` and `protocols` take these keys. Write the name in place of `<check>`. The other checks have only the
-keys in their own section below.
+`overflow`, `protocols` and `login-theme` take these keys. Write the name in place of `<check>`. The other
+checks have only the keys in their own section below.
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -167,6 +167,26 @@ reason = "reserved_until shows a customer how long the seat is held. No worker c
 
 Too many entries without a model are a finding at the level of `proto-register`. No waiver or `exclude`
 accepts it: raise the number.
+
+## `login-theme`
+
+It takes the [shared settings](#settings-that-checks-share) and these:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `login-theme.waivers[].pair` | none | The target of a waiver, a text and what lies behind it. The [CLI reference](cli.md#login-theme) lists the names. |
+| `login-theme.waivers[].mode` | none | The other half of the target, `"light"` or `"dark"`. |
+
+```toml
+[[login-theme.waivers]]
+rule = "login-contrast"
+pair = "footer-link"
+mode = "dark"
+reason = "The realm has no footer links, so no page shows them."
+```
+
+A waiver covers the pair in every login theme of the repository. To leave out one theme, exclude its
+directory with `[[login-theme.exclude]]`.
 
 ## `models`
 

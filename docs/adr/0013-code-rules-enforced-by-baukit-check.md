@@ -35,6 +35,7 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `fuzz-lockfile`: a strict product does not commit `backend/fuzz/Cargo.lock`.
 - `test-programs`: every Rust file under `tests/` and `src/` is compiled. A crate with more than ten integration test
   programs gets a note, not a failure.
+- `login-theme`: every text of a Keycloak login theme has a contrast of 4.5:1 or more in light and in dark.
 - `proofs`: proof headers match the code, Kani harnesses call the function they guard, and products
   stay within the proof caps of [ADR 0027](0027-verification-strategy.md).
 - `security`: `axum::serve` gets connect info, bin crate merges sit inside the rate limiter, the ops
@@ -51,7 +52,7 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `cargo deny`, `osv-scanner` and actions pinned by SHA are gate steps, not `baukit check` rules.
 - Threat model upkeep and "never log a token" have no check.
 
-The `observability`, `template-files`, `fuzz-lockfile`, `test-programs`, `portable-paths` and the ops, CORS, manifest and image parts of
+The `observability`, `template-files`, `fuzz-lockfile`, `test-programs`, `login-theme`, `portable-paths` and the ops, CORS, manifest and image parts of
 `security` have no bullet in `lint/agent-rules.md`.
 
 ### Which access probes the check requires
@@ -104,3 +105,4 @@ remain in the prose list and can drift.
 - 2026-12-13: `test-programs`.
 - 2026-12-15: `portable-paths`.
 - 2026-12-22: `test-programs` fails on a test or source file that nothing compiles.
+- 2026-12-22: `login-theme`.

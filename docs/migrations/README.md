@@ -65,6 +65,19 @@ crates and packages your product uses.
    ```
 
    Lower the number when an entry gets a model. A number higher than needed fails.
+10. `baukit check` has a new check, `login-theme`. Products with a Keycloak login theme do this:
+    - Copy `keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js`. When the application asked
+      for light on a device set to dark, the old script left the title and the labels white on white. Also copy
+      `keycloak/themes/baukit-accessible-test/login/theme.properties`, `scripts/keycloak-theme.browser.mjs` and
+      `scripts/tests/keycloak_theme_preferences.test.mjs`. If another repository builds your Keycloak image from
+      its own copy of the themes, update that copy too.
+    - Run `baukit check login-theme --root .` and change each color that it names. It fails below a contrast of
+      4.5:1. The red mark of a required field is the usual one, because Keycloak's `#c9190b` is too faint on a
+      dark card. The [CLI guide](../guide/cli.md#login-theme) lists what it measures.
+    - In your stylesheet, write the dark colors under `.pf-v5-theme-dark` and the light ones without a condition.
+      `@media (prefers-color-scheme: ...)` ignores the mode that the application asked for.
+    - Add `login-theme` after `overflow` to the `baukit check` lists in `.github/workflows/ci.yml` and `CLAUDE.md`.
+      Strict products copy `scripts/quality-gate.sh` and `docs/quality-gate.md`.
 
 ## Upgrading 0.51.2 to 0.51.3
 

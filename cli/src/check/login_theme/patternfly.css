@@ -1,0 +1,190 @@
+/* The color rules of PatternFly 5 that reach the login page of the theme keycloak.v2, copied from
+   vendor/patternfly-v5/patternfly.min.css in keycloak-themes-vendor 26.8.2 (MIT License, Copyright
+   Red Hat, Inc., https://github.com/patternfly/patternfly/blob/main/LICENSE.txt). */
+
+.pf-v5-c-alert,
+.pf-v5-c-form-control {
+  --pf-v5-global--Color--100: var(--pf-v5-global--Color--dark-100);
+  --pf-v5-global--primary-color--100: var(--pf-v5-global--primary-color--dark-100);
+  --pf-v5-global--link--Color: var(--pf-v5-global--link--Color--dark);
+  --pf-v5-global--link--Color--hover: var(--pf-v5-global--link--Color--dark--hover);
+  --pf-v5-global--BackgroundColor--100: var(--pf-v5-global--BackgroundColor--light-100);
+}
+.pf-v5-c-login__header {
+  --pf-v5-global--Color--100: var(--pf-v5-global--Color--light-100);
+  --pf-v5-global--primary-color--100: var(--pf-v5-global--primary-color--light-100);
+  --pf-v5-global--link--Color: var(--pf-v5-global--link--Color--light);
+  --pf-v5-global--link--Color--hover: var(--pf-v5-global--link--Color--light);
+  --pf-v5-global--BackgroundColor--100: var(--pf-v5-global--BackgroundColor--dark-100);
+}
+:where(:root) {
+  --pf-v5-global--palette--red-50: #faeae8;
+  --pf-v5-global--BackgroundColor--100: #fff;
+  --pf-v5-global--BackgroundColor--light-100: #fff;
+  --pf-v5-global--BackgroundColor--dark-100: #151515;
+  --pf-v5-global--Color--100: #151515;
+  --pf-v5-global--Color--light-100: #fff;
+  --pf-v5-global--Color--dark-100: #151515;
+  --pf-v5-global--primary-color--100: #06c;
+  --pf-v5-global--primary-color--200: #004080;
+  --pf-v5-global--primary-color--light-100: #73bcf7;
+  --pf-v5-global--primary-color--dark-100: #06c;
+  --pf-v5-global--danger-color--100: #c9190b;
+  --pf-v5-global--danger-color--200: #a30000;
+  --pf-v5-global--link--Color: #06c;
+  --pf-v5-global--link--Color--hover: #004080;
+  --pf-v5-global--link--Color--light: #2b9af3;
+  --pf-v5-global--link--Color--dark: #06c;
+  --pf-v5-global--link--Color--dark--hover: #004080;
+}
+:where(.pf-v5-theme-dark) {
+  --pf-v5-global--BackgroundColor--100: #1b1d21;
+  --pf-v5-global--BackgroundColor--300: #26292d;
+  --pf-v5-global--BackgroundColor--400: #36373a;
+  --pf-v5-global--Color--100: #e0e0e0;
+  --pf-v5-global--primary-color--100: #1fa7f8;
+  --pf-v5-global--primary-color--300: #06c;
+  --pf-v5-global--primary-color--400: #fff;
+  --pf-v5-global--danger-color--100: #fe5142;
+  --pf-v5-global--danger-color--200: #ff7468;
+  --pf-v5-global--link--Color: #1fa7f8;
+  --pf-v5-global--link--Color--hover: #73bcf7;
+  --pf-v5-global--Color--dark-100: #e0e0e0;
+  --pf-v5-global--Color--light-100: #e0e0e0;
+  --pf-v5-global--primary-color--light-100: #1fa7f8;
+  --pf-v5-global--primary-color--dark-100: #1fa7f8;
+  --pf-v5-global--link--Color--light: #1fa7f8;
+  --pf-v5-global--link--Color--dark: #1fa7f8;
+  --pf-v5-global--link--Color--dark--hover: #73bcf7;
+  --pf-v5-global--BackgroundColor--light-100: #1b1d21;
+  --pf-v5-global--BackgroundColor--dark-100: #1b1d21;
+}
+:where(button,input,optgroup,select,textarea) {
+  color: var(--pf-v5-global--Color--100);
+}
+:where(a) {
+  color: var(--pf-v5-global--link--Color);
+}
+:where(a:hover) {
+  --pf-v5-global--link--Color: var(--pf-v5-global--link--Color--hover);
+}
+:where(.pf-v5-theme-dark) {
+  color-scheme: dark;
+}
+.pf-v5-c-alert {
+  --pf-v5-c-alert--BackgroundColor: var(--pf-v5-global--BackgroundColor--100);
+  --pf-v5-c-alert__title--Color: var(--pf-v5-global--Color--100);
+  --pf-v5-c-alert--m-danger__title--Color: var(--pf-v5-global--danger-color--200);
+  --pf-v5-c-alert--m-inline--m-danger--BackgroundColor: var(--pf-v5-global--palette--red-50);
+  background-color: var(--pf-v5-c-alert--BackgroundColor);
+  color: var(--pf-v5-global--Color--100);
+}
+.pf-v5-c-alert.pf-m-danger {
+  --pf-v5-c-alert__title--Color: var(--pf-v5-c-alert--m-danger__title--Color);
+  --pf-v5-c-alert--m-inline--BackgroundColor: var(--pf-v5-c-alert--m-inline--m-danger--BackgroundColor);
+}
+.pf-v5-c-alert.pf-m-inline {
+  --pf-v5-c-alert--BackgroundColor: var(--pf-v5-c-alert--m-inline--BackgroundColor);
+}
+.pf-v5-c-alert__title {
+  color: var(--pf-v5-c-alert__title--Color);
+}
+:where(.pf-v5-theme-dark) .pf-v5-c-alert {
+  --pf-v5-c-alert--BackgroundColor: var(--pf-v5-global--BackgroundColor--300);
+  --pf-v5-c-alert--m-danger__title--Color: var(--pf-v5-global--danger-color--100);
+  --pf-v5-c-alert--m-inline--m-danger--BackgroundColor: var(--pf-v5-global--BackgroundColor--300);
+}
+.pf-v5-c-button {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--pf-v5-global--primary-color--100);
+  --pf-v5-c-button--m-primary--Color: var(--pf-v5-global--Color--light-100);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--pf-v5-global--primary-color--200);
+  --pf-v5-c-button--m-primary--hover--Color: var(--pf-v5-global--Color--light-100);
+  --pf-v5-c-button--m-secondary--BackgroundColor: transparent;
+  --pf-v5-c-button--m-secondary--Color: var(--pf-v5-global--primary-color--100);
+  --pf-v5-c-button--m-secondary--hover--BackgroundColor: transparent;
+  --pf-v5-c-button--m-secondary--hover--Color: var(--pf-v5-global--primary-color--100);
+}
+.pf-v5-c-button.pf-m-primary {
+  background-color: var(--pf-v5-c-button--m-primary--BackgroundColor);
+  color: var(--pf-v5-c-button--m-primary--Color);
+}
+.pf-v5-c-button.pf-m-primary:hover {
+  --pf-v5-c-button--m-primary--Color: var(--pf-v5-c-button--m-primary--hover--Color);
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--pf-v5-c-button--m-primary--hover--BackgroundColor);
+}
+.pf-v5-c-button.pf-m-secondary {
+  background-color: var(--pf-v5-c-button--m-secondary--BackgroundColor);
+  color: var(--pf-v5-c-button--m-secondary--Color);
+}
+.pf-v5-c-button.pf-m-secondary:hover {
+  --pf-v5-c-button--m-secondary--Color: var(--pf-v5-c-button--m-secondary--hover--Color);
+  --pf-v5-c-button--m-secondary--BackgroundColor: var(--pf-v5-c-button--m-secondary--hover--BackgroundColor);
+}
+:where(.pf-v5-theme-dark) .pf-v5-c-button {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--pf-v5-global--primary-color--300);
+  --pf-v5-c-button--m-primary--Color: var(--pf-v5-global--primary-color--400);
+}
+.pf-v5-c-check {
+  --pf-v5-c-check__label--Color: var(--pf-v5-global--Color--100);
+}
+.pf-v5-c-check__label {
+  color: var(--pf-v5-c-check__label--Color);
+}
+.pf-v5-c-form {
+  --pf-v5-c-form__label-required--Color: var(--pf-v5-global--danger-color--100);
+  --pf-v5-c-form__helper-text--Color: var(--pf-v5-global--Color--100);
+}
+.pf-v5-c-form__label-required {
+  color: var(--pf-v5-c-form__label-required--Color);
+}
+.pf-v5-c-form__helper-text {
+  color: var(--pf-v5-c-form__helper-text--Color);
+}
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--Color: var(--pf-v5-global--Color--100);
+  --pf-v5-c-form-control--BackgroundColor: var(--pf-v5-global--BackgroundColor--100);
+  background-color: var(--pf-v5-c-form-control--BackgroundColor);
+  color: var(--pf-v5-c-form-control--Color);
+}
+.pf-v5-c-form-control>:is(input,select,textarea) {
+  background-color: transparent;
+  color: var(--pf-v5-c-form-control--Color);
+}
+.pf-v5-c-form-control>select {
+  background-color: var(--pf-v5-c-form-control--BackgroundColor);
+}
+:where(.pf-v5-theme-dark) .pf-v5-c-form-control {
+  --pf-v5-c-form-control--BackgroundColor: var(--pf-v5-global--BackgroundColor--400);
+  color: var(--pf-v5-global--Color--100);
+}
+.pf-v5-c-helper-text {
+  --pf-v5-c-helper-text__item-text--Color: var(--pf-v5-global--Color--100);
+  --pf-v5-c-helper-text__item-text--m-error--Color: var(--pf-v5-global--danger-color--200);
+}
+.pf-v5-c-helper-text__item.pf-m-error {
+  --pf-v5-c-helper-text__item-text--Color: var(--pf-v5-c-helper-text__item-text--m-error--Color);
+}
+.pf-v5-c-helper-text__item-text {
+  color: var(--pf-v5-c-helper-text__item-text--Color);
+}
+.pf-v5-c-input-group {
+  --pf-v5-c-input-group__item--BackgroundColor: transparent;
+}
+.pf-v5-c-input-group__item {
+  background-color: var(--pf-v5-c-input-group__item--BackgroundColor);
+}
+.pf-v5-c-login {
+  --pf-v5-c-login__main--BackgroundColor: var(--pf-v5-global--BackgroundColor--light-100);
+}
+.pf-v5-c-login__header {
+  color: var(--pf-v5-global--Color--100);
+}
+.pf-v5-c-login__main {
+  background-color: var(--pf-v5-c-login__main--BackgroundColor);
+}
+:where(.pf-v5-theme-dark) .pf-v5-c-login {
+  --pf-v5-c-login__main--BackgroundColor: var(--pf-v5-global--BackgroundColor--300);
+}
+:where(.pf-v5-theme-dark) .pf-v5-c-login__header {
+  color: var(--pf-v5-global--Color--100);
+}

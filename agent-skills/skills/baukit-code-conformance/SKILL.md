@@ -142,6 +142,13 @@ assembled service with a type alias, and bundle many ports in one trait with ass
 `[profile.release]` in the named manifest, or remove what turns it off. Where the arithmetic is meant to
 wrap or clamp, write `wrapping_*`, `checked_*` or `saturating_*` there.
 
+**login-theme.** A text of the Keycloak login theme is too faint against what lies behind it. Change the color
+in the named line of the theme's stylesheet, for light and dark apart. A color that the check cannot read
+becomes a plain one, such as `#1f2937`. If the finding says "when the application asks for", the theme's
+script sets the mode without `document.documentElement.style.colorScheme`, or the stylesheet follows
+`prefers-color-scheme` where it should follow the class `pf-v5-theme-dark`. Look at the page in both modes
+before you finish.
+
 **protocols.** Several processes or tabs coordinate through a table, a web lock or a channel that
 `models/protocols.toml` does not list. Write or extend a model with the `baukit-model` skill, add a test that
 runs the production code from two sides, and add the `[[protocol]]` entry with `model` and `test`. The
