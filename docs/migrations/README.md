@@ -13,6 +13,19 @@ crates and packages your product uses.
    `baukit:http_requests_over_target:increase3d` and `baukit:traefik_service_requests_5xx:increase1h`.
 3. Bare metal servers: copy `audit-log-maxbackup=60` from `deploy/platform/k3s/baremetal/config.yaml` and
    check that `/var/log/kubernetes/audit` has 6.4 GB free. Then restart k3s, one server at a time.
+4. `baukit check` has a new check, `protocols`. It fails on a table, web lock or channel that coordinates
+   several processes or tabs and has no entry in `models/protocols.toml`. If it finds more than you can fix with
+   the bump, start on `report` in `baukit-check.toml`, which prints the findings as notes:
+
+   ```toml
+   [protocols]
+   level = "report"
+   level-reason = "First run after the bump to 0.52.0, the findings are in issue 42."
+   ```
+
+   Then add the entries, or a waiver with a reason where a finding is false, and delete both lines. To enforce
+   one finished rule earlier, set `[protocols.rules] proto-register = { level = "enforce" }`.
+   [Settings of `baukit check`](../guide/check-settings.md) has every key.
 
 ## Upgrading 0.51.2 to 0.51.3
 
