@@ -43,3 +43,9 @@ A line that breaks this condition is rejected, not invalid.
 `models/<Name>/traces/*.ndjson` need every required key too. Write the value the model has after that line. Run
 `baukit models trace` until each file gives the result its name states. A golden may now fail at an earlier
 line, because a value it left out was the wrong one. Rename it to that line.
+
+## Name every row a pull read
+
+`SyncTrace::table_read` needs all rows the query returned, in its order, which is by revision and then by id. The
+SyncPull spec now rejects a trace that leaves out a row, names one twice or has them in another order. A product
+that passes its query result through unchanged has nothing to do.

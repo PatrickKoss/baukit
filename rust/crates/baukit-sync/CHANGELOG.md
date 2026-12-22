@@ -8,6 +8,10 @@ All notable changes to `baukit-sync` are documented here.
 
 - `SyncTrace::commit_write` fails when the product's writes hid a failed statement or ended the transaction through sqlx. Before, it reported success and logged the write although PostgreSQL had rolled it back. It costs one more round trip. `ROLLBACK` as SQL text stays unnoticed.
 
+### Changed
+
+- The SyncPull trace spec requires one `ReadRow` line per returned row, in key order, before the next `ReadTable`, `Finish` or `Abort`.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

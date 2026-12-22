@@ -153,14 +153,14 @@ catches the revert.
 | File | Expect | Shows |
 |---|---|---|
 | `traces/same_revision_paged.ndjson` | accepted | two rows at one revision, paged one at a time with the tuple cursor |
-| `traces/revision_only_cursor_skips_row_rejected_at_7.ndjson` | rejected at 7 | F-06: the second page comes back empty, as with a revision-only cursor |
+| `traces/revision_only_cursor_skips_row_rejected_at_8.ndjson` | rejected at 8 | F-06: the second page comes back empty, as with a revision-only cursor |
 | `traces/repeatable_read_snapshot.ndjson` | accepted | a write commits between the table reads; the `RR` pull still sees the old version |
-| `traces/read_committed_sees_old_version_rejected_at_6.ndjson` | rejected at 6 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
+| `traces/read_committed_sees_old_version_rejected_at_7.ndjson` | rejected at 7 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
 | `traces/returned_row_not_named_rejected_at_4.ndjson` | rejected at 4 | the first query returned a row and no `ReadRow` line names it |
 | `traces/returned_row_named_twice_rejected_at_5.ndjson` | rejected at 5 | one returned row has two `ReadRow` lines |
 | `traces/returned_rows_out_of_order_rejected_at_4.ndjson` | rejected at 4 | the query returned two rows and the larger key comes first |
 | `traces/purge_forces_resync.ndjson` | accepted | a purge raises the horizon past the cursor, the next pull resyncs |
-| `traces/stale_cursor_skips_resync_rejected_at_9.ndjson` | rejected at 9 | the pull after the purge is served without a resync |
+| `traces/stale_cursor_skips_resync_rejected_at_10.ndjson` | rejected at 10 | the pull after the purge is served without a resync |
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
 | `traces/pull_trace_seed1_highest_cut_rejected_at_165.ndjson` | rejected at 165 | the first 165 lines of seed 1 with the merged-page fix reverted |
 | `traces/pull_trace_page3_seed1_highest_cut_rejected_at_129.ndjson` | rejected at 129 | the first 129 lines of page-3 seed 1 with the merged-page fix reverted |
