@@ -25,6 +25,7 @@ COPIED = (
     "process_runner.py",
     "shared-postgres.sh",
     "nextest-postgres.sh",
+    "own-session.sh",
     "step_count.py",
     "rust-test-features.py",
 )
