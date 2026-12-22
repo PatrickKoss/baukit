@@ -87,6 +87,7 @@ IsGraceLapse ==
 IsLogout ==
     /\ IsEvent("Logout")
     /\ logline.args.tab \in Tabs
+    /\ pc[logline.args.tab] = "idle"
     /\ \E inCap \in BOOLEAN :
        \/ /\ Logged(logline.state, "cookie", cookie)
           /\ Logout(logline.args.tab, inCap)
