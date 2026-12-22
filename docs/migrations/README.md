@@ -83,6 +83,10 @@ crates and packages your product uses.
       `@media (prefers-color-scheme: ...)` ignores the mode that the application asked for.
     - Add `login-theme` after `overflow` to the `baukit check` lists in `.github/workflows/ci.yml` and `CLAUDE.md`.
       Strict products copy `scripts/quality-gate.sh` and `docs/quality-gate.md`.
+11. Web products: copy `web/e2e/tests/qa.ts`, so the axe specs check every page in dark and in light. Then give
+    `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
+    background as its first color per mode. Fix the dark colors that the specs now name. A spec that calls
+    `expectNoAxeViolations` leaves the page in light.
 
 ## Upgrading 0.51.2 to 0.51.3
 
