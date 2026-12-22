@@ -47,6 +47,9 @@ crates and packages your product uses.
    `backend/tests/main.rs` or the `mod.rs` beside the file, then run the tests in it, because nothing ran them
    before. Delete the file if another test covers the same behaviour.
    A product without a worker deletes `backend/tests/support/outbound_job.rs`, which only the worker tests use.
+8. [overflow-checks.md](overflow-checks.md): set `overflow-checks = true` for release builds, add `overflow` to
+   the `baukit check` lists, and copy the supervised erasure tasks. Panics now have a metric, an alert and a
+   log line with the source line.
 
 ## Upgrading 0.51.2 to 0.51.3
 

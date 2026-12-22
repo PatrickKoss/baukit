@@ -240,6 +240,12 @@ The shared service dashboard shows the age of each loop's last success. The ship
 `BaukitBackgroundLoopStale` fires when it is older than three intervals plus five minutes, also for a
 loop that never succeeded. Give a loop the interval at which it should succeed.
 
+## Panics
+
+`catch_panic` runs a future and returns `Err(Panicked)` when it panics, so a loop outlives one bad
+iteration. `join_failure` says "panicked" or "cancelled" for a Tokio `JoinError`, whose own text
+holds the text of the panic. `TaskSupervisor` logs that way too.
+
 ## Secret reload
 
 `reload_secrets` polls the files behind the `LiveSecret` fields of a configuration every 10 seconds

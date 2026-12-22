@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::{
     comments::SuppressionKind, exceptions::Settings, models::ModelsSection,
-    protocols::ProtocolsSection,
+    overflow::OverflowSection, protocols::ProtocolsSection,
 };
 
 pub const CONFIG_FILE: &str = "baukit-check.toml";
@@ -36,6 +36,8 @@ pub struct CheckConfig {
     pub patterns: PatternsConfig,
     #[serde(default)]
     pub protocols: Settings<ProtocolsSection>,
+    #[serde(default)]
+    pub overflow: Settings<OverflowSection>,
     #[serde(default)]
     pub security: SecurityConfig,
 }

@@ -18,6 +18,7 @@ const PANIC_IN_THE_CANCELLATION_HOOK: &str = "panic in the cancellation hook";
 const COMPLETE_THEN_PANIC: &str = "complete then panic";
 const STOP_WHEN_CANCELLED: &str = "stop when cancelled";
 const WAIT_FOR_RELEASE: &str = "wait for release";
+const DEFER_PAST_THE_LAST_TIMESTAMP: &str = "defer past the last timestamp";
 const SUCCEED: &str = "succeed";
 
 const HOOK_JOB: &str = "hook.job";
@@ -81,6 +82,9 @@ impl JobHandler for PanickingHandler {
                 STOP_WHEN_CANCELLED => {
                     cancellation.cancelled().await;
                     return Err(JobError::retryable("stopped by shutdown"));
+                }
+                DEFER_PAST_THE_LAST_TIMESTAMP => {
+                    return Err(JobError::deferred("provider paused", Duration::MAX));
                 }
                 WAIT_FOR_RELEASE => self.release.notified().await,
                 _ => {}
@@ -374,4 +378,21 @@ async fn a_recurring_slot_failed_by_panics_enqueues_the_next_slot() {
     let (failed, next): (Vec<_>, Vec<_>) = jobs.iter().partition(|job| job.id == first);
     assert_failed_by_panics(failed[0]);
     assert_eq!(next[0].status, JobStatus::Pending);
+}
+
+#[tokio::test]
+async fn a_deferral_past_the_last_timestamp_fails_the_job_and_not_the_worker() {
+    let worker = Worker::start();
+    let deferred = worker.enqueue(DEFER_PAST_THE_LAST_TIMESTAMP).await;
+    let next = worker.enqueue(SUCCEED).await;
+
+    worker.job_with_status(next, JobStatus::Succeeded).await;
+    let job = worker.job_with_status(deferred, JobStatus::Failed).await;
+
+    assert_eq!(job.attempts, MAX_ATTEMPTS);
+    assert_eq!(
+        job.last_error.as_deref(),
+        Some("deferral delay is out of range")
+    );
+    worker.stop().await;
 }

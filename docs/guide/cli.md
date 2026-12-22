@@ -321,6 +321,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, a TLA+ model has no header or an `Omits:` line without a reason or a real function, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `protocols` | Processes or browser tabs coordinate through a table, a web lock or a `BroadcastChannel` that `models/protocols.toml` does not list, or an entry there is wrong. See [Protocols](#protocols). |
+| `overflow` | A release build does not stop on an integer overflow: a Cargo workspace lacks `overflow-checks = true` under `[profile.release]`, or something turns the setting off. See [Overflow](#overflow). |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. |
 | `security` | Production wiring skips a control. See below. |
@@ -368,6 +369,28 @@ For CORS origins, the rule splits JSON arrays and comma-separated lists and judg
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.
+
+### Overflow
+
+Cargo leaves out the overflow checks of a release build, so `a + b` past the end of its type gives a
+wrong number there and a panic in tests. `baukit check overflow` wants the panic in both. A handler
+that overflows answers 500, a job fails its attempt, and `BaukitPanic` names the line.
+
+| Rule | Finds |
+| --- | --- |
+| `overflow-release` | A workspace root `Cargo.toml`, or a package outside every workspace, without `overflow-checks = true` under `[profile.release]`. Cargo ignores profiles in other manifests. |
+| `overflow-disabled` | `overflow-checks = false` in any profile, `[profile.<name>.package.<package>]` or `build-override` of a `Cargo.toml` or `.cargo/config.toml`; `-C overflow-checks=off` in rustflags; and `CARGO_PROFILE_<NAME>_OVERFLOW_CHECKS=false`. It reads Cargo configs, Dockerfiles, shell scripts, makefiles, `mise.toml` and YAML files. |
+
+Code that wants another result says so: `wrapping_*` for a hash or a ring index, `checked_*` where
+the caller can handle the failure, `saturating_*` for a limit. A waiver names a package, and `*`
+stands for a whole workspace without a root package:
+
+```toml
+[[overflow.waivers]]
+rule = "overflow-disabled"
+package = "decoder"
+reason = "its format defines wrapping sums, and it has no wrapping_add in this version"
+```
 
 ### Protocols
 

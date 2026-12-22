@@ -90,6 +90,7 @@ SPEC_METRICS = (
     "background_loop_started_timestamp_seconds",
     "background_loop_interval_seconds",
     "baukit_assertion_failures_total",
+    "panics_total",
     "baukit_feature_flag_evaluations_total",
     "credential_issued_timestamp_seconds",
     "credential_expiry_timestamp_seconds",

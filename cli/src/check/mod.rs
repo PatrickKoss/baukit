@@ -25,6 +25,7 @@ pub(crate) use models::{ModelTarget, TRACE_COVERAGE as MODEL_TRACE_COVERAGE, tra
 mod mutants;
 mod observability;
 mod operability;
+mod overflow;
 mod patterns;
 mod policy;
 mod portable_paths;
@@ -173,6 +174,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
         Box::new(protocols::Protocols),
+        Box::new(overflow::Overflow),
         Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
         Box::new(flags::Flags),

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use baukit_runtime::ShutdownToken;
+use baukit_runtime::{ShutdownToken, join_failure};
 use tokio::{
     task::{JoinError, JoinSet},
     time::Instant,
@@ -29,7 +29,6 @@ mod attempt;
 mod backoff;
 mod claim;
 mod config;
-mod unwind;
 
 use attempt::{AttemptContext, lease_outlasts_first_renewal, process_claimed_job};
 pub use backoff::StoreHealth;
@@ -613,7 +612,10 @@ async fn release_late_claim<H, S: JobStore, C: Clock>(
         None | Some(Ok(Ok(None))) => {}
         Some(Ok(Err(error))) => tracing::warn!(%error, "claim in flight at shutdown failed"),
         Some(Err(error)) => {
-            tracing::error!(%error, "claim task in flight at shutdown failed");
+            tracing::error!(
+                ended = join_failure(&error),
+                "claim task in flight at shutdown failed"
+            );
         }
     }
 }

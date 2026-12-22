@@ -15,11 +15,10 @@ use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
-    build_info, serve_listener_pair_with_shutdown_order,
+    DrainBudget, ProcessKind, RestartPolicy, ServiceInfo, ShutdownOrder, ShutdownToken,
+    TaskSupervisor, build_info, serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
-use tracing::Instrument as _;
 
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -261,16 +260,7 @@ async fn serve(
         api_address = %api_listener.local_addr()?,
         operations_address = %operations_listener.local_addr()?,
     );
-    let erasure_shutdown = shutdown.clone();
-    let erasure_runner = backend.erasure_runner;
-    let erasure = async move {
-        let result = erasure_runner.run(erasure_shutdown.clone()).await;
-        if result.is_err() {
-            erasure_shutdown.trigger();
-        }
-        result
-    };
-    let erasure_task = tokio::spawn(erasure.in_current_span());
+    supervise_erasure(&mut tasks, &shutdown, backend.erasure_runner);
     let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
@@ -287,7 +277,6 @@ async fn serve(
     }
     let _signal_result = signal_task.await;
     shutdown.run_during_drain(tasks.join()).await??;
-    shutdown.run_during_drain(erasure_task).await???;
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
@@ -296,6 +285,26 @@ async fn serve(
         .await???;
     result?;
     Ok(())
+}
+
+fn supervise_erasure(
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
+    runner: WorkerRunner<IdentityDeletionHandler>,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "identity-erasure-runner",
+        RestartPolicy::FailProcess,
+        move || {
+            let (runner, shutdown) = (runner.clone(), shutdown.clone());
+            async move {
+                if let Err(error) = runner.run(shutdown).await {
+                    tracing::error!(%error, message = "identity erasure runner failed");
+                }
+            }
+        },
+    );
 }
 ===== src/compose.rs =====
 use std::error::Error;

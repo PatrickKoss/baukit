@@ -166,6 +166,9 @@ debug = false
 [profile.test]
 debug = false
 
+[profile.release]
+overflow-checks = true
+
 [profile.debugger]
 inherits = "dev"
 debug = "full"

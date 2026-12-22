@@ -32,6 +32,7 @@ telemetry.shutdown()?;
 | `Telemetry` | `prometheus_handle()` for the `/metrics` text, `is_otel_sdk_disabled()` and `shutdown()`. |
 | `TelemetryError` | Why `init` or `shutdown` failed, such as `AlreadyInitialized` or `MissingOtlpEndpoint`. |
 | `record_credential_lifetime` | Reports from when until when a loaded certificate or token is valid. `BaukitCredentialExpiring` fires when less than 25% of that is left, or less than 5% of a lifetime under a day. |
+| `PANICS_TOTAL` | Name of the counter the panic hook raises, labeled `file` and `line`. |
 | `HTTP_DURATION_BUCKETS`, `DB_POOL_ACQUIRE_DURATION_BUCKETS`, `WORKER_DURATION_BUCKETS` | Histogram buckets, see below. |
 | `ServiceIdentity`, `ProcessKind`, `DeploymentEnvironment`, `LogFormat` | Re-exported from `baukit-core`. |
 | `tracing`, `metrics`, `opentelemetry`, `OpenTelemetrySpanExt`, `PrometheusHandle` | Re-exported upstream crates and types. |
@@ -72,6 +73,18 @@ A failed certificate check still reaches the caller as an error.
 
 `testing::TraceCapture::install_with_rust_log("debug")`, behind the `test-support` feature, captures
 spans and logs behind the same filter, so a test can prove what `RUST_LOG=debug` shows.
+
+## Panics
+
+`init` installs a panic hook. Each panic, also one that a server or a worker catches, writes one
+error line with the target `baukit::panic`, the message `panicked` and the fields `code.filepath`
+and `code.lineno`, and raises `panics_total{file,line}`. `BaukitPanic` fires on that counter.
+Neither has the text of the panic, because it can hold user data. A log filter that drops the line
+sends it to standard error instead.
+
+A hook that the process installed before `init` runs after this one. The hook of the standard
+library prints the text of the panic, so it runs only with `DeploymentEnvironment::Local`. With
+`RUST_BACKTRACE` set, a deployed process prints no backtrace for the same reason.
 
 ## Initialization is process-global and one-way
 

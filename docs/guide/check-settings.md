@@ -25,8 +25,8 @@ for every product, open an issue in baukit too, because each waiver hides the bu
 
 ## Settings that checks share
 
-`protocols` takes these keys. Write its name in place of `<check>`. The other checks have only the keys in
-their own section below.
+`overflow` and `protocols` take these keys. Write the name in place of `<check>`. The other checks have only the
+keys in their own section below.
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -123,6 +123,21 @@ shop-bank-client = "Signs each request with the time, as the bank asks."
 
 [patterns.global-tables]
 currencies = "Reference data that every user reads."
+```
+
+## `overflow`
+
+It takes the [shared settings](#settings-that-checks-share) and this one:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `overflow.waivers[].package` | none | The target of a waiver, the name of a package. `"*"` stands for a whole workspace without a root package. |
+
+```toml
+[[overflow.waivers]]
+rule = "overflow-disabled"
+package = "decoder"
+reason = "Its format defines wrapping sums, and this version has no wrapping_add."
 ```
 
 ## `protocols`

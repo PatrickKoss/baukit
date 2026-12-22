@@ -138,6 +138,10 @@ allocate. Take `impl Trait` or `T: Trait`, not `&dyn Trait`. Put bounds on impl 
 assembled service with a type alias, and bundle many ports in one trait with associated types
 (`SuitePorts` in baukit-suite).
 
+**overflow.** The release build does not stop on an integer overflow. Put `overflow-checks = true` under
+`[profile.release]` in the named manifest, or remove what turns it off. Where the arithmetic is meant to
+wrap or clamp, write `wrapping_*`, `checked_*` or `saturating_*` there.
+
 **protocols.** Several processes or tabs coordinate through a table, a web lock or a channel that
 `models/protocols.toml` does not list. Write or extend a model with the `baukit-model` skill, add a test that
 runs the production code from two sides, and add the `[[protocol]]` entry with `model` and `test`. The

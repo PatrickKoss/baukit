@@ -323,7 +323,7 @@ use the outbox owner lock finish before cleanup.
 The cleanup deletes links older than 7 days that never delivered or received an event. A link
 whose events the product withheld stays until 365 days after the last one, as far back as `replay` goes.
 
-Hourly cleanup logs storage errors and increments `suite_cleanup_failures_total`.
+Hourly cleanup outlives storage errors and panics. It logs them and increments `suite_cleanup_failures_total`.
 It waits for the next UTC hour boundary after a failure. A database advisory
 lock lets one replica run cleanup while the others skip the concurrent run.
 

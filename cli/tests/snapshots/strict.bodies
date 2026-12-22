@@ -2095,7 +2095,7 @@ priority = 0
 target
 .git
 
-=== 2990 backend/Cargo.toml
+=== 3013 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -2202,6 +2202,7 @@ debug = false
 debug = false
 
 [profile.release]
+overflow-checks = true
 strip = "debuginfo"
 
 [profile.debugger]
@@ -3217,7 +3218,7 @@ artifacts/
 coverage/
 Cargo.lock
 
-=== 560 backend/fuzz/Cargo.toml
+=== 583 backend/fuzz/Cargo.toml
 [package]
 name = "snapshot-app-fuzz"
 version = "0.0.0"
@@ -3238,6 +3239,7 @@ snapshot-app-api = { path = "../crates/snapshot-app-api" }
 snapshot-app-domain = { path = "../crates/snapshot-app-domain" }
 
 [profile.release]
+overflow-checks = true
 debug = 1
 
 [[bin]]

@@ -242,6 +242,25 @@ groups:
             max by (namespace, job) (up offset 15m)
           )
 
+  # A panic series also appears with its first panic.
+  - name: baukit-panics
+    rules:
+      - record: baukit:panics:increase15m
+        expr: |
+          sum by (product, service, environment, namespace, file, line) (
+            increase(panics_total[15m])
+          ) > 0
+          or
+          sum by (product, service, environment, namespace, file, line) (
+            (
+              panics_total
+              unless
+              panics_total offset 15m
+            )
+            and on (namespace, job)
+            max by (namespace, job) (up offset 15m)
+          )
+
   - name: baukit-egress
     interval: 30s
     rules:

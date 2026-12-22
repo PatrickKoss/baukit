@@ -96,6 +96,7 @@ mod credential;
 mod exemplars;
 mod log_filter;
 mod log_level;
+mod panics;
 mod process;
 pub mod propagation;
 mod protocol;
@@ -120,6 +121,7 @@ pub use log_level::{
 pub use metrics;
 pub use metrics_exporter_prometheus::PrometheusHandle;
 pub use opentelemetry;
+pub use panics::PANICS_TOTAL;
 pub use process::{
     PROCESS_CPU_SECONDS_TOTAL, PROCESS_MAX_FDS, PROCESS_OPEN_FDS, PROCESS_RESIDENT_MEMORY_BYTES,
     PROCESS_START_TIME_SECONDS, record_process_metrics,
@@ -307,6 +309,9 @@ impl TelemetryBuilder {
     /// endpoint is configured, call this from within the process's Tokio runtime
     /// so the tonic gRPC exporter can use it.
     ///
+    /// Also installs a panic hook that logs and counts each panic by file and
+    /// line in [`PANICS_TOTAL`], without its text.
+    ///
     /// # Errors
     ///
     /// Returns [`TelemetryError::AlreadyInitialized`] on a second call,
@@ -419,6 +424,7 @@ impl TelemetryBuilder {
         subscriber_result.map_err(|_| TelemetryError::TracingAlreadyInitialized)?;
 
         register_build_info(&self.identity);
+        panics::install(self.identity.environment());
         let process_metrics = process::ProcessMetricsTask::start();
 
         global::set_text_map_propagator(TraceContextPropagator::new());
