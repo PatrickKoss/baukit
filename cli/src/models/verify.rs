@@ -60,16 +60,33 @@ pub fn verify<F: Fetch>(request: &VerifyRequest, tlc: &TlcSource<'_, F>) -> Resu
     if request.mutants {
         return mutants::run(&request.root, &declaration.paired, tlc);
     }
-    let mut report = check_event_names(&request.root)?;
+    let names = check_event_names(&request.root)?;
+    let mut paired = CollectReport::default();
     for model in unpaired(&traced, &declaration.paired) {
-        report.fail(format!(
+        paired.fail(format!(
             "{model}: models/{DECLARATION} declares no paired test, so no test checks that the code follows the model"
         ));
     }
-    let fresh = check_fresh(&request.root, &declaration.paired, tlc)?;
-    report.append(fresh);
-    report.append(check_golden(&models, tlc)?);
-    Ok(report)
+    paired.append(check_fresh(&request.root, &declaration.paired, tlc)?);
+    let golden = check_golden(&models, tlc)?;
+    Ok(with_verdicts([
+        ("event names", names),
+        ("paired traces", paired),
+        ("golden traces", golden),
+    ]))
+}
+
+/// The lines of every part, then one verdict line per part.
+fn with_verdicts(parts: [(&str, CollectReport); 3]) -> CollectReport {
+    let mut report = CollectReport::default();
+    let mut verdicts = Vec::new();
+    for (part, checked) in parts {
+        let verdict = if checked.failed { "failed" } else { "ok" };
+        verdicts.push(format!("{part}: {verdict}"));
+        report.append(checked);
+    }
+    report.lines.extend(verdicts);
+    report
 }
 
 fn check_fresh<F: Fetch>(
@@ -220,8 +237,11 @@ fn check_event_names(root: &Path) -> Result<CollectReport> {
         rules: vec![NAME_RULE.to_owned()],
         options: CheckOptions::default(),
     })?;
+    let rule_ok = format!("{NAME_RULE}: ok");
+    let mut lines = report.lines;
+    lines.retain(|line| *line != rule_ok);
     Ok(CollectReport {
-        lines: report.lines,
+        lines,
         failed: report.failed,
     })
 }

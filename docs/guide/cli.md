@@ -739,6 +739,9 @@ The command runs three kinds of check:
    must pass and write at least one line for its model, and TLC must accept every trace it wrote.
 3. The golden traces get the verdict in their file names.
 
+The output ends with one line for each of them, `event names`, `paired traces` and `golden traces`, with `ok`
+or `failed`.
+
 | Key | Meaning |
 | --- | --- |
 | `model` | The directory under `models/`. |
