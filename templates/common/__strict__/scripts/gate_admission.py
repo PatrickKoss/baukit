@@ -17,7 +17,6 @@ settle window.
 
 from __future__ import annotations
 
-import fcntl
 import os
 import secrets
 import time
@@ -26,6 +25,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 from gate_host import PROC_ROOT_ENV, HostProbe, HostSample, read_text
+from gate_processes import flock_within
 
 ADMISSION_ENV = "BAUKIT_GATE_ADMISSION"
 STAMP_NAME = "admission.stamp"
@@ -141,7 +141,7 @@ class SettleStamp:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, LOCK_MODE)
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            flock_within(descriptor, self.path)
             now = self.wall()
             since = now - self.read(descriptor)
             if 0 <= since < settle:

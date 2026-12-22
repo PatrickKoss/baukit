@@ -10,12 +10,19 @@ Counted resources admit `capacity` holders machine-wide: `BAUKIT_HEAVY_SLOT_DIR`
 `<resource>.slot-<n>.lock` files, and a heavy step leases one slot of each counted resource it
 maps to for as long as it runs. `python3 gate_locks.py lease RESOURCE -- COMMAND` does the same
 for a command run outside the gate.
+
+`${XDG_CACHE_HOME:-$HOME/.cache}/baukit/android-emulators.lock` is held by whoever runs local
+Android emulators, in a gate or outside one. A gate takes it together with one slot of each counted
+resource it needs until its emulators stop, or takes none of them and tries again. So whoever has
+the emulators also has its slots, and a waiting gate holds nothing. It takes the per-step locks
+after them. `gate_keeper.py` then holds the host lock until the emulators are proven to be gone.
 """
 
 from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 import re
 import signal
@@ -23,12 +30,14 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from gate_keeper import EMULATOR_HOST_ENV, MANUAL_STOP, Keeper
+from gate_processes import LockBusyError, Process, flock_within, never
 from process_runner import start_process
 
 LOCK_DIR_ENV = "BAUKIT_GATE_LOCK_DIR"
@@ -42,6 +51,14 @@ HEAVY_SLOT_DIR_ENV = "BAUKIT_HEAVY_SLOT_DIR"
 HEAVY_SLOT_HELD_ENV = "BAUKIT_HEAVY_SLOT_HELD"
 CAPACITY_ENV = "BAUKIT_GATE_RESOURCE_CAPACITY"
 LEASE_POLL_SECONDS = 0.5
+SLOT_WAIT_ENV = "BAUKIT_GATE_SLOT_WAIT_SECONDS"
+SLOT_WAIT_SECONDS = 7200.0
+EMULATOR_RESOURCE = "android"
+EMULATOR_HOST = "android-emulators"
+EMULATOR_HOST_WAIT_ENV = "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS"
+EMULATOR_HOST_WAIT_SECONDS = 7200.0
+EMULATOR_WAIT_NOTICE_SECONDS = 300.0
+QA_STATE_DIR_ENV = "BAUKIT_QA_STATE_DIR"
 SLOT_NAME = re.compile(r"(.+)\.slot-\d+\.lock")
 DEFAULT_CAPACITY = {"docker-heavy": 2, "emulator-browser": 2}
 DEFAULT_COUNTED = {
@@ -277,9 +294,10 @@ class ResourceLocks:
 
 @contextmanager
 def ordering_lock(directory: Path) -> Iterator[None]:
-    descriptor = open_locked(directory / "queue.lock")
+    path = directory / "queue.lock"
+    descriptor = open_locked(path)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        flock_within(descriptor, path)
         yield
     finally:
         os.close(descriptor)
@@ -456,24 +474,44 @@ def held_resources(text: str) -> frozenset[str]:
     return frozenset(slot_resource(entry) for entry in text.replace(",", " ").split())
 
 
+@dataclass(frozen=True)
+class Loans:
+    """Slots that a step may use although its gate holds them already. `borrow` puts what gives the
+    slot back on the stack and returns the slot, or None when it is in use."""
+
+    borrow: Callable[[str, ExitStack], Path | None]
+    preferred: bool
+
+
 class SlotLeases:
     """Counted resources as `<resource>.slot-<n>.lock` files under one machine-wide directory.
 
     A holder takes one slot with non-blocking flock and keeps it until its step ends, so the
     kernel frees the slot of a holder that dies. Resources the caller already holds a slot of,
-    named in `BAUKIT_HEAVY_SLOT_HELD`, are not leased again.
+    named in `BAUKIT_HEAVY_SLOT_HELD`, are not leased again. Whoever needs several slots takes
+    all of them at once, so nobody waits for a slot while it keeps another one from its holder.
     """
 
-    def __init__(self, directory: Path, held: frozenset[str] = frozenset()):
+    def __init__(
+        self,
+        directory: Path,
+        held: frozenset[str] = frozenset(),
+        wait_seconds: float = SLOT_WAIT_SECONDS,
+    ):
         self.directory = directory
         self.held = held
+        self.wait_seconds = wait_seconds
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str]) -> SlotLeases | None:
         directory = environment.get(HEAVY_SLOT_DIR_ENV)
         if not directory:
             return None
-        return cls(Path(directory), held_resources(environment.get(HEAVY_SLOT_HELD_ENV, "")))
+        return cls(
+            Path(directory),
+            held_resources(environment.get(HEAVY_SLOT_HELD_ENV, "")),
+            float(environment.get(SLOT_WAIT_ENV) or SLOT_WAIT_SECONDS),
+        )
 
     def slot(self, resource: str, number: int) -> Path:
         return self.directory / f"{resource}.slot-{number}.lock"
@@ -487,17 +525,58 @@ class SlotLeases:
             except BlockingIOError:
                 os.close(descriptor)
                 continue
+            write_holder(descriptor, {"state_dir": str(Path.cwd()), "pid": str(os.getpid())})
             return descriptor, path
         return None
 
-    def take(self, rule: CountedRule, stack: ExitStack, started: float) -> Lease:
-        if rule.name in self.held:
-            return Lease(rule.name, None, 0)
-        while (taken := self.try_take(rule)) is None:
-            time.sleep(LEASE_POLL_SECONDS)
-        descriptor, path = taken
-        stack.callback(os.close, descriptor)
-        return Lease(rule.name, path, round(time.monotonic() - started))
+    def try_take_each(self, rules: list[CountedRule]) -> dict[str, tuple[int, Path]] | None:
+        """Take one slot of each resource that the caller does not hold, or none at all."""
+        slots: dict[str, tuple[int, Path]] = {}
+        for rule in rules:
+            if rule.name in self.held:
+                continue
+            taken = self.try_take(rule)
+            if taken is None:
+                close_slots(slots)
+                return None
+            slots[rule.name] = taken
+        return slots
+
+    def find(self, rule: CountedRule, stack: ExitStack, loans: Loans | None) -> Path | None:
+        if loans is not None and loans.preferred and (path := loans.borrow(rule.name, stack)):
+            return path
+        taken = self.try_take(rule)
+        if taken is not None:
+            descriptor, path = taken
+            stack.callback(os.close, descriptor)
+            return path
+        return loans.borrow(rule.name, stack) if loans is not None else None
+
+    def try_hold(
+        self, rules: list[CountedRule], loans: Loans | None
+    ) -> tuple[ExitStack, dict[str, Path | None]] | None:
+        """Take or borrow one slot of each resource, or none at all."""
+        with ExitStack() as stack:
+            paths: dict[str, Path | None] = {}
+            for rule in rules:
+                paths[rule.name] = None
+                if rule.name not in self.held:
+                    paths[rule.name] = self.find(rule, stack, loans)
+                    if paths[rule.name] is None:
+                        return None
+            return stack.pop_all(), paths
+        return None
+
+    def holders(self, rules: list[CountedRule]) -> dict[str, str]:
+        """Who holds the slots of each resource that has no free one."""
+        return {
+            rule.name: ", ".join(
+                describe_holder(live_holder(self.slot(rule.name, number)))
+                for number in range(1, rule.capacity + 1)
+            )
+            for rule in rules
+            if rule.name not in self.held and self.free(rule) == 0
+        }
 
     def free(self, rule: CountedRule) -> int:
         free = 0
@@ -513,11 +592,261 @@ class SlotLeases:
         return free
 
     @contextmanager
-    def hold(self, rules: list[CountedRule]) -> Iterator[list[Lease]]:
-        """Lease one slot of each resource, in the given order, until the block ends."""
+    def hold(
+        self,
+        rules: list[CountedRule],
+        loans: Loans | None = None,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> Iterator[list[Lease]]:
+        """Lease one slot of each resource until the block ends. Raises SlotWaitError when the
+        same holders keep them for too long, or once `cancelled` says so."""
         started = time.monotonic()
-        with ExitStack() as stack:
-            yield [self.take(rule, stack, started) for rule in rules]
+        wait = HolderWait(self.wait_seconds)
+        while (taken := self.try_hold(rules, loans)) is None:
+            holders = self.holders(rules)
+            if cancelled():
+                raise SlotWaitError("interrupted")
+            named = "; ".join(f"{name} slot, held by {who}" for name, who in holders.items())
+            if holders and wait.outlasts(holders):
+                raise SlotWaitError(
+                    f"no free {named}, after {self.wait_seconds:g} s; "
+                    f"stop them or raise {SLOT_WAIT_ENV}"
+                )
+            if holders and wait.is_news(named):
+                print(f"Waiting for a free {named}", flush=True)
+            time.sleep(LEASE_POLL_SECONDS)
+        stack, paths = taken
+        seconds = round(time.monotonic() - started)
+        with stack:
+            yield [
+                Lease(name, path, seconds if path is not None else 0)
+                for name, path in paths.items()
+            ]
+
+
+class SlotWaitError(Exception):
+    """Counted slots did not get free in time."""
+
+
+def write_holder(descriptor: int, holder: dict[str, str]) -> None:
+    """Name the holder in the lock file it just locked."""
+    started = Process.of(int(holder["pid"])).started or ""
+    os.ftruncate(descriptor, 0)
+    os.pwrite(descriptor, json.dumps({**holder, "started": started}).encode(), 0)
+
+
+def live_holder(path: Path) -> dict[str, str]:
+    """What the lock file says about its holder, or nothing when that process ended."""
+    try:
+        holder = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(holder, dict):
+        return {}
+    pid = str(holder.get("keeper") or holder.get("pid") or "")
+    alive = pid.isdigit() and Process(int(pid), holder.get("started")).alive()
+    return holder if alive else {}
+
+
+def describe_holder(holder: dict[str, str]) -> str:
+    if not holder:
+        return "another project"
+    command = f", run {described_command(holder)}" if holder.get("command") else ""
+    pid = holder.get("keeper") or holder.get("pid")
+    return f"{holder.get('state_dir', 'another project')} (pid {pid}{command})"
+
+
+def described_command(holder: dict[str, str]) -> str:
+    command = holder["command"]
+    return f"'{command}'{' there' if command == MANUAL_STOP else ''}"
+
+
+def close_slots(slots: dict[str, tuple[int, Path]]) -> None:
+    for descriptor, _ in slots.values():
+        os.close(descriptor)
+
+
+class EmulatorHostLock:
+    """The lock file that android-host-lock.py takes for emulators outside a gate."""
+
+    def __init__(self, path: Path, project: Path, state_dir: Path, wait_seconds: float):
+        self.path = path
+        self.project = project
+        self.state_dir = state_dir
+        self.wait_seconds = wait_seconds
+
+    @classmethod
+    def from_environment(cls, environment: Mapping[str, str]) -> EmulatorHostLock | None:
+        """None inside a step of another gate, which already decided about the lock."""
+        if environment.get(EMULATOR_HOST_ENV):
+            return None
+        cache = environment.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+        project = Path.cwd()
+        return cls(
+            Path(cache, "baukit", f"{EMULATOR_HOST}.lock"),
+            project,
+            Path(environment.get(QA_STATE_DIR_ENV) or project / "mobile/.qa"),
+            float(environment.get(EMULATOR_HOST_WAIT_ENV) or EMULATOR_HOST_WAIT_SECONDS),
+        )
+
+    def try_take(self) -> int | None:
+        descriptor = open_locked(self.path)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(descriptor)
+            return None
+        return descriptor
+
+    def holder(self) -> dict[str, str]:
+        return live_holder(self.path)
+
+    def held_by_own_session(self) -> bool:
+        """Whether emulators that this project started outside a gate hold the lock."""
+        holder = self.holder()
+        state_dir = holder.get("state_dir")
+        if "pid" not in holder or not state_dir:
+            return False
+        return Path(state_dir).resolve() == self.state_dir.resolve()
+
+
+class HolderWait:
+    """How long one holder has kept a step waiting. A new holder starts
+    the time again, so a queue of gates never adds up to the limit."""
+
+    def __init__(self, limit: float):
+        self.limit = limit
+        self.holder: dict[str, str] | None = None
+        self.since = 0.0
+        self.announced: dict[str, float] = {}
+
+    def outlasts(self, holder: dict[str, str]) -> bool:
+        now = time.monotonic()
+        if holder != self.holder:
+            self.holder, self.since = holder, now
+        return now - self.since >= self.limit
+
+    def is_news(self, message: str) -> bool:
+        """Whether to print the message: at first, and again after every few minutes."""
+        now = time.monotonic()
+        if now - self.announced.get(message, -EMULATOR_WAIT_NOTICE_SECONDS) < (
+            EMULATOR_WAIT_NOTICE_SECONDS
+        ):
+            return False
+        self.announced[message] = now
+        return True
+
+
+class SpanEntry(Enum):
+    """The result of a try to enter the span: in it, or what is in the way."""
+
+    ENTERED = "entered"
+    OWN_STEPS = "own steps"
+    SLOTS = "slots"
+    HOST = "host"
+
+
+class EmulatorSpan:
+    """The gate's hold on the emulator host lock and its slots, from the step that starts emulators
+    to the step that stops them. Steps between the two join it, and no other step does. A keeper
+    process holds the lock and frees it only once the emulators are gone."""
+
+    def __init__(
+        self,
+        lock: EmulatorHostLock,
+        steps: frozenset[str],
+        start_keeper: Callable[[int, list[int]], Keeper],
+    ):
+        self.lock = lock
+        self.steps = steps
+        self.start_keeper = start_keeper
+        self.modes: dict[str, str] = {}
+        self.guard = threading.Lock()
+        self.closing = threading.Lock()
+        self.keeper: Keeper | None = None
+        self.failure = ""
+        self.starter = ""
+        self.last = ""
+        self.ended = False
+        self.users: set[str] = set()
+        self.slots: dict[str, tuple[int, Path]] = {}
+        self.lent: set[str] = set()
+        self.waiting: set[str] = set()
+
+    def enter(
+        self,
+        step: str,
+        last: str,
+        joins: Callable[[str, str], bool],
+        take_slots: Callable[[], dict[str, tuple[int, Path]] | None] = dict,
+    ) -> SpanEntry:
+        """Join the open span or open one, without waiting. A failed try leaves nothing held."""
+        with self.guard:
+            if self.keeper is None:
+                slots = take_slots()
+                if slots is None:
+                    return SpanEntry.SLOTS
+                descriptor = self.lock.try_take()
+                if descriptor is None:
+                    close_slots(slots)
+                    return SpanEntry.HOST
+                self.keeper = self.start_keeper(descriptor, [slot for slot, _ in slots.values()])
+                self.slots = slots
+                self.starter, self.last, self.ended = step, last, False
+            elif self.ended or not joins(self.starter, self.last):
+                return SpanEntry.OWN_STEPS
+            self.users.add(step)
+            return SpanEntry.ENTERED
+
+    def borrow(self, resource: str, stack: ExitStack) -> Path | None:
+        """Lend the span's slot to one step at a time. The copied descriptor keeps the slot locked
+        until that step ends, also when the span ends before."""
+        with self.guard:
+            if resource not in self.slots or resource in self.lent:
+                return None
+            descriptor, path = self.slots[resource]
+            self.lent.add(resource)
+            stack.callback(self.take_back, resource, os.dup(descriptor))
+            return path
+
+    def take_back(self, resource: str, descriptor: int) -> None:
+        with self.guard:
+            os.close(descriptor)
+            self.lent.discard(resource)
+
+    def keeper_of(self, step: str) -> Keeper | None:
+        """The keeper that has to know the processes of this step."""
+        with self.guard:
+            return self.keeper if step in self.users else None
+
+    def leave(self, step: str) -> None:
+        with self.guard:
+            self.users.discard(step)
+
+    def end(self, starter: str) -> Keeper | None:
+        """Let no step join the span of this starter anymore. Returns what to close, unless a step
+        still runs in it."""
+        with self.guard:
+            if self.keeper is None or self.starter != starter:
+                return None
+            self.ended = True
+            return None if self.users else self.keeper
+
+    def is_open(self) -> bool:
+        with self.guard:
+            return self.keeper is not None
+
+    def close(self, keeper: Keeper | None, cut_short: Callable[[], bool] = never) -> None:
+        """Wait until the emulators of this keeper are gone or `cut_short` says to leave that to it.
+        Closing it twice is harmless."""
+        with self.closing:
+            if keeper is None or keeper is not self.keeper:
+                return
+            self.failure = keeper.finish(cut_short) or self.failure
+            with self.guard:
+                self.keeper = None
+                close_slots(self.slots)
+                self.slots = {}
 
 
 def held_environment(environment: Mapping[str, str], waits: list) -> dict[str, str]:
@@ -548,14 +877,12 @@ def lease_command(resource: str, command: list[str], environment: dict[str, str]
     leases = SlotLeases.from_environment(environment)
     if leases is None or resource in leases.held:
         return run_forwarding_signals(command, environment)
-    if leases.free(rules[0]) == 0:
-        print(
-            f"Waiting for a free {resource} slot: all {rules[0].capacity} in "
-            f"{leases.directory} are held",
-            flush=True,
-        )
-    with leases.hold(rules) as taken:
-        return run_forwarding_signals(command, held_environment(environment, taken))
+    try:
+        with leases.hold(rules) as taken:
+            return run_forwarding_signals(command, held_environment(environment, taken))
+    except (SlotWaitError, LockBusyError) as error:
+        print(f"gate_locks: {error}", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str]) -> int:
