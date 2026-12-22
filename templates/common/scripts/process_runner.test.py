@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 
+import contextlib
 import importlib.util
+import os
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -19,10 +24,27 @@ start_process = MODULE.start_process
 SLEEP_SECONDS = 60
 TIMEOUT_SECONDS = 0.5
 FAILURE_CODE = 3
+GRANDCHILD_TIMEOUT_SECONDS = 2
+END_SECONDS = 5
 
 
 def python(code: str) -> list[str]:
     return [sys.executable, "-c", code]
+
+
+def is_running(pid: int) -> bool:
+    listing = run_process(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    state = listing.stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def ends_in_time(pid: int) -> bool:
+    gives_up = time.monotonic() + END_SECONDS
+    while is_running(pid):
+        if time.monotonic() > gives_up:
+            return False
+        time.sleep(0.02)
+    return True
 
 
 class RunProcessTest(unittest.TestCase):
@@ -73,6 +95,32 @@ class RunProcessTest(unittest.TestCase):
 
         with self.assertRaises(subprocess.TimeoutExpired):
             run_process(python(code), timeout=TIMEOUT_SECONDS)
+
+    def grandchild_after_a_timeout(self, **options) -> int:
+        """The pid of a process that the child started before its time was up."""
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "pid"
+            code = (
+                "import pathlib, subprocess, sys; "
+                f"child = subprocess.Popen({python(f'import time; time.sleep({SLEEP_SECONDS})')!r}, "
+                f"**{options!r}); "
+                f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid)); child.wait()"
+            )
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_process(python(code), timeout=GRANDCHILD_TIMEOUT_SECONDS)
+            pid = int(pid_file.read_text())
+        self.addCleanup(self.end, pid)
+        return pid
+
+    def end(self, pid: int) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    def test_timeout_ends_what_the_child_started(self) -> None:
+        self.assertTrue(ends_in_time(self.grandchild_after_a_timeout()))
+
+    def test_timeout_spares_a_process_in_a_session_of_its_own(self) -> None:
+        self.assertTrue(is_running(self.grandchild_after_a_timeout(start_new_session=True)))
 
     def test_a_missing_executable_exits_with_a_message(self) -> None:
         with self.assertRaises(SystemExit) as raised:
