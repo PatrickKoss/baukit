@@ -378,7 +378,6 @@ the matching one.
 | K-04 | baukit-egress | `ipv6_mask_has_prefix_leading_ones` | prefix 0 to 128, no loops. |
 | K-23 | baukit-erasure | `deletion_outcome_ok_only_for_2xx_or_missing_404` | every `u16` status, both body answers, no loops. |
 | K-22 | baukit-erasure | `fence_matches_truth_table` | every fence row and `i64` login time, no loops. |
-| K-22 | baukit-erasure | `replay_matches_truth_table` | all four boolean inputs, no loops. |
 | K-18 | baukit-integrations | `token_length_gate_admits_only_43_characters` | inputs of 0 to 44 characters, no loops. |
 | K-17 | baukit-jobs | `stale_attempt_never_holds_the_lease` | two worker ids, attempts below 4, `u8` instants (the predicate is generic over the instant type, so this covers ordering without jiff's internals). Worker ids are 8 bytes, so the string compare unwinds at most 9 times. |
 | K-12 | baukit-ratelimit | `window_bounds_contain_now` | `now` is an `i16` and `duration` is `u8 + 1`, both widened to `i64`. Full `i64` and `i32`/`u16 + 1` each exceeded 10 minutes in CBMC. The proptest `window_properties::window_bounds_contain_now` samples all of `i64`. No loops. |

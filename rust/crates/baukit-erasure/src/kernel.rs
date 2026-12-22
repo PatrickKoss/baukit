@@ -110,28 +110,6 @@ pub const fn fence_rejects(fence: Option<FenceRow>, authenticated_at: Option<i64
     }
 }
 
-/// How an erasure request relates to an existing receipt for its idempotency key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplayDecision {
-    /// The key is unused. Proceed to the fence check.
-    Fresh,
-    /// The key belongs to this subject. Return its stored receipt.
-    Replay,
-    /// The key belongs to another subject.
-    Conflict,
-}
-
-/// Decides replay from whether a receipt exists and whether its subject hash matches.
-pub const fn replay_decision(previous_exists: bool, same_subject: bool) -> ReplayDecision {
-    if !previous_exists {
-        ReplayDecision::Fresh
-    } else if same_subject {
-        ReplayDecision::Replay
-    } else {
-        ReplayDecision::Conflict
-    }
-}
-
 #[cfg(kani)]
 mod proofs {
     use super::*;
@@ -181,20 +159,6 @@ mod proofs {
             (Some(row), Some(at)) => assert_eq!(rejected, at <= row.erased_at),
         }
         kani::cover!(fence.is_some() && !rejected);
-    }
-
-    /// K-22: all four replay inputs. No loops.
-    /// Bounds: all four boolean inputs, no loops.
-    /// Guards: baukit_erasure::kernel::replay_decision
-    /// Mutant: crates/baukit-erasure/src/kernel.rs: `if same_subject` -> `if !same_subject`
-    #[kani::proof]
-    fn replay_matches_truth_table() {
-        let exists: bool = kani::any();
-        let same: bool = kani::any();
-        let decision = replay_decision(exists, same);
-        assert_eq!(decision == ReplayDecision::Fresh, !exists);
-        assert_eq!(decision == ReplayDecision::Conflict, exists && !same);
-        kani::cover!(exists && !same);
     }
 }
 

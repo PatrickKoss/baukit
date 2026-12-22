@@ -277,7 +277,7 @@ in `after`. For privacy, the order is:
 1. `baukit-jobs`, `0001` to `0004`. `0001_erasure.sql` adds a trigger on `job_outbox`.
 2. `baukit-erasure`, `0001_erasure.sql` (`POSTGRES_MIGRATION_SQL`) and
    `0002_erasure_reonboarding.sql` (`POSTGRES_REONBOARDING_MIGRATION_SQL`) to
-   `0007_erasure_cancelled_job.sql` (`POSTGRES_CANCELLED_JOB_MIGRATION_SQL`).
+   `0009_erasure_subject_keys.sql` (`POSTGRES_SUBJECT_KEYS_MIGRATION_SQL`).
    `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`) references the
    tables of `baukit-credential-vault`'s `0001_baukit_data_keys.sql`, so that comes first.
 3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`) and

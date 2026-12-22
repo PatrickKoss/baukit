@@ -18,6 +18,7 @@ mod cassette_erasure;
 mod configuration;
 mod credential_refresh;
 mod fenced_writes;
+mod foreign_key;
 mod further_subjects;
 mod key_rotation;
 #[cfg(feature = "keycloak")]

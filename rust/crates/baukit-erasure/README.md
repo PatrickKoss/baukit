@@ -165,6 +165,12 @@ Copy `POSTGRES_CANCELLED_JOB_MIGRATION_SQL` (0007) after 0006. It adds the trigg
 left pending. If the cancelled job was already purged, the operation ends as `failed` and there
 is no job to requeue.
 
+Copy `POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL` (0008) and `POSTGRES_SUBJECT_KEYS_MIGRATION_SQL` (0009)
+after 0007, and apply both before the new binaries start. A key hash is then unique for its subject, so a
+key that another subject used erases like an unused one. 0008 builds an index concurrently and must run
+outside a transaction. The binaries of the release before work on this schema and still answer 409 for a
+key of another subject.
+
 Re-erasure upserts the fence and sets `erased_at` again. An application role
 with column privileges needs `GRANT UPDATE (erased_at) ON erasure_fences` in
 addition to its existing fence privileges, or the second erasure of a subject
@@ -331,9 +337,8 @@ no redirects. Set `allow_local_http` only in local development.
 
 `baukit_erasure::kernel` holds the dependency-free decisions that the adapters,
 tests and proofs share: `deletion_status_outcome` classifies a provider's
-answer, `is_well_formed_subject` checks a subject, `fence_rejects` decides
-whether a fence rejects a session, and `replay_decision` decides how a repeated
-key is handled.
+answer, `is_well_formed_subject` checks a subject, and `fence_rejects` decides
+whether a fence rejects a session.
 
 ## Trace validation
 

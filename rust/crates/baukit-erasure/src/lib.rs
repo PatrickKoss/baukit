@@ -74,6 +74,15 @@ pub const POSTGRES_JOB_TRIGGER_MIGRATION_SQL: &str =
 /// cancellation left pending.
 pub const POSTGRES_CANCELLED_JOB_MIGRATION_SQL: &str =
     include_str!("../migrations/0007_erasure_cancelled_job.sql");
+/// Reference migration to copy after 0007. It makes a key hash unique for its subject and runs
+/// outside a transaction.
+pub const POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL: &str =
+    include_str!("../migrations/0008_erasure_subject_key_index.sql");
+/// Reference migration to copy after 0008. It drops the constraint that kept a key hash unique over
+/// all subjects, so a key that another subject used counts as unused. Apply it before the binaries
+/// of this release start.
+pub const POSTGRES_SUBJECT_KEYS_MIGRATION_SQL: &str =
+    include_str!("../migrations/0009_erasure_subject_keys.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
 

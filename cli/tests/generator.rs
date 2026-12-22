@@ -6204,8 +6204,61 @@ fn doctor_requires_a_consumed_remote_mcp_dependency() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Each migration of an authenticated backend and the crate file it copies.
+const COPIED_MIGRATIONS: [(&str, &str); 12] = [
+    (
+        "0006_identity_erasure_reonboarding.sql",
+        "baukit-erasure/migrations/0002_erasure_reonboarding.sql",
+    ),
+    (
+        "0011_identity_erasure_operation_id_guard.sql",
+        "baukit-erasure/migrations/0003_erasure_operation_id_guard.sql",
+    ),
+    (
+        "0020_identity_erasure_operation_requeue.sql",
+        "baukit-erasure/migrations/0004_erasure_operation_requeue.sql",
+    ),
+    (
+        "0021_baukit_data_keys.sql",
+        "baukit-credential-vault/migrations/0001_baukit_data_keys.sql",
+    ),
+    (
+        "0022_baukit_auth_browser_session_data_keys.sql",
+        "baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql",
+    ),
+    (
+        "0023_baukit_auth_browser_session_data_keys_validate.sql",
+        "baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql",
+    ),
+    (
+        "0024_baukit_auth_browser_session_data_key_index.sql",
+        "baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql",
+    ),
+    (
+        "0025_identity_erasure_hash_keys.sql",
+        "baukit-erasure/migrations/0005_erasure_hash_keys.sql",
+    ),
+    (
+        "0026_identity_erasure_job_trigger.sql",
+        "baukit-erasure/migrations/0006_erasure_job_trigger.sql",
+    ),
+    (
+        "0027_identity_erasure_cancelled_job.sql",
+        "baukit-erasure/migrations/0007_erasure_cancelled_job.sql",
+    ),
+    (
+        "0028_identity_erasure_subject_key_index.sql",
+        "baukit-erasure/migrations/0008_erasure_subject_key_index.sql",
+    ),
+    (
+        "0029_identity_erasure_subject_keys.sql",
+        "baukit-erasure/migrations/0009_erasure_subject_keys.sql",
+    ),
+];
+
 #[test]
-fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()> {
+fn authenticated_backends_copy_the_crate_migrations() -> anyhow::Result<()> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");
     for provider in [
         AuthProvider::Oidc,
         AuthProvider::Clerk,
@@ -6215,75 +6268,14 @@ fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()
         let mut generated = options(parent.path(), "returning");
         generated.auth = Some(provider);
         generated.components.insert(Component::Worker);
-        let root = generate_new(&generated)?;
-        assert_eq!(
-            fs::read_to_string(
-                root.join("backend/migrations/0006_identity_erasure_reonboarding.sql")
-            )?,
-            include_str!(
-                "../../rust/crates/baukit-erasure/migrations/0002_erasure_reonboarding.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0011_identity_erasure_operation_id_guard.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0003_erasure_operation_id_guard.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0020_identity_erasure_operation_requeue.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0004_erasure_operation_requeue.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0021_baukit_data_keys.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(
-                root.join("backend/migrations/0022_baukit_auth_browser_session_data_keys.sql")
-            )?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0004_baukit_auth_browser_session_data_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join(
-                "backend/migrations/0023_baukit_auth_browser_session_data_keys_validate.sql"
-            ))?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0005_baukit_auth_browser_session_data_keys_validate.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(
-                root.join("backend/migrations/0024_baukit_auth_browser_session_data_key_index.sql")
-            )?,
-            include_bytes!(
-                "../../rust/crates/baukit-auth/migrations/0006_baukit_auth_browser_session_data_key_index.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0025_identity_erasure_hash_keys.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0005_erasure_hash_keys.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0026_identity_erasure_job_trigger.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0006_erasure_job_trigger.sql"
-            )
-        );
-        assert_eq!(
-            fs::read(root.join("backend/migrations/0027_identity_erasure_cancelled_job.sql"))?,
-            include_bytes!(
-                "../../rust/crates/baukit-erasure/migrations/0007_erasure_cancelled_job.sql"
-            )
-        );
+        let migrations = generate_new(&generated)?.join("backend/migrations");
+        for (copy, original) in COPIED_MIGRATIONS {
+            assert_eq!(
+                fs::read_to_string(migrations.join(copy))?,
+                fs::read_to_string(crates.join(original))?,
+                "{copy}"
+            );
+        }
     }
     Ok(())
 }
@@ -6459,7 +6451,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [28_u64, 29, 9999] {
+    for highest in [30_u64, 31, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6481,7 +6473,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0028_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0030_platform.sql").exists());
     }
     Ok(())
 }
@@ -6512,8 +6504,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0028_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0028_platform.sql").exists());
+    assert!(root.join("backend/schema/0030_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0030_platform.sql").exists());
     Ok(())
 }
 
@@ -6524,7 +6516,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0028_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0030_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6554,7 +6546,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0028_platform.sql", "0029_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0030_platform.sql", "0031_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6562,8 +6554,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0029_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0028_platform.sql").exists());
+    assert!(root.join("backend/migrations/0031_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0030_platform.sql").exists());
     Ok(())
 }
 

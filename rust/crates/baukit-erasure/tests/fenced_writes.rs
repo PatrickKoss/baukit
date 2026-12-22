@@ -341,8 +341,7 @@ fn action() -> impl Strategy<Value = Action> {
 
 #[derive(Default)]
 struct Model {
-    key_owner: HashMap<usize, usize>,
-    receipts: HashMap<usize, Receipt>,
+    receipts: HashMap<(usize, usize), Receipt>,
     fenced: [bool; SUBJECTS.len()],
     notes: [i64; SUBJECTS.len()],
 }
@@ -361,7 +360,6 @@ fn receipt(outcome: &baukit_erasure::ErasureOutcome) -> Receipt {
 enum Expected {
     Ok,
     Replay,
-    Conflict,
     Fenced,
 }
 
@@ -370,11 +368,12 @@ impl Model {
         self.fenced[subject] && !matches!(login, Login::AfterErasures)
     }
     fn admission(&self, subject: usize, key: usize, login: Login) -> Expected {
-        match self.key_owner.get(&key) {
-            Some(owner) if *owner == subject => Expected::Replay,
-            Some(_) => Expected::Conflict,
-            None if self.rejects(subject, login) => Expected::Fenced,
-            None => Expected::Ok,
+        if self.receipts.contains_key(&(subject, key)) {
+            Expected::Replay
+        } else if self.rejects(subject, login) {
+            Expected::Fenced
+        } else {
+            Expected::Ok
         }
     }
 }
@@ -457,13 +456,15 @@ impl Harness {
         };
         match expected {
             Expected::Replay => {
-                assert_eq!(Some(&receipt(&outcome)), model.receipts.get(&key));
+                assert_eq!(
+                    Some(&receipt(&outcome)),
+                    model.receipts.get(&(subject, key))
+                );
                 assert_eq!(self.operation_count().await?, operations_before);
             }
             Expected::Ok => {
                 assert_eq!(self.operation_count().await?, operations_before + 1);
-                model.receipts.insert(key, receipt(&outcome));
-                model.key_owner.insert(key, subject);
+                model.receipts.insert((subject, key), receipt(&outcome));
                 model.fenced[subject] = true;
                 model.notes[subject] = 0;
             }
@@ -545,13 +546,12 @@ impl Harness {
 fn classify(result: Result<(), ErasureError>) -> Result<Expected, ErasureError> {
     match result {
         Ok(()) => Ok(Expected::Ok),
-        Err(ErasureError::Conflict) => Ok(Expected::Conflict),
         Err(ErasureError::ProfileErased) => Ok(Expected::Fenced),
         Err(error) => Err(error),
     }
 }
 
-/// P-14: erase, preflight and guarded writes against a replay, conflict and fence model.
+/// P-14: erase, preflight and guarded writes against a replay and fence model.
 /// Guards: baukit_erasure::postgres::PostgresErasureStore::refuse_fenced
 /// Mutant: crates/baukit-erasure/src/postgres/mod.rs: `if fenced` -> `if fenced && authenticated_at.is_none()`
 #[test]

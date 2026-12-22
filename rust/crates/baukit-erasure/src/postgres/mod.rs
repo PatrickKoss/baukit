@@ -202,7 +202,7 @@ impl<C: Clock> PostgresErasureStore<C> {
         connection: &mut PgConnection,
         subject: &str,
     ) -> Result<(), ErasureError> {
-        lock_value(connection, SUBJECT_DOMAIN, subject).await
+        lock_id_on(connection, lock_id(SUBJECT_DOMAIN, subject)).await
     }
     /// Locks subject resolution against erasure and checks this session in the same transaction.
     /// Admission requires a login after the fence and no unfinished erasure operations.
@@ -448,13 +448,6 @@ impl<C: Clock> PostgresErasureStore<C> {
     }
 }
 /// Serializes every transaction on one subject or idempotency key until the caller's ends.
-async fn lock_value(
-    connection: &mut PgConnection,
-    domain: &[u8],
-    value: &str,
-) -> Result<(), ErasureError> {
-    lock_id_on(connection, lock_id(domain, value)).await
-}
 async fn lock_id_on(connection: &mut PgConnection, id: i64) -> Result<(), ErasureError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(id)

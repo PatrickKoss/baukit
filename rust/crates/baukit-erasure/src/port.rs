@@ -13,11 +13,9 @@ use uuid::Uuid;
 use crate::trace::Event;
 use crate::{ErasureError, ErasureOutcome};
 
-/// A receipt stored under an idempotency key.
+/// A receipt that a subject stored under an idempotency key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyReceipt {
-    /// Whether the receipt belongs to the subject that asked.
-    pub same_subject: bool,
     /// The stored response, decoded only when the receipt replays.
     pub response: Value,
 }
@@ -72,14 +70,17 @@ pub trait ErasureStore: Send + Sync + 'static {
         ready(Ok(()))
     }
 
-    /// Locks the idempotency `key` until `work` ends.
+    /// Locks the idempotency `key` of `subject` until `work` ends. Another subject with the same
+    /// key does not wait.
     fn lock_key(
         &self,
         work: &mut Self::UnitOfWork,
+        subject: &str,
         key: &str,
     ) -> impl Future<Output = Result<(), ErasureError>> + Send;
 
-    /// The receipt stored under `key`, read in `work`.
+    /// The receipt that `subject` stored under `key`, read in `work`. A key that only other
+    /// subjects used has none.
     fn receipt_for_key(
         &self,
         work: &mut Self::UnitOfWork,
@@ -87,7 +88,8 @@ pub trait ErasureStore: Send + Sync + 'static {
         key: &str,
     ) -> impl Future<Output = Result<Option<KeyReceipt>, ErasureError>> + Send;
 
-    /// The receipt stored under `key`, read outside any unit of work and without locks.
+    /// The receipt that `subject` stored under `key`, read outside any unit of work and without
+    /// locks.
     fn peek_receipt_for_key(
         &self,
         subject: &str,

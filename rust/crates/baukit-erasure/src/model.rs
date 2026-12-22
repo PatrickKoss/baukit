@@ -68,9 +68,6 @@ pub enum ErasureError {
     /// Required 16..128 visible ASCII key is missing or invalid.
     #[error("invalid erasure idempotency key")]
     InvalidKey,
-    /// The key already belongs to another subject.
-    #[error("erasure idempotency conflict")]
-    Conflict,
     /// This session cannot start another operation or recreate its profile after erasure.
     #[error("profile erased")]
     ProfileErased,
@@ -109,7 +106,6 @@ impl ErasureError {
     pub(crate) fn class(&self) -> &'static str {
         match self {
             Self::InvalidKey => "invalid_key",
-            Self::Conflict => "conflict",
             Self::ProfileErased => "profile_erased",
             Self::Configuration => "configuration",
             Self::InvalidSubject => "invalid_subject",
@@ -161,11 +157,6 @@ impl From<ErasureError> for ApiError {
                 StatusCode::BAD_REQUEST,
                 "erasure_idempotency_key_invalid",
                 "A valid Idempotency-Key is required",
-            ),
-            ErasureError::Conflict => Self::new(
-                StatusCode::CONFLICT,
-                "erasure_idempotency_conflict",
-                "The erasure key belongs to another identity",
             ),
             ErasureError::ProfileErased => Self::new(
                 StatusCode::UNAUTHORIZED,
