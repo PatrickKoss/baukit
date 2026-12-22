@@ -1,7 +1,7 @@
 # M-02 JobLease
 
-One `job_outbox` row, three runner slots (two share worker id `w1`, one belongs to `w2`), lease expiry and
-cancellation. Settles F-05.
+One `job_outbox` row, three runner slots (two share worker id `w1`, one belongs to `w2`), lease expiry and renewal,
+cancellation, and the row lock a handler's open transaction can hold. Settles F-05.
 
 ## What maps to what
 
@@ -13,6 +13,9 @@ cancellation. Settles F-05.
 | `Sweep` | the two sweeps at the top of `claim_on` (expired and cancel requested, expired and exhausted) |
 | `Expire` | time passing `locked_until` while a handler stalls |
 | `Owns` | `owned_lease_predicate!` in `store/lease.rs`: `status = 'running' AND locked_by = $2 AND locked_until > $3` and the attempt; `lease_predicate_holds` in `lease.rs` mirrors it |
+| `Check` | `check_lease_held_in_transaction`: the handler begins work that outlasts the lease it checked. `working` is that work, up to the first renewal |
+| `Extend` | `heartbeat`, which `renew_lease_until_lost` in `runner/attempt.rs` calls every third of the lease on its own connection. A refused renewal ends the attempt |
+| `rowLock` | the row lock of a handler's open transaction. Renewal, cancellation and the sweeps wait for it, and the claim skips the row |
 | `CompleteOwns` | `Owns` plus `cancel_requested_at IS NULL`, the extra condition `finish_on` adds for a success |
 | `FailOwns` | `Owns`, and for a retryable failure `cancel_requested_at IS NULL`, the extra condition of `record_failure` |
 | `GiveUp` | `runner/attempt.rs` `cancel_after_lost_transition`: after a refused write the runner calls `cancel` with the same lease when a cancellation is requested |
@@ -21,7 +24,8 @@ cancellation. Settles F-05.
 
 Fixed design: `Owns` also requires `attempts = <the slot's attempt>`, the attempt number in every terminal
 write predicate. A slot also keeps a claim that outlived its timeout as its only one, so it receives the job
-when the claim commits.
+when the claim commits. The check of a handler takes no row lock. `Complete` checks the same condition again and writes
+the result in the same transaction, so an attempt that lost its lease during its work writes nothing.
 
 ## Properties
 
@@ -36,6 +40,9 @@ when the claim commits.
 - `PendingEventuallyClaimed` (liveness): `status = pending ~> status # pending`, under weak fairness on
   "some idle slot claims" and on each slot finishing its attempt. Expiry and cancellation are not fair.
 
+- `RunEnds` (liveness): `held > 0 ~> held = 0` for each slot, also when the work outlasts one lease. It needs weak
+  fairness on each slot's renewal and strong fairness on finishing an attempt that is not in the middle of its work.
+
 ## Configs
 
 | Config | Expect |
@@ -43,6 +50,7 @@ when the claim commits.
 | `JobLease.cfg` | pass (fixed predicate) |
 | `JobLease_current.cfg` | violation of `WriteByLatestAttempt` |
 | `JobLease_lost_claim_current.cfg` | violation of `EveryAttemptReceived` |
+| `JobLease_check_locks_current.cfg` | violation of `RunEnds` |
 
 `MaxAttempts = 3`.
 
@@ -60,6 +68,20 @@ expiry frees the job, and on its last attempt the sweep fails it without a run.
 
 The runner gives back a late claim whose lease ends before the first renewal (`release_claimed`). The model has
 no action for that, as for every other `release`.
+
+## Counterexample for a check that locks the row
+
+`Design = "check_locks"` has the fixed predicate, but the check locks the row until the handler's transaction ends.
+Slot s1 claims the job, checks its lease and begins work that takes longer than the lease. `Extend` waits for the lock,
+the work ends only after a renewal, and no step of the slot is left. The run is stuck.
+
+In the store the runner drops the handler when the lease ends without a renewal, which the model has as `Abandon` and
+does not force. The transaction rolls back, the next attempt goes the same way, and the job fails when its attempts are
+used up, though its handler never made an error.
+
+The lock had one use. When the lease ended during the work, no other worker could claim the job before the first one
+committed. Without it the claim succeeds, and the completion of the first attempt finds another attempt number and
+rolls back. The mutant that completes without the condition violates `WriteByLatestAttempt`.
 
 ## Trace validation
 
@@ -82,8 +104,8 @@ The split is sound because the model is one row and nothing in the store couples
 - The clock is shared and only moves forward. In each job's part, the silent `Expire` covers the moment
   that row's lease ran out.
 - Worker slots are where jobs meet, and a slot holds at most one lease at a time across all jobs. A slot
-  claims only when it is idle and keeps the lease until it logs `Complete`, `Fail` or `Cancel` for it, a
-  refused write and the `Cancel` that may follow it included, or for good if it stalls. So while a slot
+  claims only when it is idle and keeps the lease until it logs `Complete`, `Fail`, `Cancel` or a refused
+  `Extend` for it, a refused write and the `Cancel` that may follow it included, or for good if it stalls. So while a slot
   holds a lease on job A, it logs nothing for any other job. In A's part it is the model slot that holds
   that attempt, and in every other part it looks idle. Per part, the leases held at once never outnumber
   the real slots per worker id (two for `w1`, one for `w2`), which is all `Claim(s)`'s `held[s] = 0` needs.
@@ -135,12 +157,14 @@ row id; the split removes it before the schema check. `locked_by` is
 | `Complete` | `Complete(s)` | `store.rs` `complete` and `complete_lease_in_transaction`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |
 | `Fail` | `Fail(s, retry)` | `store.rs` `record_failure`, from its `RETURNING` row | `attempt`, `job`, `owned`, `retry`, `worker` | `attempt`, `locked_by`, `status` (`pending` or `failed`) when owned, else empty |
 | `Cancel` | `Cancel(s)` | `store.rs` `cancel`, from the row `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`cancelled`) when owned, else empty |
+| `Extend` | `Extend(s)` | `store.rs` `heartbeat`, from the row `store/lease.rs` `heartbeat_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`running`) when owned, else empty |
 | `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | `job` | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
+| none | `Check(s)` | no event: `check_lease_held_in_transaction` reads without a lock, so its line would have no place in the order of the row's writes | | |
 | none | `Expire` | no emission point: time passes `locked_until` | | |
 | none | `Abandon(s)` | no emission point: `runner/attempt.rs` `process_in_span` drops the attempt when the store call that records its outcome fails (`Unsettled::Store`); the row keeps its lease until it expires | | |
 | none | `StopWaiting(s)`, `LateClaimEmpty(s)` | no emission point: the claim has not committed yet, or it took no row | | |
 
-`Expire`, `Abandon(s)`, `StopWaiting(s)` and `LateClaimEmpty(s)` are the silent actions: before every line the trace
+`Check(s)`, `Expire`, `Abandon(s)`, `StopWaiting(s)` and `LateClaimEmpty(s)` are the silent actions: before every line the trace
 spec may take any of them or none.
 `state` logs only what the model tracks. `locked_until` appears as `lease_live` on `Claim`, the one event
 where the model sets `leaseLive`; the terminal writes clear the column, while the model leaves `leaseLive`
@@ -154,9 +178,11 @@ Not emitted:
   `failed` where this model says `cancelled`; `ErasureSaga` models both.
 - the two `request_cancellation_by_key*_in_transaction` methods. A test that writes traces must use
   `request_cancellation`.
-- `heartbeat` (extends `locked_until`; `TraceSchema` has no heartbeat event), `release` (deferral, which can lower `attempts`),
-  `requeue_failed`, `cleanup_terminal_jobs`, the deduplicating enqueues and the read-only
-  `check_lease_held_in_transaction`. The model has no matching action, so a paired test must not call them.
+- `release` (deferral, which can lower `attempts`), `requeue_failed`, `cleanup_terminal_jobs` and the deduplicating
+  enqueues. The model has no matching action, so a paired test must not call them.
+
+In a build without `trace-validation` the store adds a span event only for a refused renewal, so a job that runs for hours
+does not fill its span with renewals.
 
 A silent expiry can explain any `owned: false`, so the spec rejects a refused write only when a later
 line needs the lease still live. An `owned: true` line gets no such slack, which is the F-05 case.
@@ -190,6 +216,8 @@ refused, also on the last attempt, and the runner's `Cancel` follows. A trace th
 | `traces/complete_after_cancel_request_rejected_at_3.ndjson` | rejected at 3 | the holder's `Complete` is logged as owned after a cancellation request |
 | `traces/retry_after_cancel_request_refused.ndjson` | accepted | a retryable failure after a cancellation request is refused, then the holder cancels |
 | `traces/retry_after_cancel_request_rejected_at_3.ndjson` | rejected at 3 | the same failure logged as owned: the job is `pending` again and its request is gone |
+| `traces/extend_then_takeover.ndjson` | accepted | a renewal, a reclaim as attempt 2 by the same worker id, the refused renewal of attempt 1, then attempt 2 renews and completes |
+| `traces/stale_attempt_extends_rejected_at_3.ndjson` | rejected at 3 | attempt 1 renews as owned after the same worker id reclaimed the job as attempt 2 |
 | `traces/p10_seed2_stale_complete_rejected_at_50.ndjson` | rejected at 50 | F-05 from the real store, 15 jobs interleaved: P-10 seed 2 with the attempt number removed from the lease predicates. Attempt 1 of `w1` completes as owned after `w1` reclaimed the job as attempt 3 |
 
 With `Design = "current"` the F-05 trace is accepted, which shows the rejection comes from the attempt
