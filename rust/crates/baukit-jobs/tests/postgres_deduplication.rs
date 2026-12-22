@@ -308,15 +308,10 @@ async fn completion_between_insert_and_lookup_retries_with_a_new_job() -> Result
         .await?
         .expect("claimed");
     let mut transaction = pool.begin().await?;
-    assert!(
-        store
-            .complete_lease_in_transaction(
-                &mut transaction,
-                &JobLease::new(original.job.id, "worker", 1),
-                now
-            )
-            .await?
-    );
+    sqlx::query("SELECT id FROM job_outbox WHERE id = $1 FOR UPDATE")
+        .bind(original.job.id)
+        .execute(&mut *transaction)
+        .await?;
     let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *transaction)
         .await?;
@@ -330,6 +325,15 @@ async fn completion_between_insert_and_lookup_retries_with_a_new_job() -> Result
     assert!(
         query.starts_with("SELECT"),
         "enqueue reached the lookup: {query}"
+    );
+    assert!(
+        store
+            .complete_lease_in_transaction(
+                &mut transaction,
+                &JobLease::new(original.job.id, "worker", 1),
+                now
+            )
+            .await?
     );
     transaction.commit().await?;
     let replacement = tokio::time::timeout(WAIT_LIMIT, concurrent).await???;

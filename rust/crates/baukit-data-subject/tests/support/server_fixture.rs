@@ -4,7 +4,7 @@ use std::{
     pin::pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     task::{Context, Poll, Waker},
     time::Duration,
@@ -85,11 +85,19 @@ pub struct Product {
     end_on_call: std::sync::Mutex<Option<(usize, End)>>,
     /// While a test holds it, an export or erasure that has begun does not go on.
     pub work_gate: tokio::sync::Mutex<()>,
+    /// How long every export or erasure takes.
+    pub work_millis: AtomicU64,
 }
 
 impl Product {
     pub fn end_on_call(&self, call: usize, end: End) {
         *self.end_on_call.lock().expect("no test panicked") = Some((call, end));
+    }
+
+    async fn work(&self) {
+        drop(self.work_gate.lock().await);
+        let millis = self.work_millis.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(millis)).await;
     }
 
     async fn end_when_told(&self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
@@ -173,7 +181,7 @@ impl DataSubjectProduct for Product {
         subject: &LocalSubject,
     ) -> Result<ErasureReport, sqlx::Error> {
         self.erases.fetch_add(1, Ordering::SeqCst);
-        drop(self.work_gate.lock().await);
+        self.work().await;
         let retained: i64 =
             sqlx::query_scalar("SELECT count(*) FROM legal_records WHERE subject_id = $1")
                 .bind(&subject.subject_id)
@@ -220,7 +228,7 @@ impl DataSubjectExportProduct for Product {
         subject: &LocalSubject,
     ) -> Result<Vec<ExportCategory>, sqlx::Error> {
         self.exports.fetch_add(1, Ordering::SeqCst);
-        drop(self.work_gate.lock().await);
+        self.work().await;
         let id: Option<String> =
             sqlx::query_scalar("SELECT id FROM product_subjects WHERE id = $1")
                 .bind(&subject.subject_id)

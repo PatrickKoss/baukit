@@ -530,7 +530,7 @@ async fn postgres_lease_renews_while_a_transaction_that_checked_it_is_open()
             .await?
     );
     transaction.commit().await?;
-    assert_eq!(status(&pool, lease.job_id).await?, "completed");
+    assert_eq!(status(&pool, lease.job_id).await?, "succeeded");
     pool.close().await;
     drop(fixture);
     Ok(())

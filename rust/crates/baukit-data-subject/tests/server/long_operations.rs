@@ -5,8 +5,8 @@ use baukit_jobs::{ClaimedJob, JobCancellation, JobHandler as _, JobLease, Worker
 use fixture::{Product, fast_worker};
 
 const SHORT_LEASE: Duration = Duration::from_secs(2);
-const LONG_WORK: Duration = Duration::from_secs(5);
-const WAIT_LIMIT: Duration = Duration::from_secs(30);
+const LONG_WORK_MILLIS: u64 = 5_000;
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(10);
 const CLAIM_LEASE: Duration = Duration::from_secs(60);
 const EXPORTED_CATEGORIES: i64 = 3;
@@ -18,21 +18,15 @@ fn short_lease_worker() -> WorkerConfig {
     }
 }
 
-/// Runs the worker while the product's work takes [`LONG_WORK`].
+/// Runs the worker while every attempt takes [`LONG_WORK_MILLIS`].
 async fn run_long<X: DataSubjectExportProduct>(
     f: &Fixture<X>,
     id: Uuid,
 ) -> Result<OperationResource, Box<dyn Error>> {
-    let working = f.product.work_gate.lock().await;
-    let release = async {
-        tokio::time::sleep(LONG_WORK).await;
-        drop(working);
-    };
-    let (settled, ()) = tokio::join!(
-        f.run_until_with(id, short_lease_worker(), WAIT_LIMIT),
-        release
-    );
-    settled
+    f.product
+        .work_millis
+        .store(LONG_WORK_MILLIS, Ordering::SeqCst);
+    f.run_until_with(id, short_lease_worker(), WAIT_LIMIT).await
 }
 
 #[tokio::test]
