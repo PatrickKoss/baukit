@@ -387,8 +387,13 @@ These steps fail no check when you leave them out, except where the step says so
       `redirectSystemPath`, right before its `return`. There it does not see a late link. Code that keeps a value of
       the link for a later screen, such as an invitation token, stays in `redirectPath`, or a late link loses the
       value. It has to give the same result when it runs twice, and when Android reports an old link again.
-    - With Clerk, do not leave out the line with `CLERK_CALLBACK`. Without it, Expo Router opens Clerk's callback
+    - With Clerk, `redirectPath` needs the line with `CLERK_CALLBACK`, also when you keep your own version of the file.
+      It goes right after the check of `applySignInRedirector` and before every mapping of your own, because it
+      compares the address as Android sent it. Without it, Expo Router opens Clerk's callback
       `clerk://<package>.hosted-callback` as a screen and shows "Unmatched Route" after a sign-in on Android.
+      `useSSO` and `useOAuth` of `@clerk/expo` come back to the app's own scheme instead, by default with the path
+      `sso-callback` and `oauth-native-callback`. The line does not catch those. If your app uses one of them, return
+      `/` for its callback at the same place, or for the `redirectUrl` that you pass.
     - `mobile/src/sign-in-return.ts`: take the file of the render and drop a workaround of yours for links that open
       the start screen. Put only your other changes back. A rule of yours for the screen after a restored session
       belongs into `startRoute`. Leave the order of the effect in `useSignInReturn` as it is. Do not keep your old

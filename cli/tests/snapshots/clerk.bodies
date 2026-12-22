@@ -8120,15 +8120,22 @@ export default function PrivacyScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1, gap: 16 } });
 
-=== 847 mobile/app/+native-intent.ts
+=== 1118 mobile/app/+native-intent.ts
 import { appScheme } from '../src/app-scheme';
 import { rememberLaterLink, rememberStartLink } from '../src/opened-link';
 import { OIDC_REDIRECT_PATH } from '../src/product';
 import { applySignInRedirector } from '../src/sign-in/redirect-hook';
 
+/**
+ * On Android, Clerk's hosted sign-in calls the app back with `clerk://<package>.hosted-callback`.
+ * https://github.com/clerk/javascript/blob/main/packages/expo/app.plugin.js
+ */
+const CLERK_CALLBACK = 'clerk://';
+
 function redirectPath(path: string): string {
   const adapterTarget = applySignInRedirector(path);
   if (adapterTarget !== undefined) return adapterTarget;
+  if (path.startsWith(CLERK_CALLBACK)) return '/';
   const route = path.split(/[?#]/, 1)[0];
   return route === `${appScheme()}://${OIDC_REDIRECT_PATH}` || route === `/${OIDC_REDIRECT_PATH}`
     ? '/'
