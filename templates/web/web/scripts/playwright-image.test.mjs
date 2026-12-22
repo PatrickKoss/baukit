@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,46 +16,62 @@ async function checkout(t, { version = '1.66.0', securityOptions = '["name=secco
   await mkdir(join(web, 'scripts'), { recursive: true });
   await mkdir(playwright, { recursive: true });
   await copyFile(script, join(web, 'scripts', 'playwright-image.sh'));
-  await writeFile(join(playwright, 'package.json'), `{\n  "version": "${version}",\n}\n`);
+  await writeFile(
+    join(playwright, 'package.json'),
+    `{\n  "version": "${version}",\n  "main": "cli.js"\n}\n`,
+  );
   const bin = join(root, 'bin');
   await mkdir(bin);
   await writeFile(
     join(bin, 'docker'),
-    `#!/bin/sh\nif [ "$1" = info ]; then echo '${securityOptions}'; exit 0; fi\nprintf '%s\\n' "$@" > "${join(root, 'docker-arguments')}"\n`,
+    `#!/bin/sh\nif [ "$1" = info ]; then echo '${securityOptions}'; exit 0; fi\nprintf '%s\\0' "$@" > "${join(root, 'docker-arguments')}"
+while [ "\${1#*@sha256:}" = "$1" ]; do shift; done; shift; exec "$@"\n`,
   );
   await chmod(join(bin, 'docker'), 0o755);
+  await writeFile(
+    join(playwright, 'cli.js'),
+    `console.log(JSON.stringify(process.argv.slice(2)));
+if (process.env.CLI_HANGS) setInterval(() => {}, 1000);
+else process.exit(Number(process.env.CLI_STATUS ?? 0));
+`,
+  );
   const cgroupRoot = join(root, 'cgroup');
-  const run = (args, env = {}) =>
-    execFileSync('sh', [join(web, 'scripts', 'playwright-image.sh'), ...args], {
+  await mkdir(cgroupRoot);
+  const command = (args, env) => [
+    'sh',
+    [join(web, 'scripts', 'playwright-image.sh'), ...args],
+    {
       env: { PATH: `${bin}:${process.env.PATH}`, BAUKIT_CGROUP_ROOT: cgroupRoot, ...env },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+      cwd: web,
+    },
+  ];
+  const run = (args, env = {}) => {
+    const [file, parameters, options] = command(args, env);
+    return spawnSync(file, parameters, { ...options, encoding: 'utf8' });
+  };
+  const start = (args, env = {}) => {
+    const [file, parameters, options] = command(args, env);
+    return spawn(file, parameters, { ...options, detached: true });
+  };
   const dockerArguments = async () =>
-    (await readFile(join(root, 'docker-arguments'), 'utf8')).trimEnd().split('\n');
-  return { root, web, run, dockerArguments, cgroupRoot };
+    (await readFile(join(root, 'docker-arguments'), 'utf8')).split('\0').slice(0, -1);
+  return { root, web, run, start, dockerArguments, cgroupRoot };
 }
 
 test('runs the Playwright CLI in the pinned image without a network', async (t) => {
   const { root, web, run, dockerArguments } = await checkout(t);
   const report = join(root, 'gate', 'counts', 'playwright.json');
-  run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
+  const { stdout } = run(['test', '--grep', 'two words'], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
   const args = await dockerArguments();
   const image = args.findIndex((arg) =>
     arg.startsWith('mcr.microsoft.com/playwright:v1.66.0-noble@sha256:'),
   );
-  assert.deepEqual(args.slice(image + 1), [
-    'node',
-    'node_modules/@playwright/test/cli.js',
-    'test',
-    '--grep',
-    'two words',
-  ]);
+  assert.deepEqual(args.slice(-3), ['test', '--grep', 'two words']);
+  assert.deepEqual(JSON.parse(stdout), ['test', '--grep', 'two words']);
   const options = args.slice(0, image);
   assert.equal(options[0], 'run');
   assert.ok(options.includes('--shm-size=512m'));
   assert.ok(!options.includes('--ipc=host'));
-  assert.ok(options.includes('--pids-limit=512'));
   assert.ok(options.includes('--cpus=2'));
   assert.ok(options.includes('--network') && options[options.indexOf('--network') + 1] === 'none');
   assert.ok(options.includes(`${root}:${root}`));
@@ -75,7 +92,9 @@ test('runs as root in the container under rootless Docker, which is the calling 
 
 test('refuses an image of another Playwright version', async (t) => {
   const { run } = await checkout(t, { version: '1.62.0' });
-  assert.throws(() => run(['test']), /@playwright\/test is 1\.62\.0, but the image is/);
+  const { status, stderr } = run(['test']);
+  assert.equal(status, 1);
+  assert.match(stderr, /@playwright\/test is 1\.62\.0, but the image is/);
 });
 
 const optionValue = (args, option) =>
@@ -119,4 +138,66 @@ test('caps CPUs from BAUKIT_PLAYWRIGHT_CPUS or E2E_WORKERS and forwards cgroup-p
   args = await dockerArguments();
   assert.ok(args.includes('--cpus=4'));
   assert.equal(optionValue(args, '--cgroup-parent'), undefined);
+});
+
+test('limits processes and CPUs by the workers of the run', async (t) => {
+  const { run, dockerArguments } = await checkout(t);
+  for (const [args, env, pids, cpus] of [
+    [['test'], { E2E_WORKERS: '1' }, 768, '1'],
+    [['test'], { E2E_WORKERS: '4' }, 2304, '4'],
+    [['test', '--workers=8'], { E2E_WORKERS: '2' }, 4352, '8'],
+    [['test', '--workers', '3'], {}, 1792, '3'],
+    [['test', '-j', '3'], {}, 1792, '3'],
+    [['test', '-j3'], {}, 1792, '3'],
+    [['test'], {}, 4352, '2'],
+    [['test', '--workers=50%'], { E2E_WORKERS: '1' }, 4352, '2'],
+  ]) {
+    run(args, env);
+    const options = await dockerArguments();
+    const label = `${args.join(' ')} ${JSON.stringify(env)}`;
+    assert.ok(options.includes(`--pids-limit=${pids}`), label);
+    assert.ok(options.includes(`--cpus=${cpus}`), label);
+  }
+});
+
+const reachedLimit = /reached its limit of 1280 processes and threads/gu;
+
+test('names the process limit once when the run reached it, and keeps the exit status', async (t) => {
+  const { run, cgroupRoot } = await checkout(t);
+  const env = { E2E_WORKERS: '2', CLI_STATUS: '3' };
+  for (const [events, reports] of [
+    ['max 7\n', 1],
+    ['max 0\n', 0],
+  ]) {
+    await writeFile(join(cgroupRoot, 'pids.events'), events);
+    const { status, stderr } = run(['test'], env);
+    assert.equal(status, 3);
+    assert.equal([...stderr.matchAll(reachedLimit)].length, reports, stderr);
+  }
+  await rm(join(cgroupRoot, 'pids.events'));
+  const { status, stderr } = run(['test'], env);
+  assert.equal(status, 3);
+  assert.equal(stderr, '');
+});
+
+test('names the process limit while the run still hangs', { timeout: 30_000 }, async (t) => {
+  const { start, cgroupRoot } = await checkout(t);
+  const events = join(cgroupRoot, 'pids.events');
+  await writeFile(events, 'max 0\n');
+  const child = start(['test'], { E2E_WORKERS: '2', CLI_HANGS: '1' });
+  t.after(() => {
+    if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL');
+  });
+  await once(child.stdout, 'data');
+  await writeFile(events, 'max 1\n');
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+  await once(child.stderr, 'data');
+  assert.equal(child.exitCode, null);
+  process.kill(-child.pid, 'SIGTERM');
+  const [status] = await once(child, 'close');
+  assert.equal(status, 143);
+  assert.equal([...stderr.matchAll(reachedLimit)].length, 1, stderr);
 });
