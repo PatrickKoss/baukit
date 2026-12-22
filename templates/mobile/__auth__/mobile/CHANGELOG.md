@@ -12,6 +12,7 @@
 - In QA builds, an account that signs in while the old session is still being cleared stays signed in.
 - When the local data cannot be opened, a retry button opens it again.
 - A link that starts the Android app opens its screen after the app restored the session, also when Android reports the link late. Before, the app could open the start screen. Copy the new `mobile/src/opened-link.ts`, `opened-link.test.ts` and `cold-link.test.tsx`, and take `mobile/src/sign-in-return.ts`, `session-restore.test.tsx` and `mobile/app/+native-intent.ts` from a fresh render. If your `redirectSystemPath` handles more links, keep that code in `redirectPath` and call `rememberStartLink` and `rememberLaterLink` as the template does. Android calls `redirectPath` again for a late link, so it must not have side effects. If your start screen `/` redirects to another screen, a late link does not open. List each screen that a link opens in `LINKABLE_ROUTES` of `mobile/src/routes.ts`.
+- In the PWA, the Keycloak sign-in page opens in the light or dark mode of the app, as in the native app. Before, it followed the device. Copy `mobile/src/sign-in/browser-client.ts` and `mobile/src/web-sign-in-storage.test.ts`.
 
 ### Changed
 

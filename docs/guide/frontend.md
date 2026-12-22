@@ -237,7 +237,7 @@ Each one covers sources, tests, e2e specs, scripts and config files, so the lint
 
 ## Format with `baukit-format`
 
-`baukit-format` checks every tracked file prettier formats in an app against `@baukit/eslint-config/prettier`, and `baukit-format --write` rewrites them. The strict gate runs it as its `ts-format` step. Generated files need `@generated` in their first 5 lines.
+`baukit-format` checks every file prettier formats in an app, also before `git add`, against `@baukit/eslint-config/prettier`, and `baukit-format --write` rewrites them. The strict gate runs it as its `ts-format` step. Generated files need `@generated` in their first 5 lines.
 
 ## Find unused code and clones
 
