@@ -241,7 +241,6 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
         work_root: Path,
         rows: list[str],
         *,
-        workers: int = 1,
         timeout: int = 60,
         classes_dir: Path | None = None,
         worker_jvm_opts: tuple[str, ...] = (),
@@ -261,7 +260,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 "--manifest",
                 str(manifest),
                 "--workers",
-                str(workers),
+                "1",
                 "--timeout",
                 str(timeout),
                 "--lib",
@@ -321,7 +320,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 rows.append(row)
                 outputs.append((job_id, log_file, result_file))
 
-            self._run_batch_manifest(work, rows, workers=1)
+            self._run_batch_manifest(work, rows)
             pids = set()
             for job_id, log_file, result_file in outputs:
                 code, pid = self._read_result(result_file)
@@ -399,7 +398,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 rows.append(row)
                 meta[job_id] = (log_file, result_file)
 
-            self._run_batch_manifest(work, rows, workers=1)
+            self._run_batch_manifest(work, rows)
             pids = set()
             for job_id, (log_file, result_file) in meta.items():
                 code, pid = self._read_result(result_file)
@@ -460,7 +459,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 counter,
                 counter / "traces/skips_a_value_rejected_at_2.ndjson",
             )
-            self._run_batch_manifest(work, [r1, r2], workers=1)
+            self._run_batch_manifest(work, [r1, r2])
             code1, pid1 = self._read_result(res1)
             code2, pid2 = self._read_result(res2)
             self.assertEqual(pid1, pid2)
@@ -561,7 +560,7 @@ class TraceBatchRunnerRealTlcTests(unittest.TestCase):
                 )
                 results.append((job_id, log_file, res_file))
 
-            self._run_batch_manifest(work, rows, workers=1, classes_dir=classes)
+            self._run_batch_manifest(work, rows, classes_dir=classes)
             pids = set()
             for job_id, log_file, res_file in results:
                 code, pid = self._read_result(res_file)
