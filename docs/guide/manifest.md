@@ -185,6 +185,18 @@ The step skips the unmutated tests. When their time, stored by `make mutants-dif
 is at least `first_run`, the step passes with `deferred to nightly` until `first_run` is raised above it.
 `scripts/mutants.py` rejects an unknown key and a value below 1.
 
+### `mutants_first` under `[quality]`
+
+Files whose mutants a budgeted `mutants` run tests after the changed lines and before the rest of the
+workspace, in this order. An array of paths from the repository root, empty by default.
+
+```toml
+[quality]
+mutants_first = ["backend/crates/app-domain/src/pricing.rs"]
+```
+
+`scripts/mutants.py` rejects a path that is no file under `backend/`.
+
 ### `[quality.mutants_fixtures]`
 
 Servers the test runs of the `mutants` step and of `make mutants` share, one key per server, with

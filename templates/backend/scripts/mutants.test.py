@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -223,6 +223,7 @@ from pathlib import Path
 plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
 arguments = sys.argv[1:]
 if arguments == ["mutants", "--version"]:
+    print("cargo-mutants " + plan.get("cargo_mutants", "1"))
     sys.exit(0)
 
 
@@ -336,6 +337,12 @@ for entry in plan["mutants"]:
     if entry["ends_budget"]:
         use_up_the_budget()
     if entry["hangs"]:
+        if plan.get("kill_cuts_the_outcomes_short"):
+            subprocess.run([os.environ["CARGO"], "nextest", "run"], check=True)
+            whole = (output / "outcomes.json").read_text()
+            (output / "outcomes.json").write_text(whole[: len(whole) // 2])
+            with open(os.environ["FAKE_CALLS"], "a") as calls:
+                calls.write("cut short\\n")
         run_until_stopped()
     if entry.get("leaves_the_mutant"):
         Path(entry["file"]).write_text("mutated")
@@ -344,7 +351,8 @@ for entry in plan["mutants"]:
     if plan.get("settings_hide_the_tests") and os.environ.get("NEXTEST_STATUS_LEVEL") != "pass":
         shown = []
     (output / log).write_text(
-        "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
+        entry.get("build_log", "")
+        + "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
         + "     SIGTERM [   0.010s] (2/9) app cut_short\\n"
     )
     builds = entry["summary"] != "Unviable"
@@ -374,6 +382,9 @@ import json, os, re, signal, sys, time
 from pathlib import Path
 
 command = " ".join(sys.argv[1:])
+if command == "nextest --version":
+    print("cargo-nextest 1")
+    sys.exit(0)
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
     log.write("cargo " + command + "\\n")
 path = os.environ["FAKE_DOCKER"]
@@ -430,6 +441,9 @@ for turn in range(1, turns + 1):
         status = 100 if fails else status
         print(f"{'FAIL' if fails else 'PASS':>12} [   0.010s] [{turn}/{turns}] (1/1) app {test}")
 sys.exit(status)
+"""
+FAKE_RUSTC = """#!INTERPRETER
+print("rustc 1")
 """
 FAKE_DOCKER = """#!INTERPRETER
 import json, os, sys
@@ -522,7 +536,7 @@ class DiffStepTest(unittest.TestCase):
         shutil.copy(mutants.__file__, scripts / "mutants.py")
         for helper in ("process_runner.py", "step_count.py"):
             shutil.copy(Path(sys.modules["process_runner"].__file__).with_name(helper), scripts)
-        for helper in ("shared_postgres", "mutants_cargo", "caught_mutants"):
+        for helper in ("shared_postgres", "mutants_cargo", "caught_mutants", "mutants_progress"):
             shutil.copy(sys.modules[helper].__file__, scripts)
         (scripts / "quality-gate.sh").write_text(FAKE_GATE)
         (self.base / "on_a_test_clock.py").write_text(ON_A_TEST_CLOCK)
@@ -537,7 +551,8 @@ class DiffStepTest(unittest.TestCase):
         fake = FAKE_CARGO.replace("AFTER_THE_BUDGET", str(AFTER_THE_BUDGET))
         cargo.write_text(fake.replace("INTERPRETER", sys.executable))
         cargo.chmod(0o755)
-        for name, script in (("cargo", FAKE_TEST_CARGO), ("docker", FAKE_DOCKER)):
+        fakes = (("cargo", FAKE_TEST_CARGO), ("docker", FAKE_DOCKER), ("rustc", FAKE_RUSTC))
+        for name, script in fakes:
             (cargo.parent / name).write_text(script.replace("INTERPRETER", sys.executable))
             (cargo.parent / name).chmod(0o755)
         self.docker({"containers": [], "networks": []})
@@ -676,7 +691,13 @@ class DiffStepTest(unittest.TestCase):
 
     def recorded(self) -> str:
         path = self.root / ".mutants/progress.json"
-        return " ".join(json.loads(path.read_text())["tested"]) if path.exists() else ""
+        stored = json.loads(path.read_text())["verdicts"] if path.exists() else {}
+        return " ".join(key for key, inputs in stored.items() if inputs)
+
+    def listed_survivors(self) -> list[str]:
+        path = self.root / ".mutants/survivors.json"
+        stored = json.loads(path.read_text()) if path.exists() else []
+        return [entry["name"].split()[2] for entry in stored]
 
     def test_a_test_that_also_fails_without_the_mutant_catches_nothing(self) -> None:
         unstable = "fails_on_the_fifth_run"
@@ -722,13 +743,188 @@ class DiffStepTest(unittest.TestCase):
     def test_a_verdict_of_an_earlier_format_does_not_count(self) -> None:
         self.plan(planned("route"), planned("fee", KERNEL))
         digest = hashlib.sha256((self.root / "backend" / ROUTES).read_bytes()).hexdigest()
-        earlier = f"{digest} {planned('route')['name']}"
-        for key in (earlier, f"{mutants.VERDICT_FORMAT - 1} {earlier}"):
-            stored = json.dumps({"tested": [key], "empty_runs": 0})
-            (self.root / ".mutants").mkdir(exist_ok=True)
-            (self.root / ".mutants/progress.json").write_text(stored)
-            self.step()
-            self.assertEqual(self.mutated(), ["route", "fee"])
+        stored = {"tested": [f"2 {digest} {planned('route')['name']}"], "empty_runs": 0}
+        (self.root / ".mutants").mkdir()
+        (self.root / ".mutants/progress.json").write_text(json.dumps(stored))
+        self.step()
+        self.assertEqual(self.mutated(), ["route", "fee"])
+
+    def kill_during(self, condition: Callable[[], bool], stop: signal.Signals) -> None:
+        with self.start() as process:
+            self.wait_for(condition)
+            process.send_signal(stop)
+            process.communicate(timeout=60)
+
+    def test_a_killed_run_continues_at_the_next_mutant_and_keeps_its_survivors(self) -> None:
+        batch = [
+            planned("missed", summary="MissedMutant"),
+            planned("caught"),
+            planned("unbuilt", summary="Unviable"),
+            planned("slow", summary="Timeout"),
+        ]
+        for stop in (signal.SIGKILL, signal.SIGTERM):
+            for cut_short in (False, True):
+                with self.subTest(stop=stop.name, cut_short=cut_short):
+                    shutil.rmtree(self.root / ".mutants", ignore_errors=True)
+                    self.plan(
+                        *batch,
+                        planned("next", hangs=True),
+                        planned("last"),
+                        kill_cuts_the_outcomes_short=cut_short,
+                    )
+                    done = "cut short" if cut_short else f"{ROUTES}:3:5: replace slow"
+                    self.kill_during(
+                        lambda done=done: any(call.startswith(done) for call in self.calls()), stop
+                    )
+                    self.plan(*batch, planned("next"), planned("last"))
+                    status, output = self.step()
+                    self.assertEqual(
+                        (status, self.mutated()), (0, ["next", "last", "caught"]), output
+                    )
+                    self.assertIn("0 left", output)
+                    self.assertEqual(self.listed_survivors(), ["missed"])
+                    for name in ("missed", "unbuilt", "slow", "caught"):
+                        self.assertIn(f"replace {name}", self.recorded())
+                    if stop is signal.SIGKILL:
+                        self.assertIn("survived backend", output)
+                        self.assertIn("mutants: tested 5 in", output)
+
+    def test_a_kernel_survivor_of_a_killed_run_fails_the_next_one(self) -> None:
+        self.plan(planned("fee", KERNEL, "MissedMutant"), planned("tax", KERNEL, hangs=True))
+        self.kill_during(lambda: self.mutated() == ["fee"], signal.SIGKILL)
+        self.plan(planned("fee", KERNEL, "MissedMutant"), planned("tax", KERNEL))
+        status, output = self.step()
+        self.assertEqual((status, output.count("BLOCKS")), (1, 1), output)
+
+    def test_a_result_of_a_killed_run_on_other_inputs_is_no_verdict(self) -> None:
+        self.plan(planned("missed", summary="MissedMutant"), planned("next", hangs=True))
+        self.kill_during(lambda: self.mutated() == ["missed"], signal.SIGKILL)
+        (self.root / "backend/tests.rs").write_text("// a new test\n")
+        self.plan(planned("missed"), planned("next"))
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual(self.mutated(), ["next", "missed"])
+        self.assertEqual(self.listed_survivors(), [])
+
+    def test_a_file_that_changes_during_the_run_leaves_no_verdict(self) -> None:
+        self.plan(planned("missed", summary="MissedMutant"), planned("next", hangs=True))
+        with self.start() as process:
+            self.wait_for(lambda: self.mutated() == ["missed"])
+            (self.root / "backend/tests.rs").write_text("// a new test\n")
+            process.send_signal(signal.SIGTERM)
+            output, _ = process.communicate(timeout=60)
+        self.assertEqual((self.recorded(), self.listed_survivors()), ("", ["missed"]), output)
+        self.assertIn("backend/tests.rs changed during the run", output)
+
+    def test_a_verdict_counts_only_for_the_same_code_tests_and_tools(self) -> None:
+        entries = (planned("a", changed=True), planned("fee", KERNEL))
+        self.plan(*entries)
+        self.step()
+        self.plan(*entries, planned("new", KERNEL))
+        self.step()
+        self.assertEqual(self.mutated(), ["new"])
+        (self.root / "backend/tests.rs").write_text("// a new test\n")
+        self.step()
+        self.assertEqual(self.mutated(), ["a", "fee", "new"])
+        self.plan(*entries, planned("new", KERNEL), planned("newer", KERNEL), cargo_mutants="2")
+        self.step()
+        self.assertEqual(self.mutated(), ["a", "newer", "fee", "new"])
+
+    def test_a_survivor_stays_listed_until_a_test_catches_it_or_its_code_goes(self) -> None:
+        missed = [planned(name, summary="MissedMutant") for name in ("a", "b", "c")]
+        self.plan(*missed)
+        status, output = self.step()
+        self.assertEqual((status, self.listed_survivors()), (0, ["a", "b", "c"]), output)
+        self.assertIn(".mutants/survivors.json lists 3 survivors", output)
+        self.plan(planned("a"), missed[1], planned("c", ends_budget=True))
+        self.step()
+        self.assertEqual(self.listed_survivors(), ["b", "c"])
+        self.plan(planned("a"), missed[1])
+        self.step()
+        self.assertEqual(self.listed_survivors(), ["b"])
+        self.plan(planned("a"), planned("b", changed=True))
+        self.assertEqual(self.step("--no-budget")[0], 0)
+        self.assertEqual(self.listed_survivors(), [])
+
+    def first(self, *names: str) -> None:
+        self.budget(BUDGET_SECONDS, BUDGET_SECONDS)
+        settings = self.root / "baukit.toml"
+        listed = f"quality.mutants_first = {json.dumps(names)}\n"
+        settings.write_text(listed + settings.read_text())
+
+    def test_the_listed_files_go_before_the_rest_and_after_the_changed_lines(self) -> None:
+        self.first(f"backend/{KERNEL}")
+        self.plan(planned("rest"), planned("changed", changed=True), planned("fee", KERNEL))
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (0, ["changed", "fee", "rest"]), output)
+        self.plan(
+            planned("rest"),
+            planned("fee", KERNEL),
+            planned("tax", KERNEL),
+            planned("due", KERNEL, ends_budget=True),
+        )
+        self.assertIn("1 left, 0 of them in changed lines", self.step()[1])
+
+    def test_a_listed_file_that_does_not_exist_is_refused(self) -> None:
+        self.plan(planned("a"))
+        for name in ("backend/gone.rs", "baukit.toml", "backend/crates"):
+            self.first(name)
+            status, output = self.step()
+            self.assertEqual((status, self.calls()), (1, []), output)
+            self.assertIn(f"quality.mutants_first: {name} is no file under backend/", output)
+
+    def test_runs_with_the_baseline_test_the_unmutated_code_once(self) -> None:
+        entries = (planned("a", changed=True), planned("b"), planned("fee", KERNEL))
+        for cut_short, expected in (("b", ["run", "skip"]), ("", ["skip", "skip"])):
+            self.plan(*({**e, "ends_budget": f" {cut_short} " in e["name"]} for e in entries))
+            self.assertEqual(self.step("--baseline")[0], 0)
+            self.assertEqual([line.split()[0] for line in self.baselines()], expected)
+        (self.root / "backend/tests.rs").write_text("// a new test\n")
+        self.step("--baseline")
+        self.assertEqual([line.split()[0] for line in self.baselines()], ["run", "skip", "skip"])
+
+    def test_a_baseline_that_fails_is_run_again(self) -> None:
+        for phase in ("Build", "Test"):
+            self.plan(planned("a"), baseline_fails=phase)
+            status, output = self.step("--baseline")
+            self.assertEqual((status, self.baselines(), self.recorded()), (1, ["run"], ""), output)
+
+    def test_only_one_run_uses_the_state_at_a_time(self) -> None:
+        self.plan(planned("slow", hangs=True))
+        with self.start() as process:
+            self.wait_for(lambda: self.calls() == ["start"])
+            second = subprocess.run(
+                [sys.executable, "scripts/mutants.py", "diff", "--base", "HEAD"],
+                cwd=self.root,
+                env=self.environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=60)
+        self.assertEqual(second.returncode, 1)
+        self.assertIn("another mutation run uses", second.stderr)
+
+    def test_a_build_that_ran_out_of_memory_is_no_verdict_and_fails_the_run(self) -> None:
+        for cause in (
+            "  process didn't exit successfully: `rustc --crate-name app` (signal: 9, SIGKILL: kill)",
+            "error: linking with `cc` failed: signal: 9 (SIGKILL)",
+            "  = note: collect2: fatal error: ld terminated with signal 9 [Killed]",
+            "rustc-LLVM ERROR: out of memory",
+            "memory allocation of 1048576 bytes failed",
+        ):
+            for summary in ("CaughtMutant", "Unviable"):
+                with self.subTest(cause=cause, summary=summary):
+                    shutil.rmtree(self.root / ".mutants", ignore_errors=True)
+                    killed = planned(
+                        "route", summary=summary, failed_tests=(), build_log=f"{cause}\n"
+                    )
+                    self.plan(killed, planned("other"))
+                    status, output = self.step()
+                    self.assertEqual(status, 1, output)
+                    self.assertIn("its build ran out of memory", output)
+                    self.assertNotIn("replace route", self.recorded())
+                    self.assertIn("replace other", self.recorded())
 
     def test_an_interrupted_check_keeps_no_caught_mutant(self) -> None:
         self.plan(planned("route"), unmutated_hangs="in time")
@@ -833,7 +1029,13 @@ class DiffStepTest(unittest.TestCase):
             self.assertNotIn("first mutant not finished", output)
 
     def test_an_end_that_says_nothing_about_the_mutant_is_no_verdict(self) -> None:
-        for ended in ({"Failure": 4}, {"Failure": 102}, {"Failure": 105}, {"Signalled": 9}):
+        for ended, cause in (
+            ({"Failure": 4}, "exited 4"),
+            ({"Failure": 102}, "exited 102"),
+            ({"Failure": 104}, "exited 104 because nextest could not list the tests"),
+            ({"Failure": 105}, "exited 105 because a nextest setup script failed"),
+            ({"Signalled": 9}, "ended by a signal"),
+        ):
             with self.subTest(ended=ended):
                 shutil.rmtree(self.root / ".mutants", ignore_errors=True)
                 summary = "Failure" if "Signalled" in ended else "CaughtMutant"
@@ -842,6 +1044,7 @@ class DiffStepTest(unittest.TestCase):
                 status, output = self.step()
                 self.assertEqual((status, self.mutated()), (1, ["route", "other"]), output)
                 self.assertIn("1 mutants get no verdict", output)
+                self.assertIn(cause, output)
                 self.assertIn("replace other", self.recorded())
                 self.plan(planned("route"), planned("other"))
                 self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
@@ -905,12 +1108,14 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(self.calls()[-1], "unmutated tests stopped")
 
-    def test_a_changed_file_is_tested_again(self) -> None:
+    def test_the_mutants_of_a_changed_file_go_before_those_that_only_lost_their_verdict(
+        self,
+    ) -> None:
         self.plan(planned("a"), planned("fee", KERNEL))
         self.step()
         (self.root / "backend" / KERNEL).write_text("\n\npub fn f() { g() }\n")
         self.step()
-        self.assertEqual(self.mutated(), ["fee"])
+        self.assertEqual(self.mutated(), ["fee", "a"])
 
     def test_the_first_run_budget_lasts_until_a_mutant_was_tested(self) -> None:
         self.budget(2, 1)

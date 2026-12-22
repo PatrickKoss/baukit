@@ -23,18 +23,37 @@ MOST_UNMUTATED_RUNS = 100
 REPEAT_SHARE = 0.1
 REPEAT_SECONDS = 60
 DISK_FULL = "No space left on device"
+# How cargo, rustc, the linker and sccache report a compiler or linker that ran out of memory. The
+# kernel ends it with SIGKILL. The build then exits with 101, as it does after an error in the code.
+OUT_OF_MEMORY = re.compile(
+    r"^  process didn't exit successfully: .*\(signal: 9, SIGKILL: kill\)$"
+    r"|^error: linking with .* failed: signal: 9 "
+    r"|^ +(?:= note: )?collect2: fatal error: ld terminated with signal 9 "
+    r"|: fatal error: Killed signal terminated program "
+    r"|^sccache: .*signal 9\b"
+    r"|^(?:rustc-)?LLVM ERROR: out of memory"
+    r"|^memory allocation of \d+ bytes failed$",
+    re.MULTILINE,
+)
 UNVIABLE = "Unviable"
 NEXTEST_TEST_RUN_FAILED = 100
 NEXTEST_BUILD_FAILED = 101
+NEXTEST_TEST_LIST_FAILED = 104
+NEXTEST_SETUP_SCRIPT_FAILED = 105
 CAUGHT = "CaughtMutant"
 # cargo-mutants says this when a signal ended the build or the tests.
 ENDED_BY_A_SIGNAL = "Failure"
 # The exit codes that say something about a mutant. nextest's others name a fault around it, such as
-# 4 without a test, 102 without the metadata of the workspace and 105 for a setup script.
+# 4 without a test and 102 without the metadata of the workspace. No test has run after 104 and 105.
+# https://github.com/nextest-rs/nextest/blob/cargo-nextest-0.9.140/nextest-metadata/src/exit_codes.rs
 MEANINGFUL_EXITS = {
     UNVIABLE: {NEXTEST_BUILD_FAILED},
     CAUGHT: {NEXTEST_TEST_RUN_FAILED, NEXTEST_BUILD_FAILED},
     ENDED_BY_A_SIGNAL: set(),
+}
+EXIT_CAUSES = {
+    NEXTEST_TEST_LIST_FAILED: "nextest could not list the tests",
+    NEXTEST_SETUP_SCRIPT_FAILED: "a nextest setup script failed",
 }
 UNMUTATED_LOG = "unmutated.log"
 SHOWN_LOG_LINES = 20
@@ -153,11 +172,19 @@ def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     path.write_text(json.dumps({**report, "outcomes": kept}, indent=2) + "\n")
 
 
-def drop_unproven(path: Path) -> None:
-    """Drop every verdict that needs a run without the mutant, for a check that did not end."""
-    drop_builds_on_a_full_disk(path)
+def drop_unproven(path: Path) -> set[str]:
+    """Drop every verdict that needs a run without the mutant, for a check that did not end.
+
+    Returns the mutants that such a run could have confirmed.
+    """
+    if baseline_ran_no_test(path):
+        path.write_text(json.dumps({"outcomes": []}) + "\n")
+        return set()
+    drop_starved_builds(path)
     drop_meaningless_exits(path)
-    drop_outcomes(path, {*caught_mutants(path), *unproven_builds(path)})
+    unproven = {*caught_mutants(path), *unproven_builds(path)}
+    drop_outcomes(path, unproven)
+    return unproven
 
 
 def report_failed_baseline(path: Path) -> bool:
@@ -184,7 +211,8 @@ def drop_meaningless_exits(path: Path) -> bool:
         status = last_phase(outcome).get("process_status")
         code = status.get("Failure") if isinstance(status, dict) else None
         if code not in meaningful:
-            ended = "ended by a signal" if code is None else f"exited {code}"
+            cause = f" because {EXIT_CAUSES[code]}" if code in EXIT_CAUSES else ""
+            ended = "ended by a signal" if code is None else f"exited {code}{cause}"
             found.setdefault(ended, []).append(outcome)
     for ended, outcomes in found.items():
         log = path.parent / outcomes[0]["log_path"]
@@ -238,15 +266,18 @@ def confirm_builds(path: Path, run_tests: RunTests) -> int | None:
     return 0
 
 
-def drop_builds_on_a_full_disk(path: Path) -> list[str]:
-    """Drop the mutants whose build failed for want of disk space, and return their names."""
-    found = []
+def drop_starved_builds(path: Path) -> dict[str, str]:
+    """Drop the mutants whose build ran out of disk space or memory, and name what was missing."""
+    found = {}
     for outcome in read_outcomes(path):
         name = mutant_name(outcome)
         if name is None or not build_failed(outcome):
             continue
-        if DISK_FULL in (path.parent / outcome["log_path"]).read_text(errors="replace"):
-            found.append(name)
+        log = ANSI_STYLE.sub("", (path.parent / outcome["log_path"]).read_text(errors="replace"))
+        if DISK_FULL in log:
+            found[name] = "the disk was full when it was built"
+        elif OUT_OF_MEMORY.search(log):
+            found[name] = "its build ran out of memory"
     drop_outcomes(path, found)
     return found
 
@@ -348,9 +379,9 @@ def confirm_caught(
 ) -> int | None:
     """Drop the verdict of each caught mutant whose failed tests also fail without it.
 
-    Without a test in the baseline, no mutant keeps a verdict, and without disk space no failed
-    build is one. Neither is an exit code that names a fault around the mutant, nor a failed build
-    when the unmutated code does not build. Returns 0 when the unmutated code passes,
+    Without a test in the baseline, no mutant keeps a verdict, and without disk space or memory no
+    failed build is one. Neither is an exit code that names a fault around the mutant, nor a failed
+    build when the unmutated code does not build. Returns 0 when the unmutated code passes,
     BASELINE_FAILED when it does not or a mutant lost its verdict, and None when the time ran out
     for one.
     """
@@ -360,9 +391,9 @@ def confirm_caught(
         path.write_text(json.dumps({"outcomes": []}) + "\n")
         print("mutants: the unmutated run ran no test, so no mutant has a verdict; the run fails")
         return BASELINE_FAILED
-    unbuilt = drop_builds_on_a_full_disk(path)
-    for name in unbuilt:
-        print(f"no verdict, the disk was full when it was built: {name}")
+    unbuilt = drop_starved_builds(path)
+    for name, cause in unbuilt.items():
+        print(f"no verdict, {cause}: {name}")
     meaningless = drop_meaningless_exits(path)
     by_command: dict[tuple[str, ...], dict[str, Caught]] = {}
     for name, verdict in caught_mutants(path).items():
