@@ -30,12 +30,18 @@ use super::{
 
 mod rotation;
 
+pub use rotation::PendingRotations;
 use rotation::{Rotation, Step};
 
 /// How long a rotated secret may still fetch its successor's access token.
 pub(crate) const GRACE_WINDOW: Duration = Duration::from_secs(10);
 /// How long after a cookie was replaced it may recover the responses lost since.
 const LOST_RESPONSE_CAP: Duration = Duration::from_secs(5 * 60);
+/// How long a request waits for the keys of its tokens.
+const KEYS_LIMIT: Duration = Duration::from_secs(10);
+/// The same inside a transaction. A sign-out reads keys twice there, and PostgreSQL ends the
+/// transaction after 10 seconds without a statement.
+const KEYS_LIMIT_IN_TRANSACTION: Duration = Duration::from_secs(3);
 pub use baukit_core::clock::{Clock, SystemClock};
 
 /// Where the presented cookie's row stands in its family.
@@ -132,6 +138,8 @@ pub(crate) struct SessionSettings {
     pub(crate) redirect_uris: BTreeSet<String>,
     pub(crate) idle_timeout: Duration,
     pub(crate) absolute_timeout: Duration,
+    /// The limit of one IdP request.
+    pub(crate) idp_timeout: Duration,
 }
 
 impl SessionSettings {
@@ -146,6 +154,7 @@ pub(crate) struct SessionService<S, P, C = SystemClock> {
     idp: P,
     clock: C,
     limits: ConnectionLimits,
+    owned: rotation::Owned,
     random: SystemRandom,
     checked_refresh_lifetime: AtomicBool,
     trace: SessionTrace,
@@ -190,6 +199,10 @@ struct Lifetimes {
 }
 
 impl<S, P, C> SessionService<S, P, C> {
+    pub(crate) fn pending_rotations(&self) -> PendingRotations {
+        self.owned.pending()
+    }
+
     #[cfg(feature = "trace-validation")]
     pub(crate) fn set_trace(&mut self, trace: SessionTrace) {
         self.trace = trace;
@@ -214,6 +227,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             idp,
             clock,
             limits,
+            owned: rotation::Owned::default(),
             random: SystemRandom::new(),
             checked_refresh_lifetime: AtomicBool::new(false),
             trace: SessionTrace::disabled(),
@@ -275,11 +289,15 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         };
         let mut transaction = self.begin_in_turn(access).await?;
         let mut ended = None;
-        if let Some(previous) = previous
-            && let Ok(previous) = locked_match(&mut transaction, previous).await
-        {
-            transaction.revoke_family(previous.family_id, now).await?;
-            ended = Some((previous.family_id, previous.id));
+        if let Some(previous) = previous {
+            match locked_match(&mut transaction, previous).await {
+                Ok(previous) => {
+                    transaction.revoke_family(previous.family_id, now).await?;
+                    ended = Some((previous.family_id, previous.id));
+                }
+                Err(SessionError::SessionExpired) => {}
+                Err(error) => return Err(error),
+            }
         }
         self.insert(&mut transaction, &row).await?;
         transaction.commit().await?;
@@ -428,6 +446,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let Some(credential) = credential else {
             return Ok(None);
         };
+        if let Err(error) = self.load_keys().await {
+            tracing::debug!(error = %ErrorChain(&error), "a sign-out needs no keys to end the session");
+        }
         let turn = self.trace.turn().await;
         let mut transaction = self
             .begin_in_turn(SessionAccess::Presented(credential.id))
@@ -494,7 +515,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// Reads the keys before a transaction opens, so that no transaction holds its connection while
     /// it waits for another one to read them.
     async fn load_keys(&self) -> Result<(), SessionError> {
-        self.store.keys().active_keys().await?;
+        read_keys(KEYS_LIMIT, self.store.keys().active_keys()).await?;
         Ok(())
     }
 
@@ -510,13 +531,12 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .ok_or(CryptoError::MissingField(field))?;
         let keys = self.store.keys();
         let version = tokens.key_version;
-        let opened_by =
-            keys.keys_for(version)
-                .await?
-                .ok_or_else(|| ManagedKeyError::MissingKey {
-                    ring: keys.ring().to_string(),
-                    version,
-                })?;
+        let opened_by = read_keys(KEYS_LIMIT_IN_TRANSACTION, keys.keys_for(version))
+            .await?
+            .ok_or_else(|| ManagedKeyError::MissingKey {
+                ring: keys.ring().to_string(),
+                version,
+            })?;
         Ok(crypto::open(opened_by.cipher(), row, field)?)
     }
 
@@ -583,6 +603,17 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         }
         session_lifetimes(now, absolute_expires_at, idle)
     }
+}
+
+/// Reads that wait for the same ring go one after the other, so a dead connection would stop them
+/// all.
+async fn read_keys<T>(
+    limit: Duration,
+    keys: impl Future<Output = Result<T, ManagedKeyError>>,
+) -> Result<T, SessionError> {
+    Ok(tokio::time::timeout(limit, keys)
+        .await
+        .map_err(|_| SessionError::StoreTimedOut)??)
 }
 
 async fn locked_match(

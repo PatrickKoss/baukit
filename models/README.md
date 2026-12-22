@@ -31,6 +31,9 @@ The `models` CI step depends on file names, so keep to them.
 - `models/<Name>/<Name>*_current.cfg` models today's code. TLC must report a violated invariant or
   property. A model may have several, one per finding, so each counterexample stays short. For a protocol
   that was modelled before its code, such as KeyRotation, it models a rejected design.
+- `models/<Name>/<Name>_*_fixed.cfg` models the fixed design under other settings and must pass too. For
+  example, `BffSessionFamily_outages_fixed.cfg` checks that a session survives two database outages, and
+  `BffSessionFamily_dead_owner_fixed.cfg` checks that another request takes over from a process that died.
 - Anything else, such as `models/<Name>/residual/*.cfg`, is a reproduction kept for reference. CI does not
   run it. The model's README says what it shows.
 

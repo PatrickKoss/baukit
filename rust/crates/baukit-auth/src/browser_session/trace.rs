@@ -454,7 +454,7 @@ mod imp {
 mod imp {
     use std::{
         collections::{HashMap, HashSet},
-        sync::{Arc, Mutex},
+        sync::{Arc, Mutex, MutexGuard, PoisonError},
     };
 
     use baukit_trace::{SelectedTraceSink, TraceRun};
@@ -506,8 +506,7 @@ mod imp {
     impl Drop for Turn<'_> {
         fn drop(&mut self) {
             if let Some((inner, Some(index))) = self.slot
-                && let Ok(mut tabs) = inner.tabs.lock()
-                && let Some(taken) = tabs.get_mut(index)
+                && let Some(taken) = locked(&inner.tabs).get_mut(index)
             {
                 *taken = false;
             }
@@ -521,10 +520,15 @@ mod imp {
         nrows: i64,
     }
 
+    /// A panic elsewhere must not end the trace, because TLC accepts one that ends early.
+    fn locked<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+        state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     impl Inner {
         /// The lowest free tab, taken. `None` when all are taken.
         fn take_tab(&self) -> Option<usize> {
-            let mut tabs = self.tabs.lock().ok()?;
+            let mut tabs = locked(&self.tabs);
             let index = tabs.iter().position(|taken| !taken)?;
             *tabs.get_mut(index)? = true;
             Some(index)
@@ -606,17 +610,14 @@ mod imp {
             update: impl FnOnce(&mut Family) -> Option<T>,
         ) -> Option<T> {
             let inner = self.0.as_ref()?;
-            let mut families = inner.families.lock().ok()?;
-            update(families.get_mut(&family)?)
+            update(locked(&inner.families).get_mut(&family)?)
         }
 
         pub(crate) fn first_row(&self, family: Uuid, row: Uuid) {
             let Some(inner) = self.0.as_ref() else { return };
-            if let Ok(mut families) = inner.families.lock() {
-                let mut first = Family::default();
-                first.rows.insert(row, 1);
-                families.insert(family, first);
-            }
+            let mut first = Family::default();
+            first.rows.insert(row, 1);
+            locked(&inner.families).insert(family, first);
         }
 
         fn rows(&self, family: Uuid, presented: Uuid) -> Option<Rows> {
@@ -715,8 +716,25 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use baukit_trace::{SelectedTraceSink, TraceRun};
+        use uuid::Uuid;
 
         use super::{OVERFLOW_TAB, Tracer};
+
+        #[test]
+        fn a_panic_under_the_lock_leaves_the_families() {
+            let run = TraceRun::new("poisoned", 1).expect("a valid trace name");
+            let tracer = Tracer::from_sink(SelectedTraceSink::from_dir(None, run));
+            let (family, row) = (Uuid::from_u128(1), Uuid::from_u128(2));
+            tracer.first_row(family, row);
+            let poisoned = tracer.clone();
+            let panicked = std::thread::spawn(move || {
+                poisoned.with_family(family, |_| -> Option<()> { panic!("under the lock") })
+            });
+            assert!(panicked.join().is_err());
+
+            let rows = tracer.rows(family, row).expect("the known row");
+            assert_eq!((rows.cookie, rows.nrows), (1, 1));
+        }
 
         #[tokio::test]
         async fn refreshes_take_the_lowest_free_tab_and_overflow_past_three() {

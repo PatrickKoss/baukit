@@ -59,7 +59,7 @@ mod data_keys;
 mod identity;
 mod identity_readiness;
 pub use browser_session::{
-    BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
+    BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
 pub use consent::ConsentConfig;
 pub use data_keys::{

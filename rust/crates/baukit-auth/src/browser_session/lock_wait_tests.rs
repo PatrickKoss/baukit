@@ -92,7 +92,7 @@ async fn requests_that_wait_for_a_lock_leave_connections_to_a_stranger() -> Test
                 other => return Err(format!("{case}: {other:?}").into()),
             }
         }
-        assert_eq!((refused, served), (10, 2), "{case}");
+        assert_eq!((refused, served), (WAITING_REQUESTS - 1, 1), "{case}");
         if let Some(erasure) = erasure {
             erasure.await??;
         }
