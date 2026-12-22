@@ -97,7 +97,9 @@ one client against the owner's whole server history, which is what the model des
 because the model's client state (cursor, replica, pass) belongs to one device and devices share nothing
 but the server rows, and a pull's reads never change those rows. Without `client` an owner stays one part,
 so traces from one device and the golden traces check as before. `ReadTable` logs the query's `LIMIT` and row count, and one
-`ReadRow` line follows per returned row, so a trace matches at any page size.
+`ReadRow` line follows per returned row, so a trace matches at any page size. The trace spec keeps the rows without
+a `ReadRow` line in `unread`. Each `ReadRow` must be the smallest of them in key order, and the next `ReadTable`,
+`Finish` or `Abort` needs `unread` to be empty. A trace that ends inside a pull may end before the last rows are named.
 
 `WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` commits and logs under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every `WriteOne`. The lock exists only with the `trace-validation` feature. They are logged only by
 `SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
@@ -110,7 +112,7 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 | `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |
 | `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
 | `ReadTable` | `ReadTable(table)` with `Limit` replaced by `TraceLimit`, the logged `limit` | `table_read` after each windowed table query | `limit`, `owner`, `rows` (how many the query returned), `table` | none |
-| `ReadRow` | none; checks that the last query returned the row at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
+| `ReadRow` | none; checks that the row is the next one of the last query, at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
 | `Finish` | `Finish` | `page_served` after `merge_pull_page`, before the pull commits | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
 | `Abort` | `Abort` | `pull_failed` when a statement after `Begin` fails, before the transaction rolls back | `owner` | none |
 
@@ -154,6 +156,9 @@ catches the revert.
 | `traces/revision_only_cursor_skips_row_rejected_at_7.ndjson` | rejected at 7 | F-06: the second page comes back empty, as with a revision-only cursor |
 | `traces/repeatable_read_snapshot.ndjson` | accepted | a write commits between the table reads; the `RR` pull still sees the old version |
 | `traces/read_committed_sees_old_version_rejected_at_6.ndjson` | rejected at 6 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
+| `traces/returned_row_not_named_rejected_at_4.ndjson` | rejected at 4 | the first query returned a row and no `ReadRow` line names it |
+| `traces/returned_row_named_twice_rejected_at_5.ndjson` | rejected at 5 | one returned row has two `ReadRow` lines |
+| `traces/returned_rows_out_of_order_rejected_at_4.ndjson` | rejected at 4 | the query returned two rows and the larger key comes first |
 | `traces/purge_forces_resync.ndjson` | accepted | a purge raises the horizon past the cursor, the next pull resyncs |
 | `traces/stale_cursor_skips_resync_rejected_at_9.ndjson` | rejected at 9 | the pull after the purge is served without a resync |
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
