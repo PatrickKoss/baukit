@@ -21,6 +21,8 @@ const adminUsername = requiredEnvironment('KEYCLOAK_ADMIN_USERNAME');
 const adminPassword = requiredEnvironment('KEYCLOAK_ADMIN_PASSWORD');
 const testUsername = requiredEnvironment('KEYCLOAK_TEST_USERNAME');
 const testPassword = requiredEnvironment('KEYCLOAK_TEST_PASSWORD');
+const PHONE = { width: 360, height: 740 };
+const TRY_ANOTHER_WAY_GAP = 16;
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -298,8 +300,8 @@ async function testConditionalWebAuthn(page) {
   console.log('PASS conditional WebAuthn login');
 }
 
-async function createSplitBrowserFlow() {
-  const alias = `baukit-split-browser-${Date.now()}`;
+async function createBrowserFlow(name, requirement, providers) {
+  const alias = `baukit-${name}-${Date.now()}`;
   const response = await adminRequest(
     `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows`,
     {
@@ -318,15 +320,13 @@ async function createSplitBrowserFlow() {
   );
   const flow = flows.find((candidate) => candidate.alias === alias);
   assert.ok(flow);
-  for (const [provider, priority] of [
-    ['auth-username-form', 10],
-    ['auth-password-form', 20],
-  ]) {
+  for (const [index, provider] of providers.entries()) {
+    const priority = (index + 1) * 10;
     await adminRequest(
       `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions/execution`,
       {
         method: 'POST',
-        body: JSON.stringify({ provider, requirement: 'REQUIRED', priority }),
+        body: JSON.stringify({ provider, requirement, priority }),
       },
     );
     const executions = await adminRequest(
@@ -334,14 +334,14 @@ async function createSplitBrowserFlow() {
     );
     const execution = executions.find((candidate) => candidate.providerId === provider);
     assert.ok(execution);
-    if (execution.requirement !== 'REQUIRED') {
+    if (execution.requirement !== requirement) {
       await adminRequest(
         `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(alias)}/executions`,
         {
           method: 'PUT',
           body: JSON.stringify({
             id: execution.id,
-            requirement: 'REQUIRED',
+            requirement,
             priority,
           }),
         },
@@ -351,10 +351,25 @@ async function createSplitBrowserFlow() {
   return flow;
 }
 
-async function testUsernameHidden(page, originalBrowserFlow) {
-  const flow = await createSplitBrowserFlow();
+async function withBrowserFlow(flow, originalBrowserFlow, use) {
   try {
     await updateRealm({ browserFlow: flow.alias });
+    await use();
+  } finally {
+    await updateRealm({ browserFlow: originalBrowserFlow });
+    await adminRequest(
+      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(flow.id)}`,
+      { method: 'DELETE' },
+    );
+  }
+}
+
+async function testUsernameHidden(page, originalBrowserFlow) {
+  const flow = await createBrowserFlow('split-browser', 'REQUIRED', [
+    'auth-username-form',
+    'auth-password-form',
+  ]);
+  await withBrowserFlow(flow, originalBrowserFlow, async () => {
     await page.context().clearCookies();
     await openLogin(page);
     assert.equal(await page.locator('#username').count(), 1);
@@ -366,14 +381,101 @@ async function testUsernameHidden(page, originalBrowserFlow) {
     await page.locator('#kc-login').click();
     assert.equal(await page.locator('[data-baukit-client-error]').count(), 1);
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'password');
-  } finally {
-    await updateRealm({ browserFlow: originalBrowserFlow });
-    await adminRequest(
-      `/admin/realms/${encodeURIComponent(realmName)}/authentication/flows/${encodeURIComponent(flow.id)}`,
-      { method: 'DELETE' },
-    );
-  }
+  });
   console.log('PASS username-hidden login');
+}
+
+async function testTryAnotherWay(page, originalBrowserFlow) {
+  const flow = await createBrowserFlow('two-ways', 'ALTERNATIVE', [
+    'auth-username-password-form',
+    'auth-username-form',
+  ]);
+  await withBrowserFlow(flow, originalBrowserFlow, async () => {
+    await page.setViewportSize(PHONE);
+    await page.context().clearCookies();
+    await openLogin(page);
+    const button = await page.locator('#kc-login').boundingBox();
+    const link = await page.locator('#try-another-way').boundingBox();
+    assert.equal(Math.round(link.y - (button.y + button.height)), TRY_ANOTHER_WAY_GAP);
+  });
+  console.log('PASS gap above "Try another way"');
+}
+
+async function recordRolesOfServerErrors(page) {
+  await page.addInitScript(() => {
+    globalThis.recordedRoles = [];
+    new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (target.id.startsWith('input-error-')) {
+          globalThis.recordedRoles.push(target.getAttribute('role'));
+        }
+      }
+    }).observe(document, { attributes: true, attributeFilter: ['role'], subtree: true });
+  });
+}
+
+async function testServerErrorBeforeModuleScripts(page) {
+  await page.context().clearCookies();
+  await openLogin(page);
+  await recordRolesOfServerErrors(page);
+  const arrival = Promise.withResolvers();
+  await page.route('**/passwordVisibility.js*', async (route) => {
+    await arrival.promise;
+    await route.continue();
+  });
+  await page.locator('#username').fill(testUsername);
+  await page.locator('#password').fill(`${testPassword}-wrong`);
+  await page.locator('#kc-login').click({ noWaitAfter: true });
+  await page.locator('#input-error-username[role="alert"]').waitFor();
+  assert.equal(await page.evaluate(() => document.readyState), 'interactive');
+
+  await page.locator('#password').pressSequentially('typed');
+  arrival.resolve();
+  await page.waitForLoadState('load');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'password');
+  assert.equal(await page.locator('#password').inputValue(), 'typed');
+  assert.deepEqual(await page.evaluate(() => globalThis.recordedRoles), ['alert']);
+  console.log('PASS server error before the module scripts');
+}
+
+async function errorColor(page, error) {
+  return page
+    .locator(`${error} .kc-feedback-text`)
+    .evaluate((element) => getComputedStyle(element).color);
+}
+
+async function assertClientErrorLooksLikeServerError(page) {
+  const clientError = await errorColor(page, '#baukit-client-error-username');
+  const label = page.locator('label[for="username"]');
+  assert.notEqual(clientError, await label.evaluate((element) => getComputedStyle(element).color));
+  await page.locator('#username').fill(testUsername);
+  await page.locator('#password').fill(`${testPassword}-wrong`);
+  await submitCredentials(page);
+  assert.equal(clientError, await errorColor(page, '#input-error-username'));
+}
+
+async function pixelColor(page, x, y) {
+  const image = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+  return page.evaluate(async (base64) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${base64}`;
+    await picture.decode();
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    context.drawImage(picture, 0, 0);
+    return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  }, image.toString('base64'));
+}
+
+async function assertFocusRingIsWhole(page) {
+  await page.addStyleTag({
+    content: '#password:focus { outline: 4px solid rgb(255, 0, 255); outline-offset: 2px; }',
+  });
+  await page.locator('#password').focus();
+  const field = await page.locator('#password').boundingBox();
+  const middle = Math.round(field.y + field.height / 2);
+  const inRing = Math.round(field.x + field.width) + 4;
+  assert.deepEqual(await pixelColor(page, inRing, middle), [255, 0, 255]);
 }
 
 async function testChildOverlay(page) {
@@ -399,6 +501,8 @@ async function testChildOverlay(page) {
   );
   await page.locator('#kc-login').click();
   assert.equal(await page.locator('[data-baukit-client-error]').count(), 2);
+  await assertClientErrorLooksLikeServerError(page);
+  await assertFocusRingIsWhole(page);
   console.log('PASS child overlay with internationalization');
 }
 
@@ -463,9 +567,11 @@ try {
     testEmptyLogin,
     testRecoveryAndValidPost,
     testServerCredentialError,
+    testServerErrorBeforeModuleScripts,
     testEmptyRegistration,
     testConditionalWebAuthn,
     (page) => testUsernameHidden(page, originalRealm.browserFlow),
+    (page) => testTryAnotherWay(page, originalRealm.browserFlow),
     testAppearanceState,
     testChildOverlay,
   ]) {
