@@ -491,7 +491,7 @@ impl GuardedClient {
             .timeout(timeout)
             .send()
             .await
-            .map_err(|error| withhold_host(send_error(error), hidden_host.as_deref()));
+            .map_err(|error| withhold_host(send_error(error), hidden_host.as_ref()));
         record_duration(self.guard.destination(), started.elapsed());
         let response = match sent {
             Ok(response) => response,

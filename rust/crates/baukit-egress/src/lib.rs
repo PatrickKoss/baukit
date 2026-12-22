@@ -85,8 +85,8 @@
 //!
 //! The `egress.request` span and the [`EGRESS_DESTINATION_INFO`] gauge name a host
 //! only when the client's options do: the endpoint of [`AddressPolicy::OnlyEndpoint`]
-//! built with [`AllowedEndpoint::new`] or [`AllowedEndpoint::from_url`], and the
-//! entries of [`EgressOptions::with_host_allowlist`]. Every other host is
+//! built with [`AllowedEndpoint::new`] or [`AllowedEndpoint::from_url`], the entries of
+//! [`EgressOptions::with_host_allowlist`] and [`EgressOptions::with_named_host`]. Every other host is
 //! `user-chosen`, so a client for webhook URLs leaves no receiver in a trace. A host
 //! under a wildcard entry appears as the wildcard.
 //!

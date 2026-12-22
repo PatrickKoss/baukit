@@ -318,7 +318,7 @@ impl Shared {
             .map_or(Err(EgressError::Timeout), |sent| {
                 sent.map_err(|error| {
                     let hidden_host = self.hosts.hidden_host(&self.origin);
-                    withhold_host(send_error(error), hidden_host.as_deref())
+                    withhold_host(send_error(error), hidden_host.as_ref())
                 })
             });
         record_duration(guard.destination(), started.elapsed());

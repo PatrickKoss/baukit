@@ -150,6 +150,12 @@ pub(crate) fn normalize(name: &str) -> String {
     name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
 }
 
+/// The normalized host of `url`, an IPv6 address without its brackets.
+pub(crate) fn bare_host(url: &Url) -> Option<String> {
+    url.host_str()
+        .map(|host| normalize(host.trim_matches(['[', ']'])))
+}
+
 fn is_domain_name(name: &str) -> bool {
     let valid_labels = !name.is_empty()
         && name.split('.').all(|label| {

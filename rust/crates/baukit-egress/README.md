@@ -120,6 +120,7 @@ client's options do:
 | `OnlyEndpoint` with `AllowedEndpoint::new` or `from_url` | the host | the host |
 | `with_host_allowlist`, exact entry | the host | the entry |
 | `with_host_allowlist`, wildcard entry | the wildcard, such as `*.provider.example` | the wildcard |
+| `with_named_host` | the host | the host |
 | `OnlyEndpoint` with `AllowedEndpoint::tenant` or `tenant_from_url` | `user-chosen` | `user-chosen` |
 | Anything else, `BAUKIT_EGRESS_ALLOWED_HOSTS` included | `user-chosen` | `user-chosen` |
 
@@ -141,8 +142,15 @@ let client = GuardedClient::new("provider", options)?;
 # }
 ```
 
-Never put a host that a user typed into `with_host_allowlist`, `AllowedEndpoint::new` or
-`AllowedEndpoint::from_url`. Give user URLs a client of their own.
+`with_named_host(&url)` names the host of a URL from operator config and changes nothing about
+what the client may reach. Use it when the configured URL can be an IP address, which a list
+refuses, or when the client also has to reach other hosts. Those others stay `user-chosen`.
+
+Never put a host that a user typed into `with_host_allowlist`, `with_named_host`,
+`AllowedEndpoint::new` or `AllowedEndpoint::from_url`. Give user URLs a client of their own.
+
+The HTTP and TLS libraries below the client log hosts too. `baukit-telemetry` caps them, see
+[its README](../baukit-telemetry/README.md#library-log-caps).
 
 The gauge is set when a client is built and stays until the process ends. One client adds
 at most 20 hosts and then one series with `server_address="other"`. The span keeps the name
