@@ -161,7 +161,6 @@ remove_stack() {
     echo "schemathesis-nightly: the compose project $project was not removed" >&2
     [ "$status" -ne 0 ] || status=1
   fi
-  rm -f "$override"
   trap - EXIT
   exit "$status"
 }
@@ -185,7 +184,7 @@ run() {
   CARGO_TARGET_DIR=$target cargo build --manifest-path "$fixture/backend/Cargo.toml" \
     -p "$name-bin" --bin api --bin migrate
 
-  override=$(mktemp)
+  override=$fixture_parent/override.yaml
   project=baukit-contract-fuzz-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')
   compose_override >"$override"
   trap 'remove_stack "$?"' EXIT
