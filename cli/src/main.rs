@@ -20,12 +20,13 @@ use baukit_cli::{
     generate_scaffolds,
     models::{
         CollectRequest, CoverageRequest, ModelCheckRequest, TlcSource, VerifyRequest,
-        check as check_models, check_golden, collect, coverage, tlc::CurlFetch, verify,
+        check as check_models, check_golden, collect, coverage, verify,
     },
     plan_new,
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
     release_check::{Moment, ReleaseCheckRequest, check_release},
+    tools::CurlFetch,
 };
 use clap::Parser;
 

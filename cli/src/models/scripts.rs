@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use include_dir::{Dir, include_dir};
 use tempfile::TempDir;
 
-use super::tlc::{Fetch, ToolPin, host_platform, install};
+use crate::tools::{Fetch, TLA2TOOLS, ToolPin, host_platform, install};
 
 pub(super) const CHECK_SCRIPT: &str = "check.sh";
 pub(super) const TRACE_SCRIPT: &str = "trace-check.sh";
@@ -58,7 +58,7 @@ impl Workspace {
         let jar = match env::var_os(JAR_VARIABLE) {
             Some(jar) => PathBuf::from(jar),
             None => install(
-                &ToolPin::tla2tools()?,
+                &ToolPin::embedded(TLA2TOOLS)?,
                 &host_platform()?,
                 tlc.tools,
                 tlc.fetch,

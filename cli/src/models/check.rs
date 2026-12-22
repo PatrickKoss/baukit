@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use super::{
     CollectReport,
     scripts::{BaukitSpecs, CHECK_SCRIPT, TlcSource, Workspace, model_names},
-    tlc::Fetch,
 };
+use crate::tools::Fetch;
 
 /// Inputs of one check run.
 #[derive(Clone, Debug)]
