@@ -36,7 +36,10 @@ export interface SyncStatusSnapshot<TAttention = SyncAttentionItem> {
   attention: readonly TAttention[];
   pendingCount: number;
   initialPullStatus: InitialPullStatus;
-  /** Increments whenever a run delivers a new authoritative snapshot. */
+  /**
+   * Increments when a run ends, also after a failed one, which may have applied some changes before
+   * it failed. `hydrate` increments it too and `reset` sets it to 0, so compare it with `!==`.
+   */
   refreshRevision: number;
   /** Set when identity or corruption makes the local store unusable. */
   securityBlock: string | null;

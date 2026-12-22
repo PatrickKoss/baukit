@@ -286,7 +286,9 @@ Rate-limit metadata contains `retryAt`. Other retryable failures can pass `retry
 `SyncFailureUpdate` argument or call `setRetrying(retryAt)`. Snapshots expose both `retrying` and
 `retryAt`, so a screen can distinguish scheduled retries and rate limits from an offline state.
 
-`refreshRevision` increments whenever a run delivers a new authoritative snapshot.
+`refreshRevision` increments when a run ends, also after a failed one, which may have applied some
+changes before it failed. `hydrate` increments it too, and `reset` sets it to 0. Compare it with
+`!==`, never with `>`.
 `deriveLocalStoreReadiness` compares it against what a consumer has actually rendered, which is
 how a cold start avoids flashing an empty state over data that is still arriving.
 `deriveInitialSyncState` maps a snapshot onto `unknown`, `syncing`, `offline-cached`,
