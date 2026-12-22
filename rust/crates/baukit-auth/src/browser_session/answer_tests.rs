@@ -41,7 +41,7 @@ async fn an_owner_that_answers_keeps_its_reservation() -> TestResult {
     let other = site.peer(0)?;
     let cookie = site.sign_in(None).await?;
     site.fail_commits(usize::MAX);
-    site.store.failing_answers.store(3, Ordering::SeqCst);
+    site.store.failing_answers.store(8, Ordering::SeqCst);
     let (status, _) = site.refresh(&cookie).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     for _ in 0..20 {
