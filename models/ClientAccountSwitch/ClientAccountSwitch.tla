@@ -11,6 +11,7 @@
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `AskTokens(r) == BindRequests /\ req[r].replayed` -> `AskTokens(r) == BindRequests /\ req[r].replayed /\ Unknown(r)` with ClientAccountSwitch_request_fixed
 \* Mutant: models/ClientAccountSwitch/ClientAccountSwitch.tla: `TokensDecide /\ token \in {None, req[r].carries}` -> `TokensDecide /\ token \in {None}` with ClientAccountSwitch_request_fixed
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::finishErasures (deletes a marked partition at the next transition, and the model keeps it closed)
+\* Omits: typescript/packages/api-runtime/src/fetch.ts::runEndingHook (calls `onProfileErased` or `onUnauthorizedExhausted` after a refusal, account-hooks.test.ts covers it)
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::handleAccountErased (ErasedPartitionOwner models how it finds the partition)
 \* Synced: 74ad57f0c56135ff4f68659443a7cfd297527256
 (* One device, several tabs sharing a session token, a lifecycle in the tab
