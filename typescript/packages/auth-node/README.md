@@ -39,7 +39,9 @@ await auth.login({
 const token = await auth.accessToken();
 ```
 
-`accessToken()` checks the injected environment-token source first. It then reads the selected cache profile and refreshes near-expiry tokens. Refreshes share one promise in a process and hold an adjacent `.lock` file while reading and replacing the cache.
+`accessToken()` checks the injected environment-token source first. It then reads the selected cache profile and refreshes near-expiry tokens. Refreshes share one promise in a process and hold a lock while reading and replacing the cache.
+
+The holder of the lock owns the file `tokens.json.lock.<number>` with the highest number. The file stays after the release and the next holder removes it. The holder also takes `tokens.json.lock`, so versions up to 0.51 wait for it. A holder that loses the lock, for example because the machine slept for longer than `staleLockMs`, does not write its tokens and rejects with the retryable `cache_lock_timeout`. Do not delete lock files while a command runs.
 
 `refreshLeewaySeconds` defaults to 60 seconds; the refresh window is the smaller of that value and half the token lifetime, measured as `expiresAt - issuedAt`.
 

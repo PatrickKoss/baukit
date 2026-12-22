@@ -3,22 +3,22 @@
 import { ignoreFailure } from '@baukit/async';
 
 import { constants, type Stats } from 'node:fs';
-import {
-  chmod,
-  lstat,
-  mkdir,
-  open,
-  readFile,
-  rename,
-  unlink,
-  type FileHandle,
-} from 'node:fs/promises';
+import { chmod, open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, parse, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { isNonEmptyString, isRecord } from '@baukit/type-guards';
 
+import {
+  assertNoSymlink,
+  cacheIoError,
+  nodeError,
+  preparePrivateDirectory,
+  PRIVATE_FILE_MODE,
+  UNSAFE_MODE_BITS,
+} from './cache-files.js';
+import { CacheLock, processAlive, throwIfAborted } from './cache-lock.js';
 import { AuthNodeError } from './errors.js';
 
 const CACHE_VERSION = 1;
@@ -26,9 +26,6 @@ const CACHE_MAX_BYTES = 256 * 1024;
 const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
 const DEFAULT_LOCK_RETRY_MS = 50;
 const DEFAULT_STALE_LOCK_MS = 60_000;
-const PRIVATE_FILE_MODE = 0o600;
-const PRIVATE_DIRECTORY_MODE = 0o700;
-const UNSAFE_MODE_BITS = 0o077;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 
 export interface CachedTokenProfile {
@@ -82,7 +79,7 @@ export function defaultTokenCachePath(
   return join(configHome, namespace, 'tokens.json');
 }
 
-/** A versioned profile cache that serializes mutations with an adjacent lock file. */
+/** A versioned profile cache that serializes mutations with adjacent lock files. */
 export class NodeTokenCache {
   public readonly path: string;
   public readonly namespace: string;
@@ -141,12 +138,12 @@ export class NodeTokenCache {
     try {
       const transaction: TokenCacheTransaction = {
         read: (profile) => this.#readProfile(profile),
-        write: (profile, value) => this.#writeProfile(profile, value),
-        remove: (profile) => this.#removeProfile(profile),
+        write: (profile, value) => this.#writeProfile(profile, value, lock),
+        remove: (profile) => this.#removeProfile(profile, lock),
       };
       return await action(transaction);
     } finally {
-      await this.#releaseLock(lock);
+      await lock.release();
     }
   }
 
@@ -156,22 +153,28 @@ export class NodeTokenCache {
     return document === undefined ? undefined : ownProfile(document.profiles, profile);
   }
 
-  async #writeProfile(profile: string, value: CachedTokenProfile): Promise<void> {
+  async #writeProfile(profile: string, value: CachedTokenProfile, lock: CacheLock): Promise<void> {
     validateName(profile, 'cache profile');
     validateProfile(value);
     const current = await this.#readDocument();
     const profiles = { ...(current?.profiles ?? {}), [profile]: value };
-    await this.#replaceDocument({ version: CACHE_VERSION, namespace: this.namespace, profiles });
+    await this.#replaceDocument(
+      { version: CACHE_VERSION, namespace: this.namespace, profiles },
+      lock,
+    );
   }
 
-  async #removeProfile(profile: string): Promise<boolean> {
+  async #removeProfile(profile: string, lock: CacheLock): Promise<boolean> {
     validateName(profile, 'cache profile');
     const current = await this.#readDocument();
     if (current === undefined || ownProfile(current.profiles, profile) === undefined) return false;
     const profiles = Object.fromEntries(
       Object.entries(current.profiles).filter(([name]) => name !== profile),
     );
-    await this.#replaceDocument({ version: CACHE_VERSION, namespace: this.namespace, profiles });
+    await this.#replaceDocument(
+      { version: CACHE_VERSION, namespace: this.namespace, profiles },
+      lock,
+    );
     return true;
   }
 
@@ -201,7 +204,7 @@ export class NodeTokenCache {
     }
   }
 
-  async #replaceDocument(document: CacheDocument): Promise<void> {
+  async #replaceDocument(document: CacheDocument, lock: CacheLock): Promise<void> {
     const directory = dirname(this.path);
     await preparePrivateDirectory(directory, this.#platform);
     await assertNoSymlink(this.path, true);
@@ -215,6 +218,7 @@ export class NodeTokenCache {
       handle = undefined;
       if (this.#platform !== 'win32') await chmod(temporaryPath, PRIVATE_FILE_MODE);
       await assertNoSymlink(this.path, true);
+      await lock.assertHeld();
       await rename(temporaryPath, this.path);
     } catch (error) {
       if (handle) await ignoreFailure(handle.close(), 'the write failed already');
@@ -224,80 +228,20 @@ export class NodeTokenCache {
     }
   }
 
-  async #acquireLock(signal?: AbortSignal): Promise<FileHandle> {
-    const directory = dirname(this.path);
-    await preparePrivateDirectory(directory, this.#platform);
-    const lockPath = `${this.path}.lock`;
-    const deadline = this.#now() + this.#lockTimeoutMs;
-    for (;;) {
-      throwIfAborted(signal);
-      await assertNoSymlink(lockPath, true);
-      try {
-        const handle = await open(lockPath, 'wx', PRIVATE_FILE_MODE);
-        await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: this.#now() }));
-        return handle;
-      } catch (error) {
-        if (!nodeError(error, 'EEXIST')) throw cacheIoError(error, 'cache_write_failed');
-      }
-      if (await this.#removeStaleLock(lockPath)) continue;
-      if (this.#now() >= deadline)
-        throw new AuthNodeError('cache_lock_timeout', { retryable: true });
-      await this.#sleep(this.#lockRetryMs, signal);
-    }
-  }
-
-  async #removeStaleLock(lockPath: string): Promise<boolean> {
-    const judged = await ignoreFailure(lstat(lockPath), 'the lock may be gone');
-    if (judged === undefined) return true;
-    const holder = await readFile(lockPath, 'utf8').then(lockHolder, () => undefined);
-    const createdAt = holder?.createdAt ?? judged.mtimeMs;
-    const dead = holder !== undefined && !this.#isProcessAlive(holder.pid);
-    if (!dead && this.#now() - createdAt < this.#staleLockMs) return false;
-    const current = await ignoreFailure(lstat(lockPath), 'the lock may be gone');
-    if (current?.ino !== judged.ino || current.dev !== judged.dev) return true;
-    await ignoreFailure(unlink(lockPath), 'the lock may be gone');
-    return true;
-  }
-
-  async #releaseLock(handle: FileHandle): Promise<void> {
-    const lockPath = `${this.path}.lock`;
-    let stillOwned: boolean;
-    try {
-      const held = await handle.stat();
-      const current = await lstat(lockPath);
-      stillOwned = held.dev === current.dev && held.ino === current.ino;
-    } catch {
-      stillOwned = false;
-    }
-    await ignoreFailure(handle.close(), 'the file handle is not used again');
-    if (stillOwned) await ignoreFailure(unlink(lockPath), 'the lock may be gone');
-  }
-}
-
-interface LockHolder {
-  readonly pid: number;
-  readonly createdAt: number;
-}
-
-function lockHolder(contents: string): LockHolder | undefined {
-  try {
-    const value = JSON.parse(contents) as unknown;
-    if (!isRecord(value)) return undefined;
-    const { pid, createdAt } = value;
-    return Number.isSafeInteger(pid) && Number.isFinite(createdAt) && (pid as number) > 0
-      ? { pid: pid as number, createdAt: createdAt as number }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return !nodeError(error, 'ESRCH');
+  async #acquireLock(signal?: AbortSignal): Promise<CacheLock> {
+    await preparePrivateDirectory(dirname(this.path), this.#platform);
+    return CacheLock.acquire(
+      {
+        path: `${this.path}.lock`,
+        now: this.#now,
+        sleep: this.#sleep,
+        timeoutMs: this.#lockTimeoutMs,
+        retryMs: this.#lockRetryMs,
+        staleMs: this.#staleLockMs,
+        isProcessAlive: this.#isProcessAlive,
+      },
+      signal,
+    );
   }
 }
 
@@ -368,39 +312,6 @@ function hasValidClient(value: Record<string, unknown>): boolean {
   );
 }
 
-async function preparePrivateDirectory(path: string, platform: NodeJS.Platform): Promise<void> {
-  try {
-    await assertNoSymlink(path, false);
-    await mkdir(path, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
-    await assertNoSymlink(path, false);
-    const metadata = await lstat(path);
-    if (!metadata.isDirectory()) throw new AuthNodeError('cache_permission');
-    if (platform !== 'win32' && (metadata.mode & UNSAFE_MODE_BITS) !== 0) {
-      throw new AuthNodeError('cache_permission');
-    }
-  } catch (error) {
-    if (error instanceof AuthNodeError) throw error;
-    throw cacheIoError(error, 'cache_permission');
-  }
-}
-
-async function assertNoSymlink(path: string, allowMissingLeaf: boolean): Promise<void> {
-  const absolute = resolve(path);
-  const root = parse(absolute).root;
-  const parts = absolute.slice(root.length).split(sep).filter(Boolean);
-  let current = root;
-  for (let index = 0; index < parts.length; index += 1) {
-    current = join(current, parts[index] ?? '');
-    try {
-      const metadata = await lstat(current);
-      if (metadata.isSymbolicLink()) throw new AuthNodeError('cache_symlink');
-    } catch (error) {
-      if (nodeError(error, 'ENOENT') && (allowMissingLeaf || index < parts.length)) return;
-      throw error;
-    }
-  }
-}
-
 function validateCacheFile(metadata: Stats, platform: NodeJS.Platform): void {
   if (!metadata.isFile()) throw new AuthNodeError('cache_permission');
   if (platform !== 'win32' && (metadata.mode & UNSAFE_MODE_BITS) !== 0) {
@@ -422,30 +333,11 @@ function positiveInteger(value: number, label: string): number {
   return value;
 }
 
-function cacheIoError(
-  error: unknown,
-  fallback: 'cache_read_failed' | 'cache_write_failed' | 'cache_permission',
-): AuthNodeError {
-  return new AuthNodeError(
-    nodeError(error, 'EACCES') || nodeError(error, 'EPERM') ? 'cache_permission' : fallback,
-  );
-}
-
-function nodeError(error: unknown, code: string): boolean {
-  return (
-    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === code
-  );
-}
-
 function ownProfile(
   profiles: Readonly<Record<string, CachedTokenProfile>>,
   name: string,
 ): CachedTokenProfile | undefined {
   return Object.hasOwn(profiles, name) ? profiles[name] : undefined;
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted === true) throw new AuthNodeError('aborted');
 }
 
 function abortableDelay(milliseconds: number, signal?: AbortSignal): Promise<void> {
