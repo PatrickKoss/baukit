@@ -26,9 +26,16 @@ use usage::Usage;
 
 const NAME: &str = "observability";
 const DASHBOARD_EXTENSIONS: &[&str] = &["json"];
+const BUCKET_SUFFIX: &str = "_bucket";
 const RULE_EXTENSIONS: &[&str] = &["yml", "yaml"];
 
 pub struct Observability;
+
+fn without_buckets(histogram: &str) -> String {
+    format!(
+        "histogram `{histogram}` has no buckets, so Prometheus gets a summary without `{histogram}{BUCKET_SUFFIX}`; pass its buckets to `TelemetryBuilder::histogram_buckets`"
+    )
+}
 
 impl Rule for Observability {
     fn name(&self) -> &'static str {
@@ -40,13 +47,20 @@ impl Rule for Observability {
             return unconfigured_findings(context.root);
         };
         let scan = scan_sources(context.root, config)?;
+        let unbucketed = scan.unbucketed_histograms();
         let (mut findings, mut usage) =
-            Check::new(context.root, config, &scan.metrics, true)?.run()?;
+            Check::new(context.root, config, &scan.metrics, &unbucketed, true)?.run()?;
         let no_metrics = BTreeMap::new();
         for pack in &config.packs {
             let pack_config = pack_config(pack, config);
-            let (pack_findings, pack_usage) =
-                Check::new(context.root, &pack_config, &no_metrics, pack.catalog)?.run()?;
+            let (pack_findings, pack_usage) = Check::new(
+                context.root,
+                &pack_config,
+                &no_metrics,
+                &unbucketed,
+                pack.catalog,
+            )?
+            .run()?;
             findings.extend(pack_findings);
             usage.merge(pack_usage);
         }
@@ -162,6 +176,7 @@ struct Check<'a> {
     root: &'a Path,
     config: &'a ObservabilityConfig,
     emitted: &'a BTreeMap<String, EmittedMetric>,
+    unbucketed: &'a BTreeSet<&'a str>,
     catalog: bool,
     patterns: Patterns,
     usage: Usage,
@@ -179,12 +194,14 @@ impl<'a> Check<'a> {
         root: &'a Path,
         config: &'a ObservabilityConfig,
         emitted: &'a BTreeMap<String, EmittedMetric>,
+        unbucketed: &'a BTreeSet<&'a str>,
         catalog: bool,
     ) -> Result<Self> {
         Ok(Self {
             root,
             config,
             emitted,
+            unbucketed,
             catalog,
             patterns: Patterns::new()?,
             usage: Usage::default(),
@@ -261,8 +278,16 @@ impl<'a> Check<'a> {
                 self.findings
                     .push(Finding::error(NAME, display.as_str(), problem).at_line(line));
             }
+            for (line, name) in list.histograms {
+                if self.unbucketed.contains(name.as_str()) {
+                    self.findings.push(
+                        Finding::error(NAME, display.as_str(), without_buckets(&name))
+                            .at_line(line),
+                    );
+                }
+                histograms.push(name);
+            }
             names.extend(list.names);
-            histograms.extend(list.histograms);
         }
         Ok((names, histograms))
     }
@@ -308,6 +333,19 @@ impl<'a> Check<'a> {
         }
     }
 
+    fn expression_problems(&self, expression: &str, allowed: &BTreeSet<String>) -> Vec<String> {
+        let mut problems = self.patterns.lint_expression(expression, allowed);
+        let references = self.patterns.metric_references(expression);
+        problems.extend(
+            references
+                .iter()
+                .filter_map(|series| series.strip_suffix(BUCKET_SUFFIX))
+                .filter(|histogram| self.unbucketed.contains(histogram))
+                .map(without_buckets),
+        );
+        problems
+    }
+
     fn check_dashboards(&mut self, allowed: &BTreeSet<String>) -> Result<()> {
         let entries = self.config.dashboards.clone();
         for path in self.configured_files(&entries, DASHBOARD_EXTENSIONS)? {
@@ -320,7 +358,7 @@ impl<'a> Check<'a> {
                 }
             };
             for (location, expression) in dashboards::expressions(&document, &display) {
-                for problem in self.patterns.lint_expression(&expression, allowed) {
+                for problem in self.expression_problems(&expression, allowed) {
                     self.error(location.as_str(), problem);
                 }
                 self.usage
@@ -341,10 +379,7 @@ impl<'a> Check<'a> {
     fn check_rules(&mut self, rule_files: &[RuleFile], allowed: &BTreeSet<String>) {
         for file in rule_files {
             for expression in self.patterns.rule_expressions(&file.content) {
-                for problem in self
-                    .patterns
-                    .lint_expression(&expression.expression, allowed)
-                {
+                for problem in self.expression_problems(&expression.expression, allowed) {
                     self.findings.push(
                         Finding::error(NAME, file.path.as_str(), problem).at_line(expression.line),
                     );
@@ -420,7 +455,7 @@ fn read(path: &Path) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use anyhow::{Context, Result};
 
@@ -435,7 +470,8 @@ mod tests {
         let config = CheckConfig::load(root)?
             .observability
             .context("baukit configures [observability]")?;
-        let (_, usage) = Check::new(root, &config, &BTreeMap::new(), true)?.run()?;
+        let (_, usage) =
+            Check::new(root, &config, &BTreeMap::new(), &BTreeSet::new(), true)?.run()?;
         let used = usage.used_metrics();
         let unused: Vec<&str> = CATALOG_METRICS
             .iter()

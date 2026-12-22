@@ -11,12 +11,15 @@ const BUILTIN_DATASOURCE_UIDS: &[&str] = &[
 ];
 
 /// Histograms whose buckets carry trace exemplars, as listed in `METRIC_BUCKETS` of
-/// rust/crates/baukit-telemetry/src/lib.rs.
+/// rust/crates/baukit-telemetry/src/buckets.rs.
 const EXEMPLAR_HISTOGRAMS: &[&str] = &[
     "http_request_duration_seconds_bucket",
     "egress_request_duration_seconds_bucket",
     "db_pool_acquire_duration_seconds_bucket",
     "worker_job_duration_seconds_bucket",
+    "mcp_request_duration_seconds_bucket",
+    "mcp_authentication_policy_duration_seconds_bucket",
+    "mcp_tool_duration_seconds_bucket",
 ];
 
 /// Every string `expr` in a dashboard, with its JSON path in check-metric-names.py's notation.

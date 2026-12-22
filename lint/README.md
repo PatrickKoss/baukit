@@ -443,6 +443,9 @@ On top of that it checks what the product linters checked:
   alert, or delete the metric; there is no exemption list;
 - a metric name is a string literal or a string constant defined in `sources`. Any other name is a
   finding, because the rule cannot tell which metric it is;
+- a dashboard, a rule and a `metrics` list use an emitted product histogram as a histogram only when a
+  `.histogram_buckets(name, ..)` call in `sources` gives it buckets. Without one Prometheus gets a
+  summary, so a query on `_bucket` and a `histogram` marker are findings. `_sum` and `_count` pass;
 - every dashboard `datasource` names a datasource variable declared in `templating` or `__inputs`,
   a uid from `datasource-uids`, or a Grafana built-in;
 - a recording rule does not reuse the name of an emitted metric.

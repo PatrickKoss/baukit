@@ -6,6 +6,7 @@ use super::sources::MetricKind;
 use crate::check::rust_tokens::{after_item, is_ident, is_punct, is_test_attribute};
 
 const DESCRIBE_PREFIX: &str = "describe_";
+const BUCKETS_METHOD: &str = "histogram_buckets";
 const MACRO_OPTIONS: &[&str] = &["target", "level"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,10 +25,18 @@ pub struct MetricCall {
     pub line: usize,
 }
 
+/// The metric of a `.histogram_buckets(name, bounds)` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BucketCall {
+    pub name: MetricName,
+    pub line: usize,
+}
+
 /// What a file's production code holds.
 #[derive(Debug, Default)]
 pub struct SourceTokens {
     pub calls: Vec<MetricCall>,
+    pub buckets: Vec<BucketCall>,
     /// `(name, value)` of every string `const` and `static`.
     pub constants: Vec<(String, String)>,
 }
@@ -48,6 +57,7 @@ fn visit(stream: TokenStream, source: &mut SourceTokens) {
             continue;
         }
         source.calls.extend(metric_call(rest));
+        source.buckets.extend(bucket_call(rest));
         source.constants.extend(string_constant(rest));
         if let TokenTree::Group(group) = first {
             visit(group.stream(), source);
@@ -83,6 +93,16 @@ fn metric_call(tokens: &[TokenTree]) -> Option<MetricCall> {
         kind,
         name: metric_name(arguments.stream()),
         line: name.span().start().line,
+    })
+}
+
+fn bucket_call(tokens: &[TokenTree]) -> Option<BucketCall> {
+    let [dot, method, TokenTree::Group(arguments), ..] = tokens else {
+        return None;
+    };
+    (is_punct(dot, '.') && is_ident(method, BUCKETS_METHOD)).then(|| BucketCall {
+        name: metric_name(arguments.stream()),
+        line: method.span().start().line,
     })
 }
 

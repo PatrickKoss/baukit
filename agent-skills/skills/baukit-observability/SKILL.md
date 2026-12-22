@@ -18,7 +18,9 @@ Use the observability pack from the same Baukit release train as the product. Ne
 
 1. Name product metrics with the product prefix and list them in `deploy/observability/product-metrics.txt`, one
    per line, with ` histogram` after the name of a histogram. CI and the strict gate's `metric-names` step
-   check every query against that file and the Baukit metrics.
+   check every query against that file and the Baukit metrics. Give each histogram its buckets with
+   `TelemetryBuilder::histogram_buckets` in every process that records it. Without them it is a summary and
+   an alert on `_bucket` never fires.
 2. Put dashboards in `deploy/observability/dashboards/` and rules in `deploy/observability/rules/`. Each alert
    needs a runbook in `docs/runbooks/`.
 3. Check them from the product root:

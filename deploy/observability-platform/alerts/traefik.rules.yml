@@ -15,6 +15,9 @@ groups:
       - record: baukit:traefik_service_requests:increase1h
         expr: |
           sum by (backend) (increase(traefik_service_requests_total[1h]))
+      - record: baukit:traefik_service_requests_5xx:increase1h
+        expr: |
+          sum by (backend) (increase(traefik_service_requests_total{code=~"5.."}[1h]))
   - name: baukit-traefik
     rules:
       - alert: BaukitTraefikServiceHighErrorRatio
@@ -34,7 +37,7 @@ groups:
             {{ $value | humanizePercentage }} of the requests Traefik routed to {{ $labels.backend }}
             returned 5xx for 10 minutes.
           runbook_url: RUNBOOK_BASE_URL/traefik-service-high-error-ratio
-      # 99.9% edge availability, the same budget as the app pack's fast burn pair.
+      # 99.9% edge availability, the same budget and minimums as the app pack's fast burn pair.
       - alert: BaukitTraefikServiceErrorBudgetBurnFast
         expr: |
           baukit:traefik_service_requests_5xx:ratio5m / 0.001 > 14.4
@@ -42,6 +45,8 @@ groups:
           baukit:traefik_service_requests_5xx:ratio1h / 0.001 > 14.4
           and on (backend)
           baukit:traefik_service_requests:increase1h >= 100
+          and on (backend)
+          baukit:traefik_service_requests_5xx:increase1h >= 5
         for: 2m
         labels:
           severity: critical

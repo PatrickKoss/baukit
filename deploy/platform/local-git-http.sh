@@ -164,7 +164,6 @@ platform_k3s_server_args() {
     "--kube-apiserver-arg=admission-control-config-file=$platform_k3s_config_mount/pod-security.yaml" \
     "--kube-apiserver-arg=audit-policy-file=$platform_k3s_config_mount/audit-policy.yaml" \
     "--kube-apiserver-arg=audit-log-path=$platform_k3s_audit_log" \
-    --kube-apiserver-arg=audit-log-maxage=7 \
     --kube-apiserver-arg=audit-log-maxbackup=3 \
     --kube-apiserver-arg=audit-log-maxsize=100 \
     "--kube-apiserver-arg=audit-webhook-config-file=$platform_k3s_config_mount/audit-webhook.yaml" \

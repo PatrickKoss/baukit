@@ -3,7 +3,7 @@
 ## Meaning
 
 More than 1% of one service's requests took longer than 0.5s in both the 1d and the 3d window, for an
-hour, with at least 100 requests in the 3d window. The latency SLO is 99% of requests under 0.5s, so
+hour, with at least 100 requests in the 3d window and 25 of them slow. The latency SLO is 99% of requests under 0.5s, so
 the 30-day latency budget runs out before the month ends. The target is the `le="0.5"` bucket of
 `http_request_duration_seconds`; products with another target change the bucket and the `0.01`
 divisor in the recording rules together.

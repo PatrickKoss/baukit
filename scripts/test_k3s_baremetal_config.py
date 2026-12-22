@@ -17,6 +17,8 @@ BAREMETAL = K3S / "baremetal"
 HELPER = PLATFORM / "local-git-http.sh"
 CONFIG_MOUNT = "/etc/baukit/k3s/"
 PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)\}")
+AUDIT_RETENTION_PREFIX = "audit-log-max"
+DOCUMENTED_AUDIT_MB_PER_DAY = 800
 KUBELET_DEFAULT_MAX_PODS = 110
 NODE_POD_RANGE = ipaddress.ip_network("10.42.0.0/24")
 EVICTION_SIGNALS = {
@@ -47,6 +49,23 @@ def local_helper(*functions: str) -> list[str]:
     return result.stdout.splitlines()
 
 
+def is_audit_retention(arg: str) -> bool:
+    return arg.startswith(AUDIT_RETENTION_PREFIX)
+
+
+def without_audit_retention(args: list[str]) -> list[str]:
+    return [arg for arg in args if not is_audit_retention(arg)]
+
+
+def audit_retention(args: list[str]) -> dict[str, int]:
+    pairs = (
+        arg.removeprefix(AUDIT_RETENTION_PREFIX).split("=", 1)
+        for arg in args
+        if is_audit_retention(arg)
+    )
+    return {name: int(value) for name, value in pairs}
+
+
 def load(name: str) -> dict[str, Any]:
     return yaml.safe_load((BAREMETAL / name).read_text())
 
@@ -71,7 +90,10 @@ class BaremetalK3sConfigTest(unittest.TestCase):
         apiserver = [
             arg.split("=", 1)[1] for arg in local if arg.startswith("--kube-apiserver-arg=")
         ]
-        self.assertEqual(config["kube-apiserver-arg"], apiserver)
+        self.assertEqual(
+            without_audit_retention(config["kube-apiserver-arg"]),
+            without_audit_retention(apiserver),
+        )
         disabled = [arg.split("=", 1)[1] for arg in local if arg.startswith("--disable=")]
         self.assertEqual(disabled, ["traefik", "gateway-api-crd"])
         self.assertEqual(config["disable"], disabled)
@@ -79,6 +101,18 @@ class BaremetalK3sConfigTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertIn(f"--{flag}", local)
                 self.assertIs(config[flag], True)
+
+    def test_the_audit_log_keeps_its_days_at_the_documented_rate(self) -> None:
+        retention = audit_retention(load("config.yaml")["kube-apiserver-arg"])
+        kept_mb = retention["backup"] * retention["size"]
+        self.assertGreaterEqual(kept_mb, retention["age"] * DOCUMENTED_AUDIT_MB_PER_DAY)
+
+    def test_the_local_audit_log_is_bounded_by_size_and_claims_no_days(self) -> None:
+        apiserver = [
+            arg.removeprefix("--kube-apiserver-arg=")
+            for arg in local_helper("platform_k3s_server_args")
+        ]
+        self.assertEqual(audit_retention(apiserver), {"backup": 3, "size": 100})
 
     def kubelet_args(self) -> dict[str, str]:
         return dict(arg.split("=", 1) for arg in load("config.yaml")["kubelet-arg"])

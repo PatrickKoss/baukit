@@ -427,7 +427,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 
 `slo.availability.objective` is the share of requests that must not answer 5xx. `slo.latency.objective` is the share that must finish within `slo.latency.target` seconds. The target has to be an `le` bound of `http_request_duration_seconds` as the service exports it, such as `"0.25"`. Each entry of `slo.routeClasses` adds a class with a `name`, a `routes` regex on the `route` label and its own `availability` or `latency`; a class without one takes the defaults. The `default` class covers every route.
 
-For each class the rule records `baukit:http_requests_5xx:slo_burn_rate<window>` and `baukit:http_request_latency:slo_burn_rate<window>` over 5m, 30m, 1h and 6h with an `slo_class` label. `BaukitSloAvailabilityBurnFast` and `BaukitSloLatencyBurnFast` page when the 5m and 1h windows both burn more than 14.4 times the budget. The `Slow` alerts warn on 30m and 6h above 6 times. Every alert needs 100 requests of the class in its long window and links the `slo-burn` runbook.
+For each class the rule records `baukit:http_requests_5xx:slo_burn_rate<window>` and `baukit:http_request_latency:slo_burn_rate<window>` over 5m, 30m, 1h and 6h with an `slo_class` label. `BaukitSloAvailabilityBurnFast` and `BaukitSloLatencyBurnFast` page when the 5m and 1h windows both burn more than 14.4 times the budget. The `Slow` alerts warn on 30m and 6h above 6 times. Every alert needs 100 requests of the class in its long window, 5 of them failed or slow, and links the `slo-burn` runbook.
 
 ```yaml
 slo:

@@ -3,7 +3,7 @@
 ## Meaning
 
 More than 1.44% of the requests Traefik routed to one service returned 5xx in both the 5m and the 1h
-window, with at least 100 requests in the last hour. That burns a 99.9% budget 14.4 times too fast.
+window, with at least 100 requests and 5 failures in the last hour. That burns a 99.9% budget 14.4 times too fast.
 Traefik counts its own 502 and 503 answers here, so this alert still fires when every pod of the
 service is down and the app's own `BaukitHighErrorBudgetBurnFast` has no data. The `backend` label is
 `<namespace>-<service>` for an HTTPRoute.

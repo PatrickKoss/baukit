@@ -173,8 +173,8 @@ ERROR and logs it with `tracing::error!`.
 
 ## Jump from a metric or a log line to its trace
 
-`TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of the duration
-histograms. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
+`TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of every
+histogram that has buckets. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
 with `Accept: application/openmetrics-text` gets lines such as
 `http_request_duration_seconds_bucket{...,le="0.25"} 4 # {trace_id="4bf9..."} 0.2 1764600000.123`.
 Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
@@ -199,6 +199,17 @@ label rules in section 2.5 of the telemetry spec: no paths, user ids, emails,
 tokens, error text or request ids, and every label's value set is known at build
 time.
 
+A histogram needs its buckets when telemetry starts, in every process that records it:
+
+```rust
+TelemetryBuilder::new(identity)
+    .histogram_buckets("shop_checkout_duration_seconds", &[0.1, 0.5, 1.0, 2.5, 10.0])
+```
+
+Without them Prometheus gets a summary with `quantile` labels, and `shop_checkout_duration_seconds_bucket`
+does not exist. Make every alert threshold one of the bounds. `init` fails for empty or unordered
+bounds and for a metric that already has buckets, which includes Baukit's own histograms.
+
 The generated `baukit-check.toml` already tells the check where to look:
 
 ```toml
@@ -214,7 +225,8 @@ product's crate name. With it, `baukit check observability` finds the name in ev
 `counter!`, `gauge!` and `histogram!` call under `backend/crates`. It fails when no
 dashboard panel and no alert uses a product metric, when the name breaks the suffix
 rules or lacks the prefix, and when the name is neither a string literal nor a
-string constant.
+string constant. It also fails when a query reads `_bucket` of a histogram that no
+`.histogram_buckets(..)` call under `backend/crates` names.
 
 ## Chart it and alert on it
 
@@ -265,8 +277,8 @@ The generated CI workflow runs `baukit check` with the `observability` rule in
 the same job as the other rules. It also has an `observability-lint` job that
 runs `deploy/observability/lint/check-metric-names.py` from the matching baukit
 tag, but only when `deploy/observability/product-metrics.txt` exists. That file
-lists product metric names one per line, with an optional `histogram` marker.
-See the rendered `docs/observability-lint.md` in your product for its format.
+lists product metric names one per line, with an optional `histogram` marker for
+histograms with registered buckets. See the rendered `docs/observability-lint.md` in your product for its format.
 `promtool check rules` and `promtool test rules` run in the product gate and
 need Docker.
 

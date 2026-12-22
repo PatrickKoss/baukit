@@ -28,7 +28,7 @@ telemetry.shutdown()?;
 
 | Item | What it is |
 |---|---|
-| `TelemetryBuilder` | `new(identity)`, then optional `filter`, `log_format`, `otlp_endpoint`, `sampling_ratio` and `sdk_disabled`, then `init()`. |
+| `TelemetryBuilder` | `new(identity)`, then optional `filter`, `log_format`, `otlp_endpoint`, `sampling_ratio`, `sdk_disabled` and `histogram_buckets`, then `init()`. |
 | `Telemetry` | `prometheus_handle()` for the `/metrics` text, `is_otel_sdk_disabled()` and `shutdown()`. |
 | `TelemetryError` | Why `init` or `shutdown` failed, such as `AlreadyInitialized` or `MissingOtlpEndpoint`. |
 | `record_credential_lifetime` | Reports from when until when a loaded certificate or token is valid. `BaukitCredentialExpiring` fires when less than 25% of that is left, or less than 5% of a lifetime under a day. |
@@ -89,7 +89,23 @@ The crate owns the recorder, so it owns bucket configuration. `HTTP_DURATION_BUC
 `DB_POOL_ACQUIRE_DURATION_BUCKETS`, and `WORKER_DURATION_BUCKETS` are exported for the crates that
 record those metrics. `baukit-http` and `baukit-ops` record through the `metrics` facade and never
 install a recorder of their own, which is what lets one process have one recorder with consistent
-buckets.
+buckets. The `mcp_*_duration_seconds` histograms use `HTTP_DURATION_BUCKETS`.
+
+A product registers its own histograms with `histogram_buckets`, once per metric and in every process
+that records it:
+
+```rust
+use baukit_telemetry::{ServiceIdentity, TelemetryBuilder};
+
+fn builder(identity: ServiceIdentity) -> TelemetryBuilder {
+    TelemetryBuilder::new(identity)
+        .histogram_buckets("shop_checkout_duration_seconds", &[0.1, 0.5, 1.0, 2.5, 10.0])
+}
+```
+
+A histogram without buckets is exposed as a summary with `quantile` labels, so it has no `_bucket` series
+for `histogram_quantile` or an alert. `init` returns `TelemetryError::InvalidHistogramBuckets` for bounds
+that are empty, unordered or infinite, and for a metric that already has buckets.
 
 ## Disabling the OpenTelemetry SDK
 
