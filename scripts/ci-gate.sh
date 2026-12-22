@@ -171,22 +171,31 @@ step_osv() {
   osv-scanner scan source --config osv-scanner.toml "$@"
   count checked $(($# / 2)) lockfiles
 }
+repository_files() {
+  git ls-files -z --cached --others --exclude-standard -- "$@" \
+    | python3 -c '
+import os, sys
+for name in sys.stdin.buffer.read().split(b"\0"):
+    if os.path.isfile(name):
+        sys.stdout.buffer.write(name + b"\0")
+'
+}
 # templates/ hold Jinja sources that generated products lint after rendering. Their Python
 # carries no Jinja, so python-lint also checks it with the products' ruff config.
-tracked_sources() {
-  git ls-files -z -- "$@" | grep -zvE '(^|/)(node_modules|target|vendor)/|^templates/'
+repository_sources() {
+  repository_files "$@" | grep -zvE '(^|/)(node_modules|target|vendor)/|^templates/'
 }
 step_python_lint() {
-  tracked_sources '*.py' | xargs -0 ruff check --force-exclude
-  tracked_sources '*.py' | xargs -0 ruff format --check --force-exclude
-  git ls-files -z -- 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
-  git ls-files -z -- 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
-  tracked_sources '*.py' | tr '\0' '\n' | count lines Python files
+  repository_sources '*.py' | xargs -0 ruff check --force-exclude
+  repository_sources '*.py' | xargs -0 ruff format --check --force-exclude
+  repository_files 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
+  repository_files 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
+  repository_sources '*.py' | tr '\0' '\n' | count lines Python files
   count files "Python template files" 'templates/*.py'
 }
 step_shell_lint() {
-  tracked_sources '*.sh' | xargs -0 shellcheck
-  tracked_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
+  repository_sources '*.sh' | xargs -0 shellcheck
+  repository_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
 }
 step_metric_names() {
   counted python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app

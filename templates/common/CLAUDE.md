@@ -54,7 +54,7 @@ sh scripts/quality-gate.sh
 
 The gate runs its lanes in parallel and splits `BAUKIT_GATE_CORES` (default `nproc`) across them. Before a merge, `sh scripts/quality-gate.sh --affected origin/main` runs the fast checks plus the steps `quality.affected` selects for the changed files. A change to a shared path such as a lockfile, `baukit.toml` or a migration runs the full gate. Tag Playwright tests `@logic` to run them on desktop Chromium only. [docs/quality-gate.md](docs/quality-gate.md) describes the lanes, caches, emulator settings and time budget.
 
-The strict gate checks local file links in committed Markdown under `README.md`, `CLAUDE.md`, `AGENTS.md`, and `docs/`. Before the first commit, it checks Markdown files present under those paths. It ignores external URLs and fragments. Pass a different list of repository-relative files or directories to `scripts/check-markdown-links.py` when product documentation lives elsewhere.
+The strict gate checks local file links in the Markdown under `README.md`, `CLAUDE.md`, `AGENTS.md`, and `docs/`, also in files that are not added to Git yet. It skips files that Git ignores. It ignores external URLs and fragments. Pass a different list of repository-relative files or directories to `scripts/check-markdown-links.py` when product documentation lives elsewhere.
 
 The strict runner requires the tools used by the enabled capabilities. Backend coverage needs `cargo-llvm-cov`, `cargo-nextest`, and Docker. Browser checks need the Playwright Chromium and WebKit binaries. Native checks need the Android SDK and Java 25. The iOS check prebuilds the native project and bundles JavaScript on Linux. It does not compile Objective-C or Swift.
 
