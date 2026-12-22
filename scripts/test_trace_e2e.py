@@ -416,10 +416,10 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertEqual(len(self.tools.calls()), 1)
 
-    def override(self, scenario: str) -> str:
+    def override(self, scenario: str, services: tuple[str, ...] = TRACED) -> str:
         fixture = self.tools.root / "tvp-app"
         fixture.mkdir(exist_ok=True)
-        write_compose(fixture)
+        write_compose(fixture, services)
         out = self.tools.root / f"out-{scenario}"
         env = self.tools.env(TRACE_E2E_PROJECT="tvp-e2e")
         code, output = run("run", str(fixture), str(out), scenario, env=env)
@@ -454,6 +454,14 @@ class TraceE2ePlatformTest(unittest.TestCase):
     def test_postgres_takes_a_free_loopback_port_instead_of_the_fixture_port(self) -> None:
         postgres = self.override("two-workers").split("  postgres:")[1]
         self.assertIn("ports: !override\n      - 127.0.0.1::5432\n", postgres)
+
+    def test_keycloak_gets_more_probes_than_the_generated_health_check(self) -> None:
+        self.assertNotIn("keycloak", self.override("two-workers"))
+        services = ("keycloak", *TRACED)
+        self.assertIn(
+            "  keycloak:\n    healthcheck:\n      retries: 150\n",
+            self.override("two-workers", services),
+        )
 
 
 class TraceE2eImagesTest(unittest.TestCase):
@@ -610,6 +618,7 @@ case "$*" in
     echo "releasing the held refresh answer"
     ;;
   *" --profile peer logs "*) printf '%s\n' "${FAKE_SERVICE_LOG:-}" ;;
+  *" up -d --wait "*) [ -z "${FAKE_UP_FAILS:-}" ] || exit 1 ;;
   *" run --rm trace-export")
     write_events() {
       for event in $2; do printf '{"model":"%s","event":"%s"}\n' "$1" "$event"; done
@@ -878,6 +887,16 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         kept = list(self.tools.root.glob("**/test-results/spec/trace.zip"))
         self.assertEqual(len(kept), 2, kept)
         self.assertEqual(len(list(self.tools.root.glob("**/services.log"))), 1)
+
+    def test_services_that_do_not_start_leave_their_logs_and_no_older_report(self) -> None:
+        old = self.tools.root / "out/test-results"
+        old.mkdir(parents=True)
+        code, output = self.gate(
+            TRACED, "", FAKE_UP_FAILS="1", FAKE_SERVICE_LOG="keycloak-1 | still starting"
+        )
+        self.assertEqual(code, 2, output)
+        self.assertIn("still starting", (self.tools.root / "out/services.log").read_text())
+        self.assertFalse(old.exists())
 
 
 if __name__ == "__main__":

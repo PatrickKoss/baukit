@@ -60,6 +60,8 @@ EXIT_REJECTED=4
 EXIT_NOT_REJECTED=5
 WAIT_SECONDS=120
 KILL_ATTEMPTS=40
+# Keycloak needs 125 s with half a core. The generated check gives up after about 80 s.
+KEYCLOAK_HEALTH_RETRIES=150
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
@@ -517,7 +519,7 @@ prepare_variant() {
 
 prepare() {
   local services service
-  rm -rf "$TRACES" "$FAULT" "$PULLS" "$LABELS"
+  rm -rf "$TRACES" "$FAULT" "$PULLS" "$LABELS" "$OUT/services.log" "$OUT/test-results"
   mkdir -p "$TRACES"
   : >"$HUB_ERRORS"
   : >"$PULLS"
@@ -544,6 +546,7 @@ prepare() {
       [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
     printf '  postgres:\n    ports: !override\n      - 127.0.0.1::5432\n'
+    ! has_auth || printf '  keycloak:\n    healthcheck:\n      retries: %s\n' "$KEYCLOAK_HEALTH_RETRIES"
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
     [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
     [ "$SCENARIO" != membership-cache ] || membership_hub_service
@@ -565,7 +568,7 @@ prepare() {
   services=$(started_services)
   mapfile -t started <<<"$services"
   compose up -d --wait "${started[@]}" >"$OUT/up.log" 2>&1 \
-    || { tail -20 "$OUT/up.log" >&2; compose logs --no-color trace-api >"$OUT/api.log" 2>&1; tail -20 "$OUT/api.log" >&2; exit 2; }
+    || { tail -20 "$OUT/up.log" >&2; keep_service_logs; echo "the logs of every service are in $OUT/services.log" >&2; exit 2; }
 }
 
 enqueue() {
@@ -1245,9 +1248,11 @@ scenario_refresh_cancel() {
   return "$status"
 }
 
+keep_service_logs() { compose --profile peer logs --no-color --timestamps >"$OUT/services.log" 2>&1 || true; }
+
 # The next run replaces the services and the Playwright report of a failed scenario.
 keep_evidence() {
-  compose logs --no-color --timestamps >"$OUT/services.log" 2>&1 || true
+  keep_service_logs
   [ ! -d "$FIXTURE/web/test-results" ] || cp -R "$FIXTURE/web/test-results" "$OUT/test-results"
 }
 

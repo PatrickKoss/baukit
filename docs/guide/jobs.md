@@ -566,7 +566,9 @@ exit 4. The scenario records its fault apart from its later checks, which a reve
 shows the record as `fault=`. A signal ends the run with 128 plus its number, after it ended its commands
 and removed its containers.
 
-A failed scenario leaves the service logs and the Playwright report in `OUT`.
+A failed scenario leaves the service logs and the Playwright report in `OUT`. Services that do
+not start leave their logs in `OUT/services.log`. Keycloak gets 150 health probes instead of the generated
+30, because on a busy host it needs more than the 80 s those take.
 
 The browser of `stack`, `refresh-cancel` and `delete-during-sync` runs in its own network namespace, and
 `scripts/loopback_relay.py` carries the API and Keycloak ports into it. On the host network Chromium aborts
