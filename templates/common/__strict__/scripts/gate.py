@@ -838,7 +838,7 @@ def protected_spec_violations(spec_directory: Path) -> list[str]:
 
 def changed_files(base: str) -> list[str]:
     merge_base = git("merge-base", base, "HEAD") or base
-    tracked = git("diff", "--name-only", merge_base).splitlines()
+    tracked = git("diff", "--name-only", "--no-renames", merge_base).splitlines()
     untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
     return sorted(set(tracked) | set(untracked))
 

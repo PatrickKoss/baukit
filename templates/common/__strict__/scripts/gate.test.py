@@ -220,6 +220,52 @@ class MatcherTests(unittest.TestCase):
             self.assertIn(expected, paths)
 
 
+class ChangedFileTests(unittest.TestCase):
+    def git(self, *arguments):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+        )
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        self.git("init", "-q", "-b", "main")
+        source = self.root / "backend/crates/domain/src/money.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("pub fn total(items: &[u64]) -> u64 {\n    items.iter().sum()\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("checkout", "-qb", "branch")
+
+    def move(self, target):
+        (self.root / target).parent.mkdir(parents=True, exist_ok=True)
+        self.git("mv", "backend/crates/domain/src/money.rs", target)
+        return gate.changed_files("main")
+
+    def test_a_file_moved_out_of_a_crate_selects_the_lane_it_left(self):
+        for commit in (False, True):
+            with self.subTest(commit=commit):
+                changed = self.move("docs/money.rs")
+                if commit:
+                    self.git("commit", "-qm", "move")
+                    changed = gate.changed_files("main")
+                self.assertEqual(changed, ["backend/crates/domain/src/money.rs", "docs/money.rs"])
+                self.assertEqual(gate.select(changed, AFFECTED, SHARED).tokens, {"backend"})
+                if not commit:
+                    self.git("reset", "-q", "--hard")
+
+    def test_a_file_moved_between_crates_selects_both(self):
+        changed = self.move("backend/crates/api/src/money.rs")
+        members = {"domain": "backend/crates/domain", "api": "backend/crates/api"}
+        self.assertEqual(gate.affected_packages(changed, "backend", members, {}), ["api", "domain"])
+
+
 class StepTableTests(unittest.TestCase):
     def test_rejects_unknown_dependencies_and_modes(self):
         with self.assertRaises(ValueError):
