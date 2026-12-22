@@ -103,7 +103,8 @@ def fake_emulator(test, avd, port):
     alive = Path(f"{test.events}.alive-{port}")
     alive.touch()
     loop = 'while [ -e "$0" ]; do sleep 0.05; done'
-    emulator = start_process(["sh", "-c", loop, str(alive), "-avd", avd, "-port", str(port), "-x"])
+    command = ["sh", "-c", loop, str(alive), "-avd", avd, "-port", str(port), "-x"]
+    emulator = start_process(command, env=test.environment)
     test.addCleanup(emulator.wait)
     test.addCleanup(emulator.kill)
     return emulator

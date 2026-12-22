@@ -105,7 +105,8 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(relayed.read_text().strip(), str(self.sdk / "emulator/emulator"))
 
     def long_lived_emulator(self, avd):
-        emulator = start_process(["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", avd])
+        command = ["sh", "-c", "while :; do sleep 0.1; done", "sh", "-avd", avd]
+        emulator = start_process(command, env=self.environment)
         self.addCleanup(emulator.wait)
         self.addCleanup(emulator.kill)
         (self.state / "android-emulator-5556.pid").write_text(f"{emulator.pid}\n")
