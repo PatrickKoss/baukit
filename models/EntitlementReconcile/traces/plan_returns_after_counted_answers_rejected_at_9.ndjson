@@ -1,0 +1,16 @@
+{"v":1,"model":"EntitlementReconcile","seq":1,"clock":1,"node":"q1","event":"Pull","args":{"request":"q1"},"state":{"rev":1,"tier":"paid"}}
+{"v":1,"model":"EntitlementReconcile","seq":2,"clock":2,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":1,"tier":"paid"}}
+{"v":1,"model":"EntitlementReconcile","seq":3,"clock":3,"node":"hub","event":"SetActive","args":{"active":false},"state":{}}
+{"v":1,"model":"EntitlementReconcile","seq":4,"clock":4,"node":"clock","event":"Tick","args":{},"state":{"now":1}}
+{"v":1,"model":"EntitlementReconcile","seq":5,"clock":5,"node":"q1","event":"Pull","args":{"request":"q1"},"state":{"rev":0,"tier":"none"}}
+{"v":1,"model":"EntitlementReconcile","seq":6,"clock":6,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":2,"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":7,"clock":7,"node":"clock","event":"Tick","args":{},"state":{"now":2}}
+{"v":1,"model":"EntitlementReconcile","seq":8,"clock":8,"node":"q1","event":"Pull","args":{"request":"q1"},"state":{"rev":0,"tier":"none"}}
+{"v":1,"model":"EntitlementReconcile","seq":9,"clock":9,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":3,"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":10,"clock":10,"node":"clock","event":"Tick","args":{},"state":{"now":3}}
+{"v":1,"model":"EntitlementReconcile","seq":11,"clock":11,"node":"q1","event":"Pull","args":{"request":"q1"},"state":{"rev":0,"tier":"none"}}
+{"v":1,"model":"EntitlementReconcile","seq":12,"clock":12,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":4,"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":13,"clock":13,"node":"hub","event":"SetActive","args":{"active":true},"state":{}}
+{"v":1,"model":"EntitlementReconcile","seq":14,"clock":14,"node":"clock","event":"Tick","args":{},"state":{"now":4}}
+{"v":1,"model":"EntitlementReconcile","seq":15,"clock":15,"node":"q1","event":"Pull","args":{"request":"q1"},"state":{"rev":1,"tier":"paid"}}
+{"v":1,"model":"EntitlementReconcile","seq":16,"clock":16,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":1,"tier":"paid"}}

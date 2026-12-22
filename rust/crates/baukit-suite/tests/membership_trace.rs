@@ -360,7 +360,7 @@ impl<P: AccountPlan + 'static> Machine<'_, P> {
         Ok(())
     }
 
-    async fn change_organization(&mut self) {
+    async fn change_organization(&self) {
         let rev = self.organization.fetch_add(1, Ordering::SeqCst) + 1;
         trace_event!(self.sink, model: MODEL, node: "hub", event: "ChangeOrganization",
             args: {}, state: { rev: rev });
