@@ -33,7 +33,7 @@ def await_true(test, condition, message):
 
 def sleeper(test, *arguments, cwd=None):
     process = start_process(
-        ["sh", "-c", "while :; do sleep 0.2; done", "sleeper", *arguments], cwd=cwd
+        [sys.executable, "-c", "import time; time.sleep(600)", *arguments], cwd=cwd
     )
     test.addCleanup(process.wait)
     test.addCleanup(process.kill)
