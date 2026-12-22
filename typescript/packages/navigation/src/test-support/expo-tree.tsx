@@ -1,5 +1,5 @@
 import { Stack, Tabs, useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
-import type { ComponentType } from 'react';
+import { createContext, useContext, useMemo, useState, type ComponentType } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
 import {
@@ -27,6 +27,13 @@ const HREFS = [
   '/help',
 ] as const;
 
+interface Session {
+  readonly account: string | undefined;
+  readonly setAccount: (account: string | undefined) => void;
+}
+
+const SessionContext = createContext<Session>({ account: undefined, setAccount: () => undefined });
+
 function Press({ name, onPress }: { readonly name: string; readonly onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={onPress}>
@@ -49,10 +56,12 @@ function Screen({ name, parent = '/' }: { readonly name: string; readonly parent
   const router = useRouter();
   const goBack = useGoBack(parent);
   const goUp = useGoUp(parent);
+  const { account, setAccount } = useContext(SessionContext);
   return (
     <View>
       <Text accessibilityRole="header">{name}</Text>
       <Address />
+      <Text testID="account">{account}</Text>
       <TextInput accessibilityLabel="Note" />
       <Press name="Back" onPress={goBack} />
       <Press name="Up" onPress={goUp} />
@@ -60,6 +69,18 @@ function Screen({ name, parent = '/' }: { readonly name: string; readonly parent
         name="Filter q=1"
         onPress={() => {
           router.setParams({ q: '1' });
+        }}
+      />
+      <Press
+        name="Open plans of the account"
+        onPress={() => {
+          router.navigate({ pathname: '/plans', params: { q: account, note: ['private'] } });
+        }}
+      />
+      <Press
+        name="Sign out"
+        onPress={() => {
+          setAccount(undefined);
         }}
       />
       {HREFS.map((href) => (
@@ -107,8 +128,38 @@ const openOrders: Href = { pathname: '/orders', params: { filter: 'open' } };
 const hiddenHeader = { headerShown: false };
 
 function RootLayout() {
+  const [account, setAccount] = useState<string | undefined>(
+    () => ('sessionStorage' in globalThis ? sessionStorage.getItem('account') : null) ?? 'ada',
+  );
+  const session = useMemo(() => ({ account, setAccount }), [account]);
   useWebHistorySnapshot();
-  return <Stack screenOptions={hiddenHeader} />;
+  return (
+    <SessionContext value={session}>
+      <Stack screenOptions={hiddenHeader}>
+        <Stack.Protected guard={account === undefined}>
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+        <Stack.Protected guard={account !== undefined}>
+          <Stack.Screen name="(tabs)" />
+        </Stack.Protected>
+      </Stack>
+    </SessionContext>
+  );
+}
+
+function SignIn() {
+  const { setAccount } = useContext(SessionContext);
+  return (
+    <View>
+      <Text accessibilityRole="header">Sign in</Text>
+      <Press
+        name="Sign in as bob"
+        onPress={() => {
+          setAccount('bob');
+        }}
+      />
+    </View>
+  );
 }
 
 const TabLayout = () => (
@@ -150,6 +201,7 @@ const routes: Record<string, { default: ComponentType; unstable_settings?: objec
   './(tabs)/orders/receipt.tsx': { default: () => <Screen name="Receipt" parent={openOrders} /> },
   './(tabs)/orders/gift.tsx': { default: () => <Screen name="Gift" parent="/library" /> },
   './(tabs)/plans.tsx': { default: Plans },
+  './sign-in.tsx': { default: SignIn },
   './settings.tsx': { default: () => <Screen name="Settings" /> },
   './help.tsx': { default: () => <Screen name="Help" parent="/library" /> },
 };

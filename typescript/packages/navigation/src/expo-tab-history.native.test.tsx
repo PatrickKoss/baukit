@@ -197,3 +197,27 @@ describe('fullTabHistory on native, on a walk through several screens', () => {
     expect(router.canGoBack()).toBe(false);
   });
 });
+
+/** Every entry of the tab history and every open screen, with the parameters of each. */
+const everythingHeld = () => JSON.stringify(store.navigationRef.getRootState());
+
+describe('fullTabHistory on native, when another account signs in', () => {
+  it('holds no screen and no parameter of the account before', async () => {
+    await start('/library', 'Library');
+    await press('Open /library/7', 'Item 7');
+    await press('Open plans of the account', 'Plans qada');
+    await press('Replace with /library/8', 'Item 8');
+    await press('Open plans of the account', 'Plans qada');
+    expect(everythingHeld()).toContain('ada');
+    await press('Sign out', 'Sign in');
+    await press('Sign in as bob', 'Today');
+    expect(everythingHeld()).not.toMatch(/ada|private|"id"/);
+    expect(router.canGoBack()).toBe(false);
+
+    await press('Open /plans', 'Plans');
+    await press('Open /library', 'Library');
+    await press('Back', 'Plans');
+    await press('Back', 'Today');
+    expect(router.canGoBack()).toBe(false);
+  });
+});
