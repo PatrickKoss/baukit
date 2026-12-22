@@ -110,6 +110,12 @@ crates and packages your product uses.
 14. Every product: copy `scripts/process_runner.py` and `scripts/process_runner.test.py` from a fresh render. A program
     that runs out of time now ends with everything it started. Start a program that has to outlive its caller with
     `start_new_session=True`.
+15. Mobile products without sign-in, and apps that copied `usePreferenceActions` from `mobile/src/app-shell.tsx` to
+    store the analytics choice on the device: a refusal now stops analytics before the app saves it. It stays
+    stopped for the session when the save fails, also after another setting changes or a sync writes the
+    preferences. Copy `mobile/src/app-shell.tsx` and `mobile/src/app-shell-refusal.test.tsx` from a fresh render.
+    If you changed the file, take over `createDeviceConsent` and its calls in `usePreferenceRuntime` and
+    `usePreferenceActions`. Products that pass `accountConsent` to `AppShell` behave as before.
 
 ## Upgrading to 0.51.4
 

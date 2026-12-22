@@ -343,6 +343,7 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 - A refusal applies at once. The device keeps it for that account until the API has it.
 - A refusal made before sign-in, or before the API confirmed the account, stays on the device through reload and sign-out. The next confirmed account gets it. A grant made before sign-in is not sent, so the app asks again.
 - After a policy change the app asks again and never resends the old answer.
+- An app that also stores the choice in its own settings calls `choose` for a refusal first and saves after. If the app closes in between, a refusal that waits for the save is lost. A grant can come after the save.
 
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
 `loading` is true until the first read of a signed-in account's choice ends. Show a loading text instead of `state` until then, and a retry that calls `refresh()` for `not_saved`.
