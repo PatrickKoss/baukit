@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import test_android_qa as qa
 from process_runner import run_process, start_process
@@ -62,7 +63,10 @@ SIGTERM_WAIT_SECONDS = 15
 
 
 class BrokerTestCase(unittest.TestCase):
-    setUp = qa.AndroidQaTests.setUp
+    def setUp(self):
+        qa.AndroidQaTests.setUp(self)
+        self.environment["BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS"] = "2"
+
     executable = qa.AndroidQaTests.executable
     run_script = qa.AndroidQaTests.run_script
     prepare_start = qa.AndroidQaTests.prepare_start
@@ -154,6 +158,14 @@ class AndroidBrokerTests(BrokerTestCase):
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.assertIn("emu kill", self.events.read_text())
         self.assertFalse((self.state / "android-local").exists())
+
+    def test_a_host_that_got_busy_counts_as_no_capacity(self):
+        result = self.start(LEASE_STATUS="75")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("(pruefstand lease ended with status 75)", result.stderr)
+
+    def test_a_host_that_got_busy_boots_local_emulators(self):
+        self.fall_back(LEASE_STATUS="75")
 
     def test_no_capacity_boots_local_emulators_when_avds_are_installed(self):
         self.fall_back(LEASE_STATUS="3")
@@ -248,6 +260,21 @@ class ForwardingBrokerTests(BrokerTestCase):
         self.assertIn("the device broker had no 2 free emulators within 10m", result.stderr)
         self.assertIn("BAUKIT_QA_DEVICE_PORT_FORWARD=k3d-lab", result.stderr)
         self.assertNotIn("install -r", self.events.read_text())
+
+    def test_a_lease_that_ends_during_the_boot_ends_the_wait_for_its_device(self):
+        ending = FAKE_FORWARDING_PRUEFSTAND.replace(
+            'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done', "sleep 0.5; exit 75"
+        )
+        self.assertNotEqual(ending, FAKE_FORWARDING_PRUEFSTAND)
+        started = time.monotonic()
+        with patch(f"{__name__}.FAKE_FORWARDING_PRUEFSTAND", ending):
+            result = self.start(
+                FAILURE="not-booted",
+                BAUKIT_QA_BOOT_TIMEOUT_SECONDS=str(qa.HANG_WATCHDOG_SECONDS),
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("of 127.0.0.1:41001 exited before 127.0.0.1:41001 booted", result.stderr)
+        self.assertLess(time.monotonic() - started, qa.HANG_WATCHDOG_SECONDS)
 
     def test_a_dead_owner_terminates_the_lease(self):
         owner = start_process([sys.executable, "-c", "import time; time.sleep(1)"])

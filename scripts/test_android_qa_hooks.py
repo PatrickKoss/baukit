@@ -100,7 +100,7 @@ class AndroidQaHookTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
-            "qa: last idle probe: systemui pid 321, mCurrentFocus=Window{8dbc30a u0"
+            "qa: last idle probe: systemui pid 321 answers, mCurrentFocus=Window{8dbc30a u0"
             " Application Not Responding: com.android.systemui}",
             result.stderr,
         )

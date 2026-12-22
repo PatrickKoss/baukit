@@ -91,7 +91,6 @@ fi
 cd "$mobile_dir"
 
 evidence_dir=""
-logcat_pids=()
 logcat_start_seconds=10
 ios_run_started="$state_dir/ios-run-started"
 ios_crash_reports="$HOME/Library/Logs/DiagnosticReports"
@@ -119,7 +118,6 @@ start_device_evidence() {
     python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" logcat -c || true
     : > "$evidence_dir/$device.logcat"
     "$adb" -s "$device" logcat -v threadtime >> "$evidence_dir/$device.logcat" 2>&1 &
-    logcat_pids+=("$!")
     await_logcat "$device"
     python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell pidof "$app_id" \
       > "$evidence_dir/$device.pids" || true
@@ -154,7 +152,7 @@ check_app_logs() {
 finish_device_evidence() {
   local status="$1" pid device
   [[ -n "$evidence_dir" ]] || return "$status"
-  for pid in "${logcat_pids[@]}"; do
+  for pid in $(jobs -p); do
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
@@ -171,6 +169,7 @@ finish_device_evidence() {
     }
   done
   rm -rf "$evidence_dir"
+  evidence_dir=""
   return "$status"
 }
 
@@ -182,10 +181,10 @@ check_ios_crashes() {
 }
 
 finish_run() {
-  local status=$?
-  trap - EXIT
+  local status="$1"
   finish_device_evidence "$status" || status=$?
   check_ios_crashes || ((status != 0)) || status=1
+  trap - EXIT
   exit "$status"
 }
 
@@ -193,13 +192,14 @@ warm_keyboards() {
   local device
   [[ "$platform" == android ]] || return 0
   for device in "${devices[@]}"; do
-    qa_warm_keyboard "$device" || fail_device "$device" "$?" || return
+    qa_warm_keyboard "$device" || fail_device "$device" "$?" || return "$?"
   done
 }
 
-trap finish_run EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
+trap 'finish_run "$?"' EXIT
+trap 'finish_run 129' HUP
+trap 'finish_run 130' INT
+trap 'finish_run 143' TERM
 start_device_evidence
 warm_keyboards
 
@@ -270,7 +270,7 @@ progress() {
 stall_window() {
   local label="$1" declared milliseconds where seconds window
   shift
-  declared="$(python3 "$mobile_dir/scripts/qa/maestro-waits.py" "$@")" || return
+  declared="$(python3 "$mobile_dir/scripts/qa/maestro-waits.py" "$@")" || return "$?"
   milliseconds="${declared%%$'\t'*}"
   where="${declared#*$'\t'}"
   seconds=$(((milliseconds + 999) / 1000))
@@ -684,7 +684,7 @@ run_device_flows() {
 run_hooked_flows() {
   local index pid status=0 pids=() all_flows
   mapfile -t all_flows < <(hooked_flows)
-  select_tagged_flows "${all_flows[@]}" > /dev/null || return
+  select_tagged_flows "${all_flows[@]}" > /dev/null || return "$?"
   for index in "${!devices[@]}"; do
     run_device_flows "$index" "$debug_dir" &
     pids+=("$!")

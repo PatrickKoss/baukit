@@ -55,6 +55,10 @@ MAESTRO_LISTING = (
     "Maestro reports every Android device as not connected while any adb transport is not ready"
 )
 SYSTEMUI = "com.android.systemui"
+SYSTEMUI_SERVICE = "com.android.systemui/.keyguard.KeyguardService"
+SERVICE_DUMP_FAILURES = ("Failure while dumping", "Got a RemoteException", "(not running)")
+ACCEPTED_ANR_PROPERTY = "debug.baukit.qa.accepted_anr"
+ANR_TIME = "ANR time:"
 ANR_DIALOG = "Not Responding"
 CLOSE_SYSTEM_DIALOGS = "android.intent.action.CLOSE_SYSTEM_DIALOGS"
 SETTINGS_SEARCH = "android.settings.APP_SEARCH_SETTINGS"
@@ -117,7 +121,7 @@ def wait_for_boot(
         except subprocess.TimeoutExpired:
             print("qa: Android boot probe timed out", file=sys.stderr)
         if exited:
-            print(f"qa: emulator process {pid} exited before {serial} booted", file=sys.stderr)
+            print(f"qa: process {pid} of {serial} exited before {serial} booted", file=sys.stderr)
             return 1
         time.sleep(min(poll_interval(), max(0, deadline - time.monotonic())))
     return 124
@@ -211,6 +215,7 @@ def shell(adb: str, serial: str, timeout: float, *command: str) -> str | None:
 class IdleProbe:
     pid: str = ""
     focus: str = ""
+    answers: bool = False
 
     @property
     def anr_dialog(self) -> bool:
@@ -219,17 +224,32 @@ class IdleProbe:
     @property
     def idle(self) -> bool:
         focused = bool(self.focus) and "null" not in self.focus
-        return bool(self.pid) and focused and not self.anr_dialog
+        return bool(self.pid) and focused and not self.anr_dialog and self.answers
 
     def describe(self) -> str:
-        return f"systemui pid {self.pid or 'none'}, {self.focus or 'no mCurrentFocus line'}"
+        answer = "answers" if self.answers else "does not answer"
+        focus = self.focus or "no mCurrentFocus line"
+        return f"systemui pid {self.pid or 'none'} {answer}, {focus}"
+
+
+def systemui_answers(adb: str, serial: str, timeout: float) -> bool:
+    """Whether the main thread of the system UI runs what others ask of it.
+
+    Android dumps a service on the main thread of its process and gives up after 5 s. An app that
+    does not answer for 20 s gets an ANR, but its process, its window and `sys.boot_completed`
+    look the same before.
+    """
+    dump = shell(adb, serial, timeout, "dumpsys", "activity", "service", SYSTEMUI_SERVICE) or ""
+    return f"SERVICE {SYSTEMUI_SERVICE}" in dump and not any(
+        failure in dump for failure in SERVICE_DUMP_FAILURES
+    )
 
 
 def systemui_idle_probe(adb: str, serial: str, timeout: float) -> IdleProbe:
     pid = (shell(adb, serial, timeout, "pidof", SYSTEMUI) or "").strip()
     windows = shell(adb, serial, timeout, "dumpsys", "window", "displays") or ""
     focus = next((line.strip() for line in windows.splitlines() if "mCurrentFocus=" in line), "")
-    return IdleProbe(pid, focus)
+    return IdleProbe(pid, focus, systemui_answers(adb, serial, timeout))
 
 
 def close_anr_dialog(adb: str, serial: str, timeout: float, probe: IdleProbe) -> None:
@@ -416,7 +436,9 @@ def settle(
 def snapshot_name(config: Path, sdk_root: Path, schema: str, *emulator_args: str) -> str:
     """Name the snapshot after everything the saved guest depends on.
 
-    `emulator_args` are the launch arguments that change the guest, such as `-memory 2048`.
+    `emulator_args` are the launch arguments that change the guest, such as `-memory 2048`. The
+    emulator compares its own list of hardware settings with the saved one, and an update can
+    change that list, so its version counts as well.
     """
     settings = {}
     for line in (config.read_text() if config.is_file() else "").splitlines():
@@ -424,11 +446,11 @@ def snapshot_name(config: Path, sdk_root: Path, schema: str, *emulator_args: str
         if separator:
             settings[key.strip()] = value.strip()
     image = settings.get("image.sysdir.1", "").strip("/")
-    properties = sdk_root / image / "source.properties"
     digest = hashlib.sha256()
     for part in (
         image,
-        properties.read_text() if properties.is_file() else "",
+        read_optional(sdk_root / image / "source.properties") or "",
+        read_optional(sdk_root / "emulator/source.properties") or "",
         *sorted(
             f"{key}={value}"
             for key, value in settings.items()
@@ -802,6 +824,14 @@ def wait_for_stop(
     return 124
 
 
+@dataclass(frozen=True)
+class Health:
+    status: int
+    lines: list[str]
+    only_anrs: bool = False
+    last_anr: str = ""
+
+
 def health_result(status: int, serial: str, lines: list[str], report: Path | None) -> int:
     if status:
         print("\n".join(lines), file=sys.stderr)
@@ -827,7 +857,7 @@ def anr_details(adb: str, serial: str, timeout: float) -> tuple[list[str], set[s
         return ["qa: Android ANR diagnostics timed out"], set()
     if result.returncode != 0:
         return [f"qa: Android ANR diagnostics failed: exit {result.returncode}"], set()
-    prefixes = ("ANR time:", "ANR in ", "PID:", "Reason:", "ErrorId:", "Frozen:")
+    prefixes = (ANR_TIME, "ANR in ", "PID:", "Reason:", "ErrorId:", "Frozen:")
     lines = [line for line in result.stdout.splitlines() if line.strip().startswith(prefixes)]
     packages = {
         package
@@ -838,7 +868,59 @@ def anr_details(adb: str, serial: str, timeout: float) -> tuple[list[str], set[s
     return lines, packages
 
 
+def anr_token(details: list[str]) -> str:
+    """The time of the last ANR in a form that fits into a system property, empty without one."""
+    line = next((line.strip() for line in details if line.strip().startswith(ANR_TIME)), "")
+    return re.sub(r"\W+", "-", line.removeprefix(ANR_TIME)).strip("-")
+
+
+def anr_was_accepted(adb: str, serial: str, timeout: float, details: list[str]) -> bool:
+    token = anr_token(details)
+    accepted = token and shell(adb, serial, timeout, "getprop", ACCEPTED_ANR_PROPERTY)
+    return bool(accepted) and accepted.strip() == token
+
+
 def check_health(adb: str, serial: str, timeout: float, report: Path | None = None) -> int:
+    health = read_health(adb, serial, timeout)
+    return health_result(health.status, serial, health.lines, report)
+
+
+def wait_until_ready(
+    adb: str, serial: str, probe_timeout: float, idle_timeout: float, report: Path | None = None
+) -> int:
+    """Waits until the system UI answers, within the idle limit, and closes the boot's records.
+
+    Android still starts its services after `sys.boot_completed`. An ANR from that time says that
+    the boot was slow. It fails nothing once the system UI answers, and later health checks do not
+    see it. A crash still fails.
+    """
+    waited = wait_for_idle(adb, serial, probe_timeout, idle_timeout)
+    health = read_health(adb, serial, probe_timeout)
+    if waited:
+        unready = f"qa: the system UI of {serial} was not ready after {idle_timeout:g} s"
+        return health_result(waited, serial, [unready, *health.lines], report)
+    if not health.only_anrs:
+        return health_result(health.status, serial, health.lines, report)
+    if not accept_anrs(adb, serial, probe_timeout, health):
+        print(f"qa: could not clear the ANRs of the boot of {serial}", file=sys.stderr)
+        return health_result(1, serial, health.lines, report)
+    print(
+        f"qa: {serial} recovered from an ANR during its boot, which does not count against the run",
+        file=sys.stderr,
+    )
+    print("\n".join(health.lines), file=sys.stderr)
+    return health_result(0, serial, health.lines, report)
+
+
+def accept_anrs(adb: str, serial: str, timeout: float, health: Health) -> bool:
+    """`logcat -c` does not touch the record that `dumpsys activity lastanr` keeps for hours."""
+    token = health.last_anr
+    if token and shell(adb, serial, timeout, "setprop", ACCEPTED_ANR_PROPERTY, token) is None:
+        return False
+    return shell(adb, serial, timeout, "logcat", "-b", "events", "-c") is not None
+
+
+def read_health(adb: str, serial: str, timeout: float) -> Health:
     try:
         result = run_command(
             [adb, "-s", serial, "logcat", "-d", "-b", "events", "-s", "am_anr", "am_crash"],
@@ -847,13 +929,12 @@ def check_health(adb: str, serial: str, timeout: float, report: Path | None = No
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return health_result(124, serial, ["qa: Android system health probe timed out"], report)
+        return Health(124, ["qa: Android system health probe timed out"])
     if result.returncode != 0:
-        return health_result(
-            result.returncode, serial, ["qa: Android system health probe failed"], report
-        )
+        return Health(result.returncode, ["qa: Android system health probe failed"])
     evidence = []
     anr_packages = set()
+    crashed = False
     for line in result.stdout.splitlines():
         fields = line.partition("[")[2].split(",")
         if len(fields) >= MIN_EVENT_FIELDS and fields[2].strip() in CRITICAL_PACKAGES:
@@ -861,7 +942,11 @@ def check_health(adb: str, serial: str, timeout: float, report: Path | None = No
             evidence.extend((f"qa: Android system process is unhealthy: {package}", line))
             if "am_anr" in line:
                 anr_packages.add(package)
+            else:
+                crashed = True
     details, dumpsys_packages = anr_details(adb, serial, timeout)
+    if dumpsys_packages and anr_was_accepted(adb, serial, timeout, details):
+        details, dumpsys_packages = [], set()
     if anr_packages and not anr_packages & dumpsys_packages:
         evidence.append(
             "qa: logcat am_anr shows the ANR above; dumpsys lastanr has no record of it"
@@ -870,7 +955,8 @@ def check_health(adb: str, serial: str, timeout: float, report: Path | None = No
         evidence.append(f"qa: dumpsys lastanr reports an ANR in {package}")
     if dumpsys_packages or (anr_packages and details[:1] and details[0].startswith("qa: ")):
         evidence.extend(details)
-    return health_result(int(bool(evidence)), serial, evidence, report)
+    only_anrs = bool(evidence) and not crashed
+    return Health(int(bool(evidence)), evidence, only_anrs, anr_token(details))
 
 
 def timed_mode(name: str, setting: str, default: float, action):
@@ -887,6 +973,16 @@ def wifi_summary(status: str) -> str:
 def check_health_mode(probe_timeout: float) -> int:
     report = Path(sys.argv[4]) if len(sys.argv) > HEALTH_BASE_ARGUMENTS else None
     return check_health(sys.argv[2], sys.argv[3], probe_timeout, report)
+
+
+def wait_until_ready_mode(probe_timeout: float) -> int:
+    report = Path(sys.argv[4]) if len(sys.argv) > HEALTH_BASE_ARGUMENTS else None
+    idle_timeout = timeout_setting("BAUKIT_QA_IDLE_TIMEOUT_SECONDS", DEFAULT_IDLE_TIMEOUT)
+    return wait_until_ready(sys.argv[2], sys.argv[3], probe_timeout, idle_timeout, report)
+
+
+def systemui_answers_mode(probe_timeout: float) -> int:
+    return int(not systemui_answers(sys.argv[2], sys.argv[3], probe_timeout))
 
 
 def wait_for_boot_mode(probe_timeout: float) -> int:
@@ -1065,6 +1161,8 @@ def spare_capacity_mode(_probe_timeout: float) -> int:
 MODES = dict(
     [
         ("--check-health", check_health_mode),
+        ("--wait-until-ready", wait_until_ready_mode),
+        ("--systemui-answers", systemui_answers_mode),
         timed_mode(
             "--wait-for-idle", "BAUKIT_QA_IDLE_TIMEOUT_SECONDS", DEFAULT_IDLE_TIMEOUT, wait_for_idle
         ),

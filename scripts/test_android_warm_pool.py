@@ -62,6 +62,9 @@ case "$*" in
   *' install -r '*)
     [[ "${FAILURE:-}" != install ]] || { echo 'Failure [INSTALL_FAILED_OLDER_SDK]'; exit 18; } ;;
   *'pidof com.android.systemui') echo 321 ;;
+  *'dumpsys activity service com.android.systemui/.keyguard.KeyguardService')
+    [[ -f "$(slot_file "stuck-$2")" ]] ||
+      echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=321' ;;
   *'dumpsys window displays') echo '  mCurrentFocus=Window{1 u0 com.android.launcher3/.Launcher}' ;;
   *'cat /proc/stat') printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n' ;;
   *'ip -4 route get 10.0.2.2') echo '10.0.2.2 dev wlan0 src 10.0.2.16 uid 0' ;;
@@ -108,6 +111,7 @@ printf 'emulator avd=%s port=%s snapshot=%s\n' "$avd" "$port" "$snapshot" >> "$E
 rm -f \
   "$POOL_STATE/unhealthy-emulator-$port" \
   "$POOL_STATE/anr-emulator-$port" \
+  "$POOL_STATE/stuck-emulator-$port" \
   "$POOL_STATE/not-booted-emulator-$port"
 running="$POOL_STATE/running-emulator-$port"
 printf '%s' "$avd" > "$running"
@@ -255,6 +259,45 @@ class AndroidWarmPoolTests(unittest.TestCase):
         self.assertEqual(sum("snapshot save" in event for event in self.events_list()), 1)
         self.assertEqual(len(list((self.root / "avd").glob("*/*.ready"))), 1)
 
+    def test_a_snapshot_that_the_emulator_refuses_is_replaced(self):
+        launched = "printf '%s' \"$avd\""
+        refusal = f"""
+if [[ -n "$snapshot" && -e "$POOL_STATE/refuse" ]]; then
+{qa.REFUSED_SNAPSHOT}
+fi
+"""
+        emulator = WARM_POOL_EMULATOR.replace(launched, refusal + launched)
+        self.executable(self.sdk / "emulator/emulator", emulator)
+
+        def start():
+            self.events.unlink(missing_ok=True)
+            result = self.run_script("android-env.sh", "start")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+            qa.end_process(int((self.pool_dir / "slot-0.pid").read_text()))
+            (self.pool_state / "running-emulator-5700").unlink(missing_ok=True)
+            (self.pool_dir / "slot-0.snapshot").unlink(missing_ok=True)
+            events = self.events_list()
+            saved = sum("snapshot save" in event for event in events)
+            launches = [event for event in events if event.startswith("emulator ")]
+            return [not event.endswith("snapshot=") for event in launches], saved, result.stderr
+
+        self.assertEqual(start()[:2], ([False], 1))
+        (self.pool_state / "refuse").touch()
+        launches, saved, errors = start()
+        self.assertEqual((launches, saved), ([True], 1))
+        self.assertIn("(different AVD configuration) and booted from scratch", errors)
+        (self.pool_state / "refuse").unlink()
+        self.assertEqual(start()[:2], ([True], 0))
+
+    def test_a_warm_emulator_whose_system_ui_does_not_answer_is_rebooted(self):
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        (self.pool_state / "stuck-emulator-5700").touch()
+        second = self.run_script("android-env.sh", "start")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("is not ready; booting fresh", second.stderr)
+
     def test_a_snapshot_emulator_that_dies_during_a_run_loses_its_snapshot(self):
         def ready_marks():
             return len(list((self.root / "avd").glob("baukit-pool-0-*.avd/*.ready")))
@@ -274,7 +317,9 @@ class AndroidWarmPoolTests(unittest.TestCase):
         stop = self.run_script("android-env.sh", "stop")
 
         self.assertEqual(stop.returncode, 0, stop.stderr)
-        self.assertIn("ended by itself; the next start saves a new snapshot", stop.stderr)
+        self.assertIn(
+            "ended by itself; the next boot is cold and saves a new snapshot", stop.stderr
+        )
         self.assertEqual(ready_marks(), 0)
         self.events.unlink()
         self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)

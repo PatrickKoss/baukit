@@ -872,7 +872,40 @@ printf 'corepack %s\n' "$*" >> "$EVENTS"
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("gate step android-build does not install", result.stderr)
         self.assertIn("--step mobile-install", result.stderr)
-        self.assertEqual(len(self.events.read_text().splitlines()), 1)
+        self.assertEqual(self.events.read_text().count("corepack "), 1)
+        self.assertNotIn("gradle ", self.events.read_text())
+
+    def test_a_build_inside_a_gate_step_names_a_deleted_package(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        self.fake_build_tools()
+        mobile = self.root / "mobile"
+        self.executable(
+            self.root / "bin/corepack",
+            f"""
+printf 'corepack %s\n' "$*" >> "$EVENTS"
+[[ "$4 $5" == "exec node" ]] || exit 0
+shift 5
+cd {shlex.quote(str(mobile))} && exec {shlex.quote(node)} "$@"
+""",
+        )
+        (mobile / "package.json").write_text(
+            '{"dependencies": {"kept": "1"}, "devDependencies": {"@scope/deleted": "1"}}'
+        )
+        kept = mobile / "node_modules/kept"
+        kept.mkdir(parents=True)
+        (kept / "package.json").write_text("{}")
+        self.environment["BAUKIT_GATE_STEP"] = "android-build"
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("mobile/node_modules lacks @scope/deleted.", result.stderr)
 
     def test_an_install_waits_until_another_build_of_the_checkout_ends(self) -> None:
         self.fake_build_tools()
@@ -1198,6 +1231,7 @@ if [[ "$*" == devices ]]; then printf 'List of devices attached\n'; fi
 if [[ "$*" == *'getprop sys.boot_completed' && -f "$EMULATOR_ARGS" ]]; then echo 1; fi
 if [[ "$*" == *'pidof com.android.systemui' ]]; then echo 321; fi
 if [[ "$*" == *'dumpsys window displays' ]]; then echo '  mCurrentFocus=Window{1 u0 launcher}'; fi
+if [[ "$*" == *'.keyguard.KeyguardService' ]]; then echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=321'; fi
 if [[ "$*" == *'cat /proc/stat' ]]; then printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n'; fi
 if [[ "$*" == *'emu avd snapshot save '* ]]; then
   avd=test-qa; [[ "$2" == emulator-5556 ]] || avd=test-qa-1
@@ -1306,11 +1340,11 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                 "-no-audio",
                 "-no-boot-anim",
                 "-no-metrics",
+                "-skip-adb-auth",
                 "-camera-back",
                 "none",
                 "-camera-front",
                 "none",
-                "-skip-adb-auth",
                 "-memory",
                 "2048",
                 "-cores",
@@ -1709,6 +1743,7 @@ if [[ "$*" == devices ]]; then printf 'List of devices attached\n'; fi
 if [[ "$*" == *'getprop sys.boot_completed' && -f "$EMULATOR_ARGS" ]]; then echo 1; fi
 if [[ "$*" == *'pidof com.android.systemui' ]]; then echo 321; fi
 if [[ "$*" == *'dumpsys window displays' ]]; then echo '  mCurrentFocus=Window{1 u0 launcher}'; fi
+if [[ "$*" == *'.keyguard.KeyguardService' ]]; then echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=321'; fi
 if [[ "$*" == *'cat /proc/stat' ]]; then printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n'; fi
 if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/test-qa.avd/snapshots/${@: -1}"; echo OK; fi
 """,

@@ -75,6 +75,7 @@ class Diagnostics:
     stdout: str = ""
     code: int = 0
     timed_out: bool = False
+    accepted: str | None = None
 
 
 class AndroidHealthTests(unittest.TestCase):
@@ -121,6 +122,10 @@ class AndroidHealthTests(unittest.TestCase):
                 subprocess.TimeoutExpired(dumpsys, 10) if diagnostics.timed_out else details
             )
             calls.append(call(dumpsys, **options))
+            if diagnostics.accepted is not None:
+                getprop = [*dumpsys[:4], "getprop", "debug.baukit.qa.accepted_anr"]
+                results.append(subprocess.CompletedProcess(getprop, 0, stdout=diagnostics.accepted))
+                calls.append(call(getprop, **options))
         with (
             patch.object(android_adb.subprocess, "run", side_effect=results) as run,
             contextlib.redirect_stderr(stderr),
@@ -180,7 +185,7 @@ class AndroidHealthTests(unittest.TestCase):
         )
         status, stderr = self.probe(
             "am_anr: [0,123,com.android.systemui,1,reason]",
-            diagnostics=summary,
+            diagnostics=Diagnostics(stdout=summary, accepted="\n"),
         )
         self.assertEqual(status, 1)
         self.assertIn(summary, stderr)
@@ -520,11 +525,114 @@ class FakeClock:
 
 
 ANR_FOCUS = "  mCurrentFocus=Window{8dbc30a u0 Application Not Responding: com.android.systemui}"
+SYSTEMUI_TIMEOUT = (
+    "SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=964\n"
+    "    Failure while dumping the service: java.io.IOException: Timeout\n"
+)
+SYSTEMUI_ANSWER = "SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=964\n"
 LAUNCHER_FOCUS = "  mCurrentFocus=Window{1 u0 com.android.launcher3/.Launcher}"
 
 
+class BootingDevice:
+    """A device whose system UI answers after some probes, with its event log and ANR record."""
+
+    def __init__(self, *events, last_anr="", answers_after=0):
+        self.events = [
+            f"am_{event}: [0,123,com.android.systemui,1,executing service]" for event in events
+        ]
+        self.last_anr = last_anr
+        self.unanswered = answers_after
+        self.properties = {}
+
+    def run(self, command, **_options):
+        return subprocess.CompletedProcess(command, 0, stdout=self.reply(*command[3:]) or "")
+
+    def reply(self, *command):
+        match command:
+            case ("shell", "dumpsys", "activity", "service", _):
+                self.unanswered -= 1
+                return SYSTEMUI_ANSWER if self.unanswered < 0 else SYSTEMUI_TIMEOUT
+            case ("shell", "setprop", name, value):
+                self.properties[name] = value
+            case ("shell", "getprop", name):
+                return self.properties.get(name, "")
+            case ("shell", "logcat", "-b", "events", "-c"):
+                self.events = []
+            case ("logcat", *_):
+                return "\n".join(self.events)
+        return {
+            ("shell", "pidof", "com.android.systemui"): "964\n",
+            ("shell", "dumpsys", "window", "displays"): LAUNCHER_FOCUS,
+            ("shell", "dumpsys", "activity", "lastanr"): self.last_anr,
+        }.get(command, "")
+
+
+def system_ui_anr(time):
+    return (
+        f"ANR time: {time}\nPID: 123\n"
+        "Reason: executing service com.android.systemui/.keyguard.KeyguardService\n"
+    )
+
+
+class AndroidReadyTests(unittest.TestCase):
+    def on(self, device, action):
+        error = io.StringIO()
+        with (
+            patch.object(android_adb.subprocess, "run", side_effect=device.run),
+            patch.dict(android_adb.os.environ, {"BAUKIT_QA_POLL_SECONDS": "0"}),
+            contextlib.redirect_stderr(error),
+        ):
+            status = action()
+        return status, error.getvalue()
+
+    def wait(self, device, timeout=60):
+        return self.on(
+            device, lambda: android_adb.wait_until_ready("adb", "emulator-5556", 10, timeout)
+        )
+
+    def check(self, device):
+        return self.on(device, lambda: android_adb.check_health("adb", "emulator-5556", 10))
+
+    def test_ready_means_that_the_system_ui_answers(self):
+        device = BootingDevice(answers_after=5)
+        self.assertEqual(self.wait(device), (0, ""))
+        self.assertEqual(device.unanswered, -3)
+
+    def test_a_system_ui_that_never_answers_ends_with_the_reason_and_the_anr(self):
+        device = BootingDevice("anr", answers_after=1_000_000)
+        status, error = self.wait(device, timeout=0.05)
+        self.assertEqual(status, 124)
+        self.assertIn("last idle probe: systemui pid 964 does not answer", error)
+        self.assertIn("the system UI of emulator-5556 was not ready after 0.05 s", error)
+        self.assertIn(device.events[0], error)
+
+    def test_an_anr_of_the_boot_does_not_count_against_the_run(self):
+        for last_anr in ("", system_ui_anr("2026-10-06 12:00:00")):
+            with self.subTest(last_anr=last_anr):
+                device = BootingDevice("anr", last_anr=last_anr, answers_after=2)
+                status, error = self.wait(device)
+                self.assertEqual(status, 0)
+                self.assertIn("recovered from an ANR during its boot", error)
+                self.assertEqual(self.check(device), (0, ""))
+
+    def test_an_anr_after_the_boot_counts(self):
+        device = BootingDevice("anr", last_anr=system_ui_anr("2026-10-06 12:00:00"))
+        self.assertEqual(self.wait(device)[0], 0)
+        device.last_anr = system_ui_anr("2026-10-06 12:05:00")
+        self.assertEqual(self.check(device)[0], 1)
+        device.last_anr = ""
+        device.events = BootingDevice("anr").events
+        self.assertEqual(self.check(device)[0], 1)
+
+    def test_a_crash_during_the_boot_fails(self):
+        for events in (("crash",), ("anr", "crash")):
+            with self.subTest(events=events):
+                self.assertEqual(self.wait(BootingDevice(*events))[0], 1)
+
+
 class AndroidIdleTests(unittest.TestCase):
-    def wait(self, windows, timeout=60):
+    def wait(self, windows, timeout=60, answers=()):
+        answers = list(answers)
         clock = FakeClock()
         commands = []
         last = windows[-1]
@@ -533,6 +641,8 @@ class AndroidIdleTests(unittest.TestCase):
             commands.append(command)
             if command[0] == "pidof":
                 return "964\n"
+            if command[:3] == ("dumpsys", "activity", "service"):
+                return answers.pop(0) if answers else SYSTEMUI_ANSWER
             if command[0] == "dumpsys":
                 return windows.pop(0) if windows else last
             return ""
@@ -577,7 +687,7 @@ class AndroidIdleTests(unittest.TestCase):
                 self.assertTrue(
                     error.endswith(
                         "qa: systemui did not settle before the idle deadline\n"
-                        f"qa: last idle probe: systemui pid 964, {focus}\n"
+                        f"qa: last idle probe: systemui pid 964 answers, {focus}\n"
                     ),
                     error,
                 )
@@ -770,6 +880,7 @@ class AndroidSnapshotTests(unittest.TestCase):
         original = self.name()
         self.assertNotEqual(self.name("-memory", "3072"), original)
         self.assertNotEqual(self.name("-memory", "2048", "-cores", "2"), original)
+        self.assertNotEqual(self.name("-memory", "2048", "-camera-back", "none"), original)
         self.assertNotEqual(self.name(schema="2"), original)
         (self.image / "source.properties").write_text("Pkg.Revision=8\n")
         self.assertNotEqual(self.name(), original)
@@ -784,6 +895,11 @@ class AndroidSnapshotTests(unittest.TestCase):
             self.config.write_text(text.replace(old, new))
             self.assertNotEqual(self.name(), original, new)
         self.config.write_text(text.replace("android-36", "android-35"))
+        self.assertNotEqual(self.name(), original)
+        self.config.write_text(text)
+        self.assertEqual(self.name(), original)
+        (self.sdk / "emulator").mkdir()
+        (self.sdk / "emulator/source.properties").write_text("Pkg.Revision=37.3.10\n")
         self.assertNotEqual(self.name(), original)
 
     def test_non_hardware_settings_and_order_keep_the_name(self):
