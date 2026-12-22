@@ -60,10 +60,6 @@ in_own_session() {
 remove_test_postgres() {
   [ -z "$test_postgres_container" ] || in_own_session docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
 }
-test_redis_container=
-remove_test_redis() {
-  [ -z "$test_redis_container" ] || in_own_session docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
-}
 {% if context.backend %}# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
 # first and each child of step_fuzz looks for it, see
 # https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
@@ -84,7 +80,11 @@ stop_fuzz() {
     wait "$pid" 2>/dev/null || true
   done
 }
-{% endif %}clean_up() {
+{% endif %}test_redis_container=
+remove_test_redis() {
+  [ -z "$test_redis_container" ] || in_own_session docker rm --force --volumes "$test_redis_container" >/dev/null 2>&1 || true
+}
+clean_up() {
   trap '' HUP INT TERM
 {% if context.backend %}  stop_fuzz
 {% endif %}  remove_temporary_paths
