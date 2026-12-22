@@ -1,4 +1,4 @@
-use std::{fmt, time::Duration};
+use std::{error::Error, fmt, iter, time::Duration};
 
 use axum::http::{HeaderMap, Method, StatusCode};
 use baukit_http::{RetryClass, classify_transport_error};
@@ -122,9 +122,11 @@ impl fmt::Display for DestinationRejection {
 ///
 /// No variant carries the destination URL, so messages and logs built from
 /// this error cannot leak a path, query, or credentials.
-/// Opted-in error bodies may contain personal data. `Display` omits them,
-/// and `Debug` uses [`ErrorBody`]'s redacted representation.
-#[derive(Debug, thiserror::Error)]
+/// The cause of [`Self::Transport`] names the host only when the client's options do.
+/// Opted-in error bodies and headers may contain personal data. `Display` omits both.
+/// `Debug` shows [`ErrorBody`]'s redacted form, the names of the headers, and the
+/// messages of a transport failure's causes, without the address they dialed.
+#[derive(thiserror::Error)]
 pub enum EgressError {
     /// The URL was refused before any lookup.
     #[error("egress destination is not allowed: {0}")]
@@ -191,6 +193,51 @@ pub enum EgressError {
     },
 }
 
+impl fmt::Debug for EgressError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Destination(rejection) => formatter
+                .debug_tuple("Destination")
+                .field(rejection)
+                .finish(),
+            Self::BlockedAddress => formatter.write_str("BlockedAddress"),
+            Self::Resolve => formatter.write_str("Resolve"),
+            Self::Timeout => formatter.write_str("Timeout"),
+            Self::Transport(cause) => {
+                let messages: Vec<String> =
+                    causes(cause.as_ref()).map(ToString::to_string).collect();
+                formatter.debug_tuple("Transport").field(&messages).finish()
+            }
+            Self::Status {
+                status,
+                class,
+                body,
+                headers,
+            } => formatter
+                .debug_struct("Status")
+                .field("status", status)
+                .field("class", class)
+                .field("body", body)
+                .field("headers", &headers.keys().collect::<Vec<_>>())
+                .finish(),
+            Self::CircuitOpen { retry_after } => formatter
+                .debug_struct("CircuitOpen")
+                .field("retry_after", retry_after)
+                .finish(),
+            Self::Saturated => formatter.write_str("Saturated"),
+            Self::Unrecorded { method, reason } => formatter
+                .debug_struct("Unrecorded")
+                .field("method", method)
+                .field("reason", reason)
+                .finish(),
+            Self::ResponseTooLarge { limit } => formatter
+                .debug_struct("ResponseTooLarge")
+                .field("limit", limit)
+                .finish(),
+        }
+    }
+}
+
 impl EgressError {
     /// Returns the captured status body, or `None` for other failures or when disabled.
     /// If reading fails or times out, the status and retry class are preserved
@@ -246,4 +293,13 @@ impl EgressError {
             Self::Unrecorded { .. } => "unrecorded",
         }
     }
+}
+
+/// `error` and every error below it.
+pub(crate) fn causes<'a>(
+    error: &'a (dyn Error + 'static),
+) -> impl Iterator<Item = &'a (dyn Error + 'static)> {
+    iter::successors(Some(error), |cause: &&'a (dyn Error + 'static)| {
+        (*cause).source()
+    })
 }

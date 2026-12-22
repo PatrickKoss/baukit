@@ -81,6 +81,26 @@
 //! The delivery scheduler honors `retry_after()` when retrying a `503` or `429`.
 //! A `409` is permanent; log its problem code, such as `inventory_sequence_gap`.
 //!
+//! # Hosts in telemetry
+//!
+//! The `egress.request` span and the [`EGRESS_DESTINATION_INFO`] gauge name a host
+//! only when the client's options do: the endpoint of [`AddressPolicy::OnlyEndpoint`]
+//! built with [`AllowedEndpoint::new`] or [`AllowedEndpoint::from_url`], and the
+//! entries of [`EgressOptions::with_host_allowlist`]. Every other host is
+//! `user-chosen`, so a client for webhook URLs leaves no receiver in a trace. A host
+//! under a wildcard entry appears as the wildcard.
+//!
+//! ```rust
+//! use baukit_egress::{EgressOptions, GuardedClient, HostAllowlist};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let hosts = HostAllowlist::parse("api.provider.example")?;
+//! let client = GuardedClient::new("provider", EgressOptions::default().with_host_allowlist(hosts))?;
+//! # let _ = client;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # In-cluster services
 //!
 //! ```rust,no_run
@@ -111,6 +131,7 @@ mod error;
 mod grpc;
 mod host_allowlist;
 mod metrics;
+mod named_hosts;
 mod options;
 mod policy;
 mod resolver;
@@ -130,8 +151,8 @@ pub use error::{DestinationRejection, EgressError, ErrorBody};
 pub use grpc::GuardedGrpcChannel;
 pub use host_allowlist::{ALLOWED_HOSTS_ENV, HostAllowlist, HostAllowlistError};
 pub use metrics::{
-    EGRESS_CIRCUIT_STATE, EGRESS_CIRCUIT_TRANSITIONS_TOTAL, EGRESS_REQUEST_DURATION_SECONDS,
-    EGRESS_REQUESTS_TOTAL,
+    EGRESS_CIRCUIT_STATE, EGRESS_CIRCUIT_TRANSITIONS_TOTAL, EGRESS_DESTINATION_INFO,
+    EGRESS_REQUEST_DURATION_SECONDS, EGRESS_REQUESTS_TOTAL,
 };
 pub use options::{EgressOptions, EgressOptionsError, MAX_ERROR_HEADER_VALUE_BYTES};
 pub use policy::{

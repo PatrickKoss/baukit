@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use baukit_egress::{EGRESS_REQUEST_DURATION_SECONDS, EGRESS_REQUESTS_TOTAL};
+use baukit_egress::{EGRESS_REQUEST_DURATION_SECONDS, EGRESS_REQUESTS_TOTAL, HostAllowlist};
 use baukit_telemetry::{
     OpenTelemetrySpanExt as _, opentelemetry::trace::TraceContextExt as _, testing::TraceCapture,
 };
@@ -111,7 +111,7 @@ async fn every_call_counts_once_with_bounded_labels() {
 }
 
 #[tokio::test]
-async fn telemetry_carries_the_host_and_no_secret() {
+async fn telemetry_carries_a_listed_host_and_no_secret() {
     let logs = Logs::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -128,7 +128,8 @@ async fn telemetry_carries_the_host_and_no_secret() {
         format!("http://{secret}"),
         format!("http://user:url-secret@{secret}"),
     ] {
-        let channel = channel(url(&address), loopback());
+        let options = loopback().with_host_allowlist(HostAllowlist::parse(HOST).expect("host"));
+        let channel = channel(url(&address), options);
         errors.push_str(&format!("{channel:?}"));
         let mut request = Request::new(code(Code::Internal));
         let token = "Bearer header-secret".parse().expect("metadata");

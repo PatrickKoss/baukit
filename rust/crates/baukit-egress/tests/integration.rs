@@ -12,6 +12,7 @@ mod extra_root_certificates;
 mod grpc;
 mod guarded_client;
 mod host_allowlist;
+mod host_origin;
 mod startup_metrics;
 mod telemetry_redaction;
 mod trace_propagation;

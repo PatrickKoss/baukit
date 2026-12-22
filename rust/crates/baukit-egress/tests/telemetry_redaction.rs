@@ -13,7 +13,7 @@ use std::{
 use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
 use baukit_egress::{
     AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient, GuardedConnector,
-    StaticResolver,
+    HostAllowlist, StaticResolver,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -148,7 +148,9 @@ async fn errors_and_telemetry_do_not_leak_url_secrets() {
 async fn assert_tunnels_redacted() {
     let resolver =
         StaticResolver::new().with_host("tunnel.test", [IpAddr::V4(Ipv4Addr::LOCALHOST)]);
-    let options = EgressOptions::default().with_policy(AddressPolicy::AllowLoopback);
+    let options = EgressOptions::default()
+        .with_policy(AddressPolicy::AllowLoopback)
+        .with_host_allowlist(HostAllowlist::parse("tunnel.test").expect("host allowlist"));
     let connector =
         GuardedConnector::with_resolver("test", resolver, options).expect("connector should build");
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -171,6 +173,7 @@ async fn assert_failed_requests_redacted() {
     let resolver = StaticResolver::new().with_host("hooks.test", [IpAddr::V4(Ipv4Addr::LOCALHOST)]);
     let options = EgressOptions::default()
         .with_policy(AddressPolicy::AllowLoopback)
+        .with_host_allowlist(HostAllowlist::parse("hooks.test").expect("host allowlist"))
         .with_error_body_limit(1024)
         .expect("error body limit is valid");
     let client = GuardedClient::with_resolver("test", Arc::new(resolver), options)
@@ -291,7 +294,10 @@ fn assert_logs_redacted(logs: &str) {
         logs.contains("egress request failed"),
         "failures were logged: {logs}"
     );
-    assert!(logs.contains("hooks.test"), "the host is recorded: {logs}");
+    assert!(
+        logs.contains("server.address=\"hooks.test\""),
+        "the host is recorded: {logs}"
+    );
     let tunnel_span = "egress.request{http.request.method=CONNECT server.address=\"tunnel.test\"";
     assert!(logs.contains(tunnel_span), "the tunnel is traced: {logs}");
     assert!(

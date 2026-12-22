@@ -104,10 +104,49 @@ timeout still counts. Tasks spawned by the handler do not inherit it; wrap them 
 | `egress_request_duration_seconds` | histogram | `destination` |
 | `egress_circuit_state` | gauge | `destination` (worst breaker: 0 closed, 1 half-open, 2 open) |
 | `egress_circuit_transitions_total` | counter | `destination`, `to` |
+| `egress_destination_info` | gauge, always 1 | `destination`, `server_address` |
 
 `outcome` is one of `success`, `unavailable`, `timeout`, `rate_limited`,
 `revoked`, `permanent`, `circuit_open`, `saturated` and `canceled`, which only gRPC
 calls have. The duration covers requests that were sent, up to the response headers.
+
+## Hosts in telemetry
+
+The `egress.request` span and `egress_destination_info` name a host only when the
+client's options do:
+
+| Client options | `server.address` in the span | `server_address` in the gauge |
+|---|---|---|
+| `OnlyEndpoint` with `AllowedEndpoint::new` or `from_url` | the host | the host |
+| `with_host_allowlist`, exact entry | the host | the entry |
+| `with_host_allowlist`, wildcard entry | the wildcard, such as `*.provider.example` | the wildcard |
+| `OnlyEndpoint` with `AllowedEndpoint::tenant` or `tenant_from_url` | `user-chosen` | `user-chosen` |
+| Anything else, `BAUKIT_EGRESS_ALLOWED_HOSTS` included | `user-chosen` | `user-chosen` |
+
+So a client that says nothing about its hosts leaves none in a trace. A subdomain under
+a wildcard often names a customer, which is why the wildcard stands for it.
+`BAUKIT_EGRESS_ALLOWED_HOSTS` says what the whole deployment permits, not who chose the
+host of a request, so it names nothing. `server.port` is in the span only next to a named host.
+
+Name the fixed hosts of a provider client in code. The list also refuses every other host:
+
+```rust,no_run
+use baukit_egress::{EgressOptions, GuardedClient, HostAllowlist};
+
+# fn client() -> Result<GuardedClient, Box<dyn std::error::Error>> {
+let hosts = HostAllowlist::parse("api.provider.example, *.files.provider.example")?;
+let options = EgressOptions::default().with_host_allowlist(hosts);
+let client = GuardedClient::new("provider", options)?;
+# Ok(client)
+# }
+```
+
+Never put a host that a user typed into `with_host_allowlist`, `AllowedEndpoint::new` or
+`AllowedEndpoint::from_url`. Give user URLs a client of their own.
+
+The gauge is set when a client is built and stays until the process ends. One client adds
+at most 20 hosts and then one series with `server_address="other"`. The span keeps the name
+of every listed host.
 
 ## Address policy
 
@@ -456,13 +495,17 @@ The delay in `RetryAfter` is the receiver's value, clamped to
 
 ## Privacy
 
-Every request runs inside an `egress.request` span with the method, the host,
-the port, the response status, and `error.type`. Failures log one debug event
+Every request runs inside an `egress.request` span with the method, the response
+status, `error.type`, and the host and port when the client's options
+[name the host](#hosts-in-telemetry). Failures log one debug event
 with the error code and, when captured, the Baukit problem code. Neither contains raw
 error bytes, the path, the query, user info, or
 header values, and `EgressRequest`'s `Debug` output shows only the method, the
-host, the header names, and the body length. Transport errors drop the URL
-before they are wrapped. Webhook URLs often embed tokens in the path or query,
+header names, and the body length. Transport errors drop the URL
+before they are wrapped. When a cause's message contains a host the options do not
+name, as a certificate for another name does, a fixed text replaces the cause, and it no
+longer downcasts to `reqwest::Error`. `EgressError`'s `Debug` prints the messages of the
+causes and the names of kept response headers, never the address that was dialed or a header value. Webhook URLs often embed tokens in the path or query,
 so keep it that way when you add fields.
 
 Error bodies may contain personal data. `EgressError`'s `Display` never includes the body.

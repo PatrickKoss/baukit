@@ -144,6 +144,11 @@ impl EgressOptions {
     /// To restrict every client of a deployment, set
     /// [`ALLOWED_HOSTS_ENV`](crate::ALLOWED_HOSTS_ENV) instead. A URL must be on
     /// both lists when both are set. Every DNS answer still has to pass the address policy.
+    ///
+    /// The entries also name hosts in telemetry. Spans and the
+    /// [`EGRESS_DESTINATION_INFO`](crate::EGRESS_DESTINATION_INFO) gauge show an exact
+    /// entry as the host and a wildcard entry as the wildcard. List fixed hosts from code
+    /// or operator config, never a host that a user typed.
     #[must_use]
     pub fn with_host_allowlist(mut self, allowlist: HostAllowlist) -> Self {
         self.host_allowlist = Some(allowlist);
