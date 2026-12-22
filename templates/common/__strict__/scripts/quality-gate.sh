@@ -310,8 +310,8 @@ step_preflight() {
 }
 
 run_baukit_cli() {
-  CARGO_TARGET_DIR="${BAUKIT_CLI_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/cli-target/v{{ context.template_version }}}" \
-    cargo run --quiet --locked --manifest-path "$baukit_root/cli/Cargo.toml" --bin baukit -- "$@"
+  python3 scripts/baukit_cli.py "$baukit_root" \
+    "${BAUKIT_CLI_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/cli-target/v{{ context.template_version }}}" "$@"
 }
 
 step_baukit_doctor() {
