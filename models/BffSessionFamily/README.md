@@ -285,3 +285,14 @@ and logged neither `gone` nor `revoked`.
 edited by hand: in `failed_commit_second_tab_refreshes_rejected_at_5.ndjson` the second tab reaches the IdP before
 the retry, as without the reservation, and in `failed_commit_restores_ended_session_rejected_at_5.ndjson` the retry
 stores its row after the logout.
+`logout_from_refreshing_tab_rejected_at_7.ndjson` is edited by hand too: a logout with a replaced cookie names the tab
+of a refresh that still retries its commit. A request never takes the tab of another one that runs.
+
+What the trace spec accepts on purpose about a `Logout`:
+
+- Any idle tab. The service cannot see browser tabs, so `tab` is a slot of the pool, and idle slots are alike.
+- The old or the new cookie after a `CommitStore` without `delivered`. The service does not know whether the
+  response arrived. The cookie of the `Logout` is the first line that shows it.
+- `gone` or `revoked` for an unused head past its grace. Which one is right depends on `LOST_RESPONSE_CAP`, which the
+  model leaves open (`inCap`). The service could log only its own decision, so the line would confirm itself.
+  `logout_past_the_lost_response_cap_revokes_the_family` in `refresh_tests.rs` covers the limit with a `FakeClock`.

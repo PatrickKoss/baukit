@@ -40,7 +40,7 @@ The suite link service tests (concurrent completes, exchange replay after timeou
 ## Trace validation
 
 `SuiteLinkTrace.tla` checks a trace against `SuiteLink` with two completers and `MaxExchanges = 20`
-(`SuiteLinkTrace.cfg`). It covers `Start`, `Authorize`, `CompletePrepare`, `ExchangeAtA` and `Persist`. The
+(`SuiteLinkTrace.cfg`). It covers `Start`, `Authorize`, `CompletePrepare`, `ExchangeAtA`, `Persist` and `Settled`. The
 driver does not drive `Expire` or the revoke actions, so those never appear.
 
 The driver is the `link_trace` module of `rust/crates/baukit-suite/tests/protocol.rs`
@@ -60,6 +60,7 @@ into `persist_completed` before the next step; the model allows other steps in b
 | `CompletePrepare` | `CompletePrepare(c)` | `Machine::prepare` when the exchange reached the gate, or `complete` answered first | `c` | `result`, only when `complete` answered |
 | `ExchangeAtA` | `ExchangeAtA(c, d)` | `Machine::exchange` once beta answered | `c` | `link` (the id the exchange carried), `ok` (beta answered with a link), `delivered` |
 | `Persist` | `Persist(c)` | `Machine::exchange` when `complete` returned after a delivered answer | `c` | `result` |
+| `Settled` | none; checks that no completer is between its prepare and its end | `Machine::run` after every `complete` returned | | |
 
 Link ids map to `"Li"` for the id the first exchange carried and `"other"` for any other; an error is
 `"none"`.
@@ -70,6 +71,9 @@ exchanged, and both return the same link. `fresh_prepare_per_complete_rejected_a
 link `Li`, and line 4 is rejected. Seeds 2, 3 and 6 race both completers and all three are rejected under
 that mutation. The first version of the trace spec accepted it, because a prepared completer's `result` is
 also `None`; `CompletePrepare` now requires the `result` key exactly when the completer finished.
+
+`delivered_link_not_persisted_rejected_at_8.ndjson` is seed 2 without the first completer's `Persist` line. `Settled`
+finds that completer still at `exchanged`.
 
 ### Production emission
 
@@ -87,7 +91,9 @@ orders the lines of both apps.
 
 Every line carries `args.request`, and `SuiteLinkTrace.project` names that key, so `trace-check.sh` checks
 each link request as its own trace. The authorizer cannot know whether its answer arrived, so `delivered` is
-an optional `state` key and production leaves it out. Expiry, revocation and a complete that fails are not
+an optional `state` key and production leaves it out. Production also logs no `Settled`: a process can end after its
+exchange, and the initiator then never persists that completer. So a production trace without a `Persist` line is
+accepted, because the services cannot tell a missing line from a process that ended. Expiry, revocation and a complete that fails are not
 logged.
 
 `tests/link_trace.rs` links two suites over HTTP and checks the merged order. The `suite-link` scenario of

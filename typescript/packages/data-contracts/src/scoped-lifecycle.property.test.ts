@@ -31,8 +31,12 @@ class LifecycleTrace {
     this.erased.add(subject);
   }
 
-  public deliver(op: 'select' | 'clear' | 'expire', active: string | undefined): void {
-    this.emit('Deliver', { op }, { active: active ?? 'none' });
+  public selected(subject: string, active: string | undefined): void {
+    this.emit('Deliver', { op: 'select', subject }, { active: active ?? 'none' });
+  }
+
+  public signedOut(op: 'clear' | 'expire', active: string | undefined): void {
+    this.emit('Deliver', { op, subject: 'none' }, { active: active ?? 'none' });
   }
 
   public respond(subject: string): void {
@@ -137,7 +141,7 @@ class Select implements fc.AsyncCommand<Model, Real> {
     real.lastRequested = this.subject;
     real.trace.command(this.subject);
     track(real, real.lifecycle.selectSubject(this.subject), (partition) => {
-      real.trace.deliver('select', partition?.subject);
+      real.trace.selected(this.subject, partition?.subject);
     });
     return Promise.resolve();
   }
@@ -149,7 +153,7 @@ class Clear implements fc.AsyncCommand<Model, Real> {
   public run(_model: Model, real: Real): Promise<void> {
     real.lastRequested = undefined;
     track(real, real.lifecycle.clear(), () => {
-      real.trace.deliver('clear', undefined);
+      real.trace.signedOut('clear', real.lifecycle.current()?.subject);
     });
     return Promise.resolve();
   }
@@ -200,7 +204,7 @@ class SessionExpired implements fc.AsyncCommand<Model, Real> {
       real.lifecycle.handleSessionExpired(this.subject),
     );
     track(real, operation, () => {
-      if (started) real.trace.deliver('expire', undefined);
+      if (started) real.trace.signedOut('expire', real.lifecycle.current()?.subject);
     });
     return Promise.resolve();
   }

@@ -1,1 +1,1 @@
-{"v":1,"model":"ClientAccountSwitch","seq":1,"clock":1,"node":"tab1","event":"Deliver","args":{"op":"select"},"state":{"activ":"account-a"}}
+{"v":1,"model":"ClientAccountSwitch","seq":1,"clock":1,"node":"tab1","event":"Deliver","args":{"op":"select","subject":"account-a"},"state":{"activ":"account-a"}}

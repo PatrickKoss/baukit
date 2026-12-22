@@ -153,7 +153,7 @@ lifecycle's queue ran them:
 
 | Event | Emission point (in the test) | Action | Checked |
 |---|---|---|---|
-| `Deliver` | `selectSubject`, `clear` or a `handleSessionExpired` that started a transition settled | `Deliver` | `active` is the subject of the partition the operation published, or `none` |
+| `Deliver` | `selectSubject`, `clear` or a `handleSessionExpired` that started a transition settled | `Deliver` | `active` is the subject of the partition the operation published, or `none`. A `select` names its `subject` and publishes that partition or none. `clear` and `expire` have `subject` `none` and publish nothing |
 | `Respond` | a `handleProfileErased(subject)` that started a transition settled | `Respond` | the request that drew the signal carried `subject`'s token and the server erased `subject` |
 | `EraseLocalDelete` | `eraseActivePartition` resolved `true` | `EraseLocalDelete` | `subject` is the partition this tab's erasure started on |
 
@@ -169,6 +169,17 @@ lines before it are a prefix of the run, and a prefix of a behavior is a behavio
 What the check catches: a lifecycle that reopens a subject after `handleProfileErased(subject)` (the
 erased-profile block, `traces/erased_subject_reopens_rejected_at_3.ndjson`) and an erasure that deletes a
 partition other than the one it started on (`traces/erase_deletes_other_partition_rejected_at_2.ndjson`).
+Three more traces publish a partition that the operation did not ask for:
+`select_publishes_other_partition_rejected_at_5.ndjson`, `clear_publishes_partition_rejected_at_4.ndjson` and
+`expiry_publishes_partition_rejected_at_2.ndjson`.
+
+What it accepts on purpose:
+
+- A `select` with `active` `none`. Opening the partition may fail, or a later operation replaces the select, and
+  the caller gets no partition in both cases.
+- `clear` in place of `expire`. Both sign the tab out, and the model has one action for it.
+- A missing or repeated `Deliver` line. The sign-ins between two lines happen in other tabs, so the lifecycle
+  cannot say how many there were.
 
 The account switch test writes `account_switch-<run>.ndjson` into the same directory.
 `traces/account_switch_settled.ndjson` is one of its runs, with every event below:
