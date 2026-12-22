@@ -11,8 +11,8 @@ included, stores the timing it measured and prints how many are left. Changed li
 fail the run go first, then the other changed lines, then the rest of the workspace.
 .mutants/progress.json records the tested mutants, so the next run continues with the others. The
 budgets come from `[quality.mutants_budget_seconds]` in baukit.toml: `first_run` until one mutant
-was tested, `later` after that. A run that tests no mutant passes, and the next run gets `first_run`
-and builds on in .mutants/target. The second such run in a row fails.
+was tested, `later` after that. A run whose budget ends before the first result passes, and the next
+run gets `first_run` and builds on in .mutants/target. The second such run in a row fails.
 
 cargo-mutants runs the unmutated tests before it tests mutants, to check they pass and to set the
 timeout. A budgeted `diff` skips them: the gate's test step already ran them, and on a cold build
@@ -56,6 +56,12 @@ call the tests that failed run on the unmutated code, against the servers the mu
 most half of `first_run` past the budget: at least five times alone, once next to the other tests,
 and more often while that is cheap. A mutant that no other test caught gets no verdict, and the run
 fails.
+
+A mutant that does not build counts as done only when the unmutated code builds. A later mutant of
+the same call that built shows it. For those after the last one that built, the script builds the
+unmutated code once. A build or test run that ends with an exit code that says nothing about the
+mutant gives no verdict and fails the run. A run in which the unmutated code fails leaves
+.mutants/baseline.json as it was and records no mutant that needs that code to work.
 """
 
 from __future__ import annotations
@@ -82,7 +88,13 @@ from enum import IntEnum
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from caught_mutants import INSTA_ENVIRONMENT, REPORT_ENVIRONMENT, confirm_caught, drop_caught
+from caught_mutants import (
+    INSTA_ENVIRONMENT,
+    REPORT_ENVIRONMENT,
+    UNMUTATED_LOG,
+    confirm_caught,
+    drop_unproven,
+)
 from mutants_cargo import CARGO_VARIABLE, STARTED_VARIABLE, TREE_VARIABLE
 from process_runner import run_process, start_process
 from shared_postgres import (
@@ -569,12 +581,12 @@ def cargo_mutants(
         without_mutants = confirm_caught(
             outcomes,
             partial(
-                run_without_mutant, tree, environment, output / "unmutated.log", limits.unmutated
+                run_without_mutant, tree, environment, output / UNMUTATED_LOG, limits.unmutated
             ),
             limits.seconds_left,
         )
     except BaseException:
-        drop_caught(outcomes)
+        drop_unproven(outcomes)
         raise
     finally:
         remove_leftover_containers(tree, servers.started)
@@ -682,6 +694,7 @@ class BudgetedRun:
     pending: list[Candidate]
     outcomes: list[dict] = field(default_factory=list)
     tested: int = 0
+    settled: int = 0
     failed: bool = False
 
     def run(self) -> None:
@@ -701,30 +714,39 @@ class BudgetedRun:
                     self.servers, self.state, output, [*baseline, *selection], limits
                 )
             finally:
-                recorded = self.record(read_outcomes(output))
-            self.failed = status is not None and (status not in CARGO_FINISHED or not recorded)
+                settled = self.record(read_outcomes(output))
+            self.failed = status is not None and (status not in CARGO_FINISHED or not settled)
+            if status in CARGO_FINISHED and not settled:
+                print(
+                    f"mutants: cargo-mutants gave none of {len(batch)} mutants a result, the first "
+                    f"is {batch[0].name}; the run fails. Log: {output / 'mutants.out/debug.log'}"
+                )
 
-    def record(self, outcomes: dict) -> bool:
-        """Keep a batch's results; False when it finished no mutant.
+    def record(self, outcomes: dict) -> int:
+        """Keep a batch's results and return how many pending mutants have one.
 
-        A survivor that fails the run is not recorded as tested, so the next run tests it again.
+        Without a result the stored progress stays as it was. A survivor that fails the run is not
+        recorded as tested, so the next run tests it again.
         """
-        found = outcomes.get("outcomes", [])
         names, tested = finished_mutants(outcomes)
+        settled = sum(item.name in names for item in self.pending)
+        if not settled:
+            return 0
         retest = {
             survivor.description for survivor in survivors(outcomes) if blocks(survivor, ROOT)
         }
-        self.outcomes += found
+        self.outcomes += outcomes["outcomes"]
         self.tested += tested
+        self.settled += settled
         self.progress.tested |= {
             item.key for item in self.pending if item.name in names and item.name not in retest
         }
         self.pending = [item for item in self.pending if item.name not in names]
+        self.progress.empty_runs = 0
         if self.tested:
-            self.progress.empty_runs = 0
             store_timing(self.state, seconds_per_mutant({"outcomes": self.outcomes}), PARTIAL)
         store_progress(self.state, self.progress)
-        return any(isinstance(outcome.get("scenario"), dict) for outcome in found)
+        return settled
 
 
 def cold(state: Path) -> bool:
@@ -739,7 +761,7 @@ def keep_out_of_the_result_cache() -> None:
 
 
 def report_empty_run(run: BudgetedRun, seconds: float) -> int:
-    """The second run in a row that tests no mutant fails."""
+    """The second run in a row that ends without a result fails."""
     keep_out_of_the_result_cache()
     run.progress.empty_runs += 1
     store_progress(run.state, run.progress)
@@ -779,7 +801,7 @@ def budgeted_diff(
     if run.failed:
         report({"outcomes": run.outcomes}, ROOT)
         return 1
-    if run.tested == 0 and run.pending:
+    if run.settled == 0 and run.pending:
         return report_empty_run(run, seconds)
     status = report({"outcomes": run.outcomes}, ROOT)
     left = sum(candidate.rank < Rank.WORKSPACE for candidate in run.pending)
@@ -825,10 +847,10 @@ def diff(arguments: argparse.Namespace) -> int:
         return 0
     with shared_servers() as servers:
         status = cargo_mutants(servers, state, state / "diff", ["--in-diff", str(patch)])
-    store_baseline(state, read_outcomes(state / "diff"))
     print(f"mutants: ran in {time.monotonic() - started:.0f} s")
     if status not in CARGO_FINISHED:
         return 1
+    store_baseline(state, read_outcomes(state / "diff"))
     note(f"checked {mutants} mutants")
     return report(read_outcomes(state / "diff"), ROOT)
 
@@ -839,11 +861,11 @@ def full(arguments: argparse.Namespace) -> int:
     with shared_servers() as servers:
         status = cargo_mutants(servers, state, state / "full", extra)
     outcomes = read_outcomes(state / "full")
-    store_baseline(state, outcomes)
     if measured := seconds_per_mutant(outcomes):
         store_timing(state, measured)
     if status not in CARGO_FINISHED:
         return 1
+    store_baseline(state, outcomes)
     note(f"checked {len(finished_mutants(outcomes)[0])} mutants")
     return report(outcomes, ROOT)
 

@@ -27,6 +27,17 @@ UNVIABLE = "Unviable"
 NEXTEST_TEST_RUN_FAILED = 100
 NEXTEST_BUILD_FAILED = 101
 CAUGHT = "CaughtMutant"
+# cargo-mutants says this when a signal ended the build or the tests.
+ENDED_BY_A_SIGNAL = "Failure"
+# The exit codes that say something about a mutant. nextest's others name a fault around it, such as
+# 4 without a test, 102 without the metadata of the workspace and 105 for a setup script.
+MEANINGFUL_EXITS = {
+    UNVIABLE: {NEXTEST_BUILD_FAILED},
+    CAUGHT: {NEXTEST_TEST_RUN_FAILED, NEXTEST_BUILD_FAILED},
+    ENDED_BY_A_SIGNAL: set(),
+}
+UNMUTATED_LOG = "unmutated.log"
+SHOWN_LOG_LINES = 20
 # cargo-mutants sets the same two for its test runs.
 INSTA_ENVIRONMENT = {"INSTA_UPDATE": "no", "INSTA_FORCE_PASS": "0"}
 # The verdicts come from these lines, so a `status-level` in nextest settings must not hide them.
@@ -88,20 +99,25 @@ def mutant_name(outcome: dict) -> str | None:
     return scenario["Mutant"]["name"] if isinstance(scenario, dict) else None
 
 
+def read_outcomes(path: Path) -> list[dict]:
+    return json.loads(path.read_text()).get("outcomes", []) if path.is_file() else []
+
+
+def last_phase(outcome: dict) -> dict:
+    return (outcome.get("phase_results") or [{}])[-1]
+
+
 def build_failed(outcome: dict) -> bool:
     """Whether the build failed, before the tests or as they started."""
     if outcome.get("summary") == UNVIABLE:
         return True
-    last = (outcome.get("phase_results") or [{}])[-1]
-    return last.get("process_status") == {"Failure": NEXTEST_BUILD_FAILED}
+    return last_phase(outcome).get("process_status") == {"Failure": NEXTEST_BUILD_FAILED}
 
 
 def caught_mutants(path: Path) -> dict[str, Caught]:
     """The caught mutants of an outcomes.json by name, with what their logs say."""
-    if not path.is_file():
-        return {}
     found = {}
-    for outcome in json.loads(path.read_text()).get("outcomes", []):
+    for outcome in read_outcomes(path):
         if outcome.get("summary") != CAUGHT:
             continue
         tests = outcome["phase_results"][-1]
@@ -120,9 +136,7 @@ def baseline_ran_no_test(path: Path) -> bool:
 
     nextest fails a run without tests, unless its settings say `no-tests = "pass"`.
     """
-    if not path.is_file():
-        return False
-    for outcome in json.loads(path.read_text()).get("outcomes", []):
+    for outcome in read_outcomes(path):
         if outcome.get("scenario") == "Baseline" and outcome.get("summary") == "Success":
             log = (path.parent / outcome["log_path"]).read_text(errors="replace")
             summary = SUMMARY.search(ANSI_STYLE.sub("", log))
@@ -139,16 +153,95 @@ def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     path.write_text(json.dumps({**report, "outcomes": kept}, indent=2) + "\n")
 
 
-def drop_caught(path: Path) -> None:
-    drop_outcomes(path, caught_mutants(path))
+def drop_unproven(path: Path) -> None:
+    """Drop every verdict that needs a run without the mutant, for a check that did not end."""
+    drop_builds_on_a_full_disk(path)
+    drop_meaningless_exits(path)
+    drop_outcomes(path, {*caught_mutants(path), *unproven_builds(path)})
+
+
+def report_failed_baseline(path: Path) -> bool:
+    """Whether cargo-mutants ran the unmutated code and stopped because it failed."""
+    for outcome in read_outcomes(path):
+        if outcome.get("scenario") == "Baseline" and outcome.get("summary") != "Success":
+            tested = last_phase(outcome).get("phase") == "Test"
+            cause = "fails its tests" if tested else "does not build"
+            print(
+                f"mutants: the unmutated code {cause}, so no mutant was tested; the run fails. "
+                f"Log: {path.parent / outcome['log_path']}"
+            )
+            return True
+    return False
+
+
+def drop_meaningless_exits(path: Path) -> bool:
+    """Drop the mutants whose build or tests ended in a way that says nothing about them."""
+    found: dict[str, list[dict]] = {}
+    for outcome in read_outcomes(path):
+        meaningful = MEANINGFUL_EXITS.get(outcome.get("summary"))
+        if mutant_name(outcome) is None or meaningful is None:
+            continue
+        status = last_phase(outcome).get("process_status")
+        code = status.get("Failure") if isinstance(status, dict) else None
+        if code not in meaningful:
+            ended = "ended by a signal" if code is None else f"exited {code}"
+            found.setdefault(ended, []).append(outcome)
+    for ended, outcomes in found.items():
+        log = path.parent / outcomes[0]["log_path"]
+        print("\n".join(log.read_text(errors="replace").splitlines()[-SHOWN_LOG_LINES:]))
+        print(
+            f"mutants: {len(outcomes)} mutants get no verdict, their build or test run {ended}, "
+            f"which says nothing about them; the run fails. Log of the first, "
+            f"{mutant_name(outcomes[0])}: {log}"
+        )
+    drop_outcomes(path, [mutant_name(outcome) for part in found.values() for outcome in part])
+    return bool(found)
+
+
+def unproven_builds(path: Path) -> dict[str, list[str]]:
+    """The mutants that did not build after the last build that worked, with their build commands.
+
+    A mutant that built later shows that the unmutated code still did. After these nothing does.
+    """
+    found: dict[str, list[str]] = {}
+    for outcome in read_outcomes(path):
+        if outcome.get("summary") == UNVIABLE:
+            found[mutant_name(outcome)] = last_phase(outcome)["argv"]
+        elif not build_failed(outcome):
+            found.clear()
+    return found
+
+
+def confirm_builds(path: Path, run_tests: RunTests) -> int | None:
+    """Build the unmutated code when nothing else shows that it builds, or drop the verdicts.
+
+    Returns the results of `confirm_caught`.
+    """
+    unproven = unproven_builds(path)
+    if not unproven:
+        return 0
+    print(f"mutants: {len(unproven)} mutants did not build; building the code without a mutant")
+    for command in dict.fromkeys(map(tuple, unproven.values())):
+        status, output = run_tests(list(command))
+        if status == 0:
+            continue
+        drop_outcomes(path, unproven)
+        if status is None:
+            print("mutants: no time left to build the unmutated code, so they get no verdict")
+            return None
+        print(output, file=sys.stderr)
+        print(
+            f"mutants: the unmutated code does not build, exit {status}, so they get no verdict; "
+            f"the run fails. Log: {path.parent.with_name(UNMUTATED_LOG)}"
+        )
+        return BASELINE_FAILED
+    return 0
 
 
 def drop_builds_on_a_full_disk(path: Path) -> list[str]:
     """Drop the mutants whose build failed for want of disk space, and return their names."""
-    if not path.is_file():
-        return []
     found = []
-    for outcome in json.loads(path.read_text()).get("outcomes", []):
+    for outcome in read_outcomes(path):
         name = mutant_name(outcome)
         if name is None or not build_failed(outcome):
             continue
@@ -256,9 +349,13 @@ def confirm_caught(
     """Drop the verdict of each caught mutant whose failed tests also fail without it.
 
     Without a test in the baseline, no mutant keeps a verdict, and without disk space no failed
-    build is one. Returns 0 when the unmutated code passes, BASELINE_FAILED when it does not or a
-    mutant lost its verdict, and None when the time ran out for one.
+    build is one. Neither is an exit code that names a fault around the mutant, nor a failed build
+    when the unmutated code does not build. Returns 0 when the unmutated code passes,
+    BASELINE_FAILED when it does not or a mutant lost its verdict, and None when the time ran out
+    for one.
     """
+    if report_failed_baseline(path):
+        return BASELINE_FAILED
     if baseline_ran_no_test(path):
         path.write_text(json.dumps({"outcomes": []}) + "\n")
         print("mutants: the unmutated run ran no test, so no mutant has a verdict; the run fails")
@@ -266,6 +363,7 @@ def confirm_caught(
     unbuilt = drop_builds_on_a_full_disk(path)
     for name in unbuilt:
         print(f"no verdict, the disk was full when it was built: {name}")
+    meaningless = drop_meaningless_exits(path)
     by_command: dict[tuple[str, ...], dict[str, Caught]] = {}
     for name, verdict in caught_mutants(path).items():
         by_command.setdefault(tuple(verdict.command), {})[name] = verdict
@@ -273,7 +371,8 @@ def confirm_caught(
         confirm_command(path, list(command), caught, run_tests, seconds_left)
         for command, caught in by_command.items()
     ]
-    if unbuilt or BASELINE_FAILED in results:
+    results.append(confirm_builds(path, run_tests))
+    if unbuilt or meaningless or BASELINE_FAILED in results:
         return BASELINE_FAILED
     return None if None in results else 0
 
