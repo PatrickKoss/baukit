@@ -527,7 +527,7 @@ checks that in three places:
 - Each scenario names the events that end its traces, such as `Persist` twice for `suite-link` or one
   `Finish` for every page `sync` pulled. `closing_events` in the script lists them. Without them the run ends
   with exit 3. The browser specs of `stack` and `delete-during-sync` run side by side, so the number of their
-  events varies. After them the script pulls one more page, and in `stack` it also signs in once more. Each of
+  events varies. After them the script pulls one more page, and in `stack` it also signs in and refreshes that session. Each of
   the two must add a line to its trace. The sink drops every line after its first error, so a line that arrives
   proves that no earlier one is missing.
 
@@ -537,7 +537,8 @@ product's directory, and labels for the host and user, the directory's device an
 killed run left behind after its worktree was deleted: the objects of this host and user whose directory is
 gone from its device and whose lock is free. It keeps the rest, such as objects of another host on a shared
 Docker daemon, of a mount that is away, or without these labels. `docker ps --all
---filter label=dev.baukit.trace-e2e.product` lists such containers, to remove by hand.
+--filter label=dev.baukit.trace-e2e.product` lists such containers, to remove by hand. A reboot can change the
+device number, so for a missing directory on another device the run prints this command.
 
 Each scenario with a fault checks that the fault happened, and fails when it did not. `worker-kill` freezes `w1`
 until it holds a lease before it kills it, then checks that another attempt finished that job.

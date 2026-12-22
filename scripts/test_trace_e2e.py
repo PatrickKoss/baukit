@@ -650,30 +650,46 @@ write_events() {{
     printf '{{"model":"%s","event":"%s"}}\\n' "$1" "$event"
   done >>"$BAUKIT_TRACE_HOST_DIR/$1/api-0.ndjson"
 }}
-write_events BffSessionFamily "SignIn Logout"
+write_events BffSessionFamily "CommitStore Logout"
 write_events SyncPull "Finish Erase Finish"
 write_events ErasureSaga "EraseCommit Inline"
 """
-STACK_PKCE_HELPER = """import os
+# Answers the session routes of the API. As in the API, a first exchange sets the cookie and writes no line,
+# and only a refresh with that cookie writes CommitStore.
+STACK_PKCE_HELPER = """import email.message, io, json, os, urllib.error, urllib.request, urllib.response
+from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
-from http.cookiejar import CookiePolicy
-from urllib.request import BaseHandler
 
-class LocalDevelopmentCookiePolicy(CookiePolicy): pass
-class CallbackRedirectHandler(BaseHandler):
+class LocalDevelopmentCookiePolicy(DefaultCookiePolicy):
+    def return_ok_secure(self, cookie, request): return True
+class CallbackRedirectHandler(urllib.request.BaseHandler):
+    handler_order = 100
     def __init__(self, redirect): pass
+    def http_open(self, request):
+        headers = email.message.Message()
+        route = request.full_url.rpartition("/auth/session/")[2]
+        sent = {name.lower(): value for name, value in request.header_items()}
+        assert sent["x-baukit-session"] == "1" and sent["origin"] == "http://localhost:5173", sent
+        if route == "exchange":
+            assert json.loads(request.data) == {"code": "c", "codeVerifier": "v", "redirectUri": "r"}
+            headers["Set-Cookie"] = "__Host-session=s1; Path=/; Secure; HttpOnly; SameSite=Lax"
+        elif route != "refresh" or sent.get("cookie") != "__Host-session=s1":
+            raise urllib.error.HTTPError(request.full_url, 401, "session expired", headers, None)
+        elif "FAKE_LOST_COMMIT" not in os.environ:
+            trace = Path(os.environ["BAUKIT_TRACE_HOST_DIR"], "BffSessionFamily/api-0.ndjson")
+            with trace.open("a") as lines:
+                lines.write('{"model":"BffSessionFamily","event":"CommitStore"}\\n')
+        response = urllib.response.addinfourl(
+            io.BytesIO(b'{"accessToken": "token"}'), headers, request.full_url, 200)
+        response.msg = "OK"
+        return response
 class LoginRequest:
     def __init__(self, **fields): self.fields = fields
 def discover(client, issuer): return {}
 def open_json(client, request): return {"access_token": "keycloak"}
-KEYCLOAK = open_json
 def login(client, metadata, request):
-    if open_json is KEYCLOAK: return "token"
-    if "FAKE_LOST_SIGN_IN" not in os.environ:
-        trace = Path(os.environ["BAUKIT_TRACE_HOST_DIR"], "BffSessionFamily/api-0.ndjson")
-        with trace.open("a") as lines:
-            lines.write('{"model":"BffSessionFamily","event":"SignIn"}\\n')
-    return "token"
+    grant = b"code=c&code_verifier=v&redirect_uri=r"
+    return open_json(client, urllib.request.Request("http://keycloak/token", grant))["access_token"]
 """
 GATE_BAUKIT = """#!/bin/sh
 printf '%s\\n' "$FAKE_COLLECT"
@@ -862,9 +878,9 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_PULLS="1")
         self.assertEqual(code, 3, output)
         self.assertIn("no SyncPull trace holds Finish Finish Finish in this order", output)
-        code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_SIGN_IN="1")
+        code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_COMMIT="1")
         self.assertEqual(code, 3, output)
-        self.assertIn("no BffSessionFamily trace holds SignIn SignIn in this order", output)
+        self.assertIn("no BffSessionFamily trace holds CommitStore CommitStore in this order", output)
 
     def test_a_process_that_reports_lost_events_is_a_setup_error(self) -> None:
         accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"

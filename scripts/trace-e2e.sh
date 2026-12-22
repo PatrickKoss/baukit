@@ -780,11 +780,12 @@ scenario_f05() {
 
 # Signs the `test` user of product $1's realm in through the web client, with the product's own headless PKCE
 # helper, and prints the access token. The API accepts only tokens whose `azp` is a listed client. With $2, the
-# URL of the API's exchange route, the code goes there as from a browser instead of to Keycloak.
+# URL of the API's browser session routes, the code goes there as from a browser instead of to Keycloak, and
+# the new session refreshes once.
 headless_login() {
   python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$1" "$1-web" "${2:-}" <<'PY'
 import http.cookiejar, importlib.util, json, sys, urllib.parse, urllib.request
-helper_path, issuer, client_id, exchange_url = sys.argv[1:]
+helper_path, issuer, client_id, session_url = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("pkce_login", helper_path)
 helper = importlib.util.module_from_spec(spec)
 sys.modules["pkce_login"] = helper
@@ -796,25 +797,30 @@ client = urllib.request.build_opener(
 )
 metadata = helper.discover(client, issuer)
 
-def exchange_code(opener, request):
-    grant = dict(urllib.parse.parse_qsl(request.data.decode()))
-    body = {"code": grant["code"], "codeVerifier": grant["code_verifier"], "redirectUri": grant["redirect_uri"]}
+def session_call(route, body):
     headers = {"content-type": "application/json", "origin": origin, "x-baukit-session": "1"}
-    with opener.open(urllib.request.Request(exchange_url, json.dumps(body).encode(), headers), timeout=20) as response:
+    request = urllib.request.Request(f"{session_url}/{route}", json.dumps(body).encode(), headers)
+    with client.open(request, timeout=20) as response:
         return {"access_token": json.load(response)["accessToken"]}
 
-if exchange_url:
+def exchange_code(_client, request):
+    grant = dict(urllib.parse.parse_qsl(request.data.decode()))
+    return session_call("exchange", {"code": grant["code"], "codeVerifier": grant["code_verifier"],
+                                     "redirectUri": grant["redirect_uri"]})
+
+if session_url:
     helper.open_json = exchange_code
 request = helper.LoginRequest(username="test", password="development-password", client_id=client_id,
                               redirect_uri=origin + "/", scope="openid profile email")
-print(helper.login(client, metadata, request))
+token = helper.login(client, metadata, request)
+print(session_call("refresh", {})["access_token"] if session_url else token)
 PY
 }
 
 sync_token() { headless_login "${1:-$APP}"; }
 
-# Writes one SignIn to BffSessionFamily.
-browser_sign_in() { headless_login "$APP" "$API_URL/auth/session/exchange"; }
+# Writes one CommitStore to BffSessionFamily. The sign-in itself writes nothing without an earlier session.
+browser_refresh() { headless_login "$APP" "$API_URL/auth/session"; }
 
 # Without auth the product owns every item as one anonymous owner, so SYNC_TOKEN stays empty.
 sync_call() {
@@ -867,7 +873,7 @@ closing_pull() {
 
 scenario_stack() {
   playwright e2e/playwright.stack.config.ts || return
-  closes_with BffSessionFamily SignIn browser_sign_in
+  closes_with BffSessionFamily CommitStore browser_refresh
   closing_pull
 }
 
