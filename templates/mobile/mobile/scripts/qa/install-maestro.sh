@@ -2,8 +2,8 @@
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
 
-maestro_version=2.13.0
-maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+maestro_version=2.14.0
+maestro_sha256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
 install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
 
 case "${1:-install}" in
