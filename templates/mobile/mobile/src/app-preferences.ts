@@ -1,4 +1,5 @@
 import type { ConsentState } from '@baukit/analytics-core';
+import { ignoreFailure } from '@baukit/async';
 import type { RecordStore } from '@baukit/data-contracts';
 import { normalizeLocalePreference } from '@baukit/localization-core';
 import {
@@ -62,16 +63,22 @@ class RecordPreferenceRepository implements PreferenceRecordRepository<
   AppPreferenceRecord,
   AppPreferenceRecordPatch
 > {
+  #lastWrite: Promise<unknown> = Promise.resolve();
+
   public constructor(private readonly records: RecordStore<AppPreferenceRecord>) {}
 
   public get(subjectId: string): Promise<AppPreferenceRecord | undefined> {
     return this.records.get(subjectId);
   }
 
-  public async upsert(
-    subjectId: string,
-    patch: AppPreferenceRecordPatch,
-  ): Promise<AppPreferenceRecord> {
+  /** Runs one write at a time, so two changes at once do not drop each other. */
+  public upsert(subjectId: string, patch: AppPreferenceRecordPatch): Promise<AppPreferenceRecord> {
+    const write = this.#lastWrite.then(() => this.#merge(subjectId, patch));
+    this.#lastWrite = ignoreFailure(write, 'the caller of this write gets the failure');
+    return write;
+  }
+
+  async #merge(subjectId: string, patch: AppPreferenceRecordPatch): Promise<AppPreferenceRecord> {
     const current = await this.records.get(subjectId);
     const next: AppPreferenceRecord = {
       id: subjectId,
