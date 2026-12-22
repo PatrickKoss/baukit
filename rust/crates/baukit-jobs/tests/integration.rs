@@ -4,6 +4,7 @@ mod adapter_vs_fake;
 mod cancelled_attempt;
 mod clock_skew;
 mod error_text;
+mod overflow;
 mod postgres;
 mod postgres_cancellation;
 mod postgres_claim_by_type;
