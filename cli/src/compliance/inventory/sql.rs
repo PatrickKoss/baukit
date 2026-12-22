@@ -69,6 +69,7 @@ const NEUTRAL: &[&[&str]] = &[
     &["DROP", "ROLE"],
     &["GRANT"],
     &["REVOKE"],
+    &["ALTER", "DEFAULT", "PRIVILEGES"],
     &["SET"],
     &["RESET"],
     &["INSERT"],
@@ -553,6 +554,25 @@ mod tests {
     #[test]
     fn renaming_a_missing_column_fails() {
         assert!(schema("CREATE TABLE t (a INT); ALTER TABLE t RENAME COLUMN b TO c;").is_err());
+    }
+
+    #[test]
+    fn grants_for_a_restricted_login_leave_columns_alone() -> Result<(), SqlError> {
+        let grants = schema(
+            "CREATE TABLE t (a INT);
+             DO $$ BEGIN
+                 IF to_regrole('shop_app') IS NULL THEN RAISE EXCEPTION 'role shop_app is missing'; END IF;
+                 EXECUTE format('GRANT CONNECT ON DATABASE %I TO shop_app', current_database());
+             END $$;
+             GRANT USAGE ON SCHEMA public TO shop_app;
+             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO shop_app;
+             ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO shop_app;
+             ALTER DEFAULT PRIVILEGES FOR ROLE shop_schema IN SCHEMA public REVOKE ALL ON SEQUENCES FROM shop_app;
+             REVOKE UPDATE ON t FROM shop_app;
+             GRANT UPDATE (a) ON t TO shop_app;",
+        )?;
+        assert_eq!(grants, schema("CREATE TABLE t (a INT);")?);
+        Ok(())
     }
 
     #[test]
