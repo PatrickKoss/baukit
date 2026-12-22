@@ -513,6 +513,116 @@ fn a_product_may_not_lease_the_rows_of_a_baukit_table() -> Result<()> {
     Ok(())
 }
 
+/// The findings and notes about `max-without-model` for a register with two entries that have no
+/// model and one that has a model of baukit, with `settings` under `[protocols]`.
+fn limit_findings(settings: &str) -> Result<Vec<(Severity, String)>> {
+    let entry = |name: &str, guard: &str| {
+        format!(
+            "[[protocol]]\nname = \"{name}\"\nfunctions = [\"web/src/turns.ts#{name}\"]\n{guard}\ntest = \"web/src/orders.test.ts#agrees\"\n"
+        )
+    };
+    let tool = "tool = \"fast-check\"\nreason = \"no model has the tabs\"";
+    let register = [
+        entry("take", tool),
+        entry("give", tool),
+        entry("lease", "model = \"baukit:JobLease\""),
+    ]
+    .concat();
+    let repository = Repository::new(&[
+        ("models/protocols.toml", &register),
+        (
+            "web/src/turns.ts",
+            "function take() {}\nfunction give() {}\nfunction lease() {}\n",
+        ),
+        (
+            "web/src/orders.test.ts",
+            "import fc from \"fast-check\";\nit(\"agrees\", () => {});\n",
+        ),
+        ("baukit-check.toml", &format!("[protocols]\n{settings}")),
+    ])?;
+    repository.run(false)
+}
+
+#[test]
+fn entries_without_a_model_stay_within_the_limit() -> Result<()> {
+    let over = "protocols: models/protocols.toml: entries without a `model`: 2, at most 0 are allowed by `[protocols] max-without-model`: take, give; add a model, or raise the limit with a `max-without-model-reason`";
+    for unset in ["", "max-without-model = 0\n"] {
+        assert_eq!(limit_findings(unset)?, [(Severity::Error, over.to_owned())]);
+    }
+
+    let raised = "max-without-model = 2\nmax-without-model-reason = \"Two locks between tabs.\"\n";
+    assert_eq!(
+        limit_findings(raised)?,
+        [(
+            Severity::Note,
+            "protocols: baukit-check.toml: note: `[protocols] max-without-model = 2` (default 0): Two locks between tabs.".to_owned()
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_raised_limit_needs_a_reason_and_no_more_than_the_entries() -> Result<()> {
+    let cases = [
+        (
+            "max-without-model = 2",
+            "`[protocols] max-without-model = 2` raises the default of 0 without a `max-without-model-reason`",
+        ),
+        (
+            "max-without-model = 2\nmax-without-model-reason = \" \"",
+            "raises the default of 0 without a `max-without-model-reason`",
+        ),
+        (
+            "max-without-model = 3\nmax-without-model-reason = \"Locks.\"",
+            "`[protocols] max-without-model = 3` is higher than needed; lower it to 2",
+        ),
+        (
+            "max-without-model = 1\nmax-without-model-reason = \"Locks.\"",
+            "entries without a `model`: 2, at most 1 are allowed",
+        ),
+    ];
+    for (settings, expected) in cases {
+        let errors: Vec<String> = limit_findings(settings)?
+            .into_iter()
+            .filter(|(severity, _)| *severity == Severity::Error)
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(errors.len(), 1, "{settings}: {errors:?}");
+        assert!(errors[0].contains(expected), "{settings}: {errors:?}");
+    }
+
+    let unneeded = limit_findings("max-without-model-reason = \"Locks.\"")?;
+    assert!(
+        unneeded
+            .iter()
+            .any(|(severity, text)| *severity == Severity::Error
+                && text.contains("max-without-model-reason` explains no raise")),
+        "{unneeded:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_limit_follows_the_level_of_the_register_rule() -> Result<()> {
+    let report = limit_findings("level = \"report\"\nlevel-reason = \"First run.\"\n")?;
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].0, Severity::Note);
+
+    let off = "[protocols.rules]\nproto-register = { level = \"off\", reason = \"Later.\" }\n";
+    assert_eq!(limit_findings(off)?, []);
+    Ok(())
+}
+
+#[test]
+fn no_waiver_accepts_an_entry_over_the_limit() -> Result<()> {
+    let waiver = "[[protocols.waivers]]\nrule = \"proto-register\"\nprotocol = \"take\"\nreason = \"Later.\"\n";
+    let found = limit_findings(waiver)?;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].1.contains("matches no finding"), "{found:?}");
+    assert!(found[1].1.contains("at most 0 are allowed"), "{found:?}");
+    Ok(())
+}
+
 #[test]
 fn browser_locks_and_channels_are_found_by_function() -> Result<()> {
     let source = "export class Turns {\n  async #take() { await navigator.locks.request('turn', run); }\n}\nconst open = () => new BroadcastChannel('turns');\nconst early = new BroadcastChannel('early');\n";
@@ -539,6 +649,10 @@ fn browser_locks_and_channels_are_found_by_function() -> Result<()> {
     repository.write(
         "models/protocols.toml",
         "[[protocol]]\nname = \"turns\"\nfunctions = [\"web/src/turns.ts#take\", \"web/src/turns.ts#open\", \"web/src/turns.ts#module\"]\ntool = \"fast-check\"\nreason = \"no model has the tabs\"\ntest = \"web/src/orders.test.ts#agrees\"\n",
+    )?;
+    repository.write(
+        "baukit-check.toml",
+        "[protocols]\nmax-without-model = 1\nmax-without-model-reason = \"No model has the tabs.\"\n",
     )?;
     assert_eq!(repository.errors()?, Vec::<String>::new());
     Ok(())

@@ -48,6 +48,11 @@ runbook-rules = ["deploy/observability-platform/loki-rules"]
 [mutants]
 max-excludes = 0
 
+# `baukit check protocols`: entries of models/protocols.toml without a TLA+ model.
+[protocols]
+max-without-model = 3
+max-without-model-reason = "No model has push receipts, the tabs of one browser session or their shared clock. Each has a test that runs the real code in many orders."
+
 # Tables without an owner column. `rust-sql-unscoped-by-id` skips queries on them.
 [patterns.global-tables]
 job_outbox = "Only the worker asks about a job, with the id from the lease it holds."

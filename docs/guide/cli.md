@@ -415,7 +415,8 @@ test = "web/src/drafts.test.ts#two tabs keep the last draft"
   entries for one table or function and names with a wildcard fail too.
 
 `[protocols]` in `baukit-check.toml` holds the settings. `lease-columns = ["held_until"]` adds column names
-to `proto-sql-lease`. A waiver names a `table` for the first three rules, a `function` as
+to `proto-sql-lease`. `max-without-model` is how many entries may have no `model`, 0 by default. A higher
+number needs `max-without-model-reason` next to it, and a number higher than needed is a finding. A waiver names a `table` for the first three rules, a `function` as
 `path#function` for the others and a `protocol` for `proto-register`.
 
 The check reads the production code of every crate, without tests and migrations. It reads string literals,
