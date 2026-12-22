@@ -234,7 +234,11 @@ impl<C: Clock> ErasureStore for PostgresErasureStore<C> {
         lease: &JobLease,
     ) -> Result<bool, ErasureError> {
         Ok(PostgresJobStore::new(self.pool.clone())
-            .complete_lease_in_transaction(&mut work.transaction, lease, self.clock.now())
+            .complete_lease_despite_cancellation_in_transaction(
+                &mut work.transaction,
+                lease,
+                self.clock.now(),
+            )
             .await?)
     }
 

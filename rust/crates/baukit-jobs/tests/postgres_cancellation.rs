@@ -63,6 +63,45 @@ async fn postgres_cancellation_covers_pending_and_running_lifecycle() -> Result<
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn work_that_cannot_be_undone_completes_despite_a_cancellation() -> Result<(), Box<dyn Error>>
+{
+    let (fixture, pool, store) = fixture().await?;
+    let job = store
+        .enqueue(NewJob::new("cancel.finished", json!({}), 3))
+        .await?
+        .job;
+    let now = Timestamp::now();
+    let lease_for = Duration::from_secs(30);
+    store
+        .claim("worker-a", &["cancel.finished"], now, lease_for)
+        .await?
+        .expect("job claimed");
+    assert!(store.request_cancellation(job.id, now).await?);
+    let mut transaction = pool.begin().await?;
+    for (worker, attempt, owned) in [
+        ("worker-b", 1, false),
+        ("worker-a", 2, false),
+        ("worker-a", 1, true),
+    ] {
+        let lease = JobLease::new(job.id, worker, attempt);
+        assert_eq!(
+            store
+                .complete_lease_despite_cancellation_in_transaction(&mut transaction, &lease, now)
+                .await?,
+            owned,
+            "{worker} attempt {attempt}"
+        );
+    }
+    transaction.commit().await?;
+    assert_eq!(status(&pool, job.id).await?, "succeeded");
+
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn postgres_key_cancellation_is_scoped_and_transactional() -> Result<(), Box<dyn Error>> {
     let (fixture, pool, store) = fixture().await?;
     let key = "connection:é%_:";

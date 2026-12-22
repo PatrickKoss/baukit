@@ -61,7 +61,7 @@ IsFail ==
     /\ IsEvent("Fail")
     /\ \E s \in Slots :
         /\ HoldsLease(s, logline)
-        /\ Owns(s) = logline.args.owned
+        /\ FailOwns(s, logline.args.retry) = logline.args.owned
         /\ Fail(s, logline.args.retry)
     /\ StateMatches(logline)
 

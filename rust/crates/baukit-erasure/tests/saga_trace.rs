@@ -4,9 +4,8 @@
 //! One subject per seed, on real Postgres. The driver holds every process at a
 //! gate and picks the next step at random among the ones the model enables:
 //! the erase request (`ErasureService::erase` with a product erasure that
-//! waits after the subject lock and after its DELETE), an operator requeue of a
-//! failed job, its inline identity
-//! attempt, a `WorkerRunner` with `IdentityDeletionHandler`, a fake IdP whose
+//! waits after the subject lock and after its DELETE), an operator who cancels a
+//! job or requeues a failed one, the request's inline identity attempt, a `WorkerRunner` with `IdentityDeletionHandler`, a fake IdP whose
 //! answers go through `kernel::deletion_status_outcome`, logins, and product
 //! writes through `begin_guarded_write`. A write started while the erase holds
 //! the subject lock blocks on it and is answered after the commit or rollback.
@@ -31,7 +30,7 @@ use baukit_erasure::{
     IdentityDeletionError, IdentityDeletionHandler, IdentityRetention, PostgresErasureStore,
     ProductErasure, kernel::deletion_status_outcome,
 };
-use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
+use baukit_jobs::{JobStore as _, PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
 use jiff::Timestamp;
@@ -188,6 +187,7 @@ enum Step {
     Erase,
     Worker,
     Requeue,
+    Cancel,
 }
 
 /// What the worker's answer led to: the next claim, or a job status with no claim yet.
@@ -325,7 +325,11 @@ impl<'a> Saga<'a> {
         if self.worker_call.is_some() {
             steps.push(Step::Worker);
         }
-        if self.failed {
+        let reserved = matches!(self.phase, Phase::Committed(..)) && !self.failed;
+        if self.worker_call.is_some() || reserved {
+            steps.push(Step::Cancel);
+        }
+        if self.failed && matches!(self.phase, Phase::Done) {
             steps.push(Step::Requeue);
         }
         if matches!(self.phase, Phase::Done) {
@@ -344,6 +348,7 @@ impl<'a> Saga<'a> {
             }
             Step::Worker => self.worker_step().await,
             Step::Requeue => self.requeue().await,
+            Step::Cancel => self.cancel().await,
         }
     }
 
@@ -570,6 +575,30 @@ impl<'a> Saga<'a> {
         trace_event!(self.sink, model: MODEL, node: "operator", event: "OperatorRequeue",
             args: { subject: self.subject.as_str() }, state: { op: op, job: "pending" });
         self.await_claim().await
+    }
+
+    /// Cancels the job: the one reserved for the inline attempt at once, a running one by request.
+    async fn cancel(&mut self) -> Result<(), TestError> {
+        let job: uuid::Uuid =
+            sqlx::query_scalar("SELECT id FROM job_outbox WHERE payload->>'subject' = $1")
+                .bind(&self.subject)
+                .fetch_one(&self.pool)
+                .await?;
+        PostgresJobStore::new(self.pool.clone())
+            .request_cancellation(job, Timestamp::now())
+            .await?;
+        let requested: bool = sqlx::query_scalar(
+            "SELECT cancel_requested_at IS NOT NULL FROM job_outbox WHERE id = $1",
+        )
+        .bind(job)
+        .fetch_one(&self.pool)
+        .await?;
+        let (op, job) = (self.op().await?, self.job().await?);
+        self.failed = job == "failed";
+        trace_event!(self.sink, model: MODEL, node: "operator", event: "OperatorCancel",
+            args: { subject: self.subject.as_str() },
+            state: { op: op, job: job, cancelReq: requested });
+        Ok(())
     }
 
     /// A pending job is claimed next; the runner may already have claimed it.

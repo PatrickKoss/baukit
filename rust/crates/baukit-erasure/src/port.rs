@@ -183,7 +183,8 @@ pub trait ErasureStore: Send + Sync + 'static {
     /// Makes a still pending job claimable now, in its own unit of work.
     fn release_job(&self, job_id: Uuid) -> impl Future<Output = Result<(), ErasureError>> + Send;
 
-    /// Completes the leased job in `work`. Returns false when the lease no longer owns it.
+    /// Completes the leased job in `work`, also when its cancellation is requested, because the
+    /// account is gone. Returns false when the lease no longer owns the job.
     fn complete_lease(
         &self,
         work: &mut Self::UnitOfWork,

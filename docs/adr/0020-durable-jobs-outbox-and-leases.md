@@ -11,7 +11,7 @@ A lease by worker id alone was not enough. Two runner slots share one worker id.
 ## Decision
 `baukit-jobs` stores jobs in `job_outbox`. Products copy its migrations in order and enqueue in the domain transaction. `PostgresJobStore::claim` picks one row with `FOR UPDATE SKIP LOCKED`, increments `attempts` and sets `locked_by` and `locked_until`. See the [crate README](../../rust/crates/baukit-jobs/README.md).
 
-Every terminal write takes a `JobLease` (`job_id`, `worker_id`, `attempt`), built with `JobLease::of`. The lease predicate requires `status = 'running'`, the worker, a live `locked_until` and `attempts = $attempt`. `complete`, `record_failure`, `cancel`, `complete_lease_in_transaction` and `check_lease_held_in_transaction` all use it. A failed predicate is `LeaseLost`. `request_cancellation` cancels pending jobs and flags running ones, and the runner polls `cancellation_requested`.
+Every terminal write takes a `JobLease` (`job_id`, `worker_id`, `attempt`), built with `JobLease::of`. The lease predicate requires `status = 'running'`, the worker, a live `locked_until` and `attempts = $attempt`. `complete`, `record_failure`, `cancel`, `complete_lease_in_transaction` and `check_lease_held_in_transaction` all use it. A failed predicate is `LeaseLost`. `request_cancellation` cancels pending jobs and flags running ones, and the runner polls `cancellation_requested`. `complete`, `release` and a retryable `record_failure` refuse a job with a cancellation request, and the runner then calls `cancel`.
 
 ## Enforced by
 - `JobStore` signatures take `&JobLease`, so the compiler rejects attempt-agnostic calls.
