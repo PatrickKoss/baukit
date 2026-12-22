@@ -125,13 +125,60 @@ services:
 
   # The traced processes share this network namespace. It publishes their
   # ports{% if context.auth_enabled %} and forwards localhost:{{ context.keycloak_host_port }} to Keycloak, so `config/`
-  # applies unchanged and the identity admin URL stays on loopback{% endif %}.
+  # applies unchanged and the identity admin URL stays on loopback. The JDK in
+  # the Keycloak image runs the forwarder, one virtual thread per connection
+  # and direction, and starts no other program{% endif %}.
   trace-net:
     profiles: [trace]
-    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
-    init: true
+{% if context.auth_enabled %}    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0}
+{% else %}    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+{% endif %}    init: true
     user: "65532:65532"
-{% if context.auth_enabled %}    entrypoint: ["nc", "-lk", "-p", "{{ context.keycloak_host_port }}", "-e", "nc", "keycloak", "8080"]
+{% if context.auth_enabled %}    entrypoint:
+      - sh
+      - -ec
+      - |
+        cat >/tmp/ForwardToKeycloak.java <<'JAVA'
+        import java.io.IOException;
+        import java.net.ServerSocket;
+        import java.net.Socket;
+
+        class ForwardToKeycloak {
+          public static void main(String[] arguments) throws IOException {
+            try (var listener = new ServerSocket({{ context.keycloak_host_port }}, 1024)) {
+              while (true) {
+                var client = listener.accept();
+                Thread.startVirtualThread(() -> forward(client));
+              }
+            }
+          }
+
+          static void forward(Socket client) {
+            try (client; var keycloak = new Socket("keycloak", 8080)) {
+              var requests = Thread.startVirtualThread(() -> copy(client, keycloak));
+              copy(keycloak, client);
+              requests.join();
+            } catch (IOException | InterruptedException error) {
+              System.err.println("connection to Keycloak failed: " + error);
+            }
+          }
+
+          static void copy(Socket from, Socket to) {
+            try {
+              from.getInputStream().transferTo(to.getOutputStream());
+              to.shutdownOutput();
+            } catch (IOException error) {
+              System.err.println("forwarding stopped: " + error);
+            }
+          }
+        }
+        JAVA
+        exec java -Xmx64m -XX:+UseSerialGC /tmp/ForwardToKeycloak.java
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/{{ context.keycloak_host_port }}"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
 {% else %}    entrypoint: ["tail", "-f", "/dev/null"]
 {% endif %}    ports:
       - "{{ context.api_host_port }}:{{ context.api_host_port }}"
@@ -192,7 +239,7 @@ services:
 {% if context.auth_enabled %}      - ./config:/app/config:ro
 {% endif %}    depends_on: &trace-after-migrate
       trace-net:
-        condition: service_started
+        condition: {% if context.auth_enabled %}service_healthy{% else %}service_started{% endif %}
       trace-migrate:
         condition: service_completed_successfully
 {% if context.auth_enabled %}      redis:

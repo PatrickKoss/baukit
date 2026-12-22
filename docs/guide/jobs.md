@@ -459,7 +459,9 @@ the ids `w1` and `w2` that the model uses (`[worker] worker_id`, overridden by `
 and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./.traces`) at
 `BAUKIT_TRACE_DIR`. The trace services stay on the compose network and share the network namespace of
 `trace-net`, which publishes their ports and, with auth, forwards its `localhost` Keycloak port to the
-`keycloak` service, so `config/` applies unchanged. A JobLease event that changed a row goes into the
+`keycloak` service, so `config/` applies unchanged. A short Java program in the Keycloak image does the
+forwarding, because busybox `nc` needs `-e` for it, which starts a program per connection and which Falco
+reports as remote code execution. A JobLease event that changed a row goes into the
 `baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
 still leaves its line. The table exists only in trace builds, which create it on first use; no migration
 adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
