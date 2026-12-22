@@ -16,7 +16,13 @@ function visible(frame: AppFrame, selector: string): readonly Element[] {
   return [...frame.window.document.querySelectorAll(selector)].filter(isVisible);
 }
 
+/**
+ * Opens an app in a frame of its own. All frames share the history of the page, and a removed frame can
+ * leave entries ahead. WebKit then forgets the `history.state` of the first entry of the next frame, so
+ * each frame starts behind an entry of its own.
+ */
 export function openFrame(url: string): AppFrame {
+  window.history.pushState(null, '');
   const element = document.createElement('iframe');
   element.src = url;
   document.body.append(element);
