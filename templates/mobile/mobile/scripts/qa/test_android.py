@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -841,6 +842,58 @@ done
         gradle = next(event for event in events if event.startswith("gradle"))
         self.assertIn("-PreactNativeDevServerPort=8099", gradle)
         self.assertTrue(gradle.endswith("api=http://localhost:8280"))
+
+    def test_a_build_inside_a_gate_step_never_installs(self) -> None:
+        self.fake_build_tools()
+        self.environment["BAUKIT_GATE_STEP"] = "android-build"
+        self.run_script("build-android.sh")
+        events = self.events.read_text()
+        self.assertNotIn(" install ", events)
+        self.assertIn("assembleDebug", events)
+
+    def test_a_build_inside_a_gate_step_fails_without_the_install_step(self) -> None:
+        self.fake_build_tools()
+        self.executable(
+            self.root / "bin/corepack",
+            """
+printf 'corepack %s\n' "$*" >> "$EVENTS"
+[[ "$*" != *" exec "* || "$pnpm_config_verify_deps_before_run" != error ]]
+""",
+        )
+        self.environment["BAUKIT_GATE_STEP"] = "android-build"
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gate step android-build does not install", result.stderr)
+        self.assertIn("--step mobile-install", result.stderr)
+        self.assertEqual(len(self.events.read_text().splitlines()), 1)
+
+    def test_an_install_waits_until_another_build_of_the_checkout_ends(self) -> None:
+        self.fake_build_tools()
+        lock = self.root / "mobile/.qa/native-build.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        output = self.root / "build.log"
+        with lock.open("a") as other_build, output.open("w") as log:
+            fcntl.flock(other_build, fcntl.LOCK_EX)
+            build = subprocess.Popen(
+                ["bash", str(self.scripts / "build-android.sh")],
+                env=self.environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            self.addCleanup(build.wait)
+            self.addCleanup(build.kill)
+            await_condition(lambda: "waiting for" in output.read_text(), "the build did not wait")
+            events = self.events.read_text() if self.events.exists() else ""
+            self.assertNotIn("corepack", events)
+        self.assertEqual(build.wait(LEASE_DEADLINE_SECONDS), 0, output.read_text())
+        self.assertIn("install --frozen-lockfile", self.events.read_text())
 
     def test_build_runs_from_the_mobile_directory_and_exports_the_local_issuer(self) -> None:
         self.fake_build_tools()

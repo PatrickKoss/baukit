@@ -1087,7 +1087,12 @@ step_webkit_repeats() {
 }
 {% endif %}{% if context.mobile %}
 step_mobile_install() {
-  corepack "$pnpm_package" --dir mobile install --frozen-lockfile
+  mkdir -p mobile/.qa
+  (
+    exec 8>>mobile/.qa/native-build.lock
+    python3 mobile/scripts/qa/android-host-lock.py lock 8 mobile/.qa/native-build.lock 3600 || exit
+    corepack "$pnpm_package" --dir mobile install --frozen-lockfile
+  )
   count uncounted "installs the dependencies"
 }
 
@@ -1170,7 +1175,7 @@ step_mobile_service_worker() {
 }
 
 {% endif %}step_ios_check() {
-  CI=1 corepack "$pnpm_package" --dir mobile exec expo prebuild --clean --platform ios
+  CI=1 corepack "$pnpm_package" --dir mobile exec expo prebuild --clean --platform ios --no-install
   CI=1 corepack "$pnpm_package" --dir mobile exec expo export --platform ios --output-dir dist/ios-check --max-workers "$workers"
   count uncounted "generates the iOS project and exports its bundle"
 }
@@ -1262,6 +1267,9 @@ case "${1:-}" in
       exit 2
     }
     uncached_step_note "$2"
+    BAUKIT_GATE_STEP=$2
+    pnpm_config_verify_deps_before_run=error
+    export BAUKIT_GATE_STEP pnpm_config_verify_deps_before_run
     run_counted_step "$2"
     ;;
   "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)

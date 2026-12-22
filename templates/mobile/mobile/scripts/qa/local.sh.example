@@ -32,6 +32,10 @@
 # qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
 #
+# qa_install_dependencies replaces the install before a native build. The gate sets BAUKIT_GATE_STEP in its steps, and
+# there the default only checks that mobile-install ran. Do not install in your hook either while it is set, because a
+# second install replaces patched packages that other steps read.
+#
 # Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
 # for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
 # device gets its own maestro process.

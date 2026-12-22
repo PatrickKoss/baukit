@@ -755,7 +755,8 @@ class TemplateBuildIosTest(unittest.TestCase):
         self.events = self.root / "events"
         self.events.touch()
         self.render_script()
-        shutil.copy(TEMPLATES / "scripts/qa/default-build-variant.py", self.scripts)
+        for name in ("default-build-variant.py", "build-dependencies.sh", "android-host-lock.py"):
+            shutil.copy(TEMPLATES / "scripts/qa" / name, self.scripts)
         self.tool("uname", '[[ "$1" == -m ]] && echo arm64 || echo Darwin')
         self.tool("corepack", "exit 0")
         self.tool("node", 'printf "node %s\\n" "$*" >> "$EVENTS"')

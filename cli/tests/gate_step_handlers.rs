@@ -31,8 +31,18 @@ fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
         .output()?)
 }
 
+fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
+    steps
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|fields| fields.first() == Some(&name))
+        .filter_map(|fields| fields.get(2).copied())
+        .flat_map(|after| after.split(','))
+        .any(|step| step == earlier || (step != "-" && runs_after(steps, step, earlier)))
+}
+
 #[test]
-fn every_listed_gate_step_has_a_handler() -> anyhow::Result<()> {
+fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() -> anyhow::Result<()> {
     let flavors: [(&[Component], Option<AuthProvider>); 3] = [
         (
             &[
@@ -70,6 +80,13 @@ fn every_listed_gate_step_has_a_handler() -> anyhow::Result<()> {
             );
         }
         assert!(steps.lines().any(|line| line.starts_with("android-boot ")));
+        for line in steps.lines().filter(|line| line.contains(" mobile ")) {
+            let name = line.split_whitespace().next().unwrap_or_default();
+            assert!(
+                name == "mobile-install" || runs_after(&steps, name, "mobile-install"),
+                "{components:?} {auth:?}: {name} can run before mobile-install"
+            );
+        }
     }
     Ok(())
 }
