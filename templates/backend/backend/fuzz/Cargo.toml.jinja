@@ -18,6 +18,7 @@ uuid = "1.27.0"
 {{ context.app_crate }}-domain = { path = "../crates/{{ context.app_name }}-domain" }
 
 [profile.release]
+overflow-checks = true
 debug = 1
 
 [[bin]]

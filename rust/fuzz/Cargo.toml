@@ -39,6 +39,7 @@ uuid = "1"
 tower = { version = "0.5.3", features = ["util"] }
 
 [profile.release]
+overflow-checks = true
 debug = 1
 
 [[bin]]
