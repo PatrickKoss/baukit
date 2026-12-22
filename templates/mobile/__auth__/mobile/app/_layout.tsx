@@ -10,6 +10,7 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
+import { useAccountGuard } from '../src/next-account';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useSignInReturn } from '../src/sign-in-return';
@@ -31,6 +32,7 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
+  const mayShowScreens = useAccountGuard(auth.subject);
   const persistence = {
     profileId: profile?.id,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
@@ -49,7 +51,7 @@ function AuthGate() {
       telemetry={telemetry}
     >
       <AppNavigator
-        signedIn={signedIn}
+        signedIn={signedIn && mayShowScreens}
         authReady={auth.ready}
         persistence={persistence}
         profileError={error}

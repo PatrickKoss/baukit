@@ -8148,7 +8148,7 @@ export function redirectSystemPath({
   return target;
 }
 
-=== 3089 mobile/app/_layout.tsx
+=== 3218 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -8161,6 +8161,7 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
+import { useAccountGuard } from '../src/next-account';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useSignInReturn } from '../src/sign-in-return';
@@ -8182,6 +8183,7 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
+  const mayShowScreens = useAccountGuard(auth.subject);
   const persistence = {
     profileId: profile?.id,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
@@ -8200,7 +8202,7 @@ function AuthGate() {
       telemetry={telemetry}
     >
       <AppNavigator
-        signedIn={signedIn}
+        signedIn={signedIn && mayShowScreens}
         authReady={auth.ready}
         persistence={persistence}
         profileError={error}
@@ -12465,8 +12467,8 @@ describe('OIDC native callback routing', () => {
   });
 });
 
-=== 539 mobile/src/next-account.ts
-import { useEffect, useRef } from 'react';
+=== 1004 mobile/src/next-account.ts
+import { useDeferredValue, useEffect, useRef } from 'react';
 
 /** Calls `onNextAccount` when another account follows the last one, also with nobody signed in between. */
 export function useNextAccount(subject: string | undefined, onNextAccount: () => void): void {
@@ -12477,6 +12479,16 @@ export function useNextAccount(subject: string | undefined, onNextAccount: () =>
     lastSubject.current = subject;
     if (previous !== undefined && previous !== subject) onNextAccount();
   }, [onNextAccount, subject]);
+}
+
+/**
+ * Whether the signed-in screens may show for `subject`. False for one render when another account
+ * follows with nobody signed in between. The route guard then drops the screens of the one before,
+ * and Back cannot return to them.
+ */
+export function useAccountGuard(subject: string | undefined): boolean {
+  const rendered = useDeferredValue(subject);
+  return subject !== undefined && (rendered === undefined || rendered === subject);
 }
 
 === 3115 mobile/src/opened-link.test.ts
