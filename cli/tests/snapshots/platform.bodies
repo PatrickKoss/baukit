@@ -7867,7 +7867,7 @@ export default library({
   "users": ["test"]
 }
 
-=== 2773 keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js
+=== 2806 keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js
 (() => {
   const STATE_PATTERN = /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
   const MODE_NAMES = { d: 'dark', l: 'light', s: 'system' };
@@ -7946,6 +7946,7 @@ export default library({
   const mode = MODE_NAMES[modeCode];
   if (mode === 'system') return;
   root.dataset.baukitTheme = mode;
+  root.style.colorScheme = mode;
   pinDarkMode(root, mode === 'dark');
 })();
 
@@ -7961,9 +7962,9 @@ loginAccountTitle=Neutral overlay sign in
   --baukit-accessible-test-overlay: loaded;
 }
 
-=== 48 keycloak/themes/baukit-accessible-test/login/theme.properties
+=== 63 keycloak/themes/baukit-accessible-test/login/theme.properties
 parent=baukit-accessible
-styles=css/fixture.css
+styles=css/styles.css css/fixture.css
 
 === 472 limits.json
 {

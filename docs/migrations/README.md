@@ -22,7 +22,9 @@ Work through the parts in order. The numbers run through all of them.
      also `.github/workflows/ci.yml`.
    - Backend: in `scripts/`, `backend-image-smoke.sh`, `backend-image-smoke.test.py`, the new `caught_mutants.py`,
      `mutants.py`, `mutants.test.py`, `shared_postgres.py`, `check-release.sh`, `openapi-client.sh`, `promote.sh`
-     and `release.sh`. With sign-in also `test-keycloak-theme-patches.sh`.
+     and `release.sh`. With sign-in also `reconcile_keycloak.py`, `test-keycloak-theme-patches.sh`,
+     `keycloak-theme.browser.mjs` and `tests/keycloak_theme_preferences.test.mjs`. The last two need the theme
+     script of step 3.
    - Web: `scripts/with-loopback-network.sh`, `scripts/with-loopback-network.test.py`, and in `web/scripts/` the
      files `image-smoke.sh`, `playwright-image.sh`, `playwright-image.test.mjs` and `ui-explore.test.mjs`.
    - Mobile: `.github/workflows/native.yml`, and in `mobile/scripts/qa/` the new `android-adb-relay.py`,
@@ -60,6 +62,11 @@ Work through the parts in order. The numbers run through all of them.
      `backend/tests/worker_process.rs`, and without sign-in `backend/tests/api_process.rs`. The processes
      under test take ports that no other test gets. `free_loopback_address` now takes the addresses that are already
      in use, so change your own calls too.
+   - Sign-in with Keycloak: `theme-preferences.js` in `keycloak/themes/baukit-accessible/login/resources/js/`, also
+     in every other place that holds a copy of the theme. Without it, an app that asks for light mode on a device
+     set to dark shows a sign-in page with white text on white. If your own theme has colors under
+     `@media (prefers-color-scheme: ...)`, they still follow the device and not the app. Look at the page in both
+     modes, each on a device set to the other one.
 4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
    osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
