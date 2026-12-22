@@ -181,6 +181,7 @@ INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
 # Also how often the main thread wakes: a signal that hits a lane thread runs its handler only then.
 CANCEL_POLL_SECONDS = 0.2
 LANE_POLL_SECONDS = 0.02
+LANE_END_SECONDS = 30.0
 LAST_GRACE_SECONDS = 2.0
 FAST_LANE = "fast"
 TIERS = ("full", "release")
@@ -1959,24 +1960,20 @@ class Runner:
 
     def run(self) -> list[str]:
         self.timings_file.write_text("")
+        lanes = LaneThreads(self.run_lane)
         threads = [
-            threading.Thread(target=self.run_lane, args=(lane, steps), name=lane, daemon=True)
+            threading.Thread(target=lanes.run, args=(lane, steps), name=lane, daemon=True)
             for lane, steps in self.lanes_longest_first()
         ]
-        started: list[threading.Thread] = []
         try:
             for thread in threads:
                 thread.start()
-                started.append(thread)
-            for thread in started:
-                while thread.is_alive():
-                    thread.join(CANCEL_POLL_SECONDS)
-                    self.end_unused_span()
+            while not lanes.over(len(threads), CANCEL_POLL_SECONDS):
+                self.end_unused_span()
         except KeyboardInterrupt:
             print("gate: interrupted; stopping running steps", flush=True)
-            grace = interrupt_grace(self.environment)
-            self.cancel(grace)
-            self.await_lanes(started, grace)
+            self.cancel(interrupt_grace(self.environment))
+            self.await_lanes(lanes)
             raise
         finally:
             self.tear_down()
@@ -2002,11 +1999,12 @@ class Runner:
                 output.write(f"lane:{lane} {seconds}\n")
         return failures
 
-    def await_lanes(self, lanes: list[threading.Thread], grace: float) -> None:
+    def await_lanes(self, lanes: LaneThreads) -> None:
         """Let the lanes record their steps. After another signal they get a moment only."""
-        for seconds, cut_short in ((grace, self.interrupts.again), (LAST_GRACE_SECONDS, never)):
+        limits = ((LANE_END_SECONDS, self.interrupts.again), (LAST_GRACE_SECONDS, never))
+        for seconds, cut_short in limits:
             deadline = time.monotonic() + seconds
-            while any(lane.is_alive() for lane in lanes) and not cut_short():
+            while lanes.running() and not cut_short():
                 if time.monotonic() >= deadline:
                     return
                 time.sleep(LANE_POLL_SECONDS)
@@ -2017,6 +2015,34 @@ def interrupt_grace(environment: dict[str, str]) -> float:
         return max(0.0, float(environment[INTERRUPT_GRACE_VARIABLE]))
     except (KeyError, ValueError):
         return INTERRUPT_GRACE_SECONDS
+
+
+class LaneThreads:
+    """Which lanes run. In Python 3.12 an interrupted `Thread.join` takes a running
+    thread for an ended one."""
+
+    def __init__(self, run_lane: Callable[[str, list[Step]], None]):
+        self.run_lane = run_lane
+        self.begun: set[str] = set()
+        self.ended: set[str] = set()
+        self.change = threading.Event()
+
+    def run(self, lane: str, steps: list[Step]) -> None:
+        self.begun.add(lane)
+        try:
+            self.run_lane(lane, steps)
+        finally:
+            self.ended.add(lane)
+            self.change.set()
+
+    def running(self) -> bool:
+        return len(self.ended) < len(self.begun)
+
+    def over(self, count: int, seconds: float) -> bool:
+        """Whether that many lanes ended, after a wait for the next one to end."""
+        if len(self.ended) < count and self.change.wait(seconds):
+            self.change.clear()
+        return len(self.ended) == count
 
 
 class Interrupts:

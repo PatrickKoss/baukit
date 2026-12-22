@@ -62,10 +62,7 @@ case "$2" in
     start
     write_lease
     ;;
-  smoke)
-    start
-    write_lease
-    ;;
+  smoke) write_lease ;;
 esac
 if [[ " ${WAITS:-} " == *" $2 "* || "$2" == until-* ]]; then
   note waits "$2"
