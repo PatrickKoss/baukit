@@ -26,6 +26,20 @@ crates and packages your product uses.
    Then add the entries, or a waiver with a reason where a finding is false, and delete both lines. To enforce
    one finished rule earlier, set `[protocols.rules] proto-register = { level = "enforce" }`.
    [Settings of `baukit check`](../guide/check-settings.md) has every key.
+5. `baukit check` is stricter about `baukit-check.toml`. Look for these in yours:
+   - `adapter-crates = ["shop-bank-client"]` under `[patterns]` is a config error. Write a table with the reason
+     for each crate:
+
+     ```toml
+     [patterns.adapter-crates]
+     shop-bank-client = "Signs each request with the time, as the bank asks."
+     ```
+
+     Leave out a crate that `rust-ambient-time-rng` does not report without the entry.
+   - `max-lines` above 400 under `[docs]` needs `max-lines-reason = "..."` next to it.
+   - A name under `[suppressions.max]` that is no kind of suppression is a config error, which lists the kinds.
+   - An entry in `[file_size.allowlist]` for a file without a limit, such as a test or generated code, is a
+     finding. Delete it.
 
 ## Upgrading 0.51.2 to 0.51.3
 

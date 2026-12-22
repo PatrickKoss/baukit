@@ -41,7 +41,7 @@ because the fix is long, the code is old, or tests pass.
    that can be "`reserved_until` is only shown to the customer, and no worker claims a row". If you cannot
    point at such a fact, the finding is true: fix the code.
 3. Use a key that states the fact if there is one, such as `[patterns.global-tables]` for a table without
-   owners or `[docs] waivers` for a doc.
+   owners, `[patterns.adapter-crates]` for a crate that is an adapter, or `[docs] waivers` for a doc.
 4. Else, in a check with shared settings such as `protocols`, add one waiver for that rule and target:
 
    ```toml
@@ -125,7 +125,8 @@ count drops, lower the max (see "Lowering the budget").
 - `rust-ambient-time-rng`: `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`,
   `thread_rng` or `rand::rng` in a domain, ports or services crate. Take a `baukit_core::clock::Clock`,
   `Rng` or `SecretRng` and pass `SystemClock`, `SplitMixRng` or `OsSecretRng` from the bin crate; tests pass `SimClock` or
-  a seeded fake. `tokio::time::Instant` is allowed.
+  a seeded fake. `tokio::time::Instant` is allowed. A crate that is an adapter, such as a bank client, goes into
+  `[patterns.adapter-crates]` of `baukit-check.toml` with the reason.
 - `ts-double-cast`: `as unknown as T` outside tests. Parse with a guard from `@baukit/type-guards`.
 - `ts-token-web-storage`: a token goes into `localStorage`, `sessionStorage` or IndexedDB. Keep it in
   memory or in the auth package's broker.

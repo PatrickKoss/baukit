@@ -5,13 +5,14 @@ use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 
 use super::{
-    CONFIG_FILE, CheckContext, Finding, Rule,
+    CheckContext, Finding, Rule,
     comments::SuppressionKind,
     relative,
     suppressions::{missing_reason, scan_tree},
     walk,
 };
 
+mod adapter_crates;
 mod global_tables;
 mod sql_files;
 
@@ -20,9 +21,6 @@ const AST_GREP: &str = "ast-grep";
 const AST_GREP_VERSION: &str = "0.51.1";
 const SCANNED_EXTENSIONS: [&str; 5] = ["rs", "ts", "tsx", "mts", "cts"];
 const FILES_PER_SCAN: usize = 400;
-/// The rule that `[patterns] adapter-crates` in `baukit-check.toml` exempts crates from.
-const AMBIENT_RULE_ID: &str = "rust-ambient-time-rng";
-const BACKEND_CRATES: &str = "backend/crates";
 /// The general pattern rules; the `ob-` rules belong to `baukit check operability`.
 const PATTERN_RULE_IDS: &str = "^(rust|ts)-";
 static RULES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../lint/ast-grep");
@@ -35,8 +33,12 @@ impl Rule for Patterns {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        let mut findings = unknown_adapter_crates(context);
         let matches = ast_grep_matches(context, PATTERN_RULE_IDS)?;
+        let (matches, mut findings) = adapter_crates::exempt(
+            context.root,
+            matches,
+            &context.config.patterns.adapter_crates,
+        );
         let (matches, table_findings) =
             global_tables::exempt(matches, &context.config.patterns.global_tables);
         findings.extend(table_findings);
@@ -55,41 +57,6 @@ impl Rule for Patterns {
         );
         Ok(findings)
     }
-}
-
-fn unknown_adapter_crates(context: &CheckContext<'_>) -> Vec<Finding> {
-    context
-        .config
-        .patterns
-        .adapter_crates
-        .iter()
-        .filter(|name| {
-            name.is_empty()
-                || name.contains('/')
-                || !context.root.join(BACKEND_CRATES).join(name).is_dir()
-        })
-        .map(|name| {
-            Finding::error(
-                NAME,
-                CONFIG_FILE,
-                format!(
-                    "[patterns] adapter-crates names `{name}`, but {BACKEND_CRATES}/{name} is not a crate directory"
-                ),
-            )
-        })
-        .collect()
-}
-
-fn is_declared_adapter(context: &CheckContext<'_>, found: &Match) -> bool {
-    found.rule_id == AMBIENT_RULE_ID
-        && context.config.patterns.adapter_crates.iter().any(|name| {
-            found
-                .file
-                .strip_prefix(BACKEND_CRATES)
-                .and_then(|rest| rest.strip_prefix('/'))
-                .and_then(|rest| rest.strip_prefix(name.as_str()))
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
 }
 
 /// Runs the embedded ast-grep rules whose id matches `rule_ids` (a regex) and reports them under
@@ -136,9 +103,6 @@ pub(super) fn ast_grep_matches_in(
 fn report(context: &CheckContext<'_>, rule: &'static str, matches: Vec<Match>) -> Vec<Finding> {
     let mut findings = Vec::new();
     for found in matches {
-        if is_declared_adapter(context, &found) {
-            continue;
-        }
         let is_error = found.severity == "error";
         if !is_error && !context.options.verbose {
             continue;

@@ -58,7 +58,8 @@ and repeat a random sequence from a seed.
    crates) and tests (`rust-ambient-time-rng`). `tokio::time::Instant` stays allowed, because it
    follows paused test time. Use it, or the `Clock` port, for metric durations too: the rule
    flags `std::time::Instant::now` there as well. A product crate that is an adapter, such as a
-   bank or protocol client, goes under `[patterns] adapter-crates` in `baukit-check.toml`. The
+   bank or protocol client, goes under `[patterns.adapter-crates]` in `baukit-check.toml` with the
+   reason. Before 0.52.0 `adapter-crates` was a list without reasons under `[patterns]`. The
    rule scans only `backend/crates/`, so fake servers elsewhere need no change.
 
 ## Generated products

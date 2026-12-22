@@ -1,8 +1,8 @@
 # Settings of `baukit check`
 
 `baukit check` reads its settings from `baukit-check.toml` at the checked root. The file is optional, and
-without it every default below applies. An unknown key, a value of the wrong type or a file size limit above
-its default is a config error with exit code 2.
+without it every default below applies. An unknown key, an unknown kind of suppression, a value of the wrong
+type or a file size limit above its default is a config error with exit code 2.
 
 The [CLI reference](cli.md#baukit-check) says what each check looks for. This page says how to set it.
 
@@ -31,7 +31,7 @@ their own section below.
 | Key | Default | What it does |
 | --- | --- | --- |
 | `<check>.level` | `"enforce"` | `"enforce"` fails on a finding. `"report"` prints findings as `note:` lines and passes. `"off"` skips the check. |
-| `<check>.level-reason` | none | Why the level is lower. Without it the lower level is a finding and has no effect. |
+| `<check>.level-reason` | none | Why the level is lower. Without it the lower level is a finding and has no effect. A `level-reason` without a lower level is a finding too. |
 | `<check>.rules.<rule>.level` | the level of the check | The same three levels for one rule. It wins over the level of the check, so a rule on `"enforce"` still fails when the check is `"off"`. |
 | `<check>.rules.<rule>.reason` | none | Why the level of the rule is lower. Without it the lower level is a finding and has no effect. |
 | `<check>.exclude[].paths` | required | A glob from the checked root. `*` stays within one directory, `**` crosses them. |
@@ -71,7 +71,7 @@ The section is `file_size`, with an underscore.
 | --- | --- | --- |
 | `file_size.rust-max-lines` | `1000` | The most lines of a Rust file. A value above the default is a config error. |
 | `file_size.ts-max-lines` | `500` | The most lines of a TypeScript file. A value above the default is a config error. |
-| `file_size.allowlist.<path>` | none | The line count of a file that is over the limit. The file may shrink but not grow. The entry fails when the file is gone or within the limit. |
+| `file_size.allowlist.<path>` | none | The line count of a file that is over the limit. The file may shrink but not grow. The entry fails when the file is gone, is within the limit, or has no limit, as tests and generated code have none. |
 
 ```toml
 [file_size]
@@ -101,7 +101,6 @@ occur 0 times. `baukit check suppressions --update` lowers each number to the cu
 | `suppressions.max.shellcheck-disable` | `0` | `# shellcheck disable=` |
 | `suppressions.max.nolint` | `0` | `//nolint` in Go |
 
-The check ignores a kind it does not know, so a misspelled one leaves the real kind at 0.
 [`lint/README.md`](../../lint/README.md) shows the reason that each form needs.
 
 ```toml
@@ -114,12 +113,12 @@ noqa = 1
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `patterns.adapter-crates` | `[]` | Directories under `backend/crates/` that hold adapters. `rust-ambient-time-rng` skips them. A directory that does not exist is a finding. |
+| `patterns.adapter-crates.<crate>` | none | The reason why a directory under `backend/crates/` holds an adapter. `rust-ambient-time-rng` skips it. An entry without a reason, for a directory that does not exist, or one that no finding needs, is a finding. |
 | `patterns.global-tables.<table>` | none | The reason why the rows of a table have no owner. `rust-sql-unscoped-by-id` skips queries on it. An entry without a reason, or one that no query needs, is a finding. |
 
 ```toml
-[patterns]
-adapter-crates = ["shop-bank-client"]
+[patterns.adapter-crates]
+shop-bank-client = "Signs each request with the time, as the bank asks."
 
 [patterns.global-tables]
 currencies = "Reference data that every user reads."
@@ -210,7 +209,8 @@ The check runs only in a product, which has a `baukit.toml`.
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `docs.max-lines` | `400` | The most lines of a doc. |
+| `docs.max-lines` | `400` | The most lines of a doc. A value above the default needs `max-lines-reason`. |
+| `docs.max-lines-reason` | none | Why the limit is higher. The check prints it as a note. Without it the raise is a finding and has no effect. A reason without a raise is a finding too. |
 | `docs.waivers[].path` | required | The file that the finding names. |
 | `docs.waivers[].kind` | required | The kind of the finding: `unindexed`, `adr`, `plan`, `plan-reference`, `tracker`, `status-log`, `stale-version`, `length`, `home-path` or `threat-model-todo`. |
 | `docs.waivers[].reason` | none | Why the finding is accepted. A waiver without one is a finding and waives nothing. |
@@ -219,7 +219,8 @@ A waiver that matches no finding is a finding too.
 
 ```toml
 [docs]
-max-lines = 300
+max-lines = 600
+max-lines-reason = "The API reference is one long page."
 
 [[docs.waivers]]
 path = "docs/api/events.md"

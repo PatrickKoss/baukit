@@ -253,6 +253,10 @@ fn a_bad_entry_fails_and_is_named() -> Result<()> {
             "the level of [queues] has no level-reason; say why the check does not fail",
         ),
         (
+            "[queues]\nlevel-reason = \"Trial.\"\n",
+            "[queues] has a level-reason but no lower level; remove it",
+        ),
+        (
             "[queues.rules]\nqueue-lease = { level = \"report\", reason = \" \" }\n",
             "the level of the rule `queue-lease` in [queues.rules] has no reason; say why the rule does not fail",
         ),

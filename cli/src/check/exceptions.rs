@@ -457,6 +457,12 @@ impl<S: Section> Settings<S> {
                 S::CHECK
             )));
         }
+        if self.level == Level::Enforce && self.level_reason.is_some() {
+            found.push(settings_error::<S>(format!(
+                "[{}] has a level-reason but no lower level; remove it",
+                S::CHECK
+            )));
+        }
         for (rule, own) in &self.rules {
             if !S::RULES.contains(&rule.as_str()) {
                 found.push(settings_error::<S>(format!(

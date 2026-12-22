@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use super::{RawSettings, RawWaiver, SHARED_KEYS};
-use crate::check::{CheckConfig, comments::SuppressionKind};
+use crate::check::CheckConfig;
 
 const PAGE: &str = "docs/guide/check-settings.md";
 const TEMPLATE: &str = "templates/common/baukit-check.toml";
@@ -19,7 +19,6 @@ const PLACEHOLDER: &str = "<>";
 const LIST: &str = "[]";
 /// Starts the list of keys in the error of a check with shared settings.
 const KNOWN_KEYS: &str = "; known keys: ";
-const SUPPRESSION_KINDS: &str = "suppressions.max.<>";
 
 fn repository_file(relative: &str) -> Result<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -108,19 +107,11 @@ impl ParsedKeys {
         keys.collect(&[])?;
         ensure!(!keys.shared.is_empty(), "no check uses the shared settings");
         let waiver = waiver_keys()?;
-        let mut paths: BTreeSet<String> = keys
+        Ok(keys
             .paths
             .iter()
             .map(|path| keys.shown(path, &waiver))
-            .collect();
-        if paths.remove(SUPPRESSION_KINDS) {
-            paths.extend(
-                SuppressionKind::ALL
-                    .iter()
-                    .map(|kind| SUPPRESSION_KINDS.replace(PLACEHOLDER, kind.key())),
-            );
-        }
-        Ok(paths)
+            .collect())
     }
 
     /// `protocols.level` as `<>.level`, because the page explains the shared settings once.

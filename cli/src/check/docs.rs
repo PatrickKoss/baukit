@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use super::{
     CheckConfig, CheckContext, Finding, Rule,
-    config::{DocsFindingKind as Kind, DocsWaiver},
+    config::{CONFIG_FILE, DEFAULT_MAX_DOC_LINES, DocsConfig, DocsFindingKind as Kind, DocsWaiver},
     exceptions::{PathTarget, Waivable, Waiver, waive, waived_summary},
     relative, walk,
 };
@@ -68,15 +68,47 @@ impl Rule for Docs {
             )]);
         };
         let docs = &context.config.docs;
-        let problems = problems(context.root, &product, docs.max_lines, CivilDate::today()?)?;
+        let (max_lines, limit_finding) = line_limit(docs);
+        let problems = problems(context.root, &product, max_lines, CivilDate::today()?)?;
         let waivers: Vec<Waiver<PathTarget>> = docs.waivers.iter().map(Waiver::from).collect();
         let (mut findings, open) = waive(NAME, &waivers, problems);
+        findings.extend(limit_finding);
         findings.extend(open.into_iter().map(Problem::into_finding));
         Ok(findings)
     }
 
     fn exceptions(&self, config: &CheckConfig) -> Option<String> {
         waived_summary(NAME, config.docs.waivers.len())
+    }
+}
+
+/// The limit that applies, and what to say about it. A raise without a reason raises nothing.
+fn line_limit(docs: &DocsConfig) -> (usize, Option<Finding>) {
+    let limit = docs.max_lines;
+    let reason = docs.max_lines_reason.as_deref();
+    if limit <= DEFAULT_MAX_DOC_LINES {
+        let unneeded = reason.map(|_| {
+            Finding::error(
+                NAME,
+                CONFIG_FILE,
+                format!("`[docs] max-lines-reason` explains no raise, `max-lines` is at most the default of {DEFAULT_MAX_DOC_LINES}; remove it"),
+            )
+        });
+        return (limit, unneeded);
+    }
+    match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+        Some(reason) => {
+            let raised =
+                format!("`[docs] max-lines = {limit}` (default {DEFAULT_MAX_DOC_LINES}): {reason}");
+            (limit, Some(Finding::note(NAME, CONFIG_FILE, raised)))
+        }
+        None => {
+            let unexplained = format!(
+                "`[docs] max-lines = {limit}` raises the default of {DEFAULT_MAX_DOC_LINES} without a `max-lines-reason`"
+            );
+            let finding = Finding::error(NAME, CONFIG_FILE, unexplained);
+            (DEFAULT_MAX_DOC_LINES, Some(finding))
+        }
     }
 }
 
