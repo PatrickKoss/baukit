@@ -102,7 +102,7 @@ describe('a replace after a cold start in a section with a stack', () => {
     await act('Back', '/');
   });
 
-  it('leaves no entry for a screen that the stack of the section still holds', async () => {
+  it('returns to the screen that the stack of the section still holds', async () => {
     await start('/library/7');
     await act('Open /plans', '/plans');
     await act('Replace with /library/8', '/library/8');
