@@ -699,7 +699,7 @@ async fn presented(
 /// What the rows after a presented one say about their cookies.
 enum Newer {
     /// None of them got an access token.
-    Unused(UnusedHead),
+    Unused(Box<UnusedHead>),
     /// The oldest one that did got its last one at that time of the database's clock.
     Used(Timestamp),
     /// A row is missing or revoked.
@@ -727,7 +727,7 @@ async fn newer_rows(
         let replaced_at = *first_created.get_or_insert(row.created_at);
         match row.rotated_to {
             Some(successor) => next = successor,
-            None => return Ok(Newer::Unused(UnusedHead { row, replaced_at })),
+            None => return Ok(Newer::Unused(Box::new(UnusedHead { row, replaced_at }))),
         }
     }
 }
