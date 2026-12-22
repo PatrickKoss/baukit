@@ -118,7 +118,7 @@ export function endOpenedLink(): void {
 export function dropLinkOfEndedSession(): void {
   if (lastLink?.session !== 'running') return;
   lastLink = { ...lastLink, session: 'ended' };
-  setOpenedLink(null);
+  if (openedLink !== null) setOpenedLink(null);
 }
 
 export function subscribeOpenedLink(listener: () => void): () => void {

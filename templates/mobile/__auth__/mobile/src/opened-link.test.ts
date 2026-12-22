@@ -1,7 +1,12 @@
 import { Linking, Platform } from 'react-native';
 
 import { redirectSystemPath } from '../app/+native-intent';
-import { consumeOpenedLink, endOpenedLink, getOpenedLink } from './opened-link';
+import {
+  consumeOpenedLink,
+  dropLinkOfEndedSession,
+  endOpenedLink,
+  getOpenedLink,
+} from './opened-link';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
 import { registerSignInRedirector } from './sign-in/redirect-hook';
 
@@ -95,4 +100,27 @@ it('takes a link with a new code for a new link, and the same link for the one o
   expect(getOpenedLink()).toBeNull();
   redirectSystemPath({ path: `${PRODUCT_NAME}://settings?code=two`, initial: true });
   expect(getOpenedLink()?.href).toBe('/settings?code=two');
+});
+
+it.each([
+  ['opens a new link', 'two', '/settings?code=two'],
+  ['drops the link of that session', 'one', undefined],
+])('%s that Android reports late after a session ended unseen', async (_name, code, href) => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?code=one`, initial: true });
+  consumeOpenedLink();
+
+  initialUrl.mockResolvedValue(`${PRODUCT_NAME}://settings?code=${code}`);
+  redirectSystemPath({ path: `${PRODUCT_NAME}:///`, initial: true });
+  dropLinkOfEndedSession();
+  await new Promise(setImmediate);
+  expect(getOpenedLink()?.href).toBe(href);
+});
+
+it('drops a link that Android still has to report when the session ends', async () => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?code=one`, initial: true });
+  initialUrl.mockResolvedValue(`${PRODUCT_NAME}://settings?code=two`);
+  redirectSystemPath({ path: `${PRODUCT_NAME}:///`, initial: true });
+  endOpenedLink();
+  await new Promise(setImmediate);
+  expect(getOpenedLink()).toBeNull();
 });
