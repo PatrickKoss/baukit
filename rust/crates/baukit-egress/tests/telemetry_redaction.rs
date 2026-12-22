@@ -15,6 +15,7 @@ use baukit_egress::{
     AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient, GuardedConnector,
     HostAllowlist, StaticResolver,
 };
+use baukit_test::RefusingPort;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -112,15 +113,6 @@ async fn incomplete_server() -> (u16, tokio::task::JoinHandle<()>) {
     (port, task)
 }
 
-async fn closed_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .expect("listener should bind")
-        .local_addr()
-        .expect("listener should report its address")
-        .port()
-}
-
 fn secret_url(authority: &str) -> Url {
     Url::parse(&format!("http://{authority}{SECRET_PATH}")).expect("test URL should parse")
 }
@@ -183,15 +175,13 @@ async fn assert_failed_requests_redacted() {
         AUTHORIZATION,
         HeaderValue::from_static("Bearer header-secret"),
     );
+    let closed = RefusingPort::new().expect("a free port");
     let urls = [
         (
             secret_url(&format!("hooks.test:{}", failing_server().await)),
             true,
         ),
-        (
-            secret_url(&format!("hooks.test:{}", closed_port().await)),
-            false,
-        ),
+        (secret_url(&format!("hooks.test:{}", closed.port())), false),
         (secret_url("user:url-secret@hooks.test"), false),
     ];
 

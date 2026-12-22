@@ -84,6 +84,7 @@ mod postgres_database;
 mod pull_conformance;
 mod purge_horizon;
 mod redis;
+mod refusing_port;
 pub mod replay;
 mod replay_safe_mutation;
 #[cfg(feature = "observability")]
@@ -252,6 +253,7 @@ pub use redis::{
     RedisTestOptions, SHARED_REDIS_URL_VAR, start_redis, start_redis_sentinel,
     start_redis_with_stable_port,
 };
+pub use refusing_port::RefusingPort;
 pub use replay_safe_mutation::{
     CommitCheckpoint, InjectedRollback, ReplayConformanceError, ReplayConformanceInputs,
     ReplayOperation, ReplayOutcome, ReplayRequest, ReplaySafeMutationAdapter, ReplaySnapshot,

@@ -14,6 +14,7 @@ use baukit_egress::{
     HostAllowlist, StaticResolver,
 };
 use baukit_telemetry::testing::TraceCapture;
+use baukit_test::RefusingPort;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::{
@@ -72,11 +73,6 @@ async fn server(reply: &'static str) -> u16 {
         }
     });
     port
-}
-
-async fn closed_port() -> u16 {
-    let listener = TcpListener::bind((LOOPBACK, 0)).await.expect("bind");
-    listener.local_addr().expect("address").port()
 }
 
 struct TlsServer {
@@ -214,7 +210,8 @@ async fn a_redirect_hides_the_users_host() {
 
 #[tokio::test]
 async fn a_refused_connection_hides_the_users_host() {
-    let url = url(&format!("http://{HOST}:{}/hook", closed_port().await));
+    let closed = RefusingPort::new().expect("a free port");
+    let url = url(&format!("http://{HOST}:{}/hook", closed.port()));
     assert_call_hides_host(loopback(), url, Some("transport_failed")).await;
 }
 
@@ -281,7 +278,8 @@ async fn a_certificate_error_names_the_operators_host() -> TestResult {
 
 #[tokio::test]
 async fn an_error_about_an_address_a_user_typed_hides_it() {
-    let url = url(&format!("http://127.0.0.1:{}/", closed_port().await));
+    let closed = RefusingPort::new().expect("a free port");
+    let url = url(&format!("http://127.0.0.1:{}/", closed.port()));
     let capture = TraceCapture::install_with_rust_log("debug");
 
     let error = client(loopback())
@@ -381,7 +379,8 @@ async fn a_tunnel_hides_the_users_host() {
     let connector =
         GuardedConnector::with_resolver("proxy", resolver(HOST), loopback()).expect("connector");
     let open = url(&format!("http://{HOST}:{}/", server("").await));
-    let closed = url(&format!("http://{HOST}:{}/", closed_port().await));
+    let refusing = RefusingPort::new().expect("a free port");
+    let closed = url(&format!("http://{HOST}:{}/", refusing.port()));
 
     connector.connect_tunnel(&open).await.expect("the tunnel");
     let error = connector
