@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -329,6 +330,8 @@ for entry in plan["mutants"]:
         use_up_the_budget()
     if entry["hangs"]:
         run_until_stopped()
+    if entry.get("leaves_the_mutant"):
+        Path(entry["file"]).write_text("mutated")
     log = f"{len(outcomes)}.log"
     failed = entry["failed_tests"]
     (output / log).write_text(
@@ -366,31 +369,52 @@ state = json.load(open(path))
 state["containers"] += state.pop("left_by_tests", [])
 json.dump(state, open(path, "w"))
 plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
-if "--stress-count" not in sys.argv:
+if "--no-tests=pass" not in sys.argv:
     sys.exit(0)
-with open(os.environ["FAKE_SERVER"], "a") as server:
-    server.write("unmutated with " + os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL", "none") + "\\n")
-def stopped(*_):
+alone = "--stress-count" in sys.argv
+if alone:
+    with open(os.environ["FAKE_SERVER"], "a") as server:
+        server.write("unmutated with " + os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL", "none") + "\\n")
+if "mutated" in Path("crates/app-api/src/routes.rs").read_text():
+    sys.exit("the copy still holds a mutant")
+
+
+def record(call):
     with open(os.environ["FAKE_CALLS"], "a") as calls:
-        calls.write("unmutated tests stopped\\n")
-    sys.exit(100)
+        calls.write(call + "\\n")
+
+
+def stopped(*_):
+    record("unmutated tests stopped")
+    if not plan.get("unmutated_ignores_stop"):
+        sys.exit(100)
+    Path(os.environ["FAKE_CLOCK"]).write_text("2000")
 
 
 if plan.get("unmutated_hangs"):
     signal.signal(signal.SIGTERM, stopped)
-    Path(os.environ["FAKE_CLOCK"]).write_text("1000")
+    if plan["unmutated_hangs"] == "in time":
+        record("unmutated tests hang")
+    else:
+        Path(os.environ["FAKE_CLOCK"]).write_text("1000")
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.05)
+    record("unmutated tests orphaned")
 if plan.get("unmutated_build_fails"):
     sys.exit(101)
-unstable = plan.get("fail_on_every_second_run", [])
+unstable = plan.get("fail_on_the_fifth_run" if alone else "fail_next_to_others", [])
+turns = int(sys.argv[sys.argv.index("--stress-count") + 1]) if alone else 1
 named = re.findall(r"test\\(=(\\S+)\\)", command)
-for turn in (1, 2):
+if not alone:
+    named = [test for entry in plan["mutants"] for test in entry["failed_tests"]]
+status = 0
+for turn in range(1, turns + 1):
     for test in named:
-        word = "FAIL" if turn == 2 and test in unstable else "PASS"
-        print(f"{word:>12} [   0.010s] [{turn}/2] (1/1) app {test}")
-sys.exit(100 if set(named) & set(unstable) else 0)
+        fails = test in unstable and turn == (5 if alone else 1)
+        status = 100 if fails else status
+        print(f"{'FAIL' if fails else 'PASS':>12} [   0.010s] [{turn}/{turns}] (1/1) app {test}")
+sys.exit(status)
 """
 FAKE_DOCKER = """#!INTERPRETER
 import json, os, sys
@@ -628,11 +652,11 @@ class DiffStepTest(unittest.TestCase):
         return " ".join(json.loads(path.read_text())["tested"]) if path.exists() else ""
 
     def test_a_test_that_also_fails_without_the_mutant_catches_nothing(self) -> None:
-        unstable = "fails_on_every_second_run"
+        unstable = "fails_on_the_fifth_run"
         self.plan(
             planned("route", failed_tests=(unstable,), changed=True),
             planned("both", failed_tests=(unstable, "reliable"), changed=True),
-            fail_on_every_second_run=[unstable],
+            fail_on_the_fifth_run=[unstable],
         )
         for arguments in ((), ("--no-budget",)):
             with self.subTest(arguments=arguments):
@@ -644,6 +668,50 @@ class DiffStepTest(unittest.TestCase):
                 self.assertNotIn("replace route", self.recorded())
                 self.assertNotIn("cut_short", " ".join(self.docker_calls()))
         self.assertIn("replace both", self.recorded())
+
+    def test_a_test_that_fails_only_next_to_the_others_catches_nothing(self) -> None:
+        self.plan(planned("route", failed_tests=("quiet",)), fail_next_to_others=["quiet"])
+        status, output = self.step()
+        self.assertEqual((status, self.recorded()), (1, ""), output)
+        self.assertIn("fails without a mutant too: app quiet", output)
+
+    def test_a_failure_without_a_readable_test_is_no_verdict_and_fails_the_run(self) -> None:
+        self.plan(planned("route", failed_tests=("not a test name",)))
+        status, output = self.step()
+        self.assertEqual((status, self.recorded()), (1, ""), output)
+        self.assertNotIn("the unmutated tests failed", output)
+
+    def test_the_check_runs_on_a_copy_without_the_last_mutant(self) -> None:
+        self.plan(planned("route", leaves_the_mutant=True))
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+
+    def test_a_verdict_of_an_earlier_format_does_not_count(self) -> None:
+        self.plan(planned("route"), planned("fee", KERNEL))
+        digest = hashlib.sha256((self.root / "backend" / ROUTES).read_bytes()).hexdigest()
+        earlier = f"{digest} {planned('route')['name']}"
+        for key in (earlier, f"{mutants.VERDICT_FORMAT - 1} {earlier}"):
+            stored = json.dumps({"tested": [key], "empty_runs": 0})
+            (self.root / ".mutants").mkdir(exist_ok=True)
+            (self.root / ".mutants/progress.json").write_text(stored)
+            self.step()
+            self.assertEqual(self.mutated(), ["route", "fee"])
+
+    def test_an_interrupted_check_keeps_no_caught_mutant(self) -> None:
+        self.plan(planned("route"), unmutated_hangs="in time")
+        for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(stop.name), self.start() as process:
+                self.wait_for(lambda: self.calls()[-1:] == ["unmutated tests hang"])
+                process.send_signal(stop)
+                process.communicate(timeout=60)
+                self.assertEqual((process.returncode, self.recorded()), (130, ""))
+                self.assertEqual(self.calls()[-1], "unmutated tests stopped")
+
+    def test_a_check_that_ignores_the_stop_is_killed(self) -> None:
+        self.plan(planned("route"), unmutated_hangs=True, unmutated_ignores_stop=True)
+        status, output = self.step()
+        self.assertEqual((status, self.recorded()), (0, ""), output)
+        self.assertEqual(self.calls()[-1], "unmutated tests stopped")
 
     def test_unmutated_code_without_a_test_gives_no_mutant_a_verdict(self) -> None:
         self.plan(planned("route", changed=True), baseline_runs_no_test=True)
@@ -701,17 +769,23 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual((status, self.mutated()), (0, ["a"]), output)
         self.assertIn("testing for up to 1 s", self.step()[1])
 
-    def test_runs_that_end_in_the_build_pass_and_keep_the_first_run_budget(self) -> None:
+    def test_the_second_run_in_a_row_without_a_mutant_fails(self) -> None:
         self.budget(2, 1)
         self.plan(planned("a"), builds_cut_short=3)
-        for _ in range(3):
+        for expected in (0, 1, 1):
             status, output = self.step()
-            self.assertEqual(status, 0, output)
+            self.assertEqual(status, expected, output)
+            self.assertEqual("runs in a row tested no mutant" in output, bool(expected))
             self.assertIn("testing for up to 2 s", output)
             self.assertRegex(
                 output.splitlines()[-1], r"0 mutants tested, the first mutant not finished"
             )
             self.assertTrue(self.not_stored())
+        self.assertEqual(self.step()[0], 0)
+
+    def test_a_check_that_never_fits_fails_the_second_run(self) -> None:
+        self.plan(planned("route"), unmutated_hangs=True)
+        self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
 
     def test_an_interrupted_run_keeps_what_it_measured(self) -> None:
         self.plan(planned("a"), planned("fee", KERNEL, hangs=True))

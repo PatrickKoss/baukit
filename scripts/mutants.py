@@ -32,7 +32,8 @@ last call with the test timeout that cargo-mutants measures on them. That result
 a budget these mutants go last, and a run names each one it had no time for.
 
 A failing test counts only when it passes without the mutant. After each cargo-mutants call the
-tests that failed run again on the unmutated code, twice, against the server the mutants used. A
+tests that failed run again on the unmutated code, against the server the mutants used: at least
+five times alone, once next to the other tests of the call, and more often while that is cheap. A
 mutant that no other test caught loses its verdict, and the run fails.
 
 Every run ends with scripts/mutant-survivors.py, which fails on survivors in proof or kernel files.
@@ -67,7 +68,13 @@ from threading import Event
 from types import ModuleType
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "templates/backend/scripts"))
-from caught_mutants import INSTA_ENVIRONMENT, confirm_caught, drop_caught, drop_outcomes
+from caught_mutants import (
+    INSTA_ENVIRONMENT,
+    REPORT_ENVIRONMENT,
+    confirm_caught,
+    drop_caught,
+    drop_outcomes,
+)
 from process_runner import run_process, start_process
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 from step_count import environment_without_counts, note
@@ -77,6 +84,8 @@ SETTINGS = Path("scripts", "ci-gate.toml")
 BUDGET_KEY = "mutants_budget_seconds"
 PARTIAL = "partial"
 PROGRESS = "progress.json"
+# Part of each Rust key in the progress file. Raise it when verdicts of earlier runs must not count.
+VERDICT_FORMAT = 2
 NODE_MODULES = "node_modules"
 # One cargo-mutants call tests at most this many mutants; each call first runs the unmutated tests.
 BATCH_MUTANTS = 200
@@ -261,7 +270,19 @@ def survivor_policy() -> ModuleType:
 # A run under a budget
 
 
-def stop(process: subprocess.Popen) -> None:
+def terminate_group(process: subprocess.Popen) -> None:
+    """Stop a process that leads its own group. A stop during a build must reach the compilers."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(STOP_GRACE_SECONDS)
+        finally:
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+def interrupt(process: subprocess.Popen) -> None:
+    """Make cargo-mutants stop its build or test and keep the outcomes it has written."""
     owns_group = os.getpgid(process.pid) == process.pid
     if owns_group:
         os.killpg(process.pid, signal.SIGINT)
@@ -277,12 +298,14 @@ def stop(process: subprocess.Popen) -> None:
 
 
 def wait_until(
-    process: subprocess.Popen, deadline: float | None, stopped: Event | None = None
+    process: subprocess.Popen,
+    deadline: float | None,
+    stopped: Event | None = None,
+    stop: Callable[[subprocess.Popen], None] = interrupt,
 ) -> int | None:
     """The exit status, or None after stopping the process at the deadline or once `stopped` is set.
 
-    SIGINT makes cargo-mutants stop its build or test and keep the outcomes it has written. Only the
-    main thread sees an interrupt, so a wait in another thread needs `stopped`.
+    Only the main thread sees an interrupt, so a wait in another thread needs `stopped`.
     """
     ends = math.inf if deadline is None else deadline
     try:
@@ -621,7 +644,11 @@ def run_cargo_mutants(
     sync_copy(copy)
     shutil.rmtree(run.output, ignore_errors=True)
     run.output.parent.mkdir(parents=True, exist_ok=True)
-    environment = {**environment_without_counts(), "CARGO_TARGET_DIR": str(cargo_target_dir(run))}
+    environment = {
+        **environment_without_counts(),
+        **REPORT_ENVIRONMENT,
+        "CARGO_TARGET_DIR": str(cargo_target_dir(run)),
+    }
     if workspace == DATABASE_WORKSPACE:
         address = database.url(deadline)
         if address is None:
@@ -653,8 +680,12 @@ def run_cargo_mutants(
         if status is not None and status not in CARGO_FINISHED:
             tests = run.package or "the workspace"
             print(f"mutants: cargo mutants for {tests} exited {status}", file=sys.stderr)
+        ends = math.inf if deadline is None else deadline
+        grace = max(ends, time.monotonic() + UNMUTATED_GRACE_SECONDS)
         without_mutants = confirm_caught(
-            outcomes, partial(run_without_mutant, run, environment, deadline)
+            outcomes,
+            partial(run_without_mutant, run, environment, grace),
+            lambda: ends - time.monotonic(),
         )
     except BaseException:
         drop_caught(outcomes)
@@ -666,13 +697,12 @@ def run_cargo_mutants(
 
 
 def run_without_mutant(
-    run: CargoRun, environment: dict[str, str], deadline: float | None, command: list[str]
+    run: CargoRun, environment: dict[str, str], ends: float, command: list[str]
 ) -> tuple[int | None, str]:
     """Run a test command on the unmutated copy against the server and build of the mutants."""
     if run.stopped.is_set():
         return None, ""
     sync_copy(run.copy)
-    ends = None if deadline is None else max(deadline, time.monotonic() + UNMUTATED_GRACE_SECONDS)
     path = run.output / "unmutated.log"
     with (
         path.open("w") as log,
@@ -682,9 +712,10 @@ def run_without_mutant(
             env={**environment, **INSTA_ENVIRONMENT},
             stdout=log,
             stderr=subprocess.STDOUT,
+            start_new_session=True,
         ) as process,
     ):
-        status = wait_until(process, ends, run.stopped)
+        status = wait_until(process, ends, run.stopped, terminate_group)
     return status, path.read_text(errors="replace")
 
 
@@ -874,7 +905,12 @@ def rust_candidates(listed: dict[str, list[dict]], guarded: set[str]) -> list[Ca
             blocks = fails_the_run(path, guarded)
             found.append(
                 Candidate(
-                    name, workspace, f"{digest} {name}", blocks, mutant["package"], mutant["file"]
+                    name,
+                    workspace,
+                    f"{VERDICT_FORMAT} {digest} {name}",
+                    blocks,
+                    mutant["package"],
+                    mutant["file"],
                 )
             )
     return found
@@ -1633,6 +1669,8 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "rust-full" and not arguments.workspace:
         arguments.workspace = list(RUST_WORKSPACES)
     signal.signal(signal.SIGTERM, raise_interrupt)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, raise_interrupt)
     try:
         return arguments.handler(arguments)
     except KeyboardInterrupt:

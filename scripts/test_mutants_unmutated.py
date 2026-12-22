@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import os
+import shutil
 import signal
 import sys
 import tempfile
@@ -12,6 +15,7 @@ import time
 import unittest
 from functools import partial
 from pathlib import Path
+from threading import Event, Timer
 from unittest import mock
 
 from test_mutants import mutants
@@ -21,7 +25,10 @@ from test_mutants_postgres import PORT, WAIT_SECONDS, MutationRun, mutant
 caught_mutants = sys.modules["caught_mutants"]
 STORE = mutant("store")["name"]
 API = mutant("api")["name"]
+UNMUTATED_RUNS = caught_mutants.UNMUTATED_RUNS
 SECOND_RUN = "fails_on_every_second_run"
+PASSES = "        PASS [   0.010s] (1/2)"
+FAILS = "        FAIL [   0.010s] (1/2)"
 NEXTEST_LOG = """\
         PASS [   0.004s] (  1/120) store kernels::passes
         FAIL [   1.204s] (  2/120) store::integration roles::exist_already
@@ -34,6 +41,11 @@ NEXTEST_LOG = """\
      SIGTERM [   0.004s] ( 7/120) store cut_short_by_the_first_failure
         SLOW [> 60.000s] (  ---/120) store still_runs
 """
+
+
+def end(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
 
 
 class UnmutatedRun(MutationRun):
@@ -58,8 +70,12 @@ class CaughtTest(UnmutatedRun):
         self.assertEqual(status, 0, output)
         url = f"postgres://postgres:postgres@127.0.0.1:{PORT}/postgres"
         self.assertEqual(
-            sorted(self.unmutated_runs(), key=lambda run: run["tests"]),
-            [{"tests": [f"catches_{name}"], "url": url} for name in ("api", "store")],
+            self.unmutated_runs(),
+            [
+                {"tests": tests, "url": url, "runs": runs}
+                for name in ("store", "api")
+                for tests, runs in (([f"catches_{name}"], UNMUTATED_RUNS), ("all", 1))
+            ],
         )
         self.assertEqual(self.docker_calls().count("run"), 1)
 
@@ -80,7 +96,7 @@ class CaughtTest(UnmutatedRun):
         self.list_mutants(rust=[mutant("store")])
         self.caught_by({STORE: [SECOND_RUN, "reliable"]})
         self.fails_without_a_mutant(SECOND_RUN)
-        for turn in (1, 2):
+        for turn in range(1, UNMUTATED_RUNS + 1):
             with self.subTest(failing_turn=turn):
                 (self.state / "failing-turn").write_text(str(turn))
                 (self.root / ".ci-gate/mutants/progress.json").unlink(missing_ok=True)
@@ -100,6 +116,77 @@ class CaughtTest(UnmutatedRun):
         status, output = self.step()
         self.assertEqual(status, 0, output)
         self.assertIn(STORE, self.recorded())
+
+    def test_a_test_that_fails_only_next_to_the_others_catches_nothing(self) -> None:
+        self.caught_by({STORE: ["needs_quiet"]})
+        (self.state / "fails-next-to-others").write_text("needs_quiet")
+        status, output = self.step()
+        self.assertEqual(status, 1, output)
+        self.assertIn("fails without a mutant too: store needs_quiet", output)
+        self.assertIn(f"pass without the mutant: {STORE}", output)
+        self.assertNotIn(STORE, self.recorded())
+
+    def test_cheap_tests_run_more_often(self) -> None:
+        self.list_mutants(rust=[mutant("store", line) for line in range(1, 21)])
+        (self.state / "seconds-of-the-runs").write_text("0.5")
+        self.caught_by({STORE: ["rare"]})
+        self.assertEqual(self.step()[0], 0)
+        self.assertEqual([run["runs"] for run in self.unmutated_runs()], [UNMUTATED_RUNS, 1, 20])
+        shutil.rmtree(self.root / ".ci-gate")
+        self.fails_without_a_mutant("rare")
+        (self.state / "failing-turn").write_text(str(UNMUTATED_RUNS + 1))
+        status, output = self.step()
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"pass without the mutant: {STORE}", output)
+
+    def test_a_failure_without_a_readable_test_is_no_verdict_and_fails_the_run(self) -> None:
+        self.list_mutants(rust=[mutant("store")])
+        self.caught_by({STORE: ["not a test name"]})
+        status, output = self.step()
+        self.assertEqual((status, self.recorded()), (1, ""), output)
+        self.assertNotIn("the unmutated tests failed", output)
+
+    def test_a_build_without_disk_space_is_no_verdict(self) -> None:
+        self.list_mutants(rust=[mutant("store")])
+        self.caught_by({STORE: []})
+        full = "error: No space left on device (os error 28)\n"
+        for summary in ("CaughtMutant", "Unviable"):
+            with self.subTest(summary=summary):
+                (self.state / "untraced.json").write_text(json.dumps({STORE: summary}))
+                (self.state / "disk-full").write_text(full)
+                status, output = self.step()
+                self.assertEqual((status, self.recorded()), (1, ""), output)
+                self.assertIn(f"the disk was full when it was built: {STORE}", output)
+                (self.state / "disk-full").unlink()
+                status, output = self.step()
+                self.assertEqual(status, 0, output)
+                (self.root / ".ci-gate/mutants/progress.json").unlink()
+
+    def test_a_verdict_of_an_earlier_format_does_not_count(self) -> None:
+        self.list_mutants(rust=[mutant("store")])
+        source = (self.root / "rust/src/store.rs").read_bytes()
+        earlier = f"{hashlib.sha256(source).hexdigest()} {STORE}"
+        for key in (earlier, f"{mutants.VERDICT_FORMAT - 1} {earlier}"):
+            stored = json.dumps({"rust": {"tested": [key]}})
+            self.write(".ci-gate/mutants/progress.json", stored)
+            self.assertIn("tested 1 in", self.step()[1])
+
+    def test_a_stop_during_the_build_of_the_check_ends_the_compilers(self) -> None:
+        self.list_mutants(rust=[mutant("store")])
+        (self.state / "unmutated-builds").touch()
+        compiler = self.state / "compiler"
+        for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(stop.name):
+                compiler.unlink(missing_ok=True)
+                with self.start("rust-diff", "--base", "HEAD") as process:
+                    self.wait_for(lambda: compiler.exists() and compiler.read_text())
+                    pid = int(compiler.read_text())
+                    self.addCleanup(end, pid)
+                    process.send_signal(stop)
+                    process.communicate(timeout=WAIT_SECONDS)
+                self.assertEqual((process.returncode, self.recorded()), (130, ""))
+                self.wait_for(lambda pid=pid: not Path(f"/proc/{pid}").exists())
+                self.assertEqual(self.servers(), [])
 
     def test_an_interrupted_check_keeps_no_caught_mutant(self) -> None:
         self.list_mutants(rust=[mutant("store")])
@@ -182,6 +269,113 @@ class NextestLogTest(unittest.TestCase):
         )
         self.assertEqual(caught_mutants.test_results(line), (set(), {("store", "roles::exist")}))
 
+    def test_a_retried_test_counts_by_its_last_attempt(self) -> None:
+        log = (
+            "  TRY 1 FAIL [   0.002s] (───) nx flaky\n"
+            "  TRY 1 FAIL [   0.003s] (───) nx bad\n"
+            "  TRY 2 PASS [   0.002s] (2/3) nx flaky\n"
+            "  TRY 2 FAIL [   0.002s] (3/3) nx bad\n"
+            "   FLAKY 2/2 [   0.002s] (2/3) nx flaky\n"
+        )
+        self.assertEqual(caught_mutants.test_results(log), ({("nx", "flaky")}, {("nx", "bad")}))
+
+
+class UnmutatedCommandTest(unittest.TestCase):
+    REPORT = ("--no-fail-fast", "--no-tests=pass", "--retries=0", "--status-level=pass")
+
+    def test_the_options_of_the_product_do_not_hide_or_repeat_a_result(self) -> None:
+        own = ["cargo", "nextest", "run", "--package=app", "--profile", "mutants"]
+        command = [*own, "--retries", "2", "--max-fail=1:immediate", "--status-level=fail", "--ff"]
+        self.assertEqual(caught_mutants.unmutated_command(command, None), [*own, *self.REPORT])
+
+    def test_the_selection_goes_before_the_arguments_of_the_test_binaries(self) -> None:
+        command = ["cargo", "nextest", "run", "-E", "not test(slow)", "--", "--nocapture"]
+        self.assertEqual(
+            caught_mutants.unmutated_command(command, {("app", "fails")}, 5),
+            [
+                *command[:3],
+                *("-E", "binary_id(=app) & test(=fails)", "--stress-count", "5"),
+                *self.REPORT,
+                *("--", "--nocapture"),
+            ],
+        )
+
+
+class OutcomesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "outcomes.json"
+
+    def outcomes(self, *entries: tuple[object, str, str, list[str]]) -> None:
+        found = []
+        for number, (scenario, summary, log, command) in enumerate(entries):
+            (self.path.parent / f"{number}.log").write_text(log)
+            phase = {"argv": command, "process_status": {"Failure": 100}, "duration": 1}
+            found.append(
+                {
+                    "scenario": scenario,
+                    "summary": summary,
+                    "log_path": f"{number}.log",
+                    "phase_results": [phase],
+                }
+            )
+        self.path.write_text(json.dumps({"outcomes": found}))
+
+    def test_each_mutant_is_checked_with_its_own_command(self) -> None:
+        commands = [["nextest", "run", f"--package={name}"] for name in ("store", "api")]
+        self.outcomes(
+            *(
+                ({"Mutant": mutant(name)}, "CaughtMutant", f"{FAILS} {name} t\n", command)
+                for name, command in zip(("store", "api"), commands, strict=True)
+            )
+        )
+        ran = []
+
+        def run_tests(command: list[str]) -> tuple[int, str]:
+            ran.append(command[:3])
+            return 0, f"{PASSES} {command[2].partition('=')[2]} t\n"
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(caught_mutants.confirm_caught(self.path, run_tests), 0)
+        self.assertEqual(ran, [command for command in commands for _ in range(2)])
+        self.assertEqual(len(caught_mutants.caught_mutants(self.path)), 2)
+
+    def test_the_run_of_every_test_that_is_cut_short_proves_the_tests_that_passed(self) -> None:
+        command = ["nextest", "run"]
+        self.outcomes(
+            ({"Mutant": mutant("store")}, "CaughtMutant", f"{FAILS} store early\n", command),
+            ({"Mutant": mutant("api")}, "CaughtMutant", f"{FAILS} api late\n", command),
+        )
+
+        def run_tests(command: list[str]) -> tuple[int | None, str]:
+            if "--stress-count" in command:
+                return 0, f"{PASSES} store early\n{PASSES} api late\n"
+            return None, f"{PASSES} store early\n{'SIGKILL':>12} [   9.000s] (2/2) api late\n"
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(caught_mutants.confirm_caught(self.path, run_tests))
+        self.assertEqual(list(caught_mutants.caught_mutants(self.path)), [STORE])
+
+    def test_a_build_on_a_full_disk_fails_the_run_next_to_other_mutants(self) -> None:
+        full = "error: No space left on device (os error 28)\n"
+        self.outcomes(
+            ({"Mutant": mutant("store")}, "Unviable", full, []),
+            ({"Mutant": mutant("api")}, "MissedMutant", "", []),
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = caught_mutants.confirm_caught(self.path, lambda _: (0, ""))
+        self.assertEqual(status, caught_mutants.BASELINE_FAILED)
+        (kept,) = json.loads(self.path.read_text())["outcomes"]
+        self.assertEqual(kept["summary"], "MissedMutant")
+
+    def test_a_baseline_without_passing_lines_counts_by_its_summary(self) -> None:
+        for passed in (0, 3):
+            log = f"     Summary [   0.003s] 3 tests run: {passed} passed, 0 skipped\n"
+            self.outcomes(("Baseline", "Success", log, []))
+            with self.subTest(passed=passed):
+                self.assertEqual(caught_mutants.baseline_ran_no_test(self.path), passed == 0)
+
 
 class OutOfTimeTest(unittest.TestCase):
     def test_a_check_past_its_grace_period_keeps_no_caught_mutant(self) -> None:
@@ -204,7 +398,6 @@ class OutOfTimeTest(unittest.TestCase):
                 mock.patch.multiple(
                     mutants,
                     ROOT=root,
-                    UNMUTATED_GRACE_SECONDS=1,
                     sync_copy=lambda copy: (copy / "rust").mkdir(parents=True),
                     start_process=lambda _, **options: mutants.subprocess.Popen(
                         phase["argv"], **options
@@ -213,10 +406,46 @@ class OutOfTimeTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 environment = {"PATH": "/usr/bin:/bin"}
-                run_tests = partial(mutants.run_without_mutant, run, environment, time.monotonic())
+                run_tests = partial(
+                    mutants.run_without_mutant, run, environment, time.monotonic() + 1
+                )
                 status = mutants.confirm_caught(outcomes, run_tests)
             self.assertIsNone(status)
             self.assertEqual(json.loads(outcomes.read_text())["outcomes"], [])
+
+
+class StoppedCheckTest(unittest.TestCase):
+    """A thread sees no interrupt, only that `stopped` is set."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.stopped = Event()
+        root = Path(directory.name)
+        self.run_of = mutants.CargoRun("rust", "store", "diff", root, [], stopped=self.stopped)
+        copy = mock.patch.multiple(mutants, ROOT=root, sync_copy=lambda _: None)
+        copy.start()
+        self.addCleanup(copy.stop)
+        (self.run_of.copy / "rust").mkdir(parents=True)
+        self.started = root / "started"
+
+    def check(self) -> int | None:
+        script = f"touch {self.started}; sleep 60"
+        ends = time.monotonic() + WAIT_SECONDS
+        command = ["sh", "-c", script]
+        return mutants.run_without_mutant(self.run_of, dict(os.environ), ends, command)[0]
+
+    def test_a_check_does_not_start_after_the_stop(self) -> None:
+        self.stopped.set()
+        self.assertIsNone(self.check())
+        self.assertFalse(self.started.exists())
+
+    def test_a_check_that_runs_ends_with_the_stop(self) -> None:
+        begin = time.monotonic()
+        Timer(0.5, self.stopped.set).start()
+        self.assertIsNone(self.check())
+        self.assertTrue(self.started.exists())
+        self.assertLess(time.monotonic() - begin, WAIT_SECONDS / 2)
 
 
 if __name__ == "__main__":

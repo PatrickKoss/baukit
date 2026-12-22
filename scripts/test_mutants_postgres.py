@@ -111,9 +111,10 @@ for at in $STOP_AT; do
 done
 """
 FAKE_CARGO = """#!INTERPRETER
-import json, os, re, sys, time
+import json, os, re, signal, sys, time
 from pathlib import Path
 
+status = 0
 SECONDS = {"store": 1, "api": 3}
 arguments = sys.argv[1:]
 state = Path(os.environ["FAKE_STATE"])
@@ -128,25 +129,39 @@ if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
 if arguments[0] == "nextest":
-    # The unmutated tests: `fails-without-a-mutant` names those that fail, and
-    # `failing-turn` the run they fail in. Like nextest, only the last run sets the exit status.
+    # The unmutated tests: `fails-without-a-mutant` names those that fail alone, `failing-turn`
+    # the run they fail in, and `fails-next-to-others` those that fail in the run of every test.
+    # Like nextest, only the last run sets the exit status.
+    def words(name):
+        return (state / name).read_text().split() if (state / name).exists() else []
+
+    alone = "--stress-count" in arguments
+    turns = int(arguments[arguments.index("--stress-count") + 1]) if alone else 1
     named = re.findall(r"binary_id\\(=(\\S+)\\) & test\\(=(\\S+)\\)", " ".join(arguments))
+    if alone:
+        (state / "named").write_text(json.dumps(named))
     with (state / "unmutated").open("a") as runs:
         url = os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL")
-        runs.write(json.dumps({"tests": [test for _, test in named], "url": url}) + "\\n")
+        tests = [test for _, test in named] if alone else "all"
+        runs.write(json.dumps({"tests": tests, "url": url, "runs": turns}) + "\\n")
     if (state / "unmutated-hangs").exists():
         time.sleep(600)
+    if (state / "unmutated-builds").exists():
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.system('echo $$ > "$FAKE_STATE/compiler"; trap "" INT; exec sleep 600')
     if (state / "unmutated-build-fails").exists():
         sys.exit(101)
-    path = state / "fails-without-a-mutant"
-    unstable = path.read_text().split() if path.exists() else []
-    path = state / "failing-turn"
-    failing_turn = int(path.read_text()) if path.exists() else 2
-    for turn in (1, 2):
-        for binary, test in named:
+    unstable = words("fails-without-a-mutant" if alone else "fails-next-to-others")
+    failing_turn = int((words("failing-turn") or [turns])[0]) if alone else 1
+    for turn in range(1, turns + 1):
+        for binary, test in json.loads((state / "named").read_text()):
             word = "FAIL" if test in unstable and turn == failing_turn else "PASS"
-            print(f"{word:>12} [   0.010s] [{turn}/2] (1/1) {binary} {test}")
-    sys.exit(100 if failing_turn == 2 and any(test in unstable for _, test in named) else 0)
+            print(f"{word:>12} [   0.010s] [{turn}/{turns}] (1/1) {binary} {test}")
+            if word == "FAIL" and turn == turns:
+                status = 100
+    for seconds in words("seconds-of-the-runs"):
+        print(f"     Summary [   {seconds}s] {turns}/{turns} stress run iterations: {turns} passed")
+    sys.exit(status)
 own, _, for_tests = " ".join(arguments).partition(" -- ")
 package = arguments[arguments.index("--package") + 1] if "--package" in own else None
 if package is None and "--workspace" not in for_tests:
@@ -213,7 +228,8 @@ def log_of(number, mutant):
         f"{'FAIL':>12} [   0.010s] (1/9) {mutant['package']} {test}\\n"
         for test in caught_by(mutant)
     )
-    (output / f"{number}.log").write_text(failed)
+    disk = (state / "disk-full").read_text() if (state / "disk-full").exists() else ""
+    (output / f"{number}.log").write_text(failed + disk)
     return f"{number}.log"
 
 
