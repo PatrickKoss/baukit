@@ -177,9 +177,10 @@ invoices = "Tax law asks for ten years."
 
 ## `test-programs`
 
-It has no settings. A test file that nothing compiles needs a `mod` line, or you delete it. Test data written in
+It has no settings. A file under `src/` or `tests/` that nothing compiles needs a `mod` line, or you delete it. Test data written in
 Rust passes once it lies in a folder of its own that the test names, for example
-`compile_fail("tests/ui/*.rs")`.
+`compile_fail("tests/ui/*.rs")`. A file under `src/` that only the build script reads passes once a string in
+the script names it from `src/` on, for example `"src/schema.rs"`.
 
 ## `security`
 

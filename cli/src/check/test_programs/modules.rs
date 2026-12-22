@@ -17,12 +17,15 @@ use crate::check::{
 
 /// Methods that build a path out of directory names.
 const PATH_METHODS: [&str; 2] = ["join", "push"];
-const WILDCARDS: [char; 4] = ['*', '{', '?', '['];
+const TEXT_MACROS: [&str; 2] = ["include_str", "include_bytes"];
+pub(super) const WILDCARDS: [char; 4] = ['*', '{', '?', '['];
 
 #[derive(Default)]
 pub(super) struct Compiled {
     pub(super) files: BTreeSet<PathBuf>,
     pub(super) unreadable: BTreeMap<PathBuf, LexError>,
+    /// Files that `include_str!` and `include_bytes!` read.
+    texts: BTreeSet<PathBuf>,
     /// Directories that the code names in a string, as the components of a relative path.
     named_directories: BTreeSet<Vec<String>>,
 }
@@ -42,7 +45,7 @@ impl Compiled {
             };
             match text.parse::<TokenStream>() {
                 Ok(tokens) => {
-                    let mut reader = Reader::new(&reference.file, &mut compiled.named_directories);
+                    let mut reader = Reader::new(&reference.file, &mut compiled);
                     reader.visit(tokens, &Scope::of(&reference));
                     open.append(&mut reader.references);
                 }
@@ -54,13 +57,21 @@ impl Compiled {
         Ok(compiled)
     }
 
+    pub(super) fn reads_as_text(&self, file: &Path) -> bool {
+        self.texts.contains(file)
+    }
+
+    pub(super) fn has_file_in(&self, directory: &Path) -> bool {
+        self.files.iter().any(|file| file.starts_with(directory))
+    }
+
     /// Whether `file` lies in a directory below `tests` that holds no compiled file and that
     /// compiled code names in a string, such as the cases of `trybuild` or a folder of fixtures.
     pub(super) fn reads_as_data(&self, file: &Path, tests: &Path) -> bool {
         file.ancestors()
             .skip(1)
             .take_while(|directory| directory.starts_with(tests) && *directory != tests)
-            .filter(|directory| !self.files.iter().any(|file| file.starts_with(directory)))
+            .filter(|directory| !self.has_file_in(directory))
             .any(|directory| {
                 self.named_directories
                     .iter()
@@ -121,15 +132,17 @@ impl Scope {
 struct Reader<'a> {
     directory: PathBuf,
     references: Vec<Reference>,
+    texts: &'a mut BTreeSet<PathBuf>,
     named_directories: &'a mut BTreeSet<Vec<String>>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(file: &Path, named_directories: &'a mut BTreeSet<Vec<String>>) -> Self {
+    fn new(file: &Path, compiled: &'a mut Compiled) -> Self {
         Self {
             directory: parent(file),
             references: Vec::new(),
-            named_directories,
+            texts: &mut compiled.texts,
+            named_directories: &mut compiled.named_directories,
         }
     }
 
@@ -166,6 +179,15 @@ impl<'a> Reader<'a> {
                         let file = normalize(&self.directory.join(file));
                         self.references.push(Reference::owner(file));
                     }
+                }
+                (TokenTree::Ident(name), [bang, TokenTree::Group(argument), after @ ..])
+                    if TEXT_MACROS.iter().any(|text| name == text) && is_punct(bang, '!') =>
+                {
+                    if let Some(file) = only_string(argument.stream()) {
+                        self.texts.insert(normalize(&self.directory.join(file)));
+                    }
+                    self.visit(argument.stream(), scope);
+                    rest = after;
                 }
                 (TokenTree::Ident(method), [TokenTree::Group(argument), ..])
                     if PATH_METHODS.iter().any(|name| method == name) =>

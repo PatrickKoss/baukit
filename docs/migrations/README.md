@@ -48,6 +48,10 @@ crates and packages your product uses.
    before. Delete the file if another test covers the same behaviour.
    A product without a worker deletes `backend/tests/support/outbound_job.rs`, which only the worker tests use.
 
+   The check also fails on a file under `src/` that no target reaches. It is dead code: delete it, or add the
+   `mod` line if the crate should have it. For a file that only the build script reads, name it in the script
+   from `src/` on, such as `"src/schema.rs"`.
+
 ## Upgrading 0.51.2 to 0.51.3
 
 1. Strict products with `web/`: the copied `scripts/gate.py` gives Playwright at most 4 workers instead of 8. To
