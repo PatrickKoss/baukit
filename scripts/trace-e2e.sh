@@ -37,8 +37,8 @@
 #      with REVERT: the fault happened, and the revert's model rejected a trace at the event
 #      revert_target names; the scenario's own checks may fail
 #   1  the scenario failed, or its fault did not happen
-#   2  usage or setup error, an incomplete trace export, a service that reported lost trace events, or
-#      collect gave no verdict
+#   2  usage or setup error, an incomplete trace export, a service that reported lost trace events,
+#      more session requests at once than the trace can name, or collect gave no verdict
 #   3  a model the scenario needs has no accepted trace, or its trace ends before the scenario did
 #   4  collect rejected a trace, with REVERT any other than the expected one
 #   5  with REVERT: the scenario passed and collect accepted every trace
@@ -1411,6 +1411,8 @@ finish_with() {
 # Ends the run with the exit status the header lists, unless every trace of a run without a revert is accepted.
 verdict() {
   local model models refused expected='' unexpected closing events
+  ! grep -rqs '"tab":"overflow"' "$TRACES/BffSessionFamily" \
+    || finish_with "more than three session requests ran at once, and the trace has names for three" "$EXIT_SETUP"
   [ -z "$REVERT" ] || expected="$REVERT_MODEL rejected $REVERT_EVENT"
   refused=$(refused_traces)
   unexpected=$(printf '%s\n' "$refused" | awk -v expected="$expected" 'NF && $2 != "unknown" && $0 != expected' | sort -u | paste -sd ';')

@@ -683,6 +683,10 @@ case "$*" in
   *"--workers 1"*) write_events BffSessionFamily "CommitStore Logout" ;;
   *) write_events BffSessionFamily "Overflow" ;;
 esac
+if [ -n "${{FAKE_FOURTH_REQUEST:-}}" ]; then
+  echo '{{"model":"BffSessionFamily","event":"Logout","args":{{"tab":"overflow"}}}}' \
+    >>"$BAUKIT_TRACE_HOST_DIR/BffSessionFamily/api-0.ndjson"
+fi
 write_events SyncPull "Finish Erase Finish"
 write_events ErasureSaga "EraseCommit Inline"
 """
@@ -919,6 +923,13 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         services = ("keycloak", *TRACED)
         code, output = self.scenario(services, accepted, 0, "stack")
         self.assertEqual(code, 0, output)
+        rejected = (
+            "FAIL out/BffSessionFamily/part-0.ndjson: expected accepted, got rejected at line 4\n"
+            "event: Logout"
+        )
+        code, output = self.scenario(services, rejected, 1, "stack", FAKE_FOURTH_REQUEST="1")
+        self.assertEqual(code, 2, output)
+        self.assertIn("result=more than three session requests ran at once", output)
         code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_PULLS="1")
         self.assertEqual(code, 3, output)
         self.assertIn("no SyncPull trace holds Finish Finish Finish in this order", output)
