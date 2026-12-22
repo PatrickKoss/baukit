@@ -1293,7 +1293,7 @@ echo finished >> "$EVENTS"
             r"""
 case "$*" in
   *qa-android-down*)
-    python3 -c 'import signal, sys; sys.exit(signal.getsignal(signal.SIGTERM) is signal.SIG_IGN)' || exit 5
+    python3 -c 'import signal, sys; sys.exit(signal.getsignal(15) == signal.SIG_IGN)' || exit 5
     exit "${DOWN_STATUS:-0}"
     ;;
   *e2e-android-live*) exit "${FLOW_STATUS:-0}" ;;
