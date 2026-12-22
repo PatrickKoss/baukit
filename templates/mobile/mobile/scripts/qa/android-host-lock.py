@@ -12,7 +12,8 @@ Every project on a host shares one adb server, and Maestro always talks to the s
 `acquire` leaves a background process that holds the lock until `release` stops it. When OWNER_PID
 exits first, that process runs `android-env.sh stop` in STOP_DIRECTORY and frees the lock only after
 that succeeded. When repeated runs fail, it keeps the lock until `release` or until the lock file
-is gone, and the lock file names the command to run. Once STATE_DIR or STOP_DIRECTORY was deleted,
+is gone, and the lock file names the command to run. An unexpected failure of its own goes to
+android-host-lock.log and it looks again. Once STATE_DIR or STOP_DIRECTORY was deleted,
 no script can stop the emulators, so on Linux that process kills those that run in STATE_DIR.
 
 `started` prints when a process started and fails once it ended. A pid file keeps that next to the
@@ -32,6 +33,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -255,16 +257,23 @@ def stop_emulators(directory: str, state_dir: str) -> bool:
     return False
 
 
-def emulators_in(directory: str) -> dict[int, str]:
-    """The AVD of each process that runs one from inside the directory, by its pid."""
-    found = {}
+@dataclass(frozen=True)
+class Emulator:
+    pid: int
+    avd: str
+    place: str
+
+
+def emulators_in(directory: str) -> list[Emulator]:
+    """The processes that run an AVD from inside the directory."""
+    found = []
     for process in PROC.glob("[0-9]*"):
         with contextlib.suppress(OSError):
             place = os.readlink(process / "cwd")
             arguments = arguments_of(process)
             if place.startswith(f"{directory}/") and AVD_OPTION in arguments[:-1]:
                 avd = arguments[arguments.index(AVD_OPTION) + 1]
-                found[int(process.name)] = avd.decode(errors="replace")
+                found.append(Emulator(int(process.name), avd.decode(errors="replace"), place))
     return found
 
 
@@ -285,9 +294,9 @@ class StateDirectory:
             return []
         inside = os.readlink(PROC_SELF_FD / str(self.descriptor)).removesuffix(DELETED)
         return [
-            pid
-            for pid in emulators_in(inside)
-            if not self.deleted() or os.readlink(PROC / str(pid) / "cwd").endswith(DELETED)
+            emulator.pid
+            for emulator in emulators_in(inside)
+            if not self.deleted() or emulator.place.endswith(DELETED)
         ]
 
     def kill_emulators(self) -> bool:
@@ -327,6 +336,43 @@ class Project:
         return MANUAL_STOP
 
 
+def append_failure(state_dir: str, lock: str, failure: str) -> None:
+    """Writes to the log of the project, or beside the lock once the project is gone."""
+    for log in (Path(state_dir, STOP_LOG), Path(f"{lock}.log")):
+        with contextlib.suppress(OSError), log.open("a", encoding="utf-8") as output:
+            output.write(failure)
+            return
+
+
+def hold(lock: TextIO, holder: dict[str, str], owner: Owner, project: Project | None) -> None:
+    """Returns once the emulators of the project ended and the lock may go."""
+    while owner.alive() and not (project and project.state.deleted()):
+        time.sleep(POLL_SECONDS)
+    if not project or project.stop():
+        return
+    while not (project.deleted() and project.state.kill_emulators()) and guards_its_path(lock):
+        write_holder(lock, {**holder, "command": project.manual_stop(lock.name)})
+        time.sleep(POLL_SECONDS)
+
+
+def hold_despite_failures(
+    lock: TextIO, holder: dict[str, str], owner: Owner, project: Project | None
+) -> None:
+    """An unexpected failure says nothing about the emulators, so it never frees the lock."""
+    logged = ""
+    while True:
+        try:
+            if not logged or guards_its_path(lock):
+                hold(lock, holder, owner, project)
+            return
+        except Exception:
+            failure = traceback.format_exc()
+            if failure != logged:
+                append_failure(holder["state_dir"], lock.name, failure)
+            logged = failure
+            time.sleep(POLL_SECONDS)
+
+
 def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_directory: str) -> bool:
     """Returns whether the background process took over the lock."""
     state = StateDirectory(state_dir) if stop_directory else None
@@ -343,12 +389,7 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_director
     os.close(started)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        while owner.alive() and not (state and state.deleted()):
-            time.sleep(POLL_SECONDS)
-        if project and not project.stop():
-            while not (project.deleted() and state.kill_emulators()) and guards_its_path(lock):
-                write_holder(lock, {**holder, "command": project.manual_stop(lock.name)})
-                time.sleep(POLL_SECONDS)
+        hold_despite_failures(lock, holder, owner, project)
     finally:
         os._exit(0)
 
@@ -423,8 +464,8 @@ def main() -> int:
         case ["lock"] if len(arguments) == LOCK_ARGUMENTS:
             return take_lock(int(arguments[0]), Path(arguments[1]), float(arguments[2]))
         case ["emulators"] if len(arguments) == 1:
-            for pid, avd in emulators_in(os.path.realpath(arguments[0])).items():
-                print(pid, avd)
+            for emulator in emulators_in(os.path.realpath(arguments[0])):
+                print(emulator.pid, emulator.avd)
             return 0
         case ["started"] if len(arguments) == 1:
             return print_start(arguments[0])

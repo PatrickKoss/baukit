@@ -165,6 +165,79 @@ class HostLockCommandTests(unittest.TestCase):
             state.kill_emulators()
         self.assertEqual(emulator.wait(RELEASE_TIMEOUT_SECONDS), -signal.SIGKILL)
 
+    def test_an_emulator_that_ends_after_the_first_look_at_its_folder_is_no_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = HOST_LOCK.StateDirectory(directory)
+            self.addCleanup(os.close, state.descriptor)
+            renderer = Path(directory, "renderer")
+            renderer.mkdir()
+            emulator = qa.start_sleeper(self, "-avd", "qa", cwd=renderer)
+        folder, looks = Path(f"/proc/{emulator.pid}/cwd"), []
+        read = os.readlink
+
+        def readlink(path):
+            looks.extend([path] if Path(path) == folder else [])
+            if len(looks) > 1:
+                raise FileNotFoundError(path)
+            return read(path)
+
+        with patch.object(HOST_LOCK.os, "readlink", readlink):
+            self.assertEqual(state.emulators(), [emulator.pid])
+
+    def held_with_failures(self, failures, state_dir):
+        """A holder in a child process of the test, whose first looks at its owner fail."""
+        alive, looks, runner = HOST_LOCK.Owner.alive, [], os.getpid()
+
+        def failing(owner):
+            looks.append(owner)
+            if len(looks) <= failures and os.getppid() == runner:
+                raise RuntimeError("unexpected")
+            return alive(owner)
+
+        owner = qa.start_sleeper(self)
+        with (
+            HOST_LOCK.open_lock(self.lock) as lock,
+            patch.object(HOST_LOCK.Owner, "alive", failing),
+            patch.object(HOST_LOCK, "POLL_SECONDS", 0.01),
+        ):
+            self.assertTrue(HOST_LOCK.try_lock(lock.fileno()))
+            watched = HOST_LOCK.Owner(owner.pid, HOST_LOCK.start_of(owner.pid))
+            self.assertTrue(HOST_LOCK.hold_in_background(lock, watched, str(state_dir), ""))
+        holder = int(json.loads(self.lock.read_text())["pid"])
+        self.addCleanup(os.waitpid, holder, 0)
+        self.addCleanup(os.kill, holder, signal.SIGKILL)
+        return owner, holder
+
+    def await_text(self, path, text):
+        deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+        while not (path.exists() and text in path.read_text()):
+            self.assertLess(time.monotonic(), deadline, f"{path} never says {text}")
+            time.sleep(0.01)
+
+    def test_a_holder_that_fails_logs_it_and_watches_its_owner_on(self):
+        owner, holder = self.held_with_failures(1, self.state)
+        self.await_text(self.state / "android-host-lock.log", "RuntimeError: unexpected")
+        self.assertEqual(self.take(self.lock, "0.2").returncode, 1)
+        self.assertTrue(qa.process_running(holder))
+        owner.kill()
+        self.assertEqual(self.take(self.lock, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
+
+    def test_a_holder_that_keeps_failing_ends_only_by_a_release_or_without_its_lock_file(self):
+        beside = Path(f"{self.lock}.log")
+        _, holder = self.held_with_failures(sys.maxsize, self.root / "deleted")
+        self.await_text(beside, "RuntimeError: unexpected")
+        self.assertEqual(self.take(self.lock, "0.2").returncode, 1)
+        self.assertEqual(beside.read_text().count("RuntimeError: "), 1)
+        os.kill(holder, signal.SIGTERM)
+        self.assertEqual(self.take(self.lock, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
+
+        _, holder = self.held_with_failures(sys.maxsize, self.root / "deleted")
+        self.lock.unlink()
+        deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
+        while qa.process_running(holder):
+            self.assertLess(time.monotonic(), deadline, "the holder runs on")
+            time.sleep(0.01)
+
     def test_a_process_that_reused_the_pid_of_the_owner_is_not_the_owner(self):
         started = HOST_LOCK.start_of(os.getpid())
         self.assertTrue(HOST_LOCK.Owner(os.getpid(), started).alive())
