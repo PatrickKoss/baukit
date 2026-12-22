@@ -143,7 +143,7 @@ from gate_timing import (
     pre_gate_wait,
     write_timings,
 )
-from process_runner import run_process, start_process
+from process_runner import run_process, running_process, start_process, wait_for_end
 
 MODES = ("always", "selected", "affected")
 DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
@@ -1978,24 +1978,27 @@ class Runner:
     ) -> bool:
         log = self.log_directory / TEARDOWN_LOG
         print(f"gate: {starter} {reason}; running {teardown}", flush=True)
+
+        def end(process: subprocess.Popen) -> None:
+            end_process_trees([process.pid], 0)
+
         with log.open("a") as output:
             output.write(f"\n==> {teardown}\n")
             output.flush()
-            process = start_process(
+            with running_process(
                 [*self.command, teardown],
+                end,
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 env=self.environment,
                 start_new_session=True,
-            )
-        try:
-            while process.poll() is None and not cut_short():
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.wait(CANCEL_POLL_SECONDS)
-        finally:
-            if process.poll() is None:
-                end_process_trees([process.pid], 0)
-            returncode = process.wait()
+            ) as process:
+                while not cut_short():
+                    if wait_for_end(process, time.monotonic() + CANCEL_POLL_SECONDS) is not None:
+                        break
+                else:
+                    end(process)
+        returncode = process.returncode
         if returncode != 0:
             print(f"gate: {teardown} failed with exit {returncode}; log {log}", flush=True)
         return returncode == 0
