@@ -1,9 +1,11 @@
+import hashlib
 import os
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -19,17 +21,22 @@ JAVA_BIN = shutil.which("java")
 JAVAC_BIN = shutil.which("javac")
 
 
+def pinned_tla2tools_digests() -> set[str]:
+    tools = tomllib.loads((ROOT / "deploy/tools.toml").read_text(encoding="utf-8"))["tools"]
+    return set(tools["tla2tools"]["sha256"].values())
+
+
 def find_tla2tools_jar() -> Path | None:
-    candidates: list[Path] = []
     if env_jar := os.environ.get("TLA2TOOLS_JAR"):
-        candidates.append(Path(env_jar))
-    candidates.append(ROOT / ".tools/bin/tla2tools")
+        return Path(env_jar).resolve()
+    candidates = [ROOT / ".tools/bin/tla2tools"]
     if tools_dir := os.environ.get("BAUKIT_TOOLS_DIR"):
         candidates.append(Path(tools_dir) / "bin/tla2tools")
     cache_root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     candidates.append(cache_root / "baukit/tools/bin/tla2tools")
+    digests = pinned_tla2tools_digests()
     for candidate in candidates:
-        if candidate.is_file():
+        if candidate.is_file() and hashlib.sha256(candidate.read_bytes()).hexdigest() in digests:
             return candidate.resolve()
     return None
 
@@ -173,7 +180,7 @@ class TraceBatchRunnerUnitTests(unittest.TestCase):
 
 @unittest.skipUnless(
     TLA2TOOLS_JAR is not None and JAVA_BIN is not None and JAVAC_BIN is not None,
-    "requires java, javac, and tla2tools.jar",
+    "requires java, javac, and the tla2tools.jar pinned in deploy/tools.toml",
 )
 class TraceBatchRunnerRealTlcTests(unittest.TestCase):
     _classes_tmp: tempfile.TemporaryDirectory[str]
