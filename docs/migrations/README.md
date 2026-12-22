@@ -372,15 +372,24 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
-    - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(signedIn)` in `AuthGate`, as in the render. Tests that mock
+    - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(showsScreens)` in `AuthGate`, as in the render. Tests that mock
       `./sign-in-return` need `useLinkForOneAccount: jest.fn()`.
 
     To check, run `corepack pnpm exec jest src/cold-link src/opened-link src/session-restore src/native-intent`
     in `mobile/`.
 
+29. Mobile apps with sign-in: close the screens of one account before the next one sees them. When another account
+    signs in and the one before never signed out, its screens stay open with their parameters. Copy `useAccountGuard`
+    from `mobile/src/next-account.ts` and `mobile/src/account-switch.test.tsx`. In `AuthGate` in
+    `mobile/app/_layout.tsx`, pass `showsScreens` to `useLinkForOneAccount` and as `signedIn` to `AppNavigator`, as in
+    the render. Keep `signedIn` for the consent and the profile. If your route guard lives elsewhere, use the hook
+    there. To check, run `corepack pnpm exec jest src/account-switch src/cold-link` in `mobile/`.
+
+    The fixes for Back between tabs come with the new version of `@baukit/navigation`.
+
 ### Database connections
 
-29. Backends that build a PostgreSQL pool of their own: give it the rule for connections that no longer answer. When a
+30. Backends that build a PostgreSQL pool of their own: give it the rule for connections that no longer answer. When a
     timeout or a disconnected client drops a query, a pool from `baukit_ops` now closes its connection after
     `statement_timeout` plus 5 seconds. That is 34 seconds by default, and 605 in the generated worker, whose
     `statement_timeout` is the job timeout. In a pool of your own, a connection that the network dropped can keep its
@@ -415,13 +424,13 @@ These steps fail no check when you leave them out, except where the step says so
 `baukit check` does not compare `compose.yaml`. Merge these parts from a fresh render of your own `baukit.toml`,
 so that the ports are yours.
 
-30. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
+31. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
     `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
     Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
-31. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
+32. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
-32. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
+33. Backends with MCP: copy `backend-migrate` and `backend` in the same commit as `trace-net`. The API joins the
     network of `trace-net`, which publishes its ports. With the old services, `docker compose --profile backend up`
     starts the API without a migrated database.
     - With sign-in, clear `<APP>__AUTH__IDENTITY_ADMIN_BASE_URL` in `.env` if it names the host `keycloak`. The API
@@ -429,16 +438,16 @@ so that the ports are yours.
     - To check, run `docker compose --profile backend up --build` and wait until `backend` is healthy.
     - After `trace-net` restarts, run `docker compose up --force-recreate` with the same profile. The other services
       stay in its old network until then.
-33. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
+34. Backends with different `host` and `container` ports in `[ports]` of `baukit.toml`: set `<APP>__HTTP__PORT` and
     `<APP>__OPS__PORT` in `backend` and `trace-api` to the container ports. A worker in `compose.yaml` takes the ops
     port plus 1, a second one plus 2. Publish `host:container` on `trace-net`. `baukit doctor` fails when the API
     does not listen on the port that `compose.yaml` publishes for it.
-34. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
+35. Backends with code that matches on `baukit_trace::TraceError`: `InvalidKey` and the new field `fault` of
     `InvalidName` hold a `TextFault` in place of the rejected text. Change the patterns, or the build fails.
 
 ### Browser sessions
 
-35. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
+36. Backends with browser sessions: wait on shutdown until refreshed tokens are stored. Without this step the
     product still builds, but a stop while the database is away can sign users out. Merge these parts from the fresh
     render:
     - `crates/<app>-bin/src/browser_session.rs`: call `state.pending_rotations()` before
@@ -454,7 +463,7 @@ so that the ports are yours.
 
     [Sessions during a database outage](../guide/auth.md#sessions-during-a-database-outage) lists what still signs a
     user out.
-36. Backends with browser sessions: check these settings and your own code. Requests and purges on a dead connection
+37. Backends with browser sessions: check these settings and your own code. Requests and purges on a dead connection
     now fail instead of waiting without an end.
     - Give the API's pool at least 2 connections, better 5. With one, a database outage can sign users out.
     - Leave room in `max_connections` of PostgreSQL. A process with a pool of 10 can leave 18 more connections behind
@@ -471,16 +480,16 @@ so that the ports are yours.
 
 ### Optional
 
-37. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
+38. Optional, web and mobile apps without sign-in: `settings/copy.ts`, `styles.css`, `app-panels.tsx`, its test and
     `localization/en.ts` and `de.ts` differ from the fresh render, because they share the texts of the sign-in. The
     app works the same without them. Merging them keeps the next comparison with a render short.
-38. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
+39. Optional: if `make keycloak-theme-browser-test` now and then fails with `ERR_NETWORK_CHANGED`, run it as
     `KEYCLOAK_BROWSER_RUNNER=<baukit>/scripts/loopback_relay.py make keycloak-theme-browser-test`, where `<baukit>`
     is a checkout of baukit 0.51.4. The browser then runs in a network of its own. This needs Linux with
     unprivileged user namespaces.
-39. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
+40. Optional: remove a nested `Stack` layout that you added because a `useGoUp` button did nothing on a screen below
     `Tabs`. The new `@baukit/navigation` works without it.
-40. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
+41. Backends that enable the `float_roundtrip` feature of `serde_json` themselves: remove it. baukit enables it now,
     and decimals keep their last digit without a change of yours. If you compare a stored fingerprint of a parsed
     body for idempotent requests, a retry that was sent before the upgrade and repeated after it can get one `409`
     when it holds a long decimal.
@@ -489,7 +498,7 @@ so that the ports are yours.
 
 These steps are for the people who run them, not for products.
 
-41. Hosts and platforms, not products:
+42. Hosts and platforms, not products:
     - A host that runs gate steps for others needs PyYAML in its first `python3`, or the GitOps checks fail there.
       See [remote gate steps](gate-remote-steps.md).
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`

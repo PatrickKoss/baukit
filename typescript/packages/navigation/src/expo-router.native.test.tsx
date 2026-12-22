@@ -1,24 +1,6 @@
-import { fireEvent, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
-import { renderRouter } from 'expo-router/testing-library.js';
 
-import { expoRoutes } from './test-support/expo-tree.js';
-
-function visibleControl(name: string) {
-  const control = screen.getAllByLabelText(name).at(-1);
-  if (control === undefined) throw new Error(`No control named ${name}.`);
-  return control;
-}
-
-async function press(name: string, heading: string): Promise<void> {
-  await fireEvent.press(visibleControl(name));
-  expect(screen.getAllByRole('header').at(-1)).toHaveTextContent(heading);
-}
-
-async function start(url: string, heading: string): Promise<void> {
-  await renderRouter(expoRoutes, { initialUrl: url });
-  expect(await screen.findByRole('header', { name: heading })).toBeTruthy();
-}
+import { press, start } from './test-support/expo-native.js';
 
 describe('useGoUp on native', () => {
   it('pops to the list when the section reopened on a detail screen', async () => {
@@ -34,6 +16,23 @@ describe('useGoUp on native', () => {
   it('opens the destination after a cold deep link', async () => {
     await start('/library/7', 'Item 7');
     await press('Up', 'Library');
+  });
+
+  it('leaves a screen above the tabs for a section without a stack', async () => {
+    await start('/library', 'Library');
+    await press('Open /settings', 'Settings');
+    await press('Up', 'Today');
+    expect(router.canDismiss()).toBe(false);
+    await press('Back', 'Library');
+  });
+
+  it('leaves a screen above the tabs for a section with a stack', async () => {
+    await start('/library', 'Library');
+    await press('Open /plans', 'Plans');
+    await press('Open /help', 'Help');
+    await press('Up', 'Library');
+    expect(router.canDismiss()).toBe(false);
+    await press('Back', 'Plans');
   });
 });
 

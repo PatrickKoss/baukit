@@ -95,8 +95,8 @@ const backToLibrary = useGoUp('/library'); // a "Back to library" button
 />;
 ```
 
-`useGoUp` also works on a screen of `Tabs` whose folder has no `Stack` layout. `router.dismissTo`
-does nothing there.
+`useGoUp` also works on a screen of `Tabs` whose folder has no `Stack` layout, and for a destination
+in another tab. `router.dismissTo` does nothing in both cases.
 
 Call `useWebHistorySnapshot()` once in the root layout. The navigation guide explains each
 setting.

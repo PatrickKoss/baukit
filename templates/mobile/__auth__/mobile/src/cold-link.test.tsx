@@ -381,6 +381,16 @@ describe('a start link that Android reports after Expo Router stopped waiting', 
     expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
   });
 
+  it('stays closed when another account followed its account directly during the onboarding', async () => {
+    mockShellReady = false;
+    await startApp('android', PRIVACY_LINK, LATE_MS);
+    await setSession(SIGNED_IN);
+    await pass(LATE_MS);
+    await setSession(SECOND_ACCOUNT);
+    await setOnboarding(false);
+    expect(screen.getByText('Start screen')).toBeOnTheScreen();
+  });
+
   it('stays closed when its account signed out before', async () => {
     await startApp('android', PRIVACY_LINK, LATE_MS);
     await setSession(SIGNED_IN);
