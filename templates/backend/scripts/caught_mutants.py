@@ -172,11 +172,19 @@ def drop_outcomes(path: Path, names: Iterable[str]) -> None:
     path.write_text(json.dumps({**report, "outcomes": kept}, indent=2) + "\n")
 
 
-def drop_unproven(path: Path) -> None:
-    """Drop every verdict that needs a run without the mutant, for a check that did not end."""
+def drop_unproven(path: Path) -> set[str]:
+    """Drop every verdict that needs a run without the mutant, for a check that did not end.
+
+    Returns the mutants that such a run could have confirmed.
+    """
+    if baseline_ran_no_test(path):
+        path.write_text(json.dumps({"outcomes": []}) + "\n")
+        return set()
     drop_starved_builds(path)
     drop_meaningless_exits(path)
-    drop_outcomes(path, {*caught_mutants(path), *unproven_builds(path)})
+    unproven = {*caught_mutants(path), *unproven_builds(path)}
+    drop_outcomes(path, unproven)
+    return unproven
 
 
 def report_failed_baseline(path: Path) -> bool:
