@@ -142,13 +142,7 @@ cargo +nightly metadata --locked --format-version 1 >/dev/null
 cargo +nightly fuzz build --target "$host"
 
 state=$(mktemp -d)
-own_scratch=''
-if [ -n "${BAUKIT_FUZZ_CORPUS_DIR:-}" ]; then
-  scratch=$BAUKIT_FUZZ_CORPUS_DIR
-else
-  scratch=$(mktemp -d)
-  own_scratch=$scratch
-fi
+scratch=${BAUKIT_FUZZ_CORPUS_DIR:-$state/corpus}
 
 worker_pids=''
 child_pid=''
@@ -168,11 +162,16 @@ cleanup() {
     worker_pids=''
   fi
   rm -rf "$state"
-  [ -z "$own_scratch" ] || rm -rf "$own_scratch"
 }
-trap 'cleanup' EXIT
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
+cleanup_and_exit() {
+  cleanup
+  trap - EXIT
+  exit "$1"
+}
+trap cleanup EXIT
+trap 'cleanup_and_exit 129' HUP
+trap 'cleanup_and_exit 130' INT
+trap 'cleanup_and_exit 143' TERM
 
 run_cargo_fuzz() {
   status=0
@@ -238,7 +237,7 @@ run_one_target() {
 run_worker() {
   trap - EXIT
   child_pid=''
-  trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' INT TERM
+  trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' HUP INT TERM
   for name in $targets; do
     # uutils mkdir before 0.11 (Ubuntu 26.04) can return 0 on a concurrent EEXIST;
     # noclobber uses O_EXCL directly in the shell

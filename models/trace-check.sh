@@ -44,6 +44,34 @@ require_positive_integer() {
 require_positive_integer TRACE_CHECK_TIMEOUT "$budget"
 require_positive_integer TRACE_CHECK_JOBS "$jobs"
 
+scratch=''
+coordinator_pid=''
+tmp_classes=''
+
+cleanup() {
+    if [ -n "$coordinator_pid" ]; then
+        kill "$coordinator_pid" 2>/dev/null || true
+        wait "$coordinator_pid" 2>/dev/null || true
+        coordinator_pid=''
+    fi
+    rm -rf "$scratch"
+    [ -z "$tmp_classes" ] || rm -rf "$tmp_classes"
+}
+
+cleanup_and_exit() {
+    cleanup
+    trap - EXIT
+    exit "$1"
+}
+
+make_scratch() {
+    scratch=$(mktemp -d)
+    trap cleanup EXIT
+    trap 'cleanup_and_exit 129' HUP
+    trap 'cleanup_and_exit 130' INT
+    trap 'cleanup_and_exit 143' TERM
+}
+
 expected_verdict() {
     case $1 in
         *_rejected_at_*.ndjson)
@@ -100,7 +128,7 @@ run_tlc() {
     # /tmp lets parallel runs read each other's TraceData.
     (
         cd "$dir"
-        timeout "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
+        timeout --foreground "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
             tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
     ) >"$log" 2>&1 || status=$?
     verdict_of "$status" "$log" >"$work/verdict"
@@ -159,8 +187,7 @@ check_one() {
         printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$label" "$spec" "$spec"
         return 1
     fi
-    scratch=$(mktemp -d)
-    trap 'rm -rf "$scratch"' EXIT
+    make_scratch
     if [ -f "$dir/$spec.project" ]; then
         check_projected "$(cat "$dir/$spec.project")"
     else
@@ -249,19 +276,7 @@ PY
 }
 
 run_batch() {
-    scratch=$(mktemp -d)
-    coordinator_pid=''
-    cleanup() {
-        if [ -n "$coordinator_pid" ]; then
-            kill "$coordinator_pid" 2>/dev/null || true
-            wait "$coordinator_pid" 2>/dev/null || true
-            coordinator_pid=''
-        fi
-        rm -rf "$scratch"
-    }
-    trap 'cleanup' EXIT
-    trap 'cleanup; exit 130' INT
-    trap 'cleanup; exit 143' TERM
+    make_scratch
 
     printf '%s\n' "$traces" >"$scratch/traces.txt"
 
