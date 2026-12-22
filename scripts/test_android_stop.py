@@ -243,6 +243,19 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         self.assertEqual(self.android("project-a", "stop").returncode, 0)
         self.assertTrue(lock_is_free(self.lock))
 
+    def test_a_holder_that_cannot_stop_ends_once_its_lock_file_is_gone(self):
+        self.boot()
+        emulator = self.emulator()
+        self.scripts.rename(self.scripts.with_name("gone"))
+        self.stop_owner()
+        await_true(
+            self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
+        )
+        holder = int(json.loads(self.lock.read_text())["pid"])
+        self.assertTrue(qa.process_running(emulator))
+        self.lock.unlink()
+        await_true(self, lambda: not qa.process_running(holder), "the holder runs on")
+
     def test_the_stop_of_the_lock_holder_leaves_the_lock_to_it(self):
         self.boot()
         stopped = self.android("project-a", "stop", BAUKIT_GATE_ANDROID_HOST_LOCK="held")

@@ -9,8 +9,8 @@ Every project on a host shares one adb server, and Maestro always talks to the s
 
 `acquire` leaves a background process that holds the lock until `release` stops it. When OWNER_PID
 exits first, that process runs `android-env.sh stop` in STOP_DIRECTORY and frees the lock only after
-that succeeded. When repeated runs fail, it keeps the lock until `release`, and the lock file names
-the command to run.
+that succeeded. When repeated runs fail, it keeps the lock until `release` or until the lock file
+is gone, and the lock file names the command to run.
 
 `started` prints when a process started and fails once it ended. A pid file keeps that next to the
 pid, because another process may have the pid later.
@@ -84,6 +84,14 @@ def describe(holder: dict[str, str]) -> str:
     return f"{holder.get('state_dir')} (pid {holder_pid(holder)}, stop them with '{command}' there)"
 
 
+def guards_its_path(lock: TextIO) -> bool:
+    """Whether others can still wait for this lock. Nobody can once its file was deleted."""
+    try:
+        return os.path.samestat(os.stat(lock.name), os.fstat(lock.fileno()))
+    except FileNotFoundError:
+        return False
+
+
 def write_holder(lock: TextIO, holder: dict[str, str]) -> None:
     lock.seek(0)
     lock.truncate()
@@ -143,6 +151,8 @@ def stop_once(directory: str, state_dir: str) -> bool:
         "BAUKIT_GATE_ANDROID_HOST_LOCK": "held",
         "BAUKIT_QA_STATE_DIR": state_dir,
     }
+    if not Path(directory).is_dir():
+        return False
     try:
         Path(state_dir).mkdir(parents=True, exist_ok=True)
         with Path(state_dir, STOP_LOG).open("a", encoding="utf-8") as log:
@@ -192,7 +202,8 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_director
             time.sleep(POLL_SECONDS)
         if not stop_emulators(stop_directory, state_dir):
             write_holder(lock, {**holder, "command": MANUAL_STOP})
-            signal.pause()
+            while guards_its_path(lock):
+                time.sleep(POLL_SECONDS)
     finally:
         os._exit(0)
 
