@@ -45,15 +45,15 @@ require_positive_integer TRACE_CHECK_TIMEOUT "$budget"
 require_positive_integer TRACE_CHECK_JOBS "$jobs"
 
 scratch=''
-coordinator_pid=''
+ended_pid=''
 tmp_classes=''
 
 cleanup() {
     trap '' HUP INT TERM
-    if [ -n "$coordinator_pid" ]; then
-        kill "$coordinator_pid" 2>/dev/null || true
-        wait "$coordinator_pid" 2>/dev/null || true
-        coordinator_pid=''
+    echo stopping >"$stop_file" || true
+    if [ "${!:-}" != "$ended_pid" ]; then
+        kill "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
     fi
     rm -rf "$scratch"
     [ -z "$tmp_classes" ] || rm -rf "$tmp_classes"
@@ -65,8 +65,16 @@ cleanup_and_exit() {
     exit "$1"
 }
 
+# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and each child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+exit_if_stopping() {
+    [ ! -e "$stop_file" ] || exit 143
+}
+
 make_scratch() {
     scratch=$(mktemp -d)
+    stop_file=$scratch/stop
     trap cleanup EXIT
     trap 'cleanup_and_exit 129' HUP
     trap 'cleanup_and_exit 130' INT
@@ -128,10 +136,13 @@ run_tlc() {
     # TLC copies modules found on the classpath into java.io.tmpdir; a shared
     # /tmp lets parallel runs read each other's TraceData.
     (
+        exit_if_stopping
         cd "$dir"
-        timeout --foreground "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
+        exec timeout --foreground "$budget" java -Xmx1g -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
             tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
-    ) >"$log" 2>&1 || status=$?
+    ) >"$log" 2>&1 &
+    wait "$!" || status=$?
+    ended_pid=$!
     verdict_of "$status" "$log" >"$work/verdict"
     problem=$(sed -n 's/^<<"trace schema error", [0-9]*, "\(.*\)">>$/: \1/p' "$log" | head -n 1)
     printf '%s' "$problem" | sed 's/\\"/"/g' >"$work/problem"
@@ -485,11 +496,13 @@ PY
                 [ -n "$opt" ] && set -- "$@" --worker-jvm-opt "$opt"
             done <"$scratch/worker-jvm-opts"
         fi
-        java -Xmx128m -XX:TieredStopAtLevel=1 -cp "$classes_dir:$jar" TraceBatchRunner "$@" &
-        coordinator_pid=$!
+        (
+            exit_if_stopping
+            exec java -Xmx128m -XX:TieredStopAtLevel=1 -cp "$classes_dir:$jar" TraceBatchRunner "$@"
+        ) &
         coord_status=0
-        wait "$coordinator_pid" || coord_status=$?
-        coordinator_pid=''
+        wait "$!" || coord_status=$?
+        ended_pid=$!
         if [ "$coord_status" -ne 0 ]; then
             printf 'FAIL  TraceBatchRunner exited with status %s\n' "$coord_status" >&2
             return 1

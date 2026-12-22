@@ -19,10 +19,10 @@ work_dir=$(mktemp -d)
 pids=()
 clean_up() {
     trap '' HUP INT TERM
-    local pid
-    for pid in "${pids[@]}"; do
-        kill "$pid" 2>/dev/null || true
-    done
+    local running
+    mapfile -t running < <(jobs -p)
+    ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
+    wait 2>/dev/null || true
     rm -rf -- "$work_dir"
 }
 clean_up_and_exit() {
@@ -52,7 +52,9 @@ run_task() {
     wait_for_slot
     (
         rc=0
-        "$@" >"$work_dir/task-$idx.out" 2>"$work_dir/task-$idx.err" || rc=$?
+        trap 'kill $(jobs -p) 2>/dev/null; exit 143' HUP INT TERM
+        "$@" >"$work_dir/task-$idx.out" 2>"$work_dir/task-$idx.err" &
+        wait "$!" || rc=$?
         printf '%d\n' "$rc" >"$work_dir/task-$idx.rc"
     ) &
     pids+=("$!")

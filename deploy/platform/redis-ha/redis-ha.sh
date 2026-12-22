@@ -318,10 +318,18 @@ accepted_other_files() {
 # returns: exits with Sentinel's status once Sentinel ends for another reason.
 supervise_sentinel() {
   sentinel_pid=""
-  trap 'status=0; stop_sentinel || status=$?; exit "$status"' TERM INT
+  # dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+  # first and the child looks for it, see
+  # https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+  sentinel_stop_file="$sentinel_conf.stop"
+  rm -f "$sentinel_stop_file"
+  trap 'echo stopping >"$sentinel_stop_file" || true; status=0; stop_sentinel || status=$?; exit "$status"' TERM INT
   while :; do
     started_with="$(tls_checksum)"
-    redis-sentinel "$sentinel_conf" &
+    (
+      [ ! -e "$sentinel_stop_file" ] || exit 143
+      exec redis-sentinel "$sentinel_conf"
+    ) &
     sentinel_pid="$!"
     until accepted_other_files "$started_with" &&
       pause "$((ordinal * sentinel_restart_step_seconds))" &&

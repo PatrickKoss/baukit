@@ -91,6 +91,7 @@ image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
 image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
 active_versions=""
 child_pids=""
+ended_pid=""
 
 down_version() {
   case "$1" in
@@ -111,6 +112,7 @@ down_version() {
 
 cleanup() {
   cleanup_status=0
+  [ "${!:-}" = "$ended_pid" ] || child_pids="$child_pids $!"
   for pid in $child_pids; do
     kill -TERM "-$pid" 2>/dev/null || true
     kill -TERM "$pid" 2>/dev/null || true
@@ -169,6 +171,7 @@ spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_7_5" \
   up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
+child_pids=$pid_up_7
 spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_2" docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_8_2" \
   up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
@@ -181,6 +184,7 @@ wait "$pid_up_7" || status_7=$?
 status_8=0
 wait "$pid_up_8" || status_8=$?
 child_pids=""
+ended_pid=$!
 if [ "$status_7" -ne 0 ]; then
   cat "$work_dir/up-26-7-5.log" >&2
   up_status=$status_7
@@ -195,6 +199,7 @@ fi
 
 spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
 pid_suite_7=$!
+child_pids=$pid_suite_7
 spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
 pid_suite_8=$!
 child_pids="$pid_suite_7 $pid_suite_8"
@@ -205,6 +210,7 @@ wait "$pid_suite_7" || status_7=$?
 status_8=0
 wait "$pid_suite_8" || status_8=$?
 child_pids=""
+ended_pid=$!
 
 cat "$work_dir/suite-26-7-5.log"
 cat "$work_dir/suite-26-8-2.log"
