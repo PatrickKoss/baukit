@@ -42,7 +42,8 @@ fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
 }
 
 #[test]
-fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() -> anyhow::Result<()> {
+fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() -> anyhow::Result<()>
+{
     let flavors: [(&[Component], Option<AuthProvider>); 3] = [
         (
             &[
