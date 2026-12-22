@@ -9,7 +9,7 @@ name and a port offset that is free on this host, so two checkouts can run the s
 A scenario passes when trace-e2e.sh exits 0. For a revert that means its model rejected a trace at
 the event the script names for it. The logs land in OUT/<lane>/, and the traces of a run that did
 not pass stay there too. SIGINT and SIGTERM end the running scenarios, which remove their
-containers, and no other starts.
+containers, and no other starts. A second suite with the same WORK stops at once.
 """
 
 import argparse
@@ -183,6 +183,19 @@ def is_free(port: int) -> bool:
 
 
 @contextmanager
+def only_suite_in(work: Path) -> Iterator[None]:
+    """Two suites in one directory would generate over each other's products."""
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / "suite.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            message = f"another trace-e2e suite runs in {work}; pass another --work"
+            raise SystemExit(message) from None
+        yield
+
+
+@contextmanager
 def free_port_offset(base: dict[str, str]) -> Iterator[int]:
     """An offset whose ports nobody uses. Its lock keeps other runs of this user away from it."""
     cache = Path(base.get("XDG_CACHE_HOME") or Path.home() / ".cache")
@@ -296,6 +309,11 @@ def main(argv: list[str] | None = None, run: Runner | None = None) -> int:
     args = parser.parse_args(argv)
     lanes = [lane for lane in LANES if args.lane in (None, lane.name)]
     work, out = args.work.resolve(), args.out.resolve()
+    with only_suite_in(work):
+        return run_lanes(lanes, work, out, run)
+
+
+def run_lanes(lanes: list[Lane], work: Path, out: Path, run: Runner | None) -> int:
     runs = ScriptRuns()
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, runs.stop)

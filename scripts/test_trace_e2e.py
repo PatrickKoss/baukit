@@ -567,6 +567,10 @@ GATE_CURL = """#!/bin/sh
 echo "curl $*" >>"$FAKE_LOG"
 case " $* " in
   *"/sync/items"*)
+    if [ -z "${FAKE_LOST_PULLS:-}" ]; then
+      mkdir -p "$BAUKIT_TRACE_HOST_DIR/SyncPull"
+      echo '{"model":"SyncPull","event":"Finish"}' >>"$BAUKIT_TRACE_HOST_DIR/SyncPull/api-0.ndjson"
+    fi
     echo '{"changes":[],"nextRevision":4,"nextId":"","horizonRevision":4,"more":false}'
     ;;
   *) echo '{"id":"7c0a7ad8-57b7-4b0a-9d0e-0d8f9b0f2f11"}' ;;
@@ -605,8 +609,15 @@ case "$*" in
     echo "upstream answered 200 to a refresh grant"
     echo "releasing the held refresh answer"
     ;;
+  *" --profile peer logs "*) printf '%s\n' "${FAKE_SERVICE_LOG:-}" ;;
   *" run --rm trace-export")
-    yes '{}' | head -n "${FAKE_EXPORTED:-3}" >"$BAUKIT_TRACE_HOST_DIR/database.ndjson"
+    write_events() {
+      for event in $2; do printf '{"model":"%s","event":"%s"}\n' "$1" "$event"; done
+    }
+    cd "$BAUKIT_TRACE_HOST_DIR"
+    write_events JobLease "${FAKE_JOB_EVENTS:-Claim Claim Complete}" >database.ndjson
+    mkdir -p BffSessionFamily
+    write_events BffSessionFamily "CommitStore Begin Replay" >BffSessionFamily/api-0.ndjson
     exit "${FAKE_EXPORT_STATUS:-0}"
     ;;
 esac
@@ -642,8 +653,10 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         self.fixture = self.tools.root / "tvg"
         self.fixture.mkdir()
 
-    def gate(self, services: tuple[str, ...], collected: str, status: int = 0) -> tuple[int, str]:
-        return self.scenario(services, collected, status, "fixture-gate")
+    def gate(
+        self, services: tuple[str, ...], collected: str, status: int = 0, **extra: str
+    ) -> tuple[int, str]:
+        return self.scenario(services, collected, status, "fixture-gate", **extra)
 
     def scenario(
         self, services: tuple[str, ...], collected: str, status: int, *scenario: str, **extra: str
@@ -761,20 +774,49 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
     def test_a_cut_trace_export_is_a_setup_error(self) -> None:
         accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
         for extra in (
-            {"FAKE_EXPORTED": "2", "FAKE_EXPORT_STATUS": "9"},
-            {"FAKE_EXPORTED": "3", "FAKE_EXPORT_STATUS": "9"},
-            {"FAKE_EXPORTED": "2"},
-            {"FAKE_EXPORTED": "4"},
+            {"FAKE_JOB_EVENTS": "Claim Complete", "FAKE_EXPORT_STATUS": "9"},
+            {"FAKE_EXPORT_STATUS": "9"},
+            {"FAKE_JOB_EVENTS": "Claim Complete"},
+            {"FAKE_JOB_EVENTS": "Claim Claim Claim Complete"},
         ):
             with self.subTest(extra=extra):
                 code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", **extra)
                 self.assertEqual(code, 2, output)
                 self.assertIn("result=the trace export failed or is incomplete", output)
 
+    def test_a_trace_without_its_closing_event_is_not_accepted(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        self.assertEqual(self.scenario(TRACED, accepted, 0, "f05")[0], 0)
+        code, output = self.scenario(
+            TRACED, accepted, 0, "f05", FAKE_JOB_EVENTS="Claim Complete Claim"
+        )
+        self.assertEqual(code, 3, output)
+        self.assertIn("result=no JobLease trace holds Claim Claim Complete", output)
+        code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", FAKE_LOST_PULLS="1")
+        self.assertEqual(code, 3, output)
+        self.assertRegex(output, r"result=no SyncPull trace holds Finish( Finish)* in this order")
+
+    def test_a_process_that_reports_lost_events_is_a_setup_error(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        text = re.search(r'^TRACE_LOST="([^"]+)"$', SCRIPT.read_text(), re.M)[1]
+        sink = (ROOT / "rust/crates/baukit-trace/src/sink.rs").read_text()
+        self.assertIn(f'TRACE_LOST_MESSAGE: &str = "{text}";', sink)
+        line = f"trace-api-1  | {text}: trace file /traces/SyncPull/api-0.ndjson: no space left"
+        code, output = self.gate(TRACED, accepted, FAKE_SERVICE_LOG=line)
+        self.assertEqual(code, 2, output)
+        self.assertIn(line, output)
+        self.assertIn("result=a traced process lost trace events", output)
+
     def test_no_failed_command_ends_in_an_accepted_run(self) -> None:
         accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
         # A poll asks again after an error, and the cleanup after the result changes nothing.
-        polls = ("SELECT status", " logs ", "count(*) FROM job_outbox", "SELECT line FROM")
+        polls = (
+            "SELECT status",
+            " logs --no-color trace-worker-1",
+            "count(*) FROM job_outbox",
+            "SELECT line FROM",
+            "label=dev.baukit.trace-e2e.product",
+        )
         for scenario in ("fixture-gate", "two-workers", "f05"):
             code, output = self.scenario(TRACED, accepted, 0, scenario)
             self.assertEqual(code, 0, output)

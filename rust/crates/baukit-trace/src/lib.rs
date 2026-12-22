@@ -29,7 +29,8 @@ pub use encode::encode_line;
 pub use error::TraceError;
 pub use record::TraceRecord;
 pub use sink::{
-    NdjsonFileSink, NoopTraceSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink,
+    NdjsonFileSink, NoopTraceSink, SelectedTraceSink, TRACE_DIR_ENV, TRACE_LOST_MESSAGE, TraceRun,
+    TraceSink,
 };
 pub use tracestate::{
     TRACESTATE_KEY, clock_of as tracestate_clock, with_clock as tracestate_with_clock,

@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::future::Future;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::clock::{LamportClock, SeqCounter};
@@ -14,11 +15,18 @@ use crate::record::TraceRecord;
 /// Environment variable that names the trace output directory.
 pub const TRACE_DIR_ENV: &str = "BAUKIT_TRACE_DIR";
 
+/// Starts the line a file sink writes to stderr when it loses its first event.
+/// The error follows. A script that collects traces fails when it finds this text.
+pub const TRACE_LOST_MESSAGE: &str = "baukit-trace lost events after an error";
+
 /// Port for writing trace events.
 ///
 /// `emit` never fails for the caller, so instrumented code needs no error
 /// path. The first failure is kept, later events are dropped, and `finish`
-/// returns it so the test fails instead of handing TLC a truncated trace.
+/// returns it so the test fails instead of handing TLC a truncated trace. TLC
+/// accepts every prefix of a legal trace, so a file sink also writes
+/// [`TRACE_LOST_MESSAGE`] to stderr at once, for a process that never calls
+/// `finish`.
 pub trait TraceSink {
     fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send;
 
@@ -132,6 +140,7 @@ pub struct NdjsonFileSink {
     dir: PathBuf,
     run: TraceRun,
     state: Mutex<FileSinkState>,
+    reported: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -165,6 +174,7 @@ impl NdjsonFileSink {
             dir: dir.to_path_buf(),
             run,
             state: Mutex::new(FileSinkState::default()),
+            reported: AtomicBool::new(false),
         }
     }
 
@@ -222,10 +232,25 @@ impl NdjsonFileSink {
         &self.run
     }
 
-    fn record_error(state: &mut FileSinkState, error: TraceError) {
+    /// The lock for a caller that cannot return the error.
+    fn lock_or_report(&self) -> Option<MutexGuard<'_, FileSinkState>> {
+        self.lock().inspect_err(|error| self.report(error)).ok()
+    }
+
+    fn record_error(&self, state: &mut FileSinkState, error: TraceError) {
+        self.report(&error);
         if state.error.is_none() {
             state.error = Some(error);
         }
+    }
+
+    /// Writes the first error to stderr. A closed stderr changes nothing:
+    /// `finish` returns the error either way.
+    fn report(&self, error: &TraceError) {
+        if self.reported.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let _ = writeln!(std::io::stderr().lock(), "{TRACE_LOST_MESSAGE}: {error}");
     }
 }
 
@@ -255,12 +280,14 @@ fn io_error(path: &Path, source: std::io::Error) -> TraceError {
 
 impl NdjsonFileSink {
     fn emit_from(&self, record: &TraceRecord, source: SeqSource) {
-        let Ok(mut state) = self.lock() else { return };
+        let Some(mut state) = self.lock_or_report() else {
+            return;
+        };
         if state.error.is_some() {
             return;
         }
         if let Err(error) = self.write(&mut state, record, source) {
-            Self::record_error(&mut state, error);
+            self.record_error(&mut state, error);
         }
     }
 }
@@ -275,21 +302,25 @@ impl TraceSink for NdjsonFileSink {
     }
 
     async fn send_clock(&self) -> u64 {
-        let Ok(mut state) = self.lock() else { return 0 };
+        let Some(mut state) = self.lock_or_report() else {
+            return 0;
+        };
         match state.clock.tick() {
             Ok(time) => time,
             Err(error) => {
                 let time = state.clock.now();
-                Self::record_error(&mut state, error);
+                self.record_error(&mut state, error);
                 time
             }
         }
     }
 
     async fn observe_clock(&self, remote: u64) {
-        let Ok(mut state) = self.lock() else { return };
+        let Some(mut state) = self.lock_or_report() else {
+            return;
+        };
         if let Err(error) = state.clock.observe(remote) {
-            Self::record_error(&mut state, error);
+            self.record_error(&mut state, error);
         }
     }
 

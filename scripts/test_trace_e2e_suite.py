@@ -74,6 +74,16 @@ class TraceE2eSuiteTests(unittest.TestCase):
         self.assertFalse([env for _, env in runner.calls if "BAUKIT_BIN" in env])
         self.assertFalse([env for _, env in runner.calls if "TRACE_E2E_PROJECT" in env])
 
+    def test_a_second_suite_in_the_same_work_directory_stops_before_it_runs(self) -> None:
+        runner = FakeTraceE2e({})
+        with (
+            suite.only_suite_in(self.root / "work"),
+            self.assertRaisesRegex(SystemExit, "another trace-e2e suite runs in .*/work"),
+        ):
+            self.run_suite(runner)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.run_suite(runner)[0], 0)
+
     def test_a_port_offset_in_use_goes_to_no_second_lane(self) -> None:
         env = {"XDG_CACHE_HOME": str(self.root / "cache")}
         with suite.free_port_offset(env) as first, suite.free_port_offset(env) as second:
