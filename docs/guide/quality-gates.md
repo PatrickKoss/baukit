@@ -137,7 +137,7 @@ defaults.
   pass. `[gate] nextest-threads` sets how many Rust tests run at once, 8 by default.
 - `[gate.remote.STEP]` lets a step run on another host over SSH while yours is busy. The hosts are in
   a file outside the repository. `docs/gate-remote-hosts.md` in a strict product has an example.
-- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
+- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 4 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
   is set.
@@ -158,12 +158,17 @@ a fork. `docs/quality-gate.md` in a strict product describes every extension poi
 
 The backend coverage step builds the test binaries with the environment of `cargo llvm-cov show-env`,
 then runs `cargo nextest run --run-ignored all` and fails below `quality.backend_coverage_lines`. It
-writes HTML and LCOV under `backend/target/llvm-cov/`, and CI uploads both. The step runs the tests
+writes HTML and LCOV under `backend/target/llvm-cov/`, and CI uploads both. The instrumented build has
+its own folder, `backend/target/llvm-cov-target`, so `cargo build` never links instrumented crates into the
+binaries that you or a QA script start. The step runs the tests
 against one PostgreSQL container that it starts once the build is done and removes, and
 each `baukit-test` PostgreSQL fixture gets its own database there unless it calls
 `with_own_container()`. `quality.critical_paths` names Playwright specs the gate repeats
 `quality.webkit_repeats` times on WebKit, through `quality.webkit_config` when they need a running
-stack. `quality.full_stack_e2e = true` adds
+stack. With 2 or more repeats and no `webkit_config`, the `playwright` step runs the repeats and records the
+number of tests; `webkit-repeats` runs them itself unless that record comes from the same gate run.
+Its cached pass then counts only together with that `playwright` pass.
+`quality.full_stack_e2e = true` adds
 `scripts/full-stack-e2e.sh`.
 
 Observability checks run only when `deploy/observability/product-metrics.txt` exists. A

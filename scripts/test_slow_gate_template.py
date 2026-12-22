@@ -20,10 +20,13 @@ SCRIPTS = (
     TEMPLATES / "__strict__/scripts/gate_disk.test.py",
     TEMPLATES / "__strict__/scripts/gate_host.py",
     TEMPLATES / "__strict__/scripts/gate_host.test.py",
+    TEMPLATES / "__strict__/scripts/gate_keeper.py",
+    TEMPLATES / "__strict__/scripts/gate_keeper.test.py",
     TEMPLATES / "__strict__/scripts/gate_locks.py",
     TEMPLATES / "__strict__/scripts/gate_locks.test.py",
     TEMPLATES / "__strict__/scripts/gate_main_branch.py",
     TEMPLATES / "__strict__/scripts/gate_main_branch.test.py",
+    TEMPLATES / "__strict__/scripts/gate_processes.py",
     TEMPLATES / "__strict__/scripts/gate_remote.py",
     TEMPLATES / "__strict__/scripts/gate_remote.test.py",
     TEMPLATES / "__strict__/scripts/gate_remote_host.py",
@@ -87,6 +90,20 @@ class GateTemplateTests(unittest.TestCase):
                 shutil.copy(source, directory)
             result = run_process(
                 [sys.executable, str(Path(directory) / "gate_locks.test.py")],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK", result.stderr)
+
+    def test_template_gate_keeper_suite_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for source in SCRIPTS:
+                shutil.copy(source, directory)
+            result = run_process(
+                [sys.executable, str(Path(directory) / "gate_keeper.test.py")],
                 capture_output=True,
                 text=True,
                 check=False,

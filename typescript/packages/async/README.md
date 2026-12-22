@@ -48,6 +48,20 @@ reportIgnoredFailures(telemetry);
 only during a debug session, with `reason` as the component name. They count towards
 `maxReportsPerMinute`. Write `reason` as a fixed text without user data.
 
+## Device network state
+
+`trackNetworkConnectivity(Network, onReconnect)` follows `expo-network`, because `navigator.onLine` is
+undefined on React Native. `@baukit/api-runtime` exports it too, and `@baukit/sync-client/expo` uses it.
+
+- `isOffline()` is true only while the device reports `isConnected: false`. An unknown state, also
+  before the first answer, is not offline.
+- `isInternetReachable` says nothing about your own server. On Android it is false whenever the system
+  cannot reach its own probe hosts, for example on a network that blocks them or a local network without
+  internet. Never use it to stop or delay a request, or to tell the user that the device is offline.
+- `onReconnect` runs when the connection comes back, and when internet access comes back on an open
+  connection, for example after the login page of a hotel network. The second case runs it at most once
+  per 30 seconds. A return within that time is reported at its end if internet access is still there.
+
 ## React
 
 Both hooks return a `state` with the status `idle`, `running`, `failed` (with `error`) or `done`

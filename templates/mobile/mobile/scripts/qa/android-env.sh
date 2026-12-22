@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export ADB_LOCAL_TRANSPORT_MAX_PORT=5811
+export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 action="${1:-start}"
@@ -55,6 +55,8 @@ case "$android_wifi" in
   *) echo "qa: quality.android_wifi must be true or false" >&2; exit 2 ;;
 esac
 cores_per_emulator=2
+concurrent_stop_seconds=300
+emulator_exited_status=1
 set_serials() {
   serials=()
   for ((index = 0; index < emulator_count; index++)); do
@@ -93,57 +95,80 @@ emulator_pid() {
 }
 
 stop_emulator() {
-  local owned_serial="$1" devices owned_avd expected_avd
+  local owned_serial="$1" expected_avd pid
   [[ "$owned_serial" =~ ^emulator-[0-9]+$ ]] || return 1
-  devices="$(adb_bounded devices)" || return
-  if ! printf '%s\n' "$devices" | awk -v serial="$owned_serial" '$1 == serial { found = 1 } END { exit !found }'; then
-    return 0
-  fi
   expected_avd="$avd_name"
   if [[ -f "$state_dir/android-avd-name" ]]; then
-    expected_avd="$(<"$state_dir/android-avd-name")"
+    expected_avd="$(<"$state_dir/android-avd-name")" || return "$?"
   fi
-  owned_avd="$(adb_bounded -s "$owned_serial" emu avd name)" || return
-  owned_avd="$(printf '%s\n' "$owned_avd" | tr -d '\r' | sed -n '1p')"
-  [[ "$owned_avd" == "$expected_avd" || "$owned_avd" =~ ^"$expected_avd"-[1-9][0-9]*$ ]] || {
-    echo "qa: refusing to stop $owned_serial because it belongs to '$owned_avd'" >&2
-    return 1
+  pid="$(emulator_pid "$owned_serial")"
+  process_runs_avd "$pid" "$expected_avd(-[1-9][0-9]*)?" || {
+    drop_snapshot_of_dead_emulator "$state_dir/android-emulator-${owned_serial#emulator-}.pid"
+    return "$?"
   }
-  adb_bounded -s "$owned_serial" emu kill || return
-  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-stop "$adb" "$owned_serial" "$(emulator_pid "$owned_serial")"
+  stop_emulator_process "$owned_serial" "$pid" "$expected_avd(-[1-9][0-9]*)?"
 }
 
 clear_ownership() {
   rm -f "$state_dir/android-owned" "$state_dir/android-serial" "$state_dir/android-avd-name" "$local_fallback" "$warm_pool_leases"
-  rm -f "$state_dir"/android-emulator-*.pid
+  rm -f "$state_dir"/android-emulator-*.pid "$state_dir"/android-emulator-*.snapshot
   rm -rf "$state_dir/renderer"
+}
+
+close_inherited_fds() {
+  local entry fd bash_script_fd=255
+  for entry in /dev/fd/*; do
+    fd="${entry##*/}"
+    [[ "$fd" =~ ^[0-9]+$ ]] || continue
+    ((fd > 2 && fd != bash_script_fd)) || continue
+    eval "exec $fd>&-"
+  done
+}
+
+stop_alone() {
+  local status=0
+  mkdir -p "$state_dir"
+  exec 8>"$state_dir/android-stop.lock"
+  python3 -c 'import fcntl, signal, sys; signal.alarm(int(sys.argv[1])); fcntl.flock(8, fcntl.LOCK_EX)' \
+    "$concurrent_stop_seconds" 2>/dev/null || {
+    echo "qa: another stop of the Android emulators did not end within ${concurrent_stop_seconds}s" >&2
+    return 1
+  }
+  "$@" || status=$?
+  exec 8>&-
+  return "$status"
 }
 
 stop_all() {
   local status=0
+  session_follows "$$"
   release_leased_devices || status=$?
   release_warm_pool_devices || status=$?
   stop_android || status=$?
   bash "$root/mobile/scripts/qa/services.sh" stop || status=$?
-  if [[ "$status" != 0 ]]; then
-    echo "qa: Android cleanup failed; ownership state was kept" >&2
-    return "$status"
-  fi
-  clear_ownership
+  finish_stop "$status"
 }
 
 stop_emulators() {
-  release_leased_devices || return
-  release_warm_pool_devices || return
-  stop_android || {
+  local status=0
+  session_follows "$$"
+  release_leased_devices || status=$?
+  release_warm_pool_devices || status=$?
+  stop_android || status=$?
+  finish_stop "$status"
+}
+
+finish_stop() {
+  if [[ "$1" != 0 ]]; then
     echo "qa: Android cleanup failed; ownership state was kept" >&2
-    return 1
-  }
+    return "$1"
+  fi
   clear_ownership
+  release_emulator_host
 }
 
 if [[ "$action" == stop ]]; then
-  stop_all
+  stop_alone stop_all
   echo "qa: Android environment stopped"
   exit 0
 fi
@@ -277,7 +302,7 @@ require_booted_emulators() {
 booted_serials() {
   if broker_enabled; then
     mapfile -t serials <"$state_dir/android-serial"
-    return
+    return "$?"
   fi
   [[ ! -s "$state_dir/android-serial" ]] || mapfile -t serials < <(grep -v '^$' "$state_dir/android-serial")
   require_booted_emulators
@@ -294,16 +319,6 @@ reject_foreign_emulators() {
   done
 }
 
-close_inherited_fds() {
-  local entry fd bash_script_fd=255
-  for entry in /dev/fd/*; do
-    fd="${entry##*/}"
-    [[ "$fd" =~ ^[0-9]+$ ]] || continue
-    ((fd > 2 && fd != bash_script_fd)) || continue
-    eval "exec $fd>&-"
-  done
-}
-
 avd_for_index() {
   if (($1 == 0)); then
     printf '%s\n' "$avd_name"
@@ -315,7 +330,7 @@ avd_for_index() {
 select_avd() {
   index_avd="$(avd_for_index "$1")"
   avd_dir="$avd_home/$index_avd.avd"
-  snapshot_name="$(python3 "$root/mobile/scripts/qa/android-adb.py" --snapshot-name "$avd_dir/config.ini" "$sdk_root" "$gpu_mode" "$emulator_features" "$snapshot_schema")"
+  snapshot_name="$(snapshot_name_for "$avd_dir/config.ini")" || return "$?"
   snapshot_dir="$avd_dir/snapshots/$snapshot_name"
   snapshot_ready="$avd_dir/$snapshot_name.ready"
 }
@@ -347,6 +362,9 @@ ensure_avd_clone() {
 
 launch_emulator() {
   local index="$1" relaunch="${2:-}" port=$((emulator_port + 2 * $1)) log="$state_dir/android-emulator.log"
+  local pid_file="$state_dir/android-emulator-$port.pid"
+  rm -f "${pid_file%.pid}.snapshot"
+  require_free_emulator_ports "$port" BAUKIT_QA_ANDROID_PORT || exit 1
   local emulator_args=(
     -avd "$index_avd"
     -port "$port"
@@ -354,19 +372,14 @@ launch_emulator() {
     -no-audio
     -no-boot-anim
     -no-metrics
-    -camera-back none
-    -camera-front none
     -skip-adb-auth
-    -memory "$emulator_memory_mb"
-    -cores "$emulator_cores"
-    -gpu "$gpu_mode"
+    "${guest_args[@]}"
   )
-  if [[ -n "$emulator_features" ]]; then
-    emulator_args+=(-feature "$emulator_features")
-  fi
   if [[ -f "$snapshot_ready" ]]; then
     emulator_args+=(-snapshot "$snapshot_name")
+    record_loaded_snapshot "$pid_file" "$snapshot_ready" || exit 1
   else
+    explain_cold_boot "$snapshot_ready"
     emulator_args+=(-no-snapshot-load)
   fi
   if ((index > 0)); then
@@ -375,37 +388,64 @@ launch_emulator() {
   if [[ "${BAUKIT_QA_HEADLESS:-0}" == 1 ]]; then
     emulator_args+=(-no-window)
   fi
-  if [[ -n "$emulator_accel" ]]; then
-    emulator_args+=(-accel "$emulator_accel")
-  fi
-  emulator_args+=("${qa_emulator_args[@]}")
   if [[ -n "$relaunch" && -f "$log" ]]; then
     mv "$log" "$log.crashed"
   fi
+  hold_signals
   (
     close_inherited_fds
     cd "$state_dir/renderer"
     export LP_NUM_THREADS="$renderer_threads"
-    exec nohup "$emulator" "${emulator_args[@]}"
+    exec nohup bash "$root/mobile/scripts/qa/android-emulator.sh" "$emulator" "${emulator_args[@]}"
   ) >"$log" 2>&1 &
-  printf '%s\n' "$!" > "$state_dir/android-emulator-$port.pid"
-  [[ -n "$relaunch" ]] || printf 'emulator-%s\n' "$port" >> "$state_dir/android-serial"
+  record_emulator "$pid_file" "$!" || exit 1
+  [[ -n "$relaunch" ]] || printf 'emulator-%s\n' "$port" >> "$state_dir/android-serial" || exit 1
+  release_signals
 }
 
 declare -A relaunched_emulators=()
 
-wait_for_emulator_boot() {
-  local device="$1" status=0
-  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
-  if ((status == 1)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]]; then
-    relaunched_emulators[$device]=1
-    echo "qa: emulator for $device exited before boot; relaunching it once" >&2
-    select_avd "$(((${device#emulator-} - emulator_port) / 2))"
-    launch_emulator "$(((${device#emulator-} - emulator_port) / 2))" relaunch
-    status=0
-    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$device" "$(emulator_pid "$device")" || status=$?
+emulator_log() {
+  if [[ "$1" == "${serials[0]}" ]]; then
+    printf '%s\n' "$state_dir/android-emulator.log"
+  else
+    printf '%s\n' "$state_dir/android-$1.log"
   fi
-  return "$status"
+}
+
+report_failed_boot() {
+  local device="$1" pid
+  [[ "$2" == 1 && "$device" == emulator-* ]] || return 0
+  pid="$(emulator_pid "$device")"
+  [[ -n "$pid" ]] || return 0
+  report_emulator_exit "$device" "$pid" "$(emulator_log "$device")"
+}
+
+await_boot() {
+  local status=0 pid
+  if [[ "$1" == emulator-* ]]; then pid="$(emulator_pid "$1")"; else pid="$(forwarding_lease_pid)"; fi
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-boot "$adb" "$1" "$pid" || status=$?
+  report_failed_boot "$1" "$status"
+  ((status == 0)) || return "$status"
+  [[ "$1" != emulator-* ]] || drop_refused_snapshot "$state_dir/android-emulator-${1#emulator-}.pid" "$(emulator_log "$1")"
+}
+
+wait_for_emulator_boot() {
+  local device="$1" status=0 index
+  await_boot "$device" || status=$?
+  ((status != 0)) && [[ "$device" == emulator-* && -z "${relaunched_emulators[$device]:-}" ]] || return "$status"
+  index="$(((${device#emulator-} - emulator_port) / 2))"
+  select_avd "$index" || return "$?"
+  if [[ -f "$snapshot_ready" ]]; then
+    drop_snapshot "$snapshot_ready" "$device did not boot from snapshot $snapshot_name"
+  elif ((status != emulator_exited_status)); then
+    return "$status"
+  fi
+  relaunched_emulators[$device]=1
+  stop_emulator "$device" || return "$?"
+  echo "qa: relaunching $device once" >&2
+  launch_emulator "$index" relaunch
+  await_boot "$device"
 }
 
 started_emulator_pids() {
@@ -418,17 +458,7 @@ started_emulator_pids() {
   return 0
 }
 
-stop_started_emulators_on_failure() {
-  local status=$? pid
-  local -a pids
-  trap - EXIT
-  ((status == 0)) && return 0
-  mapfile -t pids < <(started_emulator_pids)
-  stop_emulators || true
-  for pid in "${pids[@]}"; do
-    kill -KILL "$pid" 2>/dev/null || true
-  done
-}
+stop_started_emulators() { stop_alone stop_emulators; }
 
 await_emulator() {
   local device="$1"
@@ -436,11 +466,10 @@ await_emulator() {
     echo "qa: Android emulator $device did not boot; see $state_dir/android-emulator*.log" >&2
     exit 1
   fi
-  if ! python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-idle "$adb" "$device"; then
-    echo "qa: systemui did not become idle on $device" >&2
+  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-until-ready "$adb" "$device" "$state_dir/android-health.log" || {
+    echo "qa: Android on $device booted but is not ready for a test run; see $state_dir/android-health.log" >&2
     exit 1
-  fi
-  python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$device" "$state_dir/android-health.log"
+  }
   ((android_wifi)) || return 0
   adb_bounded -s "$device" shell cmd connectivity airplane-mode disable >/dev/null
   adb_bounded -s "$device" shell svc wifi enable >/dev/null
@@ -450,22 +479,28 @@ await_emulator() {
 lock_snapshot() {
   mkdir -p "$avd_dir"
   exec 9>"$avd_dir/baukit-snapshot.lock"
-  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+  host_lock lock 9 "$avd_dir/baukit-snapshot.lock" "${snapshot_lock_seconds:?}" || exit 1
 }
 
 delete_stale_snapshot_tags() {
-  local serial="$1" listing tag
-  listing="$(adb_bounded -s "$serial" emu avd snapshot list)" || return
+  local serial="$1" dir="$2" keep="$3" avd="$4" listing tags tag
+  listing="$(adb_bounded -s "$serial" emu avd snapshot list)" || return "$?"
+  tags="$(python3 "$root/mobile/scripts/qa/android-adb.py" --stale-snapshot-tags "$dir" "$keep" "$avd" <<<"$listing")" || return "$?"
   while IFS= read -r tag; do
-    adb_bounded -s "$serial" emu avd snapshot delete "$tag" >/dev/null || return
+    [[ -n "$tag" ]] || continue
+    adb_bounded -s "$serial" emu avd snapshot delete "$tag" >/dev/null || return "$?"
     echo "qa: deleted stale qcow2 snapshot tag $tag"
-  done < <(printf '%s\n' "$listing" | python3 "$root/mobile/scripts/qa/android-adb.py" --stale-snapshot-tags "$avd_dir" "$snapshot_name" "$index_avd")
+  done <<<"$tags"
+}
+
+boot_and_save_snapshot() {
+  launch_emulator "$1"
+  await_emulator "${serials[$1]}"
+  save_snapshot "${serials[$1]}"
 }
 
 save_snapshot() {
-  local index="$1" serial="${serials[$1]}"
-  launch_emulator "$index"
-  await_emulator "$serial"
+  local serial="$1"
 {% if context.auth_enabled %}  warm_chrome "$serial" || exit 1
 {% endif %}  python3 "$root/mobile/scripts/qa/android-adb.py" --settle "$adb" "$serial" || exit 1
   # The snapshot keeps whatever window has focus, an ANR dialog from the settle included.
@@ -476,11 +511,11 @@ save_snapshot() {
   python3 "$root/mobile/scripts/qa/android-adb.py" --check-health "$adb" "$serial" "$state_dir/android-health.log"
   adb_bounded -s "$serial" logcat -b all -c >/dev/null
   rm -rf "$snapshot_dir"
-  adb_bounded -s "$serial" emu avd snapshot save "$snapshot_name" >/dev/null
-  touch "$snapshot_ready"
+  python3 "$root/mobile/scripts/qa/android-adb.py" --save-snapshot "$adb" "$serial" "$snapshot_name" || exit 1
+  mark_snapshot_ready "$snapshot_ready"
   echo "qa: saved quick-boot snapshot $snapshot_name"
   python3 "$root/mobile/scripts/qa/android-adb.py" --prune-snapshots "$avd_dir" "$snapshot_name" "$index_avd"
-  delete_stale_snapshot_tags "$serial"
+  delete_stale_snapshot_tags "$serial" "$avd_dir" "$snapshot_name" "$index_avd"
 }
 
 # Extra AVDs copy the base snapshot instead of cold-booting one after another, so the first
@@ -490,7 +525,7 @@ prepare_base_snapshot() {
   [[ ! -f "$snapshot_ready" ]] || return 0
   lock_snapshot
   if [[ ! -f "$snapshot_ready" ]]; then
-    save_snapshot 0
+    boot_and_save_snapshot 0
     stop_emulator "${serials[0]}" || exit 1
     rm -f "$state_dir/android-emulator-${serials[0]#emulator-}.pid"
     : > "$state_dir/android-serial"
@@ -516,14 +551,15 @@ seed_clones() {
 }
 
 boot_emulators() {
-  local index device
+  local index
   local -A awaited=()
   mkdir -p "$state_dir"
-  trap stop_started_emulators_on_failure EXIT
+  clean_up_on_failure stop_started_emulators
   emulator_features="-Vulkan"
   if ((android_wifi)); then
     emulator_features="$emulator_features,-WiFiPacketStream"
   fi
+  set_guest_args
   mkdir -p "$state_dir/renderer"
   printf '[Processor]\nThreadCount=%s\n[Testing]\nDisableServer=1\n' "$renderer_threads" > "$state_dir/renderer/SwiftShader.ini"
   : > "$state_dir/android-serial"
@@ -544,14 +580,25 @@ boot_emulators() {
     if [[ -f "$snapshot_ready" ]]; then
       launch_emulator "$index"
     else
-      save_snapshot "$index"
+      boot_and_save_snapshot "$index"
       awaited[${serials[index]}]=1
     fi
     exec 9>&-
   done
-  for device in "${serials[@]}"; do
-    [[ -n "${awaited[$device]:-}" ]] || await_emulator "$device"
+  for index in "${!serials[@]}"; do
+    [[ -z "${awaited[${serials[index]}]:-}" ]] || continue
+    await_emulator "${serials[index]}"
+    replace_lost_snapshot "$index"
   done
+}
+
+# An emulator that could not use its snapshot booted cold. Without a new one every start would.
+replace_lost_snapshot() {
+  select_avd "$1"
+  [[ ! -f "$snapshot_ready" ]] || return 0
+  lock_snapshot
+  save_snapshot "${serials[$1]}"
+  exec 9>&-
 }
 
 # Extra emulators start only on a quiet host; declared Maestro shards need every device they name.
@@ -571,6 +618,14 @@ admit_extra_emulators() {
   set_serials
 }
 
+require_emulator_per_shard() {
+  local shards=0
+  for _ in "${qa_maestro_shards[@]}"; do shards=$((shards + 1)); done
+  ((shards > emulator_count)) || return 0
+  echo "qa: qa_maestro_shards declares $shards Maestro shards, but only $emulator_count Android emulators would start. Set BAUKIT_QA_ANDROID_EMULATORS=$shards, or replace qa_maestro_shards in mobile/scripts/qa/local.sh with a qa_maestro_flows hook that runs every flow on one device" >&2
+  exit 1
+}
+
 # Inside the gate, host load counts the gate's own other lanes. The cores it granted this step
 # are held for emulators, so they decide how many start.
 admit_gate_emulators() {
@@ -582,46 +637,58 @@ admit_gate_emulators() {
     emulator_count=$fit
     set_serials
   fi
+  require_emulator_per_shard
   echo "qa: the gate granted $granted cores for emulators; starting $emulator_count"
 }
 
+# The lease script gives its leases back when it fails. One that ended well left them to this script.
 stop_lease_script() {
-  kill -TERM "$1" 2>/dev/null || true
-  wait "$1" 2>/dev/null || true
-  exit "$2"
+  if [[ -n "$lease_script_pid" ]]; then
+    kill -TERM "$lease_script_pid" 2>/dev/null || true
+    wait "$lease_script_pid" 2>/dev/null || true
+  fi
+  release_leases_after_failure
 }
 
+lease_script_pid=""
 lease_in_child() {
-  local child status=0
-  BAUKIT_QA_DEVICE_OWNER_PID="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID="$$" \
-    bash "${BASH_SOURCE[0]}" lease &
-  child=$!
-  trap 'stop_lease_script "$child" 130' INT
-  trap 'stop_lease_script "$child" 143' TERM
-  wait "$child" || status=$?
-  trap - INT TERM
+  local status=0
+  clean_up_on_failure stop_lease_script
+  hold_signals
+  BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID="$$" bash "${BASH_SOURCE[0]}" lease &
+  lease_script_pid=$!
+  release_signals
+  wait "$lease_script_pid" || status=$?
+  ((status != 0)) || clean_up_on_failure release_leases_after_failure
+  lease_script_pid=""
   return "$status"
 }
 
 acquire_devices() {
   rm -f "$local_fallback"
-  if broker_enabled; then
+  start_session
+  if broker_enabled && [[ "${BAUKIT_GATE_ANDROID_HOST_LOCK:-}" == fallback ]]; then
+    : >"$local_fallback"
+  elif broker_enabled; then
     local status=0
     lease_in_child || status=$?
     if ((status == 0)); then
-      trap release_leases_on_failure EXIT
       mapfile -t serials <"$state_dir/android-serial"
       serial="${serials[0]}"
-      return
+      session_follows ""
+      return "$?"
     fi
     local_emulators_installed || exit "$status"
     echo "qa: the device broker gave no ready emulators; booting local emulators instead" >&2
     : >"$local_fallback"
+    start_session
   fi
+  acquire_emulator_host
   if warm_pool_enabled; then
     admit_gate_emulators || true
     acquire_warm_pool_devices
-    return
+    session_follows "$(warm_pool_emulator_pids)"
+    return "$?"
   fi
   reject_foreign_emulators
   if ! admit_gate_emulators; then
@@ -629,18 +696,22 @@ acquire_devices() {
     admit_extra_emulators
   fi
   boot_emulators
+  session_follows "$(started_emulator_pids)"
 }
+
+[[ ! "$action" =~ ^(start|boot)$ ]] || require_emulator_per_shard
+renew_session
 
 case "$action" in
   start)
-    stop_all
+    stop_alone stop_all
     mkdir -p "$state_dir"
     bash "$root/mobile/scripts/qa/services.sh" start
     acquire_devices
     prepare_android
     ;;
   boot)
-    stop_emulators
+    stop_alone stop_emulators
     acquire_devices
     echo "qa: Android emulators booted on ${serials[*]}"
     ;;

@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -103,6 +104,44 @@ class BaukitCacheInputTests(unittest.TestCase):
         self.assertNotIn("rust-tests", steps)
         self.assertNotIn("platform-e2e", steps)
         self.assertIn("rust-fmt", steps)
+
+
+class EmulatorSettingTests(unittest.TestCase):
+    """The gate withholds the emulator settings from every other step, so no other reads them."""
+
+    EMULATOR_FILES = frozenset(
+        {
+            "android-adb.py",
+            "android-broker.sh",
+            "android-env.sh",
+            "android-host-lock.py",
+            "local.sh.example",
+            "test_android.py",
+        }
+    )
+    GATE_FILES = frozenset({"gate.py", "gate.test.py", "gate_keeper.py", "gate_locks.py"})
+    LISTS = frozenset({"gate_results.py", "gate_results.test.py", "gate_remote.test.py"})
+
+    def test_only_the_emulator_scripts_read_them(self):
+        variables = load_module("gate_results").EMULATOR_VARIABLES
+        known = self.EMULATOR_FILES | self.GATE_FILES | self.LISTS
+        readers = []
+        for path in (REPOSITORY / "templates").rglob("*"):
+            if not path.is_file() or path.suffix in {".md", ".pyc"} or path.name in known:
+                continue
+            words = set(re.findall(r"\bBAUKIT_QA_\w+", path.read_text(errors="replace")))
+            if path.name == "quality-gate.sh":
+                words.discard("BAUKIT_QA_HEADLESS")
+            readers.extend(f"{path.name}: {name}" for name in sorted(words & variables))
+        self.assertEqual(readers, [])
+
+    def test_every_listed_setting_is_read_by_an_emulator_script(self):
+        scripts = REPOSITORY / "templates/mobile/mobile/scripts/qa"
+        text = "".join((scripts / name).read_text() for name in self.EMULATOR_FILES)
+        unread = load_module("gate_results").EMULATOR_VARIABLES - set(
+            re.findall(r"\bBAUKIT_QA_\w+", text)
+        )
+        self.assertEqual(unread, set())
 
 
 class BaukitCountedResourceTests(unittest.TestCase):

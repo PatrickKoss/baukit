@@ -23,6 +23,11 @@ the steps name. A product on 0.51.0 applies the 0.51.1 steps below first.
    [Sessions during a database outage](../guide/auth.md#sessions-during-a-database-outage) lists what still signs
    a user out.
 
+## Upgrading 0.51.2 to 0.51.3
+
+1. Strict products with `web/`: the copied `scripts/gate.py` gives Playwright at most 4 workers instead of 8. To
+   keep 8, set `E2E_WORKERS = 8` under `[gate.worker-caps]` in `baukit.toml`.
+
 ## Upgrading 0.51.0 to 0.51.1
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that

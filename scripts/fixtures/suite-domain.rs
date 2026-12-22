@@ -55,4 +55,14 @@ mod tests {
         .expect("authorization contract");
         assert_eq!(request.client, "alpha");
     }
+
+    #[test]
+    fn a_build_without_baukit_test_reads_decimals_exactly() {
+        for sent in [0.9_f64 * 2.20462, 4.1 * 2.20462, 7.444_454_444_444_447e72] {
+            for text in [sent.to_string(), format!("{sent:e}")] {
+                let read: Value = serde_json::from_str(&text).expect("JSON number");
+                assert_eq!(read, json!(sent), "{text}");
+            }
+        }
+    }
 }

@@ -16,6 +16,8 @@ DEFAULT_COMMAND_TIMEOUT = 60
 ADB_TIMEOUT_SETTING = "BAUKIT_QA_ADB_TIMEOUT_SECONDS"
 DEFAULT_BOOT_TIMEOUT = 360
 DEFAULT_IDLE_TIMEOUT = 180
+DEFAULT_DETACH_GRACE = 30
+DEVICE_GONE_STATUS = 1
 DEFAULT_SETTLE_TIMEOUT = 600
 DEFAULT_STOP_TIMEOUT = 120
 DEFAULT_WIFI_TIMEOUT = 90
@@ -25,11 +27,23 @@ DEFAULT_MAX_LOAD_PER_CORE = 2.0
 LOAD_POLL_INTERVAL = 15
 HOST_ALIAS = "10.0.2.2"
 LOOPBACK = "127.0.0.1"
+FIRST_ADB_CONSOLE_PORT = 5554
+LAST_ADB_CONSOLE_PORT = 5584
+RELAY_SERVER_PORT_OFFSET = 10000
+LAST_PORT = 65535
+TCP_LISTEN = "0A"
+LOOPBACK_LISTENERS = {
+    "00000000",
+    "0100007F",
+    "00000000000000000000000000000000",
+    "0000000000000000FFFF00000100007F",
+}
 CONSOLE_CONNECT_TIMEOUT = 1.0
 SERIAL_PATTERN = re.compile(r"^emulator-(\d+)$")
 WIFI_STATUS_LINES = 4
 SETTLE_WINDOW_POLLS = 5
 QUIET_CORES = 1.0
+GUEST_SETTINGS = ("disk.dataPartition.size", "vm.heapSize")
 SNAPSHOT_PREFIX = "baukit-clean"
 SNAPSHOT_HASH_LENGTH = 12
 IDLE_STABLE_PROBES = 3
@@ -43,6 +57,10 @@ MAESTRO_LISTING = (
     "Maestro reports every Android device as not connected while any adb transport is not ready"
 )
 SYSTEMUI = "com.android.systemui"
+SYSTEMUI_SERVICE = "com.android.systemui/.keyguard.KeyguardService"
+SERVICE_DUMP_FAILURES = ("Failure while dumping", "Got a RemoteException", "(not running)")
+ACCEPTED_ANR_PROPERTY = "debug.baukit.qa.accepted_anr"
+ANR_TIME = "ANR time:"
 ANR_DIALOG = "Not Responding"
 CLOSE_SYSTEM_DIALOGS = "android.intent.action.CLOSE_SYSTEM_DIALOGS"
 SETTINGS_SEARCH = "android.settings.APP_SEARCH_SETTINGS"
@@ -70,7 +88,7 @@ class Emulator:
 
 def run_command(command: list[str], **options) -> subprocess.CompletedProcess:
     return subprocess.run(  # noqa: S603 -- fixed adb program or the caller's argv list, no shell
-        command, check=False, **options
+        command, check=False, stdin=subprocess.DEVNULL, **options
     )
 
 
@@ -105,10 +123,81 @@ def wait_for_boot(
         except subprocess.TimeoutExpired:
             print("qa: Android boot probe timed out", file=sys.stderr)
         if exited:
-            print(f"qa: emulator process {pid} exited before {serial} booted", file=sys.stderr)
+            print(f"qa: process {pid} of {serial} exited before {serial} booted", file=sys.stderr)
             return 1
         time.sleep(min(poll_interval(), max(0, deadline - time.monotonic())))
     return 124
+
+
+def proc_root() -> Path:
+    return Path(os.environ.get("BAUKIT_QA_PROC_ROOT") or "/proc")
+
+
+def listening_ports(proc: Path) -> set[int]:
+    ports = set()
+    for table in ("tcp", "tcp6"):
+        for line in (read_optional(proc / "net" / table) or "").splitlines()[1:]:
+            _, local, _, state = line.split()[:4]
+            address, port = local.split(":")
+            if state == TCP_LISTEN and address in LOOPBACK_LISTENERS:
+                ports.add(int(port, 16))
+    return ports
+
+
+def bindable(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((LOOPBACK, port))
+        except OSError:
+            return False
+    return True
+
+
+def relay_server_port(adb_port: int) -> int:
+    port = adb_port + RELAY_SERVER_PORT_OFFSET
+    return port if port <= LAST_PORT else adb_port - RELAY_SERVER_PORT_OFFSET
+
+
+def emulator_ports(console: int) -> dict[str, int]:
+    adb_port = console + 1
+    return {"console": console, "adb": adb_port, "adb relay": relay_server_port(adb_port)}
+
+
+def occupied_ports(ports: set[int]) -> set[int]:
+    proc = proc_root()
+    if proc.is_dir():
+        return listening_ports(proc) & ports
+    return {port for port in ports if not bindable(port)}
+
+
+def free_console_port_mode(_probe_timeout: float) -> int:
+    reserved = {int(port) for port in sys.argv[2:]}
+    for console in range(LAST_ADB_CONSOLE_PORT, FIRST_ADB_CONSOLE_PORT - 1, -2):
+        if console not in reserved and not occupied_ports(set(emulator_ports(console).values())):
+            print(console)
+            return 0
+    print(
+        f"qa: no free emulator port pair from {FIRST_ADB_CONSOLE_PORT}"
+        f" to {LAST_ADB_CONSOLE_PORT + 1}",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def require_free_ports_mode(_probe_timeout: float) -> int:
+    console, setting = int(sys.argv[2]), sys.argv[3]
+    ports = emulator_ports(console)
+    occupied = occupied_ports(set(ports.values()))
+    for name, port in ports.items():
+        if port in occupied:
+            print(
+                f"qa: another program listens on {LOOPBACK}:{port}, the {name} port of "
+                f"emulator-{console}; stop it or set {setting} to a free range",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
 
 
 def shell(adb: str, serial: str, timeout: float, *command: str) -> str | None:
@@ -128,6 +217,7 @@ def shell(adb: str, serial: str, timeout: float, *command: str) -> str | None:
 class IdleProbe:
     pid: str = ""
     focus: str = ""
+    answers: bool = False
 
     @property
     def anr_dialog(self) -> bool:
@@ -136,17 +226,32 @@ class IdleProbe:
     @property
     def idle(self) -> bool:
         focused = bool(self.focus) and "null" not in self.focus
-        return bool(self.pid) and focused and not self.anr_dialog
+        return bool(self.pid) and focused and not self.anr_dialog and self.answers
 
     def describe(self) -> str:
-        return f"systemui pid {self.pid or 'none'}, {self.focus or 'no mCurrentFocus line'}"
+        answer = "answers" if self.answers else "does not answer"
+        focus = self.focus or "no mCurrentFocus line"
+        return f"systemui pid {self.pid or 'none'} {answer}, {focus}"
+
+
+def systemui_answers(adb: str, serial: str, timeout: float) -> bool:
+    """Whether the main thread of the system UI runs what others ask of it.
+
+    Android dumps a service on the main thread of its process and gives up after 5 s. An app that
+    does not answer for 20 s gets an ANR, but its process, its window and `sys.boot_completed`
+    look the same before.
+    """
+    dump = shell(adb, serial, timeout, "dumpsys", "activity", "service", SYSTEMUI_SERVICE) or ""
+    return f"SERVICE {SYSTEMUI_SERVICE}" in dump and not any(
+        failure in dump for failure in SERVICE_DUMP_FAILURES
+    )
 
 
 def systemui_idle_probe(adb: str, serial: str, timeout: float) -> IdleProbe:
     pid = (shell(adb, serial, timeout, "pidof", SYSTEMUI) or "").strip()
     windows = shell(adb, serial, timeout, "dumpsys", "window", "displays") or ""
     focus = next((line.strip() for line in windows.splitlines() if "mCurrentFocus=" in line), "")
-    return IdleProbe(pid, focus)
+    return IdleProbe(pid, focus, systemui_answers(adb, serial, timeout))
 
 
 def close_anr_dialog(adb: str, serial: str, timeout: float, probe: IdleProbe) -> None:
@@ -158,6 +263,24 @@ def close_anr_dialog(adb: str, serial: str, timeout: float, probe: IdleProbe) ->
 
 def poll_interval() -> float:
     return float(os.environ.get("BAUKIT_QA_POLL_SECONDS", POLL_INTERVAL))
+
+
+def detach_grace() -> float:
+    return float(os.environ.get("BAUKIT_QA_DETACH_GRACE_SECONDS", DEFAULT_DETACH_GRACE))
+
+
+def transport_error(adb: str, serial: str, timeout: float) -> str:
+    """What adb says about a device it cannot reach, empty when it reaches it or does not answer."""
+    try:
+        result = run_command(
+            [adb, "-s", serial, "get-state"], capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    state = result.stdout.strip()
+    if result.returncode == 0 and state == "device":
+        return ""
+    return result.stderr.strip() or f"adb reports it as {state or 'unknown'}"
 
 
 def wait_for_wifi_route(adb: str, serial: str, probe_timeout: float, wifi_timeout: float) -> int:
@@ -197,6 +320,7 @@ def wait_for_idle(
     deadline = timing.clock() + idle_timeout
     stable = 0
     last_pid = None
+    gone_since = None
     probe = IdleProbe()
     while deadline - timing.clock() > 0:
         probe = systemui_idle_probe(adb, serial, probe_timeout)
@@ -207,6 +331,17 @@ def wait_for_idle(
         last_pid = pid
         if stable >= IDLE_STABLE_PROBES - 1:
             return 0
+        error = "" if probe.pid else transport_error(adb, serial, probe_timeout)
+        if not error:
+            gone_since = None
+        elif gone_since is None:
+            gone_since = timing.clock()
+        if gone_since is not None and timing.clock() - gone_since >= detach_grace():
+            print(
+                f"qa: {serial} has been gone from adb for {detach_grace():g} s: {error}",
+                file=sys.stderr,
+            )
+            return DEVICE_GONE_STATUS
         timing.sleep(min(poll_interval(), max(0, deadline - timing.clock())))
     print("qa: systemui did not settle before the idle deadline", file=sys.stderr)
     print(f"qa: last idle probe: {probe.describe()}", file=sys.stderr)
@@ -330,25 +465,50 @@ def settle(
     return 0
 
 
-def snapshot_name(config: Path, sdk_root: Path, gpu: str, features: str, schema: str) -> str:
+def snapshot_name(config: Path, sdk_root: Path, schema: str, *emulator_args: str) -> str:
+    """Name the snapshot after everything the saved guest depends on.
+
+    `emulator_args` are the launch arguments that change the guest, such as `-memory 2048`. The
+    emulator compares its own list of hardware settings with the saved one, and an update can
+    change that list, so its version counts as well.
+    """
     settings = {}
     for line in (config.read_text() if config.is_file() else "").splitlines():
         key, separator, value = line.partition("=")
         if separator:
             settings[key.strip()] = value.strip()
     image = settings.get("image.sysdir.1", "").strip("/")
-    properties = sdk_root / image / "source.properties"
     digest = hashlib.sha256()
     for part in (
         image,
-        properties.read_text() if properties.is_file() else "",
-        *sorted(f"{key}={value}" for key, value in settings.items() if key.startswith("hw.")),
-        gpu,
-        features,
+        read_optional(sdk_root / image / "source.properties") or "",
+        read_optional(sdk_root / "emulator/source.properties") or "",
+        *sorted(
+            f"{key}={value}"
+            for key, value in settings.items()
+            if key.startswith("hw.") or key in GUEST_SETTINGS
+        ),
         schema,
+        *emulator_args,
     ):
         digest.update(part.encode() + b"\0")
     return f"{SNAPSHOT_PREFIX}-{digest.hexdigest()[:SNAPSHOT_HASH_LENGTH]}"
+
+
+def save_snapshot(adb: str, serial: str, name: str, timeout: float) -> int:
+    """Save a quick-boot snapshot; `adb emu` exits 0 even when the emulator refuses to save."""
+    command = [adb, "-s", serial, "emu", "avd", "snapshot", "save", name]
+    try:
+        result = run_command(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"qa: {serial} did not save snapshot {name} within {timeout:g} s", file=sys.stderr)
+        return 124
+    reply = result.stdout.split()
+    if result.returncode == 0 and reply[-1:] == ["OK"]:
+        return 0
+    answer = (result.stdout + result.stderr).strip() or "no answer"
+    print(f"qa: {serial} did not save snapshot {name}: {answer}", file=sys.stderr)
+    return 1
 
 
 def loaded_snapshots(avd_name: str, proc: Path = Path("/proc")) -> set[str]:
@@ -371,28 +531,44 @@ def process_arguments(proc: Path = Path("/proc")) -> list[dict[str, str]]:
 
 
 def process_avd_home(environ: Path) -> str | None:
+    """Where the process keeps its AVDs; None when its environment does not tell."""
     try:
-        variables = environ.read_bytes().decode(errors="replace").split("\0")
+        entries = environ.read_bytes().decode(errors="replace").split("\0")
     except OSError:
         return None
-    homes = [entry.split("=", 1)[1] for entry in variables if entry.startswith("ANDROID_AVD_HOME=")]
-    return homes[0] if homes else None
+    variables = dict(entry.split("=", 1) for entry in entries if "=" in entry)
+    if home := variables.get("ANDROID_AVD_HOME"):
+        return home
+    moved = variables.keys() & {"ANDROID_EMULATOR_HOME", "ANDROID_SDK_HOME", "ANDROID_USER_HOME"}
+    if moved or not variables.get("HOME"):
+        return None
+    return f"{variables['HOME']}/.android/avd"
+
+
+def process_uses_avd(process: Path, avd_dir: Path) -> bool:
+    try:
+        args = (process / "cmdline").read_bytes().decode(errors="replace").split("\0")
+    except OSError:
+        return False
+    if dict(zip(args, args[1:], strict=False)).get("-avd") != avd_dir.name.removesuffix(".avd"):
+        return False
+    home = process_avd_home(process / "environ")
+    return home is None or Path(home) == avd_dir.parent
+
+
+PROCESS_LOOKS = 3
 
 
 def avd_running(avd_dir: Path, proc: Path = Path("/proc")) -> bool:
-    """Whether an emulator runs this AVD; one whose AVD home is unreadable counts as running."""
-    name = avd_dir.name.removesuffix(".avd")
-    for cmdline in proc.glob("[0-9]*/cmdline"):
-        try:
-            args = cmdline.read_bytes().decode(errors="replace").split("\0")
-        except OSError:
-            continue
-        if dict(zip(args, args[1:], strict=False)).get("-avd") != name:
-            continue
-        home = process_avd_home(cmdline.with_name("environ"))
-        if home is None or Path(home) == avd_dir.parent:
-            return True
-    return False
+    """Whether an emulator runs this AVD; one whose AVD home is unreadable counts as running.
+
+    A process that starts a program or ends shows an empty environment for a moment, so the
+    answer needs several looks.
+    """
+    return any(
+        all(process_uses_avd(cmdline.parent, avd_dir) for _ in range(PROCESS_LOOKS))
+        for cmdline in proc.glob("[0-9]*/cmdline")
+    )
 
 
 # The emulator rebuilds the cache partition when version_num.cache is missing.
@@ -627,6 +803,14 @@ def adb_lists(adb: str, serial: str, timeout: float) -> bool | None:
     return any(line.split()[:1] == [serial] for line in result.stdout.splitlines())
 
 
+def open_relay_ports(serial: str) -> set[int]:
+    match = SERIAL_PATTERN.match(serial)
+    if match is None:
+        return set()
+    ports = emulator_ports(int(match.group(1)))
+    return occupied_ports({ports["adb"], ports["adb relay"]})
+
+
 def wait_for_stop(
     adb: str,
     emulator: Emulator,
@@ -635,17 +819,19 @@ def wait_for_stop(
     *,
     timing: Timing = SYSTEM_TIMING,
 ) -> int:
-    """Waits until adb forgot the serial, its console port closed and the qemu process exited.
+    """Waits until adb forgot the serial, its ports closed and the qemu process exited.
 
     qemu closes its console about a second before it exits and may take up to 20 s to
     shut down, still holding the AVD's files, so the next emulator waits for `pid` to
-    exit. A probe that times out under load is retried until the stop deadline.
+    exit. Where the kernel does not end android-adb-relay.py with the emulator, it holds the adb
+    port a moment longer. A probe that times out under load is retried until the stop deadline.
     """
     serial, pid = emulator.serial, emulator.pid
     started = timing.clock()
     deadline = started + stop_timeout
     listed: bool | None = None
     console = running = False
+    relay_ports: set[int] = set()
     while (remaining := deadline - timing.clock()) > 0:
         try:
             listed = adb_lists(adb, serial, min(probe_timeout, remaining))
@@ -654,6 +840,8 @@ def wait_for_stop(
         console = listed is False and console_port_open(serial)
         running = listed is False and not console and pid is not None and process_running(pid)
         if listed is False and not console and not running:
+            relay_ports = open_relay_ports(serial)
+        if listed is False and not console and not running and not relay_ports:
             print(f"qa: {serial} stopped after {timing.clock() - started:.1f} s", file=sys.stderr)
             return 0
         timing.sleep(min(poll_interval(), max(0, deadline - timing.clock())))
@@ -662,8 +850,18 @@ def wait_for_stop(
         state = "still holding its console port"
     elif running:
         state = f"qemu process {pid} still running"
+    elif relay_ports:
+        state = f"its adb relay still holds {', '.join(map(str, sorted(relay_ports)))}"
     print(f"qa: {serial} did not stop within {stop_timeout:g} s ({state})", file=sys.stderr)
     return 124
+
+
+@dataclass(frozen=True)
+class Health:
+    status: int
+    lines: list[str]
+    only_anrs: bool = False
+    last_anr: str = ""
 
 
 def health_result(status: int, serial: str, lines: list[str], report: Path | None) -> int:
@@ -691,7 +889,7 @@ def anr_details(adb: str, serial: str, timeout: float) -> tuple[list[str], set[s
         return ["qa: Android ANR diagnostics timed out"], set()
     if result.returncode != 0:
         return [f"qa: Android ANR diagnostics failed: exit {result.returncode}"], set()
-    prefixes = ("ANR time:", "ANR in ", "PID:", "Reason:", "ErrorId:", "Frozen:")
+    prefixes = (ANR_TIME, "ANR in ", "PID:", "Reason:", "ErrorId:", "Frozen:")
     lines = [line for line in result.stdout.splitlines() if line.strip().startswith(prefixes)]
     packages = {
         package
@@ -702,7 +900,61 @@ def anr_details(adb: str, serial: str, timeout: float) -> tuple[list[str], set[s
     return lines, packages
 
 
+def anr_token(details: list[str]) -> str:
+    """The time of the last ANR in a form that fits into a system property, empty without one."""
+    line = next((line.strip() for line in details if line.strip().startswith(ANR_TIME)), "")
+    return re.sub(r"\W+", "-", line.removeprefix(ANR_TIME)).strip("-")
+
+
+def anr_was_accepted(adb: str, serial: str, timeout: float, details: list[str]) -> bool:
+    token = anr_token(details)
+    accepted = token and shell(adb, serial, timeout, "getprop", ACCEPTED_ANR_PROPERTY)
+    return bool(accepted) and accepted.strip() == token
+
+
 def check_health(adb: str, serial: str, timeout: float, report: Path | None = None) -> int:
+    health = read_health(adb, serial, timeout)
+    return health_result(health.status, serial, health.lines, report)
+
+
+def wait_until_ready(
+    adb: str, serial: str, probe_timeout: float, idle_timeout: float, report: Path | None = None
+) -> int:
+    """Waits until the system UI answers, within the idle limit, and closes the boot's records.
+
+    Android still starts its services after `sys.boot_completed`. An ANR from that time says that
+    the boot was slow. It fails nothing once the system UI answers, and later health checks do not
+    see it. A crash still fails.
+    """
+    waited = wait_for_idle(adb, serial, probe_timeout, idle_timeout)
+    health = read_health(adb, serial, probe_timeout)
+    if waited == DEVICE_GONE_STATUS:
+        return health_result(waited, serial, health.lines, report)
+    if waited:
+        unready = f"qa: the system UI of {serial} was not ready after {idle_timeout:g} s"
+        return health_result(waited, serial, [unready, *health.lines], report)
+    if not health.only_anrs:
+        return health_result(health.status, serial, health.lines, report)
+    if not accept_anrs(adb, serial, probe_timeout, health):
+        print(f"qa: could not clear the ANRs of the boot of {serial}", file=sys.stderr)
+        return health_result(1, serial, health.lines, report)
+    print(
+        f"qa: {serial} recovered from an ANR during its boot, which does not count against the run",
+        file=sys.stderr,
+    )
+    print("\n".join(health.lines), file=sys.stderr)
+    return health_result(0, serial, health.lines, report)
+
+
+def accept_anrs(adb: str, serial: str, timeout: float, health: Health) -> bool:
+    """`logcat -c` does not touch the record that `dumpsys activity lastanr` keeps for hours."""
+    token = health.last_anr
+    if token and shell(adb, serial, timeout, "setprop", ACCEPTED_ANR_PROPERTY, token) is None:
+        return False
+    return shell(adb, serial, timeout, "logcat", "-b", "events", "-c") is not None
+
+
+def read_health(adb: str, serial: str, timeout: float) -> Health:
     try:
         result = run_command(
             [adb, "-s", serial, "logcat", "-d", "-b", "events", "-s", "am_anr", "am_crash"],
@@ -711,13 +963,13 @@ def check_health(adb: str, serial: str, timeout: float, report: Path | None = No
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return health_result(124, serial, ["qa: Android system health probe timed out"], report)
+        return Health(124, ["qa: Android system health probe timed out"])
     if result.returncode != 0:
-        return health_result(
-            result.returncode, serial, ["qa: Android system health probe failed"], report
-        )
+        reason = (result.stderr or "").strip() or f"exit {result.returncode}"
+        return Health(result.returncode, [f"qa: Android system health probe failed: {reason}"])
     evidence = []
     anr_packages = set()
+    crashed = False
     for line in result.stdout.splitlines():
         fields = line.partition("[")[2].split(",")
         if len(fields) >= MIN_EVENT_FIELDS and fields[2].strip() in CRITICAL_PACKAGES:
@@ -725,7 +977,11 @@ def check_health(adb: str, serial: str, timeout: float, report: Path | None = No
             evidence.extend((f"qa: Android system process is unhealthy: {package}", line))
             if "am_anr" in line:
                 anr_packages.add(package)
+            else:
+                crashed = True
     details, dumpsys_packages = anr_details(adb, serial, timeout)
+    if dumpsys_packages and anr_was_accepted(adb, serial, timeout, details):
+        details, dumpsys_packages = [], set()
     if anr_packages and not anr_packages & dumpsys_packages:
         evidence.append(
             "qa: logcat am_anr shows the ANR above; dumpsys lastanr has no record of it"
@@ -734,7 +990,8 @@ def check_health(adb: str, serial: str, timeout: float, report: Path | None = No
         evidence.append(f"qa: dumpsys lastanr reports an ANR in {package}")
     if dumpsys_packages or (anr_packages and details[:1] and details[0].startswith("qa: ")):
         evidence.extend(details)
-    return health_result(int(bool(evidence)), serial, evidence, report)
+    only_anrs = bool(evidence) and not crashed
+    return Health(int(bool(evidence)), evidence, only_anrs, anr_token(details))
 
 
 def timed_mode(name: str, setting: str, default: float, action):
@@ -753,6 +1010,16 @@ def check_health_mode(probe_timeout: float) -> int:
     return check_health(sys.argv[2], sys.argv[3], probe_timeout, report)
 
 
+def wait_until_ready_mode(probe_timeout: float) -> int:
+    report = Path(sys.argv[4]) if len(sys.argv) > HEALTH_BASE_ARGUMENTS else None
+    idle_timeout = timeout_setting("BAUKIT_QA_IDLE_TIMEOUT_SECONDS", DEFAULT_IDLE_TIMEOUT)
+    return wait_until_ready(sys.argv[2], sys.argv[3], probe_timeout, idle_timeout, report)
+
+
+def systemui_answers_mode(probe_timeout: float) -> int:
+    return int(not systemui_answers(sys.argv[2], sys.argv[3], probe_timeout))
+
+
 def wait_for_boot_mode(probe_timeout: float) -> int:
     pid_argument = sys.argv[4] if len(sys.argv) > BOOT_BASE_ARGUMENTS else ""
     boot_timeout = timeout_setting("BAUKIT_QA_BOOT_TIMEOUT_SECONDS", DEFAULT_BOOT_TIMEOUT)
@@ -768,10 +1035,14 @@ def wait_for_stop_mode(probe_timeout: float) -> int:
 
 
 def snapshot_name_mode(_probe_timeout: float) -> int:
-    print(
-        snapshot_name(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6])
-    )
+    config, sdk_root, schema, *emulator_args = sys.argv[2:]
+    print(snapshot_name(Path(config), Path(sdk_root), schema, *emulator_args))
     return 0
+
+
+def save_snapshot_mode(_probe_timeout: float) -> int:
+    timeout = timeout_setting(ADB_TIMEOUT_SETTING, DEFAULT_COMMAND_TIMEOUT)
+    return save_snapshot(sys.argv[2], sys.argv[3], sys.argv[4], timeout)
 
 
 def prune_snapshots_mode(_probe_timeout: float) -> int:
@@ -911,9 +1182,8 @@ def pressure_reasons(proc: Path, cores: int, limits: SpareLimits = SPARE_LIMITS)
 
 
 def spare_capacity_mode(_probe_timeout: float) -> int:
-    proc = Path(os.environ.get("BAUKIT_QA_PROC_ROOT") or "/proc")
     try:
-        reasons = pressure_reasons(proc, os.cpu_count() or 1)
+        reasons = pressure_reasons(proc_root(), os.cpu_count() or 1)
     except (OSError, ValueError, IndexError) as error:
         print(f"host pressure unreadable ({error})")
         return 1
@@ -926,11 +1196,14 @@ def spare_capacity_mode(_probe_timeout: float) -> int:
 MODES = dict(
     [
         ("--check-health", check_health_mode),
+        ("--wait-until-ready", wait_until_ready_mode),
+        ("--systemui-answers", systemui_answers_mode),
         timed_mode(
             "--wait-for-idle", "BAUKIT_QA_IDLE_TIMEOUT_SECONDS", DEFAULT_IDLE_TIMEOUT, wait_for_idle
         ),
         timed_mode("--settle", "BAUKIT_QA_SETTLE_TIMEOUT_SECONDS", DEFAULT_SETTLE_TIMEOUT, settle),
         ("--snapshot-name", snapshot_name_mode),
+        ("--save-snapshot", save_snapshot_mode),
         ("--prune-snapshots", prune_snapshots_mode),
         ("--stale-snapshot-tags", stale_snapshot_tags_mode),
         timed_mode(
@@ -953,6 +1226,8 @@ MODES = dict(
         ("--wait-for-load", wait_for_load_mode),
         ("--spare-capacity", spare_capacity_mode),
         ("--seed-clone", seed_clone_mode),
+        ("--free-console-port", free_console_port_mode),
+        ("--require-free-ports", require_free_ports_mode),
     ]
 )
 
