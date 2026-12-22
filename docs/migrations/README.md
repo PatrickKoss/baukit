@@ -386,7 +386,7 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
-    - A late link and a link that waited for the sign-in open their screen without the query. If a screen of yours
+    - A late link, and a link that waited for the session, open their screen without the query. If a screen of yours
       reads a value from the link, such as a one-time code, leave it out of `LINKABLE_ROUTES`, or keep a version of
       your own that passes the query on. It must drop the link when the session ends, as the render does. A link to a
       screen outside `LINKABLE_ROUTES` that Android reports in time opens with its query, as before.
