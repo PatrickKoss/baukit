@@ -654,8 +654,8 @@ write_events BffSessionFamily "CommitStore Logout"
 write_events SyncPull "Finish Erase Finish"
 write_events ErasureSaga "EraseCommit Inline"
 """
-# Answers the session routes of the API. As in the API, a first exchange sets the cookie and writes no
-# line, and only a refresh with that cookie writes CommitStore.
+# Answers the session routes of the API. As in the API, a first exchange sets the cookie and writes
+# no line, and only a refresh with that cookie writes CommitStore.
 STACK_PKCE_HELPER = """import email.message, io, json, os
 import urllib.error, urllib.request, urllib.response
 from http.cookiejar import DefaultCookiePolicy
