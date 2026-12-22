@@ -85,45 +85,74 @@ fn fake_corepack(directory: &Path) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
+fn git(root: &Path, arguments: &[&str]) -> anyhow::Result<()> {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(arguments)
+        .current_dir(root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .status()?;
+    anyhow::ensure!(status.success(), "git {arguments:?} failed");
+    Ok(())
+}
+
+/// Runs the generated `step_mobile_unit` and returns the commands it gave to corepack.
+fn mobile_unit_commands(root: &Path, tools: &Path, mode: &str) -> anyhow::Result<Vec<String>> {
+    let gate = fs::read_to_string(root.join("scripts/quality-gate.sh"))?;
+    let functions =
+        gate_function(&gate, "changed_since_base")? + &gate_function(&gate, "step_mobile_unit")?;
+    let script = format!(
+        "set -eu\npnpm_package=pnpm workers=2 gate_mode={mode} BAUKIT_GATE_BASE=main gate_log_dir={}\ncount() {{ :; }}\nrun_node_tests() {{ shift; \"$@\"; }}\n{functions}step_mobile_unit\n",
+        tools.display()
+    );
+    let output = Command::new("sh")
+        .args(["-c", &script])
+        .current_dir(root)
+        .env(
+            "PATH",
+            format!("{}:{}", tools.display(), std::env::var("PATH")?),
+        )
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{mode}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
 #[test]
 fn mobile_unit_gate_step_runs_the_node_tests_in_both_modes() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = generate_new(&mobile_options(parent.path(), "unit-gate", None))?;
-    let step = gate_function(
-        &fs::read_to_string(root.join("scripts/quality-gate.sh"))?,
-        "step_mobile_unit",
-    )?;
     let tools = tempfile::tempdir()?;
     fake_corepack(tools.path())?;
-    for mode in ["full", "affected"] {
-        let script = format!(
-            "set -eu\npnpm_package=pnpm workers=2 gate_mode={mode} BAUKIT_GATE_BASE=main gate_log_dir={}\ncount() {{ :; }}\nrun_node_tests() {{ shift; \"$@\"; }}\n{step}step_mobile_unit\n",
-            tools.path().display()
-        );
-        let output = Command::new("sh")
-            .args(["-c", &script])
-            .env(
-                "PATH",
-                format!("{}:{}", tools.path().display(), std::env::var("PATH")?),
-            )
-            .output()?;
-        assert!(output.status.success(), "{mode}");
-        let stdout = String::from_utf8(output.stdout)?;
-        let mut lines = stdout.lines();
-        assert_eq!(
-            lines.next(),
-            Some("pnpm --dir mobile run test:scripts"),
-            "{mode}"
-        );
-        let jest = lines.next().unwrap_or_default();
-        assert!(
-            if mode == "full" {
-                jest.contains("run test:coverage")
-            } else {
-                jest.contains("exec jest --changedSince=main")
-            },
-            "{mode}: {jest}"
-        );
+    git(&root, &["init", "-q", "-b", "main"])?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "base"])?;
+    for (mode, changed, expected) in [
+        ("full", "mobile/src/cart.ts", "run test:coverage"),
+        (
+            "affected",
+            "mobile/src/cart.ts",
+            "exec jest --changedSince=main",
+        ),
+        (
+            "affected",
+            "mobile/babel.config.js",
+            "exec jest --maxWorkers=2",
+        ),
+    ] {
+        fs::write(root.join(changed), "// changed\n")?;
+        let commands = mobile_unit_commands(&root, tools.path(), mode)?;
+        let [node_tests, jest] = commands.as_slice() else {
+            anyhow::bail!("{mode} {changed}: {commands:?}");
+        };
+        assert_eq!(node_tests, "pnpm --dir mobile run test:scripts");
+        assert!(jest.contains(expected), "{mode} {changed}: {jest}");
     }
     Ok(())
 }
