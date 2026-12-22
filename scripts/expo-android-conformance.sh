@@ -54,17 +54,9 @@ expo_android_init() {
   emulator_session="${BAUKIT_GATE_EMULATOR_SESSION:-run-$$-$(date +%s%N)}"
   metro_pid=""
   trap expo_android_cleanup EXIT
-  trap 'expo_android_cleanup_and_exit 129' HUP
-  trap 'expo_android_cleanup_and_exit 130' INT
-  trap 'expo_android_cleanup_and_exit 143' TERM
-}
-
-# Invoked indirectly by the traps.
-# shellcheck disable=SC2329
-expo_android_cleanup_and_exit() {
-  expo_android_cleanup
-  trap - EXIT
-  exit "$1"
+  trap 'expo_android_cleanup; trap - EXIT; exit 129' HUP
+  trap 'expo_android_cleanup; trap - EXIT; exit 130' INT
+  trap 'expo_android_cleanup; trap - EXIT; exit 143' TERM
 }
 
 # Invoked indirectly by the traps.
