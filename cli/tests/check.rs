@@ -92,6 +92,23 @@ fn unknown_rule_and_invalid_config_exit_two() -> Result<()> {
 }
 
 #[test]
+fn a_run_ends_with_the_number_of_waivers() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(root.path(), "baukit.toml", "schema_version = 1\n")?;
+    write(root.path(), "docs/README.md", "# Docs\n")?;
+    write(root.path(), "docs/orphan.md", "# Orphan\n")?;
+    write(
+        root.path(),
+        "baukit-check.toml",
+        "[[docs.waivers]]\npath = \"docs/orphan.md\"\nkind = \"unindexed\"\nreason = \"The release script reads it.\"\n",
+    )?;
+    let (code, output) = baukit_check(root.path(), &["docs", "file-size"])?;
+    ensure!(code == 0, "{output}");
+    assert_eq!(output, "file-size: ok\ndocs: ok\ndocs: 1 waived\n");
+    Ok(())
+}
+
+#[test]
 fn agent_docs_fix_makes_the_tree_pass() -> Result<()> {
     let root = tempfile::tempdir()?;
     write(root.path(), "CLAUDE.md", "# Product\n")?;
