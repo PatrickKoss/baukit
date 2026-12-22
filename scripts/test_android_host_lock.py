@@ -1,4 +1,5 @@
 import fcntl
+import importlib.util
 import json
 import os
 import signal
@@ -10,6 +11,12 @@ import test_android_qa as qa
 from process_runner import run_process, start_process
 
 RELEASE_TIMEOUT_SECONDS = 10
+SPEC = importlib.util.spec_from_file_location(
+    "android_host_lock", qa.TEMPLATES / "scripts/qa/android-host-lock.py"
+)
+HOST_LOCK = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = HOST_LOCK
+SPEC.loader.exec_module(HOST_LOCK)
 
 
 class AndroidHostLockTests(unittest.TestCase):
@@ -124,6 +131,34 @@ class HostLockCommandTests(unittest.TestCase):
                 except BlockingIOError:
                     self.assertLess(time.monotonic(), deadline, f"{path} stays locked")
                     time.sleep(0.1)
+
+    def test_a_process_that_reused_the_pid_of_the_owner_is_not_the_owner(self):
+        started = HOST_LOCK.start_of(os.getpid())
+        self.assertTrue(HOST_LOCK.Owner(os.getpid(), started).alive())
+        self.assertFalse(HOST_LOCK.Owner(os.getpid(), "earlier").alive())
+
+    def take(self, path, seconds):
+        with path.open("a") as lock:
+            command, _ = self.command("lock", str(lock.fileno()), str(path), seconds)
+            return run_process(
+                command, capture_output=True, text=True, check=False, pass_fds=(lock.fileno(),)
+            )
+
+    def test_a_lock_that_stays_held_is_named_with_the_process_that_holds_it(self):
+        path = self.root / "pool.lock"
+        with path.open("a") as lock:
+            holder = start_process(["sleep", "600"], pass_fds=(lock.fileno(),))
+            self.addCleanup(holder.wait)
+            self.addCleanup(holder.kill)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        busy = self.take(path, "0.2")
+        self.assertEqual(busy.returncode, 1)
+        self.assertIn(
+            f"{path} is still locked after 0.2 s, by pid {holder.pid} (sleep 600)",
+            busy.stderr.replace("/usr/bin/sleep", "sleep").replace("/bin/sleep", "sleep"),
+        )
+        holder.kill()
+        self.assertEqual(self.take(path, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
 
     def test_the_holder_keeps_no_open_file_of_its_caller(self):
         callers = self.root / "caller.lock"

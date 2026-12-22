@@ -3,6 +3,8 @@
 Usage: android-host-lock.py acquire LOCK OWNER_PID STATE_DIR WAIT_SECONDS [STOP_DIRECTORY]
        android-host-lock.py release LOCK STATE_DIR
        android-host-lock.py started PID
+       android-host-lock.py lock DESCRIPTOR PATH WAIT_SECONDS
+       android-host-lock.py emulators DIRECTORY
 
 Every project on a host shares one adb server, and Maestro always talks to the server on port
 5037. While any emulator on it is offline, Maestro reports every device as not connected.
@@ -10,17 +12,22 @@ Every project on a host shares one adb server, and Maestro always talks to the s
 `acquire` leaves a background process that holds the lock until `release` stops it. When OWNER_PID
 exits first, that process runs `android-env.sh stop` in STOP_DIRECTORY and frees the lock only after
 that succeeded. When repeated runs fail, it keeps the lock until `release` or until the lock file
-is gone, and the lock file names the command to run. Once STATE_DIR was deleted, no script knows the
-emulators anymore, so on Linux that process kills those that ran in it.
+is gone, and the lock file names the command to run. Once STATE_DIR or STOP_DIRECTORY was deleted,
+no script can stop the emulators, so on Linux that process kills those that run in STATE_DIR.
 
 `started` prints when a process started and fails once it ended. A pid file keeps that next to the
 pid, because another process may have the pid later.
+
+`lock` takes the lock of a file that the caller has open, and names the holder when it cannot.
+
+`emulators` prints the pid and the AVD of every emulator that runs in the directory, on Linux.
 """
 
 import contextlib
 import fcntl
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -32,6 +39,9 @@ from typing import TextIO
 USAGE_ERROR = 2
 ACQUIRE_ARGUMENTS = (4, 5)
 RELEASE_ARGUMENTS = 2
+LOCK_ARGUMENTS = 3
+LOCK_POLL_SECONDS = 0.05
+ANNOUNCE_SECONDS = 1.0
 POLL_SECONDS = 0.5
 STANDARD_STREAMS = (0, 1, 2)
 STAT_STATE = 0
@@ -47,6 +57,8 @@ PROC_SELF_FD = PROC / "self/fd"
 DELETED = " (deleted)"
 STOP_LOG = "android-host-lock.log"
 MANUAL_STOP = "make qa-android-down"
+AVD_OPTION = b"-avd"
+COMMAND_LENGTH = 80
 
 
 def open_lock(path: Path) -> TextIO:
@@ -54,12 +66,64 @@ def open_lock(path: Path) -> TextIO:
     return path.open("a+", encoding="utf-8")
 
 
-def try_lock(lock: TextIO) -> bool:
+def try_lock(descriptor: int) -> bool:
     try:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return False
     return True
+
+
+def holds_flock(descriptor: Path, status: os.stat_result) -> bool:
+    try:
+        if not os.path.samestat(descriptor.stat(), status):
+            return False
+        table = descriptor.parent.with_name("fdinfo") / descriptor.name
+        return " FLOCK " in " ".join(table.read_text(encoding="utf-8").split())
+    except OSError:
+        return False
+
+
+def flock_holders(path: Path) -> str:
+    """The processes that hold a flock on the file. The system's table of locks names the process
+    that took the lock, which may have ended since."""
+    status = path.stat()
+    pids = {
+        descriptor.parts[-3]
+        for descriptor in PROC.glob("[0-9]*/fd/*")
+        if holds_flock(descriptor, status)
+    }
+    return ", ".join(f"pid {pid} ({command_of(pid)})" for pid in sorted(pids)) or "another process"
+
+
+def command_of(pid: str) -> str:
+    return b" ".join(arguments_of(PROC / pid)).decode(errors="replace")[:COMMAND_LENGTH]
+
+
+def arguments_of(process: Path) -> list[bytes]:
+    try:
+        return (process / "cmdline").read_bytes().split(b"\0")[:-1]
+    except OSError:
+        return []
+
+
+def take_lock(descriptor: int, path: Path, wait_seconds: float) -> int:
+    started = time.monotonic()
+    announced = False
+    while not try_lock(descriptor):
+        waited = time.monotonic() - started
+        if waited >= wait_seconds:
+            holders = flock_holders(path)
+            print(
+                f"qa: {path} is still locked after {wait_seconds:g} s, by {holders}",
+                file=sys.stderr,
+            )
+            return 1
+        if waited >= ANNOUNCE_SECONDS and not announced:
+            print(f"qa: waiting for {path}, locked by {flock_holders(path)}", file=sys.stderr)
+            announced = True
+        time.sleep(LOCK_POLL_SECONDS)
+    return 0
 
 
 def read_lock_file(path: Path) -> dict[str, str]:
@@ -87,7 +151,10 @@ def describe(holder: dict[str, str]) -> str:
     if not holder:
         return "another project"
     command = holder.get("command", MANUAL_STOP)
-    return f"{holder.get('state_dir')} (pid {holder_pid(holder)}, stop them with '{command}' there)"
+    place = " there" if command == MANUAL_STOP else ""
+    return (
+        f"{holder.get('state_dir')} (pid {holder_pid(holder)}, stop them with '{command}'{place})"
+    )
 
 
 def guards_its_path(lock: TextIO) -> bool:
@@ -157,8 +224,6 @@ def stop_once(directory: str, state_dir: str) -> bool:
         "BAUKIT_GATE_ANDROID_HOST_LOCK": "held",
         "BAUKIT_QA_STATE_DIR": state_dir,
     }
-    if not Path(directory).is_dir():
-        return False
     try:
         Path(state_dir).mkdir(parents=True, exist_ok=True)
         with Path(state_dir, STOP_LOG).open("a", encoding="utf-8") as log:
@@ -190,6 +255,19 @@ def stop_emulators(directory: str, state_dir: str) -> bool:
     return False
 
 
+def emulators_in(directory: str) -> dict[int, str]:
+    """The AVD of each process that runs one from inside the directory, by its pid."""
+    found = {}
+    for process in PROC.glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            place = os.readlink(process / "cwd")
+            arguments = arguments_of(process)
+            if place.startswith(f"{directory}/") and AVD_OPTION in arguments[:-1]:
+                avd = arguments[arguments.index(AVD_OPTION) + 1]
+                found[int(process.name)] = avd.decode(errors="replace")
+    return found
+
+
 class StateDirectory:
     """The project's state directory, held open so that a deletion differs from a move."""
 
@@ -201,20 +279,19 @@ class StateDirectory:
         return PROC_SELF_FD.is_dir() and os.stat(self.descriptor).st_nlink == 0
 
     def emulators(self) -> list[int]:
-        """The processes that run an AVD from a directory that was deleted with this one."""
+        """The processes that run an AVD in this directory, also after a move, or that ran in it
+        when it was deleted."""
+        if not PROC_SELF_FD.is_dir():
+            return []
         inside = os.readlink(PROC_SELF_FD / str(self.descriptor)).removesuffix(DELETED)
-        found = []
-        for entry in PROC.iterdir():
-            if entry.name.isdigit():
-                with contextlib.suppress(OSError):
-                    directory = os.readlink(entry / "cwd")
-                    ours = directory.startswith(f"{inside}/") and directory.endswith(DELETED)
-                    if ours and b"\0-avd\0" in (entry / "cmdline").read_bytes():
-                        found.append(int(entry.name))
-        return found
+        return [
+            pid
+            for pid in emulators_in(inside)
+            if not self.deleted() or os.readlink(PROC / str(pid) / "cwd").endswith(DELETED)
+        ]
 
-    def killed_after_deletion(self) -> bool:
-        if not self.deleted():
+    def kill_emulators(self) -> bool:
+        if not PROC_SELF_FD.is_dir():
             return False
         for signum, seconds in ((signal.SIGTERM, TERM_SECONDS), (signal.SIGKILL, KILL_SECONDS)):
             for pid in self.emulators():
@@ -226,9 +303,36 @@ class StateDirectory:
         return not self.emulators()
 
 
+@dataclass(frozen=True)
+class Project:
+    state: StateDirectory
+    state_dir: str
+    stop_directory: str
+
+    def deleted(self) -> bool:
+        """Whether the scripts or what they know of the emulators are gone."""
+        return self.state.deleted() or not Path(self.stop_directory).is_dir()
+
+    def stop(self) -> bool:
+        if not self.deleted() and stop_emulators(self.stop_directory, self.state_dir):
+            return True
+        return self.deleted() and self.state.kill_emulators()
+
+    def manual_stop(self, lock: str) -> str:
+        if self.deleted():
+            pids = " ".join(map(str, self.state.emulators()))
+            return (
+                f"kill -KILL {pids}" if pids else f"end its emulators, then rm {shlex.quote(lock)}"
+            )
+        if Path(self.state_dir) in Path(self.stop_directory).parents:
+            return shlex.join(["bash", f"{self.stop_directory}/android-env.sh"])
+        return MANUAL_STOP
+
+
 def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_directory: str) -> bool:
     """Returns whether the background process took over the lock."""
     state = StateDirectory(state_dir) if stop_directory else None
+    project = Project(state, state_dir, stop_directory) if state else None
     ready, started = os.pipe()
     if os.fork():
         os.close(started)
@@ -243,11 +347,9 @@ def hold_in_background(lock: TextIO, owner: Owner, state_dir: str, stop_director
     try:
         while owner.alive() and not (state and state.deleted()):
             time.sleep(POLL_SECONDS)
-        if state and not (
-            state.killed_after_deletion() or stop_emulators(stop_directory, state_dir)
-        ):
-            write_holder(lock, {**holder, "command": MANUAL_STOP})
-            while guards_its_path(lock) and not state.killed_after_deletion():
+        if project and not project.stop():
+            while guards_its_path(lock) and not (project.deleted() and state.kill_emulators()):
+                write_holder(lock, {**holder, "command": project.manual_stop(lock.name)})
                 time.sleep(POLL_SECONDS)
     finally:
         os._exit(0)
@@ -260,7 +362,7 @@ def acquire(
     announced = False
     owner = Owner(owner_pid, start_of(owner_pid))
     with open_lock(path) as lock:
-        while not (owner.alive() and try_lock(lock)):
+        while not (owner.alive() and try_lock(lock.fileno())):
             if not owner.alive():
                 print(f"qa: process {owner_pid} ended before it got {path}", file=sys.stderr)
                 return 1
@@ -282,7 +384,7 @@ def acquire(
 
 def stop_holder(holder: dict[str, str]) -> None:
     pid = holder_pid(holder)
-    if pid and "keeper" not in holder:
+    if pid:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
 
@@ -292,7 +394,7 @@ def release(path: Path, state_dir: str) -> int:
         return 0
     deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
     with open_lock(path) as lock:
-        while not try_lock(lock):
+        while not try_lock(lock.fileno()):
             if read_lock_file(path).get("state_dir", state_dir) != state_dir:
                 return 0
             if time.monotonic() >= deadline:
@@ -320,6 +422,12 @@ def main() -> int:
             return acquire(Path(lock), int(owner_pid), state_dir, wait, *stop_directory)
         case ["release"] if len(arguments) == RELEASE_ARGUMENTS:
             return release(Path(arguments[0]), arguments[1])
+        case ["lock"] if len(arguments) == LOCK_ARGUMENTS:
+            return take_lock(int(arguments[0]), Path(arguments[1]), float(arguments[2]))
+        case ["emulators"] if len(arguments) == 1:
+            for pid, avd in emulators_in(os.path.realpath(arguments[0])).items():
+                print(pid, avd)
+            return 0
         case ["started"] if len(arguments) == 1:
             return print_start(arguments[0])
     print(__doc__, file=sys.stderr)

@@ -1,12 +1,13 @@
-"""Find, identify and end the processes of gate steps."""
+"""Find, identify and end the processes of gate steps and those that hold a lock file."""
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import signal
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,56 @@ PROC = Path("/proc")
 STAT_STATE = 0
 STAT_START_TICKS = 19
 ENDED_STATES = ("Z", "X")
+LOCK_WAIT_SECONDS = 60.0
+LOCK_POLL_SECONDS = 0.05
+
+
+class LockBusyError(Exception):
+    """Another process keeps a lock file that everybody holds for a moment only."""
+
+
+def flock_holders(path: Path) -> str:
+    """The processes that hold a flock on the file, where the system lists open files. Its table of
+    locks names the process that took the lock, which may have ended since."""
+    pids = []
+    with contextlib.suppress(OSError):
+        status = path.stat()
+        for descriptor in PROC.glob("[0-9]*/fd/*"):
+            if holds_flock(descriptor, status):
+                pids.append(int(descriptor.parts[-3]))
+    named = [f"pid {pid} ({command_of(pid).strip()[:80]})" for pid in sorted(set(pids))]
+    return ", ".join(named) or "another process"
+
+
+def holds_flock(descriptor: Path, status: os.stat_result) -> bool:
+    try:
+        if not os.path.samestat(descriptor.stat(), status):
+            return False
+        table = descriptor.parent.with_name("fdinfo") / descriptor.name
+        return " FLOCK " in " ".join(table.read_text(encoding="utf-8").split())
+    except OSError:
+        return False
+
+
+def flock_within(descriptor: int, path: Path, seconds: float = LOCK_WAIT_SECONDS) -> None:
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                holders = flock_holders(path)
+                message = f"{path} is still locked after {seconds:g} s, by {holders}"
+                raise LockBusyError(message) from None
+            time.sleep(LOCK_POLL_SECONDS)
+        else:
+            return
+
+
+def command_of(pid: int) -> str:
+    return run_process(
+        ["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout
 
 
 def start_of(pid: int) -> str | None:
@@ -122,13 +173,20 @@ def stopped(groups: set[int]) -> Iterator[None]:
         signal_groups(groups, signal.SIGCONT)
 
 
-def end_process_trees(roots: list[int], grace: float) -> None:
+def never() -> bool:
+    return False
+
+
+def end_process_trees(
+    roots: list[int], grace: float, cut_short: Callable[[], bool] = never
+) -> None:
     """SIGTERM every process under the roots and their process groups, then SIGKILL stragglers.
 
     A process that appears after the SIGTERM is the cleanup of a step, such as the `docker rm` of a
     trap, so it gets the whole grace. A shell gets its signal before its child: once the child is
     gone, the shell may exit without having run its trap. Each process gets one SIGTERM, because a
-    second one kills a trap that put the default action back before it cleans up.
+    second one kills a trap that put the default action back before it cleans up. The grace ends
+    early once `cut_short` says so.
     """
     _, pgids = live_processes()
     groups = {root for root in roots if root in pgids.values() and root != os.getpgrp()}
@@ -139,7 +197,7 @@ def end_process_trees(roots: list[int], grace: float) -> None:
     deadline = time.monotonic() + grace
     parents, pgids = live_processes()
     tree = tree_of(list(tree), parents) | group_members(groups, pgids)
-    while tree and time.monotonic() < deadline:
+    while tree and time.monotonic() < deadline and not cut_short():
         time.sleep(POLL_SECONDS)
         parents, pgids = live_processes()
         tree = tree_of(list(tree), parents) | group_members(groups, pgids)

@@ -36,8 +36,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from gate_keeper import EMULATOR_HOST_ENV, Keeper
-from gate_processes import Process
+from gate_keeper import EMULATOR_HOST_ENV, MANUAL_STOP, Keeper
+from gate_processes import LockBusyError, Process, flock_within, never
 from process_runner import start_process
 
 LOCK_DIR_ENV = "BAUKIT_GATE_LOCK_DIR"
@@ -294,9 +294,10 @@ class ResourceLocks:
 
 @contextmanager
 def ordering_lock(directory: Path) -> Iterator[None]:
-    descriptor = open_locked(directory / "queue.lock")
+    path = directory / "queue.lock"
+    descriptor = open_locked(path)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        flock_within(descriptor, path)
         yield
     finally:
         os.close(descriptor)
@@ -650,9 +651,14 @@ def live_holder(path: Path) -> dict[str, str]:
 def describe_holder(holder: dict[str, str]) -> str:
     if not holder:
         return "another project"
-    command = f", run '{holder['command']}' there" if holder.get("command") else ""
+    command = f", run {described_command(holder)}" if holder.get("command") else ""
     pid = holder.get("keeper") or holder.get("pid")
     return f"{holder.get('state_dir', 'another project')} (pid {pid}{command})"
+
+
+def described_command(holder: dict[str, str]) -> str:
+    command = holder["command"]
+    return f"'{command}'{' there' if command == MANUAL_STOP else ''}"
 
 
 def close_slots(slots: dict[str, tuple[int, Path]]) -> None:
@@ -830,12 +836,13 @@ class EmulatorSpan:
         with self.guard:
             return self.keeper is not None
 
-    def close(self, keeper: Keeper | None) -> None:
-        """Wait until the emulators of this keeper are gone. Closing it twice is harmless."""
+    def close(self, keeper: Keeper | None, cut_short: Callable[[], bool] = never) -> None:
+        """Wait until the emulators of this keeper are gone or `cut_short` says to leave that to it.
+        Closing it twice is harmless."""
         with self.closing:
             if keeper is None or keeper is not self.keeper:
                 return
-            self.failure = keeper.finish() or self.failure
+            self.failure = keeper.finish(cut_short) or self.failure
             with self.guard:
                 self.keeper = None
                 close_slots(self.slots)
@@ -873,7 +880,7 @@ def lease_command(resource: str, command: list[str], environment: dict[str, str]
     try:
         with leases.hold(rules) as taken:
             return run_forwarding_signals(command, held_environment(environment, taken))
-    except SlotWaitError as error:
+    except (SlotWaitError, LockBusyError) as error:
         print(f"gate_locks: {error}", file=sys.stderr)
         return 1
 

@@ -3,6 +3,8 @@
 import concurrent.futures
 import fcntl
 import json
+import os
+import re
 import shutil
 import sys
 import time
@@ -66,6 +68,48 @@ class WarmPoolIdentityTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         lock = next(self.root.rglob("android-emulators.lock"))
         self.assertTrue(lock_is_free(lock))
+
+    def test_a_pool_emulator_whose_pid_file_cannot_be_written_ends_and_fails_the_boot(self):
+        broker = self.scripts / "android-broker.sh"
+        full_disk = 'ln -s /dev/full "$warm_pool_dir/slot-$slot.pid"\n  '
+        record = 'record_emulator "$warm_pool_dir'
+        broker.write_text(broker.read_text().replace(record, full_disk + record))
+        start = self.run_script("android-env.sh", "start")
+        self.assertNotEqual(start.returncode, 0)
+        ended = re.search(r"cannot write \S+, so the emulator process (\d+) ends", start.stderr)
+        self.assertIsNotNone(ended, start.stderr)
+        self.assertFalse(qa.process_running(int(ended.group(1))))
+        self.assertFalse((self.pool_dir / "slot-0.lease").exists())
+
+    def test_an_emulator_without_a_pid_file_ends_only_in_a_slot_of_this_run(self):
+        self.android("start")
+        self.android("stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="600")
+        pid_file = self.pool_dir / "slot-0.pid"
+        lost = int(pid_file.read_text())
+        pid_file.unlink()
+        avd = "baukit-pool-1-abc"
+        other_slot = sleeper(self, "-avd", avd, cwd=self.pool_dir / "renderer")
+        other_pool = sleeper(self, "-avd", "baukit-pool-0-abc", cwd=self.root)
+        start = self.android("start")
+        self.assertIn(f"ending process {lost}, because it runs baukit-pool-0-", start.stderr)
+        self.assertIn(f"process {other_slot.pid} runs {avd} of {self.pool_dir}", start.stderr)
+        self.assertFalse(qa.process_running(lost))
+        self.assertEqual([other_slot.poll(), other_pool.poll()], [None, None])
+
+    def test_a_pool_lock_that_another_process_keeps_fails_the_start_with_its_name(self):
+        broker = self.scripts / "android-broker.sh"
+        broker.write_text(
+            broker.read_text().replace("pool_lock_seconds=60\n", "pool_lock_seconds=1\n")
+        )
+        self.pool_dir.mkdir()
+        with (self.pool_dir / "pool.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            start = self.run_script("android-env.sh", "start")
+        self.assertNotEqual(start.returncode, 0)
+        self.assertIn(
+            f"{self.pool_dir}/pool.lock is still locked after 1 s, by pid {os.getpid()} (",
+            start.stderr,
+        )
 
     def test_a_reused_reaper_pid_gets_no_signal(self):
         self.pool_dir.mkdir()
@@ -248,14 +292,12 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
 
     def test_a_holder_that_cannot_stop_ends_once_its_lock_file_is_gone(self):
         self.boot()
-        emulator = self.emulator()
-        self.scripts.rename(self.scripts.with_name("gone"))
+        (self.scripts / "services.sh").write_text("exit 3\n")
         self.stop_owner()
         await_true(
             self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
         )
         holder = int(json.loads(self.lock.read_text())["pid"])
-        self.assertTrue(qa.process_running(emulator))
         self.lock.unlink()
         await_true(self, lambda: not qa.process_running(holder), "the holder runs on")
 
@@ -286,18 +328,42 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         await_true(self, lambda: lock_is_free(self.lock), "the lock stays held")
         self.assertFalse(qa.process_running(emulator.pid))
 
-    def test_a_moved_state_directory_keeps_the_lock_and_the_emulators(self):
+    def test_a_moved_project_keeps_its_emulators_until_the_owner_ends(self):
         self.boot()
         project = self.root / "project-a"
         emulator = self.emulator_in(project)
         self.scripts.rename(self.scripts.with_name("gone"))
         project.rename(self.root / "moved")
-        self.stop_owner()
-        await_true(
-            self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
-        )
+        time.sleep(2 * host_lock.HOST_LOCK.POLL_SECONDS)
         self.assertFalse(lock_is_free(self.lock))
         self.assertTrue(qa.process_running(emulator.pid))
+        self.stop_owner()
+        await_true(self, lambda: lock_is_free(self.lock), "the lock stays held")
+        self.assertFalse(qa.process_running(emulator.pid))
+
+    def test_the_way_out_of_a_deleted_project_names_no_script(self):
+        state, scripts = self.root / "state", self.root / "scripts"
+        scripts.mkdir()
+        project = host_lock.HOST_LOCK.Project(
+            host_lock.HOST_LOCK.StateDirectory(str(state)), str(state), str(scripts)
+        )
+        self.addCleanup(os.close, project.state.descriptor)
+        emulator = self.emulator_in(state)
+        self.assertEqual(project.manual_stop("the.lock"), "make qa-android-down")
+        scripts.rmdir()
+        self.assertEqual(project.manual_stop("the.lock"), f"kill -KILL {emulator.pid}")
+        emulator.kill()
+        emulator.wait()
+        self.assertEqual(project.manual_stop("the.lock"), "end its emulators, then rm the.lock")
+
+    def test_an_emulator_whose_pid_file_cannot_be_written_ends_and_fails_the_boot(self):
+        (self.root / "project-a/android-emulator-5556.pid").mkdir(parents=True)
+        boot = self.android("project-a", "boot")
+        self.assertNotEqual(boot.returncode, 0)
+        ended = re.search(r"cannot write \S+, so the emulator process (\d+) ends", boot.stderr)
+        self.assertIsNotNone(ended, boot.stderr)
+        self.assertFalse(qa.process_running(int(ended.group(1))))
+        self.assertTrue(lock_is_free(self.lock))
 
     def test_the_stop_of_the_lock_holder_leaves_the_lock_to_it(self):
         self.boot()

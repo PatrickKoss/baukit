@@ -12,26 +12,41 @@ emulator without a lease of this session stays up for the next one.
 Only then it frees the lock. When repeated stops do not help, it ends the session's own emulators
 itself. When even that fails, it keeps the lock, names the project and the command to run in the
 lock file, and frees the lock once somebody stopped the emulators.
+
+A step that runs its emulator in a container labels it `baukit.emulator-session=SESSION` and, before
+that, creates the file `emulator-containers/SESSION` in baukit's cache directory. Such a container
+survives its docker client, and nothing in /proc ties it to the step.
 """
 
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
+import select
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from gate_processes import POLL_SECONDS, PROC, Process, end_process_trees
+from gate_processes import (
+    POLL_SECONDS,
+    PROC,
+    LockBusyError,
+    Process,
+    command_of,
+    end_process_trees,
+    flock_within,
+    never,
+)
 from process_runner import run_process, start_process
 
 SESSION_ENV = "BAUKIT_GATE_EMULATOR_SESSION"
@@ -44,6 +59,9 @@ STOP_ATTEMPTS = 3
 STOP_PAUSE_SECONDS = 1
 STOP_TIMEOUT_SECONDS = 300
 KILL_SECONDS = 10
+POOL_LOCK_SECONDS = 30
+DOCKER_TIMEOUT_SECONDS = 60
+CONTAINER_LABEL = "baukit.emulator-session"
 MANUAL_STOP = "make qa-android-down"
 POOL_AVD = "baukit-pool-"
 AVD_ARGUMENT = re.compile(r"(?:^|\s)-avd\s+(\S+)")
@@ -109,12 +127,19 @@ class Keeper:
         with contextlib.suppress(BrokenPipeError):
             os.write(self.inbox.fileno(), f"{message}\n".encode())
 
-    def finish(self) -> str:
+    def finish(self, cut_short: Callable[[], bool] = never) -> str:
         """Wait until the lock is free or cannot become free; return what went wrong, if anything.
         A call after an interrupted one goes on waiting."""
         self.tell("done")
-        while part := os.read(self.process.stdout.fileno(), 4096):
+        output = self.process.stdout.fileno()
+        while not cut_short():
+            if not select.select([output], [], [], POLL_SECONDS)[0]:
+                continue
+            if not (part := os.read(output, 4096)):
+                break
             self.answer += part
+        else:
+            return f"process {self.process.pid} still stops the emulators"
         answer = self.answer.decode() or "the process that held the emulator host lock died"
         return "" if answer == STOPPED else answer
 
@@ -149,31 +174,73 @@ def processes_with(text: str) -> dict[int, str]:
     return found
 
 
-def command_of(pid: int) -> str:
-    return run_process(
-        ["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True
-    ).stdout
-
-
 def avd_of(command: str) -> str:
     match = AVD_ARGUMENT.search(command)
     return match.group(1) if match else ""
 
 
-class Session:
-    """The emulators and pool leases of one gate, recognised by the session's variable in their
-    environment and by the keeper as the lease's owner."""
+def docker(*arguments: str) -> str | None:
+    """The output of a docker command, or None when it failed."""
+    if not shutil.which("docker"):
+        return None
+    try:
+        result = run_process(
+            ["docker", *arguments], capture_output=True, text=True, timeout=DOCKER_TIMEOUT_SECONDS
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
 
-    def __init__(self, token: str, owner: int, pool: Path):
+
+class Containers:
+    """The containers that run emulators of one session. Without the session's file there are none,
+    so a gate that never used docker does not depend on it."""
+
+    def __init__(self, token: str, directory: Path):
+        self.filter = f"label={CONTAINER_LABEL}={token}"
+        self.file = directory / token
+
+    def ids(self) -> list[str] | None:
+        """The containers, or None while docker does not answer."""
+        if not self.file.exists():
+            return []
+        listing = docker("ps", "--all", "--quiet", "--filter", self.filter)
+        return None if listing is None else listing.split()
+
+    def left(self) -> list[str]:
+        ids = self.ids()
+        if ids is None:
+            return [f"perhaps containers with {self.filter}, docker does not answer"]
+        return [f"emulator container {container}" for container in ids]
+
+    def end(self) -> None:
+        if ids := self.ids():
+            docker("stop", "-t", str(KILL_SECONDS), *ids)
+        if ids := self.ids():
+            docker("rm", "--force", *ids)
+
+    def manual_stop(self) -> list[str]:
+        ids = self.ids()
+        if ids is None:
+            return [f"docker ps --all --filter {self.filter}"]
+        return [f"docker rm --force {' '.join(ids)}"] if ids else []
+
+
+class Session:
+    """The emulators, containers and pool leases of one gate, recognised by the session's variable
+    in their environment, by their label and by the keeper as the lease's owner."""
+
+    def __init__(self, token: str, owner: int, pool: Path, containers: Path):
         self.token = token
         self.owner = owner
         self.pool = pool
+        self.containers = Containers(token, containers)
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str]) -> Session:
-        cache = environment.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-        pool = environment.get(POOL_DIR_ENV) or Path(cache, "baukit/android-pool")
-        return cls(environment[SESSION_ENV], os.getpid(), Path(pool))
+        cache = Path(environment.get("XDG_CACHE_HOME") or Path.home() / ".cache", "baukit")
+        pool = Path(environment.get(POOL_DIR_ENV) or cache / "android-pool")
+        return cls(environment[SESSION_ENV], os.getpid(), pool, cache / "emulator-containers")
 
     def leases(self) -> list[PoolLease]:
         leases = []
@@ -213,11 +280,25 @@ class Session:
     def left(self) -> list[str]:
         return [
             *(f"emulator {item.avd} (pid {item.process.pid})" for item in self.emulators()),
+            *self.containers.left(),
             *(f"lease {lease.path}" for lease in self.leases()),
         ]
 
-    def end(self) -> None:
-        """Kill what is left without the project's scripts."""
+    def manual_stop(self) -> str:
+        """What ends the rest without the project's scripts."""
+        pids = " ".join(str(item.process.pid) for item in self.emulators())
+        leases = shlex.join(str(lease.path) for lease in self.leases())
+        return "; ".join(
+            [
+                *([f"kill -KILL {pids}"] if pids else []),
+                *self.containers.manual_stop(),
+                *([f"rm {leases}"] if leases else []),
+            ]
+        )
+
+    def end(self) -> str:
+        """Kill what is left without the project's scripts; return what stood in the way."""
+        self.containers.end()
         emulators = [item.process for item in self.emulators()]
         for signum in (signal.SIGTERM, signal.SIGKILL):
             for process in emulators:
@@ -225,14 +306,20 @@ class Session:
             deadline = time.monotonic() + KILL_SECONDS
             while any(process.alive() for process in emulators) and time.monotonic() < deadline:
                 time.sleep(POLL_SECONDS)
-        if not any(process.alive() for process in emulators):
-            self.drop_leases()
+        return "" if any(process.alive() for process in emulators) else self.drop_leases()
 
-    def drop_leases(self) -> None:
-        with contextlib.suppress(OSError), (self.pool / "pool.lock").open("a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            for lease in self.leases():
-                lease.path.unlink()
+    def drop_leases(self) -> str:
+        path = self.pool / "pool.lock"
+        if not self.leases():
+            return ""
+        try:
+            with path.open("a+") as lock:
+                flock_within(lock.fileno(), path, POOL_LOCK_SECONDS)
+                for lease in self.leases():
+                    lease.path.unlink()
+        except (OSError, LockBusyError) as error:
+            return str(error)
+        return ""
 
 
 def listen(inbox: BinaryIO) -> list[Process]:
@@ -289,12 +376,14 @@ def stop_emulators(session: Session, command: list[str], log: Path) -> tuple[boo
         if stops and not session.left():
             return True, ""
     left = session.left()
-    session.end()
+    obstacle = session.end()
     remaining = session.left()
     problem = "the emulators did not stop" if left else "the stop command of the emulators failed"
     if remaining:
-        return False, f"{problem}; left: {', '.join(remaining)}"
-    return True, f"{problem}{', so the gate killed them' if left else ''}"
+        return False, "; ".join(
+            [problem, *([obstacle] if obstacle else []), f"left: {', '.join(remaining)}"]
+        )
+    return True, f"{problem}, so the gate killed them: {', '.join(left)}" if left else problem
 
 
 def write_holder(lock: int, holder: dict[str, str]) -> None:
@@ -317,12 +406,10 @@ def reply(text: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda _signum, _frame: None)
     lock, slots = int(argv[0]), [int(slot) for slot in argv[1].split(",") if slot]
     project, log, stop = argv[2], Path(argv[3]), argv[4:]
-    for descriptor in (lock, *slots):
-        os.set_inheritable(descriptor, False)
     session = Session.from_environment(os.environ)
     holder = {
         "state_dir": project,
@@ -335,13 +422,18 @@ def main(argv: list[str]) -> int:
     for slot in slots:
         os.close(slot)
     if not free:
-        write_holder(lock, {**holder, "command": MANUAL_STOP})
+        scripted = stop and Path(project).is_dir()
+        way_out = MANUAL_STOP if scripted else session.manual_stop()
+        write_holder(lock, {**holder, "command": way_out})
         reply(
             f"{problem}. Process {session.owner} keeps the emulator host lock until they are gone; "
-            f"run '{MANUAL_STOP}' in {project}"
+            f"run '{way_out}'{f' in {project}' if scripted else ''}"
         )
         while session.left():
             time.sleep(POLL_SECONDS)
+            if not session.emulators():
+                session.drop_leases()
+    session.containers.file.unlink(missing_ok=True)
     os.close(lock)
     reply(problem or STOPPED)
     return 0

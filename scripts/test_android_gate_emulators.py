@@ -48,7 +48,7 @@ case "$2" in
   between) sleep "${BETWEEN_SECONDS:-0}" ;;
   until-*)
     note runs "$2"
-    until [[ -e "$PWD/$2" ]]; do sleep 0.05; done
+    until [[ -e "$PWD/$2" || ! -d "$PWD" ]]; do sleep 0.05; done
     note ended "$2"
     ;;
   fails) exit 4 ;;

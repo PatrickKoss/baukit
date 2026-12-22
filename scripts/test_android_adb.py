@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import random
 import socket
 import subprocess
 import tempfile
@@ -298,6 +299,8 @@ class AndroidHealthTests(unittest.TestCase):
             self.probe(timeout=True), (124, "qa: Android system health probe timed out\n")
         )
 
+    serial = "emulator-5556"
+
     def stop(self, listings, console, stop_timeout=120, probe_timeout=10, running=None):
         clock = FakeClock()
         listings = list(listings)
@@ -327,7 +330,7 @@ class AndroidHealthTests(unittest.TestCase):
         ):
             status = android_adb.wait_for_stop(
                 "adb",
-                android_adb.Emulator("emulator-5556", 4242),
+                android_adb.Emulator(self.serial, 4242),
                 probe_timeout,
                 stop_timeout,
                 timing=android_adb.Timing(clock=clock, sleep=clock.sleep),
@@ -358,7 +361,9 @@ class AndroidHealthTests(unittest.TestCase):
 
     def test_stop_waits_for_a_relay_that_outlives_its_emulator(self):
         gone = "List of devices attached\n"
-        for port in (5557, 15557):
+        console_port = 2 * random.SystemRandom().randrange(6000, 7000)
+        self.serial = f"emulator-{console_port}"
+        for port in (console_port + 1, console_port + 10001):
             with self.subTest(port=port), socket.create_server(("127.0.0.1", port)):
                 status, stderr, _ = self.stop([gone], [False], stop_timeout=30)
                 self.assertEqual(status, 124)

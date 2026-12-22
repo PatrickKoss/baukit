@@ -392,8 +392,8 @@ launch_emulator() {
     export LP_NUM_THREADS="$renderer_threads"
     exec nohup bash "$root/mobile/scripts/qa/android-emulator.sh" "$emulator" "${emulator_args[@]}"
   ) >"$log" 2>&1 &
-  printf '%s\n' "$!" > "$state_dir/android-emulator-$port.pid"
-  [[ -n "$relaunch" ]] || printf 'emulator-%s\n' "$port" >> "$state_dir/android-serial"
+  record_emulator "$state_dir/android-emulator-$port.pid" "$!" || exit 1
+  [[ -n "$relaunch" ]] || printf 'emulator-%s\n' "$port" >> "$state_dir/android-serial" || exit 1
 }
 
 declare -A relaunched_emulators=()
@@ -469,7 +469,7 @@ await_emulator() {
 lock_snapshot() {
   mkdir -p "$avd_dir"
   exec 9>"$avd_dir/baukit-snapshot.lock"
-  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+  host_lock lock 9 "$avd_dir/baukit-snapshot.lock" "${snapshot_lock_seconds:?}" || exit 1
 }
 
 delete_stale_snapshot_tags() {

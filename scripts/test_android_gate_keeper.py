@@ -1,8 +1,10 @@
 import contextlib
 import json
 import os
+import random
 import signal
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -42,6 +44,12 @@ stop() {
   fi
   release_emulator_host
 }
+printf '%s' "$$" > "$PWD/pid-$2"
+[[ "${STUBBORN:-}" != "$2" ]] || trap '' TERM
+if [[ "${LEAVES_CHILD:-}" == "$2" ]]; then
+  sleep 600 </dev/null >/dev/null 2>&1 &
+  printf '%s' "$!" > "$PWD/child"
+fi
 note begins "$2"
 case "$2" in
   android-boot)
@@ -52,7 +60,8 @@ case "$2" in
     ;;
 esac
 if [[ " ${WAITS:-} " == *" $2 "* || "$2" == until-* ]]; then
-  until [[ -e "$PWD/until-${2#until-}" ]]; do sleep 0.02; done
+  note waits "$2"
+  until [[ -e "$PWD/until-${2#until-}" || ! -d "$PWD" ]]; do sleep 0.02; done
 fi
 [[ "${KILLED:-}" != "$2" ]] || kill -KILL $$
 case "$2" in
@@ -89,6 +98,9 @@ class KeeperTestCase(GateTestCase):
 
     def lease(self, resource):
         return (sys.executable, str(GATE_SCRIPTS / "gate_locks.py"), "lease", resource, "--")
+
+    def pid(self, name):
+        return int((self.root / "first" / name).read_text())
 
     def lines(self):
         return self.trace.read_text().splitlines()
@@ -128,6 +140,11 @@ class DeadStepTests(KeeperTestCase):
     def test_an_e2e_step_that_fails_before_its_own_stop(self):
         self.assert_the_gate_stops_the_emulators(E2E_STATUS="1")
 
+    def test_a_child_of_a_killed_step_ends_with_the_emulators(self):
+        first = self.gate("first", KILLED="android-e2e", LEAVES_CHILD="android-e2e")
+        self.assertEqual(first.wait(GATE_SECONDS), 1, self.output("first"))
+        self.assertFalse(qa.process_running(self.pid("child")))
+
     def test_a_killed_boot_step(self):
         self.assert_the_gate_stops_the_emulators(KILLED="android-boot")
 
@@ -152,7 +169,11 @@ class FailingStopTests(KeeperTestCase):
 
     def test_the_gate_kills_emulators_that_do_not_stop_and_fails(self):
         first = self.gate("first", E2E_STATUS="1", FAILED_STOPS="99")
-        self.assert_fails(first, "first", "Android emulators .*so the gate killed them; log")
+        self.assert_fails(
+            first,
+            "first",
+            r"emulators did not stop, so the gate killed them: emulator qa \(pid \d+",
+        )
         self.assert_second_runs_alone()
 
     def test_a_passed_e2e_does_not_hide_a_stop_command_that_fails(self):
@@ -180,6 +201,9 @@ class FailingStopTests(KeeperTestCase):
 class DeadGateTests(KeeperTestCase):
     def assert_the_waiter_boots_only_after_the_stop(self, first, waiter):
         self.await_trace("first begins android-stop")
+        for path in (self.root / "first").glob("pid-*"):
+            running = qa.process_running(int(path.read_text()))
+            self.assertEqual(running, path.name == "pid-android-stop", path.name)
         self.assertEqual(self.events("second"), [])
         self.finish("first", "until-android-stop")
         self.assert_passes(waiter, "second")
@@ -204,6 +228,43 @@ class DeadGateTests(KeeperTestCase):
         first, waiter = self.first_with_waiter("android-boot")
         first.kill()
         self.assert_the_waiter_boots_only_after_the_stop(first, waiter)
+
+    def test_a_kill_of_the_whole_group_of_the_gate(self):
+        first = self.gate("first", WAITS="android-e2e android-stop", wrapper=("setsid",))
+        self.await_trace("first begins android-e2e")
+        waiter = self.await_waiter()
+        os.killpg(first.pid, signal.SIGKILL)
+        self.assert_the_waiter_boots_only_after_the_stop(first, waiter)
+
+    def test_a_signal_ends_a_gate_that_started_with_ctrl_c_ignored(self):
+        ignoring = ("sh", "-c", 'trap "" INT; exec "$@"', "sh")
+        first = self.gate("first", "until-released web - selected -", wrapper=ignoring)
+        self.await_trace("first waits until-released")
+        first.send_signal(signal.SIGINT)
+        self.assertNotEqual(first.wait(GATE_SECONDS), 0)
+        self.assertIn("gate: interrupted; stopping running steps", self.output("first"))
+        self.assertFalse(qa.process_running(self.pid("pid-until-released")))
+
+    def test_a_second_signal_at_any_moment_ends_every_step(self):
+        first = self.gate(
+            "first",
+            OTHER_LANE,
+            WAITS="android-e2e",
+            STUBBORN="until-released",
+            BAUKIT_GATE_INTERRUPT_GRACE_SECONDS=str(10 * GATE_SECONDS),
+        )
+        for step in ("android-e2e", "until-released"):
+            self.await_trace(f"first waits {step}")
+        signals = random.SystemRandom().sample((signal.SIGINT, signal.SIGTERM), 2)
+        delay = random.SystemRandom().uniform(0, 0.05)
+        first.send_signal(signals[0])
+        time.sleep(delay)
+        first.send_signal(signals[1])
+        self.assertNotEqual(first.wait(GATE_SECONDS), 0, (signals, delay))
+        for step in ("android-e2e", "until-released"):
+            self.assertFalse(qa.process_running(self.pid(f"pid-{step}")), (step, signals, delay))
+        self.assertIn("ended by a second signal", self.output("first"))
+        self.assert_second_runs_alone()
 
     def assert_a_second_signal_leaves_the_stop_running(self, signum):
         first, waiter = self.first_with_waiter()

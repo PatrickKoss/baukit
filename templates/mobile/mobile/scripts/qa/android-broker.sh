@@ -22,6 +22,8 @@ emulator_term_seconds=30
 forward_poll_seconds=1
 forward_watchdog_seconds=2
 forward_release_seconds=60
+pool_lock_seconds=60
+snapshot_lock_seconds=1800
 seconds_per_minute=60
 seconds_per_hour=3600
 
@@ -77,6 +79,13 @@ broker_port_forward() { [[ -n "${BAUKIT_QA_DEVICE_PORT_FORWARD:-}" ]]; }
 
 host_lock() { python3 "${root:?}/mobile/scripts/qa/android-host-lock.py" "$@"; }
 
+# Arguments: a command that runs while this shell holds the lock of the warm pool.
+with_pool_lock() (
+  exec {pool_lock}>>"${warm_pool_dir:?}/pool.lock"
+  host_lock lock "$pool_lock" "$warm_pool_dir/pool.lock" "$pool_lock_seconds" </dev/null || exit
+  "$@"
+)
+
 # Arguments: a pid file and the pid. The file keeps when the process started as well, because
 # another program may have the pid by the time somebody reads it, above all after a reboot.
 record_process() { printf '%s %s\n' "$2" "$(host_lock started "$2" || true)" >"$1"; }
@@ -123,11 +132,43 @@ stop_emulator_process() {
   fi
   process_runs_avd "$pid" "$avd" || return "$status"
   echo "qa: adb did not stop $device; stopping its emulator process $pid"
-  kill -TERM "$pid" 2>/dev/null || true
-  if ! await_process_exit "$pid" "$emulator_term_seconds" && process_runs_avd "$pid" "$avd"; then
-    kill -KILL "$pid" 2>/dev/null || true
-  fi
+  end_emulator_process "$pid" "$avd" || true
   await_emulator_stop "$device" "$pid"
+}
+
+# Arguments: a pid and the regular expression for its AVD, proven with process_runs_avd.
+end_emulator_process() {
+  kill -TERM "$1" 2>/dev/null || true
+  if ! await_process_exit "$1" "$emulator_term_seconds" && process_runs_avd "$1" "$2"; then
+    kill -KILL "$1" 2>/dev/null || true
+    await_process_exit "$1" "$emulator_term_seconds"
+  fi
+}
+
+# Arguments: a pid file and the pid of the emulator that this shell just started. Nobody finds an
+# emulator without its pid file, so it ends when the file cannot be written.
+record_emulator() {
+  printf '%s\n' "$2" >"$1" && return 0
+  echo "qa: cannot write $1, so the emulator process $2 ends again" >&2
+  rm -f "$1"
+  end_emulator_process "$2" '[^[:space:]]+' || echo "qa: the emulator process $2 does not end" >&2
+  return 1
+}
+
+# An emulator whose pid file is gone keeps its AVD busy. This run owns the slots that it claimed.
+end_unrecorded_pool_emulators() {
+  local pid avd slot
+  while read -r pid avd; do
+    [[ "$avd" =~ ^baukit-pool-([0-9]+)- ]] || continue
+    slot="${BASH_REMATCH[1]}"
+    [[ "$(warm_pool_slot_pid "$slot")" != "$pid" ]] || continue
+    if ! grep -q "^$slot " "$warm_pool_leases"; then
+      echo "qa: process $pid runs $avd of $warm_pool_dir, but no pid file names it" >&2
+      continue
+    fi
+    echo "qa: ending process $pid, because it runs $avd of $warm_pool_dir and no pid file names it" >&2
+    end_emulator_process "$pid" "$avd" || return
+  done < <(host_lock emulators "$warm_pool_dir")
 }
 
 await_emulator_stop() {
@@ -556,8 +597,7 @@ warm_pool_reap_idle_slots() {
     warm_pool_stop_slot_emulator "$slot" "$serial" || continue
     rm -f "$warm_pool_dir/slot-$slot.idle" "$warm_pool_dir/slot-$slot.meta"
   done < <(
-    python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_idle_ttl" <<'PYIDLE'
-import fcntl
+    with_pool_lock python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_idle_ttl" <<'PYIDLE'
 import sys
 import time
 from pathlib import Path
@@ -565,25 +605,22 @@ from pathlib import Path
 pool_dir = Path(sys.argv[1])
 pool_size = int(sys.argv[2])
 idle_ttl = int(sys.argv[3])
-lock_path = pool_dir / "pool.lock"
 now = time.time()
-with lock_path.open("a+", encoding="utf-8") as lock_file:
-    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-    for slot in range(pool_size):
-        if (pool_dir / f"slot-{slot}.lease").exists():
-            continue
-        idle_path = pool_dir / f"slot-{slot}.idle"
-        if not idle_path.is_file():
-            continue
-        try:
-            released_at = float(idle_path.read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
-            idle_path.unlink(missing_ok=True)
-            continue
-        if now - released_at >= idle_ttl:
-            port_path = pool_dir / f"slot-{slot}.port"
-            port = port_path.read_text(encoding="utf-8").strip() if port_path.is_file() else ""
-            print(f"{slot} emulator-{port or 'unknown'}")
+for slot in range(pool_size):
+    if (pool_dir / f"slot-{slot}.lease").exists():
+        continue
+    idle_path = pool_dir / f"slot-{slot}.idle"
+    if not idle_path.is_file():
+        continue
+    try:
+        released_at = float(idle_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        idle_path.unlink(missing_ok=True)
+        continue
+    if now - released_at >= idle_ttl:
+        port_path = pool_dir / f"slot-{slot}.port"
+        port = port_path.read_text(encoding="utf-8").strip() if port_path.is_file() else ""
+        print(f"{slot} emulator-{port or 'unknown'}")
 PYIDLE
   )
 }
@@ -599,8 +636,7 @@ warm_pool_schedule_idle_reaper() {
     [[ -d "$warm_pool_dir" ]] || exit 0
     host_lock acquire "$emulator_host_lock" "$BASHPID" "$lock_name" inf || exit
     should_reap="$(
-      python3 - "$warm_pool_dir" "$slot" "$released_at" "$warm_pool_idle_ttl" <<'PYCHECK'
-import fcntl
+      with_pool_lock python3 - "$warm_pool_dir" "$slot" "$released_at" "$warm_pool_idle_ttl" <<'PYCHECK'
 import sys
 import time
 from pathlib import Path
@@ -609,19 +645,16 @@ pool_dir = Path(sys.argv[1])
 slot = sys.argv[2]
 expected_released = float(sys.argv[3])
 idle_ttl = float(sys.argv[4])
-lock_path = pool_dir / "pool.lock"
 lease_path = pool_dir / f"slot-{slot}.lease"
 idle_path = pool_dir / f"slot-{slot}.idle"
-with lock_path.open("a+", encoding="utf-8") as lock_file:
-    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-    if lease_path.exists() or not idle_path.is_file():
-        raise SystemExit(0)
-    try:
-        recorded = float(idle_path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        raise SystemExit(0)
-    if recorded == expected_released and time.time() - recorded >= idle_ttl:
-        print("REAP")
+if lease_path.exists() or not idle_path.is_file():
+    raise SystemExit(0)
+try:
+    recorded = float(idle_path.read_text(encoding="utf-8").strip())
+except (OSError, ValueError):
+    raise SystemExit(0)
+if recorded == expected_released and time.time() - recorded >= idle_ttl:
+    print("REAP")
 PYCHECK
     )"
     if [[ "$should_reap" == REAP ]] && warm_pool_stop_slot_emulator "$slot" "$serial"; then
@@ -640,8 +673,8 @@ warm_pool_claim_slots() {
   mkdir -p "$warm_pool_dir"
   python3 - "$warm_pool_dir" "$warm_pool_size" "$warm_pool_base_port" "$requested" \
     "$owner_pid" "$warm_pool_ttl" "$warm_pool_wait" "$poll" "${qa_app_id:?}" "$state_dir" \
-    "$warm_pool_fingerprint" "$uses_chrome" "${root:?}/mobile/scripts/qa" <<'PYPOOL'
-import fcntl
+    "$warm_pool_fingerprint" "$uses_chrome" "${root:?}/mobile/scripts/qa" \
+    "$pool_lock_seconds" <<'PYPOOL'
 import os
 import subprocess
 import sys
@@ -662,6 +695,7 @@ fingerprint = sys.argv[11]
 uses_chrome = sys.argv[12]
 port_probe = f"{sys.argv[13]}/android-adb.py"
 host_lock = f"{sys.argv[13]}/android-host-lock.py"
+lock_seconds = sys.argv[14]
 
 
 def read_number(path: Path) -> int | None:
@@ -738,6 +772,12 @@ def is_stale(lease: dict[str, str], now: float) -> bool:
     return now - claimed_at > lease_ttl
 
 
+def take_pool_lock(descriptor: int) -> None:
+    command = [sys.executable, host_lock, "lock", str(descriptor), str(lock_path), lock_seconds]
+    if subprocess.run(command, pass_fds=[descriptor], check=False).returncode:
+        raise SystemExit(1)
+
+
 lock_path = pool_dir / "pool.lock"
 owner_started = start_of(str(owner_pid))
 deadline = time.monotonic() + wait_seconds
@@ -746,7 +786,7 @@ while True:
     recovered: list[tuple[int, str, str, str, str]] = []
     claimed: list[tuple[int, str]] = []
     with lock_path.open("a+", encoding="utf-8") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        take_pool_lock(lock_file.fileno())
         now = time.time()
         free_slots: list[int] = []
         for slot in range(pool_size):
@@ -810,8 +850,7 @@ PYPOOL
 warm_pool_release_slot_file() {
   local slot="$1"
   mkdir -p "$warm_pool_dir"
-  python3 - "$warm_pool_dir" "$slot" "$state_dir" <<'PYREL'
-import fcntl
+  with_pool_lock python3 - "$warm_pool_dir" "$slot" "$state_dir" <<'PYREL'
 import os
 import sys
 import time
@@ -820,24 +859,21 @@ from pathlib import Path
 pool_dir = Path(sys.argv[1])
 slot = sys.argv[2]
 state_dir = sys.argv[3]
-lock_path = pool_dir / "pool.lock"
 lease_path = pool_dir / f"slot-{slot}.lease"
 idle_path = pool_dir / f"slot-{slot}.idle"
-with lock_path.open("a+", encoding="utf-8") as lock_file:
-    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-    if lease_path.is_file():
-        lines = lease_path.read_text(encoding="utf-8").splitlines()
-        owner_state = next(
-            (line.partition("=")[2].strip() for line in lines if line.startswith("state_dir=")),
-            "",
-        )
-        if not owner_state or owner_state == state_dir:
-            lease_path.unlink(missing_ok=True)
-            now = f"{time.time():.3f}"
-            tmp_idle = pool_dir / f".slot-{slot}.idle.{os.getpid()}.tmp"
-            tmp_idle.write_text(f"{now}\n", encoding="utf-8")
-            os.replace(tmp_idle, idle_path)
-            print(now)
+if lease_path.is_file():
+    lines = lease_path.read_text(encoding="utf-8").splitlines()
+    owner_state = next(
+        (line.partition("=")[2].strip() for line in lines if line.startswith("state_dir=")),
+        "",
+    )
+    if not owner_state or owner_state == state_dir:
+        lease_path.unlink(missing_ok=True)
+        now = f"{time.time():.3f}"
+        tmp_idle = pool_dir / f".slot-{slot}.idle.{os.getpid()}.tmp"
+        tmp_idle.write_text(f"{now}\n", encoding="utf-8")
+        os.replace(tmp_idle, idle_path)
+        print(now)
 PYREL
 }
 
@@ -926,14 +962,9 @@ snapshot_name_for() {
 }
 
 lock_warm_pool_snapshot() {
-  local dir="$1" name="$2"
-  mkdir -p "$dir"
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>"$dir/.baukit-snapshot.lock"
-    flock 9
-  else
-    echo "qa: flock is unavailable; proceeding without snapshot lock for $name" >&2
-  fi
+  mkdir -p "$1"
+  exec 9>"$1/.baukit-snapshot.lock"
+  host_lock lock 9 "$1/.baukit-snapshot.lock" "$snapshot_lock_seconds" || exit 1
 }
 
 launch_warm_pool_emulator() {
@@ -968,7 +999,7 @@ launch_warm_pool_emulator() {
     exec env LP_NUM_THREADS="$renderer_threads" nohup \
       bash "${root:?}/mobile/scripts/qa/android-emulator.sh" "${emulator:?}" "${emulator_args[@]}"
   ) >"$log" 2>&1 &
-  printf '%s\n' "$!" > "$warm_pool_dir/slot-$slot.pid"
+  record_emulator "$warm_pool_dir/slot-$slot.pid" "$!" || exit 1
 }
 
 await_warm_pool_boot() {
@@ -1074,7 +1105,7 @@ boot_warm_pool_slot() {
     warm_pool_write_slot_meta "$slot"
     return
   fi
-  lock_warm_pool_snapshot "$avd_home/$pool_avd.avd" "$pool_avd"
+  lock_warm_pool_snapshot "$avd_home/$pool_avd.avd"
   if ! { [[ -f "$snapshot_ready" ]] && load_warm_pool_snapshot "${boot[@]}"; }; then
     save_warm_pool_snapshot "${boot[@]}" || exit 1
   fi
@@ -1161,6 +1192,7 @@ acquire_warm_pool_devices() {
     exit 1
   }
   serial="${serials[0]}"
+  end_unrecorded_pool_emulators || exit 1
   seed_warm_pool_slots
   while read -r slot claimed_serial _ _; do
     [[ -n "$slot" && -n "$claimed_serial" ]] || continue

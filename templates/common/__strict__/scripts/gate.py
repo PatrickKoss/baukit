@@ -31,7 +31,7 @@ import threading
 import time
 import tomllib
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,7 +77,7 @@ from gate_locks import (
     unknown_resource_members,
 )
 from gate_main_branch import MainState, check_main
-from gate_processes import end_process_trees
+from gate_processes import LockBusyError, end_process_trees, never
 from gate_remote import (
     NO_HOST_EXIT,
     REMOTE_DIRECTORY,
@@ -180,6 +180,8 @@ INTERRUPT_GRACE_SECONDS = 30
 INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
 # Also how often the main thread wakes: a signal that hits a lane thread runs its handler only then.
 CANCEL_POLL_SECONDS = 0.2
+LANE_POLL_SECONDS = 0.02
+LAST_GRACE_SECONDS = 2.0
 FAST_LANE = "fast"
 TIERS = ("full", "release")
 DEFAULT_TIER = "full"
@@ -1452,6 +1454,15 @@ class Runner:
 
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
         self.asked[step.name] = time.monotonic()
+        try:
+            return self.run_somewhere(lane, step, log)
+        except LockBusyError as error:
+            print(f"gate: [{lane}] {step.name} failed: {error}", flush=True)
+            waited = round(time.monotonic() - self.asked[step.name])
+            self.record(step.name, waited, "failed without a lock")
+            return False
+
+    def run_somewhere(self, lane: str, step: Step, log: Path) -> bool:
         passed = self.run_elsewhere(lane, step, log)
         if passed is not None:
             return passed
@@ -1527,7 +1538,12 @@ class Runner:
                     if step.name in TEARDOWNS and holder != replaced:
                         replaced = holder
                         teardown = TEARDOWNS[step.name][1]
-                        self.run_teardown(step.name, teardown, "found emulators of this project")
+                        self.run_teardown(
+                            step.name,
+                            teardown,
+                            "found emulators of this project",
+                            self.cancelled.is_set,
+                        )
                         continue
                 if entry is SpanEntry.HOST and wait.outlasts(holder):
                     self.fail_span_wait(lane, step, holder, waited)
@@ -1657,7 +1673,7 @@ class Runner:
         if over or not any(
             self.can_run(name) and self.joins_span(name, starter, last) for name in self.span.steps
         ):
-            self.span.close(self.span.end(starter))
+            self.span.close(self.span.end(starter), self.interrupts.again)
 
     def run_admitted(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         """Run the step under its slot, locks and cores; None when it asked for the emulator
@@ -1883,6 +1899,10 @@ class Runner:
             self.launched.add(step.name)
         return process
 
+    @functools.cached_property
+    def interrupts(self) -> Interrupts:
+        return Interrupts()
+
     def cancel(self, grace: float) -> None:
         """Stop starting steps, then end every running step's process tree."""
         with self.lock:
@@ -1890,32 +1910,46 @@ class Runner:
             running = dict(self.processes)
             self.killed.update(running)
         self.budget.cancel()
-        end_process_trees([process.pid for process in running.values()], grace)
+        end_process_trees(
+            [process.pid for process in running.values()], grace, self.interrupts.again
+        )
 
     def tear_down(self) -> None:
         """Stop the emulators that no span covers: leased ones, or those of a gate in a gate."""
         while self.boots_outside_span:
             starter = self.boots_outside_span.pop()
             teardown = TEARDOWNS[starter][1]
-            if starter in self.launched and not self.run_teardown(starter, teardown, "ran"):
+            if starter in self.launched and not self.run_teardown(
+                starter, teardown, "ran", self.interrupts.again
+            ):
                 self.failed_teardowns.append(f"{teardown} failed")
 
-    def run_teardown(self, starter: str, teardown: str, reason: str) -> bool:
+    def run_teardown(
+        self, starter: str, teardown: str, reason: str, cut_short: Callable[[], bool]
+    ) -> bool:
         log = self.log_directory / TEARDOWN_LOG
         print(f"gate: {starter} {reason}; running {teardown}", flush=True)
         with log.open("a") as output:
             output.write(f"\n==> {teardown}\n")
             output.flush()
-            result = run_process(
+            process = start_process(
                 [*self.command, teardown],
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 env=self.environment,
-                check=False,
+                start_new_session=True,
             )
-        if result.returncode != 0:
-            print(f"gate: {teardown} failed with exit {result.returncode}; log {log}", flush=True)
-        return result.returncode == 0
+        try:
+            while process.poll() is None and not cut_short():
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(CANCEL_POLL_SECONDS)
+        finally:
+            if process.poll() is None:
+                end_process_trees([process.pid], 0)
+            returncode = process.wait()
+        if returncode != 0:
+            print(f"gate: {teardown} failed with exit {returncode}; log {log}", flush=True)
+        return returncode == 0
 
     def host_detail(self, step: Step, started_at: float) -> str:
         if self.sampler is None or is_light(step, self.light):
@@ -1942,13 +1976,15 @@ class Runner:
             print("gate: interrupted; stopping running steps", flush=True)
             grace = interrupt_grace(self.environment)
             self.cancel(grace)
-            for thread in started:
-                thread.join(grace)
+            self.await_lanes(started, grace)
             raise
         finally:
             self.tear_down()
             if self.span is not None:
-                self.span.close(self.span.keeper)
+                self.span.close(self.span.keeper, self.interrupts.again)
+            if self.interrupts.again():
+                left = f"; {self.span.failure}" if self.span and self.span.failure else ""
+                print(f"gate: ended by a second signal{left}", flush=True)
         failures = list(self.failed_teardowns)
         if self.span is not None and self.span.failure:
             log = self.log_directory / TEARDOWN_LOG
@@ -1966,6 +2002,15 @@ class Runner:
                 output.write(f"lane:{lane} {seconds}\n")
         return failures
 
+    def await_lanes(self, lanes: list[threading.Thread], grace: float) -> None:
+        """Let the lanes record their steps. After another signal they get a moment only."""
+        for seconds, cut_short in ((grace, self.interrupts.again), (LAST_GRACE_SECONDS, never)):
+            deadline = time.monotonic() + seconds
+            while any(lane.is_alive() for lane in lanes) and not cut_short():
+                if time.monotonic() >= deadline:
+                    return
+                time.sleep(LANE_POLL_SECONDS)
+
 
 def interrupt_grace(environment: dict[str, str]) -> float:
     try:
@@ -1974,14 +2019,30 @@ def interrupt_grace(environment: dict[str, str]) -> float:
         return INTERRUPT_GRACE_SECONDS
 
 
-def raise_interrupt(_signum: int, _frame: object) -> None:
-    raise KeyboardInterrupt
+class Interrupts:
+    """What SIGINT and SIGTERM do to a gate. The first one raises KeyboardInterrupt. Every later one
+    only cuts the waits of the shutdown short, so it can never keep a step alive."""
+
+    def __init__(self):
+        self.received = 0
+
+    def watch(self) -> None:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, self.receive)
+
+    def receive(self, _signum: int, _frame: object) -> None:
+        self.received += 1
+        if self.received == 1:
+            raise KeyboardInterrupt
+
+    def again(self) -> bool:
+        return self.received > 1
 
 
 def run_interruptible(runner: Runner) -> list[str] | None:
     """Run the gate and return None after SIGINT or SIGTERM, once the teardown steps ran."""
-    signal.signal(signal.SIGTERM, raise_interrupt)
     try:
+        runner.interrupts.watch()
         return run_sampled(runner)
     except KeyboardInterrupt:
         print("gate: interrupted", flush=True)
