@@ -10,6 +10,7 @@ use tracing_subscriber::{Layer, layer::SubscriberExt as _, registry::LookupSpan}
 
 use super::{
     super::{
+        PendingRotations,
         connection_limits::MAX_LATE_STORES,
         erase_subject_browser_sessions, purge_browser_sessions,
         ring_tests::{migrations, postgres_store},
@@ -135,6 +136,7 @@ impl IdentityProvider for OneTimeIdp {
 
 struct Site<S> {
     app: Router,
+    pending: PendingRotations,
     store: Arc<S>,
     idp: Arc<OneTimeIdp>,
     clock: Arc<FakeClock>,
@@ -172,16 +174,17 @@ impl Site<MemoryStore> {
 impl<S: SessionStore> Site<S> {
     fn new(store: S, idp: Arc<OneTimeIdp>, clock: Arc<FakeClock>) -> Result<Self, TestError> {
         let store = Arc::new(store);
-        let app = router(BrowserSessionState::from_parts(
+        let state = BrowserSessionState::from_parts(
             local_config()?.with_insecure_local_cookie(true),
             &http_options(&[WEB_ORIGIN])?,
             Arc::clone(&store),
             Arc::clone(&idp),
             Arc::clone(&clock),
             Arc::new(RecordingLimiter::default()),
-        )?);
+        )?;
         Ok(Self {
-            app,
+            pending: state.pending_rotations(),
+            app: router(state),
             store,
             idp,
             clock,

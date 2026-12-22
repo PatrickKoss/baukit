@@ -97,7 +97,7 @@ a2dcaeb85dada6dd506d5c5695f6a1596bbe19c91277d7585dd269e676988d21  backend/.confi
 8076e513d77e4c7e78610f15868244c738bcc57f58da27c995210d8f8da7b0c7  backend/crates/snapshot-app-api/Cargo.toml
 9bbfcad2fbcb91b9b848a5366e115091a9899cf106a2c6001d92712cdee59ae0  backend/crates/snapshot-app-api/src/lib.rs
 84649d1e113dd108055122e8719e45620b71d37f110e64d9139806e018265ca8  backend/crates/snapshot-app-bin/Cargo.toml
-a04fccd8085f497e45e6226bff3a5270a4e52f30a9b7ca5ee2e981a57edb028b  backend/crates/snapshot-app-bin/src/bin/api.rs
+51938e5529fcdd7e463da7c450aafe4fbf0986ef9c6e6535b1b64cd8caf62fbe  backend/crates/snapshot-app-bin/src/bin/api.rs
 4e1f5b22f5643ff76ccbf79a354fd8d92df87eab6d8335986583417067a9a4e6  backend/crates/snapshot-app-bin/src/bin/migrate.rs
 5c76cff169307e504f0eae77e32463a45fe8278b1af010034476bd859c0d0587  backend/crates/snapshot-app-bin/src/bin/openapi.rs
 23fac677fedb17a3fb8b96d14030d602e4938d59ccd378408f864cf8c0019ffb  backend/crates/snapshot-app-bin/src/bin/purge.rs

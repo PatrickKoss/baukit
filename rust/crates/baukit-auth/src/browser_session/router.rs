@@ -28,7 +28,9 @@ use super::{
         BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
         RateLimitOutcome, RateLimitSubject,
     },
-    service::{Clock, Issued, SessionError, SessionService, SessionSettings, SystemClock},
+    service::{
+        Clock, Issued, PendingRotations, SessionError, SessionService, SessionSettings, SystemClock,
+    },
     store::{PostgresSessionStore, SessionStore},
 };
 
@@ -73,6 +75,13 @@ impl<L, S, P, C, A> Clone for BrowserSessionState<L, S, P, C, A> {
 }
 
 impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
+    /// The refreshes whose new token is not stored yet. A process that stops waits for them once
+    /// it accepts no more requests, for as long as its drain allows.
+    #[must_use]
+    pub fn pending_rotations(&self) -> PendingRotations {
+        self.inner.service.pending_rotations()
+    }
+
     /// Records a `login` audit entry after each session the exchange route commits. A failed
     /// audit write answers 503 without a cookie; the stored session is never handed out.
     #[must_use]

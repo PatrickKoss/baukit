@@ -114,12 +114,12 @@ d9c71c199c5930b2eb26bde1b2361e1aa685c45f6f636ec1d4b0e2f6487f01d4  backend/crates
 d2c0d0ccc2e4a20533bc73e4df19ef68a79b6cde05b6af24273e0eb12c64bd60  backend/crates/snapshot-app-api/src/export.rs
 6072970706df8a9827aca95e3cd9dc585f71d9c6a8eab35099a02cd04bfa21fe  backend/crates/snapshot-app-api/src/lib.rs
 a9bf783bf667c00b5245534357a793629727f0c4c89a9c75953d4d787dde3373  backend/crates/snapshot-app-bin/Cargo.toml
-f1fb8e42337ac918b01e86971663a30d2a9f31d41377e63acd1cf1a410b3e841  backend/crates/snapshot-app-bin/src/bin/api.rs
+486f9d0cda0cd8e0c46c7e5c53e29929a97b7fcfc0207785d9afd9fb8d153520  backend/crates/snapshot-app-bin/src/bin/api.rs
 4e1f5b22f5643ff76ccbf79a354fd8d92df87eab6d8335986583417067a9a4e6  backend/crates/snapshot-app-bin/src/bin/migrate.rs
 5c76cff169307e504f0eae77e32463a45fe8278b1af010034476bd859c0d0587  backend/crates/snapshot-app-bin/src/bin/openapi.rs
 23fac677fedb17a3fb8b96d14030d602e4938d59ccd378408f864cf8c0019ffb  backend/crates/snapshot-app-bin/src/bin/purge.rs
-d830c519544cba9d059d58c6edeb22478fd5c888e224bc0a810d13289cbdcc20  backend/crates/snapshot-app-bin/src/browser_session.rs
-af3b392d53a3e251531f7c9888580470488140b82b4f29914afd03ad5d4fa445  backend/crates/snapshot-app-bin/src/compose.rs
+f7813761aa0d4a508132ecb75240d3b69fb6a0d16dc63db540cf9af7871d3516  backend/crates/snapshot-app-bin/src/browser_session.rs
+dc49ec2ba90a0a967741e3bcc8631fe36875e2d90c5a5b99386c0ba449483712  backend/crates/snapshot-app-bin/src/compose.rs
 b554f7bdb408cfe7a7b17581daf49d41720d3a7322df709a2d2cbda51054cef2  backend/crates/snapshot-app-bin/src/config.rs
 5d11172e41d64ebfabaec60976477af83dd712f5b1af415fefe1e5a5cb314e8c  backend/crates/snapshot-app-bin/src/consent.rs
 45980e53d3b8f4a160c7bf1c6e1771eb3b02c80c3703e5c164521a540ffd836d  backend/crates/snapshot-app-bin/src/data_keys.rs

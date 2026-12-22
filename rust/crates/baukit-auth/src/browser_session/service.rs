@@ -30,6 +30,7 @@ use super::{
 
 mod rotation;
 
+pub use rotation::PendingRotations;
 use rotation::{Rotation, Step};
 
 /// How long a rotated secret may still fetch its successor's access token.
@@ -191,6 +192,10 @@ struct Lifetimes {
 }
 
 impl<S, P, C> SessionService<S, P, C> {
+    pub(crate) fn pending_rotations(&self) -> PendingRotations {
+        self.owned.pending()
+    }
+
     #[cfg(feature = "trace-validation")]
     pub(crate) fn set_trace(&mut self, trace: SessionTrace) {
         self.trace = trace;

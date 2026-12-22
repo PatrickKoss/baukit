@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use baukit_resilience::startup::ErrorChain;
 use tokio::sync::watch;
+use tracing::{Instrument as _, Span};
 use uuid::Uuid;
 
 use super::{
@@ -33,6 +34,33 @@ pub(in crate::browser_session::service) struct Owned(Arc<watch::Sender<State>>);
 impl Default for Owned {
     fn default() -> Self {
         Self(Arc::new(watch::Sender::new(State::default())))
+    }
+}
+
+/// The refreshes of one process whose new token is not stored yet.
+///
+/// Get it from [`BrowserSessionState::pending_rotations`] and await [`stored`](Self::stored)
+/// when the process stops.
+///
+/// [`BrowserSessionState::pending_rotations`]: crate::browser_session::BrowserSessionState::pending_rotations
+#[derive(Clone)]
+pub struct PendingRotations(Owned);
+
+impl PendingRotations {
+    /// Waits until each new token is stored or given up, which can take 5 minutes while the
+    /// database is away. A session whose token is lost with the process signs its user out.
+    pub async fn stored(self) {
+        let mut state = self.0.0.subscribe();
+        let _ = state.wait_for(|state| state.open.is_empty()).await;
+    }
+}
+
+impl std::fmt::Debug for PendingRotations {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PendingRotations")
+            .field("count", &self.0.0.borrow().open.len())
+            .finish()
     }
 }
 
@@ -90,6 +118,10 @@ impl Drop for Answering {
 }
 
 impl Owned {
+    pub(in crate::browser_session::service) fn pending(&self) -> PendingRotations {
+        PendingRotations(self.clone())
+    }
+
     pub(super) fn claim(&self, head: &SessionRow, owner: &SessionCredential) -> Owning {
         let claim = Claim {
             id: crypto::reservation_id(head.id),
@@ -130,7 +162,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             return;
         };
         let service = Arc::clone(self);
-        tokio::spawn(async move {
+        let answers = async move {
             let mut connection = S::Answers::default();
             loop {
                 tokio::time::sleep(ANSWER_INTERVAL).await;
@@ -139,7 +171,8 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 };
                 service.answer(&mut connection, &claims).await;
             }
-        });
+        };
+        tokio::spawn(answers.instrument(Span::none()));
     }
 
     async fn answer(&self, connection: &mut S::Answers, claims: &State) {

@@ -47,6 +47,27 @@ async fn an_owner_that_answers_keeps_its_reservation() -> TestResult {
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_process_that_stops_can_wait_until_its_tokens_are_stored() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    site.pending.clone().stored().await;
+    site.fail_commits(usize::MAX);
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let stored = tokio::spawn(site.pending.clone().stored());
+    sleep(Duration::from_secs(20)).await;
+    assert!(!stored.is_finished());
+
+    site.fail_commits(0);
+    stored.await?;
+
+    let next = site.peer(0)?;
+    assert_eq!(next.refresh(&cookie).await?.0, StatusCode::OK);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
 /// The task that answers ends with the runtime of the refresh that started it.
 #[tokio::test(start_paused = true)]
 async fn another_task_answers_once_the_first_one_is_gone() -> TestResult {

@@ -37,6 +37,7 @@ mod retry;
 
 pub(super) use owned::Owned;
 use owned::Owning;
+pub use owned::PendingRotations;
 
 use retry::may_store_later;
 

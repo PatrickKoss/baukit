@@ -3,7 +3,8 @@ use std::{error::Error, time::Duration};
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, PendingRotations,
+    SessionTrace,
 };
 use baukit_auth::client_auth::ClientAuth;
 use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
@@ -146,11 +147,12 @@ pub struct BrowserSessionDependencies<'a> {
     pub startup_budget: Duration,
 }
 
-/// Builds `/auth/session/*`, or `None` when the product does not enable it.
+/// Builds `/auth/session/*` and the refreshes to wait for on shutdown, or `None` when the product
+/// does not enable it.
 pub async fn browser_session_router(
     settings: &BrowserSessionSettings,
     dependencies: BrowserSessionDependencies<'_>,
-) -> Result<Option<Router>, Box<dyn Error>> {
+) -> Result<Option<(Router, PendingRotations)>, Box<dyn Error>> {
     if !settings.enabled {
         return Ok(None);
     }
@@ -192,7 +194,8 @@ pub async fn browser_session_router(
     .await?
     .with_audit_events(audit)
     .with_trace(trace)?;
-    Ok(Some(browser_session::router(state)))
+    let pending = state.pending_rotations();
+    Ok(Some((browser_session::router(state), pending)))
 }
 
 fn rate_limiter(

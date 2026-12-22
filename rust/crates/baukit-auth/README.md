@@ -685,7 +685,7 @@ for an erasure of its user. A quarter of the pool's connections, and at least on
 this. When the refresh limit leaves no room for them, they share its turns. One that gets no turn
 within a second answers the same `503`. A pool of two connections has one turn for all of them, so
 a single sign-out answers `503` when a refresh of the same session waits longer than a second for
-the IdP. With the default refresh limit, sign-ins and sign-outs have a turn of their own from three
+the IdP. With the default refresh limit, sign-ins and sign-outs have a turn of their own from five
 connections on. A sign-out that fails keeps its cookie, so the browser can send it again. A sign-in that fails has used its
 code, so the user starts again at the IdP.
 
@@ -763,49 +763,57 @@ session's token while that row stands:
   pauses for a second after each attempt and then waits for its turn. A browser
   that comes back with the old cookie within 5 minutes of the refresh gets the
   stored result.
-- One attempt per session runs at a time and holds one connection. After 5
-  seconds without an end it closes that connection, which leaves the pool.
-  PostgreSQL may still work on the commit and hold the session's locks. The next
-  attempts find the locks taken until it is done, and then find its result. So
-  a stall of the database can leave one server connection behind per session,
-  until PostgreSQL ends the commit.
+- One attempt per session runs at a time and holds one connection. It has 30
+  seconds, and an attempt that hangs costs its connection: it leaves the pool,
+  and the background closes it once PostgreSQL answers. Until then it counts
+  against the turns below, so a commit that hangs for ever cannot collect
+  connections. With a pool of 10, a process leaves at most 16 behind: two per
+  turn, and two of the answers below.
 - An error that another attempt cannot help, such as a violated constraint, ends
   the attempts. The process keeps at most 256 tokens for the background and
   drops the ones above that with an error in the log. The browser still has the
   old cookie then, and the user signs in again if the IdP detects reuse.
 - Another refresh of the session waits up to a second for the result and then
   answers `503` with `Retry-After: 1`. The browser keeps its cookie.
-- The reservation lapses 10 seconds after another request waited for it in vain,
-  on the database's clock, unless its owner answers. The other request then
-  sends the old token. If the IdP had rotated by then, the user signs in again.
-  If that call did not reach the IdP, the first owner gets its reservation back
-  for another 10 seconds and can still store its token.
-- An owner does not answer in time when its process is gone, when it cannot
-  reach the database, when its connection broke during its IdP call, when it
-  dropped the token, or when it waits too long for its turn.
-- A process that stops does not wait for the background attempts. A token that
-  is not stored by then is lost, and so is one that the database does not take
-  for the whole 5 minutes.
+- While a process waits to store tokens, a task withdraws the challenges of its
+  reservations once a second. It keeps one connection of the pool for that, so
+  it needs no free one while the database is in trouble.
+- A request that waited for a second in vain challenges the reservation, and
+  the requests after it look whether the owner answered. A look counts for at
+  most 1.6 seconds, however long ago the last one was. So the 10 seconds of a
+  challenge pass only while the database answers, and the eighth request at the
+  earliest takes over. It sends the old token. If the IdP had rotated by then,
+  the user signs in again. If that call did not reach the IdP, the first owner
+  gets its reservation back and can still store its token.
+- An owner stops answering when its process is gone, when it dropped the token,
+  or when it alone cannot reach the database.
+- `BrowserSessionState::pending_rotations()` returns a handle whose `stored()`
+  waits until the tokens are stored. Await it on shutdown, after the listener
+  stopped and before the pool closes, for as long as the drain allows. A token
+  that is not stored when the process ends is lost, and so is one that the
+  database does not take for the whole 5 minutes.
 
 A process shares its connection pool like this, and one connection always stays
-free if the pool has two or more:
+free if the pool has two or more. The answers take one more, for as long as
+tokens wait:
 
 | Turns | Share of `max_connections` | Without room for it |
 |---|---|---|
 | Refreshes | half, or `with_max_concurrent_refreshes` | |
-| Attempts in the background | a fifth, at least 1 | they take the turns of refreshes |
-| Sign-ins and sign-outs that wait for a lock | a quarter, at least 1 | they take the turns of refreshes |
+| Attempts in the background | a fifth, at least 1, while one connection stays free | they take the turns of refreshes |
+| Sign-ins and sign-outs that wait for a lock | a quarter, at least 1, while two connections stay free | they take the turns of refreshes |
 
-Tokens in the background wait in line. When the database comes back and other
-requests ask for their sessions at once, each owner has 10 seconds. An attempt
-that still hangs can use 6 of them. In a measurement after an outage of a minute
-50 waiting tokens were stored within 3.5 seconds, with 3 or 10 connections and
-up to 1 ms of extra delay per statement. 256 tokens took 2 seconds on a nearby
-database. With the delay they took 9 seconds with 10 connections and 17 seconds
-with 3, and then some users may have to sign in again. The same can happen in a
-pool of one or two connections, or one without room for the background, while
-the IdP takes seconds to answer, and when a failover leaves many dead
-connections in the pool.
+A live owner keeps its session through two outages of any length while requests
+wait for it, if the pool has three or more connections. These cases can still
+sign a user out: a third outage, an owner that alone cannot reach the database,
+product queries that hold every connection of the pool, a pool of one or two
+connections, and a failover to an asynchronous replica that loses the
+reservation or the token.
+
+After a crash during the IdP call the session answers `503` to seven more
+requests. That takes about 14 seconds for a browser that comes back every 2
+seconds, 35 seconds for one that comes back every 5, and 105 seconds for one
+that comes back every 15.
 
 A sign-out, a sign-in or an erasure ends the session at any time, also while its
 token waits. The refresh then stores nothing. What happens to the new token at

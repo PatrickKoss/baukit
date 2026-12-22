@@ -7,8 +7,7 @@ use std::{
     time::Duration,
 };
 
-use axum::Router;
-use baukit_auth::AuthState;
+use baukit_auth::{AuthState, browser_session::PendingRotations};
 use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
@@ -27,6 +26,7 @@ use tokio::net::TcpListener;
 use snapshot_app_api::ApiState;
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::ApiDependencies;
+use snapshot_app_bin::ComposedApi;
 use snapshot_app_bin::DataKeys;
 use snapshot_app_bin::IDENTITY_PROVIDER_PROBE_INTERVAL;
 use snapshot_app_bin::IdentityDeletionHandler;
@@ -96,7 +96,7 @@ async fn run(
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
     let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
-    let api = compose_api(&config, &backend.api).await?.router;
+    let api = compose_api(&config, &backend.api).await?;
     serve(
         &config,
         tasks,
@@ -219,7 +219,7 @@ async fn serve(
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
-    api: Router,
+    api: ComposedApi,
 ) -> Result<(), Box<dyn Error>> {
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
@@ -255,15 +255,7 @@ async fn serve(
             IDENTITY_PROVIDER_PROBE_INTERVAL,
         )?;
     }
-    let api_listener =
-        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
-    let operations_listener =
-        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
-    tracing::info!(
-        message = "service started",
-        api_address = %api_listener.local_addr()?,
-        operations_address = %operations_listener.local_addr()?,
-    );
+    let (api_listener, operations_listener) = bind_listeners(config).await?;
     let erasure_shutdown = shutdown.clone();
     let erasure_runner = backend.erasure_runner;
     let erasure = async move {
@@ -277,7 +269,7 @@ async fn serve(
     let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
-        api,
+        api.router,
         operations_listener,
         operations,
         shutdown.clone(),
@@ -291,6 +283,7 @@ async fn serve(
     let _signal_result = signal_task.await;
     shutdown.run_during_drain(tasks.join()).await??;
     shutdown.run_during_drain(erasure_task).await???;
+    store_pending_rotations(api.pending_rotations, &shutdown).await;
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
@@ -300,13 +293,38 @@ async fn serve(
     result?;
     Ok(())
 }
+
+async fn bind_listeners(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<(TcpListener, TcpListener), std::io::Error> {
+    let api_listener =
+        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
+    let operations_listener =
+        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
+    tracing::info!(
+        message = "service started",
+        api_address = %api_listener.local_addr()?,
+        operations_address = %operations_listener.local_addr()?,
+    );
+    Ok((api_listener, operations_listener))
+}
+
+async fn store_pending_rotations(pending: Option<PendingRotations>, shutdown: &ShutdownToken) {
+    if let Some(pending) = pending
+        && shutdown.run_during_drain(pending.stored()).await.is_err()
+    {
+        tracing::warn!("stopping while refreshed sessions are not stored");
+    }
+}
 ===== src/compose.rs =====
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{Router, http::Method};
-use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
+use baukit_auth::{
+    AuthState, IdentityVerifier, ProviderVerifier, browser_session::PendingRotations,
+};
 use baukit_config::{BaukitConfig, Environment};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_http::{
@@ -383,6 +401,8 @@ pub struct ComposedApi {
     pub router: Router,
     /// Every route a late router serves, as `(method, path)`.
     pub late_routes: Vec<(Method, &'static str)>,
+    /// Refreshes whose new token is not stored yet. The binary waits for them on shutdown.
+    pub pending_rotations: Option<PendingRotations>,
 }
 
 /// Builds the public API with every layer the binary serves.
@@ -410,11 +430,13 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         (Method::GET, SECURITY_TXT_ROUTE),
         (Method::POST, CLIENT_TELEMETRY_ROUTE),
     ];
+    let mut pending_rotations = None;
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
         let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
-        if let Some(router) = sessions {
+        if let Some((router, pending)) = sessions {
             late.push(router);
+            pending_rotations = Some(pending);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
     }
@@ -449,6 +471,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     Ok(ComposedApi {
         router: finalize_with_options(api, http),
         late_routes,
+        pending_rotations,
     })
 }
 
@@ -476,7 +499,7 @@ async fn session_router<P: ApiPorts, V: IdentityVerifier>(
     http: &HttpOptions,
     rate_limit: &RateLimitOptions,
     rate_limit_store: Option<RedisRateLimitStore>,
-) -> Result<Option<Router>, Box<dyn Error>> {
+) -> Result<Option<(Router, PendingRotations)>, Box<dyn Error>> {
     let dependencies = BrowserSessionDependencies {
         issuer: &config.product.auth.issuer,
         http,
@@ -659,7 +682,8 @@ use std::{error::Error, time::Duration};
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, PendingRotations,
+    SessionTrace,
 };
 use baukit_auth::client_auth::ClientAuth;
 use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
@@ -802,11 +826,12 @@ pub struct BrowserSessionDependencies<'a> {
     pub startup_budget: Duration,
 }
 
-/// Builds `/auth/session/*`, or `None` when the product does not enable it.
+/// Builds `/auth/session/*` and the refreshes to wait for on shutdown, or `None` when the product
+/// does not enable it.
 pub async fn browser_session_router(
     settings: &BrowserSessionSettings,
     dependencies: BrowserSessionDependencies<'_>,
-) -> Result<Option<Router>, Box<dyn Error>> {
+) -> Result<Option<(Router, PendingRotations)>, Box<dyn Error>> {
     if !settings.enabled {
         return Ok(None);
     }
@@ -848,7 +873,8 @@ pub async fn browser_session_router(
     .await?
     .with_audit_events(audit)
     .with_trace(trace)?;
-    Ok(Some(browser_session::router(state)))
+    let pending = state.pending_rotations();
+    Ok(Some((browser_session::router(state), pending)))
 }
 
 fn rate_limiter(
