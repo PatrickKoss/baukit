@@ -15493,6 +15493,77 @@ it('has no serious or critical axe violations', async () => {
   );
 });
 
+=== 2273 web/src/sign-in/appearance.test.ts
+// @vitest-environment jsdom
+import { BrowserSessionClient } from '@baukit/auth-web';
+import type { ColorMode } from '@baukit/preferences-core';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { appearance, DEFAULT_APPEARANCE } from '../settings/appearance';
+import { createSignInPort } from './provider-client';
+
+const ISSUER = 'https://login.example.test/realms/product';
+
+/** The `state` that the provider, and so the theme of its sign-in page, receives. */
+async function sentState(createPort: typeof createSignInPort): Promise<string | null> {
+  const navigations: string[] = [];
+  const port = createPort(
+    'test provider',
+    () =>
+      new BrowserSessionClient(
+        {
+          apiBaseUrl: 'https://api.example.test',
+          issuer: ISSUER,
+          clientId: 'product-web',
+          redirectUri: 'https://app.example.test/',
+        },
+        {
+          fetch: () =>
+            Promise.resolve(
+              Response.json({
+                issuer: ISSUER,
+                authorization_endpoint: `${ISSUER}/auth`,
+                token_endpoint: `${ISSUER}/token`,
+              }),
+            ),
+          crypto: globalThis.crypto,
+          localStorage,
+          sessionStorage,
+          currentUrl: () => 'https://app.example.test/',
+          navigate: (url) => {
+            navigations.push(url);
+          },
+          replaceUrl: () => undefined,
+          now: () => Date.now(),
+        },
+      ),
+  );
+  await port.signIn();
+  return new URL(navigations[0] ?? '').searchParams.get('state');
+}
+
+afterEach(() => {
+  appearance.set(DEFAULT_APPEARANCE);
+});
+
+it.each<[ColorMode, RegExp]>([
+  ['light', /^ap1\.l\.[\da-f]{64}$/u],
+  ['dark', /^ap1\.d\.[\da-f]{64}$/u],
+  ['system', /^ap1\.s\.[\da-f]{64}$/u],
+])('opens the sign-in page in the %s mode of the app', async (mode, state) => {
+  appearance.set({ ...DEFAULT_APPEARANCE, mode });
+
+  await expect(sentState(createSignInPort)).resolves.toMatch(state);
+});
+
+it('opens the sign-in page of the next visit in the last used mode', async () => {
+  appearance.set({ ...DEFAULT_APPEARANCE, mode: 'dark' });
+  vi.resetModules();
+  const nextVisit = await import('./provider-client');
+
+  await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
+});
+
 === 1181 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
@@ -15517,16 +15588,24 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 2077 web/src/sign-in/provider-client.ts
+=== 2461 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import {
+  appearanceStateDecoration,
+  type ClearSessionOptions,
+  type LoginOptions,
+  type LogoutOptions,
+  type SessionExpiredEvent,
+} from '@baukit/auth-web';
 
+import { appearance } from '../settings/appearance';
 import type { SignInPort } from './port';
 
 /** The calls shared by the OIDC, Clerk and WorkOS browser clients. */
 export interface ProviderClient {
   hasSession(): boolean;
-  login(): Promise<void>;
+  /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take none. */
+  login(options?: Pick<LoginOptions, 'stateDecoration'>): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
@@ -15549,7 +15628,10 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: () => client().login(),
+    signIn: () => {
+      const { mode } = appearance.get();
+      return client().login({ stateDecoration: appearanceStateDecoration({ mode }) });
+    },
     signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
     accessToken,
     session: async () => {

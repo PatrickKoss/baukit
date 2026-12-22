@@ -155,10 +155,16 @@ Work through the parts in order. The numbers run through all of them.
     - Playwright: directly in `web/e2e/`.
 
     A change to a file there runs every test.
+
+    `baukit-format` and `baukit-lint-audit` now also check new files that Git does not track yet. Format them, or add
+    them to `.gitignore`.
 13. Strict backends with tests that change the PostgreSQL server itself, for example by creating a role: start that
     test with `PostgresTestOptions::new().with_own_container()`. A test that fails without the mutant now fails the
     `mutants` step. The step also fails when it tests no mutant twice in a row. Then run `make mutants-diff`, or
     raise `first_run` under `[quality.mutants_budget_seconds]` in `baukit.toml`.
+    A mutation run now also fails when the unmutated code does not build, for example because a private dependency
+    is not reachable. Entries in `.mutants/progress.json` from earlier releases no longer count, so the next run tests
+    those mutants again, and you do not need to delete the file.
 14. Mobile products with own QA settings, in `mobile/scripts/qa/local.sh`, flows and environment files:
     - Replace `MAESTRO_SHARD_ID` with `BAUKIT_QA_SHARD_ID`, from 1, or `BAUKIT_QA_SHARD_INDEX`, from 0. Maestro sets
       its own variable to 1 in every shard, so all shards take the same user. For one user per shard, use the
