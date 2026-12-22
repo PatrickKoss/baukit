@@ -39,6 +39,7 @@ use {{ context.app_crate }}_bin::auth_verifier;
 use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::connect_database;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::consent_store;
+use {{ context.app_crate }}_bin::end_background_work;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
@@ -346,9 +347,9 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
-    shutdown.run_during_drain(tasks.join()).await??;
-{% if context.auth_enabled %}    shutdown.run_during_drain(erasure_task).await???;
-    store_pending_rotations(api.pending_rotations, &shutdown).await;
+{% if context.auth_enabled %}    let stored = api.pending_rotations.map(PendingRotations::stored);
+    end_background_work(&shutdown, tasks, erasure_task, stored).await?;
+{% else %}    shutdown.run_during_drain(tasks.join()).await??;
 {% endif %}{% if context.platform and not context.auth_enabled %}    if let Some(erasure_reports) = erasure_reports {
         shutdown.run_during_drain(erasure_reports).await??;
     }
@@ -376,12 +377,3 @@ async fn bind_listeners(
     );
     Ok((api_listener, operations_listener))
 }
-{% if context.auth_enabled %}
-async fn store_pending_rotations(pending: Option<PendingRotations>, shutdown: &ShutdownToken) {
-    if let Some(pending) = pending
-        && shutdown.run_during_drain(pending.stored()).await.is_err()
-    {
-        tracing::warn!("stopping while refreshed sessions are not stored");
-    }
-}
-{% endif %}

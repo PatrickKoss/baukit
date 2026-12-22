@@ -70,6 +70,7 @@
 {% endif %}{% if context.quality_strict %}- `full-stack-e2e`, and `webkit-repeats` with `quality.webkit_config`, no longer take an old pass from the result cache after a change in any lane they start. The next full gate runs them, or the next `--tier release` run when `[quality.tiers] release_only` lists the step. Copy `scripts/gate_results.py` and `scripts/gate_results.test.py`.
 - The key of a step that ran on another host also holds what the `[quality.cache] opt_in_probes` print in your checkout. Before, a probe such as `git describe` found no repository on the host, so a new tag did not rerun the step. Copy `scripts/gate_results.py` and `scripts/gate_results.test.py`.
 - `--affected` also sees the old path of a moved file. Before, it saw only the new one: a source file moved from `backend/` to `docs/` selected no backend step, and one moved between crates selected only the crate it went to. Release-only steps follow the same rule. Copy `scripts/gate.py` and `scripts/gate.test.py`.
+- The strict gate builds the baukit CLI into its shared folder and then starts it with your own `CARGO_TARGET_DIR`, or without one. Before, the commands of `models/verify.toml` inherited the CLI's folder, so `model-traces` wrote your crates into `~/.cache/baukit/cli-target`, could fail there with `is not writeable`, and compiled what `backend/target` already had. Copy `scripts/quality-gate.sh` and the new `scripts/baukit_cli.py`. Remove a `CARGO_TARGET_DIR` you set in `models/verify.toml` only to work around this.
 {% endif %}
 ## [0.51.3] - 2026-12-20
 

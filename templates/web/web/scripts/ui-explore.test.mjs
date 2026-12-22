@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import {
   chmodSync,
@@ -21,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), 'ui-explore.mjs');
 const WAIT_MS = 20_000;
 const POLL_MS = 20;
+const PORTS_OUTSIDE_THE_EPHEMERAL_RANGE = [20_000, 30_000];
 
 const VITE = `
 import { writeFileSync } from 'node:fs';
@@ -89,12 +91,18 @@ afterEach(() => {
 });
 
 async function freePort() {
-  const server = createServer().listen(0, 'localhost');
-  await once(server, 'listening');
-  const { port } = server.address();
-  server.close();
-  await once(server, 'close');
-  return String(port);
+  for (;;) {
+    const port = randomInt(...PORTS_OUTSIDE_THE_EPHEMERAL_RANGE);
+    const server = createServer().listen(port, 'localhost');
+    const free = await once(server, 'listening').then(
+      () => true,
+      () => false,
+    );
+    if (!free) continue;
+    server.close();
+    await once(server, 'close');
+    return String(port);
+  }
 }
 
 async function start(env, args = []) {

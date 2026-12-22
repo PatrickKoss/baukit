@@ -14,7 +14,7 @@
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `FALSE`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Reserves /\ nextFam = "none"` -> `Reserves`
 \* Mutant: models/BffSessionFamily/BffSessionFamily.tla: `Proves == Min(age, 1)` -> `Proves == age`
-\* Synced: 8dcaeda8ee3385a40c9b6c1800bbc2d4d521b8ce
+\* Synced: 2ad6af0c11495abc0664d0c8ee0412af11d1c431
 (* One BFF session family, the IdP's refresh-token family with reuse
    detection, and an honest browser with several tabs sharing one cookie jar.
    See README.md for the mapping to baukit-auth browser_session. *)
@@ -32,13 +32,14 @@ CONSTANTS
     CommitFails,    \* the commit of a rotated token may fail and is retried
     ProcessDies,    \* the process may end before it stored a rotated token
     Window,         \* how many looks a challenge stands
-    Outages         \* how often the database goes away
+    Outages,        \* how often the database goes away
+    AnswerTicks     \* ticks of a reachable database that an owner needs to answer
 
 ASSUME Design \in {"current", "second_family", "one_recovery", "unreserved", "fixed"}
 ASSUME /\ ResponseLoss \in BOOLEAN /\ GraceCanLapse \in BOOLEAN
        /\ CapCanLapse \in BOOLEAN /\ CopiedCookies \in BOOLEAN
        /\ CommitFails \in BOOLEAN /\ ProcessDies \in BOOLEAN
-ASSUME Window \in Nat \ {0} /\ Outages \in Nat
+ASSUME Window \in Nat \ {0} /\ Outages \in Nat /\ AnswerTicks \in Nat \ {0}
 
 Rows == 1..MaxRows
 None == "none"
@@ -335,14 +336,14 @@ Answer ==
                    grants, ending, database>>
 
 \* Time passes while a challenge stands. An owner whose process lives answers
-\* within one tick in which the database is there without a break.
+\* within AnswerTicks in which the database is there without a break.
 \* trace: not observed (time is no step of the service)
 Tick ==
     /\ Challenged
     /\ age < Window
-    /\ ~away /\ pending \in Tabs => waited = 0
+    /\ ~away /\ pending \in Tabs => waited < AnswerTicks
     /\ age' = age + 1
-    /\ waited' = IF away THEN 0 ELSE 1
+    /\ waited' = IF away THEN 0 ELSE Min(waited + 1, AnswerTicks)
     /\ UNCHANGED <<lock, pc, idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
                    cookie, newTok, loggedOut, accessAfterRevoke, rotation,
                    grants, ending, window, database>>

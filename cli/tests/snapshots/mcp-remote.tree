@@ -98,11 +98,11 @@ d9c71c199c5930b2eb26bde1b2361e1aa685c45f6f636ec1d4b0e2f6487f01d4  backend/crates
 d2c0d0ccc2e4a20533bc73e4df19ef68a79b6cde05b6af24273e0eb12c64bd60  backend/crates/snapshot-app-api/src/export.rs
 6072970706df8a9827aca95e3cd9dc585f71d9c6a8eab35099a02cd04bfa21fe  backend/crates/snapshot-app-api/src/lib.rs
 479223b898e5ec9ea56386153ba5fab144f92dd846c8a12f0d840e34a6753c54  backend/crates/snapshot-app-bin/Cargo.toml
-486f9d0cda0cd8e0c46c7e5c53e29929a97b7fcfc0207785d9afd9fb8d153520  backend/crates/snapshot-app-bin/src/bin/api.rs
+eaf2445d625d7183f28e479e80649581d17d9b5760fb5bf3eb158775ce77069e  backend/crates/snapshot-app-bin/src/bin/api.rs
 4e1f5b22f5643ff76ccbf79a354fd8d92df87eab6d8335986583417067a9a4e6  backend/crates/snapshot-app-bin/src/bin/migrate.rs
 5c76cff169307e504f0eae77e32463a45fe8278b1af010034476bd859c0d0587  backend/crates/snapshot-app-bin/src/bin/openapi.rs
 23fac677fedb17a3fb8b96d14030d602e4938d59ccd378408f864cf8c0019ffb  backend/crates/snapshot-app-bin/src/bin/purge.rs
-f7813761aa0d4a508132ecb75240d3b69fb6a0d16dc63db540cf9af7871d3516  backend/crates/snapshot-app-bin/src/browser_session.rs
+0d4fbdbb7f3831dacc1b2632cdf0a10e0269a0aa3bd824f57fe783657363e8b0  backend/crates/snapshot-app-bin/src/browser_session.rs
 dc49ec2ba90a0a967741e3bcc8631fe36875e2d90c5a5b99386c0ba449483712  backend/crates/snapshot-app-bin/src/compose.rs
 0664f66bd9340a59492963e4e78374eb103f098c2291882ac1408c5d7b431f0a  backend/crates/snapshot-app-bin/src/config.rs
 5d11172e41d64ebfabaec60976477af83dd712f5b1af415fefe1e5a5cb314e8c  backend/crates/snapshot-app-bin/src/consent.rs
@@ -110,7 +110,7 @@ dc49ec2ba90a0a967741e3bcc8631fe36875e2d90c5a5b99386c0ba449483712  backend/crates
 22c84756b590ab49d7e7b3ecb23f1cf10bef140f14f16b7a3ef3ba61b3344cb0  backend/crates/snapshot-app-bin/src/flags.rs
 6e582e46ac5a990e7538783cdf6427673c841add4c91d1dbc696177b6323e879  backend/crates/snapshot-app-bin/src/identity.rs
 6ff3be38014bacee5c3b97340433440f18a51277e3aa9c052da7e7ecc39f9071  backend/crates/snapshot-app-bin/src/identity_readiness.rs
-9065dd12973cf2444342bad96f07cb8adeb03b6b6f2e55004d7975b71df5231e  backend/crates/snapshot-app-bin/src/lib.rs
+9755baa8f8ac4c0c77ce4208605331db48bafc4341de02cb3a7249c3e1ce4e83  backend/crates/snapshot-app-bin/src/lib.rs
 16a38da17f4b1242a98dd4919e0bf775dc59711cd712948cb0c26721f3b86812  backend/crates/snapshot-app-bin/src/maintenance.rs
 d52d88e92feed38f2e1ecdbe0464e24184c4e5504b526ef52d878bae7d0bdc46  backend/crates/snapshot-app-bin/src/memory.rs
 01b9afa37abc7e049efa46d4a094bb40dccfb48aa08456442d1806d9e59c15a1  backend/crates/snapshot-app-bin/src/probe.rs

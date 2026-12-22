@@ -14,7 +14,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use super::super::{
     idp::{IdpError, TokenSet},
     ring_tests::memory_keys,
-    store::{Backend, Claim, TimedRow},
+    store::{AnswerShare, Backend, Claim, TimedRow},
 };
 use super::*;
 
@@ -137,14 +137,22 @@ impl SessionStore for StubStore {
 
     type Answers = ();
 
-    async fn answer(&self, (): &mut (), _: &[Claim], _: &[Claim]) -> Result<bool, sqlx::Error> {
-        Ok(true)
+    fn answers(&self, _: AnswerShare) {}
+
+    async fn answer(
+        &self,
+        (): &mut (),
+        _: &[Claim],
+        _: &[Claim],
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        Ok(Vec::new())
     }
 
     async fn begin_bounded(
         &self,
         access: &SessionAccess,
         _: Backend,
+        _: Duration,
     ) -> Result<Self::Transaction, sqlx::Error> {
         self.begin(access).await
     }
@@ -220,6 +228,7 @@ async fn stub_service(
         redirect_uris: BTreeSet::from(["http://localhost:5173/callback".to_owned()]),
         idle_timeout: Duration::from_secs(600),
         absolute_timeout: Duration::from_secs(3_600),
+        idp_timeout: Duration::from_secs(10),
     };
     let (_, keys) = memory_keys().await.expect("keys");
     let store = StubStore { keys, locked };

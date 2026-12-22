@@ -51,15 +51,20 @@ const STORE_ANSWER_TIMEOUT: Duration = Duration::from_millis(7_500);
 /// How long one attempt may take. It gives its connection up then, because the database may never
 /// answer on it. The outcome of its commit is unknown, and the next attempt finds out.
 const STORE_ATTEMPT_LIMIT: Duration = Duration::from_secs(30);
+/// How long the database waits for the next statement of an attempt before it frees the locks.
+const STORE_IDLE_LIMIT: Duration = Duration::from_secs(10);
+/// How much longer than an IdP request it waits when one runs in the transaction. A fetch of the
+/// IdP's keys after that request may exceed it, and then another attempt stores the token.
+const IDP_IDLE_MARGIN: Duration = Duration::from_secs(5);
 /// How often, and how many times, a request looks again while another one's reservation stands.
 const RESERVATION_POLL: Duration = Duration::from_millis(25);
 const RESERVATION_POLLS: u32 = 40;
 /// How long an owner has to be silent while the database takes writes, until its reservation lapses.
 const CHALLENGE_WINDOW: SignedDuration = SignedDuration::from_secs(10);
 /// The most of the window that one look at the challenge takes away. The database may have been away
-/// for the rest of the time since the last look, and the owner could not answer then. The window
-/// takes seven looks, and an outage hides the answers from two of them, so two outages end no
-/// session.
+/// for the rest of the time since the last look, and the owner could not answer then. An owner
+/// answers within 1.3 seconds and one round with the database once that is back, so an outage hides
+/// the answers from two looks. The window takes seven, so two outages end no session.
 const LOOK_PROVES: SignedDuration = SignedDuration::from_millis(1_600);
 
 /// The head that a presented cookie rotates.
@@ -318,12 +323,14 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         self: &Arc<Self>,
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
+        let refreshing = self.owned.refreshing();
         let turn = self.limits.refresh().await?;
         let service = Arc::clone(self);
         let credential = credential.clone();
         let (reply, outcome) = oneshot::channel();
         let request = Span::current();
         let refresh = async move {
+            let _refreshing = refreshing;
             let unstored = service
                 .refresh_detached(&credential, turn, Reply(Some(reply)))
                 .instrument(request)
@@ -454,12 +461,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         backend: &Backend,
     ) -> Result<Step<S::Transaction, Rotated>, SessionError> {
         let successor = SessionCredential::generate(&self.random)?;
-        let (lapsed, rotation) = match self.reserve(turn, credential, &successor).await? {
+        let (lapsed, owning, rotation) = match self.reserve(turn, credential, &successor).await? {
             Step::Served(issued) => return Ok(Step::Served(issued)),
-            Step::Rotate(lapsed, rotation) => (lapsed, *rotation),
+            Step::Rotate((lapsed, owning), rotation) => (lapsed, owning, *rotation),
         };
-        let owning = self.owned.claim(&rotation.head, &successor);
-        self.answer_challenges();
         let held = self.hold(&rotation.head, &successor, Lapsed::GiveUp, backend);
         let held = timeout(STORE_ANSWER_TIMEOUT, held)
             .await
@@ -525,12 +530,14 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// It holds no connection while it waits for the reservation of another request. Past that
     /// wait it challenges the other request, so that the reservation of a dead process lapses. It
     /// returns a lapsed reservation that it replaced.
+    ///
+    /// This instance answers for the reservation from before its commit, whose answer may get lost.
     async fn reserve(
-        &self,
+        self: &Arc<Self>,
         turn: &mut Turn<'_>,
         credential: &SessionCredential,
         owner: &SessionCredential,
-    ) -> Result<Step<Option<Found>>, SessionError> {
+    ) -> Result<Step<(Option<Found>, Owning)>, SessionError> {
         let access = SessionAccess::Presented(credential.id);
         let mut polls = 0;
         loop {
@@ -560,8 +567,15 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                     Reservation::new(head, owner, now)
                         .put(&mut transaction)
                         .await?;
-                    transaction.commit().await?;
-                    return Ok(Step::Rotate(lapsed, rotation));
+                    let owning = self.owned.claim(head, owner);
+                    self.answer_challenges();
+                    if let Err(error) = transaction.commit().await {
+                        if lapsed.is_none() {
+                            owning.release();
+                        }
+                        return Err(error.into());
+                    }
+                    return Ok(Step::Rotate((lapsed, owning), rotation));
                 }
             }
             drop(transaction);
@@ -581,9 +595,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         backend: &Backend,
     ) -> Result<Held<S::Transaction>, SessionError> {
         let access = SessionAccess::Presented(head.id);
+        let idle = match lapsed {
+            Lapsed::GiveUp => self.settings.idp_timeout.saturating_add(IDP_IDLE_MARGIN),
+            Lapsed::TakeUnrotated => STORE_IDLE_LIMIT,
+        };
         let mut transaction = self
             .store
-            .begin_bounded(&access, Arc::clone(backend))
+            .begin_bounded(&access, Arc::clone(backend), idle)
             .await?;
         let head = match transaction.lock(head.id).await? {
             Some(head) if head.revoked_at.is_none() => head,

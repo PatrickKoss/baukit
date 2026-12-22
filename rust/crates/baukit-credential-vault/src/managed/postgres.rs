@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io, time::Duration};
 
 use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction, pool::PoolConnection};
+use tokio::time::timeout;
 
 use super::{
     DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, ManagedKeys, PassTime,
@@ -33,6 +34,23 @@ const REWRAP_SQL: &str =
 const ROOT_KEY_SINCE_SQL: &str = "UPDATE baukit_key_rings SET root_key_since = $2 WHERE ring = $1";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_data_keys WHERE ring = $1 AND version = $2 AND state = 'retiring'";
+
+/// How long a read of the keys waits for its answer. The network may have dropped the connection.
+const LOAD_LIMIT: Duration = Duration::from_secs(5);
+
+/// A connection that closes when its read ends without an answer, also by a limit of the caller.
+struct Reading {
+    connection: PoolConnection<Postgres>,
+    answered: bool,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.connection.close_on_drop();
+        }
+    }
+}
 
 type KeyColumns = (i32, String, Vec<u8>, SqlTimestamp);
 type RingColumns = (bool, SqlTimestamp);
@@ -128,8 +146,15 @@ impl KeyRingStore for PostgresKeyRingStore {
     type Step = PostgresKeyRingStep;
 
     async fn load(&self, ring: &RingName) -> Result<Vec<StoredKey>, ManagedKeyError> {
-        let mut connection = self.pool.acquire().await?;
-        load(&mut connection, ring).await
+        let mut reading = Reading {
+            connection: self.pool.acquire().await?,
+            answered: false,
+        };
+        let keys = timeout(LOAD_LIMIT, load(&mut reading.connection, ring))
+            .await
+            .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?;
+        reading.answered = true;
+        keys
     }
 
     async fn request_rotation(

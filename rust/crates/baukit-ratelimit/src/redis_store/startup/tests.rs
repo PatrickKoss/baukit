@@ -1,15 +1,7 @@
-use std::{
-    io,
-    net::{Ipv4Addr, SocketAddr},
-};
+use std::io;
 
-use baukit_test::start_redis;
-use tokio::{
-    io::copy_bidirectional,
-    net::{TcpSocket, TcpStream},
-    task::JoinHandle,
-    time::Instant,
-};
+use baukit_test::{RefusingPort, start_redis};
+use tokio::{io::copy_bidirectional, net::TcpStream, task::JoinHandle, time::Instant};
 
 use super::*;
 use crate::{Quota, RateLimitStore as _};
@@ -60,7 +52,7 @@ async fn invalid_url_fails_without_retrying() {
 
 #[tokio::test]
 async fn unreachable_redis_exhausts_the_budget() {
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let url = local_url(reserved.port());
     let error = RedisRateLimitStore::connect_with_backoff(&url, SHORT_BUDGET)
         .await
@@ -70,7 +62,7 @@ async fn unreachable_redis_exhausts_the_budget() {
 
 #[tokio::test]
 async fn unreachable_redis_starts_a_degraded_store() {
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let url = local_url(reserved.port());
     let store = RedisRateLimitStore::connect_or_degraded(&url, SHORT_BUDGET)
         .await
@@ -87,7 +79,7 @@ async fn unreachable_redis_starts_a_degraded_store() {
 #[tokio::test]
 #[ignore = "requires Docker Redis"]
 async fn connects_when_redis_starts_after_the_connect_began() {
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let started = Instant::now();
     let url = local_url(port);
@@ -111,7 +103,7 @@ async fn connects_when_redis_starts_after_the_connect_began() {
 #[tokio::test]
 #[ignore = "requires Docker Redis"]
 async fn degraded_store_recovers_when_redis_comes_back() {
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let store = RedisRateLimitStore::connect_or_degraded(&local_url(port), SHORT_BUDGET)
         .await
@@ -133,22 +125,6 @@ async fn degraded_store_recovers_when_redis_comes_back() {
     assert!(store.is_connected());
 }
 
-struct ReservedPort(TcpSocket);
-
-impl ReservedPort {
-    fn new() -> Self {
-        let socket = TcpSocket::new_v4().expect("socket");
-        socket
-            .bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .expect("bind");
-        Self(socket)
-    }
-
-    fn port(&self) -> u16 {
-        self.0.local_addr().expect("address").port()
-    }
-}
-
 fn local_url(port: u16) -> String {
     format!("redis://127.0.0.1:{port}")
 }
@@ -167,8 +143,8 @@ impl Drop for Proxy {
     }
 }
 
-fn forward(reserved: ReservedPort, url: &str) -> Proxy {
-    let listener = reserved.0.listen(1024).expect("listen");
+fn forward(reserved: RefusingPort, url: &str) -> Proxy {
+    let listener = reserved.listen().expect("listen");
     let target = target_address(url);
     Proxy(tokio::spawn(async move {
         while let Ok((mut inbound, _)) = listener.accept().await {

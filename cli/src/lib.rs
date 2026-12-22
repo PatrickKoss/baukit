@@ -120,6 +120,7 @@ const EXPECTED_COMMON_FILES: &[&str] = &[
 
 const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/quality-gate.sh",
+    "scripts/baukit_cli.py",
     "scripts/gate.py",
     "scripts/gate.test.py",
     "scripts/gate_admission.py",

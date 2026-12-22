@@ -312,6 +312,23 @@ async fn a_commit_that_went_through_despite_its_error_is_not_repeated() -> TestR
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_sign_in_that_cannot_read_the_previous_session_stores_nothing() -> TestResult {
+    let site = Site::in_memory().await?;
+    let cookie = site.sign_in(None).await?;
+    site.store.failing_reads.store(1, Ordering::SeqCst);
+
+    let again = request("exchange", Some(&cookie), Some(&exchange_body()))?;
+    let refused = send(&site.app, again).await?;
+
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(set_cookie(&refused), None);
+    assert_eq!(site.store.snapshot().await.len(), 1);
+    let (status, _) = site.refresh(&cookie).await?;
+    assert_eq!(status, StatusCode::OK, "the browser keeps its session");
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_rotated_token_outlives_a_database_outage() -> TestResult {
     for outage in [2, 60, 280] {
         let site = Site::in_memory().await?;

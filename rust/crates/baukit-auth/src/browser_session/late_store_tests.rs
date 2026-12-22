@@ -1,15 +1,23 @@
 //! Which connections the attempts to store a rotated token use, and what they leave behind.
 
+use std::sync::atomic::AtomicU64;
+
+use baukit_credential_vault::managed::PostgresKeyRingStore;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
 use super::{
-    super::{erasure::waiting_in, memory_store::SLOW_COMMIT},
+    super::{
+        super::{ring_tests, store::subject_key},
+        erasure::waiting_in,
+        memory_store::SLOW_COMMIT,
+    },
+    answers::{SWALLOWED, slow_link},
     *,
 };
 
 const POLL: Duration = Duration::from_millis(20);
 /// Longer than any wait that a test expects to end.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 fn in_use(pool: &PgPool) -> usize {
     (pool.size() as usize).saturating_sub(pool.num_idle())
@@ -194,6 +202,83 @@ async fn refreshes_that_wait_for_the_idp_do_not_delay_a_late_store() -> TestResu
     Ok(())
 }
 
+/// Every refresh turn but the one that the token needs waits for the IdP, and the token's commits
+/// fail for a while.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_late_store_leaves_a_connection_of_a_small_pool_to_others() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    for connections in 1..=5 {
+        let pool = pool_of(connections, postgres.connection_url()).await?;
+        let site = on_postgres(&pool).await?;
+        let cookie = site.sign_in(None).await?;
+        let other = site.sign_in(None).await?;
+        let before = successors(&pool).await?;
+        fail_postgres_commits(&pool, 6).await?;
+        let (status, _) = site.refresh(&cookie).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let held = if connections >= 3 {
+            site.idp.hold(Hold::Before);
+            let refreshing = site.start_refresh(&other);
+            site.idp.entered.notified().await;
+            Some(refreshing)
+        } else {
+            None
+        };
+
+        let mut longest = Duration::ZERO;
+        let started = std::time::Instant::now();
+        while successors(&pool).await? == before {
+            let asked = std::time::Instant::now();
+            drop(pool.acquire().await?);
+            longest = longest.max(asked.elapsed());
+            let waited = started.elapsed();
+            assert!(
+                waited < Duration::from_secs(15),
+                "{connections}: {waited:?}"
+            );
+            sleep(POLL).await;
+        }
+        assert!(
+            longest < Duration::from_secs(1),
+            "{connections}: {longest:?}"
+        );
+
+        if let Some(held) = held {
+            site.idp.released.notify_one();
+            assert_eq!(held.await??.0, StatusCode::OK);
+        }
+        assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_attempt_that_waits_for_a_lock_ends_on_the_server() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    site.sign_in(None).await?;
+    let head: Uuid = sqlx::query_scalar("SELECT id FROM baukit_auth_browser_sessions")
+        .fetch_one(&pool)
+        .await?;
+    let access = SessionAccess::Presented(head);
+    let _holder = site.store.begin(&access).await?;
+    let backend = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await?);
+
+    let attempt = site.store.begin_bounded(&access, backend, PATIENCE);
+
+    let ended = tokio::time::timeout(Duration::from_secs(6), attempt).await?;
+    assert!(ended.is_err(), "another transaction has the lock");
+    eventually("the server gave up", || async {
+        Ok(waiting_in(&pool).await? == 0)
+    })
+    .await
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_error_that_stays_gives_the_reservation_back() -> TestResult {
@@ -363,5 +448,322 @@ async fn an_erasure_between_the_reservation_and_the_idp_call_ends_the_refresh() 
         .fetch_one(&pool)
         .await?;
     assert_eq!(rows, 0);
+    Ok(())
+}
+
+async fn head(pool: &PgPool) -> Result<SessionAccess, TestError> {
+    let id = sqlx::query_scalar("SELECT id FROM baukit_auth_browser_sessions")
+        .fetch_one(pool)
+        .await?;
+    Ok(SessionAccess::Presented(id))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_transaction_that_nobody_continues_blocks_its_session_for_seconds_only() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let access = head(&pool).await?;
+    let abandoned = site.store.begin(&access).await?;
+
+    let refresh = tokio::time::timeout(Duration::from_secs(15), site.refresh(&cookie)).await;
+
+    let (status, newest) = refresh.map_err(|_| "the session stayed blocked")??;
+    assert_eq!(status, StatusCode::OK);
+    assert!(abandoned.commit().await.is_err());
+    assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_slow_idp_does_not_cost_the_refresh_its_transaction() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    site.idp.hold(Hold::Before);
+    let refreshing = site.start_refresh(&cookie);
+    site.idp.entered.notified().await;
+    if let Ok(mut sessions) = site.idp.sessions.lock() {
+        sessions.clear();
+    }
+
+    let eraser = pool.clone();
+    let erasing =
+        tokio::spawn(async move { erase_subject_browser_sessions(&eraser, SUBJECT).await });
+    sleep(Duration::from_secs(12)).await;
+    site.idp.released.notify_one();
+
+    assert_eq!(refreshing.await??.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(erasing.await??, 1, "the erasure waited for the refresh");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_session_transaction_leaves_no_idle_limit_on_its_connection() -> TestResult {
+    const LIMIT: &str = "SELECT concat(pg_backend_pid(), ' ',
+        current_setting('idle_in_transaction_session_timeout'), ' ', current_setting('lock_timeout'))";
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(1, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    site.sign_in(None).await?;
+    let access = head(&pool).await?;
+    sqlx::raw_sql("SET idle_in_transaction_session_timeout = '42s'; SET lock_timeout = '41s'")
+        .execute(&pool)
+        .await?;
+    let before: String = sqlx::query_scalar(LIMIT).fetch_one(&pool).await?;
+    assert!(before.ends_with(" 42s 41s"), "{before}");
+
+    site.store.begin(&access).await?.commit().await?;
+    let committed: String = sqlx::query_scalar(LIMIT).fetch_one(&pool).await?;
+    drop(site.store.begin(&access).await?);
+    let rolled_back: String = sqlx::query_scalar(LIMIT).fetch_one(&pool).await?;
+    let backend = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await?);
+    let bounded = site.store.begin_bounded(&access, backend, PATIENCE).await?;
+    bounded.commit().await?;
+    let bounded: String = sqlx::query_scalar(LIMIT).fetch_one(&pool).await?;
+    erase_subject_browser_sessions(&pool, SUBJECT).await?;
+    let erased: String = sqlx::query_scalar(LIMIT).fetch_one(&pool).await?;
+
+    for after in [committed, rolled_back, bounded, erased] {
+        assert_eq!(after, before);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_connection_that_the_idle_limit_ended_leaves_the_pool() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .test_before_acquire(false)
+        .connect(postgres.connection_url())
+        .await?;
+    let site = on_postgres(&pool).await?;
+    site.sign_in(None).await?;
+    let access = head(&pool).await?;
+    let committed = site.store.begin(&access).await?;
+    sleep(Duration::from_secs(12)).await;
+    assert!(committed.commit().await.is_err());
+    sqlx::query("SELECT 1").execute(&pool).await?;
+
+    let dropped = site.store.begin(&access).await?;
+    sleep(Duration::from_secs(12)).await;
+    drop(dropped);
+
+    sqlx::query("SELECT 1").execute(&pool).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn abandoned_requests_that_queue_for_a_session_give_up_together() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let access = head(&pool).await?;
+    let _abandoned = site.store.begin(&access).await?;
+    let mut queued = Vec::new();
+    for _ in 0..3 {
+        let (store, access) = (Arc::clone(&site.store), access.clone());
+        queued.push(tokio::spawn(async move {
+            let _abandoned = store.begin(&access).await;
+            std::future::pending::<()>().await;
+        }));
+    }
+    eventually("the requests wait", || async {
+        Ok(waiting_in(&pool).await? == 3)
+    })
+    .await?;
+
+    let served = tokio::time::timeout(Duration::from_secs(36), async {
+        loop {
+            match site.refresh(&cookie).await? {
+                (StatusCode::SERVICE_UNAVAILABLE, _) => {}
+                (status, newest) => return Ok::<_, TestError>((status, newest)),
+            }
+        }
+    })
+    .await;
+
+    let (status, newest) = served.map_err(|_| "each abandoned request blocked the session")??;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 2);
+    for request in queued {
+        request.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn requests_that_wait_too_long_for_the_lock_fail_and_keep_the_session() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let access = head(&pool).await?;
+    for path in ["refresh", "logout", "exchange"] {
+        let backend = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await?);
+        let holder = site.store.begin_bounded(&access, backend, PATIENCE).await?;
+        let body = exchange_body();
+        let body = (path == "exchange").then_some(&body);
+        let refused = send(&site.app, request(path, Some(&cookie), body)?);
+
+        let (refused, erased) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(refused, erase_subject_browser_sessions(&pool, SUBJECT))
+        })
+        .await?;
+
+        let refused = refused?;
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(set_cookie(&refused), None, "{path}");
+        let error = erased.err().ok_or("the erasure did not wait")?;
+        let code = error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code);
+        assert_eq!(code.as_deref(), Some("55P03"), "{path}");
+        holder.commit().await?;
+    }
+    assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
+    assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_sign_out_reads_the_keys_before_it_takes_its_connection() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let small = pool_of(1, postgres.connection_url()).await?;
+    let unread = ring_tests::keys(PostgresKeyRingStore::new(small.clone()))?;
+    let store = PostgresSessionStore::new(small, unread);
+    let restarted = Site::new(store, Arc::clone(&site.idp), Arc::clone(&site.clock))?;
+
+    restarted.logout(&cookie).await?;
+
+    assert!(site.idp.revoked("0-0"));
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM baukit_auth_browser_sessions")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_swallowed_read_of_the_keys_gives_its_place_back() -> TestResult {
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let site = on_postgres(&pool).await?;
+    let cookie = site.sign_in(None).await?;
+    let delay = Arc::new(AtomicU64::new(0));
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let linked = PgPoolOptions::new()
+        .max_connections(1)
+        .test_before_acquire(false)
+        .connect(&url)
+        .await?;
+    let unread = ring_tests::keys(PostgresKeyRingStore::new(linked.clone()))?;
+    let store = PostgresSessionStore::new(linked, unread);
+    let restarted = Site::new(store, Arc::clone(&site.idp), Arc::clone(&site.clock))?;
+
+    delay.store(SWALLOWED, Ordering::SeqCst);
+    let refused = tokio::time::timeout(PATIENCE, restarted.refresh(&cookie)).await??;
+    delay.store(0, Ordering::SeqCst);
+
+    assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+    let served = tokio::time::timeout(Duration::from_secs(20), restarted.refresh(&cookie)).await;
+    let (status, _) = served.map_err(|_| "the read kept its place in the pool")??;
+    assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
+/// Swallows the only connection of an instance while its request waits for the subject's lock, and
+/// returns the answer. The instance then has to serve the session, because its pool has room again.
+async fn swallowed<T, F>(call: impl FnOnce(PgPool, Router, String) -> F) -> Result<T, TestError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, TestError>> + Send + 'static,
+{
+    let migrations = migrations()?;
+    let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
+    let delay = Arc::new(AtomicU64::new(0));
+    let url = slow_link(postgres.connection_url(), Arc::clone(&delay)).await?;
+    let linked = pool_of(1, &url).await?;
+    let site = on_postgres(&linked).await?;
+    let cookie = site.sign_in(None).await?;
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(subject_key(SUBJECT))
+        .execute(&mut *holder)
+        .await?;
+    let calling = tokio::spawn(call(linked.clone(), site.app.clone(), cookie.clone()));
+    eventually("the request waits", || async {
+        Ok(waiting_in(&pool).await? == 1)
+    })
+    .await?;
+
+    delay.store(SWALLOWED, Ordering::SeqCst);
+    holder.commit().await?;
+    let answer = tokio::time::timeout(PATIENCE, calling).await;
+    delay.store(0, Ordering::SeqCst);
+
+    let answer = answer.map_err(|_| "the request waited for a dead connection")???;
+    let served = tokio::time::timeout(Duration::from_secs(20), site.refresh(&cookie)).await;
+    let (status, _) = served.map_err(|_| "the dead connection kept its place in the pool")??;
+    assert_eq!(status, StatusCode::OK);
+    Ok(answer)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_refresh_on_a_swallowed_connection_answers_and_frees_its_place() -> TestResult {
+    let (status, _) =
+        swallowed(|_, app, cookie| async move { refresh_on(&app, &cookie).await }).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_sign_out_on_a_swallowed_connection_answers_and_frees_its_place() -> TestResult {
+    let refused = swallowed(|_, app, cookie| async move {
+        send(&app, request("logout", Some(&cookie), None)?).await
+    })
+    .await?;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(set_cookie(&refused), None);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_erasure_on_a_swallowed_connection_fails_and_frees_its_place() -> TestResult {
+    let erased =
+        swallowed(
+            |pool, _, _| async move { Ok(erase_subject_browser_sessions(&pool, SUBJECT).await) },
+        )
+        .await?;
+    assert!(matches!(erased, Err(sqlx::Error::Io(_))), "{erased:?}");
     Ok(())
 }
