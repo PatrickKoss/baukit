@@ -218,7 +218,8 @@ while [ "$1" != --output ]; do shift; done
 mkdir -p "$2/mutants.out/log"
 echo 'error: mismatched types' > "$2/mutants.out/log/a.log"
 echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "Unviable",
-  "log_path": "log/a.log"}]}' > "$2/mutants.out/outcomes.json"
+  "log_path": "log/a.log", "phase_results": [{"phase": "Build", "argv": ["true"],
+  "process_status": {"Failure": 101}}]}]}' > "$2/mutants.out/outcomes.json"
 "#;
 
 #[test]
