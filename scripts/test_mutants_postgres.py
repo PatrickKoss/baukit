@@ -139,7 +139,9 @@ if arguments[0] == "nextest":
     turns = int(arguments[arguments.index("--stress-count") + 1]) if alone else 1
     named = re.findall(r"binary_id\\(=(\\S+)\\) & test\\(=(\\S+)\\)", " ".join(arguments))
     if alone:
-        (state / "named").write_text(json.dumps(named))
+        staged = state / f"staged-{os.getpid()}"
+        staged.write_text(json.dumps(named))
+        staged.replace(state / f"named-{os.getpid()}")
     with (state / "unmutated").open("a") as runs:
         url = os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL")
         tests = [test for _, test in named] if alone else "all"
@@ -152,9 +154,11 @@ if arguments[0] == "nextest":
     if (state / "unmutated-build-fails").exists():
         sys.exit(101)
     unstable = words("fails-without-a-mutant" if alone else "fails-next-to-others")
+    calls = [] if alone else [json.loads(call.read_text()) for call in state.glob("named-*")]
+    tests_run = named if alone else sorted({tuple(test) for call in calls for test in call})
     failing_turn = int((words("failing-turn") or [turns])[0]) if alone else 1
     for turn in range(1, turns + 1):
-        for binary, test in json.loads((state / "named").read_text()):
+        for binary, test in tests_run:
             word = "FAIL" if test in unstable and turn == failing_turn else "PASS"
             print(f"{word:>12} [   0.010s] [{turn}/{turns}] (1/1) {binary} {test}")
             if word == "FAIL" and turn == turns:
