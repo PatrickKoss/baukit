@@ -883,7 +883,7 @@ async fn a_connection_that_never_answers_leaves_the_pool() -> TestResult {
     let backend = Arc::new(Arc::clone(&backends).acquire_owned().await?);
 
     let access = SessionAccess::Presented(claim.id);
-    let mut transaction = store.begin_bounded(&access, backend).await?;
+    let mut transaction = store.begin_bounded(&access, backend, PATIENCE).await?;
     transaction.mark_presented(claim.id).await?;
     let other = pool_of(1, postgres.connection_url()).await?;
     let waits = eventually("the commit waits", || async {

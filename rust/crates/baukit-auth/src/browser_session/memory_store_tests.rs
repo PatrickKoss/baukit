@@ -210,6 +210,7 @@ impl SessionStore for MemoryStore {
         &self,
         access: &SessionAccess,
         backend: Backend,
+        _: Duration,
     ) -> Result<MemoryTransaction, sqlx::Error> {
         if take_one(&self.failing_holds) {
             return Err(sqlx::Error::PoolTimedOut);

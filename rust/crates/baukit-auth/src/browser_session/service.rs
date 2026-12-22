@@ -133,6 +133,8 @@ pub(crate) struct SessionSettings {
     pub(crate) redirect_uris: BTreeSet<String>,
     pub(crate) idle_timeout: Duration,
     pub(crate) absolute_timeout: Duration,
+    /// The limit of one IdP request.
+    pub(crate) idp_timeout: Duration,
 }
 
 impl SessionSettings {

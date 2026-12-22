@@ -220,6 +220,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             redirect_uris: config.redirect_uris,
             idle_timeout: config.idle_timeout,
             absolute_timeout: config.absolute_timeout,
+            idp_timeout: config.request_timeout,
         };
         Ok(Self {
             inner: Arc::new(StateInner {

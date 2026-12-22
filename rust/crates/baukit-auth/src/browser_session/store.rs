@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32, sync::Arc};
+use std::{fmt, num::NonZeroU32, sync::Arc, time::Duration};
 
 use baukit_core::{
     maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
@@ -9,7 +9,7 @@ use baukit_credential_vault::managed::{
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{Executor as _, PgExecutor, PgPool};
+use sqlx::{PgExecutor, PgPool};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -159,11 +159,13 @@ pub trait SessionStore: Send + Sync + 'static {
 
     /// Like [`Self::begin`], but the server ends the wait for the locks after a while. Dropping
     /// the transaction without `commit` frees its connection at once and does not wait for the
-    /// database, which may hold the locks for longer. The `backend` stays taken for as long.
+    /// database, which may hold the locks for longer. The `backend` stays taken for as long. The
+    /// server ends a transaction that waits longer than `idle` for its next statement.
     fn begin_bounded(
         &self,
         access: &SessionAccess,
         backend: Backend,
+        idle: Duration,
     ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 
     /// Like [`Self::begin`], but returns `None` instead of waiting for another transaction.
@@ -195,8 +197,9 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
         &self,
         access: &SessionAccess,
         backend: Backend,
+        idle: Duration,
     ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
-        S::begin_bounded(self, access, backend)
+        S::begin_bounded(self, access, backend, idle)
     }
 
     fn keys(&self) -> &ManagedKeys<Self::Keys> {
@@ -347,6 +350,7 @@ impl SessionStore for PostgresSessionStore {
         &self,
         access: &SessionAccess,
         backend: Backend,
+        idle: Duration,
     ) -> Result<PostgresSessionTransaction, sqlx::Error> {
         let mut open = PooledTransaction::given_up_on_drop(
             self.pool.acquire().await?,
@@ -354,9 +358,17 @@ impl SessionStore for PostgresSessionStore {
             SILENT_BACKEND,
         );
         open.begin().await?;
-        open.connection()?
-            .execute("SET LOCAL lock_timeout = '3s'")
-            .await?;
+        sqlx::query(
+            "SELECT set_config('lock_timeout', '3s', true),
+                 set_config('idle_in_transaction_session_timeout', $1, true)",
+        )
+        .bind(
+            i32::try_from(idle.as_millis())
+                .unwrap_or(i32::MAX)
+                .to_string(),
+        )
+        .execute(open.connection()?)
+        .await?;
         lock_sessions(open.connection()?, access).await?;
         Ok(self.opened(open))
     }

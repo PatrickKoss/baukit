@@ -8,6 +8,11 @@ use tracing::{Instrument as _, Span};
 /// that hangs or whose network is gone may stay for longer, and nothing tells.
 pub(super) const SILENT_BACKEND: Duration = Duration::from_mins(15);
 
+/// Begins a transaction that PostgreSQL ends once it waited 10 seconds for the next statement. When
+/// the network swallowed the connection, nothing else frees the locks. The setting ends with the
+/// transaction.
+pub(super) const BEGIN: &str = "BEGIN; SET LOCAL idle_in_transaction_session_timeout = '10s'";
+
 /// Counts a connection until the database is done with it, also after the pool forgot it.
 pub(in crate::browser_session) type Backend = Arc<OwnedSemaphorePermit>;
 
@@ -61,7 +66,7 @@ impl PooledTransaction {
     }
 
     pub(super) async fn begin(&mut self) -> Result<(), sqlx::Error> {
-        self.connection()?.execute("BEGIN").await.map(drop)
+        self.connection()?.execute(BEGIN).await.map(drop)
     }
 
     pub(super) fn connection(&mut self) -> Result<&mut PgConnection, sqlx::Error> {

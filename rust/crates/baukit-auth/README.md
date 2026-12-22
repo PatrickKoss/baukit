@@ -836,6 +836,12 @@ those. These cases can still sign a user out:
 - a network that drops several idle connections of the pool without a reset
 - a failover to an asynchronous replica that loses the reservation or the token
 
+A connection that the network drops in the middle of a transaction blocks its
+session for about 10 seconds, or for the IdP's request timeout plus 5 seconds
+(15 by default) during the IdP call. PostgreSQL then ends the transaction by a
+limit that the crate sets itself. Requests of the session wait until then, and
+get `503` once their turns are taken. Nobody is signed out by it.
+
 After a crash during the IdP call the session answers `503` to seven more
 requests. That takes about 105 seconds for a client that comes back every 15
 seconds. In an app that leaves the retry to the user it takes seven tries.

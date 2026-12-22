@@ -51,6 +51,11 @@ const STORE_ANSWER_TIMEOUT: Duration = Duration::from_millis(7_500);
 /// How long one attempt may take. It gives its connection up then, because the database may never
 /// answer on it. The outcome of its commit is unknown, and the next attempt finds out.
 const STORE_ATTEMPT_LIMIT: Duration = Duration::from_secs(30);
+/// How long the database waits for the next statement of an attempt before it frees the locks.
+const STORE_IDLE_LIMIT: Duration = Duration::from_secs(10);
+/// How much longer than an IdP request it waits when one runs in the transaction. A fetch of the
+/// IdP's keys after that request may exceed it, and then another attempt stores the token.
+const IDP_IDLE_MARGIN: Duration = Duration::from_secs(5);
 /// How often, and how many times, a request looks again while another one's reservation stands.
 const RESERVATION_POLL: Duration = Duration::from_millis(25);
 const RESERVATION_POLLS: u32 = 40;
@@ -590,9 +595,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         backend: &Backend,
     ) -> Result<Held<S::Transaction>, SessionError> {
         let access = SessionAccess::Presented(head.id);
+        let idle = match lapsed {
+            Lapsed::GiveUp => self.settings.idp_timeout.saturating_add(IDP_IDLE_MARGIN),
+            Lapsed::TakeUnrotated => STORE_IDLE_LIMIT,
+        };
         let mut transaction = self
             .store
-            .begin_bounded(&access, Arc::clone(backend))
+            .begin_bounded(&access, Arc::clone(backend), idle)
             .await?;
         let head = match transaction.lock(head.id).await? {
             Some(head) if head.revoked_at.is_none() => head,

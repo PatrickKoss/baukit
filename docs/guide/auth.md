@@ -214,6 +214,11 @@ Users still sign in again in these cases:
   hands them out one after the other. The owner needs a second for each.
 - A failover to an asynchronous replica loses the reservation or the stored token.
 
+When the network drops a connection in the middle of a transaction, the session is blocked for about 10
+seconds, or for the IdP's request timeout plus 5 seconds (15 by default) during the IdP call. PostgreSQL
+ends the transaction then, also when your pool sets no `idle_in_transaction_session_timeout`. Requests of
+the session wait until then or get `503`, and the user stays signed in.
+
 Give the pool of the API at least 2 connections. While tokens wait, the owner answers once a second. From 5
 connections on it keeps one of them for that, unless `with_max_concurrent_refreshes` leaves none to spare. In
 a smaller pool it borrows one, and a query of your product waits for a connection for a second at most. With a

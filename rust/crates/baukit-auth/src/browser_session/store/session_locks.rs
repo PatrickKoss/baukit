@@ -2,7 +2,7 @@ use aws_lc_rs::digest;
 use sqlx::{Connection as _, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::SessionAccess;
+use super::{SessionAccess, pooled_transaction::BEGIN};
 
 const SUBJECT_NAMESPACE: &str = "baukit_auth.browser_sessions.subject:";
 const FAMILY_NAMESPACE: &str = "baukit_auth.browser_sessions.family:";
@@ -126,7 +126,7 @@ impl SessionErasureTarget for &mut PgConnection {}
 
 impl sealed::Erase for &PgPool {
     async fn erase_subject(self, subject: &str) -> Result<u64, sqlx::Error> {
-        erase_and_commit(self.begin().await?, subject).await
+        erase_and_commit(self.begin_with(BEGIN).await?, subject).await
     }
 }
 
@@ -138,7 +138,7 @@ impl sealed::Erase for &mut PgConnection {
         if self.is_in_transaction() {
             return lock_and_erase(self, subject).await;
         }
-        erase_and_commit(self.begin().await?, subject).await
+        erase_and_commit(self.begin_with(BEGIN).await?, subject).await
     }
 }
 

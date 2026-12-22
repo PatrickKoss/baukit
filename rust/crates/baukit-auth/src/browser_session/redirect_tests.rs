@@ -32,6 +32,7 @@ fn settings(
         redirect_uris: config.redirect_uris,
         idle_timeout: Duration::from_secs(60),
         absolute_timeout: Duration::from_secs(120),
+        idp_timeout: Duration::from_secs(10),
     })
 }
 

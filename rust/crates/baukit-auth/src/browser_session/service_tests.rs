@@ -152,6 +152,7 @@ impl SessionStore for StubStore {
         &self,
         access: &SessionAccess,
         _: Backend,
+        _: Duration,
     ) -> Result<Self::Transaction, sqlx::Error> {
         self.begin(access).await
     }
@@ -227,6 +228,7 @@ async fn stub_service(
         redirect_uris: BTreeSet::from(["http://localhost:5173/callback".to_owned()]),
         idle_timeout: Duration::from_secs(600),
         absolute_timeout: Duration::from_secs(3_600),
+        idp_timeout: Duration::from_secs(10),
     };
     let (_, keys) = memory_keys().await.expect("keys");
     let store = StubStore { keys, locked };
