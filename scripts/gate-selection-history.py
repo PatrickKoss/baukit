@@ -68,7 +68,7 @@ def merges(ref: str, since: str, until: str | None) -> list[tuple[str, str]]:
 
 
 def changed_files(commit: str) -> list[str]:
-    return git("diff", "--name-only", f"{commit}^1", commit).splitlines()
+    return git("diff", "--name-only", "--no-renames", f"{commit}^1", commit).splitlines()
 
 
 def cause(reason: str, path: str) -> str:

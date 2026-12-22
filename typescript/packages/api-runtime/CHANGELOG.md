@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `trackNetworkConnectivity` counts only `isConnected: false` as offline. Before, `isInternetReachable: false` did too, but on Android that value is false whenever the system cannot reach its own probe hosts, also while your server answers. An unknown state is not offline either. `onReconnect` still runs when `isInternetReachable` goes from false to true on an open connection, now at most once per 30 seconds. A return within that time is reported at its end. A missing value after `false` no longer counts as a return.
 - With `sessionSubject`, a request is no longer sent, retried or replayed once another account is signed in. It fails with the code `account_changed`. Test for it with `isAccountChangedError`, show a translated text and load the data again. An unset subject means unknown, not another account. Without `sessionSubject` nothing changes and nothing is protected.
 - `onProfileErased` also runs when the token was renewed or its refresh was rejected before the answer arrived. It does not run once another account is signed in. The first profile request can miss the erasure when its token is renewed meanwhile. The next request reports it.
 

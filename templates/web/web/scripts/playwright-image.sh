@@ -5,6 +5,13 @@ set -eu
 
 image=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
 
+# A WebKit worker took up to 203 processes and threads on 16 CPUs and more on more CPUs. The limit
+# only stops a runaway, so each worker gets more than twice that.
+pids_base=256
+pids_per_worker=512
+# For a run whose worker count this script cannot tell.
+assumed_workers=8
+
 web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 root=$(dirname -- "$web")
 
@@ -32,16 +39,43 @@ memory_limit() {
   esac
 }
 
+# Prints the worker count of the run, or nothing when it is a percentage or left to the Playwright
+# config. --workers and -j win over E2E_WORKERS, as in Playwright.
+worker_count() {
+  count=${E2E_WORKERS:-}
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --workers=*) count=${1#--workers=} ;;
+      --workers | -j) count=${2:-} ;;
+      -j*) count=${1#-j} ;;
+    esac
+    shift
+  done
+  case "$count" in
+    '' | 0* | *[!0-9]*) ;;
+    *) echo "$count" ;;
+  esac
+}
+
 arguments=$#
+workers=$(worker_count "$@")
+pids_limit=$((pids_base + pids_per_worker * ${workers:-$assumed_workers}))
 user="$(id -u):$(id -g)"
+daemon=$(docker info --format '{% raw %}{{.NCPU}} {{json .SecurityOptions}}{% endraw %}')
 # Rootless Docker maps root in the container to the user who runs it; another user there could not
 # write the checkout.
-case "$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')" in
+case "$daemon" in
   *rootless*) user=0:0 ;;
 esac
-cpus="${BAUKIT_PLAYWRIGHT_CPUS:-${E2E_WORKERS:-2}}"
-set -- "$@" --rm --init --shm-size=512m --pids-limit=512 --cpus="$cpus" --network none --platform linux/amd64 \
-  --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
+cpus=${workers:-2}
+daemon_cpus=${daemon%% *}
+# Docker refuses to start a container with more CPUs than its host has.
+if [ "$cpus" -gt "$daemon_cpus" ]; then
+  cpus=$daemon_cpus
+fi
+cpus=${BAUKIT_PLAYWRIGHT_CPUS:-$cpus}
+set -- "$@" --rm --init --shm-size=512m --pids-limit="$pids_limit" --cpus="$cpus" --network none --platform linux/amd64 \
+  --user "$user" --env HOME=/tmp --env TINI_KILL_PROCESS_GROUP=1 --volume "$root:$root" --workdir "$web"
 if [ -n "${BAUKIT_DOCKER_CGROUP_PARENT:-}" ]; then
   set -- "$@" --cgroup-parent "$BAUKIT_DOCKER_CGROUP_PARENT"
 fi
@@ -58,7 +92,45 @@ if [ -n "$report" ]; then
   report_directory=$(CDPATH='' cd -- "$(dirname -- "$report")" && pwd)
   set -- "$@" --volume "$report_directory:$report_directory"
 fi
-set -- "$@" "$image" node node_modules/@playwright/test/cli.js
+# Runs in the container, because its pids.events is gone once it ends. The watcher reports while
+# Playwright still runs, since a run at the limit can hang, and it starts no process of its own
+# after the browsers. TINI_KILL_PROCESS_GROUP sends a signal to Playwright too, and the trap keeps
+# the shell alive for Playwright's status.
+run_playwright=$(
+  cat <<'CONTAINER'
+trap : INT TERM
+events=${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}/pids.events
+report_refusals() {
+  while read -r event times; do
+    if [ "$event" = max ] && [ "$times" -gt 0 ]; then
+      echo "playwright-image: the container reached its limit of $limit processes and threads, so browsers can fail or hang; run fewer workers with E2E_WORKERS or --workers" >&2
+      return 0
+    fi
+  done <"$events"
+  return 1
+}
+watch_refusals() {
+  exec {silence}<> <(:)
+  until report_refusals; do
+    read -rt 2 -u "$silence"
+  done
+  return 0
+}
+limit=$0
+if [ -r "$events" ]; then
+  watch_refusals &
+  watcher=$!
+fi
+node node_modules/@playwright/test/cli.js "$@"
+status=$?
+if [ -n "${watcher:-}" ]; then
+  kill "$watcher" 2>/dev/null
+  wait "$watcher" 2>/dev/null || report_refusals
+fi
+exit "$status"
+CONTAINER
+)
+set -- "$@" "$image" bash -c "$run_playwright" "$pids_limit"
 while [ "$arguments" -gt 0 ]; do
   set -- "$@" "$1"
   shift

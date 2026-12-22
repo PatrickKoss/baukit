@@ -105,7 +105,7 @@ jobs:
               return "true" if value else "false"
 
           rust = bool(steps & {"rust-tests", "suite-features", "rust-check", "rust-msrv", "examples-test"})
-          cli = bool(steps & {"cli-tests", "cli-policy-tests", "cli-check", "baukit-check", "template-duplicates"})
+          cli = bool(steps & {"cli-tests", "cli-policy-tests", "cli-check", "template-duplicates"})
           ts = bool(steps & {"ts-check", "ts-unused", "ts-duplicates", "package-dependencies", "ts-browser"})
           ts_browser = "ts-browser" in steps
           keycloak_browser = "keycloak-browser" in steps
@@ -596,6 +596,28 @@ jobs:
       - run: scripts/ci-gate.sh --step scripts-tests
       - run: scripts/ci-gate.sh --step scripts-slow-tests
 
+  baukit-check:
+    name: Baukit rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+          shared-key: cli
+          save-if: "false"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - run: scripts/ci-gate.sh --step baukit-check
+
   cli:
     name: Baukit CLI
     needs: plan
@@ -640,7 +662,6 @@ jobs:
           BAUKIT_BUILDX_BUILDER: baukit-docker-test
         run: scripts/ci-gate.sh --step cli-tests
       - run: scripts/ci-gate.sh --step cli-check
-      - run: scripts/ci-gate.sh --step baukit-check
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc

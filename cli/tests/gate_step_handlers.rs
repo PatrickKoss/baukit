@@ -31,8 +31,19 @@ fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
         .output()?)
 }
 
+fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
+    steps
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|fields| fields.first() == Some(&name))
+        .filter_map(|fields| fields.get(2).copied())
+        .flat_map(|after| after.split(','))
+        .any(|step| step == earlier || (step != "-" && runs_after(steps, step, earlier)))
+}
+
 #[test]
-fn every_listed_gate_step_has_a_handler() -> anyhow::Result<()> {
+fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() -> anyhow::Result<()>
+{
     let flavors: [(&[Component], Option<AuthProvider>); 3] = [
         (
             &[
@@ -70,7 +81,30 @@ fn every_listed_gate_step_has_a_handler() -> anyhow::Result<()> {
             );
         }
         assert!(steps.lines().any(|line| line.starts_with("android-boot ")));
+        for line in steps.lines().filter(|line| line.contains(" mobile ")) {
+            let name = line.split_whitespace().next().unwrap_or_default();
+            assert!(
+                name == "mobile-install" || runs_after(&steps, name, "mobile-install"),
+                "{components:?} {auth:?}: {name} can run before mobile-install"
+            );
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn a_products_own_mobile_install_runs_under_the_native_build_lock() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "step_mobile_install() {\n  if flock -n mobile/.qa/native-build.lock true; then\n    \
+         echo unlocked\n  else\n    echo locked\n  fi\n  count checked 1 install\n}\n",
+    )?;
+    let install = gate(&root, &["--step", "mobile-install"])?;
+    assert_eq!(install.status.code(), Some(0), "{install:?}");
+    let output = String::from_utf8(install.stdout)?;
+    assert!(output.lines().any(|line| line == "locked"), "{output}");
     Ok(())
 }
 

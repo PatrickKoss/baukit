@@ -664,7 +664,10 @@ done
         fs::read_to_string(root.join("backend/target/llvm-cov/lcov.info"))?,
         "TN:external-target\n"
     );
-    assert!(parent.path().join("external-target/llvm-cov").is_dir());
+    let external = fs::read_dir(parent.path().join("external-target"))?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(external, ["llvm-cov-target"]);
     Ok(())
 }
 

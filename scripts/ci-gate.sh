@@ -57,7 +57,7 @@ cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
-baukit-check cli cli-check selected -
+baukit-check cli cli-clippy always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
 fixture-ts-packages ts ts-install selected fixtures,native-android
@@ -274,6 +274,7 @@ step_media_grants() {
   count junit "$node_report"
 }
 step_scripts_tests() {
+  python3 scripts/list-proofs.py --check
   counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
@@ -290,8 +291,8 @@ step_rust_clippy() {
 step_rust_tests() {
   set --
   if [ "$gate_mode" = affected ]; then
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
+    for package in ${BAUKIT_GATE_RUST_PACKAGES:-all}; do
+      [ "$package" = all ] || set -- "$@" --package "$package"
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
@@ -334,7 +335,7 @@ kani_setup() {
 }
 step_kani() {
   python3 scripts/list-proofs.py --check
-  if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
+  if [ "$gate_mode" = affected ] && [ "${BAUKIT_GATE_RUST_PACKAGES:-all}" != all ]; then
     pkg_file=$(mktemp)
     printf '%s\n' "$BAUKIT_GATE_RUST_PACKAGES" | tr ' \t' '\n' >"$pkg_file"
     set --
@@ -763,7 +764,7 @@ case "${1:-}" in
     done
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
-      --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"
+      --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" "$@"
     ;;
   *)
     usage

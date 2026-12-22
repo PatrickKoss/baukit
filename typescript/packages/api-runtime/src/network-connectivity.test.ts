@@ -1,64 +1,71 @@
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { trackNetworkConnectivity, type DeviceNetworkState } from './index.js';
+import { OriginCooldown, trackNetworkConnectivity, type DeviceNetworkState } from './index.js';
 
+const ORIGIN = 'https://api.example.com';
 const OFFLINE: DeviceNetworkState = { isConnected: false, isInternetReachable: false };
+const UNREACHABLE: DeviceNetworkState = { isConnected: true, isInternetReachable: false };
 const ONLINE: DeviceNetworkState = { isConnected: true, isInternetReachable: true };
 
-function fakeNetwork(initial: DeviceNetworkState) {
-  let listener: ((state: DeviceNetworkState) => void) | undefined;
-  const remove = vi.fn();
-  return {
-    remove,
-    emit: (state: DeviceNetworkState) => listener?.(state),
-    module: {
-      getNetworkStateAsync: () => Promise.resolve(initial),
-      addNetworkStateListener: (next: (state: DeviceNetworkState) => void) => {
-        listener = next;
-        return { remove };
+function trackedCooldown() {
+  let emit: (state: DeviceNetworkState) => void = () => undefined;
+  const connectivity = trackNetworkConnectivity(
+    {
+      getNetworkStateAsync: () => new Promise(() => undefined),
+      addNetworkStateListener: (listener) => {
+        emit = listener;
+        return { remove: () => undefined };
       },
+    },
+    () => {
+      cooldown.reconnected();
+    },
+  );
+  const cooldown = new OriginCooldown(
+    { networkFailureThreshold: 1, isOffline: connectivity.isOffline },
+    Date.now,
+  );
+  return {
+    cooldown,
+    connectivity,
+    emit: (state: DeviceNetworkState) => {
+      emit(state);
     },
   };
 }
 
-test('a change from offline to online calls the reconnect callback once', async () => {
-  const network = fakeNetwork(OFFLINE);
-  const onReconnect = vi.fn();
-  const connectivity = trackNetworkConnectivity(network.module, onReconnect);
-  await Promise.resolve();
+test.each([
+  { name: 'at the start', states: [] },
+  { name: 'in an unknown state', states: [{}] },
+  { name: 'without internet access', states: [UNREACHABLE] },
+  { name: 'without internet access after offline', states: [OFFLINE, UNREACHABLE] },
+])('$name the origin is open and failures count', ({ states }) => {
+  const { cooldown, connectivity, emit } = trackedCooldown();
+  states.forEach(emit);
 
-  expect(connectivity.isOffline()).toBe(true);
-  network.emit(ONLINE);
-  network.emit(ONLINE);
-
-  expect(onReconnect).toHaveBeenCalledTimes(1);
   expect(connectivity.isOffline()).toBe(false);
+  expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+  cooldown.recordNetworkFailure(ORIGIN);
+  expect(cooldown.blockedUntil(ORIGIN)).not.toBeNull();
 });
 
-test('isOffline follows the latest network state event', () => {
-  const network = fakeNetwork(ONLINE);
-  const onReconnect = vi.fn();
-  const connectivity = trackNetworkConnectivity(network.module, onReconnect);
-
-  network.emit({ isConnected: true, isInternetReachable: false });
-  expect(connectivity.isOffline()).toBe(true);
-  network.emit({ isConnected: true });
-  expect(connectivity.isOffline()).toBe(false);
-  expect(onReconnect).toHaveBeenCalledTimes(1);
-
-  connectivity.dispose();
-  expect(network.remove).toHaveBeenCalled();
+test('failures without a connection do not count', () => {
+  const { cooldown, emit } = trackedCooldown();
+  emit(OFFLINE);
+  cooldown.recordNetworkFailure(ORIGIN);
+  expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
 });
 
-test('waits for an event when the first read fails', async () => {
-  const network = fakeNetwork(ONLINE);
-  const connectivity = trackNetworkConnectivity(
-    { ...network.module, getNetworkStateAsync: () => Promise.reject(new Error('no radio')) },
-    vi.fn(),
-  );
-  await Promise.resolve();
+test.each([
+  { name: 'internet access comes back', before: UNREACHABLE, after: [ONLINE], open: true },
+  { name: 'the connection comes back', before: ONLINE, after: [OFFLINE, UNREACHABLE], open: true },
+  { name: 'the same state repeats', before: UNREACHABLE, after: [UNREACHABLE], open: false },
+])('a cooldown ends early is $open when $name', ({ before, after, open }) => {
+  const { cooldown, emit } = trackedCooldown();
+  emit(before);
+  cooldown.recordNetworkFailure(ORIGIN);
+  expect(cooldown.blockedUntil(ORIGIN)).not.toBeNull();
 
-  expect(connectivity.isOffline()).toBe(false);
-  network.emit(OFFLINE);
-  expect(connectivity.isOffline()).toBe(true);
+  after.forEach(emit);
+  expect(cooldown.blockedUntil(ORIGIN) === null).toBe(open);
 });

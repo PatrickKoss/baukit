@@ -15,6 +15,7 @@
 - When a savepoint of a suite link function fails or its future is dropped, the caller's transaction stays open. Before, sqlx ended it, and later writes on the same transaction were stored one by one, also after `rollback()`. These functions need an open transaction and return a database error on an idle connection.
 - `PostgresSuiteEventOutbox` calls `SuiteIdentitySource::identity_in_transaction` once per link and call instead of once per event. All events that one call queues for a link carry the same subject.
 - A late `entitlements.changed` event no longer recreates the row of an erased subject when the cache is built with `PostgresEntitlementCache::with_erasure_fence(erasure_store)`. A product with accounts has to add this call. The entitlement subject must be the erased subject or be returned by `ProductErasure::further_subjects`.
+- A decimal with 16 or 17 digits keeps its exact value when an event payload is read from JSON or from the database. Before, a build without `baukit-test` could read it one step off.
 
 ## [0.51.3] - 2026-12-20
 

@@ -89,6 +89,26 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 
 `e2e/stack/session.spec.ts` covers the browser session against the real backend: a reload restores the session from the HttpOnly cookie, two tabs reloading together send one refresh, a reload with the API unreachable keeps the account, signing out in one tab signs out the other, Web Storage and IndexedDB never hold a token, a foreign origin gets no token by fetch, form post or forged `Origin`, and `/auth/session/*` answers with `Cache-Control: no-store` and `nosniff`. Baukit's fixture gate runs these specs in a disposable Compose project with no host ports.
 
+### Write a page test that starts signed in
+
+Import `test` from `e2e/stack/signed-in.ts` instead of `@playwright/test`. Before each test it signs a new user in through `page`, and `user.subject` is their subject:
+
+```ts
+import { expect } from '@playwright/test';
+
+import { signedIn } from './session';
+import { test } from './signed-in';
+
+test('a reload keeps the user', async ({ page, user }) => {
+  await page.reload();
+  await expect(signedIn(page, user)).toBeVisible();
+});
+```
+
+Every test has its own account, so it starts without data and may sign out or delete the account. The sign-in adds about 0.3 seconds to a test. Don't save the browser state of one test and start others from it. Each page load replaces the session cookie, and the API ends the session when an old cookie comes back. A product with many tests can share an account on its own, for example with one user per worker who signs in for each test.
+
+Global setup signs one user in before the first spec, so a run without a reachable Keycloak or API fails there.
+
 ### Check the backend's traces against the models
 
 Global teardown checks the TLA+ traces the backend wrote during the run when `E2E_TRACE_DIR` is set. Start the API from the Compose `trace` profile, which builds it with `BAUKIT_TRACE_VALIDATION=1` and writes to `.traces/` in the product root, then point the specs at that directory:

@@ -8,6 +8,7 @@ import textwrap
 import threading
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -75,7 +76,9 @@ class Repository:
         self.git("add", "-A")
         self.git("commit", "-qm", "change")
 
-    def request(self, settings=None, environment=None, no_cache=False, prober=None):
+    def request(
+        self, settings=None, environment=None, no_cache=False, prober=None, emulator_steps=()
+    ):
         machinery = results.Machinery(self.root / "settings.toml", ())
         environment = {"XDG_CACHE_HOME": str(self.root / "cache"), **(environment or {})}
         return results.CacheRequest(
@@ -86,6 +89,7 @@ class Repository:
             environment,
             no_cache,
             prober or (lambda command: f"0:{command} 1.0"),
+            frozenset(emulator_steps),
         )
 
     def open(self, clock=None, **request):
@@ -245,6 +249,24 @@ class KeyTests(unittest.TestCase):
         changed = {name for name in before if before[name] != after[name]}
         self.assertEqual(changed, {"lint"})
 
+    def test_an_opt_in_probe_of_the_checkout_keys_a_pass_on_another_host(self):
+        cache = {
+            "probes": {"release": "git rev-list -n 1 v1"},
+            "opt_in_probes": ["release"],
+            "step_probes": {"lint": ["release"]},
+        }
+        settings = {"quality": {"cache": cache}}
+
+        def host_key(tag_commit):
+            opened, _ = self.repository.open(
+                settings=settings, prober=lambda command: f"0:{tag_commit}"
+            )
+            opened.add_host("builder", ["lint"], {"release": results.ABSENT}, "")
+            return opened.run_key("lint", ["builder"])
+
+        self.assertEqual(host_key("aaa"), host_key("aaa"))
+        self.assertNotEqual(host_key("aaa"), host_key("bbb"))
+
     def test_an_opt_in_probe_does_not_run_when_no_planned_step_names_it(self):
         calls = []
 
@@ -273,9 +295,17 @@ class KeyTests(unittest.TestCase):
             "BAUKIT_GATE_LOG_DIR": "/x",
             "BAUKIT_QA_DEVICE_OWNER_PID": "4242",
             "BAUKIT_GATE_RUN_ID": "0f3c",
+            "BAUKIT_GATE_STEP": "android-build",
             "CARGO_HOME": "/y",
         }
         self.assertEqual(self.repository.keys(), self.repository.keys(environment=environment))
+
+    def test_emulator_settings_key_only_the_emulator_steps(self):
+        before = self.repository.keys(emulator_steps=["playwright"])
+        after = self.repository.keys(
+            emulator_steps=["playwright"], environment={"BAUKIT_QA_ANDROID_EMULATORS": "1"}
+        )
+        self.assertEqual({name for name in before if before[name] != after[name]}, {"playwright"})
 
     def test_runs_requested_at_different_times_share_the_keys(self):
         first = self.repository.keys(environment={"BAUKIT_GATE_REQUESTED_AT": "1000"})
@@ -295,6 +325,43 @@ class KeyTests(unittest.TestCase):
         self.repository.commit()
         scope = results.run_scope({}, self.repository.git)
         self.assertIn(f"BAUKIT_GATE_BASE={root}", scope)
+
+    def test_a_step_that_starts_the_product_keys_on_all_of_its_code(self):
+        def inputs(name, tokens, settings=None):
+            classes = {
+                "docs/a.md": frozenset(),
+                "backend/Dockerfile": frozenset({"images"}),
+                "backend/lib.rs": frozenset({"backend"}),
+                "web/app.ts": frozenset({"web"}),
+                "web/e2e/a.spec.ts": frozenset({"web-e2e"}),
+                "mobile/app.ts": frozenset({"mobile"}),
+                "deploy/values.yaml": frozenset({"deploy-values", "deploy-config"}),
+            }
+            spec = results.StepSpec(name, "selected", frozenset(tokens))
+            return results.step_inputs(spec, classes, results.started_products(settings or {}))
+
+        backend, web = ["backend/lib.rs"], ["web/app.ts", "web/e2e/a.spec.ts"]
+        image, mobile, deploy = ["backend/Dockerfile"], ["mobile/app.ts"], ["deploy/values.yaml"]
+        self.assertEqual(inputs("android-e2e", {"mobile"}), [*backend, *mobile])
+        self.assertEqual(
+            inputs("full-stack-e2e", {"stack"}), [*image, *backend, *deploy, *mobile, *web]
+        )
+        stack = {"quality": {"webkit_config": "e2e/playwright.stack.config.ts"}}
+        tokens = {"web", "web-e2e"}
+        self.assertEqual(inputs("webkit-repeats", tokens, stack), [*image, *backend, *deploy, *web])
+        self.assertEqual(inputs("webkit-repeats", tokens), web)
+        self.assertEqual(inputs("playwright", tokens, stack), web)
+
+    def test_a_new_release_tag_changes_only_the_contract_comparison(self):
+        contract = results.StepSpec("contract-breaking", "always", frozenset({"fast"}))
+        with unittest.mock.patch.object(sys.modules[__name__], "STEPS", [*STEPS, contract]):
+            before = self.repository.keys()
+            self.repository.git("tag", "v1.0.0")
+            released = self.repository.keys()
+            self.repository.git("tag", "unrelated")
+            self.assertEqual(self.repository.keys(), released)
+        changed = {name for name in before if before[name] != released[name]}
+        self.assertEqual(changed, {"contract-breaking"})
 
     def test_never_steps_get_no_key(self):
         settings = {"quality": {"cache": {"never": ["rust-tests"]}}}
@@ -475,6 +542,30 @@ class ProviderTests(unittest.TestCase):
         after = {"install": (), "check": ("install",)}
         cached = results.cached_steps(self.FakeCache({"install", "check"}), after)
         self.assertEqual(set(cached), {"install", "check"})
+
+    def cached_with(self, playwright, after=None):
+        """The cached passes when webkit-repeats passed because playwright ran its tests."""
+        after = after or {"build": (), "playwright": ("build",), "webkit-repeats": ("playwright",)}
+        counts = {
+            "build": results.StepCounts(1, 0, ""),
+            "playwright": playwright,
+            "webkit-repeats": results.StepCounts(0, 0, "", covered_by="playwright"),
+        }
+        passes = {
+            name: results.Entry(name, "k", "abc", 0.0, 1, "log", found)
+            for name, found in counts.items()
+            if found is not None
+        }
+        cache = self.FakeCache(())
+        cache.lookup = passes.get
+        return set(results.cached_steps(cache, after))
+
+    def test_a_pass_through_another_step_counts_only_with_that_step(self):
+        ran = results.StepCounts(20, 0, "", covered=12)
+        self.assertEqual(self.cached_with(ran), {"build", "playwright", "webkit-repeats"})
+        self.assertEqual(self.cached_with(None), set())
+        self.assertEqual(self.cached_with(results.StepCounts(8, 0, "")), set())
+        self.assertEqual(self.cached_with(ran, {"webkit-repeats": ("playwright",)}), set())
 
 
 class SettingsTests(unittest.TestCase):

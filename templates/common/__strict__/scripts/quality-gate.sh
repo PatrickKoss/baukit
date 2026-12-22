@@ -187,6 +187,19 @@ has_token() {
   return 1
 }
 
+# Prints the files under these pathspecs that differ from the base of an affected run.
+changed_since_base() {
+  git diff --name-only --merge-base "$BAUKIT_GATE_BASE" -- "$@" \
+    && git ls-files --others --exclude-standard -- "$@"
+}
+
+# Prints the files under a folder, without Markdown, that the base has and this tree doesn't.
+# Jest and Vitest look for the tests that import a changed file and find none for a deleted one.
+deleted_since_base() {
+  git diff --name-only --no-renames --diff-filter=D --merge-base "$BAUKIT_GATE_BASE" \
+    -- "$1" ":(exclude,glob)$1/**/*.md"
+}
+
 list_steps() {
   cat <<'STEPS'
 {% if context.backend %}openapi fast - always -
@@ -222,12 +235,12 @@ images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
 web-lint web web-build always -
-web-unit web web-lint selected -
+web-unit web web-lint selected web-e2e
 {% if not context.backend %}model-traces web web-unit{% if context.mobile %},mobile-install{% endif %} selected models
 {% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
-webkit-repeats web playwright selected -
+webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
 mobile-lint mobile mobile-typecheck always -
@@ -273,6 +286,7 @@ step_scripts_tests() {
     scripts/gate_sched.test.py \
     scripts/gate_host.test.py \
     scripts/gate_main_branch.test.py \
+    scripts/gate_keeper.test.py \
     scripts/gate_locks.test.py \
     scripts/gate_results.test.py \
     scripts/gate_remote.test.py \
@@ -565,13 +579,15 @@ step_rust_tests() {
   nextest_threads=${NEXTEST_TEST_THREADS:-$(manifest_value gate.nextest-threads 8)}
   use_nextest_report
   if [ "$gate_mode" = affected ]; then
-    set --
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
-    done
-    if [ "$#" -eq 0 ]; then
-      set -- --workspace
-    fi
+    case "${BAUKIT_GATE_RUST_PACKAGES:-all}" in
+      all | none) set -- --workspace ;;
+      *)
+        set --
+        for package in $BAUKIT_GATE_RUST_PACKAGES; do
+          set -- "$@" --package "$package"
+        done
+        ;;
+    esac
     cargo nextest run --manifest-path backend/Cargo.toml "$@" --all-targets --no-run
     start_test_postgres
     start_test_redis
@@ -582,6 +598,8 @@ step_rust_tests() {
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
+  CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/backend/target}/llvm-cov-target
+  export CARGO_TARGET_DIR
   coverage_env=$(cargo llvm-cov show-env --manifest-path backend/Cargo.toml --sh)
   eval "$coverage_env"
   cargo llvm-cov clean --workspace --manifest-path backend/Cargo.toml
@@ -595,7 +613,7 @@ step_rust_tests() {
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/'
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
-    --ignore-filename-regex 'src/bin/' --html
+    --ignore-filename-regex 'src/bin/' --html --output-dir backend/target/llvm-cov
   mkdir -p backend/target/llvm-cov
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --lcov \
@@ -762,13 +780,9 @@ verify_kani_crate() {
 step_kani() {
   set --
   for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ]; then
-      case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
-        *" $crate "*) ;;
-        *) continue ;;
-      esac
-    fi
-    set -- "$@" "$crate"
+    case " ${BAUKIT_GATE_RUST_PACKAGES:-all} " in
+      " all " | *" $crate "*) set -- "$@" "$crate" ;;
+    esac
   done
   if [ "$#" -eq 0 ]; then
     echo "quality gate: no crate to verify with kani"
@@ -928,6 +942,13 @@ step_web_unit() {
   vitest_report=$gate_log_dir/counts/vitest.xml
   rm -f "$vitest_report"
   if [ "$gate_mode" = affected ]; then
+    web_deleted=$(deleted_since_base web)
+    if [ -n "$web_deleted" ]; then
+      corepack "$pnpm_package" --dir web exec vitest run \
+        --reporter=default --reporter=junit --outputFile.junit="$vitest_report"
+      count junit "$vitest_report"
+      return
+    fi
     corepack "$pnpm_package" --dir web exec vitest run --changed "$BAUKIT_GATE_BASE" --passWithNoTests \
       --reporter=default --reporter=junit --outputFile.junit="$vitest_report"
     count --or-empty "no unit test depends on the change" junit "$vitest_report"
@@ -997,11 +1018,19 @@ run_playwright_shard() {
   count playwright-shard "$shard_list" "$playwright_report"
 }
 
+webkit_critical_projects=webkit-desktop-critical,mobile-safari-critical
+
 step_playwright() {
+  covers_repeats=false
+  narrowed=false
   set -- --config e2e/playwright.config.ts \
     --project=desktop-chromium --project=mobile-chrome \
     --project=webkit-desktop --project=mobile-safari
   if [ "$gate_mode" = affected ] && ! has_token web; then
+    playwright_setup=$(changed_since_base ':(glob)web/e2e/*')
+    [ -n "$playwright_setup" ] || narrowed=true
+  fi
+  if [ "$narrowed" = true ]; then
     grep=$(printf '%s\n' "${BAUKIT_GATE_TOKENS:-}" | tr -s ' ' '\n' | sed -n 's/^playwright:\(@.*\)$/\1/p' | paste -sd '|' -)
     if has_token web-e2e || [ -z "$grep" ]; then
       set -- "$@" --only-changed="$BAUKIT_GATE_BASE"
@@ -1013,13 +1042,14 @@ step_playwright() {
     webkit_config=$(manifest_value quality.webkit_config "")
     critical=$(critical_paths)
     if [ "$webkit_repeats" -gt 0 ] && [ -n "$critical" ]; then
-      if [ -z "$webkit_config" ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+      if [ -z "$webkit_config" ] && [ "$webkit_repeats" -gt 1 ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+        covers_repeats=true
         E2E_WEBKIT_REPEAT_EACH=$webkit_repeats
         E2E_WEBKIT_CRITICAL_PATHS=$(printf '%s\n' "$critical" | paste -sd ',' -)
         export E2E_WEBKIT_REPEAT_EACH E2E_WEBKIT_CRITICAL_PATHS
-        if [ "$webkit_repeats" -gt 1 ]; then
-          set -- "$@" --project=webkit-desktop-critical --project=mobile-safari-critical
-        fi
+        for project in $(echo "$webkit_critical_projects" | tr ',' ' '); do
+          set -- "$@" --project="$project"
+        done
       else
         E2E_WEBKIT_SKIP=$(printf '%s\n' "$critical" | paste -sd ',' -)
         export E2E_WEBKIT_SKIP
@@ -1032,15 +1062,22 @@ step_playwright() {
   else
     playwright_test "$@" --reporter=line,html,json
   fi
-  if [ "$gate_mode" = affected ] && ! has_token web; then
+  if [ "$narrowed" = true ]; then
     count --or-empty "no spec depends on the change" playwright "$playwright_report"
   else
     count playwright "$playwright_report"
   fi
-  if [ -d web/e2e/screenshots ] && { [ "$gate_mode" != affected ] || has_token web || has_token web-e2e; }; then
+  if [ -d web/e2e/screenshots ] && { [ "$narrowed" = false ] || has_token web-e2e; }; then
     case ${BAUKIT_GATE_SHARD:-1/1} in
       1/*) sh web/scripts/screenshots.sh ;;
     esac
+  fi
+  if [ "$covers_repeats" = true ]; then
+    set --
+    for critical_path in $critical; do
+      set -- "$@" "$critical_path"
+    done
+    count playwright-covered "$playwright_report" "$webkit_critical_projects" "$@"
   fi
 }
 
@@ -1053,21 +1090,17 @@ step_webkit_repeats() {
   fi
   webkit_config=$(manifest_value quality.webkit_config "")
   webkit_repeats=$(manifest_value quality.webkit_repeats)
-  if [ -z "$webkit_config" ] && [ "$webkit_repeats" -gt 0 ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
-    case " ${BAUKIT_GATE_STEPS:-} " in
-      *" playwright "*)
-        if [ "$gate_mode" != affected ] || has_token web; then
-          echo "quality gate: webkit-repeats already ran in playwright with repeatEach"
-          count empty "already ran in playwright with repeatEach"
-          return
-        fi
-        ;;
-    esac
-  fi
   set --
   for critical_path in $critical; do
     set -- "$@" "$critical_path"
   done
+  if [ -z "$webkit_config" ] && covered=$(python3 scripts/gate_counts.py find-covered \
+    "$gate_log_dir/counts/playwright" "$webkit_repeats" "$webkit_critical_projects" "$@"); then
+    echo "quality gate: playwright already ran the critical paths on WebKit, $covered tests with $webkit_repeats repeats"
+    count empty "playwright ran them, $covered tests with $webkit_repeats repeats"
+    count covered-by playwright
+    return
+  fi
   set -- "$@" --project=webkit-desktop --project=mobile-safari \
     --repeat-each "$webkit_repeats" --reporter=line,html,json
   use_playwright_report webkit-repeats
@@ -1085,6 +1118,14 @@ step_webkit_repeats() {
   count playwright "$playwright_report"
 }
 {% endif %}{% if context.mobile %}
+# An install can delete files that a native build outside the gate needs. The lock is taken around the
+# step, so a product's own step_mobile_install runs under it too.
+take_native_build_lock() {
+  mkdir -p mobile/.qa
+  exec 8>>mobile/.qa/native-build.lock
+  python3 mobile/scripts/qa/android-host-lock.py lock 8 mobile/.qa/native-build.lock 3600
+}
+
 step_mobile_install() {
   corepack "$pnpm_package" --dir mobile install --frozen-lockfile
   count uncounted "installs the dependencies"
@@ -1141,6 +1182,15 @@ step_mobile_unit() {
   jest_report=$gate_log_dir/counts/jest.json
   rm -f "$jest_report"
   if [ "$gate_mode" = affected ]; then
+    jest_setup=$(changed_since_base ':(glob)mobile/*' ':(glob)mobile/src/test/**' \
+      ':(glob)mobile/**/__mocks__/**' ':(exclude,glob)mobile/*.md' \
+      && deleted_since_base mobile)
+    if [ -n "$jest_setup" ]; then
+      corepack "$pnpm_package" --dir mobile exec jest \
+        --maxWorkers="$workers" --json --outputFile="$jest_report"
+      count jest "$jest_report"
+      return
+    fi
     corepack "$pnpm_package" --dir mobile exec jest --changedSince="$BAUKIT_GATE_BASE" \
       --maxWorkers="$workers" --passWithNoTests --json --outputFile="$jest_report"
     count --or-empty "no unit test depends on the change" jest "$jest_report"
@@ -1169,7 +1219,7 @@ step_mobile_service_worker() {
 }
 
 {% endif %}step_ios_check() {
-  CI=1 corepack "$pnpm_package" --dir mobile exec expo prebuild --clean --platform ios
+  CI=1 corepack "$pnpm_package" --dir mobile exec expo prebuild --clean --platform ios --no-install
   CI=1 corepack "$pnpm_package" --dir mobile exec expo export --platform ios --output-dir dist/ios-check --max-workers "$workers"
   count uncounted "generates the iOS project and exports its bundle"
 }
@@ -1261,7 +1311,11 @@ case "${1:-}" in
       exit 2
     }
     uncached_step_note "$2"
-    run_counted_step "$2"
+    BAUKIT_GATE_STEP=$2
+    pnpm_config_verify_deps_before_run=error
+    export BAUKIT_GATE_STEP pnpm_config_verify_deps_before_run
+{% if context.mobile %}    [ "$2" != mobile-install ] || take_native_build_lock
+{% endif %}    run_counted_step "$2"
     ;;
   "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
