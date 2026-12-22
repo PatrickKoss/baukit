@@ -2,6 +2,7 @@
 \* M-01: the pull cut and cursor of one sync pass.
 \* Guards: rust/crates/baukit-sync/src/pull.rs
 \* Mutant: models/SyncPull/SyncPull.tla: `Cuts : KeyLe(k, o)` -> `Cuts : KeyLe(o, k)`
+\* Omits: rust/crates/baukit-sync/src/revision.rs::ensure_owner (creates the counter at 0, where the model starts, and leaves an existing one alone)
 \* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* Paged sync pull against concurrent writers and tombstone purge.
    See README.md for the mapping to baukit-sync. *)
