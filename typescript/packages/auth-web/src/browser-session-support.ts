@@ -173,12 +173,6 @@ function readText(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-/** The localStorage key under which a client with this `storageKeyPrefix` keeps its {@link AccountHint}. */
-export function accountHintKey(storageKeyPrefix: string): string {
-  return `${storageKeyPrefix}:account`;
-}
-
-/** Reads a stored {@link AccountHint}, `undefined` when it is missing or has another shape. */
 export function readAccountHint(raw: string | null): AccountHint | undefined {
   if (raw === null) {
     return undefined;

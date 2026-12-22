@@ -1,4 +1,4 @@
-import { accountHintKey, readAccountHint, type AccountHint } from './browser-session-support.js';
+import { readAccountHint, type AccountHint } from './browser-session-support.js';
 
 /** What the tabs of one browser share about the session in localStorage. It holds no token or expiry. */
 export class SessionRecord {
@@ -11,7 +11,7 @@ export class SessionRecord {
     private readonly storage: Storage,
     prefix: string,
   ) {
-    this.accountKey = accountHintKey(prefix);
+    this.accountKey = `${prefix}:account`;
     this.generationKey = `${prefix}:session-generation`;
     this.endedKey = `${prefix}:session-ended`;
     this.signInKey = `${prefix}:session-sign-in`;

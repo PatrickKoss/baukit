@@ -1,5 +1,4 @@
 export { BrowserSessionClient, type BrowserSessionClientConfig } from './browser-session-client.js';
-export { accountHintKey, readAccountHint } from './browser-session-support.js';
 export type {
   AccountHint,
   BrowserSessionEnvironment,
