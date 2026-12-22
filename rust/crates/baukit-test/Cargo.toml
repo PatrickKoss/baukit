@@ -31,6 +31,8 @@ jobs = ["observability", "dep:baukit-jobs", "dep:baukit-runtime"]
 job-conformance = ["dep:baukit-jobs"]
 # `SeededSecretRng`, a predictable `SecretRng` that production code must never get.
 test-support = []
+# tests/lease_trace.rs writes Lease trace lines (models/Lease).
+trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation"]
 
 [dependencies]
 axum.workspace = true
@@ -88,3 +90,8 @@ utoipa.workspace = true
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+
+[[test]]
+name = "lease_trace"
+path = "tests/lease_trace.rs"
+required-features = ["trace-validation"]
