@@ -65,6 +65,8 @@ opted into:
   replays the stored result after a lost response or a restart, rejects a reused key with other
   input, leaves nothing after a rollback, and expires, cleans up, and erases its replay records.
 
+- `protocol::lease_conformance`: a product's own lease table gives a row to one claim at a time and refuses
+  every write of a claim that lost it. [Lease tables](../../../docs/guide/lease-tables.md) has an example.
 - `check_job_store_conformance` (feature `job-conformance`): a `JobStore` claims in order, honors
   idempotency keys, expires leases, retries, cancels, heartbeats and enforces per-key limits.
 

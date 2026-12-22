@@ -407,7 +407,7 @@ test = "web/src/drafts.test.ts#two tabs keep the last draft"
 - `table` is the table. `functions` lists steps as `path#function`, for browser code and for steps the
   check cannot find. An entry has one of them or both. Code outside every function is `path#module`.
 - `model` names `models/<Name>/<Name>.tla`, or `<Directory>/<Name>` for a second spec in a directory. `baukit:<Name>`
-  names a model that baukit ships. Without a model, `tool` is `fast-check`, `kani`, `loom`, `proptest`,
+  names a model that baukit ships, such as `baukit:Lease` for a [lease table](lease-tables.md). Without a model, `tool` is `fast-check`, `kani`, `loom`, `proptest`,
   `stateright` or `verus`, and `reason` says why there is no model.
 - `test` is `path#name`: a Rust test function, or the title of a TypeScript test. An `#[ignore]` on it
   needs a reason. With `tool`, the file must use that tool.

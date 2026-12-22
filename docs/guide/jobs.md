@@ -433,6 +433,7 @@ A queue-age alert with no failures often means a job type that no deployed handl
 
 ## Reference
 
+- [Lease tables](lease-tables.md), for work that needs its own table
 - [baukit-jobs README](../../rust/crates/baukit-jobs/README.md)
 - [baukit-runtime README](../../rust/crates/baukit-runtime/README.md)
 - [baukit-config README](../../rust/crates/baukit-config/README.md)
