@@ -3,7 +3,7 @@ import { ESLint } from 'eslint';
 import { compilerProblems } from './compiler-flags.js';
 import { errorBoundaryProblems } from './error-boundary.js';
 import { kinds } from './factories.js';
-import { CODE_FILE, findPackage, isGenerated, readJson, trackedFiles } from './repository.js';
+import { CODE_FILE, findPackage, isGenerated, readJson, repositoryFiles } from './repository.js';
 import { hasTanstackRouteRules } from './router-rules.js';
 import { weakness } from './rule-strength.js';
 
@@ -125,8 +125,8 @@ async function fileProblems(context, path, owner) {
 
 /** Files in `paths` whose lint config or compiler flags are weaker than the shared ones. */
 export async function audit(root, paths) {
-  const tracked = trackedFiles(root, paths);
-  const tsconfigs = tracked.filter((file) => TSCONFIG_FILE.test(file));
+  const files = repositoryFiles(root, paths);
+  const tsconfigs = files.filter((file) => TSCONFIG_FILE.test(file));
   const eslint = new ESLint({ cwd: root });
   const context = {
     root,
@@ -136,7 +136,7 @@ export async function audit(root, paths) {
   };
   const findings = [];
   const unowned = [];
-  for (const file of tracked.filter((name) => CODE_FILE.test(name))) {
+  for (const file of files.filter((name) => CODE_FILE.test(name))) {
     const path = join(root, file);
     if (isGenerated(path)) continue;
     const owner = findPackage(root, dirname(path));
@@ -145,6 +145,6 @@ export async function audit(root, paths) {
     if (owner.manifest === undefined && problems.length === 0) unowned.push(path);
   }
   findings.push(...(await lintUnowned(eslint, unowned)));
-  findings.push(...errorBoundaryProblems(root, tracked, packageKind));
+  findings.push(...errorBoundaryProblems(root, files, packageKind));
   return findings.map(({ path, problem }) => ({ file: relative(root, path), problem }));
 }

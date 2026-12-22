@@ -104,7 +104,7 @@ describe('unformatted', () => {
     assert.deepEqual(await found(files), ['web/src/a.ts']);
   });
 
-  it('fails for a path without tracked files', async () => {
+  it('fails for a path without files', async () => {
     await assert.rejects(unformatted(repository({}), ['wbe']), /did not match any file/);
   });
 
@@ -113,6 +113,34 @@ describe('unformatted', () => {
       found({ 'web/src/a.ts': 'const = ;\n' }),
       /cannot parse .*web\/src\/a\.ts/,
     );
+  });
+});
+
+describe('unformatted before git add', () => {
+  function withNewFile(file, files = {}) {
+    const root = repository(files);
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), 'export const a = "a"\n');
+    return root;
+  }
+
+  it('reports a new file, also when its path is given', async () => {
+    const root = withNewFile('web/src/new.ts');
+    assert.deepEqual(await unformatted(root, ['.']), ['web/src/new.ts']);
+    assert.deepEqual(await unformatted(root, ['web/src/new.ts']), ['web/src/new.ts']);
+  });
+
+  it('skips a file Git ignores and fails when only that path is given', async () => {
+    const root = withNewFile('web/.cache/new.ts', { '.gitignore': '.cache/\n' });
+    assert.deepEqual(await unformatted(root, ['.']), []);
+    await assert.rejects(unformatted(root, ['web/.cache/new.ts']), /did not match any file/);
+  });
+
+  it('accepts a deleted file that Git still tracks', async () => {
+    const root = repository({ 'web/src/a.ts': 'export const a = "a"\n' });
+    rmSync(join(root, 'web/src/a.ts'));
+    assert.deepEqual(await unformatted(root, ['.']), []);
+    assert.deepEqual(await unformatted(root, ['web/src/a.ts']), []);
   });
 });
 

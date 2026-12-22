@@ -204,11 +204,9 @@ function webProblems(components, files) {
 }
 
 /** App roots that do not render a baukit error boundary. `kindOf` names the kind of a package. */
-export function errorBoundaryProblems(root, tracked, kindOf) {
+export function errorBoundaryProblems(root, files, kindOf) {
   const packages = new Map();
-  for (const path of tracked
-    .filter((file) => JSX_FILE.test(file))
-    .map((file) => join(root, file))) {
+  for (const path of files.filter((file) => JSX_FILE.test(file)).map((file) => join(root, file))) {
     const { directory, manifest } = findPackage(root, dirname(path));
     const entry = packages.get(directory) ?? { kind: kindOf(directory, manifest ?? {}), files: [] };
     entry.files.push(path);
