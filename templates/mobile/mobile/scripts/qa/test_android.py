@@ -1937,6 +1937,15 @@ class SeedCloneTest(unittest.TestCase):
             (Path(proc) / "42/cmdline").unlink()
             self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
 
+    def test_a_foreign_process_that_starts_a_program_does_not_run_the_avd(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as proc,
+            patch.object(self.android_adb, "process_avd_home", side_effect=[None, "/elsewhere"]),
+        ):
+            (Path(proc) / "42").mkdir()
+            (Path(proc) / "42/cmdline").write_bytes(b"qemu\0-avd\0test-qa\0")
+            self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
+
 
 class FakeClock:
     def __init__(self) -> None:

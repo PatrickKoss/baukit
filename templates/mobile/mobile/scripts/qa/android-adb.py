@@ -485,20 +485,30 @@ def process_avd_home(environ: Path) -> str | None:
     return homes[0] if homes else None
 
 
+def process_uses_avd(process: Path, avd_dir: Path) -> bool:
+    try:
+        args = (process / "cmdline").read_bytes().decode(errors="replace").split("\0")
+    except OSError:
+        return False
+    if dict(zip(args, args[1:], strict=False)).get("-avd") != avd_dir.name.removesuffix(".avd"):
+        return False
+    home = process_avd_home(process / "environ")
+    return home is None or Path(home) == avd_dir.parent
+
+
+PROCESS_LOOKS = 3
+
+
 def avd_running(avd_dir: Path, proc: Path = Path("/proc")) -> bool:
-    """Whether an emulator runs this AVD; one whose AVD home is unreadable counts as running."""
-    name = avd_dir.name.removesuffix(".avd")
-    for cmdline in proc.glob("[0-9]*/cmdline"):
-        try:
-            args = cmdline.read_bytes().decode(errors="replace").split("\0")
-        except OSError:
-            continue
-        if dict(zip(args, args[1:], strict=False)).get("-avd") != name:
-            continue
-        home = process_avd_home(cmdline.with_name("environ"))
-        if home is None or Path(home) == avd_dir.parent:
-            return True
-    return False
+    """Whether an emulator runs this AVD; one whose AVD home is unreadable counts as running.
+
+    A process that starts a program or ends shows an empty environment for a moment, so the
+    answer needs several looks.
+    """
+    return any(
+        all(process_uses_avd(cmdline.parent, avd_dir) for _ in range(PROCESS_LOOKS))
+        for cmdline in proc.glob("[0-9]*/cmdline")
+    )
 
 
 # The emulator rebuilds the cache partition when version_num.cache is missing.
