@@ -362,9 +362,7 @@ No other worker can claim the job between the check and the commit, because a cl
 a locked row. Two attempts never write at the same time, and an attempt that starts later
 sees what the earlier one committed.
 
-The lock also holds up the runner's lease renewal and a cancellation request. If the lease
-has expired and the job is on its last attempt or has a cancellation request, it holds up
-every claim too, because a claim first ends such jobs. `WorkerRunner` renews every third of
+The lock also holds up the runner's lease renewal and a cancellation request. `WorkerRunner` renews every third of
 the lease, so while renewals succeed a transaction that starts with the check has about two
 thirds of `lease_duration` left, 40 s of the default 60 s. When the lease ends without a renewal, the runner drops the
 handler, its open transaction rolls back, and the next attempt starts from the beginning.
@@ -436,7 +434,9 @@ a row. Check the table directly when a type has no worker.
 
 Claim recovery still runs for every type. Before selecting a row, a claim
 cancels expired leases that carry a cancellation request and fails expired
-final attempts, whatever their type. Neither transition runs a handler.
+final attempts, whatever their type. Neither transition runs a handler. A claim
+skips such a job while another transaction holds its row, so the job can still be
+`running` after the claim. The next claim after that transaction ends it.
 Reclaiming an expired lease for another attempt stays limited to the requested
 types.
 
