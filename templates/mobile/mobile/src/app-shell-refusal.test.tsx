@@ -129,7 +129,7 @@ it('keeps analytics stopped after the save of a refusal failed', async () => {
 
   await mockRecords.put({ ...stored, mode: 'system' });
   await view.rerender(shell(2));
-  expect(await screen.findByText('granted system')).toBeTruthy();
+  expect(await screen.findByText('denied system')).toBeTruthy();
   expect(mockConsent).toBe('denied');
 });
 
