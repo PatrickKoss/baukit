@@ -9,6 +9,17 @@ interface AuthRequestConfig {
 const authRequestConfigs: AuthRequestConfig[] = [];
 const DEFAULT_STATE = 'auth-session-state';
 
+interface OpenOptions {
+  readonly createTask?: boolean;
+}
+
+/** A page in a task of its own outlives the app, and Android shows it again instead of a new page. */
+const leftover = { page: false };
+
+function showsNewPage({ createTask = true }: OpenOptions = {}): boolean {
+  return !createTask || !leftover.page;
+}
+
 vi.mock('expo-auth-session', () => ({
   AuthRequest: class {
     public readonly state: string;
@@ -19,7 +30,8 @@ vi.mock('expo-auth-session', () => ({
       this.state = config.state ?? DEFAULT_STATE;
     }
 
-    public promptAsync() {
+    public promptAsync(_discovery: unknown, options?: OpenOptions) {
+      if (!showsNewPage(options)) return Promise.resolve({ type: 'error', params: {} });
       return Promise.resolve({ type: 'success', params: { code: 'code', state: this.state } });
     }
   },
@@ -37,7 +49,8 @@ vi.mock('expo-secure-store', () => ({
 
 vi.mock('expo-web-browser', () => ({
   maybeCompleteAuthSession: vi.fn(),
-  openAuthSessionAsync: vi.fn(),
+  openAuthSessionAsync: (_url: string, _redirectUri: string, options?: OpenOptions) =>
+    Promise.resolve({ type: showsNewPage(options) ? 'success' : 'dismiss' }),
 }));
 
 import * as SecureStore from 'expo-secure-store';
@@ -55,6 +68,7 @@ const zeroBytes = (size: number) => new Uint8Array(size);
 
 afterEach(() => {
   authRequestConfigs.length = 0;
+  leftover.page = false;
 });
 
 describe('createExpoOidcEnvironment', () => {
@@ -93,6 +107,19 @@ describe('createExpoOidcEnvironment', () => {
 });
 
 describe('createExpoBrowserFlow', () => {
+  it('opens a new page after Android ended the app during a sign-in', async () => {
+    leftover.page = true;
+    const browser = createExpoBrowserFlow();
+
+    await expect(browser.authorize(request)).resolves.toMatchObject({ type: 'success' });
+    await expect(
+      browser.endSession({
+        url: 'https://identity.example.test/logout',
+        redirectUri: 'product://oauth',
+      }),
+    ).resolves.toBe(true);
+  });
+
   it('passes resource and audience to AuthSession while retaining PKCE and state', async () => {
     const result = await createExpoBrowserFlow().authorize({
       ...request,

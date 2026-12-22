@@ -17,6 +17,13 @@ import type {
   SecureStoragePort,
 } from './index.js';
 
+/**
+ * Android keeps a page in a task of its own when it ends the app, and then shows that page for every
+ * later request. In the app's task the page ends with its sign-in.
+ * https://developer.android.com/guide/components/activities/tasks-and-back-stack
+ */
+const IN_APP_TASK = { createTask: false } as const;
+
 export type RandomBytes = (size: number) => Uint8Array | Promise<Uint8Array>;
 
 export interface ExpoBrowserFlowOptions {
@@ -52,7 +59,11 @@ export function createExpoBrowserFlow(options: ExpoBrowserFlowOptions = {}): Bro
       return authorizeWithAuthSession(request, state);
     },
     async endSession(request) {
-      const result = await WebBrowser.openAuthSessionAsync(request.url, request.redirectUri);
+      const result = await WebBrowser.openAuthSessionAsync(
+        request.url,
+        request.redirectUri,
+        IN_APP_TASK,
+      );
       return result.type === 'success';
     },
   };
@@ -109,9 +120,10 @@ async function authorizeWithAuthSession(
     ...(request.prompt === undefined ? {} : { prompt: AuthSession.Prompt.Login }),
     ...(state === undefined ? {} : { state }),
   });
-  const result = await authRequest.promptAsync({
-    authorizationEndpoint: request.authorizationEndpoint,
-  });
+  const result = await authRequest.promptAsync(
+    { authorizationEndpoint: request.authorizationEndpoint },
+    IN_APP_TASK,
+  );
   if (result.type === 'cancel' || result.type === 'dismiss') {
     return { type: result.type };
   }
