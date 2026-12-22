@@ -98,6 +98,10 @@ fn excluded_directory(name: Option<&str>) -> bool {
                 | ".gradle"
                 | ".cxx"
                 | ".turbo"
+                | ".mutants"
+                | ".stryker-tmp"
+                | ".tools"
+                | ".traces"
         )
 }
 
