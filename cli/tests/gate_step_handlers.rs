@@ -93,6 +93,22 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
 }
 
 #[test]
+fn a_products_own_mobile_install_runs_under_the_native_build_lock() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "step_mobile_install() {\n  if flock -n mobile/.qa/native-build.lock true; then\n    \
+         echo unlocked\n  else\n    echo locked\n  fi\n  count checked 1 install\n}\n",
+    )?;
+    let install = gate(&root, &["--step", "mobile-install"])?;
+    assert_eq!(install.status.code(), Some(0), "{install:?}");
+    let output = String::from_utf8(install.stdout)?;
+    assert!(output.lines().any(|line| line == "locked"), "{output}");
+    Ok(())
+}
+
+#[test]
 fn local_steps_run_on_demand_and_unknown_steps_exit_with_usage_status() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;

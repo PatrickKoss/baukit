@@ -1086,13 +1086,16 @@ step_webkit_repeats() {
   count playwright "$playwright_report"
 }
 {% endif %}{% if context.mobile %}
-step_mobile_install() {
+# An install can delete files that a native build outside the gate needs. The lock is taken around the
+# step, so a product's own step_mobile_install runs under it too.
+take_native_build_lock() {
   mkdir -p mobile/.qa
-  (
-    exec 8>>mobile/.qa/native-build.lock
-    python3 mobile/scripts/qa/android-host-lock.py lock 8 mobile/.qa/native-build.lock 3600 || exit
-    corepack "$pnpm_package" --dir mobile install --frozen-lockfile
-  )
+  exec 8>>mobile/.qa/native-build.lock
+  python3 mobile/scripts/qa/android-host-lock.py lock 8 mobile/.qa/native-build.lock 3600
+}
+
+step_mobile_install() {
+  corepack "$pnpm_package" --dir mobile install --frozen-lockfile
   count uncounted "installs the dependencies"
 }
 
@@ -1270,7 +1273,8 @@ case "${1:-}" in
     BAUKIT_GATE_STEP=$2
     pnpm_config_verify_deps_before_run=error
     export BAUKIT_GATE_STEP pnpm_config_verify_deps_before_run
-    run_counted_step "$2"
+{% if context.mobile %}    [ "$2" != mobile-install ] || take_native_build_lock
+{% endif %}    run_counted_step "$2"
     ;;
   "" | --affected | --tier | --only | --plan | --no-cache | --no-compiler-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
