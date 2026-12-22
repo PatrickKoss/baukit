@@ -110,6 +110,36 @@ function usePreferenceServices(): PreferenceServices {
   return { recordStore, analytics };
 }
 
+interface DeviceConsent {
+  /** Applies the saved choice, unless a refusal is not saved yet. */
+  readonly apply: (saved: ConsentState) => void;
+  /** Applies a refusal at once. Call the returned function when the choice is saved. */
+  readonly choose: (choice: ConsentState) => () => void;
+  readonly forgetSubject: () => void;
+}
+
+function createDeviceConsent(analytics: AnalyticsClient<ProductEvent> | undefined): DeviceConsent {
+  let unsavedRefusal: { readonly choice: ConsentState } | undefined;
+  return {
+    apply: (saved) => {
+      analytics?.setConsent(unsavedRefusal?.choice ?? saved);
+    },
+    choose: (choice) => {
+      if (choice !== 'granted') {
+        unsavedRefusal = { choice };
+        analytics?.setConsent(choice);
+      }
+      const answered = unsavedRefusal;
+      return () => {
+        if (unsavedRefusal === answered) unsavedRefusal = undefined;
+      };
+    },
+    forgetSubject: () => {
+      unsavedRefusal = undefined;
+    },
+  };
+}
+
 interface PreferenceRuntimeState {
   readonly runtime: AppPreferenceRuntime | undefined;
   readonly preferences: AppPreferences;
@@ -118,6 +148,7 @@ interface PreferenceRuntimeState {
   /** True once the preferences of this subject are read. */
   readonly settled: boolean;
   readonly ready: boolean;
+  readonly deviceConsent: DeviceConsent;
   readonly applyPreferences: (values: AppPreferences) => Promise<void>;
 }
 
@@ -150,12 +181,16 @@ function usePreferenceRuntime(
     [runtime],
   );
 
+  const deviceConsent = useMemo(
+    () => createDeviceConsent(consentFromPreferences ? analytics : undefined),
+    [analytics, consentFromPreferences],
+  );
   const applyPreferences = useCallback(
     async (values: AppPreferences): Promise<void> => {
-      if (consentFromPreferences) analytics?.setConsent(values.analyticsConsent);
+      deviceConsent.apply(values.analyticsConsent);
       await initializeI18n(values.language);
     },
-    [analytics, consentFromPreferences],
+    [deviceConsent],
   );
 
   useEffect(() => {
@@ -163,6 +198,7 @@ function usePreferenceRuntime(
       return;
     }
     let active = true;
+    deviceConsent.forgetSubject();
     const switched = runtime.switchIdentity(subjectId);
     void applyPreferences(runtime.preferences);
     void switched
@@ -179,7 +215,7 @@ function usePreferenceRuntime(
     return () => {
       active = false;
     };
-  }, [analytics, applyPreferences, lastUsed, runtime, subjectId]);
+  }, [analytics, applyPreferences, deviceConsent, lastUsed, runtime, subjectId]);
 
   return {
     runtime,
@@ -187,6 +223,7 @@ function usePreferenceRuntime(
     appearance,
     settled,
     ready: settledSubject !== undefined,
+    deviceConsent,
     applyPreferences,
   };
 }
@@ -224,7 +261,7 @@ interface PreferenceActions {
 }
 
 function usePreferenceActions(
-  { runtime, applyPreferences }: PreferenceRuntimeState,
+  { runtime, deviceConsent, applyPreferences }: PreferenceRuntimeState,
   lastUsed: LastUsedAppearance,
 ): PreferenceActions {
   const updatePreferences = useCallback(
@@ -232,22 +269,28 @@ function usePreferenceActions(
       if (runtime === undefined) {
         throw new Error('App preferences are not ready.');
       }
+      const consentSaved =
+        patch.analyticsConsent === undefined
+          ? undefined
+          : deviceConsent.choose(patch.analyticsConsent);
       const values = await runtime.update(patch);
+      consentSaved?.();
       lastUsed.write(values);
       await applyPreferences(values);
       return values;
     },
-    [applyPreferences, lastUsed, runtime],
+    [applyPreferences, deviceConsent, lastUsed, runtime],
   );
 
   const resetPreferenceIdentity = useCallback(async (): Promise<void> => {
     if (runtime === undefined) {
       return;
     }
+    deviceConsent.forgetSubject();
     const reset = runtime.switchIdentity(null);
     await applyPreferences(runtime.preferences);
     await applyPreferences(await reset);
-  }, [applyPreferences, runtime]);
+  }, [applyPreferences, deviceConsent, runtime]);
 
   const setConsent = useCallback(
     async (nextConsent: ConsentState): Promise<void> => {
