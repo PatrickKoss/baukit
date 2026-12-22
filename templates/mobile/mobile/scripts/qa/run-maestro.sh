@@ -336,7 +336,8 @@ pause() {
 }
 
 flow_log() {
-  local name="${1#"$mobile_dir"/}" log number=1
+  local name="${1%/}" log number=1
+  name="${name#"$mobile_dir"/}"
   name="${name#.maestro/}"
   name="${name%.y*ml}"
   name="${name//[^A-Za-z0-9._-]/_}"

@@ -39,6 +39,10 @@ class MaestroForeignRetryTests(unittest.TestCase):
         self.assertEqual(runs, 2)
         self.assertIn(f"{OFFLINE} while Maestro 2.8.0 listed every device", result.stderr)
         self.assertIn("retrying it once", result.stderr)
+        log = self.mobile / "maestro-debug/maestro-output-a-first.log"
+        first_attempt = log.with_name(f"{log.name}.foreign-offline")
+        self.assertIn("emulator-5800): device offline", first_attempt.read_text())
+        self.assertEqual(log.read_text(), "")
 
     def test_a_second_foreign_offline_failure_fails_the_run(self):
         result, runs = self.run_mode("twice")
