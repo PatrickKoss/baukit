@@ -154,7 +154,9 @@ because the hub does not backfill notifications emitted while it was disabled.
 unexpired snapshot. On a miss or expiry, it pulls through the source, validates
 the subject, product, revision and deadline, stores the result and reads it back.
 Clones of the service share one in-flight pull per subject. Concurrent subjects
-do not block each other. A newer revision arriving during the pull wins.
+do not block each other. A newer revision arriving during the pull wins. When a free and a
+paid answer meet in the cache and nobody can tell which one is newer, the read asks the hub
+again. After the third answer it returns that one, and the next read asks again.
 `has_entitlement(subject, feature, now)` checks a feature key;
 `has_tier(subject, tier, now)` compares the tier exactly. Neither method infers a
 tier hierarchy. When the source reports `NoEntitlements`, the API caches a
@@ -170,52 +172,78 @@ returning an expired grant.
 The hub counts its revision per account and does not count these free answers, so a
 cached free snapshot can have a higher revision than the hub's next plan. The hub's
 answer therefore replaces it at any revision when the pull began after the snapshot
-was stored and nothing else was stored since. 
+was stored and nothing else was stored since.
+
 ### Implement `store_after` in your own cache
 
 `store_after` and `store_after_in_context` of `EntitlementCache` have defaults that call
-`store`, so a cache of your own still compiles. An account that buys after free answers
-then stays without its plan until the hub's revision passes the cached one. Reads answer
-503, and the receiver rejects `entitlements.changed`. Implement both methods when you
-implement the trait. A wrapper around another cache passes both calls on.
+`store`, so a cache of your own still compiles. Two things then go wrong. An account that
+buys after free answers stays without its plan until the hub's revision passes the cached
+one. Reads answer 503, and the receiver rejects `entitlements.changed`. And an account whose
+plan ended keeps it until the ticket expires, up to 7 days, when a paid answer that was
+under way arrives after the free one. Implement both methods when you implement the trait. A
+wrapper around another cache passes both calls on.
 
 Both take `seen`, the row that `retained` returned before the pull, and the new `snapshot`.
-Call `seen` free when its tier is `free` and it has no features. Write the snapshot in one
-statement by these rules, in this order:
+Call a row free when its tier is `free` and it has no features. Call the snapshot newer when
+its revision is higher, or equal with a later `valid_until`. The stored row is unchanged when
+it equals `seen` in every column. Write in one statement by these rules, in this order:
 
-1. When `seen` is free and the stored row still equals it, write the snapshot at any revision.
-2. When `seen` is free and the snapshot is also free at the revision of `seen`, change nothing.
-3. Otherwise write a higher revision, or the same revision with a later `valid_until`. This
-   is the rule of `store`, and it covers a `seen` that is paid or `None`.
+1. When there is no stored row, insert the snapshot.
+2. When the stored row is unchanged and free, write the snapshot at any revision.
+3. When the snapshot is newer, and the stored row is unchanged or both are free or both are
+   paid, write the snapshot.
+4. When the stored row is not unchanged, and it or the snapshot is free, write a contested
+   row: tier `free`, no features, the higher of the two revisions, no `grace_until`, and a
+   random negative `valid_until`.
+5. Otherwise change nothing.
 
-`PostgresEntitlementCache` puts the rules in the condition of its upsert:
+A free answer has no revision of its own. When it meets a paid answer in a row that the pull
+has not seen, the cache cannot tell a plan that ended from one that was just bought. The
+contested row is expired, so the next read asks the hub, and rule 2 lets that answer in. The
+order comes from rule 2 alone: a pull that began with the stored row is newer than the row.
+No rule compares the clocks of two processes. `valid_until` has to be random, because a pull
+that began with one contested row must not take a later one for it. `Entitlements` recognizes
+a contested row by its negative `valid_until`.
 
-```sql
+`store` and `store_in_context` don't say what the caller saw. They write a newer snapshot and
+never leave a contested row.
+
+`PostgresEntitlementCache` puts the rules in its upsert. `unchanged`, `newer` and `replaces`
+stand for the conditions below it:
+
+```text
 INSERT INTO platform_entitlement_cache AS cached
   (subject, product_id, tier, features, revision, valid_until, grace_until)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (subject, product_id) DO UPDATE
-SET tier = EXCLUDED.tier, features = EXCLUDED.features, revision = EXCLUDED.revision,
-    valid_until = EXCLUDED.valid_until, grace_until = EXCLUDED.grace_until, updated_at = now()
-WHERE (cached.tier = 'free' AND cached.features = '[]'::jsonb
-       AND cached.revision = $8 AND cached.valid_until = $9
-       AND cached.grace_until IS NOT DISTINCT FROM $10)
-   OR (NOT $11
-       AND (cached.revision < EXCLUDED.revision
-            OR (cached.revision = EXCLUDED.revision
-                AND cached.valid_until < EXCLUDED.valid_until)))
+SET (tier, features, revision, valid_until, grace_until) = (
+      SELECT $3::text, $4::jsonb, $5::bigint, $6::bigint, $7::bigint WHERE replaces
+      UNION ALL
+      SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $15::bigint, NULL
+      WHERE NOT replaces),
+    updated_at = now()
+WHERE replaces OR ($13 AND NOT unchanged AND (cached_free OR $14))
+
+cached_free: cached.tier = 'free' AND cached.features = '[]'::jsonb
+unchanged:   (cached.tier, cached.features, cached.revision, cached.valid_until, cached.grace_until)
+             IS NOT DISTINCT FROM ($8::text, $9::jsonb, $10::bigint, $11::bigint, $12::bigint)
+newer:       cached.revision < $5 OR (cached.revision = $5 AND cached.valid_until < $6)
+replaces:    (unchanged AND cached_free)
+             OR (newer AND (NOT $13 OR unchanged OR cached_free = $14))
 ```
 
-`$8`, `$9` and `$10` are `revision`, `valid_until` and `grace_until` of a free `seen`. Bind
-`NULL` to all three when `seen` is paid or `None`, so the first branch never matches. `$11`
-is true when rule 2 applies, else false. Don't read the row and compare in Rust, because
-another replica can write between the two steps. `store_after_in_context` runs the same
-statement on `context.postgres()`, so the row commits with the receipt, and calls
-`store_after` when the context has no connection.
+`$8` to `$12` are the columns of `seen`, all `NULL` when `seen` is `None`. `$13` is true for
+`store_after` and false for `store`. `$14` is true when the snapshot is free. `$15` is the
+random negative number. Don't read the row and compare in Rust, because another replica can
+write between the two steps. `store_after_in_context` runs the same statement on
+`context.postgres()`, so the row commits with the receipt, and calls `store_after` when the
+context has no connection.
 
 `check_entitlement_cache_conformance` in `baukit-test` (feature `platform-conformance`)
-runs both methods through a purchase after a free row with a higher revision, and through
-free and paid answers that arrive late:
+runs both methods through a purchase after a free row with a higher revision, through free
+and paid answers that arrive late, and through pairs of answers that began without a row. A
+cache that lets the revision decide between a free and a paid answer fails it:
 
 ```rust,ignore
 let mut connection = pool.acquire().await?;
