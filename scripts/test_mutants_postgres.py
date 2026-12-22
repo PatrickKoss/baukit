@@ -52,17 +52,24 @@ AFTER_EVERY_BUDGET = 1e6
 
 
 class Clock(local):
-    "Stands still until a fake ends the budget. A wait starts at the time its thread read last."
+    '''Stands still until a fake ends the budget, or runs when the test asks for it.
+
+    A wait starts at the time its thread read last.
+    '''
 
     last_read = 0.0
 
     def monotonic(self):
-        self.last_read = AFTER_EVERY_BUDGET if budget_end.exists() else 0.0
+        shown = real_monotonic() - started if clock_runs.exists() else 0.0
+        self.last_read = AFTER_EVERY_BUDGET if budget_end.exists() else shown
         return self.last_read
 
 
 clock = Clock()
 budget_end = Path(os.environ["FAKE_STATE"], "budget-end")
+clock_runs = Path(os.environ["FAKE_STATE"], "clock-runs")
+real_monotonic = time.monotonic
+started = real_monotonic()
 real_select = select.select
 
 
