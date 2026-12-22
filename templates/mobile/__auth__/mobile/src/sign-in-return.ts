@@ -43,6 +43,11 @@ function takeSignInReturn(): AppRoute | null {
  */
 type StartPhase = 'new' | 'guarded' | 'restored' | 'over';
 
+function phaseWithoutSession(phase: StartPhase, authReady: boolean): StartPhase {
+  if (authReady) return 'over';
+  return phase === 'new' ? 'guarded' : phase;
+}
+
 function startRoute(
   phase: StartPhase,
   link: OpenedLink | null,
@@ -74,8 +79,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   useEffect(() => {
     if (!signedIn) {
       pending.current = parseAppRoute(returnTo);
-      if (authReady) phase.current = 'over';
-      else if (phase.current === 'new') phase.current = 'guarded';
+      phase.current = phaseWithoutSession(phase.current, authReady);
       if (phase.current === 'over') forgetOpenedLink();
       return;
     }

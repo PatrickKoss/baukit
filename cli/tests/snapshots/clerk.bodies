@@ -14222,7 +14222,7 @@ it('says that a sign-in did not finish', async () => {
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
 });
 
-=== 2635 mobile/src/sign-in-return.ts
+=== 2755 mobile/src/sign-in-return.ts
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
@@ -14241,6 +14241,11 @@ const START_ROUTE = '/';
  * `restored`: the session is there, and only a link that Expo Router missed may still open.
  */
 type StartPhase = 'new' | 'guarded' | 'restored' | 'over';
+
+function phaseWithoutSession(phase: StartPhase, authReady: boolean): StartPhase {
+  if (authReady) return 'over';
+  return phase === 'new' ? 'guarded' : phase;
+}
 
 function startRoute(
   phase: StartPhase,
@@ -14273,8 +14278,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
   useEffect(() => {
     if (!signedIn) {
       pending.current = parseAppRoute(returnTo);
-      if (authReady) phase.current = 'over';
-      else if (phase.current === 'new') phase.current = 'guarded';
+      phase.current = phaseWithoutSession(phase.current, authReady);
       if (phase.current === 'over') forgetOpenedLink();
       return;
     }
