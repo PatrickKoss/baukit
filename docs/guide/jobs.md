@@ -532,6 +532,10 @@ The exit status names the result, and the last line repeats it as `result=`:
 
 A failed scenario leaves the service logs and the Playwright report in `OUT`.
 
+The browser of `stack`, `refresh-cancel` and `delete-during-sync` runs in its own network namespace, and
+`scripts/loopback_relay.py` carries the API and Keycloak ports into it. On the host network Chromium aborts
+its requests with `ERR_NETWORK_CHANGED` when any other process creates or removes a Docker network.
+
 The gate step `trace-e2e` runs every scenario but `fixture-gate` and every revert through
 `scripts/trace_e2e_suite.py`, one lane per product, and prints a table. It is a release-only step: every
 release and nightly run has it, and a change to the script, the models, the web e2e templates or the
