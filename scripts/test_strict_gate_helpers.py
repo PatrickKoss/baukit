@@ -1,5 +1,7 @@
+import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -25,7 +27,7 @@ COUNT_STUBS = 'count() { :; }\ncounted() { "$@"; }\n'
 
 
 def gate_function(name):
-    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", GATE.read_text(), re.M | re.S)
+    match = re.search(rf"^{name}\(\) [{{(]\n.*?^[)}}]\n", GATE.read_text(), re.M | re.S)
     assert match, f"{name} is missing from the strict gate"
     return match.group(0)
 
@@ -302,6 +304,8 @@ cat > "$binary" <<CLI
 echo cli $CLI_NAME
 printf '%s\\\\n' "\\$@"
 env
+echo processes \\$\\$ \\$PPID
+\\${CLI_RUNS:-}
 exit "\\${CLI_STATUS:-0}"
 CLI
 chmod +x "$binary"
@@ -394,11 +398,52 @@ class RunBaukitCliTests(unittest.TestCase):
             while not self.cargo_log.exists():
                 time.sleep(0.02)
             with start("second") as second:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    second.wait(timeout=1)
+                self.assertIn(
+                    f"waiting for {self.root}/home/.cache/baukit/cli-target/v1.2.3/baukit-cli.lock",
+                    second.stderr.readline(),
+                )
                 self.assertEqual(len(self.cargo_log.read_text().splitlines()), 1)
                 self.assertEqual(finish("first", first), "cli first")
                 self.assertEqual(finish("second", second), "cli second")
+
+    def finish_or_kill(self, process):
+        try:
+            return process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+
+    def test_the_cli_replaces_the_process_the_gate_started(self):
+        script = RUN_BAUKIT_CLI_SCRIPT + "\nexit $?"
+        with start_process(
+            ["sh", "-c", script, "gate", "dev"],
+            **self.options(CLI_RUNS="exec sleep 60"),
+            start_new_session=True,
+        ) as gate:
+            line = gate.stdout.readline()
+            while not line.startswith("processes "):
+                line = gate.stdout.readline()
+            cli, parent = map(int, line.split()[1:])
+            os.kill(cli, signal.SIGTERM)
+            self.finish_or_kill(gate)
+        self.assertEqual(parent, gate.pid)
+        self.assertEqual(gate.returncode, 128 + signal.SIGTERM)
+
+    def test_a_running_cli_holds_no_lock(self):
+        nested = self.root / "nested.sh"
+        nested.write_text(
+            f"unset CLI_RUNS\nCLI_NAME=inner\nset -- doctor\n{RUN_BAUKIT_CLI_SCRIPT}\n"
+        )
+        with start_process(
+            self.command("check"),
+            **self.options("outer", CLI_RUNS=f"sh {nested}"),
+            start_new_session=True,
+        ) as gate:
+            output, errors = self.finish_or_kill(gate)
+        self.assertEqual(gate.returncode, 0, errors)
+        started = [line for line in output.splitlines() if line.startswith("cli ")]
+        self.assertEqual(started, ["cli outer", "cli inner"])
+        self.assertEqual(errors, "")
 
 
 OPENAPI_STEP_SCRIPT = (

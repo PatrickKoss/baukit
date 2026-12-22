@@ -309,10 +309,13 @@ step_preflight() {
 {% endif %}  count uncounted "checks that the tools and ports of this machine are ready"
 }
 
-run_baukit_cli() {
-  python3 scripts/baukit_cli.py "$baukit_root" \
-    "${BAUKIT_CLI_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/cli-target/v{{ context.template_version }}}" "$@"
-}
+run_baukit_cli() (
+  cli_target=${BAUKIT_CLI_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/cli-target/v{{ context.template_version }}}
+  mkdir -p "$cli_target" || exit
+  exec 9>"$cli_target/baukit-cli.lock"
+  cli=$(python3 scripts/baukit_cli.py "$baukit_root" "$cli_target" "$cli_target/baukit-cli.lock") || exit
+  exec "$cli" "$@" 9>&-
+)
 
 step_baukit_doctor() {
   use_baukit_root
