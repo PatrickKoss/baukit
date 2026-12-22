@@ -9,12 +9,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fork_stops import needs_a_preloaded_library
 from process_runner import run_process
 from signal_sandbox import (
     FAKE_WAITED_FOR,
     Sandbox,
     Script,
     assert_cleaned_up,
+    assert_cleaned_up_at_each_fork,
     assert_names_of_its_own,
     deploy_tools,
     program,
@@ -67,6 +69,7 @@ signal_at
 """
 
 
+NEVER_READY = 'case "$*" in *pg_isready* | *"redis-cli ping"*) exit 1 ;; esac\n'
 FAKE_MKFIFO = '#!/bin/sh\nexec /usr/bin/mkfifo -m 0200 "$1"\n'
 UNREADABLE_PIPE_SECONDS = 10
 
@@ -202,12 +205,39 @@ SCRIPTS: dict[str, Script] = {
     "kyverno-policies.sh": kyverno_policies,
     "platform-images.sh": platform_images,
 }
+
+
+def rust_tests_that_wait_for_their_servers(sandbox: Sandbox) -> list[str]:
+    command = rust_tests(sandbox)
+    docker = sandbox.programs / "docker"
+    first_line, rest = docker.read_text().split("\n", 1)
+    docker.write_text(f"{first_line}\n{NEVER_READY}{rest}")
+    return command
+
+
+def web_headers(sandbox: Sandbox) -> list[str]:
+    sandbox.copy("scripts/check-web-headers.sh")
+    (sandbox.root / "web").mkdir()
+    sandbox.fake("curl", "#!/bin/sh\nexit 1\n")
+    sandbox.fake("node", "#!/bin/sh\nexec /bin/sleep 60\n")
+    return ["sh", "scripts/check-web-headers.sh", "web"]
+
+
+SCRIPTS_THAT_WAIT: dict[str, Script] = {
+    "rust-tests.sh": rust_tests_that_wait_for_their_servers,
+    "migrations-old-binary.sh": migrations_old_binary,
+    "check-web-headers.sh": web_headers,
+}
 NAMES_OF_THEIR_OWN = ("rust-tests.sh", "generated-fixture-gate.sh", "schemathesis-nightly.sh")
 
 
 class SignalCleanupTest(unittest.TestCase):
     def test_a_signal_at_any_command_leaves_nothing(self) -> None:
         assert_cleaned_up(self, SCRIPTS, waiting=("ts-browser.sh",))
+
+    @needs_a_preloaded_library
+    def test_a_signal_right_after_any_fork_leaves_nothing(self) -> None:
+        assert_cleaned_up_at_each_fork(self, SCRIPTS_THAT_WAIT)
 
     def test_a_container_or_project_name_has_a_random_part(self) -> None:
         assert_names_of_its_own(self, {name: SCRIPTS[name] for name in NAMES_OF_THEIR_OWN})
