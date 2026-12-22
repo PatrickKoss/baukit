@@ -162,6 +162,46 @@ class ReportTests(StepTest):
         self.run_command("playwright", self.write("pw.json", json.dumps({"stats": stats})))
         self.assertEqual(self.records(), "checked 5 tests\nskipped 2 skipped by the test run\n")
 
+    def covered_by(self, *shards, run="r1"):
+        report = {"config": {"rootDir": str(Path("web/e2e/tests").resolve())}}
+        report["config"]["projects"] = [
+            {"name": name, "repeatEach": 2} for name in ("safari", "ios")
+        ]
+        with mock.patch.dict(os.environ, {counts.RUN_ID_VARIABLE: run}):
+            for shard in shards:
+                tests = [{"projectName": name, "status": status} for name, status in shard]
+                spec = {"file": "axe.spec.ts", "tests": tests}
+                report["suites"] = [{"suites": [{"specs": [spec]}]}]
+                path = self.write("pw.json", json.dumps(report))
+                self.run_command("playwright-covered", path, "safari,ios", "e2e/tests/axe.spec.ts")
+
+    def find_covered(self, repeats="2", run="r1", specs=("e2e/tests/axe.spec.ts",)):
+        with mock.patch.dict(os.environ, {counts.RUN_ID_VARIABLE: run}):
+            command = ("find-covered", str(self.file), repeats, "safari,ios", *specs)
+            status, output, _ = self.run_command(*command)
+        return status, output.strip()
+
+    def test_the_shards_of_a_step_cover_the_work_of_a_later_step_together(self):
+        self.covered_by([("safari", "expected")] * 2, [("ios", "expected"), ("ios", "skipped")])
+        self.assertEqual(self.find_covered(), (0, "4"))
+
+    def test_only_this_run_with_every_spec_project_and_repeat_covers_a_later_step(self):
+        self.assertEqual(self.find_covered(), (1, "0"))
+        self.covered_by([("safari", "expected")] * 2)
+        self.assertEqual(self.find_covered(), (1, "0"))
+        self.covered_by([("ios", "flaky")] * 2)
+        self.assertEqual(self.find_covered(), (0, "4"))
+        self.assertEqual(self.find_covered(run="r2"), (1, "0"))
+        self.assertEqual(self.find_covered(run=""), (1, "0"))
+        self.assertEqual(self.find_covered(repeats="3"), (1, "0"))
+        both = ("e2e/tests/axe.spec.ts", "e2e/tests/new.spec.ts")
+        self.assertEqual(self.find_covered(specs=both), (1, "0"))
+
+    def test_skipped_tests_and_a_step_outside_a_gate_run_cover_nothing(self):
+        self.covered_by([("safari", "skipped"), ("ios", "skipped")])
+        self.covered_by([("safari", "expected"), ("ios", "expected")], run="")
+        self.assertFalse(self.file.exists() and self.file.read_text())
+
     def test_turbo_reads_the_newest_summary(self):
         runs = self.work / ".turbo" / "runs"
         runs.mkdir(parents=True)

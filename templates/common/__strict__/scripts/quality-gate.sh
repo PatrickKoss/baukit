@@ -999,7 +999,10 @@ run_playwright_shard() {
   count playwright-shard "$shard_list" "$playwright_report"
 }
 
+webkit_critical_projects=webkit-desktop-critical,mobile-safari-critical
+
 step_playwright() {
+  covers_repeats=false
   set -- --config e2e/playwright.config.ts \
     --project=desktop-chromium --project=mobile-chrome \
     --project=webkit-desktop --project=mobile-safari
@@ -1015,13 +1018,14 @@ step_playwright() {
     webkit_config=$(manifest_value quality.webkit_config "")
     critical=$(critical_paths)
     if [ "$webkit_repeats" -gt 0 ] && [ -n "$critical" ]; then
-      if [ -z "$webkit_config" ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+      if [ -z "$webkit_config" ] && [ "$webkit_repeats" -gt 1 ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
+        covers_repeats=true
         E2E_WEBKIT_REPEAT_EACH=$webkit_repeats
         E2E_WEBKIT_CRITICAL_PATHS=$(printf '%s\n' "$critical" | paste -sd ',' -)
         export E2E_WEBKIT_REPEAT_EACH E2E_WEBKIT_CRITICAL_PATHS
-        if [ "$webkit_repeats" -gt 1 ]; then
-          set -- "$@" --project=webkit-desktop-critical --project=mobile-safari-critical
-        fi
+        for project in $(echo "$webkit_critical_projects" | tr ',' ' '); do
+          set -- "$@" --project="$project"
+        done
       else
         E2E_WEBKIT_SKIP=$(printf '%s\n' "$critical" | paste -sd ',' -)
         export E2E_WEBKIT_SKIP
@@ -1044,6 +1048,13 @@ step_playwright() {
       1/*) sh web/scripts/screenshots.sh ;;
     esac
   fi
+  if [ "$covers_repeats" = true ]; then
+    set --
+    for critical_path in $critical; do
+      set -- "$@" "$critical_path"
+    done
+    count playwright-covered "$playwright_report" "$webkit_critical_projects" "$@"
+  fi
 }
 
 step_webkit_repeats() {
@@ -1055,21 +1066,16 @@ step_webkit_repeats() {
   fi
   webkit_config=$(manifest_value quality.webkit_config "")
   webkit_repeats=$(manifest_value quality.webkit_repeats)
-  if [ -z "$webkit_config" ] && [ "$webkit_repeats" -gt 0 ] && [ "${BAUKIT_PLAYWRIGHT_IMAGE:-0}" != 1 ]; then
-    case " ${BAUKIT_GATE_STEPS:-} " in
-      *" playwright "*)
-        if [ "$gate_mode" != affected ] || has_token web; then
-          echo "quality gate: webkit-repeats already ran in playwright with repeatEach"
-          count empty "already ran in playwright with repeatEach"
-          return
-        fi
-        ;;
-    esac
-  fi
   set --
   for critical_path in $critical; do
     set -- "$@" "$critical_path"
   done
+  if [ -z "$webkit_config" ] && covered=$(python3 scripts/gate_counts.py find-covered \
+    "$gate_log_dir/counts/playwright" "$webkit_repeats" "$webkit_critical_projects" "$@"); then
+    echo "quality gate: playwright already ran the critical paths on WebKit, $covered tests with $webkit_repeats repeats"
+    count empty "playwright ran them, $covered tests with $webkit_repeats repeats"
+    return
+  fi
   set -- "$@" --project=webkit-desktop --project=mobile-safari \
     --repeat-each "$webkit_repeats" --reporter=line,html,json
   use_playwright_report webkit-repeats

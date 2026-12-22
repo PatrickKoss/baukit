@@ -165,7 +165,9 @@ against one PostgreSQL container that it starts once the build is done and remov
 each `baukit-test` PostgreSQL fixture gets its own database there unless it calls
 `with_own_container()`. `quality.critical_paths` names Playwright specs the gate repeats
 `quality.webkit_repeats` times on WebKit, through `quality.webkit_config` when they need a running
-stack. `quality.full_stack_e2e = true` adds
+stack. With 2 or more repeats and no `webkit_config`, the `playwright` step runs the repeats and records the
+number of tests; `webkit-repeats` runs them itself unless that record comes from the same gate run.
+`quality.full_stack_e2e = true` adds
 `scripts/full-stack-e2e.sh`.
 
 Observability checks run only when `deploy/observability/product-metrics.txt` exists. A

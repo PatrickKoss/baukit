@@ -342,7 +342,7 @@ test('totals add up', { tag: '@logic' }, async ({ page }) => { /* ... */ });
 test('sticky header stays visible', { tag: '@browser' }, async ({ page }) => { /* ... */ });
 ```
 
-`@logic` tests check application behaviour and run on `desktop-chromium` only. `@browser` tests and untagged tests run on all four projects. The protected `qa-*.spec.ts` specs always run on all four projects, and the `spec-purposes` step fails when one of them carries `@logic`. Specs in `quality.critical_paths` run on both WebKit projects `quality.webkit_repeats` times with every purpose included, and the main WebKit pass skips them.
+`@logic` tests check application behaviour and run on `desktop-chromium` only. `@browser` tests and untagged tests run on all four projects. The protected `qa-*.spec.ts` specs always run on all four projects, and the `spec-purposes` step fails when one of them carries `@logic`. Specs in `quality.critical_paths` run on both WebKit projects `quality.webkit_repeats` times with every purpose included, and the main WebKit pass skips them. With 2 or more repeats and without `quality.webkit_config`, `playwright` runs these repeats itself and records how many tests it ran. `webkit-repeats` then prints that number and starts no browser. It runs the specs itself when `playwright` left no such record in the same gate run: after `playwright` ran in the image of a `playwright-image` host, after an affected run that was limited to the changed specs, and under `--step webkit-repeats`.
 
 ## Affected gate
 
