@@ -738,6 +738,11 @@ login that commits after its snapshot, and fails with SQLSTATE 40001 when a refr
 sign-out changed a session since. Erase one subject per transaction, because two in one
 transaction can deadlock with a login that replaces a session of the one with a session of
 the other. Each waiting call holds a connection, so limit how often a user can start one.
+On a pool, or on a connection without a transaction, the erasure waits at most 20 seconds for a
+lock and then fails with SQLSTATE 55P03. It fails with an I/O error when the database does not
+answer for 25 seconds. Call it again after either error. Inside a product's own transaction the
+product's `lock_timeout` and `idle_in_transaction_session_timeout` stay in force, and the crate sets
+neither and has no limit of its own.
 The wait uses transaction-level advisory locks, so an instance of a release without them
 still races during a rolling update.
 
@@ -768,7 +773,8 @@ session's token while that row stands:
   and the background closes it once PostgreSQL answers. Until then it counts
   against the turns below, so a commit that hangs for ever cannot collect
   connections. With a pool of 10, a process leaves at most 18 behind: two per
-  turn, and four of the answers below.
+  turn, and four of the answers below. A network that drops the connection of the
+  answers again and again without a reset leaves one more behind each time.
 - An error that another attempt cannot help, such as a violated constraint, ends
   the attempts. The process keeps at most 256 tokens for the background and
   drops the ones above that with an error in the log. The browser still has the
@@ -776,12 +782,13 @@ session's token while that row stands:
 - Another refresh of the session waits up to a second for the result and then
   answers `503` with `Retry-After: 1`. The browser keeps its cookie.
 - While a process waits to store tokens, a task withdraws the challenges of its
-  reservations once a second, within a second each time. In a pool of 5 or more
+  reservations once a second. In a pool of 5 or more
   it keeps a connection for that, and one round trip to the database is an
   answer. In a smaller one it borrows a connection each time, which takes a
-  second round trip. When product queries make it wait for more than a second,
-  it gives up and asks the pool again as the last in the queue, so a small pool
-  that is busy for long can keep it from answering.
+  second round trip. The first answer on a connection takes one more. When
+  product queries hold every connection, the task keeps its place in the pool's
+  queue until its turn comes. After a second it also asks the pool a second
+  time, because the connection it got may be dead.
 - A request that waited for a second in vain challenges the reservation, and
   the requests after it look whether the owner answered. A look counts for at
   most 1.6 seconds, however long ago the last one was. So the 10 seconds of a
@@ -791,10 +798,9 @@ session's token while that row stands:
   gets its reservation back and can still store its token.
 - An owner stops answering when its process is gone, when it dropped the token,
   or when it alone cannot reach the database in time. A round trip between them
-  may take 400 milliseconds on an open connection, and none answers at 500. A
-  new connection takes the owner four round trips more, and TCP and TLS add
-  theirs. So once the database closed all its connections, an owner more than
-  about 100 milliseconds away answers only after another query opened one.
+  may take 450 milliseconds, and none answers at 500. A new connection takes
+  four round trips more, and TLS adds its own. So after an outage that closed
+  its connections, an owner 150 milliseconds away answers within two seconds.
 - `BrowserSessionState::pending_rotations()` returns a handle whose `stored()`
   waits until the running refreshes ended and their tokens are stored. Await it
   on shutdown for as long as the drain allows, at the same time as the
@@ -819,11 +825,33 @@ refresh takes, with its IdP call:
 A live owner keeps its session through two outages of any length while requests
 wait for it, if the pool has two or more connections. It answers at most 1.3
 seconds and one round with the database after that is back, and the challenge
-stands two such gaps. These cases can still sign a user out: a third outage, an
-owner that alone cannot reach the database in time, product queries that hold every
-connection of the pool, a pool of one connection, a network that drops several
-idle connections of the pool without a reset, and a failover to an asynchronous
-replica that loses the reservation or the token.
+stands two such gaps. An owner more than 100 milliseconds away whose connections
+the database closed needs up to twice as long, and the challenge stands one of
+those. These cases can still sign a user out:
+
+- a third outage, or a second one for such a far owner
+- an owner that alone cannot reach the database in time
+- product queries that keep the owner waiting for a connection for more than
+  about 8 seconds, or more than the pool's `acquire_timeout` if that is shorter
+  (5 seconds by default), because the owner then queues again at the back
+- three connections that go silent in the middle of an answer within 15 minutes.
+  The instance then borrows no connection for its answers until 15 minutes after
+  the first of them, unless PostgreSQL answers on one earlier
+- a pool of one connection
+- a network that drops several idle connections of the pool without a reset
+- a failover to an asynchronous replica that loses the reservation or the token
+
+Connections that the network drops in the middle of a transaction, or while
+they wait for the session's lock, block the session for at most 30 seconds. A
+single one blocks it for 10, or during the IdP call for the IdP's request
+timeout plus 5 seconds (15 by default). With a request timeout above 22 seconds
+the most is that timeout plus 8 seconds. PostgreSQL ends these transactions by
+limits that the crate sets itself, 10 seconds without a statement and 20 seconds
+for a lock. They replace the pool's values until the transaction ends. Requests
+of the session wait meanwhile, at most 20 seconds for each lock, and then get
+`503`. A request on a dropped connection gets `503` when a statement has no
+answer after 25 seconds. The connection then closes within 5 seconds, which
+frees its place in the pool. Nobody is signed out by it.
 
 After a crash during the IdP call the session answers `503` to seven more
 requests. That takes about 105 seconds for a client that comes back every 15

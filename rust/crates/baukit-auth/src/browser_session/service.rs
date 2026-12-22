@@ -37,6 +37,8 @@ use rotation::{Rotation, Step};
 pub(crate) const GRACE_WINDOW: Duration = Duration::from_secs(10);
 /// How long after a cookie was replaced it may recover the responses lost since.
 const LOST_RESPONSE_CAP: Duration = Duration::from_secs(5 * 60);
+/// How long a request waits for the keys of its tokens.
+const KEYS_LIMIT: Duration = Duration::from_secs(10);
 pub use baukit_core::clock::{Clock, SystemClock};
 
 /// Where the presented cookie's row stands in its family.
@@ -133,6 +135,8 @@ pub(crate) struct SessionSettings {
     pub(crate) redirect_uris: BTreeSet<String>,
     pub(crate) idle_timeout: Duration,
     pub(crate) absolute_timeout: Duration,
+    /// The limit of one IdP request.
+    pub(crate) idp_timeout: Duration,
 }
 
 impl SessionSettings {
@@ -435,6 +439,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let Some(credential) = credential else {
             return Ok(None);
         };
+        if let Err(error) = self.load_keys().await {
+            tracing::debug!(error = %ErrorChain(&error), "a sign-out needs no keys to end the session");
+        }
         let turn = self.trace.turn().await;
         let mut transaction = self
             .begin_in_turn(SessionAccess::Presented(credential.id))
@@ -501,7 +508,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     /// Reads the keys before a transaction opens, so that no transaction holds its connection while
     /// it waits for another one to read them.
     async fn load_keys(&self) -> Result<(), SessionError> {
-        self.store.keys().active_keys().await?;
+        read_keys(self.store.keys().active_keys()).await?;
         Ok(())
     }
 
@@ -517,13 +524,12 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .ok_or(CryptoError::MissingField(field))?;
         let keys = self.store.keys();
         let version = tokens.key_version;
-        let opened_by =
-            keys.keys_for(version)
-                .await?
-                .ok_or_else(|| ManagedKeyError::MissingKey {
-                    ring: keys.ring().to_string(),
-                    version,
-                })?;
+        let opened_by = read_keys(keys.keys_for(version)).await?.ok_or_else(|| {
+            ManagedKeyError::MissingKey {
+                ring: keys.ring().to_string(),
+                version,
+            }
+        })?;
         Ok(crypto::open(opened_by.cipher(), row, field)?)
     }
 
@@ -590,6 +596,16 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         }
         session_lifetimes(now, absolute_expires_at, idle)
     }
+}
+
+/// Reads that wait for the same ring go one after the other, so a dead connection would stop them
+/// all.
+async fn read_keys<T>(
+    keys: impl Future<Output = Result<T, ManagedKeyError>>,
+) -> Result<T, SessionError> {
+    Ok(tokio::time::timeout(KEYS_LIMIT, keys)
+        .await
+        .map_err(|_| SessionError::StoreTimedOut)??)
 }
 
 async fn locked_match(

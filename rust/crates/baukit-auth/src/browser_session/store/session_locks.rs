@@ -1,8 +1,11 @@
 use aws_lc_rs::digest;
-use sqlx::{Connection as _, PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection as _, PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::SessionAccess;
+use super::{
+    SessionAccess,
+    pooled_transaction::{BEGIN, PooledTransaction, answered},
+};
 
 const SUBJECT_NAMESPACE: &str = "baukit_auth.browser_sessions.subject:";
 const FAMILY_NAMESPACE: &str = "baukit_auth.browser_sessions.family:";
@@ -126,7 +129,11 @@ impl SessionErasureTarget for &mut PgConnection {}
 
 impl sealed::Erase for &PgPool {
     async fn erase_subject(self, subject: &str) -> Result<u64, sqlx::Error> {
-        erase_and_commit(self.begin().await?, subject).await
+        let mut transaction = PooledTransaction::new(self.acquire().await?);
+        transaction.begin().await?;
+        let erased = answered(lock_and_erase(transaction.connection()?, subject)).await?;
+        transaction.commit().await?;
+        Ok(erased)
     }
 }
 
@@ -138,17 +145,11 @@ impl sealed::Erase for &mut PgConnection {
         if self.is_in_transaction() {
             return lock_and_erase(self, subject).await;
         }
-        erase_and_commit(self.begin().await?, subject).await
+        let mut transaction = answered(self.begin_with(BEGIN)).await?;
+        let erased = answered(lock_and_erase(&mut transaction, subject)).await?;
+        answered(transaction.commit()).await?;
+        Ok(erased)
     }
-}
-
-async fn erase_and_commit(
-    mut transaction: Transaction<'_, Postgres>,
-    subject: &str,
-) -> Result<u64, sqlx::Error> {
-    let erased = lock_and_erase(&mut transaction, subject).await?;
-    transaction.commit().await?;
-    Ok(erased)
 }
 
 /// The lock and the delete are two statements. A delete that waits itself keeps the snapshot from

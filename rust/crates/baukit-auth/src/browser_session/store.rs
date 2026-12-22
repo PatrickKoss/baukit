@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32, sync::Arc};
+use std::{fmt, num::NonZeroU32, sync::Arc, time::Duration};
 
 use baukit_core::{
     maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff},
@@ -9,13 +9,13 @@ use baukit_credential_vault::managed::{
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{Executor as _, PgExecutor, PgPool};
+use sqlx::{PgExecutor, PgPool};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::crypto::SealedTokens;
 use answers::PostgresAnswers;
-use pooled_transaction::{PooledTransaction, SILENT_BACKEND};
+use pooled_transaction::{PooledTransaction, SILENT_BACKEND, answered};
 use session_locks::{lock_sessions, try_lock_sessions};
 
 mod answers;
@@ -148,8 +148,8 @@ pub trait SessionStore: Send + Sync + 'static {
 
     /// Withdraws the challenges of the `open` claims and deletes the `released` ones, without any
     /// lock of a family. It returns the ids of the deleted ones. It commits without waiting for a
-    /// replica, because one that hangs would keep the owner from answering. It fails after a
-    /// second, and the server ends the statements soon when they cannot go on.
+    /// replica, because one that hangs would keep the owner from answering. It ends within
+    /// about 2.3 seconds.
     fn answer(
         &self,
         answers: &mut Self::Answers,
@@ -159,11 +159,13 @@ pub trait SessionStore: Send + Sync + 'static {
 
     /// Like [`Self::begin`], but the server ends the wait for the locks after a while. Dropping
     /// the transaction without `commit` frees its connection at once and does not wait for the
-    /// database, which may hold the locks for longer. The `backend` stays taken for as long.
+    /// database, which may hold the locks for longer. The `backend` stays taken for as long. The
+    /// server ends a transaction that waits longer than `idle` for its next statement.
     fn begin_bounded(
         &self,
         access: &SessionAccess,
         backend: Backend,
+        idle: Duration,
     ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 
     /// Like [`Self::begin`], but returns `None` instead of waiting for another transaction.
@@ -195,8 +197,9 @@ impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
         &self,
         access: &SessionAccess,
         backend: Backend,
+        idle: Duration,
     ) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
-        S::begin_bounded(self, access, backend)
+        S::begin_bounded(self, access, backend, idle)
     }
 
     fn keys(&self) -> &ManagedKeys<Self::Keys> {
@@ -347,6 +350,7 @@ impl SessionStore for PostgresSessionStore {
         &self,
         access: &SessionAccess,
         backend: Backend,
+        idle: Duration,
     ) -> Result<PostgresSessionTransaction, sqlx::Error> {
         let mut open = PooledTransaction::given_up_on_drop(
             self.pool.acquire().await?,
@@ -354,9 +358,17 @@ impl SessionStore for PostgresSessionStore {
             SILENT_BACKEND,
         );
         open.begin().await?;
-        open.connection()?
-            .execute("SET LOCAL lock_timeout = '3s'")
-            .await?;
+        sqlx::query(
+            "SELECT set_config('lock_timeout', '3s', true),
+                 set_config('idle_in_transaction_session_timeout', $1, true)",
+        )
+        .bind(
+            i32::try_from(idle.as_millis())
+                .unwrap_or(i32::MAX)
+                .to_string(),
+        )
+        .execute(open.connection()?)
+        .await?;
         lock_sessions(open.connection()?, access).await?;
         Ok(self.opened(open))
     }
@@ -375,7 +387,7 @@ impl SessionStore for PostgresSessionStore {
     ) -> Result<PostgresSessionTransaction, sqlx::Error> {
         let mut open = PooledTransaction::new(self.pool.acquire().await?);
         open.begin().await?;
-        lock_sessions(open.connection()?, access).await?;
+        answered(lock_sessions(open.connection()?, access)).await?;
         Ok(self.opened(open))
     }
 
@@ -385,7 +397,7 @@ impl SessionStore for PostgresSessionStore {
     ) -> Result<Option<PostgresSessionTransaction>, sqlx::Error> {
         let mut open = PooledTransaction::new(self.pool.acquire().await?);
         open.begin().await?;
-        if try_lock_sessions(open.connection()?, access).await? {
+        if answered(try_lock_sessions(open.connection()?, access)).await? {
             return Ok(Some(self.opened(open)));
         }
         open.roll_back().await?;
@@ -501,59 +513,20 @@ impl PostgresSessionTransaction {
         sql: &'static str,
         id: Uuid,
     ) -> Result<Option<TimedRow>, sqlx::Error> {
-        let timed: Option<StoredTimedRow> = sqlx::query_as(sql)
-            .bind(id)
-            .fetch_optional(self.open.connection()?)
-            .await?;
+        let timed: Option<StoredTimedRow> = answered(
+            sqlx::query_as(sql)
+                .bind(id)
+                .fetch_optional(self.open.connection()?),
+        )
+        .await?;
         Ok(timed.map(|timed| TimedRow {
             row: timed.row.into(),
             read_at: timed.read_at.to_jiff(),
             refreshed_at: timed.refreshed_at.to_jiff(),
         }))
     }
-}
 
-impl SessionTransaction for PostgresSessionTransaction {
-    async fn lock(&mut self, id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
-        let row: Option<StoredRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            columns!(),
-            " FROM baukit_auth_browser_sessions WHERE id = $1 FOR UPDATE"
-        ))
-        .bind(id)
-        .fetch_optional(self.open.connection()?)
-        .await?;
-        Ok(row.map(SessionRow::from))
-    }
-
-    async fn lock_timed(&mut self, id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
-        self.timed(concat!(timed_row!(), " FOR UPDATE"), id).await
-    }
-
-    async fn read_timed(&mut self, id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
-        self.timed(timed_row!(), id).await
-    }
-
-    async fn signed_in_since(
-        &mut self,
-        subject: &str,
-        family_id: Uuid,
-        since: Timestamp,
-    ) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (
-                 SELECT 1 FROM baukit_auth_browser_sessions
-                 WHERE subject = $1 AND id = family_id AND family_id <> $2
-                     AND created_at >= $3 AND revoked_at IS NULL)",
-        )
-        .bind(subject)
-        .bind(family_id)
-        .bind(since.to_sqlx())
-        .fetch_one(self.open.connection()?)
-        .await
-    }
-
-    async fn insert(&mut self, row: &SessionRow) -> Result<(), RowWriteError> {
+    async fn insert_row(&mut self, row: &SessionRow) -> Result<(), RowWriteError> {
         let refused = |error| RowWriteError::from_database(error, FOREIGN_KEY);
         let tokens = row.tokens.as_ref();
         let mut savepoint = Savepoint::open(self.open.connection().map_err(refused)?)
@@ -592,79 +565,142 @@ impl SessionTransaction for PostgresSessionTransaction {
         .map_err(refused);
         savepoint.close(inserted, refused).await
     }
+}
+
+impl SessionTransaction for PostgresSessionTransaction {
+    async fn lock(&mut self, id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
+        let row: Option<StoredRow> = answered(
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM baukit_auth_browser_sessions WHERE id = $1 FOR UPDATE"
+            ))
+            .bind(id)
+            .fetch_optional(self.open.connection()?),
+        )
+        .await?;
+        Ok(row.map(SessionRow::from))
+    }
+
+    async fn lock_timed(&mut self, id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
+        self.timed(concat!(timed_row!(), " FOR UPDATE"), id).await
+    }
+
+    async fn read_timed(&mut self, id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
+        self.timed(timed_row!(), id).await
+    }
+
+    async fn signed_in_since(
+        &mut self,
+        subject: &str,
+        family_id: Uuid,
+        since: Timestamp,
+    ) -> Result<bool, sqlx::Error> {
+        answered(
+            sqlx::query_scalar(
+                "SELECT EXISTS (
+                 SELECT 1 FROM baukit_auth_browser_sessions
+                 WHERE subject = $1 AND id = family_id AND family_id <> $2
+                     AND created_at >= $3 AND revoked_at IS NULL)",
+            )
+            .bind(subject)
+            .bind(family_id)
+            .bind(since.to_sqlx())
+            .fetch_one(self.open.connection()?),
+        )
+        .await
+    }
+
+    async fn insert(&mut self, row: &SessionRow) -> Result<(), RowWriteError> {
+        answered(async { Ok(self.insert_row(row).await) })
+            .await
+            .map_err(|error| RowWriteError::Other(error.into()))?
+    }
 
     async fn delete(&mut self, subject: &str, id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1 AND id = $2")
-            .bind(subject)
-            .bind(id)
-            .execute(self.open.connection()?)
-            .await?;
+        answered(
+            sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE subject = $1 AND id = $2")
+                .bind(subject)
+                .bind(id)
+                .execute(self.open.connection()?),
+        )
+        .await?;
         Ok(())
     }
 
     async fn mark_rotated(&mut self, id: Uuid, successor: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE baukit_auth_browser_sessions
+        answered(
+            sqlx::query(
+                "UPDATE baukit_auth_browser_sessions
                  SET rotated_to = $2,
                      ring = NULL, key_version = NULL, record_id = NULL,
                      refresh_token = NULL, id_token = NULL,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
                  WHERE id = $1",
+            )
+            .bind(id)
+            .bind(successor)
+            .execute(self.open.connection()?),
         )
-        .bind(id)
-        .bind(successor)
-        .execute(self.open.connection()?)
         .await?;
         Ok(())
     }
 
     async fn mark_presented(&mut self, id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE baukit_auth_browser_sessions
+        answered(
+            sqlx::query(
+                "UPDATE baukit_auth_browser_sessions
                  SET last_used_at = CASE WHEN statement_timestamp() = created_at
                      THEN created_at + INTERVAL '1 microsecond' ELSE statement_timestamp() END
                  WHERE id = $1",
+            )
+            .bind(id)
+            .execute(self.open.connection()?),
         )
-        .bind(id)
-        .execute(self.open.connection()?)
         .await?;
         Ok(())
     }
 
     async fn revoke_family(&mut self, family_id: Uuid, now: Timestamp) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE baukit_auth_browser_sessions
+        answered(
+            sqlx::query(
+                "UPDATE baukit_auth_browser_sessions
                  SET revoked_at = $2,
                      ring = NULL, key_version = NULL, record_id = NULL,
                      refresh_token = NULL, id_token = NULL,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
                  WHERE family_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(family_id)
+            .bind(now.to_sqlx())
+            .execute(self.open.connection()?),
         )
-        .bind(family_id)
-        .bind(now.to_sqlx())
-        .execute(self.open.connection()?)
         .await?;
         Ok(())
     }
 
     async fn delete_family(&mut self, family_id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE family_id = $1")
-            .bind(family_id)
-            .execute(self.open.connection()?)
-            .await?;
+        answered(
+            sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE family_id = $1")
+                .bind(family_id)
+                .execute(self.open.connection()?),
+        )
+        .await?;
         Ok(())
     }
 
     async fn family_head(&mut self, family_id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
-        let row: Option<StoredRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            columns!(),
-            " FROM baukit_auth_browser_sessions
+        let row: Option<StoredRow> = answered(
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM baukit_auth_browser_sessions
                  WHERE family_id = $1 AND rotated_to IS NULL
                  ORDER BY created_at DESC LIMIT 1 FOR UPDATE"
-        ))
-        .bind(family_id)
-        .fetch_optional(self.open.connection()?)
+            ))
+            .bind(family_id)
+            .fetch_optional(self.open.connection()?),
+        )
         .await?;
         Ok(row.map(SessionRow::from))
     }
