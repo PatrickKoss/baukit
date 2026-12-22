@@ -62,7 +62,8 @@ describe('browser Back to an address of the account before', () => {
     window.sessionStorage.setItem('account', 'bob');
     app.window.location.replace('/');
     await expectStarted(app, 'Today', '/');
-    await browserBack('Item 7', '/library/7');
+    app.window.history.back();
+    await expectStarted(app, 'Item 7', '/library/7');
     expectOnlyBob();
     await browserBack('Library', '/library');
     expectOnlyBob();
