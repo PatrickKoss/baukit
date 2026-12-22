@@ -108,6 +108,14 @@ allocate. Take `impl Trait` or `T: Trait`, not `&dyn Trait`. Put bounds on impl 
 assembled service with a type alias, and bundle many ports in one trait with associated types
 (`SuitePorts` in baukit-suite).
 
+**protocols.** Several processes or tabs coordinate through a table, a web lock or a channel that
+`models/protocols.toml` does not list. Write or extend a model with the `baukit-model` skill, add a test that
+runs the production code from two sides, and add the `[[protocol]]` entry with `model` and `test`. The
+finding lists every function that writes the table; the model needs a step for each. `tool` with a `reason`
+is only for a protocol whose test explores all of its orders without a model. For `proto-sql-foreign-lease`
+call the store of the baukit crate instead of writing its table. The guide section
+`<baukit>/docs/guide/cli.md#protocols` lists the keys and what the check cannot see.
+
 **agent-docs.** `CLAUDE.md` does not hold exactly one managed block equal to `lint/agent-rules.md`, or
 `AGENTS.md` is not a symlink to it. Run `baukit check agent-docs --fix`. Edit the rules in baukit, not in
 the product.

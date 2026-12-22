@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use super::{exceptions::Settings, protocols::ProtocolsSection};
+
 pub const CONFIG_FILE: &str = "baukit-check.toml";
 pub const DEFAULT_RUST_MAX_LINES: usize = 1000;
 pub const DEFAULT_TS_MAX_LINES: usize = 500;
@@ -27,6 +29,8 @@ pub struct CheckConfig {
     pub maintenance: MaintenanceConfig,
     #[serde(default)]
     pub patterns: PatternsConfig,
+    #[serde(default)]
+    pub protocols: Settings<ProtocolsSection>,
     #[serde(default)]
     pub security: SecurityConfig,
 }

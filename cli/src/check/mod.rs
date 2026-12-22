@@ -11,7 +11,7 @@ mod config;
 mod continuity;
 mod data_inventory;
 mod docs;
-pub mod exceptions;
+mod exceptions;
 mod file_size;
 mod flags;
 mod fuzz_lockfile;
@@ -28,8 +28,10 @@ mod patterns;
 mod policy;
 mod portable_paths;
 mod proofs;
+mod protocols;
 mod replay_redaction;
 mod runbooks;
+mod rust_tokens;
 mod security;
 mod security_txt;
 mod snapshots;
@@ -159,6 +161,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(trace_build::TraceBuild),
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
+        Box::new(protocols::Protocols),
         Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
         Box::new(flags::Flags),

@@ -22,6 +22,7 @@ pub use check::{ModelCheckRequest, check};
 pub use merge::{Projection, TraceLine, merge_dir, split};
 pub use scripts::TlcSource;
 use scripts::{BaukitSpecs, TRACE_SCRIPT, Workspace, model_names};
+pub(crate) use scripts::{embedded_register, is_embedded_model};
 use tlc::Fetch;
 pub use verify::{VerifyRequest, verify};
 

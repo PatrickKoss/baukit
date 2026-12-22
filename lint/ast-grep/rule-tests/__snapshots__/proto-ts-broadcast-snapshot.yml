@@ -1,0 +1,52 @@
+id: proto-ts-broadcast
+snapshots:
+  "const channel = new BroadcastChannel(\"session\");\n":
+    labels:
+    - source: new BroadcastChannel("session")
+      style: primary
+      start: 16
+      end: 47
+    - source: BroadcastChannel
+      style: secondary
+      start: 20
+      end: 36
+  "const open = (name) => new globalThis.BroadcastChannel(name);\n":
+    labels:
+    - source: new globalThis.BroadcastChannel(name)
+      style: primary
+      start: 23
+      end: 60
+    - source: globalThis.BroadcastChannel
+      style: secondary
+      start: 27
+      end: 54
+    - source: open
+      style: secondary
+      start: 6
+      end: 10
+    - source: (name) => new globalThis.BroadcastChannel(name)
+      style: secondary
+      start: 13
+      end: 60
+    - source: open = (name) => new globalThis.BroadcastChannel(name)
+      style: secondary
+      start: 6
+      end: 60
+  "function open(name) { return new BroadcastChannel(name); }\n":
+    labels:
+    - source: new BroadcastChannel(name)
+      style: primary
+      start: 29
+      end: 55
+    - source: BroadcastChannel
+      style: secondary
+      start: 33
+      end: 49
+    - source: open
+      style: secondary
+      start: 9
+      end: 13
+    - source: function open(name) { return new BroadcastChannel(name); }
+      style: secondary
+      start: 0
+      end: 58

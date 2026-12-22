@@ -35,6 +35,10 @@ injection. baukit ships the same rules to every product.
 
 Each rule's `message` says what to do instead and its `note` says why.
 
+`baukit check protocols` runs two more, `proto-ts-weblock` for `locks.request(...)` and
+`proto-ts-broadcast` for `new BroadcastChannel(...)`. They pass once `models/protocols.toml` lists the
+function; see [Protocols](../docs/guide/cli.md#protocols).
+
 The Rust rules follow a name through its import. They find `use tonic::{transport::{Channel}}`,
 `use reqwest::Client as Http` with `Http::new()`, and `use axum as web` with `web::serve(..)`. The
 shared rules in `lint/ast-grep/utils/` do that. They read one file at a time, so a `pub use` or a

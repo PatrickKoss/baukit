@@ -1,0 +1,13 @@
+id: proto-ts-broadcast
+valid:
+  - |
+    function open(channel: BroadcastChannel) { channel.postMessage("signed-out"); }
+  - |
+    const supported = typeof BroadcastChannel !== "undefined";
+invalid:
+  - |
+    function open(name) { return new BroadcastChannel(name); }
+  - |
+    const open = (name) => new globalThis.BroadcastChannel(name);
+  - |
+    const channel = new BroadcastChannel("session");

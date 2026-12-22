@@ -1,8 +1,9 @@
 //! Reads metric macro calls and string constants from the tokens of a Rust file.
 
-use proc_macro2::{Delimiter, Group, LexError, TokenStream, TokenTree};
+use proc_macro2::{LexError, TokenStream, TokenTree};
 
 use super::sources::MetricKind;
+use crate::check::rust_tokens::{after_item, is_ident, is_punct, is_test_attribute};
 
 const DESCRIBE_PREFIX: &str = "describe_";
 const MACRO_OPTIONS: &[&str] = &["target", "level"];
@@ -53,43 +54,6 @@ fn visit(stream: TokenStream, source: &mut SourceTokens) {
         }
         rest = following;
     }
-}
-
-fn is_test_attribute(tokens: &[TokenTree]) -> bool {
-    let [hash, TokenTree::Group(attribute), ..] = tokens else {
-        return false;
-    };
-    let attribute: Vec<TokenTree> = attribute.stream().into_iter().collect();
-    let [name, TokenTree::Group(condition)] = attribute.as_slice() else {
-        return false;
-    };
-    is_punct(hash, '#') && is_ident(name, "cfg") && requires_test(condition)
-}
-
-/// Whether a `cfg` condition is `test` or `all(..)` over it.
-fn requires_test(condition: &Group) -> bool {
-    let tokens: Vec<TokenTree> = condition.stream().into_iter().collect();
-    match tokens.as_slice() {
-        [all, TokenTree::Group(conditions)] if is_ident(all, "all") => conditions
-            .stream()
-            .into_iter()
-            .any(|token| is_ident(&token, "test")),
-        [test] => is_ident(test, "test"),
-        _ => false,
-    }
-}
-
-/// The tokens after the item that starts here, which ends at its `;` or its body.
-fn after_item(mut tokens: &[TokenTree]) -> &[TokenTree] {
-    while let [first, following @ ..] = tokens {
-        tokens = following;
-        let is_body =
-            matches!(first, TokenTree::Group(group) if group.delimiter() == Delimiter::Brace);
-        if is_body || is_punct(first, ';') {
-            break;
-        }
-    }
-    tokens
 }
 
 fn metric_call(tokens: &[TokenTree]) -> Option<MetricCall> {
@@ -186,12 +150,4 @@ fn string_literal(literal: &str) -> Option<String> {
         .strip_prefix('"')?
         .strip_suffix('"')
         .map(str::to_owned)
-}
-
-fn is_punct(token: &TokenTree, character: char) -> bool {
-    matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
-}
-
-fn is_ident(token: &TokenTree, name: &str) -> bool {
-    matches!(token, TokenTree::Ident(ident) if ident == name)
 }

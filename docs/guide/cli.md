@@ -295,7 +295,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | Flag | Effect |
 | --- | --- |
 | `--root` | Directory to check. Default `.`. |
-| `--verbose` | Also prints hint-level `patterns` matches. |
+| `--verbose` | Also prints hint-level `patterns` matches, and for each entry of `models/protocols.toml` every function that writes its table. |
 | `--fix` | `agent-docs` writes the managed `CLAUDE.md` block and the `AGENTS.md` symlink. |
 | `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today in every `security.txt`, the backend and web copies alike. |
 
@@ -318,6 +318,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `snapshots` | A `.snap` file passes 200 lines or holds an ISO timestamp or a UUID that is not redacted, a test that imports a component renderer (`@testing-library/react`, `@testing-library/react-native`, `react-test-renderer` and similar) calls `toMatchSnapshot()`, or a `package.json` script runs `jest` without `--ci`, which writes a missing snapshot instead of failing. |
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
+| `protocols` | Processes or browser tabs coordinate through a table, a web lock or a `BroadcastChannel` that `models/protocols.toml` does not list, or an entry there is wrong. See [Protocols](#protocols). |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. |
 | `security` | Production wiring skips a control. See below. |
@@ -365,6 +366,71 @@ For CORS origins, the rule splits JSON arrays and comma-separated lists and judg
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.
+
+### Protocols
+
+A lease, a due-time claim or a lock between tabs is a protocol: its steps run at the same time in
+several processes, so a test of one function does not show that it holds. `baukit check protocols`
+finds them and wants each one in `models/protocols.toml` with a model and a test. A repository
+without findings needs no such file.
+
+| Rule | Finds |
+| --- | --- |
+| `proto-sql-lease` | An `UPDATE`, or an `INSERT` with `ON CONFLICT DO UPDATE`, that sets a lease column: `lease_*`, `locked_until`, `locked_by`, `claimed_until`, `claimed_by`, `claim_token`, `claim_expires_at`, `reserved_at`, `reserved_until` or `visible_at`, also behind a prefix such as `refresh_`. |
+| `proto-sql-claim` | A statement with `SKIP LOCKED` whose `UPDATE` sets `due_at`, `next_*_at`, `run_after` or an attempt count. |
+| `proto-sql-monotonic` | An `ON CONFLICT DO UPDATE ... WHERE` that compares a revision, version or sequence column with the new value by `<`, `<=`, `>` or `>=`. |
+| `proto-sql-foreign-lease` | In a product, a statement that sets a lease column of a table a baukit crate owns, such as `job_outbox`. Call the crate's store instead. |
+| `proto-ts-weblock` | `locks.request(...)` in TypeScript. |
+| `proto-ts-broadcast` | `new BroadcastChannel(...)` in TypeScript. |
+| `proto-register` | A wrong entry in `models/protocols.toml`. |
+
+The first three rules give one finding per table. It names every function that writes the table, in
+every crate and also in excluded files. The other code rules give one finding per function.
+
+```toml
+[[protocol]]
+name = "export-lease"
+table = "exports"
+model = "ExportLease"
+test = "backend/tests/exports.rs#two_workers_export_once"
+
+[[protocol]]
+name = "draft-lock"
+functions = ["web/src/drafts.ts#save"]
+tool = "fast-check"
+reason = "one lock and one stored value, which the test runs in random orders"
+test = "web/src/drafts.test.ts#two tabs keep the last draft"
+```
+
+- `table` is the table. `functions` lists steps as `path#function`, for browser code and for steps the
+  check cannot find. An entry has one of them or both. Code outside every function is `path#module`.
+- `model` names `models/<Name>/<Name>.tla`, or `<Directory>/<Name>` for a second spec in a directory. `baukit:<Name>`
+  names a model that baukit ships. Without a model, `tool` is `fast-check`, `kani`, `loom`, `proptest`,
+  `stateright` or `verus`, and `reason` says why there is no model.
+- `test` is `path#name`: a Rust test function, or the title of a TypeScript test. An `#[ignore]` on it
+  needs a reason. With `tool`, the file must use that tool.
+- An entry is stale, and fails, when no function writes its table or a listed function is gone. Two
+  entries for one table or function and names with a wildcard fail too.
+
+`[protocols]` in `baukit-check.toml` holds the settings. `lease-columns = ["held_until"]` adds column names
+to `proto-sql-lease`. A waiver names a `table` for the first three rules, a `function` as
+`path#function` for the others and a `protocol` for `proto-register`.
+
+The check reads the production code of every crate, without tests and migrations. It reads string literals,
+constants, `concat!`, `format!` with constants, `macro_rules!` that hold a string, the `sqlx::query!` macros,
+and the `.sql` files that `include_str!` and `sqlx::query_file!` name. It does not see:
+
+- a claim made with `INSERT` alone, a lock in Redis, an advisory lock, and a claim without a lease column
+  whose `SELECT ... SKIP LOCKED` and `UPDATE` are two statements
+- triggers, functions and other SQL in migrations
+- a table name or column list that the code builds at run time, for example with `QueryBuilder::push`, and
+  text joined by a function, such as `[A, B].concat()`
+- a constant that another crate defines, SQL that a macro from another crate builds, and SQL in
+  languages other than Rust
+- a lock manager under a name that does not end in `locks`, and browser code in `.js` files
+- a missing check after an `await`
+
+Add such a protocol by hand with `functions`. Reviews have to look for the ones nobody added.
 
 ### Product docs
 

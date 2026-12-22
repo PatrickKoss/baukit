@@ -112,6 +112,21 @@ impl Workspace {
     }
 }
 
+/// Whether baukit ships the spec `<name>/<name>.tla`.
+#[must_use]
+pub(crate) fn is_embedded_model(name: &str) -> bool {
+    MODELS.get_file(format!("{name}/{name}.tla")).is_some()
+}
+
+/// `models/protocols.toml` of baukit's own crates.
+#[must_use]
+pub(crate) fn embedded_register() -> &'static str {
+    MODELS
+        .get_file("protocols.toml")
+        .and_then(include_dir::File::contents_utf8)
+        .unwrap_or_default()
+}
+
 /// Directories under `models` that hold a spec or a config, without `lib` and `smoke`.
 pub(super) fn model_names(models: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(models) {

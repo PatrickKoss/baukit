@@ -1,0 +1,19 @@
+id: proto-ts-weblock
+valid:
+  - |
+    const locks = navigator.locks;
+  - |
+    async function load() { await api.request("/items"); }
+  - |
+    async function load() { await this.blocks.request("a", run); }
+invalid:
+  - |
+    async function take() { await navigator.locks.request("session", run); }
+  - |
+    class Turns { async take() { await this.locks.request("session", { signal }, run); } }
+  - |
+    class Clock { async #serialized(run) { return this.#locks?.request("clock", run); } }
+  - |
+    const refresh = async () => { await locks.request("refresh", () => run()); };
+  - |
+    await navigator.locks.request("session", run);

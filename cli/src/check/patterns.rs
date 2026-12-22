@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::{collections::BTreeMap, path::Path, process::Command};
 
 use anyhow::{Context, Result, bail, ensure};
 use include_dir::{Dir, include_dir};
@@ -103,6 +103,24 @@ pub(super) fn ast_grep_findings(
 }
 
 fn ast_grep_matches(context: &CheckContext<'_>, rule_ids: &str) -> Result<Vec<Match>> {
+    let files: Vec<String> = walk::files(context.root, |path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| SCANNED_EXTENSIONS.contains(&ext))
+    })?
+    .iter()
+    .map(|path| relative(context.root, path))
+    .collect();
+    ast_grep_matches_in(context.root, rule_ids, &files)
+}
+
+/// Runs the embedded ast-grep rules whose id matches `rule_ids` over `files`, which are relative to
+/// `root`.
+pub(super) fn ast_grep_matches_in(
+    root: &Path,
+    rule_ids: &str,
+    files: &[String],
+) -> Result<Vec<Match>> {
     ensure_version()?;
     let rules = tempfile::tempdir().context("failed to create a temp dir for ast-grep rules")?;
     RULES
@@ -112,7 +130,7 @@ fn ast_grep_matches(context: &CheckContext<'_>, rule_ids: &str) -> Result<Vec<Ma
         config: &rules.path().join("sgconfig.yml"),
         rule_ids,
     };
-    scan(context.root, &scan_config)
+    scan(root, &scan_config, files)
 }
 
 fn report(context: &CheckContext<'_>, rule: &'static str, matches: Vec<Match>) -> Vec<Finding> {
@@ -126,12 +144,13 @@ fn report(context: &CheckContext<'_>, rule: &'static str, matches: Vec<Match>) -
             continue;
         }
         let message = format!("{}: {}", found.rule_id, found.message);
+        let line = found.line();
         let finding = if is_error {
             Finding::error(rule, found.file, message)
         } else {
             Finding::note(rule, found.file, message)
         };
-        findings.push(finding.at_line(found.range.start.line + 1));
+        findings.push(finding.at_line(line));
     }
     findings
 }
@@ -154,13 +173,40 @@ fn ensure_version() -> Result<()> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Match {
-    file: String,
-    rule_id: String,
+pub(super) struct Match {
+    pub(super) file: String,
+    pub(super) rule_id: String,
     severity: String,
     message: String,
     text: String,
     range: Range,
+    #[serde(default)]
+    meta_variables: MetaVariables,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct MetaVariables {
+    #[serde(default)]
+    single: BTreeMap<String, Capture>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Capture {
+    text: String,
+}
+
+impl Match {
+    pub(super) const fn line(&self) -> usize {
+        self.range.start.line + 1
+    }
+
+    /// The source text that the rule's `$NAME` matched.
+    pub(super) fn capture(&self, name: &str) -> Option<&str> {
+        self.meta_variables
+            .single
+            .get(name)
+            .map(|capture| capture.text.as_str())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,15 +224,7 @@ struct ScanConfig<'a> {
     rule_ids: &'a str,
 }
 
-fn scan(root: &Path, config: &ScanConfig<'_>) -> Result<Vec<Match>> {
-    let files: Vec<String> = walk::files(root, |path| {
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| SCANNED_EXTENSIONS.contains(&ext))
-    })?
-    .iter()
-    .map(|path| relative(root, path))
-    .collect();
+fn scan(root: &Path, config: &ScanConfig<'_>, files: &[String]) -> Result<Vec<Match>> {
     let mut matches = Vec::new();
     for chunk in files.chunks(FILES_PER_SCAN) {
         matches.extend(scan_files(root, config, chunk)?);
@@ -248,6 +286,7 @@ mod tests {
             range: Range {
                 start: Position { line: 0 },
             },
+            meta_variables: MetaVariables::default(),
         };
         let config = CheckConfig::default();
         let reported = |verbose| {
