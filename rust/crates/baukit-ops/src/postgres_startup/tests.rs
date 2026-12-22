@@ -1,20 +1,9 @@
-use std::{
-    borrow::Cow,
-    error::Error as StdError,
-    fmt, io,
-    net::{Ipv4Addr, SocketAddr},
-    time::Duration,
-};
+use std::{borrow::Cow, error::Error as StdError, fmt, io, time::Duration};
 
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 use baukit_telemetry::testing::TraceCapture;
-use baukit_test::{PostgresTestOptions, start_postgres};
-use tokio::{
-    io::copy_bidirectional,
-    net::{TcpSocket, TcpStream},
-    task::JoinHandle,
-    time::Instant,
-};
+use baukit_test::{PostgresTestOptions, RefusingPort, start_postgres};
+use tokio::{io::copy_bidirectional, net::TcpStream, task::JoinHandle, time::Instant};
 
 use super::*;
 
@@ -126,7 +115,7 @@ async fn invalid_url_fails_without_retrying() {
 
 #[tokio::test]
 async fn unreachable_server_exhausts_the_budget() {
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let error = connect_with_backoff(&config(&local_url(port, "postgres")), SHORT_BUDGET)
         .await
@@ -150,7 +139,7 @@ fn migration_options_drop_request_sized_timeouts() {
 #[ignore = "requires Docker PostgreSQL"]
 async fn pool_connects_when_postgres_starts_after_the_connect_began() {
     let logs = TraceCapture::install();
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let started = Instant::now();
     let url = local_url(port, "postgres");
@@ -178,7 +167,7 @@ async fn pool_connects_when_postgres_starts_after_the_connect_began() {
 #[ignore = "requires Docker PostgreSQL"]
 async fn migration_pool_connects_when_postgres_starts_late() {
     let logs = TraceCapture::install();
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let url = local_url(port, "postgres");
     let connect =
@@ -301,22 +290,6 @@ fn assert_logs_the_recovery(logs: &TraceCapture) {
     assert!(line["elapsed_s"].as_f64() > Some(0.0), "{line}");
 }
 
-struct ReservedPort(TcpSocket);
-
-impl ReservedPort {
-    fn new() -> Self {
-        let socket = TcpSocket::new_v4().expect("socket");
-        socket
-            .bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .expect("bind");
-        Self(socket)
-    }
-
-    fn port(&self) -> u16 {
-        self.0.local_addr().expect("address").port()
-    }
-}
-
 fn local_url(port: u16, database: &str) -> String {
     format!("postgres://postgres:postgres@127.0.0.1:{port}/{database}")
 }
@@ -345,8 +318,8 @@ impl Drop for Proxy {
     }
 }
 
-fn forward(reserved: ReservedPort, url: &str) -> Proxy {
-    let listener = reserved.0.listen(1024).expect("listen");
+fn forward(reserved: RefusingPort, url: &str) -> Proxy {
+    let listener = reserved.listen().expect("listen");
     let target = target_address(url);
     Proxy(tokio::spawn(async move {
         while let Ok((mut inbound, _)) = listener.accept().await {

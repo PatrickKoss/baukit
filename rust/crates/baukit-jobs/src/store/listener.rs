@@ -37,19 +37,28 @@ pub fn spawn_enqueue_listener(
         async move {
             tokio::select! {
                 () = shutdown.cancelled() => {}
-                () = listen_forever(&pool, &wakeup) => {}
+                () = listen_forever(Notifications { pool, wakeup: wakeup.clone() }, &wakeup) => {}
             }
         }
         .in_current_span(),
     )
 }
 
-async fn listen_forever(pool: &PgPool, wakeup: &JobWakeup) {
+trait Listen {
+    /// Returns when the connection drops or fails. Every notification resets
+    /// `failures`, so a healthy listener reconnects fast after a drop.
+    fn until_lost(
+        &mut self,
+        failures: &mut u32,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
+}
+
+async fn listen_forever(mut listener: impl Listen, wakeup: &JobWakeup) {
     let backoff = Backoff::new(RECONNECT_INITIAL, RECONNECT_MAX);
     let mut jitter = SplitMixRng::from_entropy();
     let mut failures = 0_u32;
     loop {
-        match catch_panic(pin!(listen_until_lost(pool, wakeup, &mut failures))).await {
+        match catch_panic(pin!(listener.until_lost(&mut failures))).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 tracing::warn!(%error, "job enqueue listener failed; polling continues");
@@ -65,21 +74,22 @@ async fn listen_forever(pool: &PgPool, wakeup: &JobWakeup) {
     }
 }
 
-/// Returns when the connection drops or fails. Every notification resets
-/// `failures`, so a healthy listener reconnects fast after a drop.
-async fn listen_until_lost(
-    pool: &PgPool,
-    wakeup: &JobWakeup,
-    failures: &mut u32,
-) -> Result<(), sqlx::Error> {
-    let mut listener = PgListener::connect_with(pool).await?;
-    listener.eager_reconnect(false);
-    listener.listen(JOB_ENQUEUED_CHANNEL).await?;
-    while listener.try_recv().await?.is_some() {
-        *failures = 0;
-        wakeup.wake();
+struct Notifications {
+    pool: PgPool,
+    wakeup: JobWakeup,
+}
+
+impl Listen for Notifications {
+    async fn until_lost(&mut self, failures: &mut u32) -> Result<(), sqlx::Error> {
+        let mut listener = PgListener::connect_with(&self.pool).await?;
+        listener.eager_reconnect(false);
+        listener.listen(JOB_ENQUEUED_CHANNEL).await?;
+        while listener.try_recv().await?.is_some() {
+            *failures = 0;
+            self.wakeup.wake();
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Sends the wake-up inside the caller's transaction, so listeners hear it
@@ -94,4 +104,37 @@ pub(super) async fn notify_enqueued(
         .execute(connection)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct PanicsOnce<'a> {
+        calls: &'a mut u32,
+    }
+
+    impl Listen for PanicsOnce<'_> {
+        async fn until_lost(&mut self, _failures: &mut u32) -> Result<(), sqlx::Error> {
+            *self.calls += 1;
+            assert_ne!(*self.calls, 1, "a bug in the listener");
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_listener_wakes_the_runner_and_listens_again_after_a_panic() {
+        let wakeup = JobWakeup::new();
+        let mut calls = 0_u32;
+        let listener = PanicsOnce { calls: &mut calls };
+
+        tokio::time::timeout(RECONNECT_MAX, listen_forever(listener, &wakeup))
+            .await
+            .expect_err("the second call still listens");
+
+        assert_eq!(calls, 2);
+        tokio::time::timeout(RECONNECT_MAX, wakeup.woken())
+            .await
+            .expect("the panic wakes the runner once");
+    }
 }

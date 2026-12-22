@@ -25,6 +25,7 @@ use baukit_config::{
 };
 use baukit_core::clock::{Clock, Timestamp};
 use baukit_egress::{AddressPolicy, EgressError, EgressOptions, GuardedClient};
+use baukit_test::RefusingPort;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::{
@@ -570,9 +571,8 @@ async fn other_failures_keep_their_kind_and_are_not_retried() {
         assert_eq!(server.requests().len(), 1, "{status} {body}");
     }
 
-    let closed = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let endpoint = format!("http://{}/token", closed.local_addr().expect("address"));
-    drop(closed);
+    let closed = RefusingPort::new().expect("a free port");
+    let endpoint = format!("http://{}/token", closed.address());
     let error = client(ClientAuth::None)
         .post_form(&Url::parse(&endpoint).expect("url"), GRANT)
         .await

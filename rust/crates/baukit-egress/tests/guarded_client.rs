@@ -17,6 +17,7 @@ use baukit_egress::{
     StaticResolver, validate_destination,
 };
 use baukit_http::RetryClass;
+use baukit_test::RefusingPort;
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -1101,15 +1102,7 @@ async fn a_slow_lookup_times_out() {
 
 #[tokio::test]
 async fn lookup_and_connection_failures_are_retryable() {
-    let closed_port = {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("listener should bind");
-        listener
-            .local_addr()
-            .expect("listener should report its address")
-            .port()
-    };
+    let closed = RefusingPort::new().expect("a free port");
     let client = client(loopback_resolver(&["hooks.test"]), development());
 
     let unknown = client
@@ -1123,7 +1116,7 @@ async fn lookup_and_connection_failures_are_retryable() {
 
     let refused = client
         .execute(EgressRequest::post(
-            Url::parse(&format!("http://hooks.test:{closed_port}/deliver"))
+            Url::parse(&format!("http://hooks.test:{}/deliver", closed.port()))
                 .expect("test URL should parse"),
         ))
         .await

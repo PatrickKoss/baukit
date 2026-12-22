@@ -16,6 +16,11 @@ use std::{
 use tokio::sync::Mutex;
 use url::Url;
 
+/// Upper bound for how long a token is reused, whatever `expires_in` claims.
+const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// Tokens are replaced this long before `expires_in` elapses.
+const TOKEN_REFRESH_MARGIN: Duration = Duration::from_secs(30);
+
 /// Confidential service-account configuration.
 #[derive(Clone, Debug)]
 pub struct KeycloakDeletionConfig {
@@ -128,8 +133,13 @@ impl KeycloakAccountDeleter {
         if token.access_token.is_empty() {
             return Err(IdentityDeletionError::Retryable);
         }
-        let expiry =
-            SystemClock.instant() + Duration::from_secs(token.expires_in.saturating_sub(30));
+        let reuse_for = Duration::from_secs(token.expires_in)
+            .min(MAX_TOKEN_LIFETIME)
+            .saturating_sub(TOKEN_REFRESH_MARGIN);
+        let expiry = SystemClock
+            .instant()
+            .checked_add(reuse_for)
+            .ok_or(IdentityDeletionError::Retryable)?;
         *cached = Some(CachedToken {
             value: Secret::new(token.access_token.clone()),
             expiry,
