@@ -6,11 +6,13 @@ import re
 import shutil
 import unittest
 
+from fork_stops import needs_a_preloaded_library
 from signal_sandbox import (
     ROOT,
     Sandbox,
     Script,
     assert_cleaned_up,
+    assert_cleaned_up_at_each_fork,
     assert_names_of_its_own,
     program,
 )
@@ -56,6 +58,16 @@ def keycloak_theme(sandbox: Sandbox) -> list[str]:
         "KEYCLOAK_TEST_PASSWORD": "test",
     }
     return ["sh", script]
+
+
+def keycloak_theme_with_a_slow_start(sandbox: Sandbox) -> list[str]:
+    command = keycloak_theme(sandbox)
+    docker = sandbox.programs / "docker"
+    starts = 'compose\\ *" up "*) '
+    text = docker.read_text()
+    assert starts in text
+    docker.write_text(text.replace(starts, f"{starts}echo $$ >> processes; /bin/sleep 2; "))
+    return command
 
 
 def backend_image_smoke(sandbox: Sandbox) -> list[str]:
@@ -135,6 +147,14 @@ NAMES_OF_THEIR_OWN = (
 class SignalCleanupTest(unittest.TestCase):
     def test_a_signal_at_any_command_leaves_nothing(self) -> None:
         assert_cleaned_up(self, SCRIPTS)
+
+    @needs_a_preloaded_library
+    def test_a_signal_right_after_any_fork_leaves_nothing(self) -> None:
+        assert_cleaned_up_at_each_fork(
+            self,
+            {"test-keycloak-theme-patches.sh": keycloak_theme_with_a_slow_start},
+            own_status=1,
+        )
 
     def test_a_container_or_project_name_has_a_random_part(self) -> None:
         assert_names_of_its_own(self, {name: SCRIPTS[name] for name in NAMES_OF_THEIR_OWN})
