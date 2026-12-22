@@ -1851,6 +1851,28 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("grant android-boot 4", ran)
         self.assertIn("grant b none", ran)
 
+    def test_only_emulator_steps_get_the_emulator_settings(self):
+        body = 'echo "emulators $2 ${BAUKIT_QA_ANDROID_EMULATORS:-none}" >> "$(dirname "$0")/ran"\n'
+        result, ran, _, _ = self.run_gate(
+            [
+                "android-boot mobile - selected -",
+                "device-tour mobile - selected -",
+                "b web - selected -",
+            ],
+            [],
+            settings_text='[quality]\nemulator_steps = ["device-tour"]\n',
+            script_body=body,
+            env={"BAUKIT_QA_ANDROID_EMULATORS": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("emulators android-boot 1", ran)
+        self.assertIn("emulators device-tour 1", ran)
+        self.assertIn("emulators b none", ran)
+        self.assertIn(
+            "emulator settings: only android-boot, device-tour get BAUKIT_QA_ANDROID_EMULATORS",
+            result.stdout,
+        )
+
     def test_android_e2e_starts_after_the_waited_steps_finish(self):
         body = textwrap.dedent("""\
             case "$2" in rust-clippy|fuzz) sleep 0.5 ;; esac

@@ -96,6 +96,7 @@ from gate_remote import (
 )
 from gate_remote_host import SHARD_VARIABLE
 from gate_results import (
+    EMULATOR_VARIABLES,
     CachedRun,
     CacheRequest,
     InputMap,
@@ -107,6 +108,7 @@ from gate_results import (
     open_cache,
     run_git,
     shared_history_file,
+    step_environment,
     write_cache_stats,
 )
 from gate_results import settings_error as cache_settings_error
@@ -231,6 +233,7 @@ class RunContext:
     jobserver_jobs: int = 0
     shared_history: Path | None = None
     remote: Remote = field(default_factory=Remote)
+    emulator_steps: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -954,6 +957,23 @@ def local_emulator_steps(settings: dict) -> frozenset[str]:
     return EMULATOR_STEPS | frozenset(settings.get("quality", {}).get("emulator_steps", []))
 
 
+def steps_with_emulators(steps: list[Step], settings: dict) -> frozenset[str]:
+    members = set(local_emulator_steps(settings))
+    for rule in resource_map(settings):
+        if rule.name == EMULATOR_RESOURCE:
+            members |= rule.members
+    return frozenset(step.name for step in steps if {step.name, step.lane} & members)
+
+
+def emulator_settings_line(environment: Mapping[str, str], steps: frozenset[str]) -> str:
+    """Names the settings that reach only the emulator steps, or nothing when none is set."""
+    names = sorted(EMULATOR_VARIABLES & environment.keys())
+    if not names:
+        return ""
+    receivers = f"only {', '.join(sorted(steps))} get" if steps else "no step gets"
+    return f"emulator settings: {receivers} {', '.join(names)} (quality.emulator_steps)"
+
+
 def emulator_span(
     steps: list[Step],
     settings: dict,
@@ -965,11 +985,7 @@ def emulator_span(
     lock = EmulatorHostLock.from_environment(environment)
     if lock is None:
         return None
-    members = set(local_emulator_steps(settings))
-    for rule in resource_map(settings):
-        if rule.name == EMULATOR_RESOURCE:
-            members |= rule.members
-    needed = frozenset(step.name for step in steps if {step.name, step.lane} & members)
+    needed = steps_with_emulators(steps, settings)
     stop = (*command, STOP_STEP) if EMULATOR_STEPS & {step.name for step in steps} else ()
     teardown = Teardown(lock.project, log_directory / TEARDOWN_LOG, stop)
 
@@ -1723,7 +1739,9 @@ class Runner:
             reason = ", ".join(busy)
         print(f"gate: [{lane}] {step.name} leaves this host: {reason}", flush=True)
         request = request_file(self.log_directory, step.name)
-        write_request(remote, remote.gate, step.name, self.environment, request)
+        write_request(
+            remote, remote.gate, step.name, self.environment_of(step, self.environment), request
+        )
         with self.lock:
             held = step.name in self.minimums_waiting
             self.minimums_waiting.discard(step.name)
@@ -1752,10 +1770,13 @@ class Runner:
         with self.locks.hold(resources) as waits:
             return self.run_held_step(lane, step, log, [*leases, *waits])
 
+    def environment_of(self, step: Step, environment: Mapping[str, str]) -> dict[str, str]:
+        return step_environment(environment, emulators=step.name in self.context.emulator_steps)
+
     def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
-        environment = held_environment(self.environment, waits)
+        environment = self.environment_of(step, held_environment(self.environment, waits))
         mode = self.span.modes.get(step.name) if self.span else None
         if mode is not None:
             environment[EMULATOR_HOST_ENV] = mode
@@ -2432,6 +2453,7 @@ def remote_request(
         ),
         Admission.from_environment(environment, limits, Path(arguments.log_dir)) is not None,
         arguments.plan,
+        steps_with_emulators(steps, settings),
     )
 
 
@@ -2448,6 +2470,7 @@ def result_cache(
         gate_machinery(arguments),
         environment,
         arguments.no_cache,
+        emulator_steps=steps_with_emulators([item.step for item in planned], settings),
     )
     return open_cache(request, run_git)
 
@@ -2786,6 +2809,9 @@ def run_command(arguments: argparse.Namespace) -> int:
         run_git,
         cache,
     )
+    with_emulators = steps_with_emulators(steps, settings)
+    if emulator_line := emulator_settings_line(environment, with_emulators):
+        extras.append(emulator_line)
     cached, running = cached_passes(planned, cache, cache_line, environment)
     extras.extend([cache_line, *remote_lines])
     budget = worker_budget(running, light, settings, environment, extras)
@@ -2813,6 +2839,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 jobs,
                 shared_history_file(environment, run_git),
                 remote,
+                with_emulators,
             ),
             budget=budget,
             light=light,

@@ -116,9 +116,41 @@ CONTEXT_EXCLUDED = frozenset(
         "BAUKIT_GATE_EMULATOR_SESSION",
         "BAUKIT_GATE_SLOT_WAIT_SECONDS",
         "BAUKIT_GATE_RUN_ID",
+        "BAUKIT_GATE_STEP",
         "BAUKIT_GATE_HOSTS",
         "BAUKIT_GATE_REMOTE",
         "BAUKIT_GATE_REMOTE_SILENCE_SECONDS",
+    }
+)
+EMULATOR_VARIABLES = frozenset(
+    {
+        "BAUKIT_QA_ANDROID_ACCEL",
+        "BAUKIT_QA_ANDROID_CORES",
+        "BAUKIT_QA_ANDROID_EMULATORS",
+        "BAUKIT_QA_ANDROID_GPU",
+        "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS",
+        "BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS",
+        "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE",
+        "BAUKIT_QA_ANDROID_MEMORY_MB",
+        "BAUKIT_QA_ANDROID_POOL_BASE_PORT",
+        "BAUKIT_QA_ANDROID_POOL_DIR",
+        "BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS",
+        "BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS",
+        "BAUKIT_QA_ANDROID_POOL_POLL_SECONDS",
+        "BAUKIT_QA_ANDROID_POOL_SIZE",
+        "BAUKIT_QA_ANDROID_POOL_WAIT_SECONDS",
+        "BAUKIT_QA_ANDROID_PORT",
+        "BAUKIT_QA_ANDROID_WARM_POOL",
+        "BAUKIT_QA_ANDROID_WIFI",
+        "BAUKIT_QA_DEVICE_BROKER",
+        "BAUKIT_QA_DEVICE_BROKER_ARGS",
+        "BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS",
+        "BAUKIT_QA_DEVICE_LEASE_TTL",
+        "BAUKIT_QA_DEVICE_LEASE_WAIT",
+        "BAUKIT_QA_DEVICE_PORT_FORWARD",
+        "BAUKIT_QA_DEVICE_PORT_FORWARD_START_SECONDS",
+        "BAUKIT_QA_HEADLESS",
+        "BAUKIT_QA_RENDERER_THREADS",
     }
 )
 REPOSITORY_URL = re.compile(
@@ -401,6 +433,14 @@ def machinery_digest(machinery: Machinery) -> str:
     return digest.hexdigest()
 
 
+def step_environment(environment: Mapping[str, str], *, emulators: bool) -> dict[str, str]:
+    """What a step sees. The gate withholds the emulator settings from a step without emulators,
+    so they can change neither its result nor its key nor the host it runs on."""
+    if emulators:
+        return dict(environment)
+    return {name: value for name, value in environment.items() if name not in EMULATOR_VARIABLES}
+
+
 def context_variables(environment: Mapping[str, str]) -> list[str]:
     return [
         name
@@ -546,6 +586,7 @@ class CacheRequest:
     environment: Mapping[str, str]
     no_cache: bool = False
     prober: Prober = run_probe
+    emulator_steps: frozenset[str] = frozenset()
 
 
 def off_reason(request: CacheRequest, git: Git) -> str | None:
@@ -575,10 +616,7 @@ def open_cache(
         return None, f"cache: off ({reason}); every step runs"
     blobs = tracked_blobs(git)
     classes = classify(blobs, request.inputs)
-    shared_parts = [
-        machinery_digest(request.machinery),
-        *run_context(request.environment),
-    ]
+    machinery = machinery_digest(request.machinery)
     never = never_steps(request.settings)
     keyed = [step for step in request.steps if step.name not in never]
     versions = probe_versions(used_probes(keyed, request.settings), request.prober)
@@ -590,7 +628,10 @@ def open_cache(
     def key_for(name: str, tools: Mapping[str, str], rustc_wrapper: str) -> str:
         step = specs[name]
         parts = [
-            *shared_parts,
+            machinery,
+            *run_context(
+                step_environment(request.environment, emulators=name in request.emulator_steps)
+            ),
             *(scope if name in scoped else []),
             *step_tools(step, tools, request.settings, rustc_wrapper),
         ]
