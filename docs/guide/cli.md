@@ -322,6 +322,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, a TLA+ model has no header or an `Omits:` line without a reason or a real function, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `protocols` | Processes or browser tabs coordinate through a table, a web lock or a `BroadcastChannel` that `models/protocols.toml` does not list, or an entry there is wrong. See [Protocols](#protocols). |
 | `overflow` | A release build does not stop on an integer overflow: a Cargo workspace lacks `overflow-checks = true` under `[profile.release]`, or something turns the setting off. See [Overflow](#overflow). |
+| `login-theme` | A text of a Keycloak login theme has less contrast than 4.5:1 in light or in dark, or the check cannot work out its color. See [Login theme](#login-theme). |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. Fails in the same way on a `.rs` file under a crate's `src/` that no target reaches. There it accepts a file that `include_str!` or `include_bytes!` names, and one that a string in the build script names, such as `"src/schema.rs"`, or `"src/queries"` for a folder without compiled files. A generated file needs a `mod` or an `include!` like any other. |
 | `security` | Production wiring skips a control. See below. |
@@ -391,6 +392,35 @@ rule = "overflow-disabled"
 package = "decoder"
 reason = "its format defines wrapping sums, and it has no wrapping_add in this version"
 ```
+
+### Login theme
+
+`baukit check login-theme` reads each `login/theme.properties` whose theme builds on `keycloak.v2`. It
+applies Keycloak's own colors and then the stylesheets of the theme as a browser does, and measures the
+text of the page in light and in dark, at 360 and at 1280 pixels width. When a script of the theme takes
+the mode from the application, it also measures each mode on a device set to the other one.
+
+| Rule | Finds |
+| --- | --- |
+| `login-contrast` | A text with a contrast below 4.5:1, the minimum of WCAG 2.2 AA for normal text. Large text has to reach it too. |
+
+The finding names the pair, the mode, both colors, the contrast and the line that sets the color. The pairs
+are `page-heading`, `title`, `alert`, `label`, `required-mark`, `field`, `field-error`, `helper-text`,
+`check-label`, `link`, `link-hover`, `primary-button`, `primary-button-hover`, `secondary-button`,
+`footer-text` and `footer-link`.
+
+- A color that the check cannot work out is a finding too. That covers color functions such as
+  `oklch()`, `filter`, `@import`, selectors for a sibling and a stylesheet that does not exist. Write
+  a plain color.
+- A text on a picture is a note, because the picture decides the contrast. Look at it yourself.
+- An attribute that a script sets, such as `data-error`, counts as absent. A note names it.
+- A theme that does not lead back to `keycloak.v2` through its parents gets a note and no measurement.
+- Colors that a script writes, and pages with templates of your own, are outside the check.
+
+A browser draws text without a color of its own in white when the device is dark. A script that takes the
+mode from the application therefore sets `document.documentElement.style.colorScheme` as well as the class.
+
+The [settings page](check-settings.md#login-theme) shows a waiver.
 
 ### Protocols
 

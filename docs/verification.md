@@ -398,10 +398,9 @@ the matching one.
 
 ## Known gaps
 
-- `scripts/migrations-old-binary.sh` runs the `[old_binary] tests` from `rust/migrations.toml`
-  against the previous release's binary. The list is empty because no published release read
-  `BAUKIT_TEST_DATABASE_URL` when it was added. Until it is filled, the double-apply and Postgres
-  suites cover the expand migrations, and no old binary runs against the new schema.
+- `scripts/migrations-old-binary.sh` covers the crates in `rust/migrations.toml` with the tests of the
+  previous release. Those tests start on an empty database, so nothing checks how old code reads
+  rows that a new migration rewrote.
 - Suite receivers still accept live deliveries signed only with v1. They refuse `x-suite-replay`
   without `x-suite-signature-v2`. Refusing every v1-only delivery waits until all peers send v2.
   See `docs/migrations/suite-correctness-hardening.md`.

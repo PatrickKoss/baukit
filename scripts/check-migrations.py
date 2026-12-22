@@ -6,13 +6,14 @@ lint          no migration of the last release changed or went away, and squawk 
               migration that is not in the shipped baseline
 double-apply  apply all migrations in order on a fresh Postgres, then again: new files must
               rerun cleanly and leave the schema unchanged
-serve         apply all migrations, print the DATABASE_URL and keep the container until stdin closes
+add-new       add the migrations written since a release to the files in a checkout of that release
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -36,6 +37,7 @@ PG_VERSION = "18"
 READY_ATTEMPTS = 60
 READY_POLL_SECONDS = 1.0
 RESTRICT_PREFIXES = ("\\restrict ", "\\unrestrict ")
+CONCURRENTLY = re.compile(r"\bCONCURRENTLY\s+", re.IGNORECASE)
 CONTAINER_LABEL = "baukit.check-migrations=1"
 
 
@@ -241,31 +243,49 @@ def double_apply(plan: Plan) -> int:
     return 1 if errors else 0
 
 
-def serve(plan: Plan) -> int:
-    with postgres(plan.image) as container:
-        errors = apply_all(container, plan.files())
-        if errors:
-            print("\n".join(errors), file=sys.stderr)
-            return 1
-        port = docker("port", container, "5432/tcp").stdout.split(":")[-1].strip()
-        print(f"postgres://postgres@127.0.0.1:{port}/postgres", flush=True)
-        sys.stdin.read()
-    return 0
+def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
+    """Adds each crate's new migrations to the end of its last released file, which every test that
+    builds the released schema applies, from the file or from the crate's constant. A crate that the
+    release does not have is left out."""
+    added = []
+    for crate in plan.crates:
+        migrations = Path("rust", "crates", crate["name"], "migrations")
+        released = sorted((release / migrations).glob("*.sql"))
+        names = {path.name for path in released}
+        new = [path for path in sorted((root / migrations).glob("*.sql")) if path.name not in names]
+        if not released or not new:
+            continue
+        released[-1].write_text(one_script([released[-1], *new]), encoding="utf-8")
+        added += [path.relative_to(root).as_posix() for path in new]
+    return added
+
+
+def one_script(files: list[Path]) -> str:
+    """sqlx sends the script as one implicit transaction, which refuses CONCURRENTLY. Without the
+    word the schema is the same."""
+    script = "\n;\n".join(path.read_text(encoding="utf-8") for path in files)
+    return CONCURRENTLY.sub("", script)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("command", choices=["order", "lint", "double-apply", "serve"])
+    parser.add_argument("command", choices=["order", "lint", "double-apply", "add-new"])
+    parser.add_argument("--release", type=Path, help="checkout of the release for add-new")
     args = parser.parse_args(argv)
+    if (args.command == "add-new") != (args.release is not None):
+        parser.error("add-new needs --release, and no other command takes it")
     end_on_stop_signals()
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
     if errors:
         print("\n".join(f"ERROR: {error}" for error in errors), file=sys.stderr)
         return 1
-    commands = {"order": lambda _: 0, "lint": lint, "double-apply": double_apply, "serve": serve}
+    if args.release is not None:
+        print("\n".join(add_new(plan, args.release)))
+        return 0
+    commands = {"order": lambda _: 0, "lint": lint, "double-apply": double_apply}
     return commands[args.command](plan)
 
 

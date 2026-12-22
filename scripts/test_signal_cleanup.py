@@ -3,13 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-from process_runner import run_process
 from signal_sandbox import (
     FAKE_WAITED_FOR,
     Sandbox,
@@ -32,24 +27,6 @@ signal_at
 """
 
 
-FAKE_DATABASE = """import os, signal, sys
-from pathlib import Path
-left = Path(os.environ["FAKE_STATE"], "left-database")
-stops = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
-def stop(number, _):
-    for name in stops:
-        signal.signal(name, signal.SIG_IGN)
-    sys.exit(128 + number)
-for name in stops:
-    signal.signal(name, stop)
-try:
-    left.touch()
-    print("postgres://url", flush=True)
-    sys.stdin.read()
-finally:
-    left.unlink()
-"""
-
 FAKE_GIT_WORKTREE = """#!/bin/sh
 signal_at
 case "$1 ${2:-}" in
@@ -65,10 +42,6 @@ signal_at
 mkdir "$2"
 signal_at
 """
-
-
-FAKE_MKFIFO = '#!/bin/sh\nexec /usr/bin/mkfifo -m 0200 "$1"\n'
-UNREADABLE_PIPE_SECONDS = 10
 
 
 def rust_tests(sandbox: Sandbox) -> list[str]:
@@ -165,11 +138,12 @@ expo_ios_start_simulator
 
 
 def migrations_old_binary(sandbox: Sandbox) -> list[str]:
-    sandbox.copy("scripts/migrations-old-binary.sh")
+    sandbox.copy("scripts/migrations-old-binary.sh", "scripts/nextest-postgres.sh")
+    sandbox.copy("scripts/rust-test-features.py")
     program(sandbox.root / "rust/migrations.toml", '[old_binary]\ntests = ["store:postgres"]\n')
-    program(sandbox.root / "scripts/check-migrations.py", FAKE_DATABASE)
+    program(sandbox.root / "scripts/check-migrations.py", "print('0002_new.sql')\n")
     sandbox.fake("git", FAKE_GIT_WORKTREE)
-    sandbox.fake("cargo", "#!/bin/sh\nsignal_at\n")
+    sandbox.fake("cargo", """#!/bin/sh\nsignal_at\necho '{"packages": []}'\n""")
     return ["sh", "scripts/migrations-old-binary.sh"]
 
 
@@ -211,25 +185,6 @@ class SignalCleanupTest(unittest.TestCase):
 
     def test_a_container_or_project_name_has_a_random_part(self) -> None:
         assert_names_of_its_own(self, {name: SCRIPTS[name] for name in NAMES_OF_THEIR_OWN})
-
-    @unittest.skipIf(os.getuid() == 0, "root reads a pipe of every mode")
-    def test_the_old_binary_run_ends_when_its_database_cannot_read_the_pipe(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            sandbox = Sandbox(Path(directory))
-            command = migrations_old_binary(sandbox)
-            sandbox.fake("mkfifo", FAKE_MKFIFO)
-            result = run_process(
-                command,
-                cwd=sandbox.root,
-                env=sandbox.environment,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=UNREADABLE_PIPE_SECONDS,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Permission denied", result.stderr)
-            self.assertEqual(sandbox.left(), [])
 
 
 if __name__ == "__main__":

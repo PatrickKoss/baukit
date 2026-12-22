@@ -74,6 +74,18 @@ files = [
 ]
 
 # Store tests of the previous release that scripts/migrations-old-binary.sh runs against HEAD's
-# schema, as "crate:test-target". Empty until baukit-test reads DATABASE_URL in a released version.
+# schema, as "crate:test-target". Every crate above belongs here with the target that holds its
+# PostgreSQL tests.
 [old_binary]
-tests = []
+tests = [
+  "baukit-jobs:integration",
+  "baukit-credential-vault:integration",
+  "baukit-auth:integration",
+  "baukit-sync:integration",
+  "baukit-push:integration",
+  "baukit-integrations:oauth_state_postgres",
+  "baukit-erasure:integration",
+  "baukit-data-subject:integration",
+  "baukit-suite:integration",
+  "baukit-audit:integration",
+]

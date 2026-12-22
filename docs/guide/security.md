@@ -468,8 +468,8 @@ These come from the known gaps in [verification targets](../verification.md#know
   decoder.
 - K-21 proves per byte, over every 3-byte string and every single `char`. Proptests cover longer
   segments.
-- No old binary runs against the new schema. The `[old_binary] tests` list in
-  `rust/migrations.toml` is empty.
+- The previous release's tests run against the new schema, but nothing checks how old code reads rows
+  that a new migration rewrote.
 - Suite receivers still accept live deliveries signed only with v1.
 - Nothing checks that a new kernel, protocol or decoder gets the tool its class calls for. Review
   catches that, or nobody does.
