@@ -270,7 +270,7 @@ impl<'a> Machine<'a> {
 
     async fn run(mut self) -> Result<(), TestError> {
         for _ in 0..STEPS {
-            if self.erases && self.random.below(ERASE_ODDS) == 0 {
+            if self.erases && self.wrote() && self.random.below(ERASE_ODDS) == 0 {
                 self.erase().await?;
             }
             match self.random.below(10) {
@@ -295,6 +295,11 @@ impl<'a> Machine<'a> {
             assert_eq!(self.devices[device].replica, self.reference);
         }
         Ok(())
+    }
+
+    /// The trace skips the erase of an owner it has no line of.
+    const fn wrote(&self) -> bool {
+        self.next_id > 0
     }
 
     /// One row (live or a tombstone), or two distinct live rows: the model's
