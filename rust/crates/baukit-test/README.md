@@ -727,6 +727,10 @@ A pass must finish with every live row. A pass must get `resync_required` when a
 horizon between two pages, because an earlier page may have returned the row whose tombstone is now
 gone.
 
+`push_deletion` deletes a row through the product's push, with the time the client claims. The check
+pushes one deletion 90 days behind the server's clock and one 90 days ahead. Both must stay pullable
+until the retention has passed since the server got them, and both must be purged after it.
+
 ## Replay-safe mutation fixtures
 
 Implement `ReplaySafeMutationAdapter` in a product integration test against a fresh PostgreSQL

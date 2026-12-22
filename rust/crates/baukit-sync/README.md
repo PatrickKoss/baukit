@@ -172,7 +172,7 @@ Every syncable table carries the same five columns:
 | `id` | Client-generated UUID primary key, so a row can be written offline before the server sees it. |
 | `owner_id` | The partition a pull is scoped to. |
 | `updated_at` | Last-writer-wins input, if the product resolves conflicts that way. |
-| `deleted_at` | Tombstone. A deletion must stay pullable, so rows are marked, never removed. |
+| `deleted_at` | Tombstone, set to the server's `now()`. A deletion must stay pullable, so rows are marked, never removed. |
 | `revision` | The value `next_revision` allocated for the write that produced this row state. |
 
 Each such table also needs `CREATE INDEX <table>_sync_idx ON <table> (owner_id, revision)`, which
@@ -192,11 +192,14 @@ the update's `WHERE`:
 
 ```sql
 INSERT INTO product_records (owner_id, id, deleted_at, revision)
-VALUES ($1, $2, $3, $4)
+VALUES ($1, $2, CASE WHEN $3 THEN now() END, $4)
 ON CONFLICT (owner_id, id) DO UPDATE
 SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
 WHERE product_records.owner_id = EXCLUDED.owner_id;
 ```
+
+`$3` is a boolean: whether the push deletes the row. The [purge](#purging) goes by `deleted_at`, so never
+store the time that the client sent there.
 
 The reference migration's comment still shows `id UUID PRIMARY KEY`. It stays unchanged because
 products have applied it and SQLx checksums applied migrations; follow this section instead.
@@ -239,7 +242,11 @@ transaction delete the rows, allocate one more revision with `next_revision`, an
 The product supplies one `TombstoneTable` per syncable table. The selector binds the cutoff as `$1`
 and the batch limit as `$2`, returns `id`, `owner_id`, and `revision`, and locks its rows with
 `FOR UPDATE SKIP LOCKED`. The delete binds the selected ids as `$1` and their owners as `$2`, in the same order, and must
-delete exactly those `(owner_id, id)` pairs. A child table joins its parent
+delete exactly those `(owner_id, id)` pairs. The time it compares with the cutoff must come from the
+server. With a time from the client, a deletion from a device that was offline longer than the
+retention is purged at once, and a deletion from a clock that runs ahead stays. A product that shows
+the client's time to users keeps it in a
+[second column](../../../docs/migrations/sync-pull-window.md#purge-by-the-time-of-the-server). A child table joins its parent
 for `owner_id`, and a parent selector skips rows that still have children:
 
 ```rust

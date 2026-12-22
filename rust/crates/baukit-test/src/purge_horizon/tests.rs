@@ -14,6 +14,7 @@ enum Fault {
     SkipsPause,
     IgnoresPassHorizon,
     AcceptsEveryPass,
+    PurgesByClientTime,
 }
 
 #[derive(Debug)]
@@ -137,6 +138,14 @@ impl PurgeHorizonAdapter for FakeStore {
             });
             entry.counter
         })
+    }
+
+    async fn push_deletion(&self, owner: &u64, client_time: Timestamp) -> Result<i64, FakeError> {
+        let deleted_at = match self.fault {
+            Fault::PurgesByClientTime => client_time,
+            _ => Timestamp::now(),
+        };
+        self.write_tombstone(owner, deleted_at).await
     }
 
     async fn purge_batch(&self, cutoff: Timestamp, limit: NonZeroU32) -> Result<u64, FakeError> {
@@ -325,6 +334,17 @@ async fn a_resync_that_goes_on_after_a_purge_is_reported() {
         "so a client keeps a deleted row that an earlier page returned",
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_purge_by_the_time_of_the_client_is_reported() {
+    assert_eq!(
+        violations(Fault::PurgesByClientTime).await,
+        [
+            "client clock: a deletion that just arrived from a client 90 days behind was purged at once",
+            "client clock: an expired deletion from a client 90 days ahead was not purged",
+        ]
+    );
 }
 
 #[test]

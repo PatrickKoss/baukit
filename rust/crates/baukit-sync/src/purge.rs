@@ -40,10 +40,17 @@ use crate::horizon::PullCursorError;
 /// `select` binds the cutoff as `$1` (`timestamptz`) and the batch limit as
 /// `$2` (`bigint`). It returns at most `$2` rows with the columns `id`
 /// (`uuid`), `owner_id` (`uuid`), and `revision` (`bigint`) for tombstones
-/// whose `deleted_at` is before `$1`, and it must lock them with
+/// that the server recorded before `$1`, and it must lock them with
 /// `FOR UPDATE SKIP LOCKED`. A parent table's selector must exclude rows that
 /// still have children, so that no cascade removes a tombstone the horizon did
 /// not count.
+///
+/// Compare `$1` with a time the server set when it got the deletion, never with
+/// one from the client. With the client's time, a deletion from a device that
+/// was offline longer than the retention is purged at once, and one from a
+/// device whose clock runs ahead stays. A product that shows the client's time
+/// keeps it in a second column.
+/// `baukit_test::check_purge_horizon_conformance` checks this.
 ///
 /// `delete` binds the selected ids as `$1` (`uuid[]`) and their owners as `$2`
 /// (`uuid[]`, same order) and deletes exactly those `(owner_id, id)` pairs. An

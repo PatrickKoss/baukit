@@ -39,6 +39,17 @@ const RECORDS: TombstoneTable = TombstoneTable::new(
      WHERE record.id = purged.id AND record.owner_id = purged.owner_id",
 );
 
+const RECORDS_BY_USER_TIME: TombstoneTable = TombstoneTable::new(
+    "product_records",
+    "SELECT id, owner_id, revision FROM product_records
+     WHERE COALESCE(user_deleted_at, deleted_at) < $1
+     ORDER BY COALESCE(user_deleted_at, deleted_at), id
+     LIMIT $2
+     FOR UPDATE SKIP LOCKED",
+    "DELETE FROM product_records record USING UNNEST($1::uuid[], $2::uuid[]) AS purged (id, owner_id)
+     WHERE record.id = purged.id AND record.owner_id = purged.owner_id",
+);
+
 const ITEMS: TombstoneTable = TombstoneTable::new(
     "product_items",
     "SELECT item.id, list.owner_id, item.revision
@@ -74,6 +85,7 @@ enum Guard {
 struct Adapter {
     pool: PgPool,
     guard: Guard,
+    records: TombstoneTable,
 }
 
 impl PurgeHorizonAdapter for Adapter {
@@ -102,9 +114,34 @@ impl PurgeHorizonAdapter for Adapter {
         tombstone_record(&self.pool, *owner, deleted_at).await
     }
 
+    async fn push_deletion(&self, owner: &Uuid, client_time: Timestamp) -> Result<i64, TestError> {
+        let mut transaction = self.pool.begin().await?;
+        let id = Uuid::new_v4();
+        let created = baukit_sync::next_revision(&mut transaction, *owner).await?;
+        sqlx::query("INSERT INTO product_records (id, owner_id, revision) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(owner)
+            .bind(created)
+            .execute(&mut *transaction)
+            .await?;
+        let deleted = baukit_sync::next_revision(&mut transaction, *owner).await?;
+        sqlx::query(
+            "UPDATE product_records SET deleted_at = now(), user_deleted_at = $1, revision = $2
+             WHERE owner_id = $3 AND id = $4",
+        )
+        .bind(client_time.to_sqlx())
+        .bind(deleted)
+        .bind(owner)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(deleted)
+    }
+
     async fn purge_batch(&self, cutoff: Timestamp, limit: NonZeroU32) -> Result<u64, TestError> {
         let mut transaction = self.pool.begin().await?;
-        let batch = purge_tombstone_batch(&mut transaction, &RECORDS, cutoff, limit).await?;
+        let batch = purge_tombstone_batch(&mut transaction, &self.records, cutoff, limit).await?;
         transaction.commit().await?;
         Ok(batch.deleted)
     }
@@ -245,6 +282,7 @@ async fn the_purge_helpers_pass_the_purge_horizon_conformance() -> Result<(), Te
     let adapter = Adapter {
         pool: pool.clone(),
         guard: Guard::InPullTransaction,
+        records: RECORDS,
     };
 
     assert_purge_horizon_conformance(&adapter).await;
@@ -262,6 +300,7 @@ async fn a_horizon_read_outside_the_pull_transaction_fails_the_race_case() -> Re
     let adapter = Adapter {
         pool: pool.clone(),
         guard: Guard::BeforePullTransaction,
+        records: RECORDS,
     };
 
     let error = check_purge_horizon_conformance(&adapter)
@@ -273,6 +312,33 @@ async fn a_horizon_read_outside_the_pull_transaction_fails_the_race_case() -> Re
         [
             "concurrent purge and pull: a pull that passed its cursor check omitted a tombstone \
           purged while it was open"
+        ]
+    );
+
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_purge_by_the_time_of_the_client_fails_the_client_clock_case() -> Result<(), TestError> {
+    let (fixture, pool) = fixture().await?;
+    let adapter = Adapter {
+        pool: pool.clone(),
+        guard: Guard::InPullTransaction,
+        records: RECORDS_BY_USER_TIME,
+    };
+
+    let error = check_purge_horizon_conformance(&adapter)
+        .await
+        .err()
+        .ok_or("a purge by the client's time must fail")?;
+    assert_eq!(
+        error.violations(),
+        [
+            "client clock: a deletion that just arrived from a client 90 days behind was purged at once",
+            "client clock: an expired deletion from a client 90 days ahead was not purged",
         ]
     );
 
@@ -517,6 +583,7 @@ async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
              owner_id UUID NOT NULL REFERENCES sync_revisions (owner_id) ON DELETE CASCADE,
              updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
              deleted_at TIMESTAMPTZ,
+             user_deleted_at TIMESTAMPTZ,
              revision BIGINT NOT NULL
          );
          CREATE INDEX product_records_sync_idx ON product_records (owner_id, revision);

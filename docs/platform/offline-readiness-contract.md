@@ -152,14 +152,15 @@ underneath its own engine:
 
   ```sql
   INSERT INTO product_records (owner_id, id, deleted_at, revision)
-  VALUES ($1, $2, $3, $4)
+  VALUES ($1, $2, CASE WHEN $3 THEN now() END, $4)
   ON CONFLICT (owner_id, id) DO UPDATE
   SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
   WHERE product_records.owner_id = EXCLUDED.owner_id;
   ```
 
   A `TombstoneTable` delete gets the purged ids as `$1` and their owners as `$2`, and must delete
-  exactly those `(owner_id, id)` pairs.
+  exactly those `(owner_id, id)` pairs. `$3` above is a boolean, whether the push deletes the row. The
+  purge goes by `deleted_at`, so the server sets it and never takes it from the client.
 
 Both are mechanism, not protocol. Entity names, dependency order, endpoint paths, payload shapes,
 and conflict rules remain product-owned.

@@ -45,7 +45,7 @@ for a new syncable table. Every syncable table has five columns:
 | `id` | `UUID NOT NULL` | Client-generated, so a row exists offline first. |
 | `owner_id` | `UUID NOT NULL` | The partition a pull reads. |
 | `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Input for last-writer-wins, if you use it. |
-| `deleted_at` | `TIMESTAMPTZ` | Tombstone. Null means live. |
+| `deleted_at` | `TIMESTAMPTZ` | Tombstone, set to the server's `now()`. Null means live. |
 | `revision` | `BIGINT NOT NULL` | The value `next_revision` allocated for this row state. |
 
 Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_idx ON <table>
@@ -160,7 +160,9 @@ revision, gets `resync_required`, and the client rebuilds from zero.
 Describe each syncable table as a `baukit_sync::purge::TombstoneTable`. The selector binds the
 cutoff as `$1` and the batch limit as `$2`, returns `id`, `owner_id` and `revision`, and locks with
 `FOR UPDATE SKIP LOCKED`. The delete binds the selected ids as `$1` and their owners as `$2`. List
-children before parents. The
+children before parents. The selector compares the cutoff with a time the server set, never with one
+the client sent. If users see the time of the client, keep it in a
+[second column](../migrations/sync-pull-window.md#purge-by-the-time-of-the-server). The
 [purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
 child example as a doctest.
 
@@ -177,7 +179,8 @@ how to enqueue the next slot.
 `baukit_test::check_purge_horizon_conformance` checks horizon growth, batch bounds, a purge racing
 an open pull, owner isolation and erasure against your adapter. It also runs a full resync page by
 page: the pass must finish below the horizon, and it must restart when a purge runs between two of
-its pages.
+its pages. Two pushed deletions, from clocks 90 days behind and 90 days ahead, must stay for the
+whole retention and then go.
 
 ### Erasing an owner who can come back
 

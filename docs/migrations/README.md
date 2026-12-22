@@ -102,7 +102,11 @@ crates and packages your product uses.
 12. `baukit_sync::purge::guard_pull_cursor` is gone. Call `baukit_sync::pull::open_pull_window` instead, which was
     already in 0.51, so you can switch before the bump. [sync-pull-window.md](sync-pull-window.md) shows the old and
     the new call, what happens to the cursors that devices hold and how a full resync over several pages survives
-    a purge. An adapter for `baukit_test::check_purge_horizon_conformance` also needs `pull_page` and `Position`.
+    a purge. An adapter for `baukit_test::check_purge_horizon_conformance` also needs `pull_page`,
+    `Position` and `push_deletion`.
+13. Products that purge tombstones: the `SELECT` of a `TombstoneTable` must go by a time the server set. If a push
+    stores the client's time in `deleted_at`, follow
+    [Purge by the time of the server](sync-pull-window.md#purge-by-the-time-of-the-server).
 
 ## Upgrading 0.51.2 to 0.51.3
 

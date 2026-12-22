@@ -98,6 +98,39 @@ rows and write the zero cursor in one local transaction, keep the pending writes
 The check helps a recreated owner only until new writes pass the old cursor. If an owner id can return, keep its
 counter and raise its purge horizon instead of deleting the `sync_revisions` row.
 
+## Purge by the time of the server
+
+The purge deletes tombstones whose time is before the cutoff. If the product stores the time that the client
+sent, two things go wrong. A device that was offline longer than the retention pushes a deletion, and the next
+purge removes it at once, so every other device needs a full resync. A device whose clock runs ahead pushes one
+that the purge keeps until that time comes.
+
+Look at the push code of every table in the `TombstoneTable` list. If `deleted_at` is `now()` there, or the
+server's clock, nothing changes. If it comes from the request and nobody reads it, write `now()` instead. If
+users see it, add a second column for the purge:
+
+```sql
+ALTER TABLE notes ADD COLUMN tombstoned_at TIMESTAMPTZ;
+UPDATE notes SET tombstoned_at = now() WHERE deleted_at IS NOT NULL;
+ALTER TABLE notes ADD CONSTRAINT notes_tombstoned_at_check
+    CHECK ((deleted_at IS NULL) = (tombstoned_at IS NULL));
+CREATE INDEX notes_tombstoned_at_idx ON notes (tombstoned_at) WHERE tombstoned_at IS NOT NULL;
+```
+
+The `UPDATE` starts the retention again for old tombstones, because nothing says when the server got them. Every
+statement that sets or clears `deleted_at` does the same with the new column. The constraint rejects one that
+forgets it, so stop the old version before you migrate:
+
+```sql
+UPDATE notes SET deleted_at = $1, tombstoned_at = now(), revision = $2 WHERE owner_id = $3 AND id = $4;
+```
+
+The selector then reads `WHERE tombstoned_at < $1 ORDER BY tombstoned_at, id`. Keep `deleted_at` in the pull.
+
+A default on the column is right only in a table that gets a row when something is deleted, such as
+`note_deletions (..., recorded_at TIMESTAMPTZ NOT NULL DEFAULT now())`. In a table with live rows,
+`DEFAULT now()` stores when the row was created, and the purge takes a new deletion of an old row at once.
+
 ## Prove it
 
 Run both checks of `baukit-test` against the product's own SQL and a real PostgreSQL:
@@ -105,5 +138,7 @@ Run both checks of `baukit-test` against the product's own SQL and a real Postgr
 - `check_pull_conformance` writes several rows per revision into two tables and overwrites them while it pages
   with a limit of 1 per table. The replica must equal the source.
 - `check_purge_horizon_conformance` covers the purge. Since 0.52 its adapter needs `pull_page`, one page of a
-  full resync, and `Position`, what the client stores after a page. The check fails if a pass below the horizon
-  never finishes, and if a pass goes on after a purge between two of its pages.
+  full resync, `Position`, what the client stores after a page, and `push_deletion`, a deletion through the
+  product's push with the time the client claims. The check fails if a pass below the horizon
+  never finishes, and if a pass goes on after a purge between two of its pages, and if the client's time decides when
+  a deletion is purged.

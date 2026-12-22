@@ -3,6 +3,7 @@ use std::{fmt, num::NonZeroU32, pin::pin, time::Duration};
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::oneshot;
 
+mod client_clock;
 mod resync_pass;
 
 const BATCH_LIMIT: NonZeroU32 = NonZeroU32::new(2).expect("two is not zero");
@@ -106,12 +107,22 @@ pub trait PurgeHorizonAdapter {
         owner: &Self::Owner,
     ) -> impl std::future::Future<Output = Result<i64, Self::Error>>;
 
-    /// Writes one row, tombstones it with `deleted_at`, and returns the
-    /// tombstone's revision.
+    /// Writes one row, tombstones it as if the server had done so at
+    /// `deleted_at`, and returns the tombstone's revision. Set the column that
+    /// the purge selects by.
     fn write_tombstone(
         &self,
         owner: &Self::Owner,
         deleted_at: Timestamp,
+    ) -> impl std::future::Future<Output = Result<i64, Self::Error>>;
+
+    /// Writes one row, then deletes it through the product's push now, with
+    /// `client_time` as the time the client claims, and returns the tombstone's
+    /// revision. A product whose push carries no time ignores `client_time`.
+    fn push_deletion(
+        &self,
+        owner: &Self::Owner,
+        client_time: Timestamp,
     ) -> impl std::future::Future<Output = Result<i64, Self::Error>>;
 
     /// Runs one purge transaction that removes at most `limit` tombstones
@@ -187,7 +198,7 @@ impl std::error::Error for PurgeHorizonConformanceError {}
 /// The cases cover horizon monotonicity, cursors at, above, and below the
 /// horizon, bounded purge batches, owner isolation, a purge that races an open
 /// pull, a full resync over several pages, a purge between two of those pages,
-/// and owner erasure.
+/// owner erasure, and deletions from clients whose clocks are wrong.
 ///
 /// # Errors
 ///
@@ -208,6 +219,7 @@ where
         resync_pass::finishes_below_the_horizon(adapter, clock, &mut violations).await,
         resync_pass::restarts_after_a_purge(adapter, clock, &mut violations).await,
         erasure(adapter, clock, &mut violations).await,
+        client_clock::does_not_decide_the_purge(adapter, clock, &mut violations).await,
     ];
     violations.extend(cases.into_iter().filter_map(Result::err));
     if violations.is_empty() {
