@@ -16995,7 +16995,7 @@ export default defineConfig({
   },
 });
 
-=== 2416 web/e2e/playwright.stack.config.ts
+=== 1670 web/e2e/playwright.stack.config.ts
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -17003,15 +17003,7 @@ const webRoot = fileURLToPath(new URL('..', import.meta.url));
 // The realm ships with this port. Global setup registers any other port with
 // the web client before the specs run.
 const port = Number(process.env['E2E_WEB_PORT'] ?? '5173');
-const defaultStorageStateFile =
-  process.env['E2E_WEB_PORT'] === undefined
-    ? 'stack-auth-state.json'
-    : `stack-auth-state-${String(port)}.json`;
-const storageStatePath =
-  process.env['E2E_STACK_STORAGE_STATE'] ??
-  fileURLToPath(new URL(`../test-results/${defaultStorageStateFile}`, import.meta.url));
 const baseURL = `http://localhost:${String(port)}`;
-const unauthenticatedSpecs = ['sign-in.spec.ts', 'session.spec.ts'];
 const CHROMIUM_LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
   '--disable-gpu',
@@ -17042,22 +17034,10 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [
     {
-      name: 'desktop-chromium-auth',
-      testMatch: unauthenticatedSpecs,
-      use: {
-        ...devices['Desktop Chrome'],
-        launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: { cookies: [], origins: [] },
-      },
-    },
-    {
       name: 'desktop-chromium',
-      testMatch: '*.spec.ts',
-      testIgnore: unauthenticatedSpecs,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: CHROMIUM_LAUNCH_ARGS },
-        storageState: storageStatePath,
       },
     },
   ],
@@ -17173,12 +17153,52 @@ for (const theme of THEMES) {
   });
 }
 
-=== 1060 web/e2e/stack/global-setup.ts
-import { chromium, type FullConfig } from '@playwright/test';
+=== 2224 web/e2e/stack/global-setup.ts
+import { chromium, expect, type Browser, type FullConfig } from '@playwright/test';
 import { allowKeycloakWebOrigin } from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
-import { recordIssuedTokens, signInNewUser, writeCookieOnlyStorageState } from './session';
+import { ACCOUNT_KEY, savedSession, writeSavedSession, type SavedSession } from './saved-state';
+import { recordIssuedTokens, signedIn, signInNewUser } from './session';
+
+async function signIn(browser: Browser, baseURL: string): Promise<SavedSession> {
+  const context = await browser.newContext({ baseURL });
+  try {
+    const issuedTokens = recordIssuedTokens(context);
+    await signInNewUser(await context.newPage());
+    return requireSession(savedSession(await context.storageState(), await issuedTokens()));
+  } finally {
+    await context.close();
+  }
+}
+
+/** Starts a page from the session and returns the session as that page left it, with a new cookie. */
+async function reopen(
+  browser: Browser,
+  baseURL: string,
+  { account, storageState }: SavedSession,
+): Promise<SavedSession> {
+  const context = await browser.newContext({ baseURL, storageState });
+  try {
+    const issuedTokens = recordIssuedTokens(context);
+    const page = await context.newPage();
+    await page.goto('/');
+    await expect(
+      signedIn(page, account),
+      'a page that starts from the saved browser state must be signed in',
+    ).toBeVisible();
+    return requireSession(savedSession(await context.storageState(), await issuedTokens()));
+  } finally {
+    await context.close();
+  }
+}
+
+function requireSession(session: SavedSession | undefined): SavedSession {
+  if (session === undefined) {
+    throw new Error(`the signed-in page has no session cookie or no account hint ${ACCOUNT_KEY}`);
+  }
+  return session;
+}
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const baseURL = config.projects[0]?.use.baseURL;
@@ -17189,29 +17209,20 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ baseURL });
-    try {
-      const issuedTokens = recordIssuedTokens(context);
-      const page = await context.newPage();
-      await signInNewUser(page);
-      const tokens = await issuedTokens();
-      const state = await context.storageState();
-      await writeCookieOnlyStorageState(state, tokens);
-    } finally {
-      await context.close();
-    }
+    const session = await signIn(browser, baseURL);
+    await writeSavedSession(await reopen(browser, baseURL, session));
   } finally {
     await browser.close();
   }
 }
 
-=== 512 web/e2e/stack/global-teardown.ts
+=== 513 web/e2e/stack/global-teardown.ts
 import { rmSync } from 'node:fs';
 
-import { storageStatePath } from './session';
+import { storageStatePath } from './saved-state';
 import { checkTraces, spawnRun, traceCheckFromEnv } from './trace-check';
 
-/** Cleans up the cookie-only auth state and fails the run when a backend trace breaks its TLA+ model. */
+/** Cleans up the saved browser state and fails the run when a backend trace breaks its TLA+ model. */
 export default function globalTeardown(): void {
   rmSync(storageStatePath, { force: true });
   const check = traceCheckFromEnv(process.env);
@@ -17233,6 +17244,143 @@ export const stack = keycloakStack({
   webClientId: `${PRODUCT_NAME}-web`,
 });
 
+=== 2198 web/e2e/stack/saved-state.test.ts
+import { describe, expect, it } from 'vitest';
+
+import { ACCOUNT_KEY, savedSession, type StorageState } from './saved-state';
+
+const ORIGIN = 'http://localhost:5173';
+const COOKIE: StorageState['cookies'][number] = {
+  name: 'app-session',
+  value: 'opaque-session-id',
+  domain: 'localhost',
+  path: '/auth/session',
+  expires: -1,
+  httpOnly: true,
+  secure: false,
+  sameSite: 'Strict',
+};
+const HINT = { subject: 'user-1', signedInAt: 1_000 };
+
+function state(localStorage: Record<string, string>, cookies = [COOKIE]): StorageState {
+  const entries = Object.entries(localStorage).map(([name, value]) => ({ name, value }));
+  return { cookies, origins: [{ origin: ORIGIN, localStorage: entries }] };
+}
+
+describe('savedSession', () => {
+  it('keeps the session cookie and the parsed account hint and drops everything else', () => {
+    const session = savedSession(
+      state(
+        { [ACCOUNT_KEY]: JSON.stringify({ ...HINT, email: 'a@example.test' }), theme: 'dark' },
+        [COOKIE, { ...COOKIE, name: 'analytics', httpOnly: false }],
+      ),
+    );
+
+    expect(session).toEqual({
+      account: HINT,
+      storageState: state({ [ACCOUNT_KEY]: JSON.stringify(HINT) }),
+    });
+  });
+
+  it.each([
+    ['cookie', state({ [ACCOUNT_KEY]: JSON.stringify(HINT) }, [])],
+    ['account hint', state({ theme: 'dark' })],
+    ['readable account hint', state({ [ACCOUNT_KEY]: 'user-1' })],
+  ])('has no session without a %s', (_missing, signedOut) => {
+    expect(savedSession(signedOut)).toBeUndefined();
+  });
+
+  it.each([
+    ['a JWT under any key', { cache: 'x eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.c2ln' }],
+    ['an issued opaque token', { cache: 'Bearer issued-token' }],
+    ['a token inside the hint', { [ACCOUNT_KEY]: '{"subject":"issued-token","signedInAt":1}' }],
+  ])('refuses %s', (_case, localStorage) => {
+    expect(() => savedSession(state(localStorage), ['issued-token'])).toThrow('leaked a token');
+  });
+
+  it('refuses a token in the session cookie', () => {
+    const leaking = state({ [ACCOUNT_KEY]: JSON.stringify(HINT) }, [
+      { ...COOKIE, value: 'issued-token' },
+    ]);
+
+    expect(() => savedSession(leaking, ['issued-token'])).toThrow('leaked a token');
+  });
+});
+
+=== 2969 web/e2e/stack/saved-state.ts
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { accountHintKey, readAccountHint, type AccountHint } from '@baukit/auth-web';
+import type { BrowserContext } from '@playwright/test';
+
+import { PRODUCT_NAME } from '../../src/product';
+
+export type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
+
+export interface SavedSession {
+  readonly account: AccountHint;
+  readonly storageState: StorageState;
+}
+
+export const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/u;
+export const ACCOUNT_KEY = accountHintKey(`${PRODUCT_NAME}:local-oidc`);
+
+const webPort = process.env['E2E_WEB_PORT'];
+const defaultFile =
+  webPort === undefined ? 'stack-auth-state.json' : `stack-auth-state-${webPort}.json`;
+export const storageStatePath =
+  process.env['E2E_STACK_STORAGE_STATE'] ??
+  fileURLToPath(new URL(`../../test-results/${defaultFile}`, import.meta.url));
+
+function assertNoToken(place: string, value: string, accessTokens: readonly string[]): void {
+  if (JWT.test(value) || accessTokens.some((token) => value.includes(token))) {
+    throw new Error(`the browser state leaked a token into ${place}`);
+  }
+}
+
+/**
+ * Reduces a browser state to the HttpOnly session cookie and the account hint, the two things a
+ * page needs to start signed in. Returns `undefined` when one of them is missing, as after a
+ * sign-out, and throws when a token is anywhere in localStorage or in the result.
+ */
+export function savedSession(
+  state: StorageState,
+  accessTokens: readonly string[] = [],
+): SavedSession | undefined {
+  for (const { origin, localStorage } of state.origins) {
+    for (const { name, value } of localStorage) {
+      assertNoToken(`localStorage key ${name} of ${origin}`, value, accessTokens);
+    }
+  }
+  const cookies = state.cookies.filter(
+    (cookie) => cookie.httpOnly && cookie.name.endsWith('-session'),
+  );
+  if (cookies.length === 0) return undefined;
+  for (const { origin, localStorage } of state.origins) {
+    const stored = localStorage.find(({ name }) => name === ACCOUNT_KEY);
+    const account = readAccountHint(stored?.value ?? null);
+    if (account === undefined) continue;
+    const storageState = {
+      cookies,
+      origins: [{ origin, localStorage: [{ name: ACCOUNT_KEY, value: JSON.stringify(account) }] }],
+    };
+    assertNoToken('the saved session', JSON.stringify(storageState), accessTokens);
+    return { account, storageState };
+  }
+  return undefined;
+}
+
+/** Writes the browser state atomically, readable only by the current user. */
+export async function writeSavedSession({ storageState }: SavedSession): Promise<void> {
+  await mkdir(dirname(storageStatePath), { recursive: true });
+  const tempPath = `${storageStatePath}.${randomUUID()}.tmp`;
+  await writeFile(tempPath, `${JSON.stringify(storageState)}\n`, { mode: 0o600 });
+  await rename(tempPath, storageStatePath);
+}
+
 === 628 web/e2e/stack/sign-in.spec.ts
 import { expect, test } from '@playwright/test';
 import { createKeycloakTestUser, signInWithKeycloak } from '@baukit/auth-node/keycloak-testing';
@@ -17248,6 +17396,146 @@ test('a new Keycloak user signs in and sees their subject', async ({ page }) => 
 
   await expect(page.getByText(`Signed in as ${user.subject}`)).toBeVisible();
   await expect(page.getByText('Organization org_local')).toBeVisible();
+});
+
+=== 1412 web/e2e/stack/signed-in.spec.ts
+import { expect } from '@playwright/test';
+
+import { refreshUrl, signedIn, signInButton } from './session';
+import { test } from './signed-in';
+
+test.describe.configure({ mode: 'serial' });
+
+let subject: string;
+let lastCookies: unknown;
+
+test('a page starts signed in, and each load replaces its cookie', async ({
+  account,
+  context,
+  page,
+}) => {
+  const startCookies = await context.cookies(refreshUrl);
+  await page.goto('/');
+  await expect(signedIn(page, account)).toBeVisible();
+  await page.reload();
+  await expect(signedIn(page, account)).toBeVisible();
+
+  subject = account.subject;
+  lastCookies = await context.cookies(refreshUrl);
+  expect(lastCookies).not.toEqual(startCookies);
+});
+
+test('the next test of the worker continues with the newest cookie', async ({
+  account,
+  context,
+  page,
+}) => {
+  expect(account.subject).toBe(subject);
+  expect(await context.cookies(refreshUrl)).toEqual(lastCookies);
+  await page.goto('/');
+  await expect(signedIn(page, account)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(signInButton(page)).toBeVisible();
+});
+
+test('a test after a sign-out starts signed in as a new user', async ({ account, page }) => {
+  expect(account.subject).not.toBe(subject);
+  await page.goto('/');
+  await expect(signedIn(page, account)).toBeVisible();
+});
+
+=== 3167 web/e2e/stack/signed-in.ts
+import { randomUUID } from 'node:crypto';
+import { rename, rm } from 'node:fs/promises';
+
+import type { AccountHint } from '@baukit/auth-web';
+import { isRecord } from '@baukit/type-guards';
+import { request, test as base, type Browser, type BrowserContext } from '@playwright/test';
+
+import { savedSession, storageStatePath, type SavedSession } from './saved-state';
+import { signInNewUser } from './session';
+
+/**
+ * Takes the session that global setup saved, or `undefined` when another worker has it. Only one
+ * worker may have it: each page load replaces the cookie, and a later use of an old one ends the
+ * session.
+ */
+async function claimSavedSession(): Promise<SavedSession | undefined> {
+  const claimed = `${storageStatePath}.${randomUUID()}.claimed`;
+  try {
+    await rename(storageStatePath, claimed);
+  } catch (error) {
+    if (isRecord(error) && error['code'] === 'ENOENT') return undefined;
+    throw error;
+  }
+  try {
+    const reader = await request.newContext({ storageState: claimed });
+    const state = await reader.storageState();
+    await reader.dispose();
+    return savedSession(state);
+  } finally {
+    await rm(claimed);
+  }
+}
+
+/** The session of one worker, passed on from test to test with its current cookie. */
+class WorkerSession {
+  private session: SavedSession | undefined;
+
+  public constructor(
+    private readonly browser: Browser,
+    private readonly baseURL: string | undefined,
+  ) {}
+
+  /** The session as the last test left it, or a new one when there is none or a test signed out. */
+  public async current(): Promise<SavedSession> {
+    this.session ??= (await claimSavedSession()) ?? (await this.signIn());
+    return this.session;
+  }
+
+  public async keep(context: BrowserContext): Promise<void> {
+    this.session = savedSession(await context.storageState());
+  }
+
+  private async signIn(): Promise<SavedSession> {
+    const context = await this.browser.newContext({
+      ...(this.baseURL === undefined ? {} : { baseURL: this.baseURL }),
+      storageState: { cookies: [], origins: [] },
+    });
+    try {
+      await signInNewUser(await context.newPage());
+      const session = savedSession(await context.storageState());
+      if (session === undefined) throw new Error('the signed-in page has no session to save');
+      return session;
+    } finally {
+      await context.close();
+    }
+  }
+}
+
+/**
+ * `test` for specs whose `page` starts signed in. The tests of a worker share one account, `account`.
+ * Playwright replaces the worker after a failed test, so a retry signs in anew.
+ */
+export const test = base.extend<{ account: AccountHint }, { workerSession: WorkerSession }>({
+  workerSession: [
+    async ({ browser }, use, { project }) => {
+      await use(new WorkerSession(browser, project.use.baseURL));
+    },
+    { scope: 'worker' },
+  ],
+  account: async ({ workerSession }, use) => {
+    await use((await workerSession.current()).account);
+  },
+  storageState: async ({ workerSession }, use) => {
+    await use((await workerSession.current()).storageState);
+  },
+  context: async ({ context, workerSession }, use) => {
+    await use(context);
+    await workerSession.keep(context);
+  },
 });
 
 === 3584 web/e2e/stack/trace-check.test.ts

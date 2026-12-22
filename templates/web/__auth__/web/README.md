@@ -89,6 +89,29 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 
 `e2e/stack/session.spec.ts` covers the browser session against the real backend: a reload restores the session from the HttpOnly cookie, two tabs reloading together send one refresh, a reload with the API unreachable keeps the account, signing out in one tab signs out the other, Web Storage and IndexedDB never hold a token, a foreign origin gets no token by fetch, form post or forged `Origin`, and `/auth/session/*` answers with `Cache-Control: no-store` and `nosniff`. Baukit's fixture gate runs these specs in a disposable Compose project with no host ports.
 
+### Write a page test that starts signed in
+
+Import `test` from `e2e/stack/signed-in.ts` instead of `@playwright/test`. Its `page` starts signed in, and `account.subject` is the user's subject:
+
+```ts
+import { expect } from '@playwright/test';
+
+import { signedIn } from './session';
+import { test } from './signed-in';
+
+test('the home page knows the user', async ({ account, page }) => {
+  await page.goto('/');
+  await expect(signedIn(page, account)).toBeVisible();
+});
+```
+
+Each page load replaces the session cookie, and the API ends the session when an old cookie comes back later. So a saved browser state is good for one use, and no two tests may start from the same one. Each worker therefore has its own session, and the fixture passes the current cookie on to the worker's next test. Global setup signs a user in, checks that a page started from the saved state is signed in, and saves the state for the first worker that asks. Every other worker signs a new user in before its first test. The same happens after a failed test, because Playwright then starts a new worker, and after a test that signed out.
+
+- The tests of a worker share the account and its data. A test that needs an empty account, or that erases the account or revokes its session at Keycloak, imports `test` from `@playwright/test` and calls `signInNewUser(page)`.
+- Open a second tab with `context.newPage()`. `browser.newContext()` starts from the same cookie as `page`, so give it `storageState: { cookies: [], origins: [] }` and sign another user in.
+
+The saved state holds the HttpOnly session cookie and the account hint, which is the subject and the sign-in time. `e2e/stack/saved-state.ts` drops every other entry and fails when it finds a token.
+
 ### Check the backend's traces against the models
 
 Global teardown checks the TLA+ traces the backend wrote during the run when `E2E_TRACE_DIR` is set. Start the API from the Compose `trace` profile, which builds it with `BAUKIT_TRACE_VALIDATION=1` and writes to `.traces/` in the product root, then point the specs at that directory:

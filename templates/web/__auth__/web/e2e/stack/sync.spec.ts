@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
 import { isBoolean, isNonNegativeSafeInteger, isRecord, isString } from '@baukit/type-guards';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type BrowserContext,
+  type Page,
+} from '@playwright/test';
 
-import { apiUrl, recordIssuedTokens, refreshSessionAccessToken, signInNewUser } from './session';
+import { apiUrl, recordIssuedTokens, signInNewUser } from './session';
 
 /** One page a row, so every catch-up crosses page boundaries. */
 const PAGE_SIZE = '1';
@@ -82,6 +88,15 @@ function isPullPage(value: unknown): value is PullPage {
 
 function bearer(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}` };
+}
+
+/** Signs a new user in, whose account holds no items yet, and returns their access token. */
+async function signInForToken(context: BrowserContext, page: Page): Promise<string> {
+  const issuedTokens = recordIssuedTokens(context);
+  await signInNewUser(page);
+  const token = (await issuedTokens()).at(-1);
+  if (token === undefined) throw new Error('the sign-in issued no access token');
+  return token;
 }
 
 async function writeItem(
@@ -202,12 +217,10 @@ async function catchUp(request: APIRequestContext, token: string, device: Device
 // Requests run one at a time: a write's SyncPull line follows its commit, so a pull running
 // beside a write could log before it.
 test('two devices of one account pull the same items with their own cursors', async ({
-  baseURL,
   context,
   page,
 }) => {
-  if (baseURL === undefined) throw new Error('The stack config must set a baseURL.');
-  const token = await refreshSessionAccessToken(context, new URL(baseURL).origin);
+  const token = await signInForToken(context, page);
   const phone: Device = { id: randomUUID(), items: new Map() };
   const laptop: Device = { id: randomUUID(), items: new Map() };
 
@@ -256,10 +269,7 @@ test('erasing the account while two devices pull stops both devices', async ({
   });
   try {
     const page = await context.newPage();
-    const issuedTokens = recordIssuedTokens(context);
-    await signInNewUser(page);
-    const token = (await issuedTokens()).at(-1);
-    if (token === undefined) throw new Error('the sign-in issued no access token');
+    const token = await signInForToken(context, page);
     const phone: Device = { id: randomUUID(), items: new Map() };
     const laptop: Device = { id: randomUUID(), items: new Map() };
     for (const name of ['one', 'two', 'three']) {
