@@ -777,7 +777,7 @@ session's token while that row stands:
 - Another refresh of the session waits up to a second for the result and then
   answers `503` with `Retry-After: 1`. The browser keeps its cookie.
 - While a process waits to store tokens, a task withdraws the challenges of its
-  reservations once a second, within a second each time. In a pool of 5 or more
+  reservations once a second. In a pool of 5 or more
   it keeps a connection for that, and one round trip to the database is an
   answer. In a smaller one it borrows a connection each time, which takes a
   second round trip. The first answer on a connection takes one more. When
