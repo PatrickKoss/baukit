@@ -567,20 +567,9 @@ Purge ==
                    lock, cookie, pc, newTok, loggedOut, accessAfterRevoke,
                    rotation, grants, left, storedAfterEnd, nextFam>>
 
-Serve ==
-    \/ \E t \in Tabs :
-        \/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
-        \/ CancelAfterRotate(t) \/ SignIn(t) \/ BackOff(t)
-        \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t)
-        \/ \E d \in BOOLEAN : CommitStore(t, d) \/ Logout(t, d)
-    \/ \E k \in Rows :
-        \/ GraceLapse(k) \/ LateDelivery(k) \/ CopiedCookieRefresh(k)
-        \/ \E inCap \in BOOLEAN : CopiedCookieLogout(k, inCap)
-    \/ SignInAgain
-    \/ Purge
-
 \* A step of the service. Without the database there is none, and a reservation
 \* that goes or changes its owner takes its challenge along.
+\* trace: not observed (it wraps the steps that Next names, and each of them is mapped or excused)
 Served(action) ==
     /\ ~away
     /\ action
@@ -590,8 +579,17 @@ Served(action) ==
        ELSE window' = Calm /\ age' = 0 /\ waited' = 0
 
 Next ==
-    \/ Served(Serve)
-    \/ ~away /\ (Answer \/ \E t \in Tabs : Look(t) \/ PutBack(t))
+    \/ \E t \in Tabs :
+        \/ Served(\/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
+                  \/ CancelAfterRotate(t) \/ SignIn(t) \/ BackOff(t)
+                  \/ StoreFailed(t) \/ StoreAbandoned(t) \/ Crash(t))
+        \/ \E d \in BOOLEAN : Served(CommitStore(t, d) \/ Logout(t, d))
+        \/ ~away /\ (Look(t) \/ PutBack(t))
+    \/ \E k \in Rows :
+        \/ Served(GraceLapse(k) \/ LateDelivery(k) \/ CopiedCookieRefresh(k))
+        \/ \E inCap \in BOOLEAN : Served(CopiedCookieLogout(k, inCap))
+    \/ Served(SignInAgain \/ Purge)
+    \/ ~away /\ Answer
     \/ Tick \/ GoAway \/ ComeBack
 
 Spec == Init /\ [][Next]_vars
