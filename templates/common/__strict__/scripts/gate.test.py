@@ -1174,6 +1174,60 @@ class InterruptDuringStartTests(unittest.TestCase):
         self.assertEqual(torn_down, [True])
 
 
+class LaneEndTests(unittest.TestCase):
+    def runner(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
+        context = gate.RunContext([], Path(directory.name), {})
+        return gate.Runner(planned, context, budget=budget)
+
+    def test_a_lane_that_fails_counts_as_ended(self):
+        def fail(_lane, _steps):
+            raise ValueError("broken")
+
+        lanes = gate.LaneThreads(fail)
+        with self.assertRaises(ValueError):
+            lanes.run("web", [])
+        self.assertFalse(lanes.running())
+        self.assertTrue(lanes.change.is_set())
+        self.assertTrue(lanes.over(1, 0))
+
+    def test_an_interrupted_run_ends_after_its_lanes_recorded_their_steps(self):
+        runner = self.runner()
+        waited, recorded = threading.Event(), []
+        self.addCleanup(waited.set)
+
+        def record_once_somebody_waits(lane, _steps):
+            waited.wait()
+            recorded.append(lane)
+
+        runner.run_lane = record_once_somebody_waits
+        runner.cancel = lambda _grace: None
+        runner.tear_down = lambda: None
+        with (
+            unittest.mock.patch.object(gate.LaneThreads, "over", side_effect=KeyboardInterrupt),
+            unittest.mock.patch.object(gate.time, "sleep", lambda _seconds: waited.set()),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            runner.run()
+        self.assertEqual(sorted(recorded), sorted(runner.lanes()))
+
+    def test_after_a_second_signal_a_lane_that_hangs_gets_only_a_moment(self):
+        runner = self.runner()
+        runner.interrupts.received = 2
+        lanes = gate.LaneThreads(runner.run_lane)
+        lanes.begun.add("web")
+        with (
+            unittest.mock.patch.object(gate, "LAST_GRACE_SECONDS", 0),
+            unittest.mock.patch.object(gate.time, "sleep", side_effect=AssertionError("waits")),
+        ):
+            runner.await_lanes(lanes)
+        self.assertTrue(lanes.running())
+
+
 class TeardownTests(unittest.TestCase):
     def gate_process(self, root, steps, environment=None, settings_text="", **options):
         script = root / "steps.sh"

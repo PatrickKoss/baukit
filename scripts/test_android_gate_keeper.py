@@ -203,6 +203,17 @@ class FailingStopTests(KeeperTestCase):
         lease.unlink()
         self.assert_passes(second, "second")
 
+    def test_the_lock_gets_free_once_the_keeper_can_give_the_slot_back(self):
+        pool = self.root / "pool"
+        lease = pool / "slot-0.lease"
+        (pool / "pool.lock").mkdir(parents=True)
+        first = self.gate("first", LEASE=str(lease), BAUKIT_QA_ANDROID_POOL_DIR=str(pool))
+        self.assert_fails(first, "first", rf"left: lease {lease}")
+        self.assertTrue(lease.exists())
+        (pool / "pool.lock").rmdir()
+        self.assert_second_runs_alone()
+        self.assertFalse(lease.exists())
+
     def test_a_gate_without_a_stop_command_names_what_ends_the_rest(self):
         pool = self.root / "pool"
         lease = pool / "slot-0.lease"
