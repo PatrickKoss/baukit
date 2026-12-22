@@ -158,7 +158,9 @@ a fork. `docs/quality-gate.md` in a strict product describes every extension poi
 
 The backend coverage step builds the test binaries with the environment of `cargo llvm-cov show-env`,
 then runs `cargo nextest run --run-ignored all` and fails below `quality.backend_coverage_lines`. It
-writes HTML and LCOV under `backend/target/llvm-cov/`, and CI uploads both. The step runs the tests
+writes HTML and LCOV under `backend/target/llvm-cov/`, and CI uploads both. The instrumented build has
+its own folder, `backend/target/llvm-cov-target`, so `cargo build` never links instrumented crates into the
+binaries that you or a QA script start. The step runs the tests
 against one PostgreSQL container that it starts once the build is done and removes, and
 each `baukit-test` PostgreSQL fixture gets its own database there unless it calls
 `with_own_container()`. `quality.critical_paths` names Playwright specs the gate repeats

@@ -582,6 +582,8 @@ step_rust_tests() {
     return
   fi
   coverage_lines=$(manifest_value quality.backend_coverage_lines)
+  CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/backend/target}/llvm-cov-target
+  export CARGO_TARGET_DIR
   coverage_env=$(cargo llvm-cov show-env --manifest-path backend/Cargo.toml --sh)
   eval "$coverage_env"
   cargo llvm-cov clean --workspace --manifest-path backend/Cargo.toml
@@ -595,7 +597,7 @@ step_rust_tests() {
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --fail-under-lines "$coverage_lines" --ignore-filename-regex 'src/bin/'
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
-    --ignore-filename-regex 'src/bin/' --html
+    --ignore-filename-regex 'src/bin/' --html --output-dir backend/target/llvm-cov
   mkdir -p backend/target/llvm-cov
   cargo llvm-cov report --manifest-path backend/Cargo.toml \
     --ignore-filename-regex 'src/bin/' --lcov \
