@@ -78,6 +78,23 @@ if arguments[0] == "metadata":
 if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
+if arguments[0] == "nextest":
+    # The unmutated tests: those in the file `fails-without-a-mutant` fail in their second run.
+    named = re.findall(r"binary_id\\(=(\\S+)\\) & test\\(=(\\S+)\\)", " ".join(arguments))
+    with (state / "unmutated").open("a") as runs:
+        url = os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL")
+        runs.write(json.dumps({"tests": [test for _, test in named], "url": url}) + "\\n")
+    if (state / "unmutated-hangs").exists():
+        time.sleep(600)
+    if (state / "unmutated-build-fails").exists():
+        sys.exit(101)
+    path = state / "fails-without-a-mutant"
+    unstable = path.read_text().split() if path.exists() else []
+    for turn in (1, 2):
+        for binary, test in named:
+            word = "FAIL" if test in unstable and turn == 2 else "PASS"
+            print(f"{word:>12} [   0.010s] [{turn}/2] (1/1) {binary} {test}")
+    sys.exit(100 if any(test in unstable for _, test in named) else 0)
 own, _, for_tests = " ".join(arguments).partition(" -- ")
 package = arguments[arguments.index("--package") + 1] if "--package" in own else None
 if package is None and "--workspace" not in for_tests:
@@ -125,14 +142,39 @@ with (state / "tested").open("a") as tested:
     tested.writelines(f"{mutant['name']}\\n" for mutant in selected)
 output = Path(arguments[arguments.index("--output") + 1], "mutants.out")
 output.mkdir(parents=True)
+
+
+def caught_by(mutant):
+    path = state / "caught-by.json"
+    named = json.loads(path.read_text()) if path.exists() else {}
+    return named.get(mutant["name"], [f"catches_{mutant['package']}"])
+
+
+def log_of(number, mutant):
+    failed = "".join(
+        f"{'FAIL':>12} [   0.010s] (1/9) {mutant['package']} {test}\\n"
+        for test in caught_by(mutant)
+    )
+    (output / f"{number}.log").write_text(failed)
+    return f"{number}.log"
+
+
+tests = ["cargo", "nextest", "run"]
 outcomes = [{"scenario": "Baseline", "summary": "Success"}]
 outcomes += [
     {
         "scenario": {"Mutant": mutant},
         "summary": summary.get(mutant["name"], "CaughtMutant"),
-        "phase_results": [{"duration": SECONDS[mutant["package"]]}],
+        "log_path": log_of(number, mutant),
+        "phase_results": [
+            {
+                "duration": SECONDS[mutant["package"]],
+                "process_status": {"Failure": 100 if caught_by(mutant) else 101},
+                "argv": tests,
+            }
+        ],
     }
-    for mutant in selected
+    for number, mutant in enumerate(selected)
 ]
 (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 """

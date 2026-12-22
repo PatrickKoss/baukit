@@ -196,6 +196,15 @@ Within the budget of the `mutants` step these mutants go last. The step names ea
 time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
 package, so it has no second call.
 
+A failing test catches a mutant only when that test passes without it. All tests of a run share one
+PostgreSQL server, so a test that leaves a role behind can pass in the baseline of cargo-mutants and
+fail for every mutant after it. After each call the script therefore runs the tests that failed once
+more on the unmutated code, twice in a row, with the same command against the same server. A test
+that fails there is named and fails the run. A mutant that no other failed test caught gets no
+verdict, its shard does not count as covered, and the next `mutants` run tests it again. This costs
+about as much as one more mutant. It may pass the time limit by a minute. If it does not finish by
+then, the caught mutants of that call get no verdict either.
+
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests
 read `fixtures/`, `models/` and `templates/` outside the Cargo workspace. The copy keeps symlinks
 and file modes, and the CLI's policy tests use the pinned tools of the checkout, which the step
