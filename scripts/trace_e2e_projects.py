@@ -34,6 +34,7 @@ HOST_LABEL = "dev.baukit.trace-e2e.host"
 DEVICE_LABEL = "dev.baukit.trace-e2e.device"
 LOCK_LABEL = "dev.baukit.trace-e2e.lock"
 MACHINE_ID = Path("/etc/machine-id")
+LIST_COMMAND = f"docker ps --all --filter label={LABEL}"
 
 
 @dataclass(frozen=True)
@@ -117,25 +118,24 @@ def labelled(kind: Kind) -> Iterator[tuple[str, dict[str, str]]]:
             yield identifier, json.loads(shown.stdout) or {}
 
 
-def is_gone(product: str, device: str) -> bool:
-    """Whether the directory is missing and the nearest existing one above it is on `device`.
+def device_without(product: str) -> str | None:
+    """The device of the nearest existing directory above a product that is missing.
 
-    Another device means that a mount is away, and the product may come back with it. An error
-    other than a missing file says nothing. Device numbers can change with a reboot. Then the
-    objects stay.
+    None when the product exists. An error other than a missing file says nothing, so it counts
+    as existing.
     """
     path = Path(product)
     if not path.is_absolute():
-        return False
+        return None
     for candidate in (path, *path.parents):
         try:
             found = os.stat(candidate)
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError:
-            return False
-        return candidate != path and str(found.st_dev) == device
-    return False
+            return None
+        return None if candidate == path else str(found.st_dev)
+    return None
 
 
 @contextlib.contextmanager
@@ -166,18 +166,29 @@ def sweep() -> None:
     if not this_host:
         report("this machine has no id, so no trace run is swept")
         return
+    moved: set[str] = set()
     for kind in KINDS:
         for identifier, labels in labelled(kind):
             product = labels.get(LABEL, "")
             if labels.get(HOST_LABEL) != this_host:
                 continue
-            if not is_gone(product, labels.get(DEVICE_LABEL, "")):
+            device = device_without(product)
+            if device is None:
+                continue
+            if device != labels.get(DEVICE_LABEL):
+                # A mount that is away brings the product back. A reboot can change the number too.
+                moved.add(product)
                 continue
             with unused(labels.get(LOCK_LABEL, "")) as free:
                 if free:
                     remove(kind, identifier, product)
                 else:
                     report(f"kept {kind.name} {identifier}: a run may still use {product}")
+    for product in sorted(moved):
+        report(
+            f"kept what belongs to {product}: it is missing, but its device differs. "
+            f"To remove by hand: {LIST_COMMAND}"
+        )
 
 
 def remove(kind: Kind, identifier: str, product: str) -> None:

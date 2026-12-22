@@ -122,8 +122,16 @@ class SweepTest(unittest.TestCase):
         self.assertIn("no id", output)
 
     def test_a_product_whose_mount_is_away_is_kept(self) -> None:
-        self.assert_kept(self.deleted("unmounted", DEVICE_LABEL="1"))
-        self.assert_kept(self.deleted("no-device", DEVICE_LABEL=None))
+        for name, device in (("unmounted", "1"), ("no-device", None)):
+            labels = self.deleted(name, DEVICE_LABEL=device)
+            output = self.assert_kept(labels)
+            self.assertEqual(
+                output,
+                f"kept what belongs to {labels[projects.LABEL]}: it is missing, but its device "
+                "differs. To remove by hand: "
+                "docker ps --all --filter label=dev.baukit.trace-e2e.product\n",
+            )
+            self.assertEqual(self.assert_kept({**labels, projects.HOST_LABEL: "other"}), "")
 
     def test_a_directory_that_cannot_be_read_is_kept(self) -> None:
         labels = self.deleted("gone")
