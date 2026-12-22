@@ -14,6 +14,11 @@ trap 'sleep 0.5; echo "ended $$" >> "$EVENTS"; exit 0' TERM
 echo "started $$" >> "$EVENTS"
 while kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
+IGNORES_TERM = """
+trap '' TERM
+echo "started $$" >> "$EVENTS"
+while kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
+"""
 FLOW_REPORTS = r"""
 flow="${*: -1}"
 status=0
@@ -92,6 +97,44 @@ class MaestroShardTests(unittest.TestCase):
                     },
                 )
 
+    def test_flows_in_folders_and_with_spaces_get_a_log_and_a_report_each(self):
+        flows = {
+            ".maestro/a/x.yaml": "a_x",
+            ".maestro/b/x.yaml": "b_x",
+            ".maestro/c d.yaml": "c_d",
+        }
+        self.flows("c d.yaml")
+        for folder in ("a", "b"):
+            (self.mobile / ".maestro" / folder).mkdir()
+            (self.mobile / f".maestro/{folder}/x.yaml").write_text("appId: test\n")
+        reports = self.root / "reports"
+        reports.mkdir()
+        listed = " ".join(f"'{flow}'" for flow in flows)
+        (self.scripts / "local.sh").write_text(
+            f"qa_maestro_flows() {{ printf '%s\\n' {listed}; }}\n"
+            f"qa_maestro_args=(--format junit --output {reports}/run.xml)\n"
+        )
+        self.executable(self.tools / "maestro", f'echo "ran ${{*: -1}}"\n{FLOW_REPORTS}')
+        result = self.run_script("run-maestro.sh", "android")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        logs = (self.mobile / "maestro-debug/shard-0").glob("*.log")
+        self.assertEqual(
+            {path.name: path.read_text() for path in logs},
+            {f"maestro-output-{name}.log": f"ran {flow}\n" for flow, name in flows.items()},
+        )
+        self.assertEqual(
+            {path.name for path in reports.iterdir()},
+            {f"run-shard-0-{name}.xml" for name in flows.values()},
+        )
+
+    def test_a_shard_that_names_a_folder_gets_a_log_with_its_name(self):
+        self.flows("a.yaml")
+        (self.scripts / "local.sh").write_text("qa_maestro_shards=(.maestro/)\n")
+        self.executable(self.tools / "maestro", 'echo "ran ${*: -1}"\n')
+        result = self.run_script("run-maestro.sh", "android")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log("shard-0/maestro-output-.maestro"), "ran .maestro/\n")
+
     def test_a_flow_that_writes_no_report_leaves_no_old_one(self):
         self.flows("a.yaml")
         (self.scripts / "local.sh").write_text(
@@ -116,14 +159,14 @@ class MaestroSignalTests(unittest.TestCase):
     setUp = qa.AndroidQaTests.setUp
     executable = qa.AndroidQaTests.executable
 
-    def start(self, devices):
+    def start(self, devices, maestro=SLOW_TO_STOP):
         (self.state / "android-serial").write_text("".join(f"{name}\n" for name in devices))
         self.attached.touch()
         flows = self.mobile / ".maestro"
         flows.mkdir()
         for name in ("a.yaml", "b.yaml"):
             (flows / name).write_text("appId: test\n")
-        self.executable(self.tools / "maestro", SLOW_TO_STOP)
+        self.executable(self.tools / "maestro", maestro)
         process = start_process(
             ["bash", str(self.scripts / "run-maestro.sh"), "android"],
             env=self.environment,
@@ -153,6 +196,18 @@ class MaestroSignalTests(unittest.TestCase):
                 with self.subTest(devices=devices, signals=signals):
                     self.stop_with(devices, signals)
 
+    def test_a_maestro_that_ignores_the_signal_is_killed(self):
+        script = self.scripts / "run-maestro.sh"
+        source = script.read_text()
+        self.assertIn("maestro_stop_seconds=10\n", source)
+        script.write_text(source.replace("maestro_stop_seconds=10\n", "maestro_stop_seconds=1\n"))
+        process = self.start(("emulator-5556",), IGNORES_TERM)
+        (maestro,) = self.pids("started")
+        os.killpg(process.pid, signal.SIGTERM)
+        self.assertEqual(process.wait(qa.HANG_WATCHDOG_SECONDS), 143)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(maestro), 0)
+
     def stop_with(self, devices, signals):
         project = type(self)()
         project.setUp()
@@ -162,7 +217,7 @@ class MaestroSignalTests(unittest.TestCase):
                 os.killpg(process.pid, number)
                 time.sleep(0.1)
             status = process.wait(qa.HANG_WATCHDOG_SECONDS)
-            self.assertIn(status, [128 + number for number in signals])
+            self.assertEqual(status, 128 + signals[0])
             self.assertEqual(project.pids("ended"), project.pids("started"))
         finally:
             project.doCleanups()
