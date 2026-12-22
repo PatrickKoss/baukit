@@ -40,6 +40,12 @@ Call it once per step. When the same step also writes a line through a sink, bui
 baukit-auth, baukit-sync, baukit-erasure and baukit-suite follow this pattern, with roles as nodes
 and no ids in the fields.
 
+## Expected refusals
+
+`log_failure` runs the body of a use case and logs its error once: an expected refusal at INFO, every
+other error at WARN. The error type implements `ExpectedRefusal` from `baukit_core::refusal`. The
+[observability guide](../../../docs/guide/observability.md#expected-refusals) has an example.
+
 ## Runtime assertions
 
 `always!`, `sometimes!`, `reachable!` and `unreachable!` state invariants in production code. Each

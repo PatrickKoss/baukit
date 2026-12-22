@@ -1,7 +1,7 @@
 id: ob-adapter-span
 language: rust
 severity: error
-message: "Adapter method without a span, or its span logs errors at ERROR. Put #[tracing::instrument(skip_all, err(level = \"warn\"))] on every async port method of an adapter impl (skip_all alone when it returns no Result). Bare err or err(level = \"error\") logs the same failure at ERROR again in every layer; the HTTP boundary already logs the one ERROR line with the cause."
+message: "Adapter method without a span, or its span logs errors at ERROR. Put #[tracing::instrument(skip_all, err(level = \"warn\"))] on every async port method of an adapter impl (skip_all alone when it returns no Result). Bare err or err(level = \"error\") logs the same failure at ERROR again in every layer; the HTTP boundary already logs the one ERROR line with the cause. A method that can refuse a request by a product rule carries skip_all alone and has log_failure(async { .. }).await from baukit_trace as its whole body, which logs a refusal at INFO."
 note: "OB-L2. One span per port call puts the database or provider call into the request trace with its duration and error. skip_all keeps arguments, which can hold personal data, out of the span."
 files:
   - "**/adapters/**/*.rs"
@@ -40,6 +40,51 @@ utils:
       all:
         - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\bskip_all\b'
         - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\berr\s*\(\s*level\s*=\s*("warn"|"WARN"|(tracing::)?Level::WARN)\s*\)'
+  # The whole body is one call of log_failure, and no `?` or `return` leaves the method around it.
+  logs_failure:
+    all:
+      - matches: instrumented
+      - not:
+          follows:
+            stopBy:
+              not:
+                any:
+                  - kind: attribute_item
+                  - kind: line_comment
+                  - kind: block_comment
+            kind: attribute_item
+            regex: '\berr\b'
+      - has:
+          field: body
+          all:
+            - has:
+                any:
+                  - matches: failure_log_call
+                  - kind: await_expression
+                    has:
+                      matches: failure_log_call
+            - not:
+                has:
+                  any:
+                    - kind: let_declaration
+                    - kind: expression_statement
+  failure_log_call:
+    kind: call_expression
+    all:
+      - has:
+          field: function
+          regex: '^(baukit_trace::)?log_failure$'
+      - not:
+          has:
+            field: arguments
+            has:
+              stopBy:
+                any:
+                  - kind: async_block
+                  - kind: closure_expression
+              any:
+                - kind: try_expression
+                - kind: return_expression
   asynchronous:
     any:
       - has:
@@ -54,7 +99,9 @@ utils:
           - has:
               field: return_type
               regex: '\bResult\b'
-          - matches: instrumented_err
+          - any:
+              - matches: instrumented_err
+              - matches: logs_failure
       - all:
           - not:
               has:

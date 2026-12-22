@@ -1032,6 +1032,7 @@ dependencies = [
 name = "baukit-trace"
 version = "0.51.3"
 dependencies = [
+ "baukit-core",
  "metrics",
  "metrics-util",
  "opentelemetry",

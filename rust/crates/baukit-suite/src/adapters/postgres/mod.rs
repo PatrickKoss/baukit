@@ -151,6 +151,12 @@ pub(crate) fn storage(e: impl std::fmt::Display + std::any::Any) -> SuiteStoreEr
     }
     SuiteStoreError::Storage(e.to_string())
 }
+/// Gives a product port or a wrapper of `SuiteApi` the classification of the suite store.
+impl From<sqlx::Error> for SuiteStoreError {
+    fn from(error: sqlx::Error) -> Self {
+        storage(error)
+    }
+}
 pub(crate) fn invalid(e: impl std::fmt::Display) -> SuiteStoreError {
     SuiteStoreError::InvalidData(e.to_string())
 }

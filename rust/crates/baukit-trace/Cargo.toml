@@ -23,6 +23,7 @@ trace-validation = []
 postgres = ["trace-validation", "dep:sqlx"]
 
 [dependencies]
+baukit-core.workspace = true
 metrics.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
