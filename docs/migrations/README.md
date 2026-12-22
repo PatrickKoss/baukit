@@ -3,6 +3,17 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.51.3 to 0.52.0
+
+1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
+   the `quantile` label of the `mcp_*` histograms to `_bucket`.
+2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
+   fast and slow pairs and 25 for the tickets. Load the recording rules together with the alerts, which read
+   the new `baukit:http_requests_5xx:increase1h`, `increase6h`, `increase3d`,
+   `baukit:http_requests_over_target:increase3d` and `baukit:traefik_service_requests_5xx:increase1h`.
+3. Bare metal servers: copy `audit-log-maxbackup=60` from `deploy/platform/k3s/baremetal/config.yaml` and
+   check that `/var/log/kubernetes/audit` has 6.4 GB free. Then restart k3s, one server at a time.
+
 ## Upgrading 0.51.2 to 0.51.3
 
 1. Strict products with `web/`: the copied `scripts/gate.py` gives Playwright at most 4 workers instead of 8. To

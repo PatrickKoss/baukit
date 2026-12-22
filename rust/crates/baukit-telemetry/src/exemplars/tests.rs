@@ -1,8 +1,22 @@
-use crate::{HTTP_DURATION_BUCKETS, prometheus_builder, testing::TraceCapture};
+use metrics_exporter_prometheus::PrometheusRecorder;
+
+use crate::{
+    HTTP_DURATION_BUCKETS,
+    buckets::{HistogramBuckets, prometheus_builder},
+    testing::TraceCapture,
+};
 
 use super::*;
 
 const HISTOGRAM: &str = "http_request_duration_seconds";
+const HISTOGRAMS: &[HistogramBuckets] = &[(HISTOGRAM, HTTP_DURATION_BUCKETS)];
+
+fn prometheus_recorder() -> PrometheusRecorder {
+    match prometheus_builder(HISTOGRAMS) {
+        Ok(builder) => builder.build_recorder(),
+        Err(error) => panic!("the buckets are valid: {error}"),
+    }
+}
 
 fn record_request(seconds: f64) {
     metrics::histogram!(HISTOGRAM, "method" => "GET", "route" => "/items/{id}", "status" => "200")
@@ -22,9 +36,9 @@ fn bucket_line<'a>(text: &'a str, le: &str) -> &'a str {
 #[test]
 fn a_sampled_request_leaves_its_trace_id_on_the_matching_bucket() {
     let capture = TraceCapture::install();
-    let recorder = prometheus_builder().build_recorder();
+    let recorder = prometheus_recorder();
     let handle = recorder.handle();
-    let store = ExemplarStore::new(&[(HISTOGRAM, HTTP_DURATION_BUCKETS)]);
+    let store = ExemplarStore::new(HISTOGRAMS);
     let recorder = ExemplarRecorder::new(recorder, store.clone());
 
     metrics::with_local_recorder(&recorder, || {
@@ -59,9 +73,9 @@ fn a_sampled_request_leaves_its_trace_id_on_the_matching_bucket() {
 #[test]
 fn only_tracked_histograms_get_exemplars() {
     let _capture = TraceCapture::install();
-    let recorder = prometheus_builder().build_recorder();
+    let recorder = prometheus_recorder();
     let handle = recorder.handle();
-    let store = ExemplarStore::new(&[(HISTOGRAM, HTTP_DURATION_BUCKETS)]);
+    let store = ExemplarStore::new(HISTOGRAMS);
     let recorder = ExemplarRecorder::new(recorder, store.clone());
     metrics::with_local_recorder(&recorder, || {
         tracing::info_span!("http.request").in_scope(|| {
@@ -112,7 +126,7 @@ fn help_text_quotes_are_escaped_for_openmetrics() {
 
 #[test]
 fn a_second_registration_of_the_same_key_reuses_the_series() {
-    let store = ExemplarStore::new(&[(HISTOGRAM, HTTP_DURATION_BUCKETS)]);
+    let store = ExemplarStore::new(HISTOGRAMS);
     let key = Key::from_parts(HISTOGRAM, vec![metrics::Label::new("route", "/items")]);
     let first = store.series_for(&key);
     let second = store.series_for(&key);

@@ -127,6 +127,28 @@ class BaukitInvocationTests(unittest.TestCase):
                     )
 
 
+class HistogramBucketTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.source = linter.BUCKET_TABLE_FILE.read_text(encoding="utf-8")
+
+    def problems(self, source: str) -> list[str]:
+        problems: list[str] = []
+        linter.lint_histogram_buckets(source, problems)
+        return problems
+
+    def test_every_catalog_histogram_has_buckets(self) -> None:
+        self.assertEqual(self.problems(self.source), [])
+
+    def test_rejects_a_catalog_histogram_without_buckets(self) -> None:
+        source = self.source.replace('("mcp_tool_duration_seconds", HTTP_DURATION_BUCKETS),', "")
+        (problem,) = self.problems(source)
+        self.assertIn("catalog histogram 'mcp_tool_duration_seconds' has no buckets", problem)
+
+    def test_rejects_buckets_of_a_metric_outside_the_catalog(self) -> None:
+        source = self.source.replace('"mcp_tool_duration_seconds"', '"mcp_tool_seconds"')
+        self.assertEqual(len(self.problems(source)), 2)
+
+
 class MetricReferenceVectorTests(unittest.TestCase):
     def test_shared_vectors(self) -> None:
         vectors = json.loads(REFERENCE_VECTORS.read_text(encoding="utf-8"))["vectors"]

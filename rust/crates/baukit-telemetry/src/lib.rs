@@ -58,6 +58,7 @@
 
 #![deny(missing_docs)]
 
+mod buckets;
 mod label;
 mod redaction;
 mod sampler;
@@ -72,7 +73,6 @@ use std::{
     },
 };
 
-use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 use opentelemetry::{
     Context as OtelContext, KeyValue, global,
     trace::{TraceContextExt, TracerProvider as _},
@@ -100,10 +100,14 @@ pub mod propagation;
 mod protocol;
 #[cfg(feature = "test-support")]
 pub mod testing;
+use buckets::{HistogramBuckets, prometheus_builder, with_product_histograms};
 use redaction::{RedactingExporter, redact_json};
 pub use sampler::{OTEL_TRACES_SAMPLER_ARG_ENV, OTEL_TRACES_SAMPLER_ENV, SamplerError};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
+pub use buckets::{
+    DB_POOL_ACQUIRE_DURATION_BUCKETS, HTTP_DURATION_BUCKETS, WORKER_DURATION_BUCKETS,
+};
 pub use credential::record_credential_lifetime;
 pub use exemplars::{ExemplarRecorder, ExemplarStore, OPENMETRICS_CONTENT_TYPE};
 pub use label::MetricLabel;
@@ -134,50 +138,9 @@ const RMCP_CAP: &str = "rmcp=info";
 const OTLP_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 const OTEL_SDK_DISABLED_ENV: &str = "OTEL_SDK_DISABLED";
 
-/// Histogram buckets in seconds applied to `http_request_duration_seconds`,
-/// as required by telemetry-spec §2.1. `baukit-http` records the metric; this
-/// crate owns the recorder and therefore the bucket configuration.
-pub const HTTP_DURATION_BUCKETS: &[f64] = &[
-    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
-];
-/// Histogram buckets in seconds applied to
-/// `db_pool_acquire_duration_seconds`. The low-millisecond boundaries make
-/// ordinary pool contention visible while the upper boundaries cover timeout
-/// configurations used by deployed services.
-pub const DB_POOL_ACQUIRE_DURATION_BUCKETS: &[f64] = &[
-    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
-];
-/// Histogram buckets in seconds applied to `worker_job_duration_seconds`, as
-/// required by telemetry-spec §2.4.
-pub const WORKER_DURATION_BUCKETS: &[f64] = &[
-    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0,
-];
 const RUST_VERSION: &str = env!("BAUKIT_RUST_VERSION");
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
-const METRIC_BUCKETS: [(&str, &[f64]); 4] = [
-    ("http_request_duration_seconds", HTTP_DURATION_BUCKETS),
-    ("egress_request_duration_seconds", HTTP_DURATION_BUCKETS),
-    (
-        "db_pool_acquire_duration_seconds",
-        DB_POOL_ACQUIRE_DURATION_BUCKETS,
-    ),
-    ("worker_job_duration_seconds", WORKER_DURATION_BUCKETS),
-];
-
-#[expect(
-    clippy::expect_used,
-    reason = "set_buckets_for_metric fails only for empty buckets, and every METRIC_BUCKETS entry is a non-empty literal"
-)]
-fn prometheus_builder() -> PrometheusBuilder {
-    METRIC_BUCKETS
-        .iter()
-        .fold(PrometheusBuilder::new(), |builder, (metric, buckets)| {
-            builder
-                .set_buckets_for_metric(Matcher::Full((*metric).to_owned()), buckets)
-                .expect("metric buckets are non-empty")
-        })
-}
 
 /// Whether this build has the `trace-validation` feature on.
 pub const TRACE_VALIDATION_BUILD: bool = cfg!(feature = "trace-validation");
@@ -227,6 +190,14 @@ pub enum TelemetryError {
     /// The OTLP span exporter could not be constructed.
     #[error("failed to build OTLP span exporter: {0}")]
     OtlpExporter(#[source] opentelemetry_otlp::ExporterBuildError),
+    /// The buckets given to [`TelemetryBuilder::histogram_buckets`] cannot be used.
+    #[error("invalid histogram buckets for {metric}: {problem}")]
+    InvalidHistogramBuckets {
+        /// The metric the buckets were given for.
+        metric: &'static str,
+        /// What is wrong with them.
+        problem: &'static str,
+    },
     /// A process-wide tracing subscriber was already installed elsewhere.
     #[error("a process-wide tracing subscriber is already installed")]
     TracingAlreadyInitialized,
@@ -250,6 +221,7 @@ pub struct TelemetryBuilder {
     otlp_endpoint: Option<String>,
     sampling_ratio: f64,
     sdk_disabled: Option<bool>,
+    histograms: Vec<HistogramBuckets>,
 }
 
 impl TelemetryBuilder {
@@ -262,6 +234,7 @@ impl TelemetryBuilder {
             otlp_endpoint: None,
             sampling_ratio: 1.0,
             sdk_disabled: None,
+            histograms: Vec::new(),
         }
     }
 
@@ -312,6 +285,17 @@ impl TelemetryBuilder {
         self
     }
 
+    /// Exposes the product histogram `metric` as `_bucket` series with these upper bounds.
+    ///
+    /// Call it once per histogram, in every process that records it. A histogram without buckets
+    /// is exposed as a summary with `quantile` labels, which `histogram_quantile` and alerts on
+    /// `_bucket` cannot read. The buckets also keep trace exemplars.
+    #[must_use]
+    pub fn histogram_buckets(mut self, metric: &'static str, buckets: &'static [f64]) -> Self {
+        self.histograms.push((metric, buckets));
+        self
+    }
+
     /// Installs process-wide telemetry and returns its metrics/shutdown owner.
     ///
     /// Initialization succeeds only once per process. A second call returns
@@ -328,6 +312,7 @@ impl TelemetryBuilder {
     /// Returns [`TelemetryError::AlreadyInitialized`] on a second call,
     /// `MissingOtlpEndpoint` for a deployed process without an endpoint,
     /// `Sampler` for a bad `OTEL_TRACES_SAMPLER` or `OTEL_TRACES_SAMPLER_ARG`,
+    /// `InvalidHistogramBuckets` for empty, unordered or repeated product buckets,
     /// `OtlpExporter` when the exporter cannot be built, and
     /// `TracingAlreadyInitialized` or `MetricsAlreadyInitialized` when another
     /// subscriber or recorder is installed.
@@ -377,6 +362,8 @@ impl TelemetryBuilder {
             return Err(TelemetryError::TracingAlreadyInitialized);
         }
 
+        let histograms = with_product_histograms(&self.histograms)?;
+        let recorder = prometheus_builder(&histograms)?.build_recorder();
         let directives = resolve_filter(
             self.filter.clone(),
             std::env::var(EnvFilter::DEFAULT_ENV).ok(),
@@ -394,9 +381,8 @@ impl TelemetryBuilder {
             tracing_opentelemetry::layer()
                 .with_tracer(provider.tracer(self.identity.service_name()))
         });
-        let recorder = prometheus_builder().build_recorder();
         let prometheus_handle = recorder.handle();
-        let exemplars = ExemplarStore::new(&METRIC_BUCKETS);
+        let exemplars = ExemplarStore::new(&histograms);
         if let Err(error) =
             metrics::set_global_recorder(ExemplarRecorder::new(recorder, exemplars.clone()))
         {
@@ -485,7 +471,7 @@ impl Telemetry {
         &self.prometheus_handle
     }
 
-    /// Returns the exemplars of the request, egress, pool and job duration histograms.
+    /// Returns the exemplars of every histogram with buckets.
     pub const fn exemplars(&self) -> &ExemplarStore {
         &self.exemplars
     }

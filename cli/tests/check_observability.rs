@@ -299,6 +299,61 @@ fn an_emitted_catalog_metric_needs_no_product_dashboard() -> Result<()> {
     Ok(())
 }
 
+const NO_BUCKETS: &str = "histogram `shop_checkout_seconds` has no buckets, so Prometheus gets a summary without `shop_checkout_seconds_bucket`; pass its buckets to `TelemetryBuilder::histogram_buckets`";
+
+#[test]
+fn a_rule_on_the_buckets_of_a_histogram_without_buckets_fails() -> Result<()> {
+    let emitted = "histogram!(\"shop_checkout_seconds\")";
+    let registered = "histogram!(\"shop_checkout_seconds\"); telemetry.histogram_buckets(\"shop_checkout_seconds\", &[0.5, 2.0])";
+    let alert =
+        "      - alert: A\n        expr: rate(shop_checkout_seconds_bucket{le=\"2.0\"}[5m]) > 1\n";
+    let panel =
+        r#"{"panels": [{"targets": [{"expr": "rate(shop_checkout_seconds_bucket[5m])"}]}]}"#;
+    assert_eq!(
+        problems_of(CONFIG, emitted, panel, alert)?,
+        vec![
+            format!("ops/dashboards/shop.json.panels[0].targets[0].expr: {NO_BUCKETS}"),
+            format!("ops/rules/shop.yml:5: {NO_BUCKETS}"),
+        ]
+    );
+    assert_eq!(
+        problems_of(CONFIG, registered, panel, alert)?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_listed_histogram_without_buckets_fails_at_its_line() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(
+        root.path(),
+        "baukit-check.toml",
+        &format!("{CONFIG}metrics = [\"metrics.txt\"]\n"),
+    )?;
+    write(
+        root.path(),
+        "metrics.txt",
+        "# Shop\nshop_checkout_seconds histogram\n",
+    )?;
+    write(
+        root.path(),
+        "backend/metrics.rs",
+        "fn record() { histogram!(\"shop_checkout_seconds\"); }",
+    )?;
+    write(root.path(), "ops/dashboards/shop.json", "{}")?;
+    write(
+        root.path(),
+        "ops/rules/shop.yml",
+        "groups:\n  - name: shop\n    rules:\n      - alert: A\n        expr: rate(shop_checkout_seconds_count[5m]) > 1\n",
+    )?;
+    assert_eq!(
+        rust_problems(root.path())?.1,
+        vec![format!("metrics.txt:2: {NO_BUCKETS}")]
+    );
+    Ok(())
+}
+
 #[test]
 fn names_come_from_constants_and_an_unresolvable_name_fails() -> Result<()> {
     let constant = "const ORDERS: &str = \"shop_orders_total\"; counter!(ORDERS)";

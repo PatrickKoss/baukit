@@ -2359,6 +2359,7 @@
           "targets": [
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (tool, le) (rate(mcp_tool_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{tool}}",
               "range": true,
@@ -2408,6 +2409,7 @@
           "targets": [
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (service, le) (rate(mcp_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{service}} request",
               "range": true,
@@ -2415,6 +2417,7 @@
             },
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (service, le) (rate(mcp_authentication_policy_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{service}} token check",
               "range": true,

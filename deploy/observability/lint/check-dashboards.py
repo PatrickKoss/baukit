@@ -14,9 +14,10 @@ REQUIRED_KEYS = ("title", "uid", "schemaVersion", "panels", "templating")
 BUILTIN_DATASOURCE_UIDS = frozenset({"-- Grafana --", "-- Mixed --", "-- Dashboard --", "__expr__"})
 PANELS_WITHOUT_TARGETS = frozenset({"row", "text", "alertlist", "dashlist"})
 # Histograms whose buckets carry trace exemplars, as listed in METRIC_BUCKETS of
-# rust/crates/baukit-telemetry/src/lib.rs.
+# rust/crates/baukit-telemetry/src/buckets.rs.
 EXEMPLAR_QUANTILE = re.compile(
-    r"histogram_quantile\(.*\b(?:http_request|egress_request|db_pool_acquire|worker_job)"
+    r"histogram_quantile\(.*\b(?:http_request|egress_request|db_pool_acquire|worker_job"
+    r"|mcp_request|mcp_authentication_policy|mcp_tool)"
     r"_duration_seconds_bucket\b",
     re.DOTALL,
 )

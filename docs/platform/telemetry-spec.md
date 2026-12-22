@@ -76,7 +76,7 @@ Every process emits `build_info{version, commit, rust_version} = 1` (gauge).
 
 Forbidden as label values anywhere: raw URL paths, user identifiers, email addresses, tokens, error message text, trace IDs, request IDs, and provider payload fields. Every label's value set must be bounded and known at build time.
 
-Domain metrics are product-owned, use the product name as prefix (for example `fittrack_sync_conflicts_total`), and follow the same label rules.
+Domain metrics are product-owned, use the product name as prefix (for example `fittrack_sync_conflicts_total`), and follow the same label rules. A product histogram gets its buckets from `TelemetryBuilder::histogram_buckets`; without them it is exposed as a summary.
 
 ### 2.6 Remote MCP (owned by `baukit-mcp`)
 
@@ -95,6 +95,7 @@ numeric HTTP codes. Token values, subjects, and tool arguments are never labels.
 Mounting the MCP router registers `mcp_requests_total` as one zero series without
 `status` and an empty `mcp_request_duration_seconds`, so both are in a scrape
 before the first request.
+The three duration histograms use the buckets of `http_request_duration_seconds`.
 `tool` is a name from the tool catalog the server was built with. A call naming
 no catalog tool counts once as `tool="unknown"`, `outcome="unknown_tool"`.
 Building the server registers each catalog tool at zero for `success`, `error`
