@@ -121,8 +121,9 @@ The store writes each event inside the transaction of the statement it describes
 the owned-lease predicate: a returned row is `true`, none is `false`. `node` is the worker id, or `api`
 for enqueue and cancellation requests.
 
-`TraceSchema` in `JobLeaseTrace.tla` enforces these key sets: every `args` key listed is required, a
-`state` key may be left out, and any other key makes the line `invalid` (see ../README.md). `job` is the
+`TraceSchema` in `JobLeaseTrace.tla` enforces these key sets: every `args` and `state` key listed is
+required, except that a refused write (`owned` is `false`) may leave its `state` keys out. A missing or any
+other key makes the line `invalid`, and an owned write without its `state` is rejected (see ../README.md). `job` is the
 row id; the split removes it before the schema check. `locked_by` is
 `none` when the column is NULL, the model's `None`.
 
@@ -183,6 +184,8 @@ refused, also on the last attempt, and the runner's `Cancel` follows. A trace th
 | `traces/claim_skips_attempt_rejected_at_1.ndjson` | rejected at 1 | the first claim logs attempt 2 |
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `retry_then_reclaim` with `stauts` for `status` |
 | `traces/unknown_args_key_invalid_at_1.ndjson` | invalid at 1 | a Claim with an extra `node` arg |
+| `traces/missing_status_invalid_at_1.ndjson` | invalid at 1 | a Claim without the required `status` state key |
+| `traces/owned_cancel_without_state_rejected_at_3.ndjson` | rejected at 3 | `cancel_running` whose owned Cancel says nothing about the row it stored |
 | `traces/missing_owned_invalid_at_3.ndjson` | invalid at 3 | a Cancel without the required `owned` arg |
 | `traces/complete_after_cancel_request_rejected_at_3.ndjson` | rejected at 3 | the holder's `Complete` is logged as owned after a cancellation request |
 | `traces/retry_after_cancel_request_refused.ndjson` | accepted | a retryable failure after a cancellation request is refused, then the holder cancels |

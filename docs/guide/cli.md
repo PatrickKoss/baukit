@@ -44,6 +44,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 | `baukit models verify` | Runs the paired tests of `models/verify.toml` and checks that the traces the code writes follow the models. See [`baukit models verify`](#baukit-models-verify). |
+| `baukit models coverage DIR` | Names every model and trace event without a line in the traces a test run wrote under `DIR`. See [`baukit models coverage`](#baukit-models-coverage). |
 | `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
 | `baukit keys new FILE` | Puts a new root key into a SOPS file and moves the current one to `previous`. See [`baukit keys`](#baukit-keys). |
 | `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
@@ -51,8 +52,9 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
 `new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
-`policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
-`models trace` and `models verify` on a rejected trace; all three exit 2 when they cannot run; the
+`policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict,
+`models trace` and `models verify` on a rejected trace, and `models coverage` on a gap; all four exit 2 when
+they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -738,6 +740,9 @@ The command runs three kinds of check:
    must pass and write at least one line for its model, and TLC must accept every trace it wrote.
 3. The golden traces get the verdict in their file names.
 
+The output ends with one line for each of them, `event names`, `paired traces` and `golden traces`, with `ok`
+or `failed`.
+
 | Key | Meaning |
 | --- | --- |
 | `model` | The directory under `models/`. |
@@ -754,6 +759,35 @@ A repository without a trace spec and without `models/verify.toml` passes withou
 download. The command exits 1 on a finding and 2 when it cannot run, for example when `old` no longer
 occurs in the file. The strict gate runs it as the step `model-traces`, and the nightly workflow runs
 `--mutants`.
+
+## `baukit models coverage`
+
+```sh
+baukit models coverage DIR [--root DIR]
+```
+
+Reads the trace files a test run wrote under `DIR`, its `BAUKIT_TRACE_DIR`, and compares them with the models
+under `models/`. It reports three gaps:
+
+- a model without a `<Name>Trace.tla`
+- a model with one that no line under `DIR` names
+- an event the trace spec maps with `IsEvent` that no line has, such as `SyncPull: Erase`
+
+Golden traces in `models/<Name>/traces` do not count, because no code wrote them in this run. `baukit models
+verify` prints missing events as a note and does not fail on them.
+
+`[models]` in `baukit-check.toml` holds the settings, in the same form as `[protocols]`. The rule is
+`trace-coverage`. A waiver names a `model`, and an `event` when only that event has no trace yet:
+
+```toml
+[[models.waivers]]
+rule = "trace-coverage"
+model = "Payment"
+event = "Refund"
+reason = "The refund endpoint is not built yet."
+```
+
+A waiver without a reason fails, and so does one whose gap is closed.
 
 ## `baukit models stale`
 

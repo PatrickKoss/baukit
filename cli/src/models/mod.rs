@@ -2,8 +2,10 @@
 //! split them per model and entity, and check each part with
 //! `models/trace-check.sh`. `baukit models check`: run TLC over every model.
 //! `baukit models verify`: run the declared paired tests and check their traces.
+//! `baukit models coverage`: name the models and events a test run wrote no trace of.
 
 mod check;
+mod coverage;
 mod declaration;
 mod merge;
 mod mutants;
@@ -19,6 +21,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 
 pub use check::{ModelCheckRequest, check};
+pub use coverage::{CoverageRequest, coverage};
 pub use merge::{Projection, TraceLine, merge_dir, split};
 pub use scripts::TlcSource;
 use scripts::{BaukitSpecs, TRACE_SCRIPT, Workspace, model_names};

@@ -270,7 +270,7 @@ migrations = 30
 # (platform-e2e) and mcp-remote-smoke.py (fixtures) build the workspace itself.
 "rust/Cargo.toml" = ["openapi-breaking", "rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
 "rust/Cargo.lock" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
-"cli/Cargo.lock" = ["cli", "fixtures", "native-android", "mutants"]
+"cli/Cargo.lock" = ["cli", "fixtures", "native-android", "mutants", "model-traces"]
 "rust/fuzz/Cargo.lock" = ["fuzz"]
 "rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
 "examples/minimal-api/Cargo.lock" = ["examples-test"]
@@ -381,7 +381,7 @@ migrations = 30
 "scripts/fuzz.sh" = ["fuzz"]
 "scripts/cli-tests.sh" = ["cli"]
 "scripts/template_duplicates.py" = ["template-duplicates"]
-"cli/**" = ["cli", "fixtures", "native-android", "mutants"]
+"cli/**" = ["cli", "fixtures", "native-android", "mutants", "model-traces"]
 "templates/**" = ["cli", "fixtures", "native-android"]
 # scripts/mutants.py imports the first two, and its tests run the third.
 "templates/backend/scripts/caught_mutants.py" = ["mutants"]
@@ -479,7 +479,7 @@ migrations = 30
 "scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e", "platform-e2e-nodes"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.
 "lint/**" = ["cli", "fixtures", "native-android"]
-"baukit-check.toml" = ["cli", "fixtures", "native-android"]
+"baukit-check.toml" = ["cli", "fixtures", "native-android", "model-traces"]
 "typescript/**" = ["ts", "fixtures", "android", "ts-mutants"]
 "examples/minimal-api/**" = ["examples-test"]
 "examples/expo-device-conformance/**" = ["ts", "expo-device"]

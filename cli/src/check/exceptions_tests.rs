@@ -308,6 +308,45 @@ fn an_exception_of_a_rule_that_is_off_is_not_stale() -> Result<()> {
 }
 
 #[test]
+fn a_command_judges_only_the_waivers_of_its_own_rules() -> Result<()> {
+    let source = format!(
+        "{MAIL_WAIVER}[[queues.waivers]]\nrule = \"queue-channel\"\nfunction = \"repaint\"\nreason = \"Repaints.\"\n[[queues.exclude]]\npaths = \"old/**\"\nreason = \"Runs by hand.\"\n"
+    );
+    let settings = settings(&source)?;
+    let mail = || {
+        let target = QueueTarget::Table("mail".to_owned());
+        Problem::new(LEASE, target, Place::file("src/a.q"), "has no model")
+    };
+    let repaint = || {
+        let target = QueueTarget::Function("repaint".to_owned());
+        Problem::new(CHANNEL, target, Place::file("src/a.q"), "has no model")
+    };
+    let lines = |rule, problems| -> Vec<String> {
+        settings
+            .findings_of(&[rule], problems)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+
+    assert_eq!(lines(LEASE, vec![mail()]), [""; 0]);
+    assert_eq!(lines(CHANNEL, vec![repaint()]), [""; 0]);
+    assert_eq!(
+        lines(LEASE, Vec::new()),
+        with_page(&[
+            "queues: baukit-check.toml: the queues waiver for table `mail` (queue-lease) matches no finding; remove it"
+        ])
+    );
+    assert_eq!(
+        lines(CHANNEL, Vec::new()),
+        with_page(&[
+            "queues: baukit-check.toml: the queues waiver for function `repaint` (queue-channel) matches no finding; remove it"
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn a_key_no_check_knows_is_an_error_that_names_the_entry() -> Result<()> {
     let cases = [
         (

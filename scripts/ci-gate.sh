@@ -77,7 +77,7 @@ fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
 models-inductive models models selected -
-model-traces model-traces - selected -
+model-traces model-traces fixture-cli selected -
 kani kani - selected -
 verus verus - selected -
 verus-equivalence verus-equivalence - selected verus
@@ -506,13 +506,17 @@ step_model_traces() {
     --filter '@baukit/api-runtime^...' \
     --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
-    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
+    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts \
+    src/partition-owner-trace.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/api-runtime exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
+  cli_built fixture-cli
+  [ -n "${BAUKIT_CLI_BUILT:-}" ] || cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  counted cli/target/debug/baukit models coverage "$traces"
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   [ "$trace_check_jobs" -le 4 ] || trace_check_jobs=4
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
@@ -699,7 +703,7 @@ step_target_dirs() {
   fi
   case "$1" in
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
-    model-traces) echo rust/target/model-traces ;;
+    model-traces) echo rust/target/model-traces cli/target ;;
     vectors | twin-diff) echo rust/target/vectors ;;
     cli-* | baukit-check | fixture-cli | template-duplicates) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;

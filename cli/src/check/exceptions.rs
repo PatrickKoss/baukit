@@ -389,14 +389,21 @@ impl<S: Section> Settings<S> {
     /// when the rules it could match ran.
     #[must_use]
     pub fn findings(&self, problems: Vec<Problem<S::Target>>) -> Vec<Finding> {
+        self.findings_of(S::RULES, problems)
+    }
+
+    /// [`Settings::findings`] of a command that runs only `rules`. The waivers of the other rules
+    /// belong to another command, so this one does not judge them.
+    #[must_use]
+    pub fn findings_of(&self, rules: &[&str], problems: Vec<Problem<S::Target>>) -> Vec<Finding> {
         let problems: Vec<_> = problems
             .into_iter()
             .filter(|problem| self.runs(problem.rule))
             .collect();
         let mut findings = self.level_findings();
-        findings.extend(self.exclude_findings(&problems));
+        findings.extend(self.exclude_findings(rules, &problems));
         findings.extend(self.unknown_rule_waivers());
-        let (waiver_findings, open) = waive(S::CHECK, self.testable_waivers(), problems);
+        let (waiver_findings, open) = waive(S::CHECK, self.testable_waivers(rules), problems);
         findings.extend(waiver_findings);
         findings.extend(open.iter().filter_map(|problem| self.finding(problem)));
         for finding in &mut findings {
@@ -474,8 +481,10 @@ impl<S: Section> Settings<S> {
         found
     }
 
-    fn exclude_findings(&self, problems: &[Problem<S::Target>]) -> Vec<Finding> {
-        let every_rule_runs = S::RULES.iter().all(|rule| self.runs(rule));
+    fn exclude_findings(&self, rules: &[&str], problems: &[Problem<S::Target>]) -> Vec<Finding> {
+        let every_rule_runs = S::RULES
+            .iter()
+            .all(|rule| rules.contains(rule) && self.runs(rule));
         self.exclude
             .iter()
             .filter_map(|exclude| {
@@ -514,11 +523,10 @@ impl<S: Section> Settings<S> {
             })
     }
 
-    /// Waivers of known rules, without the explained ones of a rule that is off: nothing can match
-    /// those.
-    fn testable_waivers(&self) -> impl Iterator<Item = &Waiver<S::Target>> {
-        self.waivers.iter().filter(|waiver| {
-            S::RULES.contains(&waiver.rule.as_str())
+    /// Waivers of `rules`, without the explained ones of a rule that is off: nothing can match those.
+    fn testable_waivers(&self, rules: &[&str]) -> impl Iterator<Item = &Waiver<S::Target>> {
+        self.waivers.iter().filter(move |waiver| {
+            rules.contains(&waiver.rule.as_str())
                 && (self.runs(&waiver.rule) || !has_reason(waiver.reason.as_deref()))
         })
     }

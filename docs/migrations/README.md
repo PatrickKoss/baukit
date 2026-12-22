@@ -26,6 +26,8 @@ crates and packages your product uses.
    Then add the entries, or a waiver with a reason where a finding is false, and delete both lines. To enforce
    one finished rule earlier, set `[protocols.rules] proto-register = { level = "enforce" }`.
    [Settings of `baukit check`](../guide/check-settings.md) has every key.
+5. Products with a trace spec under `models/`: every `state` key of an event is required now. Move the keys the
+   code cannot always log to `optional`. See [trace-state-keys.md](trace-state-keys.md).
 
 ## Upgrading 0.51.2 to 0.51.3
 

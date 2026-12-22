@@ -12,12 +12,13 @@ VARIABLES l, iso, lim
 TraceSchema ==
     [WriteOne |-> [args |-> {"live", "row", "table"}, state |-> {"counter"}],
      WriteSameRev |-> [args |-> {"row1", "row2", "table1", "table2"}, state |-> {"counter"}],
-     Purge |-> [args |-> {"row"}, state |-> {"horizon"}],
+     Purge |-> [args |-> {"row"}, state |-> {}, optional |-> {"horizon"}],
      Erase |-> [args |-> {}, state |-> {"counter", "horizon"}],
-     Begin |-> [args |-> {"isolation", "resync"}, state |-> {"hi"}],
+     Begin |-> [args |-> {"isolation", "resync"}, state |-> {}, optional |-> {"hi"}],
      ReadTable |-> [args |-> {"limit", "rows", "table"}, state |-> {}],
      ReadRow |-> [args |-> {"row", "table"}, state |-> {"live", "rev"}],
-     Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "cursor_row", "pass"}],
+     Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "pass"},
+                optional |-> {"cursor_row"}],
      Abort |-> [args |-> {}, state |-> {}]]
 
 INSTANCE BaukitTrace WITH traceVars <- <<vars, iso, lim>>, Schema <- TraceSchema
@@ -84,6 +85,7 @@ IsBegin ==
     /\ iso' = logline.args.isolation
     /\ Begin
     /\ (pc' = "idle") = logline.args.resync
+    /\ logline.args.resync \/ HasKeys(logline.state, {"hi"})
     /\ Logged(logline.state, "hi", hi')
     /\ UNCHANGED lim
 
@@ -117,7 +119,8 @@ IsFinish ==
     /\ Logged(logline.state, "pass", pass')
     /\ IF logline.args.drained
        THEN cursor'[2] = MaxId
-       ELSE Logged(logline.state, "cursor_row", cursor'[2])
+       ELSE /\ HasKeys(logline.state, {"cursor_row"})
+            /\ Logged(logline.state, "cursor_row", cursor'[2])
     /\ UNCHANGED <<iso, lim>>
 
 \* The pull failed after its Begin and served nothing.

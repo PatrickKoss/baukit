@@ -21,7 +21,7 @@ interleaving of a small instance.
 | M-12 | [EntitlementReconcile](EntitlementReconcile/README.md) | `rust/crates/baukit-suite/src/platform/cache.rs` | none | `entitlement_reconcile_trace.rs` |
 | M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
 | M-14 | [JwksFlight](JwksFlight/README.md) | `rust/crates/baukit-auth/src/key_flight.rs` | F-03 | P-03, `verifier/trace_tests.rs` |
-| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts` and its property test |
+| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts`, its property test and `partition-owner-trace.property.test.ts` |
 
 ## Config convention
 
@@ -137,8 +137,9 @@ there, and the trace is rejected. A prefix match never counts: one extra line no
 the whole file rejected. When the batch runner is off, the output has a `note` line with the reason.
 
 Each trace spec passes `Schema <- TraceSchema`, which maps every event to `[args |-> keys, state |->
-keys]`, and states `ASSUME TraceSchemaValid`. A line with an unknown event, an `args` or `state` key
-outside its event's set, or a missing `args` key stops TLC before model checking and prints
+keys]`, plus `optional |-> keys` for state keys a line may omit, and states `ASSUME TraceSchemaValid`. A
+line with an unknown event, a key outside its event's sets, or a missing `args` or `state` key stops TLC
+before model checking and prints
 `<<"trace schema error", n, problem>>`. trace-check.sh reports that as `invalid at line n`, not as a
 rejection. Without this check a misspelled state key would turn its `Logged` comparison off, and the
 line would match anything.
@@ -163,7 +164,9 @@ One JSON object per line, keys in this order, no whitespace:
 merge in commit order; a local event after it repeats that `seq` and follows it by `clock`. Cross-process
 traces may add a `vc` object (node to integer). Keys inside `args` and `state` are sorted. Values are strings,
 integers, booleans, arrays and objects; there is no null and no float, and an absent value is an absent
-key. A `state` key the line omits leaves that model variable unconstrained.
+key. A line must carry every `state` key of its event. Only a key the trace spec lists under `optional`
+may be absent, and it then leaves that model variable unconstrained. When a key is required only in some
+cases, the action says so with `HasKeys(logline.state, {...})`, and a line without it is rejected.
 
 ### Running
 
@@ -244,6 +247,9 @@ repeatable. The command then splits each model by the `args` key its `<Name>Trac
 parts (`--models` points at another `models/` directory) and exits 1 on the first rejected file in path
 order, printing its `FAIL` line, the offending line and its event. A missing directory or a line
 without `seq`, `clock`, `node`, `model` or `args` exits 2.
+
+`baukit models coverage <dir>` fails when a model, or an event of its trace spec, has no line in the traces
+that a test run wrote under `<dir>`.
 
 ## Pairing with code
 

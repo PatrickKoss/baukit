@@ -58,6 +58,9 @@ LIBRARY_ONLY_STEPS = {
     "examples-test",  # Builds examples/minimal-api against the libraries only.
 }
 
+# Steps that run only CLI commands which read none of the files the CLI embeds.
+CLI_WITHOUT_EMBEDS_STEPS = {"model-traces"}
+
 TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
 
 
@@ -370,6 +373,8 @@ class BuildInputTests(unittest.TestCase):
                 continue
             for path, tests_only in sorted(self.package_inputs(package).items()):
                 needed = self.own_builders(package) if tests_only else steps
+                if package == "cli" and not path.startswith("cli/"):
+                    needed = needed - CLI_WITHOUT_EMBEDS_STEPS
                 missing = needed - self.steps_seeing(path)
                 if missing:
                     gaps.append(f"{path} (read by {package}) misses {sorted(missing)}")

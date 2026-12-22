@@ -11,7 +11,7 @@ VARIABLES l
 TraceSchema ==
     [Send |-> [args |-> {"w", "e", "rev", "body"}, state |-> {}],
      PreRead |-> [args |-> {"w"}, state |-> {"outcome"}],
-     Commit |-> [args |-> {"w"}, state |-> {"outcome", "stateRev", "effect"}],
+     Commit |-> [args |-> {"w"}, state |-> {"outcome"}, optional |-> {"stateRev", "effect"}],
      Cancel |-> [args |-> {"w"}, state |-> {}],
      Purge |-> [args |-> {"e"}, state |-> {}]]
 

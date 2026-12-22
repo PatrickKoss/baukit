@@ -48,6 +48,7 @@ mod generator_hooks;
 #[cfg(unix)]
 mod mobile_template;
 mod models_check;
+mod models_coverage;
 mod models_trace;
 #[cfg(unix)]
 mod models_verify;

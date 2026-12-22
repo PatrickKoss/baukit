@@ -16,18 +16,18 @@ VARIABLES l
 
 TraceSchema ==
     [Tick |-> [args |-> {}, state |-> {"now"}],
-     Login |-> [args |-> {}, state |-> {"authAt"}],
+     Login |-> [args |-> {}, state |-> {}, optional |-> {"authAt"}],
      EraseLock |-> [args |-> {}, state |-> {}],
-     EraseProduct |-> [args |-> {}, state |-> {"deleted"}],
-     EraseCommit |-> [args |-> {}, state |-> {"op", "job", "rows"}],
+     EraseProduct |-> [args |-> {}, state |-> {}, optional |-> {"deleted"}],
+     EraseCommit |-> [args |-> {}, state |-> {"op", "job"}, optional |-> {"rows"}],
      EraseCrash |-> [args |-> {}, state |-> {"rows"}],
-     Inline |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
+     Inline |-> [args |-> {"answer"}, state |-> {"op", "job"}, optional |-> {"account"}],
      Claim |-> [args |-> {}, state |-> {"attempts"}],
-     WorkerDelete |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
+     WorkerDelete |-> [args |-> {"answer"}, state |-> {"op", "job"}, optional |-> {"account"}],
      LeaseExpiry |-> [args |-> {}, state |-> {"op", "job"}],
      OperatorRequeue |-> [args |-> {}, state |-> {"op", "job"}],
      OperatorCancel |-> [args |-> {}, state |-> {"op", "job", "cancelReq"}],
-     RequestGuarded |-> [args |-> {}, state |-> {"rows"}],
+     RequestGuarded |-> [args |-> {}, state |-> {}, optional |-> {"rows"}],
      RequestRejected |-> [args |-> {}, state |-> {}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
