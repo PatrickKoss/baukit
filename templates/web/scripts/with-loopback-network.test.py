@@ -156,7 +156,8 @@ exit 0
             self.assertTrue(any("--mount-proc" in line for line in fallback_lines))
             self.assertTrue(
                 any(
-                    line.startswith("--user --map-root-user --net --mount sh -c") for line in fallback_lines
+                    line.startswith("--user --map-root-user --net --mount sh -c")
+                    for line in fallback_lines
                 ),
                 fallback_lines,
             )
