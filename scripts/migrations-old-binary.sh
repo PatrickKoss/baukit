@@ -54,8 +54,8 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
-python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" &
-exec 3>"$fifo"
+exec 3<>"$fifo"
+python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" 3>&- &
 while [ ! -s "$scratch/url" ]; do
   kill -0 "$!" 2>/dev/null || { echo "migrations-old-binary: migrating HEAD failed" >&2; exit 1; }
   sleep 1
