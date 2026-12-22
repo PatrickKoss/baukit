@@ -18,7 +18,8 @@ Work through the parts in order. The numbers run through all of them.
 1. All products: bump the pins, install the 0.51.4 CLI and skills, and [copy the template-owned
    files](../guide/upgrading.md#copy-the-template-owned-files). `baukit check` fails until they match. Copy them in
    one commit, because the gate files and the emulator files call each other. In this release they are:
-   - All: `scripts/models-inductive.sh` and `scripts/repo-lint.sh`.
+   - All: `docs/observability-lint.md`, `scripts/models-inductive.sh` and `scripts/repo-lint.sh`. Without "Strict"
+     also `.github/workflows/ci.yml`.
    - Backend: in `scripts/`, `backend-image-smoke.sh`, `backend-image-smoke.test.py`, the new `caught_mutants.py`,
      `mutants.py`, `mutants.test.py`, `shared_postgres.py`, `check-release.sh`, `openapi-client.sh`, `promote.sh`
      and `release.sh`. With sign-in also `test-keycloak-theme-patches.sh`.
@@ -55,9 +56,10 @@ Work through the parts in order. The numbers run through all of them.
      returned. The new cleanup calls `python3`.
    - Products without a backend: copy the root `.gitignore`, or add its lines to yours. They are `/.env`,
      `/.quality-gate/`, `__pycache__/` and `/.tools/`. Without them `git status` shows the gate's output.
-   - Backends: `backend/tests/support/service_process.rs`, `backend/tests/api_process.rs` and, with a worker,
-     `backend/tests/worker_process.rs`. The processes under test take ports that no other test gets.
-     `free_loopback_address` now takes the addresses that are already in use, so change your own calls too.
+   - Backends with a worker or without sign-in: `backend/tests/support/service_process.rs`, with a worker
+     `backend/tests/worker_process.rs`, and without sign-in `backend/tests/api_process.rs`. The processes
+     under test take ports that no other test gets. `free_loopback_address` now takes the addresses that are already
+     in use, so change your own calls too.
 4. Web and mobile: add these lines to `overrides` and run `corepack pnpm install` in each app. Without them
    osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
@@ -326,11 +328,13 @@ These steps fail no check when you leave them out, except where the step says so
     - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx` and `session-restore.test.tsx`.
     - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
       another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
-      `rememberLaterLink`. For a link that Android reports late, `redirectPath` runs twice, first with `/` and then
-      with the link. So it only maps a path. Move code that stores, sends or counts something out of it.
+      `rememberLaterLink`. For a link that Android reports late, `redirectPath` runs twice, first for the start
+      screen and then for the link. So it only maps a path. Code that stores, sends or counts something goes to the
+      end of `redirectSystemPath`, right before its `return`. There it does not see a late link.
     - `mobile/src/sign-in-return.ts`: take the file of the render and drop a workaround of yours for links that open
-      the start screen. Put only your other changes back, and leave the order of the effect in `useSignInReturn` as
-      it is. Do not keep your old version. It never empties the kept link, and the next account could open it.
+      the start screen. Put only your other changes back. A rule of yours for the screen after a restored session
+      belongs into `startRoute`. Leave the order of the effect in `useSignInReturn` as it is. Do not keep your old
+      version. It never empties the kept link, and the next account could open it.
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
@@ -347,12 +351,13 @@ These steps fail no check when you leave them out, except where the step says so
     place until the process restarts. To find out whether you have one:
 
     ```sh
-    grep -rnE 'PgPoolOptions|PgPool::connect|after_release' backend --include='*.rs' --exclude-dir=target
+    git grep -nE 'PgPoolOptions|PgPool::connect|after_release' -- 'backend/*.rs' ':!*/tests/*'
     ```
 
-    Hits in tests do not matter. Without another hit there is nothing to do. For each other hit:
+    Hits in `#[cfg(test)]` code do not matter. Without another hit there is nothing to do. For each other hit:
     - Build the pool with `baukit_ops::connect_pool(&config.database)`, or start from `baukit_ops::pool_options` and
-      add your settings:
+      add your settings. `config.database` is a `baukit_config::DatabaseConfig`. Pass it to a function that takes only
+      the URL today, and add `baukit-config.workspace = true` to that crate if it is missing:
 
       ```rust
       let pool = baukit_ops::pool_options(&config.database)

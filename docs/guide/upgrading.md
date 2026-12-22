@@ -162,13 +162,26 @@ Then refresh the generated pieces:
 baukit check agent-docs --fix
 baukit check template-files --update
 baukit check security-txt --update
-make lockfiles
+baukit generate dockerfile   # with a backend or a web app
+sh scripts/lockfiles.sh
 ```
 
 `agent-docs --fix` rewrites the managed rules block in `CLAUDE.md`. `template-files --update`
 records the new hashes, and fails on a template-owned file the re-render did not write or that still differs from the template. `security-txt --update` sets `Expires` in every `security.txt`, the backend and web copies alike, to 364 days
 from today; re-rendering never touches those files, because the product owns them, and keeps any `Policy` or `Canonical` lines you added. A product
-created before `security.txt` existed gets the files from the re-render. Keep unrelated dependency bumps out of this change.
+created before `security.txt` existed gets the files from the re-render. `generate dockerfile` writes the new
+version into the image files, and `baukit doctor` fails until you run it. Run `lockfiles.sh` after you changed the
+`overrides` that a migration guide names, and then `corepack pnpm install` in `web/` and `mobile/`. `make lockfiles`
+can stop in a fresh checkout, because it first installs the web packages from the old lockfile.
+
+The READMEs and `docs/` name your baukit version in links and commands, and no check compares them. Find the old
+version and replace it, except in the changelogs:
+
+```sh
+git grep -nF '<old version>' -- '*.md' ':!*CHANGELOG.md'
+```
+
+Keep unrelated dependency bumps out of this change.
 
 A product created before `make/baukit.mk` existed gets the file with the
 [template-owned files](#copy-the-template-owned-files), but its own `Makefile` does not include it. Add this

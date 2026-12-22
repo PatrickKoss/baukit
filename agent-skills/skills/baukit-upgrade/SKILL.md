@@ -64,7 +64,8 @@ Then refresh what the CLI generates:
 baukit check agent-docs --fix
 baukit check template-files --update
 baukit check security-txt --update
-make lockfiles
+baukit generate dockerfile   # with a backend or a web app
+sh scripts/lockfiles.sh
 make architecture
 ```
 
