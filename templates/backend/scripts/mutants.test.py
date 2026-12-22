@@ -344,7 +344,8 @@ for entry in plan["mutants"]:
     if plan.get("settings_hide_the_tests") and os.environ.get("NEXTEST_STATUS_LEVEL") != "pass":
         shown = []
     (output / log).write_text(
-        "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
+        entry.get("build_log", "")
+        + "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
         + "     SIGTERM [   0.010s] (2/9) app cut_short\\n"
     )
     builds = entry["summary"] != "Unviable"
@@ -730,6 +731,27 @@ class DiffStepTest(unittest.TestCase):
             self.step()
             self.assertEqual(self.mutated(), ["route", "fee"])
 
+    def test_a_build_that_ran_out_of_memory_is_no_verdict_and_fails_the_run(self) -> None:
+        for cause in (
+            "  process didn't exit successfully: `rustc --crate-name app` (signal: 9, SIGKILL: kill)",
+            "error: linking with `cc` failed: signal: 9 (SIGKILL)",
+            "  = note: collect2: fatal error: ld terminated with signal 9 [Killed]",
+            "rustc-LLVM ERROR: out of memory",
+            "memory allocation of 1048576 bytes failed",
+        ):
+            for summary in ("CaughtMutant", "Unviable"):
+                with self.subTest(cause=cause, summary=summary):
+                    shutil.rmtree(self.root / ".mutants", ignore_errors=True)
+                    killed = planned(
+                        "route", summary=summary, failed_tests=(), build_log=f"{cause}\n"
+                    )
+                    self.plan(killed, planned("other"))
+                    status, output = self.step()
+                    self.assertEqual(status, 1, output)
+                    self.assertIn("its build ran out of memory", output)
+                    self.assertNotIn("replace route", self.recorded())
+                    self.assertIn("replace other", self.recorded())
+
     def test_an_interrupted_check_keeps_no_caught_mutant(self) -> None:
         self.plan(planned("route"), unmutated_hangs="in time")
         for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -833,7 +855,13 @@ class DiffStepTest(unittest.TestCase):
             self.assertNotIn("first mutant not finished", output)
 
     def test_an_end_that_says_nothing_about_the_mutant_is_no_verdict(self) -> None:
-        for ended in ({"Failure": 4}, {"Failure": 102}, {"Failure": 105}, {"Signalled": 9}):
+        for ended, cause in (
+            ({"Failure": 4}, "exited 4"),
+            ({"Failure": 102}, "exited 102"),
+            ({"Failure": 104}, "exited 104 because nextest could not list the tests"),
+            ({"Failure": 105}, "exited 105 because a nextest setup script failed"),
+            ({"Signalled": 9}, "ended by a signal"),
+        ):
             with self.subTest(ended=ended):
                 shutil.rmtree(self.root / ".mutants", ignore_errors=True)
                 summary = "Failure" if "Signalled" in ended else "CaughtMutant"
@@ -842,6 +870,7 @@ class DiffStepTest(unittest.TestCase):
                 status, output = self.step()
                 self.assertEqual((status, self.mutated()), (1, ["route", "other"]), output)
                 self.assertIn("1 mutants get no verdict", output)
+                self.assertIn(cause, output)
                 self.assertIn("replace other", self.recorded())
                 self.plan(planned("route"), planned("other"))
                 self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
