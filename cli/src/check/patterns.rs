@@ -276,6 +276,24 @@ mod tests {
     use crate::check::{CheckConfig, CheckOptions};
 
     #[test]
+    fn a_rust_rule_that_skips_tests_skips_every_name_of_a_test_file() -> Result<()> {
+        let mut skipping = 0;
+        for file in RULES.get_dir("rules").context("no rules")?.files() {
+            let rule = file.contents_utf8().context("not UTF-8")?;
+            if !rule.contains("- \"**/tests.rs\"") {
+                continue;
+            }
+            skipping += 1;
+            for name in ["*_test.rs", "*_tests.rs", "tests_*.rs"] {
+                let ignored = rule.contains(&format!("- \"**/{name}\""));
+                assert!(ignored, "{} reads {name}", file.path().display());
+            }
+        }
+        assert!(skipping > 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_hint_is_reported_only_when_verbose() {
         let hint = || Match {
             file: "src/lib.rs".to_owned(),
