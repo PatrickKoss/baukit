@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
+import { NavigationBar } from 'expo-navigation-bar';
 import { Appearance, Platform, StatusBar, useColorScheme } from 'react-native';
 import type { AppearanceValues } from '@baukit/preferences-core';
 import { deriveAccentRoles, parseTokens, type DesignTokens } from '@baukit/ui-tokens';
@@ -238,6 +239,9 @@ export function AppThemeProvider({
 
   useEffect(() => {
     StatusBar.setBarStyle(resolvedScheme === 'dark' ? 'light-content' : 'dark-content', true);
+    if (Platform.OS === 'android') {
+      NavigationBar.setStyle(resolvedScheme === 'dark' ? 'light' : 'dark');
+    }
   }, [resolvedScheme]);
 
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react-native';
+import { NavigationBar } from 'expo-navigation-bar';
 import { Appearance, Platform, Text } from 'react-native';
 
 import type { ThemePreference } from './app-preferences';
@@ -100,12 +101,26 @@ describe('AppThemeProvider', () => {
     expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
   });
 
+  it('keeps the buttons of the Android navigation bar readable', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle').mockImplementation(() => undefined);
+    nativeLook('light');
+
+    const view = await render(app('dark'));
+    expect(buttons).toHaveBeenLastCalledWith('light');
+
+    await view.rerender(app('system'));
+    expect(buttons).toHaveBeenLastCalledWith('dark');
+  });
+
   it('sets no native look on the web', async () => {
     jest.replaceProperty(Platform, 'OS', 'web');
     const native = nativeLook('dark');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle');
 
     await render(app('light'));
 
+    expect(buttons).not.toHaveBeenCalled();
     expect(native.setColorScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId('app-look')).toHaveTextContent('light');
   });
