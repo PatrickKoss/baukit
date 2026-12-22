@@ -3,26 +3,45 @@
 
 Every lane generates one product and runs its scenarios one after another, because they share the
 product's Compose project and image build. The lanes run side by side: each product has its own
-name and port offset. `--lane` runs one of them, which is how hosted CI splits the step.
+name and a port offset that is free on this host, so two checkouts can run the step at once.
+`--lane` runs one of them, which is how hosted CI splits the step.
 
-A scenario passes when trace-e2e.sh exits 0. For a revert that means its model rejected a trace.
-The logs land in OUT/<lane>/, and the traces of a run that did not pass stay there too.
+A scenario passes when trace-e2e.sh exits 0. For a revert that means its model rejected a trace at
+the event the script names for it. The logs land in OUT/<lane>/, and the traces of a run that did
+not pass stay there too. SIGINT and SIGTERM end the running scenarios, which remove their
+containers, and no other starts.
 """
 
 import argparse
+import fcntl
 import os
+import signal
+import socket
+import subprocess
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import start_process
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/trace-e2e.sh"
 RESULT_PREFIX = "result="
+# The ports trace-e2e.sh binds on the host at offset 0: PostgreSQL, Redis, API, Keycloak, the
+# suite-link peer, operations and the fake provider.
+HOST_PORTS = (5432, 6379, 8080, 8081, 8098, 9090, 18081)
+# Above the offsets generated-fixture-gate.sh gives its flavors. Offsets of one range never meet:
+# HOST_PORTS holds no two ports that differ by a multiple of 100 below 10000.
+PORT_OFFSETS = range(1500, 11500, 100)
+# trace-e2e.sh removes its containers after a signal.
+STOP_GRACE_SECONDS = 120
+# Plus the number of the signal, as in a shell. Without one: the suite was stopped before the run.
+SIGNAL_EXIT = 128
 
 
 @dataclass(frozen=True)
@@ -43,8 +62,6 @@ class Item:
 class Lane:
     name: str
     fixture: str
-    # Above the offsets generated-fixture-gate.sh gives its flavors.
-    port_offset: int
     items: tuple[Item, ...]
 
 
@@ -61,7 +78,6 @@ LANES = (
     Lane(
         "web",
         "fixture",
-        1500,
         (
             Item("refresh-cancel"),
             Item("refresh-cancel", "bff-inline-refresh"),
@@ -74,7 +90,6 @@ LANES = (
     Lane(
         "platform",
         "platform-fixture",
-        1600,
         (
             Item("membership-cache"),
             Item("membership-cache", "membership-no-epoch"),
@@ -88,7 +103,6 @@ LANES = (
     Lane(
         "suite-link",
         "suite-link-fixture",
-        1700,
         (
             Item("suite-link"),
             Item("suite-link", "suitelink-fresh-prepare"),
@@ -102,15 +116,96 @@ LANES = (
 Runner = Callable[[list[str], Path, dict[str, str]], int]
 
 
-def run_logged(command: list[str], log: Path, env: dict[str, str]) -> int:
-    with log.open("w") as output:
-        return run_process(command, stdout=output, stderr=output, env=env).returncode
+class ScriptRuns:
+    """Runs trace-e2e.sh for the lanes. A stop ends every run and starts no other.
+
+    Each run has its own session, so a Ctrl-C reaches it only through `stop`. It gets SIGTERM too
+    when this process is killed.
+    """
+
+    def __init__(self) -> None:
+        self.signal: int | None = None
+        self._lock = threading.Lock()
+        self._processes: set[subprocess.Popen] = set()
+        self._kill_at = 0.0
+
+    def __call__(self, command: list[str], log: Path, env: dict[str, str]) -> int:
+        with log.open("w") as output:
+            with self._lock:
+                if self.signal is not None:
+                    output.write("not run, the suite was stopped\n")
+                    return SIGNAL_EXIT
+                process = start_process(
+                    ["setpriv", "--pdeathsig", "TERM", "--", *command],
+                    stdout=output,
+                    stderr=output,
+                    env=env,
+                    start_new_session=True,
+                )
+                self._processes.add(process)
+            status = self._wait(process)
+            with self._lock:
+                self._processes.remove(process)
+        return status if status >= 0 else SIGNAL_EXIT - status
+
+    def _wait(self, process: subprocess.Popen) -> int:
+        while True:
+            try:
+                return process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                if self.signal is not None and time.monotonic() > self._kill_at:
+                    signal_group(process, signal.SIGKILL)
+
+    def stop(self, number: int, _frame: object = None) -> None:
+        # A second signal would end the scripts' own cleanup.
+        if self.signal is not None:
+            return
+        self._kill_at = time.monotonic() + STOP_GRACE_SECONDS
+        with self._lock:
+            self.signal = number
+            for process in self._processes:
+                signal_group(process, signal.SIGTERM)
 
 
-def lane_env(lane: Lane, base: dict[str, str]) -> dict[str, str]:
-    env = {**base, "TRACE_E2E_PORT_OFFSET": str(lane.port_offset)}
-    # BAUKIT_BIN would replace the CLI of this checkout in the trace check.
-    env.pop("BAUKIT_BIN", None)
+def signal_group(process: subprocess.Popen, number: int) -> None:
+    if process.poll() is None:
+        os.killpg(process.pid, number)
+
+
+def is_free(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("", port))
+        except OSError:
+            return False
+    return True
+
+
+@contextmanager
+def free_port_offset(base: dict[str, str]) -> Iterator[int]:
+    """An offset whose ports nobody uses. Its lock keeps other runs of this user away from it."""
+    cache = Path(base.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    locks = cache / "baukit/trace-e2e-ports"
+    locks.mkdir(parents=True, exist_ok=True)
+    for offset in PORT_OFFSETS:
+        with (locks / f"{offset}.lock").open("w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            if all(is_free(port + offset) for port in HOST_PORTS):
+                yield offset
+                return
+    raise SystemExit(f"no port offset of {PORT_OFFSETS} is free")
+
+
+def lane_env(port_offset: int, base: dict[str, str]) -> dict[str, str]:
+    env = {**base, "TRACE_E2E_PORT_OFFSET": str(port_offset)}
+    # BAUKIT_BIN would replace the CLI of this checkout in the trace check, and one Compose project
+    # for all lanes would let them remove each other's containers.
+    for name in ("BAUKIT_BIN", "TRACE_E2E_PROJECT"):
+        env.pop(name, None)
     return env
 
 
@@ -121,9 +216,15 @@ def last_reason(log: Path) -> str:
 
 
 def run_lane(lane: Lane, work: Path, out: Path, run: Runner, base: dict[str, str]) -> list[Result]:
+    with free_port_offset(base) as port_offset:
+        return run_product(lane, work, out, run, lane_env(port_offset, base))
+
+
+def run_product(
+    lane: Lane, work: Path, out: Path, run: Runner, env: dict[str, str]
+) -> list[Result]:
     logs = out / lane.name
     logs.mkdir(parents=True, exist_ok=True)
-    env = lane_env(lane, base)
     product = f"trace-{lane.name}"
     parent = work / lane.name
     log = logs / "fixture.log"
@@ -187,7 +288,7 @@ def write_counts(path: str | None, results: list[Result]) -> None:
             counts.write(f"checked {reverts} design reverts\n")
 
 
-def main(argv: list[str] | None = None, run: Runner = run_logged) -> int:
+def main(argv: list[str] | None = None, run: Runner | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True, help="directory for the products")
     parser.add_argument("--out", type=Path, required=True, help="directory for logs and traces")
@@ -195,10 +296,18 @@ def main(argv: list[str] | None = None, run: Runner = run_logged) -> int:
     args = parser.parse_args(argv)
     lanes = [lane for lane in LANES if args.lane in (None, lane.name)]
     work, out = args.work.resolve(), args.out.resolve()
+    runs = ScriptRuns()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, runs.stop)
     with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
-        futures = [pool.submit(run_lane, lane, work, out, run, dict(os.environ)) for lane in lanes]
+        futures = [
+            pool.submit(run_lane, lane, work, out, run or runs, dict(os.environ)) for lane in lanes
+        ]
         results = [result for future in futures for result in future.result()]
     report(table(results))
+    if runs.signal is not None:
+        report(f"stopped by {signal.Signals(runs.signal).name}")
+        return SIGNAL_EXIT + runs.signal
     write_counts(os.environ.get("BAUKIT_GATE_COUNTS"), results)
     return 1 if any(result.status != 0 for result in results) else 0
 

@@ -1010,12 +1010,16 @@ class ShardRun:
                     completed.append(run)
                     if status is None:
                         break
-                if completed and not stopped.is_set():
+                if stopped.is_set():
+                    return
+                if completed:
                     self.statuses.append(
                         test_missed_against_workspace(
                             database, completed, deadline, blocking_only=True
                         )
                     )
+                if stopped.is_set():
+                    return
             finally:
                 for directory in {run.copy.parent for run in workspace_runs}:
                     shutil.rmtree(directory, ignore_errors=True)

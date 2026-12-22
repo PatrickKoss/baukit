@@ -34,14 +34,18 @@
 #
 # Exit status of run. The last line names the same result as `result=`:
 #   0  without REVERT: the scenario passed, its fault happened and every trace is accepted
-#      with REVERT: collect rejected a trace of the revert's model
+#      with REVERT: the fault happened, and the revert's model rejected a trace at the event
+#      revert_target names; the scenario's own checks may fail
 #   1  the scenario failed, or its fault did not happen
-#   2  usage or setup error, or collect gave no verdict
+#   2  usage or setup error, an incomplete trace export, or collect gave no verdict
 #   3  a model the scenario needs has no accepted trace
-#   4  collect rejected a trace
+#   4  collect rejected a trace, with REVERT any other than the expected one
 #   5  with REVERT: the scenario passed and collect accepted every trace
+#   128 plus the signal's number after a signal, without `result=`. The containers are removed first.
 # A failed scenario leaves the service logs and the Playwright report in OUT.
 set -euo pipefail
+# A command substitution stops at its first failed command too.
+shopt -s inherit_errexit
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves membership-cache suite-link fixture-gate"
@@ -78,12 +82,29 @@ contains() {
   return 1
 }
 
+# Makes the subshell that calls it stop at its first failed command. Callers read `$?` on the next line: a
+# `||`, `&&`, `if` or `!` around the subshell would switch `set -e` off in it, and a failed command would be lost.
+stop_at_a_failure() {
+  set -eE
+  trap 'echo "stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
+  trap end_background_jobs EXIT
+}
+
+end_background_jobs() {
+  local running
+  mapfile -t running < <(jobs -p)
+  end_processes "${running[@]}"
+}
+
+end_processes() { [ $# = 0 ] || kill "$@" 2>/dev/null || true; }
+
 # F-05: a lease names only its worker. The runner of that time had no local lease deadline either. Today's
 # runner drops a handler at that deadline, before it could complete a lost attempt, so the revert moves it away.
 revert_joblease_attempt() {
   local store=$1/crates/baukit-jobs/src/store attempt=$1/crates/baukit-jobs/src/runner/attempt.rs
   sed -i 's/timeout_at(expires_at, renewal)/timeout_at(expires_at + Duration::from_secs(3600), renewal)/' "$attempt"
   grep -qF 'timeout_at(expires_at + Duration::from_secs(3600), renewal)' "$attempt" || return 1
+  grep -q 'attempts = \$' "$store/lease.rs" && grep -q 'attempts = \$' "$store.rs" || return 1
   sed -i -E "s/attempts = (\\\$[0-9]+)/\\1 = \\1/g; s/AND attempts = \",/AND \",/; s/\\\$attempt\$/\\\$attempt, \" = \", \\\$attempt/" \
     "$store/lease.rs" "$store.rs"
   ! grep -q 'attempts = \$' "$store/lease.rs" "$store.rs"
@@ -123,36 +144,45 @@ revert_suitelink_fresh_prepare() {
   local src=$1/crates/baukit-suite/src
   sed -i 's/if let Some(exchange) = &request\.exchange {/if let Some(exchange) = None::<\&PreparedExchange> {/' \
     "$src/services/link.rs"
+  grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs" || return 1
   sed -i '/UPDATE suite_link_requests SET initiator_link_id=/s/ AND initiator_link_id IS NULL//' \
     "$src/adapters/postgres/mod.rs"
   grep -q 'Some(exchange) = None::<&PreparedExchange> {' "$src/services/link.rs" \
     && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs"
 }
 
-# Prints the scenario and the model of a revert.
+# Prints the scenario of a revert, its model, and the event that model rejects first.
 revert_target() {
   case $1 in
-    joblease-attempt) echo "f05 JobLease" ;;
-    bff-inline-refresh) echo "refresh-cancel BffSessionFamily" ;;
-    erasure-any-not-found | erasure-lock-free-guard) echo "delete-during-sync ErasureSaga" ;;
-    membership-no-epoch) echo "membership-cache MembershipCache" ;;
-    suitelink-fresh-prepare) echo "suite-link SuiteLink" ;;
+    joblease-attempt) echo "f05 JobLease Complete" ;;
+    bff-inline-refresh) echo "refresh-cancel BffSessionFamily IdpRefresh" ;;
+    erasure-any-not-found) echo "delete-during-sync ErasureSaga Inline" ;;
+    erasure-lock-free-guard) echo "delete-during-sync ErasureSaga RequestGuarded" ;;
+    membership-no-epoch) echo "membership-cache MembershipCache FinishRead" ;;
+    suitelink-fresh-prepare) echo "suite-link SuiteLink ExchangeAtA" ;;
+  esac
+}
+
+revert_code() {
+  case $1 in
+    joblease-attempt) revert_joblease_attempt "$2" ;;
+    bff-inline-refresh) revert_bff_inline_refresh "$2" ;;
+    erasure-any-not-found) revert_erasure_any_not_found "$2" ;;
+    erasure-lock-free-guard) revert_erasure_lock_free_guard "$2" ;;
+    membership-no-epoch) revert_membership_no_epoch "$2" ;;
+    suitelink-fresh-prepare) revert_suitelink_fresh_prepare "$2" ;;
   esac
 }
 
 apply_revert() {
   local name=$1 rust=$2
   contains "$REVERTS" "$name" || { echo "unknown revert $name (one of: $REVERTS)" >&2; exit 2; }
-  local applied=0
-  case $name in
-    joblease-attempt) revert_joblease_attempt "$rust" || applied=$? ;;
-    bff-inline-refresh) revert_bff_inline_refresh "$rust" || applied=$? ;;
-    erasure-any-not-found) revert_erasure_any_not_found "$rust" || applied=$? ;;
-    erasure-lock-free-guard) revert_erasure_lock_free_guard "$rust" || applied=$? ;;
-    membership-no-epoch) revert_membership_no_epoch "$rust" || applied=$? ;;
-    suitelink-fresh-prepare) revert_suitelink_fresh_prepare "$rust" || applied=$? ;;
-  esac
-  if [ "$applied" != 0 ]; then
+  local status
+  set +e
+  (stop_at_a_failure; revert_code "$name" "$rust")
+  status=$?
+  set -e
+  if [ "$status" != 0 ]; then
     echo "revert $name did not apply to $rust; the fixed code moved" >&2
     exit 2
   fi
@@ -344,8 +374,9 @@ REVERT=${5:-}
 contains "$SCENARIOS" "$SCENARIO" || { echo "unknown scenario $SCENARIO (one of: $SCENARIOS)" >&2; exit 2; }
 [ -z "$REVERT" ] || contains "$REVERTS" "$REVERT" || { echo "unknown revert $REVERT (one of: $REVERTS)" >&2; exit 2; }
 REVERT_MODEL=
+REVERT_EVENT=
 if [ -n "$REVERT" ]; then
-  read -r revert_scenario REVERT_MODEL <<<"$(revert_target "$REVERT")"
+  read -r revert_scenario REVERT_MODEL REVERT_EVENT <<<"$(revert_target "$REVERT")"
   [ "$SCENARIO" = "$revert_scenario" ] \
     || { echo "revert $REVERT belongs to scenario $revert_scenario, not $SCENARIO" >&2; exit 2; }
 fi
@@ -357,10 +388,14 @@ case $SCENARIO in
 esac
 
 APP=$(basename "$FIXTURE")
-PROJECT=${TRACE_E2E_PROJECT:-trace-e2e-$APP}
+# Two checkouts generate products with the same names, so the project name holds the product's directory.
+PROJECT=${TRACE_E2E_PROJECT:-trace-e2e-$APP-$(printf '%s' "$FIXTURE" | sha256sum | cut -c1-8)}
+# The checkout's path is part of every baukit package id, so all runs of a product share one target cache.
+TARGET_CACHE=trace-e2e-$APP
 BAUKIT_BIN=${BAUKIT_BIN:-$(cli_bin)}
 TRACES=$OUT/traces
 OVERRIDE=$OUT/compose.override.yaml
+FAULT=$OUT/fault
 export BAUKIT_TRACE_USER BAUKIT_TRACE_HOST_DIR=$TRACES COMPOSE_PROJECT_NAME=$PROJECT
 BAUKIT_TRACE_USER="$(id -u):$(id -g)"
 [ "$SCENARIO" = f05 ] && export BAUKIT_TRACE_WORKER_2_ID=w1
@@ -375,8 +410,11 @@ API_URL=http://localhost:$API_PORT
 KEYCLOAK_URL=http://localhost:$KEYCLOAK_PORT
 sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)" -tAc "$1"; }
 
+remove_project() { compose --profile peer down -v --remove-orphans --rmi local; }
+
 cleanup() {
-  compose --profile peer down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+  [ ! -f "$OVERRIDE" ] || remove_project >"$OUT/down.log" 2>&1 \
+    || echo "could not remove the Compose project $PROJECT, see $OUT/down.log" >&2
   bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
 }
 
@@ -453,7 +491,7 @@ prepare_variant() {
 }
 
 prepare() {
-  rm -rf "$TRACES"
+  rm -rf "$TRACES" "$FAULT"
   mkdir -p "$TRACES"
   copy_baukit_rust "$FIXTURE"
   [ -z "$REVERT" ] || apply_revert "$REVERT" "$FIXTURE/baukit-rust"
@@ -468,7 +506,7 @@ prepare() {
     for service in $(traced_services); do
       printf '  %s:\n    build:\n      args:\n        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s\n' \
         "$service" "$RUST_DESTINATION"
-      printf '        BACKEND_CONTEXT: %s\n        CARGO_TARGET_CACHE_PREFIX: %s\n' "$BACKEND_CONTEXT" "$PROJECT"
+      printf '        BACKEND_CONTEXT: %s\n        CARGO_TARGET_CACHE_PREFIX: %s\n' "$BACKEND_CONTEXT" "$TARGET_CACHE"
       [ -z "${CARGO_BUILD_JOBS:-}" ] || printf '        CARGO_BUILD_JOBS: "%s"\n' "$CARGO_BUILD_JOBS"
       [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
       [ "$service" != trace-api ] || [ "$SCENARIO" != suite-peer-leaves ] || suite_peer_leaves_api
@@ -482,6 +520,8 @@ prepare() {
     [ "$SCENARIO" != membership-cache ] || membership_hub_service
     [ "$SCENARIO" != suite-link ] || suite_peer_services
   } >"$OVERRIDE"
+  # The database of a killed run still holds its trace events.
+  remove_project >"$OUT/down.log" 2>&1 || { tail -20 "$OUT/down.log" >&2; exit 2; }
   [ "$SCENARIO" != membership-cache ] || build_stand_in membership_hub_stand_in || exit 2
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   if [ "$SCENARIO" = suite-link ]; then
@@ -489,6 +529,7 @@ prepare() {
   fi
   local started=()
   mapfile -t started < <(started_services)
+  [ "${#started[@]}" -gt 0 ] || { echo "$FIXTURE/compose.yaml has no traced service" >&2; exit 2; }
   compose up -d --wait "${started[@]}" >"$OUT/up.log" 2>&1 \
     || { tail -20 "$OUT/up.log" >&2; compose logs --no-color trace-api >"$OUT/api.log" 2>&1; tail -20 "$OUT/api.log" >&2; exit 2; }
 }
@@ -536,12 +577,16 @@ wait_until() {
   done
 }
 
+# Records that the scenario's fault happened. A revert counts as caught only with it, whatever the scenario
+# checks after the fault.
+fault_happened() { echo "$1" >"$FAULT"; }
+
 sql_is() { [ "$(sql "$1" 2>/dev/null)" = "$2" ]; }
 
 scenario_two_workers() {
   local claimed
-  enqueue 300 || return 1
-  drain || return 1
+  enqueue 300
+  drain
   claimed=$(sql "SELECT string_agg(DISTINCT line::jsonb->'args'->>'worker', ' ') FROM baukit_trace_events
                  WHERE line::jsonb->>'model' = 'JobLease' AND line::jsonb->>'event' = 'Claim'")
   echo "workers that claimed a job: $claimed"
@@ -567,13 +612,13 @@ freeze_w1_with_a_lease() {
 
 scenario_worker_kill() {
   local held reclaimed
-  enqueue 3000 || return 1
+  enqueue 3000
   freeze_w1_with_a_lease || { echo "w1 never held a lease to be killed with" >&2; return 1; }
-  compose kill trace-worker-1 >/dev/null || return 1
+  compose kill trace-worker-1 >/dev/null
   held=$(sql "SELECT string_agg(quote_literal(id), ',') $W1_LEASES")
   echo "leases held by the killed w1: ${held:-none}"
   [ -n "$held" ] || { echo "the kill hit no lease" >&2; return 1; }
-  drain || return 1
+  drain
   reclaimed=$(sql "SELECT count(*) FROM job_outbox WHERE id IN ($held) AND (status <> 'succeeded' OR attempts < 2)")
   [ "$reclaimed" = 0 ] || { echo "$reclaimed killed leases were not reclaimed and finished" >&2; return 1; }
 }
@@ -591,36 +636,45 @@ api_ready() {
 scenario_pg_restart() {
   local first started open
   rm -f "$OUT"/tablet.*
-  SYNC_TOKEN=$(sync_token) || return 1
-  first=$(sync_write POST /items '{"name":"before restart"}') || return 1
-  sync_write POST /items '{"name":"second before restart"}' >/dev/null || return 1
-  sync_pull tablet >/dev/null || return 1
-  enqueue 2000 || return 1
+  SYNC_TOKEN=$(sync_token)
+  first=$(sync_write POST /items '{"name":"before restart"}')
+  sync_write POST /items '{"name":"second before restart"}' >/dev/null
+  sync_pull tablet >/dev/null
+  enqueue 2000
   wait_for_running "AND job_type = 'item.created'" || { echo "no job ran before the restart" >&2; return 1; }
-  started=$(sql "SELECT pg_postmaster_start_time()") || return 1
-  compose restart postgres >/dev/null || return 1
-  wait_until "PostgreSQL answers again" sql_is "SELECT 1" 1 || return 1
+  started=$(sql "SELECT pg_postmaster_start_time()")
+  compose restart postgres >/dev/null
+  wait_until "PostgreSQL answers again" sql_is "SELECT 1" 1
   sql_is "SELECT pg_postmaster_start_time() > '$started'" t || { echo "PostgreSQL did not restart" >&2; return 1; }
   open=$(sql "SELECT count(*) FROM job_outbox WHERE job_type = 'item.created' AND status IN ('pending', 'running')")
   echo "jobs open after the restart: $open"
   [ "$open" -gt 0 ] || { echo "the workers were done before the restart" >&2; return 1; }
-  drain || return 1
-  api_ready || return 1
-  sync_write PUT "/items/$first" '{"name":"renamed after restart"}' >/dev/null || return 1
-  sync_catch_up tablet || return 1
+  drain
+  api_ready
+  sync_write PUT "/items/$first" '{"name":"renamed after restart"}' >/dev/null
+  sync_catch_up tablet
   echo "tablet applied $(wc -l <"$OUT/tablet.changes") changes"
 }
 
 purge_is() { [ "$(purge_state "$1")" = "$2" ]; }
 
-# Whether process 1 let go of a lost attempt. The runner drops the handler and warns, and an attempt that
-# still completes leaves a Complete line: in the database when it changed the row, else in $TRACES.
-lost_attempt_ended() {
-  compose logs --no-color trace-worker-1 2>/dev/null | grep -F "worker lost the job lease" | grep -F "$1" >/dev/null \
-    && return 0
-  { command cat "$TRACES"/*.ndjson 2>/dev/null; sql "SELECT line FROM baukit_trace_events WHERE line LIKE '%\"Complete\"%'"; } \
-    | grep '"event":"Complete"' | grep -F "\"job\":\"$1\"" | grep "\"attempt\":1[,}]" >/dev/null
+# Prints "ended" once process 1 let go of a lost attempt, else "open". The runner drops the handler and warns,
+# and an attempt that still completes leaves a Complete line: in the database when it changed the row, else
+# in $TRACES.
+lost_attempt() {
+  local logs lines
+  logs=$(compose logs --no-color trace-worker-1) || return 1
+  lines=$(sql "SELECT line FROM baukit_trace_events WHERE line LIKE '%\"Complete\"%'") || return 1
+  lines+=$'\n'$(cat "$TRACES"/*.ndjson 2>/dev/null || true)
+  if grep -F "worker lost the job lease" <<<"$logs" | grep -F "$1" >/dev/null \
+    || grep '"event":"Complete"' <<<"$lines" | grep -F "\"job\":\"$1\"" | grep "\"attempt\":1[,}]" >/dev/null; then
+    echo ended
+  else
+    echo open
+  fi
 }
+
+lost_attempt_is() { [ "$(lost_attempt "$1")" = "$2" ]; }
 
 purge_state() { sql "SELECT status || ' attempt ' || attempts FROM job_outbox WHERE id = '$1'"; }
 
@@ -634,24 +688,25 @@ scenario_f05() {
        SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), gen_random_uuid(), 's', now() - interval '9 days',
          now() - interval '10 days', now() - interval '10 days', now() - interval '9 days', now() - interval '9 days'
        FROM generate_series(1, 300000)" >/dev/null
-  compose pause trace-worker-2 >/dev/null || return 1
+  compose pause trace-worker-2 >/dev/null
   job=$(sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
              SELECT gen_random_uuid(), job_type, payload, 3 FROM job_outbox WHERE job_type = 'retention.purge' LIMIT 1
              RETURNING id" | head -1)
   [ -n "$job" ] || { echo "no retention.purge job to copy" >&2; return 1; }
-  wait_until "process 1 claims the purge" purge_is "$job" "running attempt 1" || return 1
+  wait_until "process 1 claims the purge" purge_is "$job" "running attempt 1"
   sleep 3
-  compose pause trace-worker-1 >/dev/null || return 1
+  compose pause trace-worker-1 >/dev/null
   purge_is "$job" "running attempt 1" || { echo "the purge ended before process 1 was paused" >&2; return 1; }
-  compose unpause trace-worker-2 >/dev/null || return 1
-  wait_until "process 2 reclaims the purge" purge_is "$job" "running attempt 2" || return 1
-  compose pause trace-worker-2 >/dev/null || return 1
+  compose unpause trace-worker-2 >/dev/null
+  wait_until "process 2 reclaims the purge" purge_is "$job" "running attempt 2"
+  compose pause trace-worker-2 >/dev/null
   purge_is "$job" "running attempt 2" || { echo "process 2 ended the purge before process 1 resumed" >&2; return 1; }
-  ! lost_attempt_ended "$job" || { echo "process 1 was done before it lost the lease" >&2; return 1; }
-  compose unpause trace-worker-1 >/dev/null || return 1
-  wait_until "process 1 ends its lost attempt" lost_attempt_ended "$job" || return 1
-  compose unpause trace-worker-2 >/dev/null || return 1
-  wait_until "the purge ends" purge_is "$job" "succeeded attempt 2" || return 1
+  lost_attempt_is "$job" open || { echo "process 1 was done before it lost the lease" >&2; return 1; }
+  compose unpause trace-worker-1 >/dev/null
+  wait_until "process 1 ends its lost attempt" lost_attempt_is "$job" ended
+  fault_happened "process 1 resumed and ended attempt 1 after process 2 had claimed attempt 2"
+  compose unpause trace-worker-2 >/dev/null
+  wait_until "the purge ends" purge_is "$job" "succeeded attempt 2"
   echo "purge job $job: $(purge_state "$job")"
   compose stop trace-worker-1 trace-worker-2 >/dev/null
 }
@@ -704,7 +759,11 @@ print(str(page["more"]).lower())' "$cursor" "$OUT/$1.changes"
 }
 
 sync_catch_up() {
-  for _ in $(seq 1 50); do [ "$(sync_pull "$1")" = false ] && return 0; done
+  local more
+  for _ in $(seq 1 50); do
+    more=$(sync_pull "$1")
+    [ "$more" = false ] && return 0
+  done
   echo "device $1 did not catch up" >&2
   return 1
 }
@@ -714,17 +773,17 @@ sync_catch_up() {
 scenario_sync() {
   local first second third
   rm -f "$OUT"/phone.*
-  SYNC_TOKEN=$(sync_token) || return 1
-  first=$(sync_write POST /items '{"name":"first"}') || return 1
-  second=$(sync_write POST /items '{"name":"second"}') || return 1
-  sync_pull phone >/dev/null || return 1
-  third=$(sync_write POST /items '{"name":"third"}') || return 1
-  sync_pull phone >/dev/null || return 1
-  sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null || return 1
-  sync_call DELETE "/items/$second" >/dev/null || return 1
-  sync_pull phone >/dev/null || return 1
-  sync_call DELETE "/items/$third" >/dev/null || return 1
-  sync_catch_up phone || return 1
+  SYNC_TOKEN=$(sync_token)
+  first=$(sync_write POST /items '{"name":"first"}')
+  second=$(sync_write POST /items '{"name":"second"}')
+  sync_pull phone >/dev/null
+  third=$(sync_write POST /items '{"name":"third"}')
+  sync_pull phone >/dev/null
+  sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null
+  sync_call DELETE "/items/$second" >/dev/null
+  sync_pull phone >/dev/null
+  sync_call DELETE "/items/$third" >/dev/null
+  sync_catch_up phone
   echo "phone applied $(wc -l <"$OUT/phone.changes") changes"
 }
 
@@ -735,14 +794,14 @@ scenario_fixture_gate() {
   local first second
   rm -f "$OUT"/gate.*
   SYNC_TOKEN=
-  if has_auth; then SYNC_TOKEN=$(sync_token) || return 1; fi
-  first=$(sync_write POST /items '{"name":"gate first"}') || return 1
-  second=$(sync_write POST /items '{"name":"gate second"}') || return 1
-  sync_pull gate >/dev/null || return 1
-  sync_write POST /items '{"name":"gate third"}' >/dev/null || return 1
-  sync_write PUT "/items/$first" '{"name":"gate first renamed"}' >/dev/null || return 1
-  sync_call DELETE "/items/$second" >/dev/null || return 1
-  sync_catch_up gate || return 1
+  if has_auth; then SYNC_TOKEN=$(sync_token); fi
+  first=$(sync_write POST /items '{"name":"gate first"}')
+  second=$(sync_write POST /items '{"name":"gate second"}')
+  sync_pull gate >/dev/null
+  sync_write POST /items '{"name":"gate third"}' >/dev/null
+  sync_write PUT "/items/$first" '{"name":"gate first renamed"}' >/dev/null
+  sync_call DELETE "/items/$second" >/dev/null
+  sync_catch_up gate
   echo "gate device applied $(wc -l <"$OUT/gate.changes") changes"
   [ "$(workers)" = 0 ] || drain
 }
@@ -805,7 +864,7 @@ build_stand_in() {
 scenario_suite_peer_leaves() {
   local port hub_log=$OUT/hub.log hub
   port=$(compose port postgres 5432 | sed 's/.*://')
-  build_stand_in suite_hub_stand_in || return 1
+  build_stand_in suite_hub_stand_in
   HUB_INBOUND_URL=$API_URL/platform/inbound HUB_RECEIVER_SECRET=$SUITE_HUB_SECRET \
     HUB_DATABASE_URL="postgres://postgres:postgres@localhost:$port/$(suite_db)" HUB_SOURCE_APP=$SUITE_HUB_SOURCE \
     HUB_EVENTS=$SUITE_HUB_EVENTS HUB_PACE_MILLIS=$SUITE_HUB_PACE_MILLIS HUB_DEADLINE_SECONDS=$SUITE_HUB_DEADLINE_SECONDS BAUKIT_TRACE_DIR=$TRACES \
@@ -835,6 +894,8 @@ scenario_suite_peer_leaves() {
 # network namespace, because the API reaches plain HTTP only on loopback. The stand-in plays the
 # member too, with a token for the realm's test user.
 MEMBERSHIP_HUB_PORT=8097
+# The line of membership_hub_stand_in after its delivery ended while it still held the read.
+MEMBERSHIP_FAULT="the removal arrived while the hub read was in flight"
 MEMBERSHIP_HUB_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
 
 membership_cache_api() {
@@ -856,15 +917,19 @@ membership_hub_service() {
 }
 
 scenario_membership_cache() {
-  local token
-  token=$(sync_token) || return 1
-  HUB_USER_TOKEN=$token compose run --rm --no-deps -T trace-hub
+  local token status=0
+  token=$(sync_token)
+  HUB_USER_TOKEN=$token compose run --rm --no-deps -T trace-hub | tee "$OUT/hub.log" || status=$?
+  grep -qF "$MEMBERSHIP_FAULT" "$OUT/hub.log" || { echo "the hub never printed: $MEMBERSHIP_FAULT" >&2; return 1; }
+  fault_happened "$MEMBERSHIP_FAULT"
+  return "$status"
 }
 
 # suite-link: $FIXTURE is alpha and links with beta, the product in $FIXTURE-peer. Beta runs in the same
 # Compose project with its own database and Keycloak realm, and shares trace-net's loopback with
 # alpha because the suite accepts plain HTTP only there.
-SUITE_PEER_PORT=8098
+# 8098 beside the default API port 8080, so products with different port offsets get different peers.
+SUITE_PEER_PORT=$((API_PORT + 18))
 SUITE_PEER_OPS_PORT=9098
 SUITE_PEER_URL=http://localhost:$SUITE_PEER_PORT
 # Base64 of 32 zero bytes. The scenario's link secrets live as long as its containers.
@@ -890,7 +955,7 @@ suite_peer_build() {
   printf '    build:\n      context: %s\n      dockerfile: backend/Dockerfile\n      target: %s\n      args:\n' "$FIXTURE-peer" "$1"
   printf '        BACKEND_CONTEXT: %s\n        LIMITS_FILE: limits.json\n        BAUKIT_TRACE_VALIDATION: "1"\n' "$BACKEND_CONTEXT"
   printf '        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s\n' "$RUST_DESTINATION"
-  printf '        CARGO_TARGET_CACHE_PREFIX: %s-peer\n' "$PROJECT"
+  printf '        CARGO_TARGET_CACHE_PREFIX: %s-peer\n' "$TARGET_CACHE"
   [ -z "${CARGO_BUILD_JOBS:-}" ] || printf '        CARGO_BUILD_JOBS: "%s"\n' "$CARGO_BUILD_JOBS"
 }
 
@@ -932,22 +997,25 @@ suite_link_barrier() {
 }
 
 scenario_suite_link() {
-  local barrier status=0
-  compose exec -T postgres psql -U postgres -qc "CREATE DATABASE $(suite_db)_peer OWNER app" || return 1
-  compose run --rm --no-deps -T peer-migrate || return 1
+  local barrier locked='' status=0
+  compose exec -T postgres psql -U postgres -qc "CREATE DATABASE $(suite_db)_peer OWNER app"
+  compose run --rm --no-deps -T peer-migrate
   compose up -d --no-deps --wait peer-api || { compose logs --no-color peer-api | tail -20 >&2; return 1; }
-  ALPHA_TOKEN=$(sync_token) || return 1
-  BETA_TOKEN=$(sync_token "$APP-peer") || return 1
+  ALPHA_TOKEN=$(sync_token)
+  BETA_TOKEN=$(sync_token "$APP-peer")
   export ALPHA_TOKEN BETA_TOKEN ALPHA_URL=$API_URL BETA_URL=$SUITE_PEER_URL
-  python3 "$REPO/scripts/suite_link_e2e.py" authorize "$OUT/link.json" || return 1
+  python3 "$REPO/scripts/suite_link_e2e.py" authorize "$OUT/link.json"
   suite_link_barrier &
   barrier=$!
   for _ in $(seq 1 "$SUITE_BARRIER_POLLS"); do
-    [ "$(suite_peer_sql "SELECT count(*) FROM pg_locks WHERE $SUITE_CODES_LOCK AND granted AND mode = 'AccessExclusiveLock'")" = 1 ] && break
+    locked=$(suite_peer_sql "SELECT count(*) FROM pg_locks WHERE $SUITE_CODES_LOCK AND granted AND mode = 'AccessExclusiveLock'")
+    [ "$locked" != 1 ] || break
   done
+  [ "$locked" = 1 ] || { echo "the barrier never locked the code table" >&2; return 1; }
   python3 "$REPO/scripts/suite_link_e2e.py" complete "$OUT/link.json" || status=$?
   wait "$barrier"
   grep -q 'barrier: 2' "$OUT/barrier.log" || { cat "$OUT/barrier.log" >&2; return 1; }
+  fault_happened "two completes waited at the peer's code table"
   return "$status"
 }
 
@@ -1014,7 +1082,7 @@ erase_barrier_release() {
 
 scenario_delete_during_sync() {
   local status=0 releaser
-  erase_barrier_hold || return 1
+  erase_barrier_hold
   erase_barrier_release &
   releaser=$!
   # The proxy answers the deletion with a bare 404, which the fixed deleter must not take for success.
@@ -1023,7 +1091,8 @@ scenario_delete_during_sync() {
   exec 7>&-
   echo "erase barrier: $(cat "$OUT/barrier.reason")"
   grep -q '^a create ' "$OUT/barrier.reason" || return 1
-  proxy_logged "answering a bare 404 to a user deletion" || return 1
+  proxy_logged "answering a bare 404 to a user deletion"
+  fault_happened "$(cat "$OUT/barrier.reason"), and the deleter got a bare 404"
   return "$status"
 }
 
@@ -1037,7 +1106,9 @@ scenario_refresh_cancel() {
   local status=0
   playwright e2e/playwright.faults.config.ts || status=$?
   compose logs --no-color trace-api >"$OUT/api.log" 2>&1 || true
-  proxy_logged "releasing the held refresh answer" || return 1
+  proxy_logged "upstream answered 200 to a refresh grant"
+  proxy_logged "releasing the held refresh answer"
+  fault_happened "the IdP rotated the token and its answer came after the request deadline"
   return "$status"
 }
 
@@ -1047,20 +1118,56 @@ keep_evidence() {
   [ ! -d "$FIXTURE/web/test-results" ] || cp -R "$FIXTURE/web/test-results" "$OUT/test-results"
 }
 
-collect() {
+# The trace events in the database, or 0 when no traced process created the table.
+trace_rows() {
+  local exists
+  exists=$(sql "SELECT to_regclass('baukit_trace_events') IS NOT NULL")
+  case $exists in
+    t) sql "SELECT count(*) FROM baukit_trace_events" ;;
+    f) echo 0 ;;
+    *) echo "PostgreSQL did not say whether baukit_trace_events exists: $exists" >&2; return 1 ;;
+  esac
+}
+
+# A model accepts every prefix of a legal trace, so a cut export would pass. The services may still add
+# events, so the exported lines lie between the rows before and after it.
+export_traces() {
+  local before after lines
+  before=$(trace_rows)
   compose run --rm trace-export >/dev/null
+  after=$(trace_rows)
+  lines=$(wc -l <"$TRACES/database.ndjson")
+  [ "$lines" -ge "$before" ] && [ "$lines" -le "$after" ] \
+    || { echo "exported $lines trace lines of $before to $after rows" >&2; return 1; }
+}
+
+collect() {
   (cd "$REPO" && "$BAUKIT_BIN" models trace --collect "$TRACES" --models models) >"$OUT/collect.log" 2>&1
 }
 
 report() {
   local status=$1
   echo "scenario=$SCENARIO revert=${REVERT:-none} collect_exit=$status"
+  echo "fault=$(cat "$FAULT" 2>/dev/null || echo none)"
   { grep '^ok' "$OUT/collect.log" || true; } | awk '{ split($2, path, "/"); count[path[length(path) - 1]]++ }
     END { for (model in count) printf "accepted %s %d\n", model, count[model] }' | sort
-  grep -E '^(FAIL|line|event)' "$OUT/collect.log" | head -4 || true
+  grep -E '^(FAIL|line|event)' "$OUT/collect.log" || true
 }
 
-rejected() { grep -qE "^FAIL +[^ ]*/$1/.*got (rejected|invalid) at line" "$OUT/collect.log"; }
+# Prints "MODEL VERDICT EVENT" for every trace collect did not accept. VERDICT is rejected, invalid or, when
+# TLC gave none, unknown.
+refused_traces() {
+  awk 'function flush() { if (model != "") print model, verdict, event }
+    /^FAIL/ {
+      flush()
+      parts = split($2, path, "/")
+      model = parts > 1 ? path[parts - 1] : "-"
+      verdict = /got rejected at line [0-9]/ ? "rejected" : /got invalid at line [0-9]/ ? "invalid" : "unknown"
+      event = "-"
+    }
+    /^event: / { event = $2 }
+    END { flush() }' "$OUT/collect.log"
+}
 
 finish_with() {
   echo "result=$1"
@@ -1068,13 +1175,17 @@ finish_with() {
   exit "$2"
 }
 
-# Ends the run with the exit status the header lists.
+# Ends the run with the exit status the header lists, unless every trace of a run without a revert is accepted.
 verdict() {
-  local model
-  if [ -n "$REVERT" ] && rejected "$REVERT_MODEL"; then
-    finish_with "the revert's model $REVERT_MODEL rejected a trace, as expected" 0
+  local model refused expected='' unexpected
+  [ -z "$REVERT" ] || expected="$REVERT_MODEL rejected $REVERT_EVENT"
+  refused=$(refused_traces)
+  unexpected=$(printf '%s\n' "$refused" | awk -v expected="$expected" 'NF && $2 != "unknown" && $0 != expected' | sort -u | paste -sd ';')
+  [ -z "$unexpected" ] || finish_with "collect rejected a trace${expected:+ other than \"$expected\"}: $unexpected" "$EXIT_REJECTED"
+  if [ -n "$expected" ] && [ -n "$refused" ] && ! grep -q ' unknown ' <<<"$refused"; then
+    [ -s "$FAULT" ] || finish_with "$expected, but the scenario stopped before its fault" "$EXIT_SCENARIO"
+    finish_with "$expected, as expected" 0
   fi
-  ! rejected '[^/]*' || finish_with "collect rejected a trace" "$EXIT_REJECTED"
   [ "$collect_status" = 0 ] || finish_with "collect gave no verdict, see $OUT/collect.log" "$EXIT_SETUP"
   [ "$scenario_status" = 0 ] || finish_with "the scenario failed and no trace was rejected" "$EXIT_SCENARIO"
   for model in $(needed_models); do
@@ -1082,33 +1193,62 @@ verdict() {
       || finish_with "collect accepted no $model trace" "$EXIT_NO_TRACE"
   done
   [ -z "$REVERT" ] || finish_with "$REVERT_MODEL accepted every trace of revert $REVERT" "$EXIT_NOT_REJECTED"
-  finish_with "every trace accepted" 0
 }
 
-# Only finish_with names a result. A command that ends the script before it is a setup error, whatever its
-# own status was.
+run_scenario() {
+  case $SCENARIO in
+    stack) playwright e2e/playwright.stack.config.ts ;;
+    refresh-cancel) scenario_refresh_cancel ;;
+    two-workers) scenario_two_workers ;;
+    worker-kill) scenario_worker_kill ;;
+    pg-restart) scenario_pg_restart ;;
+    f05) scenario_f05 ;;
+    sync) scenario_sync ;;
+    suite-peer-leaves) scenario_suite_peer_leaves ;;
+    delete-during-sync) scenario_delete_during_sync ;;
+    membership-cache) scenario_membership_cache ;;
+    suite-link) scenario_suite_link ;;
+    fixture-gate) scenario_fixture_gate ;;
+  esac
+}
+
+descendants() {
+  local child
+  for child in $(pgrep -P "$1" || true); do
+    echo "$child"
+    descendants "$child"
+  done
+}
+
 decided=
-trap 'status=$?; cleanup; [ -n "$decided" ] || status=$EXIT_SETUP; exit "$status"' EXIT
-cleanup
+
+# Only finish_with names a result. A command that ends the script before it is a setup error, whatever its
+# own status was. A signal to this script alone leaves its children running, and they would go on with the
+# project that cleanup removes.
+on_exit() {
+  local status=$? running
+  mapfile -t running < <(descendants $$)
+  end_processes "${running[@]}"
+  cleanup
+  [ -n "$decided" ] || status=$EXIT_SETUP
+  exit "$status"
+}
+trap on_exit EXIT
 prepare
-scenario_status=0
-case $SCENARIO in
-  stack) playwright e2e/playwright.stack.config.ts || scenario_status=$? ;;
-  refresh-cancel) scenario_refresh_cancel || scenario_status=$? ;;
-  two-workers) scenario_two_workers || scenario_status=$? ;;
-  worker-kill) scenario_worker_kill || scenario_status=$? ;;
-  pg-restart) scenario_pg_restart || scenario_status=$? ;;
-  f05) scenario_f05 || scenario_status=$? ;;
-  sync) scenario_sync || scenario_status=$? ;;
-  suite-peer-leaves) scenario_suite_peer_leaves || scenario_status=$? ;;
-  delete-during-sync) scenario_delete_during_sync || scenario_status=$? ;;
-  membership-cache) scenario_membership_cache || scenario_status=$? ;;
-  suite-link) scenario_suite_link || scenario_status=$? ;;
-  fixture-gate) scenario_fixture_gate || scenario_status=$? ;;
-esac
+set +e
+(stop_at_a_failure; run_scenario)
+scenario_status=$?
+set -e
 echo "scenario_exit=$scenario_status"
 [ "$scenario_status" = 0 ] || keep_evidence
+set +e
+(stop_at_a_failure; export_traces)
+export_status=$?
+set -e
+[ "$export_status" = 0 ] || finish_with "the trace export failed or is incomplete" "$EXIT_SETUP"
 collect_status=0
 collect || collect_status=$?
 report "$collect_status"
 verdict
+echo "result=every trace accepted"
+decided=1

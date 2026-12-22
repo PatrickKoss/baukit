@@ -1,11 +1,16 @@
 import json
 import os
+import re
 import shutil
+import signal
+import subprocess
 import tempfile
+import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/trace-e2e.sh"
@@ -190,6 +195,17 @@ class TraceE2eRevertTest(unittest.TestCase):
                     (self.rust / source).read_text().count(fixed), original.count(fixed)
                 )
 
+    def test_a_revert_fails_when_one_of_its_places_moved(self) -> None:
+        for revert, place in (
+            ("joblease-attempt", JOBS_FILES[1]),
+            ("suitelink-fresh-prepare", SUITE_STORE),
+        ):
+            with self.subTest(revert=revert):
+                (self.rust / place).write_text("fn moved() {}\n")
+                code, output = run("revert", revert, str(self.rust))
+                self.assertEqual(code, 2, output)
+                self.assertIn("did not apply", output)
+
     def test_revert_fails_when_the_fixed_code_moved(self) -> None:
         (self.rust / SESSION).write_text("fn refresh() {}\n")
         code, output = run("revert", "bff-inline-refresh", str(self.rust))
@@ -296,7 +312,7 @@ class TraceE2eImageCacheTest(unittest.TestCase):
 
     def override_values(self, key: str, scenario: str, *revert: str) -> set[str]:
         out = self.tools.root / f"out-{'-'.join(revert) or 'fixed'}"
-        env = self.tools.env(TRACE_E2E_PROJECT="tvx-e2e")
+        env = self.tools.env()
         code, output = run("run", str(self.fixture), str(out), scenario, *revert, env=env)
         self.assertEqual(code, 2, output)
         lines = (line.strip() for line in (out / "compose.override.yaml").read_text().splitlines())
@@ -313,7 +329,8 @@ class TraceE2eImageCacheTest(unittest.TestCase):
         ):
             with self.subTest(revert=revert):
                 self.assertEqual(
-                    self.override_values("CARGO_TARGET_CACHE_PREFIX", "f05", *revert), {"tvx-e2e"}
+                    self.override_values("CARGO_TARGET_CACHE_PREFIX", "f05", *revert),
+                    {"trace-e2e-tvx"},
                 )
                 self.assertEqual(self.override_values("BACKEND_CONTEXT", "f05", *revert), {context})
         self.assertEqual((backend / "Cargo.toml").read_text(), manifest)
@@ -323,6 +340,32 @@ class TraceE2eImageCacheTest(unittest.TestCase):
             self.override_values("BAUKIT_DESTINATION", "f05", "joblease-attempt"),
             {f"{ROOT}/rust-joblease-attempt"},
         )
+
+
+class TraceE2eProjectTest(unittest.TestCase):
+    def test_two_products_of_one_name_get_two_compose_projects(self) -> None:
+        tools = FakeTools(self)
+        tools.replace(
+            "docker", FAKE_DOCKER + 'echo "$COMPOSE_PROJECT_NAME" >>"$FAKE_LOG.project"\n'
+        )
+        for checkout in ("first", "second", "first"):
+            fixture = tools.root / checkout / "tvx"
+            fixture.mkdir(parents=True, exist_ok=True)
+            write_compose(fixture)
+            run("run", str(fixture), str(tools.root / f"out-{checkout}"), "f05", env=tools.env())
+        projects = (tools.root / "calls.log.project").read_text().split()
+        self.assertEqual(len(set(filter(None, projects))), 2, projects)
+
+    def test_the_peer_of_a_linked_product_moves_with_its_port_offset(self) -> None:
+        tools = FakeTools(self)
+        fixture = tools.root / "tvx"
+        fixture.mkdir()
+        (tools.root / "tvx-peer").mkdir()
+        write_compose(fixture)
+        run("run", str(fixture), str(tools.root / "out"), "suite-link", env=tools.env())
+        override = (tools.root / "out/compose.override.yaml").read_text()
+        self.assertIn("http://localhost:8198", override)
+        self.assertNotIn(":8098", override)
 
 
 class TraceE2eUsageTest(unittest.TestCase):
@@ -529,13 +572,44 @@ case " $* " in
   *) echo '{"id":"7c0a7ad8-57b7-4b0a-9d0e-0d8f9b0f2f11"}' ;;
 esac
 """
+# Plays Compose and PostgreSQL. The purge of f05 moves on when its workers pause and resume.
+# FAKE_FAILS names the calls that exit 9, by their number.
 GATE_DOCKER = (
     """#!/bin/sh
 echo "docker $*" >>"$FAKE_LOG"
+case " ${FAKE_FAILS:-} " in *" $(grep -c '^docker ' "$FAKE_LOG") "*) exit 9 ;; esac
 """
     + ANSWER_CONFIG
     + """
-case "$*" in *"count(*)"*) echo 0 ;; esac
+purge=$FAKE_LOG.purge
+case "$*" in
+  *to_regclass*) echo t ;;
+  *"string_agg(DISTINCT"*) echo "w1 w2" ;;
+  *"count(*) FROM baukit_trace_events"*) echo 3 ;;
+  *"count(*)"*) echo 0 ;;
+  *"RETURNING id"*)
+    [ -z "${FAKE_NO_FAULT:-}" ] || exit 0
+    echo job-1
+    echo running attempt 1 >"$purge"
+    ;;
+  *"SELECT status"*) cat "$purge" ;;
+  *" unpause trace-worker-1") echo job-1 >"$purge.lost" ;;
+  *" unpause trace-worker-2")
+    state=running
+    [ ! -e "$purge.lost" ] || state=succeeded
+    echo "$state attempt 2" >"$purge"
+    ;;
+  *" logs "*trace-worker-1) [ ! -e "$purge.lost" ] || echo "worker lost the job lease job-1" ;;
+  *" logs "*trace-idp-delay)
+    [ -z "${FAKE_NO_FAULT:-}" ] || exit 0
+    echo "upstream answered 200 to a refresh grant"
+    echo "releasing the held refresh answer"
+    ;;
+  *" run --rm trace-export")
+    yes '{}' | head -n "${FAKE_EXPORTED:-3}" >"$BAUKIT_TRACE_HOST_DIR/database.ndjson"
+    exit "${FAKE_EXPORT_STATUS:-0}"
+    ;;
+esac
 """
 )
 GATE_BAUKIT = """#!/bin/sh
@@ -544,12 +618,26 @@ exit "$FAKE_COLLECT_STATUS"
 """
 
 
+def refused(model: str, verdict: str, event: str) -> str:
+    failed = f"FAIL  out/{model}/part-0.ndjson: expected accepted, got {verdict}"
+    return f'{failed}\nline 2: {{"event":"{event}"}}\nevent: {event}'
+
+
+def wait_for(condition: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 30
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        time.sleep(0.05)
+
+
 class TraceE2eFixtureGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tools = FakeTools(self)
         self.tools.replace("docker", GATE_DOCKER)
         self.tools.replace("curl", GATE_CURL)
         self.tools.replace("rsync", "#!/bin/sh\n")
+        self.tools.replace("sleep", "#!/bin/sh\n")
         self.tools.replace("baukit", GATE_BAUKIT)
         self.fixture = self.tools.root / "tvg"
         self.fixture.mkdir()
@@ -558,13 +646,16 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         return self.scenario(services, collected, status, "fixture-gate")
 
     def scenario(
-        self, services: tuple[str, ...], collected: str, status: int, *scenario: str
+        self, services: tuple[str, ...], collected: str, status: int, *scenario: str, **extra: str
     ) -> tuple[int, str]:
         write_compose(self.fixture, services)
+        for state in self.tools.root.glob("calls.log*"):
+            state.unlink()
         env = self.tools.env(
             BAUKIT_BIN=str(self.tools.bin / "baukit"),
             FAKE_COLLECT=collected,
             FAKE_COLLECT_STATUS=str(status),
+            **extra,
         )
         return run("run", str(self.fixture), str(self.tools.root / "out"), *scenario, env=env)
 
@@ -610,25 +701,116 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
                 self.assertEqual(self.gate(TRACED, collected, status=1)[0], 2)
 
     def test_a_scenario_whose_fault_never_happened_fails_with_good_traces(self) -> None:
-        code, output = self.scenario(TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05")
+        code, output = self.scenario(
+            TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05", FAKE_NO_FAULT="1"
+        )
         self.assertEqual(code, 1, output)
         self.assertIn("result=the scenario failed", output)
 
-    def test_a_revert_passes_only_when_its_own_model_rejects_a_trace(self) -> None:
-        verdict = "FAIL  out/{}/part-0.ndjson: expected accepted, got {}"
+    def revert_f05(self, collected: str, status: int, **extra: str) -> tuple[int, str]:
         backend = self.fixture / "backend"
-        backend.mkdir()
+        backend.mkdir(exist_ok=True)
         (backend / "Cargo.toml").write_text(f'path = "{ROOT}/rust/crates/baukit-jobs"\n')
-        (self.tools.bin / "rsync").unlink()
-        for collected, status, expected in (
-            (verdict.format("JobLease", "rejected at line 2"), 1, 0),
-            (verdict.format("SyncPull", "rejected at line 2"), 1, 4),
-            (verdict.format("JobLease", "timeout after 60s"), 1, 2),
-            ("ok out/JobLease/part-0.ndjson", 0, 1),
+        (self.tools.bin / "rsync").unlink(missing_ok=True)
+        return self.scenario(TRACED, collected, status, "f05", "joblease-attempt", **extra)
+
+    def test_a_revert_passes_only_when_its_model_rejects_the_event_of_its_design(self) -> None:
+        own = refused("JobLease", "rejected at line 2", "Complete")
+        for collected, expected in (
+            (own, 0),
+            (f"{own}\n{own}", 0),
+            (refused("JobLease", "rejected at line 2", "Claim"), 4),
+            (refused("JobLease", "invalid at line 2: unknown event", "Complete"), 4),
+            (refused("SyncPull", "rejected at line 2", "Complete"), 4),
+            (own + "\n" + refused("SyncPull", "rejected at line 2", "Write"), 4),
+            ("FAIL  out/JobLease/part-0.ndjson: expected accepted, got timeout after 60s", 2),
+            (own + "\nFAIL  out/JobLease/z.ndjson: expected accepted, got timeout after 60s", 2),
         ):
             with self.subTest(collected=collected):
-                code, output = self.scenario(TRACED, collected, status, "f05", "joblease-attempt")
+                code, output = self.revert_f05(collected, 1)
                 self.assertEqual(code, expected, output)
+
+    def test_the_guide_lists_the_event_of_every_revert(self) -> None:
+        targets = re.findall(
+            r'^    ([a-z-]+)\) echo "[a-z0-9-]+ (\w+) (\w+)" ;;$', SCRIPT.read_text(), re.M
+        )
+        guide = (ROOT / "docs/guide/jobs.md").read_text()
+        reverts = re.search(r'^REVERTS="([^"]+)"', SCRIPT.read_text(), re.M)[1].split()
+        self.assertEqual(sorted(name for name, _, _ in targets), sorted(reverts))
+        for name, model, event in targets:
+            self.assertIn(f"| `{name}` | {model} | `{event}` |", guide)
+
+    def test_a_revert_is_not_caught_when_the_scenario_stopped_before_its_fault(self) -> None:
+        own = refused("JobLease", "rejected at line 2", "Complete")
+        code, output = self.revert_f05(own, 1, FAKE_NO_FAULT="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("stopped before its fault", output)
+
+    def test_a_scenario_that_fails_after_its_fault_still_catches_a_revert(self) -> None:
+        own = refused("JobLease", "rejected at line 2", "Complete")
+        self.assertEqual(self.revert_f05(own, 1)[0], 0)
+        stop = self.call_number(" stop trace-worker-1 ")
+        code, output = self.revert_f05(own, 1, FAKE_FAILS=stop)
+        self.assertEqual(code, 0, output)
+        self.assertIn("scenario_exit=9", output)
+
+    def call_number(self, text: str) -> str:
+        calls = [call for call in self.tools.calls() if call.startswith("docker ")]
+        return str(1 + next(number for number, call in enumerate(calls) if text in call))
+
+    def test_a_cut_trace_export_is_a_setup_error(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        for extra in (
+            {"FAKE_EXPORTED": "2", "FAKE_EXPORT_STATUS": "9"},
+            {"FAKE_EXPORTED": "3", "FAKE_EXPORT_STATUS": "9"},
+            {"FAKE_EXPORTED": "2"},
+            {"FAKE_EXPORTED": "4"},
+        ):
+            with self.subTest(extra=extra):
+                code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", **extra)
+                self.assertEqual(code, 2, output)
+                self.assertIn("result=the trace export failed or is incomplete", output)
+
+    def test_no_failed_command_ends_in_an_accepted_run(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        # A poll asks again after an error, and the cleanup after the result changes nothing.
+        polls = ("SELECT status", " logs ", "count(*) FROM job_outbox", "SELECT line FROM")
+        for scenario in ("fixture-gate", "two-workers", "f05"):
+            code, output = self.scenario(TRACED, accepted, 0, scenario)
+            self.assertEqual(code, 0, output)
+            calls = [call for call in self.tools.calls() if call.startswith("docker ")]
+            last = max(number for number, call in enumerate(calls) if " down " in call)
+            for number, call in enumerate(calls[:last], start=1):
+                if any(poll in call for poll in polls):
+                    continue
+                with self.subTest(scenario=scenario, call=call):
+                    code, output = self.scenario(
+                        TRACED, accepted, 0, scenario, FAKE_FAILS=str(number)
+                    )
+                    self.assertIn(code, (1, 2), output)
+
+    def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
+        self.tools.replace("sleep", '#!/bin/sh\necho $$ >"$FAKE_LOG.pid"\nexec /bin/sleep 60\n')
+        write_compose(self.fixture)
+        env = self.tools.env(BAUKIT_BIN=str(self.tools.bin / "baukit"))
+        command = [
+            "bash",
+            str(SCRIPT),
+            "run",
+            str(self.fixture),
+            str(self.tools.root / "out"),
+            "f05",
+        ]
+        pid_file = self.tools.root / "calls.log.pid"
+        with start_process(command, env=env, stdout=subprocess.PIPE, text=True) as process:
+            wait_for(lambda: pid_file.exists() and pid_file.read_text().strip())
+            process.terminate()
+            output, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, -signal.SIGTERM, output)
+        self.assertNotIn("result=", output)
+        self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())
+        calls = [call for call in self.tools.calls() if call.startswith("docker compose ")]
+        self.assertIn(" down ", calls[-1])
 
     def test_a_revert_that_goes_unnoticed_differs_from_one_without_a_trace(self) -> None:
         backend = self.fixture / "backend"
@@ -637,10 +819,6 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         dist = self.fixture / "web/dist"
         dist.mkdir(parents=True)
         (dist / "index.html").touch()
-        self.tools.replace(
-            "docker",
-            GATE_DOCKER + 'case "$*" in *logs*) echo releasing the held refresh answer ;; esac\n',
-        )
         (self.tools.bin / "rsync").unlink()
         for model, expected in (("BffSessionFamily", 5), ("JobLease", 3)):
             with self.subTest(model=model):
@@ -654,7 +832,7 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         report = self.fixture / "web/test-results/spec"
         report.mkdir(parents=True)
         (report / "trace.zip").touch()
-        self.scenario(TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05")
+        self.scenario(TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05", FAKE_NO_FAULT="1")
         kept = list(self.tools.root.glob("**/test-results/spec/trace.zip"))
         self.assertEqual(len(kept), 2, kept)
         self.assertEqual(len(list(self.tools.root.glob("**/services.log"))), 1)

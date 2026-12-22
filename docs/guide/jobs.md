@@ -513,6 +513,11 @@ the subject lock). Each revert belongs to one scenario and one model, which the 
 `rust-REVERT` and `backend-REVERT` paths, so all variants share one image target cache
 (`CARGO_TARGET_CACHE_PREFIX`) and compile only baukit and the product again.
 
+The script removes the project's containers and volumes before it starts, because the database of a killed
+run still holds that run's events. A command that fails in a scenario fails the scenario. A model accepts
+every prefix of a legal trace, so the script also compares the exported lines with the rows of
+`baukit_trace_events` before and after the export, and stops with exit 2 when lines are missing.
+
 Each scenario with a fault checks that the fault happened, and fails when it did not. `worker-kill` freezes `w1`
 until it holds a lease before it kills it, then checks that another attempt finished that job.
 `pg-restart` checks that PostgreSQL restarted with jobs still open, `f05` that the first process
@@ -523,12 +528,28 @@ The exit status names the result, and the last line repeats it as `result=`:
 
 | Exit | Without a revert | With a revert |
 |---|---|---|
-| 0 | the scenario passed and collect accepted every trace | collect rejected a trace of the revert's model |
-| 1 | the scenario failed or its fault did not happen | the same, and collect rejected no trace |
-| 2 | usage or setup error, or collect gave no verdict | the same |
+| 0 | the scenario passed and collect accepted every trace | the fault happened and the revert's model rejected its event |
+| 1 | the scenario failed or its fault did not happen | the same |
+| 2 | usage or setup error, an incomplete export, or collect gave no verdict | the same |
 | 3 | a model the scenario needs has no accepted trace | the same, and collect rejected no trace |
-| 4 | collect rejected a trace | collect rejected only traces of other models |
+| 4 | collect rejected a trace | collect rejected any trace but the expected one |
 | 5 | not used | the scenario passed and collect accepted every trace |
+
+Each revert has one event its model rejects first:
+
+| Revert | Model | Event |
+|---|---|---|
+| `joblease-attempt` | JobLease | `Complete` |
+| `bff-inline-refresh` | BffSessionFamily | `IdpRefresh` |
+| `erasure-any-not-found` | ErasureSaga | `Inline` |
+| `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |
+| `membership-no-epoch` | MembershipCache | `FinishRead` |
+| `suitelink-fresh-prepare` | SuiteLink | `ExchangeAtA` |
+
+A rejection of another event, a trace that breaks the model's schema or a rejection by another model is
+exit 4. The scenario records its fault apart from its later checks, which a revert may fail. The output
+shows the record as `fault=`. A signal ends the run with 128 plus its number, after it ended its commands
+and removed its containers.
 
 A failed scenario leaves the service logs and the Playwright report in `OUT`.
 
@@ -540,6 +561,9 @@ The gate step `trace-e2e` runs every scenario but `fixture-gate` and every rever
 `scripts/trace_e2e_suite.py`, one lane per product, and prints a table. It is a release-only step: every
 release and nightly run has it, and a change to the script, the models, the web e2e templates or the
 traced crates selects it. The logs and traces land in `.ci-gate/trace-e2e/`.
+The Compose project of a run carries a hash of the product's directory, and the suite gives each lane a port
+offset that is free on the host and holds a lock on it under `$XDG_CACHE_HOME/baukit/trace-e2e-ports`, so two
+checkouts can run the step at the same time. SIGINT and SIGTERM end the running scenarios and start no other.
 
 `scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform` added. With
 `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the `PostgresPlatformInbox`

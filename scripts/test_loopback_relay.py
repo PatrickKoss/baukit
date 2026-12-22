@@ -1,11 +1,16 @@
 import http.server
+import os
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 RELAY = Path(__file__).resolve().parent / "loopback_relay.py"
 FETCH = "import sys, urllib.request as u; print(len(u.urlopen(sys.argv[1], timeout=5).read()))"
@@ -63,6 +68,64 @@ class LoopbackRelayTest(unittest.TestCase):
 
     def test_the_exit_status_is_the_status_of_the_command(self) -> None:
         self.assertEqual(self.relay([self.serve()], "sh", "-c", "exit 7").returncode, 7)
+
+
+# Ends on SIGTERM and leaves a child that ignores it.
+STUBBORN = """
+trap '' TERM
+sleep 6000{marker} &
+trap 'echo stopped >"$1.stopped"; exit' TERM
+echo ready >"$1"
+wait
+"""
+
+
+class StoppedRelayTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.temporary = Path(directory.name)
+        self.ready = self.temporary / "ready"
+        self.marker = f"{os.getpid()}{time.monotonic_ns() % 1000}"
+
+    def wait_until(self, condition: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 20
+        while not condition():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+    def running(self) -> bool:
+        found = run_process(["pgrep", "-f", f"^sleep 6000{self.marker}"], capture_output=True)
+        return found.returncode == 0
+
+    def stopped_by(self, number: int) -> int:
+        script = STUBBORN.format(marker=self.marker)
+        command = [sys.executable, str(RELAY), "--port", "9", "--"]
+        command += ["bash", "-c", script, "stubborn", str(self.ready)]
+        env = {**os.environ, "TMPDIR": str(self.temporary)}
+        with start_process(command, env=env) as process:
+            self.wait_until(self.ready.exists)
+            self.assertTrue(self.running())
+            self.assertEqual(len(self.socket_directories()), 1)
+            process.send_signal(number)
+            return process.wait(timeout=30)
+
+    def socket_directories(self) -> list[Path]:
+        return list(self.temporary.glob("loopback-relay-*"))
+
+    def test_a_signal_ends_the_command_and_removes_the_sockets(self) -> None:
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number):
+                self.ready.unlink(missing_ok=True)
+                self.assertEqual(self.stopped_by(number), 128 + number)
+                self.assertFalse(self.running())
+                self.assertEqual(self.socket_directories(), [])
+                self.assertTrue(self.ready.with_name("ready.stopped").exists())
+
+    def test_a_killed_relay_leaves_nothing_behind(self) -> None:
+        self.stopped_by(signal.SIGKILL)
+        self.wait_until(lambda: not self.running())
+        self.wait_until(lambda: self.socket_directories() == [])
 
 
 if __name__ == "__main__":

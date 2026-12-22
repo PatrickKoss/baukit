@@ -169,6 +169,25 @@ class StoppedShardTest(unittest.TestCase):
             shard.report()
         self.assertIn("was cut off and does not count as covered", output.getvalue())
 
+    def test_a_shard_stopped_in_its_last_run_or_in_the_retest_is_not_covered(self) -> None:
+        for stopped_in in ("run_with_every_feature", "test_missed_against_workspace"):
+            stopped = Event()
+
+            def finish(name: str, stopped: Event = stopped, last: str = stopped_in) -> int:
+                if name == last:
+                    stopped.set()
+                return 0
+
+            tested = mutants.CargoRun("rust", "store", "shard-1", Path("absent/store"), [])
+            shard = mutants.ShardRun(mutants.Shard(1, mutants.NIGHT_SHARDS), [tested])
+            fakes = {
+                name: lambda *_, name=name, finish=finish, **__: finish(name)
+                for name in ("run_with_every_feature", "test_missed_against_workspace")
+            }
+            with self.subTest(stopped_in=stopped_in), mock.patch.multiple(mutants, **fakes):
+                shard.test(mock.Mock(spec=mutants.SharedPostgres), None, stopped)
+                self.assertFalse(shard.covered)
+
 
 KERNEL = "src/kernels/store.rs"
 COMMANDS = (("rust-diff", "--base", "HEAD"), ("rust-full", "--shard", "1"), ("rust-full",))

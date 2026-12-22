@@ -409,6 +409,43 @@ class CiGateTests(unittest.TestCase):
         listed = re.findall(r'^    Lane\(\n        "([^"]+)"', suite, re.M)
         self.assertEqual(lanes.group(1).split(", "), listed)
 
+    def test_the_trace_job_uses_the_toolchain_of_the_other_jobs_and_keeps_its_logs(self):
+        jobs = workflow_jobs()
+        setup = re.compile(r"- uses: (dtolnay/rust-toolchain@\S+).*\n +with:\n +toolchain: (\S+)")
+        self.assertEqual(setup.findall(jobs["trace-e2e"]), setup.findall(jobs["prep-cli"]))
+        # A job at its timeout is cancelled, not failed.
+        upload = jobs["trace-e2e"].split("- name: Upload logs and traces\n")[1]
+        self.assertIn("if: ${{ failure() || cancelled() }}\n", upload)
+
+    def test_every_file_the_trace_scenarios_run_selects_them(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        steps = listed_steps()
+        for path in (
+            "scripts/trace_to_tla.py",
+            "scripts/build-fixture-ts-packages.sh",
+            "scripts/fixture-ts-packages.txt",
+            "rust/crates/baukit-suite/examples/suite_hub_stand_in.rs",
+            "rust/crates/baukit-suite/examples/membership_hub_stand_in.rs",
+            "rust/crates/baukit-jobs/migrations/0001_baukit_jobs.sql",
+            "rust/crates/baukit-trace/src/lib.rs",
+            "templates/backend/__auth__/scripts/pkce-login.py",
+            "templates/backend/backend/Dockerfile.jinja",
+            "templates/backend/compose.yaml",
+            "cli/src/models/mod.rs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).exists())
+                selection = gate.select(
+                    [path],
+                    settings["quality"]["affected"],
+                    gate.shared_paths(settings),
+                    gate.docs_only_paths(settings),
+                )
+                self.assertFalse(selection.full, selection.reasons)
+                planned = {item.step.name for item in gate.plan(steps, selection)}
+                self.assertIn("trace-e2e", planned)
+
     def test_plan_job_derives_platform_and_native_flags_from_gate_plan(self):
         plan_body = workflow_jobs()["plan"]
         self.assertIn("sh scripts/ci-gate.sh --tier release --plan --json", plan_body)
