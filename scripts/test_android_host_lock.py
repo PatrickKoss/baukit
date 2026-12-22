@@ -184,14 +184,14 @@ class HostLockCommandTests(unittest.TestCase):
         with patch.object(HOST_LOCK.os, "readlink", readlink):
             self.assertEqual(state.emulators(), [emulator.pid])
 
-    def held_with_failures(self, failures, state_dir):
+    def held_with_failures(self, failures, state_dir, messages=("unexpected",)):
         """A holder in a child process of the test, whose first looks at its owner fail."""
         alive, looks, runner = HOST_LOCK.Owner.alive, [], os.getpid()
 
         def failing(owner):
             looks.append(owner)
             if len(looks) <= failures and os.getppid() == runner:
-                raise RuntimeError("unexpected")
+                raise RuntimeError(messages[len(looks) % len(messages)])
             return alive(owner)
 
         owner = qa.start_sleeper(self)
@@ -221,6 +221,18 @@ class HostLockCommandTests(unittest.TestCase):
         self.assertTrue(qa.process_running(holder))
         owner.kill()
         self.assertEqual(self.take(self.lock, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
+
+    def test_a_holder_whose_failures_differ_logs_each_once_and_only_some(self):
+        for messages, logged in ((("one", "two"), 2), (tuple(map(str, range(40))), 20)):
+            with self.subTest(messages=len(messages)):
+                state = self.root / f"state-{len(messages)}"
+                state.mkdir()
+                failures = 3 * len(messages)
+                owner, _ = self.held_with_failures(failures, state, messages)
+                owner.kill()
+                self.assertEqual(self.take(self.lock, str(RELEASE_TIMEOUT_SECONDS)).returncode, 0)
+                log = (state / "android-host-lock.log").read_text()
+                self.assertEqual(log.count("RuntimeError: "), logged)
 
     def test_a_holder_that_keeps_failing_ends_only_by_a_release_or_without_its_lock_file(self):
         beside = Path(f"{self.lock}.log")

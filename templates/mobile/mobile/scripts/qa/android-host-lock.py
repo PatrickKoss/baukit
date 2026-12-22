@@ -54,6 +54,7 @@ STOP_ATTEMPTS = 3
 STOP_TIMEOUT_SECONDS = 300
 TERM_SECONDS = 30
 KILL_SECONDS = 10
+MAX_LOGGED_FAILURES = 20
 PROC = Path("/proc")
 PROC_SELF_FD = PROC / "self/fd"
 DELETED = " (deleted)"
@@ -359,7 +360,7 @@ def hold_despite_failures(
     lock: TextIO, holder: dict[str, str], owner: Owner, project: Project | None
 ) -> None:
     """An unexpected failure says nothing about the emulators, so it never frees the lock."""
-    logged = ""
+    logged: set[str] = set()
     while True:
         try:
             if not logged or guards_its_path(lock):
@@ -367,9 +368,9 @@ def hold_despite_failures(
             return
         except Exception:
             failure = traceback.format_exc()
-            if failure != logged:
+            if failure not in logged and len(logged) < MAX_LOGGED_FAILURES:
                 append_failure(holder["state_dir"], lock.name, failure)
-            logged = failure
+                logged.add(failure)
             time.sleep(POLL_SECONDS)
 
 
