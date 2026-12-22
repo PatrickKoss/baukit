@@ -137,7 +137,7 @@ defaults.
   pass. `[gate] nextest-threads` sets how many Rust tests run at once, 8 by default.
 - `[gate.remote.STEP]` lets a step run on another host over SSH while yours is busy. The hosts are in
   a file outside the repository. `docs/gate-remote-hosts.md` in a strict product has an example.
-- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 8 without an entry.
+- `[gate.worker-caps]` caps a worker variable. `E2E_WORKERS` is capped at 4 without an entry.
 - `quality.light` marks lanes that take no core share. `[quality.resources]` and its shared
   and creator variants lock host resources across concurrent gates when `BAUKIT_GATE_LOCK_DIR`
   is set.
