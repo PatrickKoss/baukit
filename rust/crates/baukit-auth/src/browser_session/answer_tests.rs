@@ -554,8 +554,12 @@ async fn answers_that_hang_make_room_for_others() -> TestResult {
     Ok(())
 }
 
+/// A delay that no test waits for. What a connection sends then never arrives, and its client never
+/// learns that the server closed it.
+pub(super) const SWALLOWED: u64 = 3_600_000;
+
 /// Where to reach the database when each round trip takes `delay` milliseconds.
-async fn slow_link(url: &str, delay: Arc<AtomicU64>) -> Result<String, TestError> {
+pub(super) async fn slow_link(url: &str, delay: Arc<AtomicU64>) -> Result<String, TestError> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let mut url: url::Url = url.parse()?;
@@ -583,9 +587,16 @@ async fn slow_link(url: &str, delay: Arc<AtomicU64>) -> Result<String, TestError
                         statements.write_all(&buffer[..read]).await?;
                     }
                 };
+                let answered = async {
+                    tokio::io::copy(&mut answers, &mut replies).await?;
+                    if delay.load(Ordering::SeqCst) == SWALLOWED {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok::<_, std::io::Error>(())
+                };
                 tokio::select! {
                     ended = slowly => ended,
-                    ended = tokio::io::copy(&mut answers, &mut replies) => ended.map(drop),
+                    ended = answered => ended,
                 }
             });
         }

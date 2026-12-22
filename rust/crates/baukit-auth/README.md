@@ -738,6 +738,11 @@ login that commits after its snapshot, and fails with SQLSTATE 40001 when a refr
 sign-out changed a session since. Erase one subject per transaction, because two in one
 transaction can deadlock with a login that replaces a session of the one with a session of
 the other. Each waiting call holds a connection, so limit how often a user can start one.
+On a pool, or on a connection without a transaction, the erasure waits at most 20 seconds for a
+lock and then fails with SQLSTATE 55P03. It fails with an I/O error when the database does not
+answer for 25 seconds. Call it again after either error. Inside a product's own transaction the
+product's `lock_timeout` and `idle_in_transaction_session_timeout` stay in force, and the crate sets
+neither and has no limit of its own.
 The wait uses transaction-level advisory locks, so an instance of a release without them
 still races during a rolling update.
 
@@ -836,11 +841,17 @@ those. These cases can still sign a user out:
 - a network that drops several idle connections of the pool without a reset
 - a failover to an asynchronous replica that loses the reservation or the token
 
-A connection that the network drops in the middle of a transaction blocks its
-session for about 10 seconds, or for the IdP's request timeout plus 5 seconds
-(15 by default) during the IdP call. PostgreSQL then ends the transaction by a
-limit that the crate sets itself. Requests of the session wait until then, and
-get `503` once their turns are taken. Nobody is signed out by it.
+Connections that the network drops in the middle of a transaction, or while
+they wait for the session's lock, block the session for at most 30 seconds. A
+single one blocks it for 10, or during the IdP call for the IdP's request
+timeout plus 5 seconds (15 by default). With a request timeout above 22 seconds
+the most is that timeout plus 8 seconds. PostgreSQL ends these transactions by
+limits that the crate sets itself, 10 seconds without a statement and 20 seconds
+for a lock. They replace the pool's values until the transaction ends. Requests
+of the session wait meanwhile, at most 20 seconds for each lock, and then get
+`503`. A request on a dropped connection gets `503` when a statement has no
+answer after 25 seconds. The connection then closes within 5 seconds, which
+frees its place in the pool. Nobody is signed out by it.
 
 After a crash during the IdP call the session answers `503` to seven more
 requests. That takes about 105 seconds for a client that comes back every 15
