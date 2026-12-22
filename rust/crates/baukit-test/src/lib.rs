@@ -4,7 +4,7 @@
 //! fixtures with stop, restart, pause and resume faults, a Toxiproxy fixture for latency
 //! and connection faults, compact test tracing, Prometheus contract checks, in-process or network
 //! operations-endpoint checks, OpenAPI drift and response assertions, resource-limit
-//! conformance checks, tombstone purge-horizon conformance, replay-safe mutation conformance,
+//! conformance checks, lease-table conformance, tombstone purge-horizon conformance, replay-safe mutation conformance,
 //! and a mock OIDC/JWKS issuer with JWT fixtures.
 //!
 //! # Telemetry tests
@@ -81,6 +81,7 @@ mod permission_table;
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_database;
+pub mod protocol;
 mod pull_conformance;
 mod purge_horizon;
 mod redis;

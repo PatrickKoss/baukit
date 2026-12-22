@@ -264,6 +264,26 @@ fn protocols_bundled_in_one_directory_count_one_by_one() -> Result<()> {
 }
 
 #[test]
+fn a_model_that_baukit_ships_does_not_count_toward_the_cap() -> Result<()> {
+    let root = product("")?;
+    for name in ["Jobs", "Sync"] {
+        write(
+            root.path(),
+            &format!("models/{name}/{name}.tla"),
+            &model(name, name),
+        )?;
+    }
+    write(
+        root.path(),
+        "models/protocols.toml",
+        "[[protocol]]\nname = \"export-lease\"\ntable = \"exports\"\nmodel = \"baukit:Lease\"\ntest = \"backend/tests/exports.rs#leases\"\n",
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
 fn a_raised_cap_with_a_reason_admits_more_and_is_named() -> Result<()> {
     let root = product("")?;
     for name in ["Jobs", "Sync", "Orders"] {

@@ -142,6 +142,8 @@ reason = "Its format defines wrapping sums, and this version has no wrapping_add
 
 ## `protocols`
 
+[Lease tables](lease-tables.md) shows the entry, model and test for a table that workers claim rows from.
+
 It takes the [shared settings](#settings-that-checks-share) and these:
 
 | Key | Default | What it does |

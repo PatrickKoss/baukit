@@ -384,6 +384,19 @@ fn the_register_accepts_the_code_hash_and_a_baukit_model() -> Result<()> {
 }
 
 #[test]
+fn a_lease_table_uses_the_model_that_baukit_ships() -> Result<()> {
+    let found = errors(&[(STORE, CLAIM)])?;
+    assert!(found[0].contains("`model = \"baukit:Lease\"`"), "{found:?}");
+
+    let repository = Repository::registered()?;
+    let entry = ENTRY.replace("ExportLease", "baukit:Lease");
+    repository.write("models/protocols.toml", &entry)?;
+    fs::remove_dir_all(repository.0.path().join("models/ExportLease"))?;
+    assert_eq!(repository.errors()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_wrong_entry_fails_and_says_what_is_wrong() -> Result<()> {
     let test = "test = \"backend/tests/exports.rs#two_workers_export_once\"";
     let model = "model = \"ExportLease\"";

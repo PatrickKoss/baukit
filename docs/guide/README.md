@@ -11,6 +11,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Authentication](auth.md): OIDC, Clerk and WorkOS, tokens, browser sessions and a local Keycloak.
 - [Data and sync](data-and-sync.md): sync tables, pull windows, push batches and the client sync loop.
 - [Jobs](jobs.md): the outbox, the worker, leases and recurring jobs.
+- [Lease tables](lease-tables.md): a table of your own that several workers claim rows from, with its test and model.
 - [Remote MCP](mcp.md): the OAuth flow, tool ports, client setup and personal access tokens.
 - [Suite and platform](suite-and-platform.md): suites, hubs, signed events, entitlements and mobile purchases.
 - [Integrations](integrations.md): connectors, verified webhooks, OAuth state and the credential vault.
