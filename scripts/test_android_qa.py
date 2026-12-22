@@ -879,27 +879,27 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
         runs = sorted(
             event for event in self.events.read_text().splitlines() if event.startswith("maestro")
         )
-        self.assertEqual(len(runs), 2)
-        self.assertTrue(
-            runs[0].startswith(
-                "maestro --host localhost --port 5557 "
-                "--driver-host-port 7002 test --platform android "
-            ),
-            runs[0],
+        first = "maestro --host localhost --port 5557 --driver-host-port 7002 test "
+        second = "maestro --host localhost --port 5559 --driver-host-port 7003 test "
+        self.assertEqual(
+            [(run.partition("test ")[0] + "test ", run.rpartition(" ")[2]) for run in runs],
+            [
+                (first, ".maestro/a-first.yaml"),
+                (first, ".maestro/c-third.yaml"),
+                (second, ".maestro/b-second.yaml"),
+            ],
         )
-        self.assertTrue(runs[0].endswith(".maestro/a-first.yaml .maestro/c-third.yaml"), runs[0])
-        self.assertTrue(
-            runs[1].startswith(
-                "maestro --host localhost --port 5559 "
-                "--driver-host-port 7003 test --platform android "
-            ),
-            runs[1],
-        )
-        self.assertTrue(runs[1].endswith(".maestro/b-second.yaml"), runs[1])
         self.assertNotIn("--shard-split", "\n".join(runs))
         events = self.events.read_text()
         for serial in ("emulator-5556", "emulator-5558"):
             self.assertIn(f"adb -s {serial} shell dumpsys activity lastanr", events)
+
+    def test_a_failed_flow_of_a_sharded_run_does_not_stop_the_others(self):
+        result = self.sharded(
+            'echo "maestro ${*: -1}" >> "$EVENTS"\n[[ "${*: -1}" != *a-first.yaml ]] || exit 7\n'
+        )
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertIn("maestro .maestro/c-third.yaml", self.maestro_runs())
 
     def test_sharded_run_stops_when_an_emulator_dies(self):
         result = self.sharded(
@@ -1018,7 +1018,7 @@ printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
         result = self.sharded('echo "maestro $*" >> "$EVENTS"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("waiting for emulator-5700", result.stderr)
-        self.assertEqual(len(self.maestro_runs()), 2)
+        self.assertEqual(len(self.maestro_runs()), 3)
 
     def test_a_not_connected_failure_reports_the_transports_adb_lists(self):
         self.flows("a-first.yaml")
@@ -1129,7 +1129,7 @@ echo finished >> "$EVENTS"
             (flows / name).write_text("appId: test\n")
         result = self.run_watched(HANG)
         self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
-        self.assertIn("qa: shard-0 made no progress for 1 s", result.stderr)
+        self.assertIn("qa: a-first.yaml made no progress for 1 s", result.stderr)
 
     def flow_tree(self, tree):
         for name, body in tree.items():
@@ -1148,7 +1148,7 @@ echo finished >> "$EVENTS"
         result = self.run_script("run-maestro.sh", "android")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "qa: extendedWaitUntil in .maestro/b-perf.yaml:7 may wait 600 s, so shard-1"
+            "qa: extendedWaitUntil in .maestro/b-perf.yaml:7 may wait 600 s, so b-perf.yaml"
             " gets a 660 s stall window instead of 300 s",
             result.stderr,
         )

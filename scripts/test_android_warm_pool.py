@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -698,6 +699,33 @@ class _FakeOidcHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
+class _ShortLivedTokens(_FakeOidcHandler):
+    """An issuer whose clock moves only when a flow ends, by more than one token lifespan."""
+
+    LIFESPAN = 3
+
+    def do_POST(self):
+        if self.path == "/realms/test/login":
+            super().do_POST()
+            return
+        fields = urllib.parse.parse_qs(
+            self.rfile.read(int(self.headers["Content-Length"])).decode()
+        )
+        clock = self.server.clock
+        if self.path == "/realms/test/token":
+            user = fields["code"][0]
+            token = f"{user}.{clock['now'] + self.LIFESPAN}.{secrets.token_hex(4)}"
+            status, body = 200, {"access_token": token, "expires_in": self.LIFESPAN}
+        else:
+            user, expires_at, _ = fields["token"][0].split(".")
+            status, body = (200 if clock["now"] < int(expires_at) else 401), {}
+            self.server.sign_ins.append((user, status))
+            clock["now"] += self.LIFESPAN
+        self.send_response(status)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+
 class MaestroSessionBootstrapTests(unittest.TestCase):
     def setUp(self):
         qa.AndroidQaTests.setUp(self)
@@ -723,13 +751,93 @@ class MaestroSessionBootstrapTests(unittest.TestCase):
     owned = qa.AndroidQaTests.owned
     run_script = qa.AndroidQaTests.run_script
 
-    def start_oidc_server(self):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeOidcHandler)
+    def start_oidc_server(self, handler=_FakeOidcHandler):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        self.server = server
         return server.server_port
+
+    def sign_ins_of_flows_that_outlast_a_token(self, *flows, hooks=""):
+        """Runs the flows. Each one signs in with its token and takes a token lifespan."""
+        port = self.start_oidc_server(_ShortLivedTokens)
+        self.server.clock = {"now": 0}
+        self.server.sign_ins = []
+        (self.mobile / ".maestro/consent.yaml").unlink()
+        for flow in flows:
+            (self.mobile / ".maestro" / flow).write_text("appId: test\n---\n- launchApp\n")
+        if hooks:
+            (self.scripts / "local.sh").write_text(hooks)
+        self.executable(
+            self.tools / "maestro",
+            'python3 - "$BAUKIT_QA_KEYCLOAK_PORT" "$*" <<\'PY\'\n'
+            "import re, sys, urllib.request\n"
+            "token = re.search('QA_SESSION_ACCESS_TOKEN=([^ ]+)', sys.argv[2])[1]\n"
+            "urllib.request.urlopen(\n"
+            "    f'http://127.0.0.1:{sys.argv[1]}/sign-in', f'token={token}'.encode()\n"
+            ")\n"
+            "PY\n",
+        )
+        result = self.run_script("run-maestro.sh", "android", BAUKIT_QA_KEYCLOAK_PORT=str(port))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.server.sign_ins
+
+    def test_every_flow_on_one_device_signs_in_with_a_token_that_is_still_valid(self):
+        self.assertEqual(
+            self.sign_ins_of_flows_that_outlast_a_token("a.yaml", "b.yaml", "c.yaml"),
+            [("test", 200)] * 3,
+        )
+
+    def test_hooked_flows_keep_the_user_of_their_hook_with_every_new_token(self):
+        self.assertEqual(
+            self.sign_ins_of_flows_that_outlast_a_token(
+                "a.yaml",
+                "b.yaml",
+                hooks="qa_maestro_flows() { printf '.maestro/%s.yaml\\n' a b; }\n"
+                "qa_maestro_env() { BAUKIT_QA_USERNAME=second prepare_qa_session_bootstrap; }\n",
+            ),
+            [("second", 200)] * 2,
+        )
+
+    def test_flows_that_share_an_emulator_in_a_sharded_run_get_a_token_each(self):
+        (self.state / "android-serial").write_text("emulator-5556\nemulator-5558\n")
+        self.executable(self.tools / "maestro", 'echo "$*" >> "$MAESTRO_ARGS"\n')
+        for flow in ("d", "e", "f"):
+            (self.mobile / f".maestro/{flow}.yaml").write_text("appId: test\n---\n- launchApp\n")
+        port = self.start_oidc_server(_ShortLivedTokens)
+        self.server.clock = {"now": 0}
+
+        result = self.run_script("run-maestro.sh", "android", BAUKIT_QA_KEYCLOAK_PORT=str(port))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.maestro_args.read_text()
+        tokens = re.findall(r"QA_SESSION_ACCESS_TOKEN=(\S+)", runs)
+        self.assertEqual((len(tokens), len(set(tokens))), (4, 4), runs)
+
+    def test_a_given_token_that_expired_fails_before_the_flow_and_is_named(self):
+        def given(expires_at):
+            claims = base64.urlsafe_b64encode(json.dumps({"exp": expires_at}).encode()).decode()
+            return f"e30.{claims.rstrip('=')}.signature"
+
+        expired = given(int(time.time()) - 60)
+        result = self.run_script("run-maestro.sh", "android", QA_SESSION_ACCESS_TOKEN=expired)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(
+            result.stderr,
+            r"the token in QA_SESSION_ACCESS_TOKEN expired \d+ s ago, .* consent\.yaml with 401",
+        )
+        self.assertNotIn(expired, result.stdout + result.stderr)
+        self.assertFalse(self.maestro_args.exists())
+
+        for usable in (given(int(time.time()) + 600), "opaque"):
+            with self.subTest(usable=usable):
+                result = self.run_script(
+                    "run-maestro.sh", "android", QA_SESSION_ACCESS_TOKEN=usable
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"QA_SESSION_ACCESS_TOKEN={usable} ", self.maestro_args.read_text())
 
     def test_mints_pkce_token_for_the_issuer_of_the_backend_without_logging_it(self):
         port = self.start_oidc_server()
@@ -769,6 +877,7 @@ class MaestroSessionBootstrapTests(unittest.TestCase):
     def test_falls_back_to_ui_sign_in_when_keycloak_is_unreachable_or_disabled(self):
         fallback = self.run_script("run-maestro.sh", "android", BAUKIT_QA_KEYCLOAK_PORT="1")
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertIn("consent.yaml signs in through the login page", fallback.stderr)
         self.assertIn("--env QA_SESSION_BOOTSTRAP=0", self.maestro_args.read_text())
         self.assertNotIn("QA_SESSION_ACCESS_TOKEN", self.maestro_args.read_text())
 

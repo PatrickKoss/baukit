@@ -70,6 +70,7 @@ deadline_seconds="${BAUKIT_QA_MAESTRO_DEADLINE_SECONDS:-}"
   echo "qa: BAUKIT_QA_SESSION_BOOTSTRAP must be 0 or 1" >&2
   exit 2
 }
+qa_session_source=none
 {% endif %}qa_bootstrap_args=()
 
 [[ -f "$state_file" ]] || { echo "qa: no live $platform QA environment; start it first" >&2; exit 1; }
@@ -258,10 +259,12 @@ report_unready_devices() {
 
 prepare_flow_device() {
   local device="$1" flow="$2"
-  [[ "$platform" == android ]] || return 0
-  await_maestro_devices "$flow" "$device" || return 1
-  bash "$mobile_dir/scripts/qa/android-env.sh" reverse "$device"
-}
+  if [[ "$platform" == android ]]; then
+    await_maestro_devices "$flow" "$device" || return 1
+    bash "$mobile_dir/scripts/qa/android-env.sh" reverse "$device" || return 1
+  fi
+{% if context.auth_enabled %}  renew_qa_session_bootstrap "$flow"
+{% endif %}}
 
 progress() {
   { wc -c < "$maestro_log"; find "$debug_dir" -type f ! -name maestro-output.log -exec ls -ln {} + 2>/dev/null; } | cksum
@@ -401,8 +404,11 @@ note_flows() { [[ -z "${BAUKIT_GATE_COUNTS:-}" ]] || echo "checked $1 Maestro fl
 {% if context.auth_enabled %}prepare_qa_session_bootstrap() {
   local minted="" token="" expires_in=""
   qa_bootstrap_args=(--env "QA_SESSION_BOOTSTRAP=0")
+  qa_session_source=none
   [[ "$qa_session_bootstrap" == 1 ]] || return 0
   if [[ -n "${QA_SESSION_ACCESS_TOKEN:-}" ]]; then
+    qa_session_source=given
+    qa_session_given_token="$QA_SESSION_ACCESS_TOKEN"
     expires_in="${QA_SESSION_EXPIRES_IN:-300}"
     if [[ "$expires_in" =~ ^[1-9][0-9]*$ ]]; then
       qa_bootstrap_args=(
@@ -413,6 +419,9 @@ note_flows() { [[ -z "${BAUKIT_GATE_COUNTS:-}" ]] || echo "checked $1 Maestro fl
     fi
     return 0
   fi
+  qa_session_source=minted
+  qa_session_username="${BAUKIT_QA_USERNAME:-test}"
+  qa_session_password="${BAUKIT_QA_PASSWORD:-development-password}"
   minted="$(python3 - "$keycloak_port" "{{ context.app_name }}" "{{ context.mobile_client_id }}" \
     "{{ context.app_name }}://{{ context.mobile_redirect_path }}" \
     "{% if context.auth_oidc %}openid profile email offline_access{% else %}openid{% endif %}" <<'PY' 2>/dev/null || true
@@ -599,6 +608,40 @@ PY
     fi
   fi
 }
+
+seconds_since_expiry() {
+  python3 -c '
+import base64, binascii, json, sys, time
+
+try:
+    payload = sys.stdin.read().split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    expired_for = int(time.time() - claims["exp"])
+except (IndexError, KeyError, TypeError, ValueError, binascii.Error):
+    raise SystemExit(0) from None
+if expired_for >= 0:
+    print(expired_for)
+' <<<"$1"
+}
+
+# The app has no refresh token for this session, so every flow starts with a new access token.
+renew_qa_session_bootstrap() {
+  local expired_for
+  case "$qa_session_source" in
+    given)
+      expired_for="$(seconds_since_expiry "$qa_session_given_token")" || return 1
+      [[ -n "$expired_for" ]] || return 0
+      echo "qa: the token in QA_SESSION_ACCESS_TOKEN expired $expired_for s ago, so the API would refuse $1 with 401; set a new one, or unset it to get a new token for every flow" >&2
+      return 1
+      ;;
+    minted)
+      BAUKIT_QA_USERNAME="$qa_session_username" BAUKIT_QA_PASSWORD="$qa_session_password" \
+        prepare_qa_session_bootstrap
+      [[ "${qa_bootstrap_args[*]}" == *QA_SESSION_BOOTSTRAP=1* ]] ||
+        echo "qa: got no session token from Keycloak on port $keycloak_port, so $1 signs in through the login page" >&2
+      ;;
+  esac
+}
 {% endif %}
 run_declared_shard() {
   local index="$1" debug_dir="$2/shard-$1" maestro_log window
@@ -731,15 +774,17 @@ shards="$(count "${devices[@]}")"
 if ((shards > flow_count)); then
   shards=$flow_count
 fi
-# A sharded run keeps running its other flows after one fails but stops on a stall.
-if ((shards < 2)); then
-  run_status=0
-  for flow in "${flows[@]}"; do
-    window="$(stall_window "${flow#.maestro/}" "$flow")" || exit
-    prepare_flow_device "${devices[0]}" "${flow#.maestro/}" || exit 1
-    maestro_target "${devices[0]}"
+# A device keeps running its other flows after one fails but stops on a stall.
+run_flows() {
+  local device="$1" check="$2" debug_dir="$3" maestro_log="$3/maestro-output.log"
+  local flow window flow_status run_status=0
+  shift 3
+  for flow in "$@"; do
+    window="$(stall_window "${flow#.maestro/}" "$flow")" || return
+    prepare_flow_device "$device" "${flow#.maestro/}" || return 1
+    maestro_target "$device"
     flow_status=0
-    run_maestro "${flow#.maestro/}" "" "$window" "${devices[0]}" "${target[@]}" test \
+    run_maestro "${flow#.maestro/}" "$check" "$window" "$device" "${target[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
       "${shard_env[@]}" \
@@ -747,9 +792,15 @@ if ((shards < 2)); then
       --debug-output "$debug_dir" \
       "${qa_maestro_args[@]}" \
       "$flow" || flow_status=$?
-    ((flow_status != stalled_status)) || exit "$flow_status"
+    ((flow_status != stalled_status)) || return "$flow_status"
     ((run_status != 0)) || run_status=$flow_status
   done
+  return "$run_status"
+}
+
+if ((shards < 2)); then
+  run_status=0
+  run_flows "${devices[0]}" "" "$debug_dir" "${flows[@]}" || run_status=$?
   note_flows "$(count "${flows[@]}")"
   exit "$run_status"
 fi
@@ -760,26 +811,16 @@ echo "qa: sharding $flow_count flows across $device_list"
 note_flows "$flow_count"
 
 run_round_robin_shard() {
-  local index="$1" device="${devices[$1]}" shard_debug_dir="$debug_dir/shard-$1"
-  local maestro_log="$shard_debug_dir/maestro-output.log" window flow_index
+  local index="$1" device="${devices[$1]}" flow_index
   local -a shard_flows=()
   for ((flow_index = index; flow_index < flow_count; flow_index += shards)); do
     shard_flows+=("${flows[flow_index]}")
   done
   set_shard_env "$index"
   qa_maestro_env "$index"
-  mkdir -p "$shard_debug_dir"
-  window="$(stall_window "shard-$index" "${shard_flows[@]}")" || fail_device "$device" "$?"
-  prepare_flow_device "$device" "shard-$index" || fail_device "$device" "$?"
-  maestro_target "$device"
-  run_maestro "shard-$index" "during the sharded run" "$window" "$device" "${target[@]}" test \
-    --platform "$platform" \
-    --env "APP_ID=$app_id" \
-    "${shard_env[@]}" \
-    "${qa_bootstrap_args[@]}" \
-    --debug-output "$shard_debug_dir" \
-    "${qa_maestro_args[@]}" \
-    "${shard_flows[@]}" || fail_device "$device" "$?"
+  mkdir -p "$debug_dir/shard-$index"
+  run_flows "$device" "during the sharded run" "$debug_dir/shard-$index" "${shard_flows[@]}" ||
+    fail_device "$device" "$?"
 }
 
 shard_pids=()

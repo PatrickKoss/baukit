@@ -10095,7 +10095,7 @@ case "$action" in
     ;;
 esac
 
-=== 3510 mobile/scripts/qa/local.sh.example
+=== 3557 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -10139,7 +10139,7 @@ esac
 # device gets its own maestro process.
 #
 # The bootstrapped session belongs to BAUKIT_QA_USERNAME (default test) on every device. Shards that need a user each
-# mint their own session in the hook, for realm users test and test-2:
+# mint their own session in the hook, for realm users test and test-2. Every flow then gets a new token of that user:
 # qa_maestro_env() {
 #   (($1 > 0)) || return 0
 #   export BAUKIT_QA_USERNAME="test-$(($1 + 1))"
