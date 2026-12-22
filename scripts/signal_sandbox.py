@@ -100,6 +100,7 @@ case "$*" in
   port\\ *) echo 127.0.0.1:1 ;;
   compose\\ *" up "*) touch "left-project-$project" ;;
   compose\\ *" down "*) /bin/rm -f "left-project-$project" ;;
+  compose\\ *" config --format json "*) echo '{"services": {}}' ;;
   exec\\ *"DROP DATABASE"*) /bin/rm -f left-database ;;
   exec\\ *psql*) cat > /dev/null; touch left-database ;;
   compose\\ * | logs\\ *) exit 1 ;;
