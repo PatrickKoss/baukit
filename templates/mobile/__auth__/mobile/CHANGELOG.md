@@ -15,6 +15,7 @@
 - When Android ended the app in the background, a start from the recent apps or the launcher no longer opens the link that first started it. A link tapped at that moment opens. Copy the new `mobile/plugins/with-fresh-start-link.cjs` and `mobile/scripts/fresh-start-link.test.mjs`, register the plugin in `mobile/app.config.ts`, add the test to `test:scripts` and prebuild again.
 - A link that waits for the sign-in is dropped when the user goes to a screen that needs no session, such as an invitation, and when the session ends behind an onboarding.
 - In the PWA, the Keycloak sign-in page opens in the light or dark mode of the app, as in the native app. Before, it followed the device. Copy `mobile/src/sign-in/browser-client.ts` and `mobile/src/web-sign-in-storage.test.ts`.
+- With Clerk, the Android app stays on the sign-in screen when Clerk's hosted sign-in calls it back, and opens the `returnTo` screen or the start screen with the session. Before, Expo Router showed "Unmatched Route". Take `mobile/app/+native-intent.ts` and the new `mobile/src/callback-return.test.tsx` from a fresh render. With another provider, copy only the test.
 
 ### Changed
 

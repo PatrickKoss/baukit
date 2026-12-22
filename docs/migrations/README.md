@@ -99,6 +99,10 @@ crates and packages your product uses.
     reason and a function that exists. A `\*` comment that already starts with `Actor:`, `Store:`, `Ghost:`,
     `Hide:`, `States:`, `Scenario:` or `Omits:` must follow the [grammar](../verification.md#proof-headers), so
     reword a comment that only happens to start like that.
+12. Mobile apps with Clerk: take `mobile/app/+native-intent.ts` and the new `mobile/src/callback-return.test.tsx`
+    from a fresh render. Without this step, Expo Router shows "Unmatched Route" after a sign-in on Android, because
+    it opens Clerk's callback `clerk://<package>.hosted-callback` as a screen. Then run `callback-return.test.tsx`.
+
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
