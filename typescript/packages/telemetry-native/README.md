@@ -20,7 +20,9 @@ installNativeErrorHandlers(telemetry);
 ```
 
 The handler reports the error, then calls the handler that was installed before, so the red box in
-development and the crash in production behave as they did. Pass
+development and the crash in production behave as they did. That handler ends the app after a fatal
+error in a release build, so there it waits until the report was sent, for two seconds at most. The
+report is not stored: without a connection, or with an answer that takes longer, it can be lost. Pass
 `telemetry.traceparentProvider` to `createApiRuntime` so a failed call is reported under the trace
 id it sent.
 

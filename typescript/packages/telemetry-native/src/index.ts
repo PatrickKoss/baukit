@@ -51,6 +51,19 @@ function isDevelopment(): boolean {
   return typeof __DEV__ !== 'undefined' && __DEV__;
 }
 
+const FATAL_REPORT_TIMEOUT_MS = 2_000;
+
+function settledOrTimedOut(report: Promise<void>): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, FATAL_REPORT_TIMEOUT_MS);
+    const settled = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    report.then(settled, settled);
+  });
+}
+
 function installErrorUtils(
   client: Pick<TelemetryClient, 'captureError'>,
   errorUtils: unknown,
@@ -59,9 +72,21 @@ function installErrorUtils(
     return () => undefined;
   }
   const previous = errorUtils.getGlobalHandler();
+  let ending = false;
   errorUtils.setGlobalHandler((error, isFatal) => {
-    void client.captureError(error, { componentName: isFatal === true ? 'fatal' : 'global' });
-    previous(error, isFatal);
+    if (isFatal !== true || isDevelopment()) {
+      void client.captureError(error, { componentName: isFatal === true ? 'fatal' : 'global' });
+      previous(error, isFatal);
+      return;
+    }
+    if (ending) {
+      return;
+    }
+    ending = true;
+    void settledOrTimedOut(client.captureError(error, { componentName: 'fatal' })).then(() => {
+      ending = false;
+      previous(error, isFatal);
+    });
   });
   return () => {
     errorUtils.setGlobalHandler(previous);
@@ -98,7 +123,8 @@ function hasWindowEvents(): boolean {
  * Reports every error that nobody caught. Returns a function that stops the reports.
  *
  * On a phone it reports what reaches React Native's global handler, then calls the previous handler,
- * so the red box and crash behaviour stay as they were. In a release build it also reports promises
+ * so the red box and crash behaviour stay as they were. In a release build a fatal error ends the
+ * app only after its report was sent, or after two seconds. A release build also reports promises
  * that nobody caught. A development build keeps React Native's own warning for them.
  *
  * In a web build it listens to `error` and `unhandledrejection` of the window.

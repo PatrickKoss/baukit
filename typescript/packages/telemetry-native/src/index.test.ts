@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { platform } = vi.hoisted(() => ({ platform: { OS: 'android' } }));
 vi.mock('react-native', () => ({
@@ -54,20 +54,89 @@ function windowEvent(type: string, fields: object): Event {
 afterEach(() => {
   platform.OS = 'android';
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('installNativeErrorHandlers', () => {
-  it('reports the error and still calls the previous handler', () => {
-    const previous = vi.fn<GlobalErrorHandler>();
-    const errorUtils = new FakeErrorUtils(previous);
-    const captureError = vi.fn(() => Promise.resolve());
-    installNativeErrorHandlers({ captureError }, errorUtils);
-    const error = new TypeError('native');
+  it.each([
+    { build: 'release', development: false, isFatal: false, componentName: 'global' },
+    { build: 'development', development: true, isFatal: true, componentName: 'fatal' },
+  ])(
+    'reports an error in a $build build and calls the previous handler at once (fatal: $isFatal)',
+    ({ development, isFatal, componentName }) => {
+      vi.stubGlobal('__DEV__', development);
+      const previous = vi.fn<GlobalErrorHandler>();
+      const errorUtils = new FakeErrorUtils(previous);
+      const captureError = vi.fn(() => new Promise<void>(() => undefined));
+      installNativeErrorHandlers({ captureError }, errorUtils);
+      const error = new TypeError('native');
 
-    errorUtils.handler(error, true);
+      errorUtils.handler(error, isFatal);
 
-    expect(captureError).toHaveBeenCalledWith(error, { componentName: 'fatal' });
-    expect(previous).toHaveBeenCalledWith(error, true);
+      expect(captureError.mock.calls).toEqual([[error, { componentName }]]);
+      expect(previous.mock.calls).toEqual([[error, isFatal]]);
+    },
+  );
+
+  describe('with a fatal error in a release build', () => {
+    beforeEach(() => {
+      vi.stubGlobal('__DEV__', false);
+      vi.useFakeTimers();
+    });
+
+    function crash(report: Promise<void>) {
+      const previous = vi.fn<GlobalErrorHandler>();
+      const errorUtils = new FakeErrorUtils(previous);
+      const captureError = vi.fn(() => report);
+      installNativeErrorHandlers({ captureError }, errorUtils);
+      const error = new TypeError('native');
+      errorUtils.handler(error, true);
+      return { previous, errorUtils, captureError, error };
+    }
+
+    it('lets the app end only after the report was sent', async () => {
+      const { previous, captureError, error } = crash(
+        new Promise((resolve) => {
+          setTimeout(resolve, 1_500);
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(captureError.mock.calls).toEqual([[error, { componentName: 'fatal' }]]);
+      expect(previous).not.toHaveBeenCalled();
+
+      await vi.runAllTimersAsync();
+
+      expect(previous.mock.calls).toEqual([[error, true]]);
+    });
+
+    it('lets the app end after two seconds without an answer', async () => {
+      const { previous, error } = crash(new Promise(() => undefined));
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(previous).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(previous.mock.calls).toEqual([[error, true]]);
+    });
+
+    it('lets the app end when the report fails', async () => {
+      const { previous, error } = crash(Promise.reject(new Error('offline')));
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(previous.mock.calls).toEqual([[error, true]]);
+    });
+
+    it('reports only the first fatal error while the app waits to end', async () => {
+      const { previous, errorUtils, captureError, error } = crash(new Promise(() => undefined));
+
+      errorUtils.handler(new Error('follows from the first'), true);
+      await vi.runAllTimersAsync();
+
+      expect(captureError).toHaveBeenCalledTimes(1);
+      expect(previous.mock.calls).toEqual([[error, true]]);
+    });
   });
 
   it('restores the previous handler on uninstall', () => {
