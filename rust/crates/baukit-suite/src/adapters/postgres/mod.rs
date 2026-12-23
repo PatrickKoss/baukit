@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 mod cleanup;
 mod erasure;
-use cleanup::cleanup_in_transaction;
 mod lease;
 mod lent;
 pub(crate) use lent::{lend, take_back, warn_of};
@@ -925,15 +924,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
-        let mut tx = self.begin_transaction().await?;
-        let outcome = cleanup_in_transaction(
-            &mut tx,
-            &baukit_jobs::PostgresJobStore::new(self.pool.clone()),
-            now,
-        )
-        .await?;
-        self.commit_transaction(tx).await?;
-        Ok(outcome)
+        cleanup::run(&self.pool, now, cleanup::STATEMENT_LIMIT).await
     }
 }
 

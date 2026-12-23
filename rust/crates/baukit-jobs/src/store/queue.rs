@@ -2,12 +2,12 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::{QueueDepth, StoreError};
 
 pub(super) async fn oldest_ready_age_on(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     job_types: &[String],
     now: Timestamp,
 ) -> Result<Duration, StoreError> {
@@ -16,7 +16,7 @@ pub(super) async fn oldest_ready_age_on(
     )
     .bind(now.to_sqlx())
     .bind(job_types)
-    .fetch_one(pool)
+    .fetch_one(connection)
     .await
     .map_err(StoreError::database)?;
     Duration::try_from_secs_f64(seconds)
@@ -24,14 +24,14 @@ pub(super) async fn oldest_ready_age_on(
 }
 
 pub(super) async fn queue_depth_on(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     job_types: &[String],
 ) -> Result<QueueDepth, StoreError> {
     let rows = sqlx::query_as::<_, (String, i64)>(
         "SELECT status, count(*) FROM job_outbox WHERE job_type = ANY($1) AND status IN ('pending', 'running', 'failed') GROUP BY status",
     )
     .bind(job_types)
-    .fetch_all(pool)
+    .fetch_all(connection)
     .await
     .map_err(StoreError::database)?;
     let mut depth = QueueDepth::default();
