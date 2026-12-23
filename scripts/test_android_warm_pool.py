@@ -127,6 +127,7 @@ class AndroidWarmPoolTests(unittest.TestCase):
         qa.AndroidQaTests.setUp(self)
         self.pool_dir = self.root / "pool"
         self.pool_state = self.root / "pool-state"
+        self.host_lock = self.root / "xdg-cache/baukit/android-emulators.lock"
         self.pool_state.mkdir()
         self.environment.pop("CI", None)
         self.environment.pop("BAUKIT_QA_ANDROID_WARM_POOL", None)
@@ -590,10 +591,7 @@ fi
             "android-env.sh", "stop", BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS="1"
         )
         self.assertEqual(stop.returncode, 0, stop.stderr)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and (self.pool_state / "running-emulator-5700").exists():
-            time.sleep(0.1)
-        self.assertFalse((self.pool_state / "running-emulator-5700").exists())
+        self.await_reaped(self.pool_state / "running-emulator-5700")
         self.assertTrue(list((self.root / "avd").glob("baukit-pool-0-*.avd/baukit-clean-*.ready")))
 
     def test_the_idle_reaper_waits_for_the_emulators_of_another_project(self):
@@ -601,16 +599,19 @@ fi
         idle = {"BAUKIT_QA_ANDROID_POOL_IDLE_TTL_SECONDS": "1"}
         self.assertEqual(self.run_script("android-env.sh", "start", **idle).returncode, 0)
         self.assertEqual(self.run_script("android-env.sh", "stop", **idle).returncode, 0)
-        host_lock = self.root / "xdg-cache/baukit/android-emulators.lock"
-        with host_lock.open("a") as lock:
+        with self.host_lock.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             time.sleep(3)
             self.assertTrue(running.exists())
+        self.await_reaped(running)
+
+    def await_reaped(self, running):
+        """The reaper calls adb after the emulator ended and releases the host lock at its end."""
         deadline = time.monotonic() + 10
         while running.exists():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.1)
-        with host_lock.open("a") as lock:
+        with self.host_lock.open("a") as lock:
             while True:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
