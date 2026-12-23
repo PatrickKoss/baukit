@@ -85,6 +85,26 @@ async function refuseWithFailedSave(): Promise<void> {
   });
 }
 
+async function holdGrant(): Promise<() => Promise<void>> {
+  let failSave: (error: Error) => void = () => undefined;
+  jest.spyOn(mockRecords, 'put').mockReturnValueOnce(
+    new Promise((_, reject) => {
+      failSave = reject;
+    }),
+  );
+  let saving: Promise<void> = Promise.resolve();
+  await act(async () => {
+    saving = app.setConsent('granted');
+    await Promise.resolve();
+  });
+  return async () => {
+    await act(async () => {
+      failSave(saveFailure);
+      await expect(saving).rejects.toBe(saveFailure);
+    });
+  };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockConsent = 'unknown';
@@ -165,3 +185,37 @@ it('does not start analytics when the save of a grant fails', async () => {
   expect(mockSetConsent).not.toHaveBeenCalledWith('granted');
   expect(mockConsent).toBe('denied');
 });
+
+it('does not start analytics for an unsaved grant when a sync changes another setting', async () => {
+  const view = await startWith('denied');
+  const failSave = await holdGrant();
+
+  await mockRecords.put({ ...stored, mode: 'dark', analytics_consent: 'denied' });
+  await view.rerender(shell(2));
+  expect(await screen.findByText('granted dark')).toBeTruthy();
+  expect(mockConsent).toBe('denied');
+
+  await failSave();
+  expect(mockSetConsent).not.toHaveBeenCalledWith('granted');
+  expect(mockConsent).toBe('denied');
+});
+
+it.each([
+  { before: 'granted', synced: 'denied' },
+  { before: 'denied', synced: 'granted' },
+] as const)(
+  'follows the synced choice $synced when the save of a grant fails',
+  async ({ before, synced }) => {
+    const view = await startWith(before);
+    const failSave = await holdGrant();
+    await mockRecords.put({ ...stored, mode: 'dark', analytics_consent: synced });
+    await view.rerender(shell(2));
+    expect(await screen.findByText('granted dark')).toBeTruthy();
+    expect(mockConsent).toBe(before);
+
+    await failSave();
+
+    expect(screen.getByText(`${synced} dark`)).toBeTruthy();
+    expect(mockConsent).toBe(synced);
+  },
+);

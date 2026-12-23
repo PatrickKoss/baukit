@@ -42,6 +42,7 @@ app/
     settings.tsx       app settings
 src/
   app-shell.tsx        shared startup and analytics consent state
+  app-preference-state.ts  reads, saves and applies the preferences of the current person
   app-preferences.ts  typed preferences over the SQLite record store
   domain/             pure product rules, such as the item name limit without sign-in
 ```

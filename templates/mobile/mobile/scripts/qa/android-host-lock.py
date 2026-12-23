@@ -221,6 +221,17 @@ def detach(*kept: int) -> None:
                 os.close(descriptor)
 
 
+def kill_group(leader: int) -> None:
+    """Kill the group of a child and reap the child.
+
+    A signal handler that raises inside `Popen.wait` can leave the lock of the process taken, and
+    then another `Popen.wait` blocks forever.
+    """
+    with contextlib.suppress(ProcessLookupError, ChildProcessError):
+        os.killpg(leader, signal.SIGKILL)
+        os.waitpid(leader, 0)
+
+
 def stop_once(directory: str, state_dir: str) -> bool:
     environment = {
         **os.environ,
@@ -246,8 +257,7 @@ def stop_once(directory: str, state_dir: str) -> bool:
         return False
     finally:
         if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+            kill_group(process.pid)
 
 
 def stop_emulators(directory: str, state_dir: str) -> bool:

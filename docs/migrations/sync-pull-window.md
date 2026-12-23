@@ -58,6 +58,11 @@ the error mapping, and compiles in the tests.
   works at READ COMMITTED and at REPEATABLE READ.
 - Run everything that writes synced rows during a pull, such as a delivery that allocates revisions, before
   `open_pull_window`. Rows above `window.hi` wait for the next pull.
+- Read everything, commit, and only then answer the client. The open window does not block `next_revision`. It
+  does block `current_revision_for_update` and every other `FOR UPDATE` on the owner's counter row, so a push of
+  the same owner that uses one waits until the pull commits.
+- Never await a push of the same owner while the window is open, for example in a test hook. Each waits for the
+  other, and PostgreSQL reports no deadlock, because only the push waits in the database.
 - Delete the statement that read `last_revision` for the answer. The cursor comes from `merge_pull_page`.
 - `open_pull_window` takes `FOR KEY SHARE` on the owner's counter row, which PostgreSQL refuses in a READ ONLY
   transaction. Make that transaction read-write. A pull that has to stay READ ONLY needs REPEATABLE READ. Read

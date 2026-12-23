@@ -22,7 +22,7 @@ from typing import IO, NamedTuple
 
 from fixture_ports import FixturePorts, fixture_ports
 from playwright_stack import container_user, stack_image_yaml
-from process_runner import run_process, start_process
+from process_runner import end_now, run_process, start_process, stop_signals_held, wait_for_end
 from stop_signals import end_on_stop_signals, run_to_its_end
 
 READY_TIMEOUT_SECONDS = 120
@@ -90,7 +90,7 @@ def wait_ready(port: int, path: str, process: subprocess.Popen) -> None:
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
     last_error = "readiness returned a non-200 status"
     while time.monotonic() < deadline:
-        if process.poll() is not None:
+        if wait_for_end(process, time.monotonic()) is not None:
             raise RuntimeError(f"{process.args[0]} exited with {process.returncode}")
         try:
             if get_status(port, path) == HTTPStatus.OK:
@@ -103,11 +103,8 @@ def wait_ready(port: int, path: str, process: subprocess.Popen) -> None:
 
 def stop(process: subprocess.Popen) -> None:
     process.terminate()
-    try:
-        process.wait(timeout=STOP_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+    if wait_for_end(process, time.monotonic() + STOP_TIMEOUT_SECONDS) is None:
+        end_now(process)
 
 
 def env_prefix(fixture: Path) -> str:
@@ -425,23 +422,25 @@ def run_inside(
                 env=environment,
                 check=True,
             )
-            api = start_process(
-                [str(binaries / "api")],
-                cwd=fixture,
-                env=environment,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-            )
-            started.append(api)
+            with stop_signals_held():
+                api = start_process(
+                    [str(binaries / "api")],
+                    cwd=fixture,
+                    env=environment,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                )
+                started.append(api)
             wait_ready(ports.ops, "/readyz", api)
-            web_server = start_process(
-                web_server_command(web, web_port),
-                cwd=web,
-                env=web_server_env,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-            )
-            started.append(web_server)
+            with stop_signals_held():
+                web_server = start_process(
+                    web_server_command(web, web_port),
+                    cwd=web,
+                    env=web_server_env,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                )
+                started.append(web_server)
             wait_ready(web_port, "/", web_server)
             run_process(
                 [
