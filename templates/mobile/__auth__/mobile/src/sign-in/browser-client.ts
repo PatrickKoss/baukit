@@ -96,17 +96,11 @@ function publishedSession(provider: () => BrowserProviderClient) {
   return { current: () => current, listeners, endSession, accessToken, loadNextAccount };
 }
 
-/**
- * Maps a browser client onto the app's sign-in client for the Expo web build.
- * The browser client keeps the access token in memory and leaves refresh to an
- * HttpOnly cookie or the vendor SDK, so nothing token-shaped reaches web storage.
- */
-export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
-  let instance: BrowserProviderClient | undefined;
-  const provider = (): BrowserProviderClient => (instance ??= create());
-  const { current, listeners, endSession, accessToken, loadNextAccount } =
-    publishedSession(provider);
-
+/** Finishes a sign-in that returned to the page, then loads the session of the remembered account. */
+function sessionRestorer(
+  provider: () => BrowserProviderClient,
+  { accessToken, current }: Pick<ReturnType<typeof publishedSession>, 'accessToken' | 'current'>,
+): SignInClient['initialize'] {
   const isOutage = (cause: unknown): boolean =>
     cause instanceof OidcError && cause.retryable && provider().account?.() !== undefined;
 
@@ -121,20 +115,36 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     return current();
   };
 
+  return async () => {
+    try {
+      await provider().handleCallback();
+    } catch (cause) {
+      const isSignIn = !(cause instanceof OidcError && cause.code === 'refresh_failed');
+      return restore(isSignIn ? stoppedSignIn(cause) : undefined);
+    }
+    return restore();
+  };
+}
+
+/**
+ * Maps a browser client onto the app's sign-in client for the Expo web build.
+ * The browser client keeps the access token in memory and leaves refresh to an
+ * HttpOnly cookie or the vendor SDK, so nothing token-shaped reaches web storage.
+ */
+export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
+  let instance: BrowserProviderClient | undefined;
+  const provider = (): BrowserProviderClient => (instance ??= create());
+  const { current, listeners, endSession, accessToken, loadNextAccount } =
+    publishedSession(provider);
+
+  const initialize = sessionRestorer(provider, { accessToken, current });
+
   return {
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
     opensRegistration: () =>
       typeof window !== 'undefined' && provider().opensRegistration?.() === true,
-    initialize: async () => {
-      try {
-        await provider().handleCallback();
-      } catch (cause) {
-        const isSignIn = !(cause instanceof OidcError && cause.code === 'refresh_failed');
-        return restore(isSignIn ? stoppedSignIn(cause) : undefined);
-      }
-      return restore();
-    },
+    initialize,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
