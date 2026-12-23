@@ -21,6 +21,25 @@ def documents(path: Path) -> list[dict]:
 
 
 class TraefikServiceLbTest(unittest.TestCase):
+    def test_the_service_gives_servicelb_no_node_port_to_forward_to(self) -> None:
+        for overlay in sorted(PLATFORM.glob("overlays/*/components/traefik")):
+            with self.subTest(overlay=overlay.parents[1].name):
+                releases = [
+                    document["spec"]["values"]["service"]["spec"]
+                    for document in documents(overlay)
+                    if document["kind"] == "HelmRelease"
+                ]
+                self.assertEqual(
+                    releases,
+                    [
+                        {
+                            "type": "LoadBalancer",
+                            "externalTrafficPolicy": "Local",
+                            "allocateLoadBalancerNodePorts": False,
+                        }
+                    ],
+                )
+
     def test_every_overlay_denies_ingress_to_the_servicelb_pods_of_traefik(self) -> None:
         overlays = sorted(PLATFORM.glob("overlays/*/components/traefik"))
         self.assertTrue(overlays)
