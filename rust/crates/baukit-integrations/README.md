@@ -281,7 +281,7 @@ use baukit_integrations::token_renewal::{
 # struct Answer { status: u16, retry_after: Option<Duration>, body: Vec<u8> }
 # enum SendError { NotSent, NoAnswer }
 # async fn post_refresh_token(_token: &str) -> Result<Answer, SendError> { Err(SendError::NotSent) }
-# async fn call_provider(_token: Option<&str>) -> u16 { 200 }
+# async fn call_provider(_token: Option<&[u8]>) -> u16 { 200 }
 
 struct ExampleProvider;
 
