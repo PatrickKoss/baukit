@@ -191,7 +191,8 @@ reaches the svclb pod.
 
 kube-proxy does that only for the addresses in the Service status. Every other
 connection reaches the svclb pod: on a node without a Traefik pod, on another
-address of a node that has one, and on every node while its svclb pod restarts.
+address of a node that has one, and in a cluster of several nodes for a moment
+while a svclb pod restarts.
 The svclb pod forwards from its own pod address. Traefik would see a
 `10.42.x.x` client: an IP allowlist with the pod network would admit everybody,
 and all clients of that node would share one rate-limit bucket. Two settings
@@ -222,8 +223,8 @@ kubectl get nodes -o wide
 - **A node with a Traefik pod refuses on every address outside the status.** If any
   of these nodes has an external address (`EXTERNAL-IP`), the status lists only
   external addresses. The private network address of the same node then refuses,
-  and so does every Traefik node without an external address. A VPN address or a second network card is never in the
-  status by itself.
+  and so does every Traefik node without an external address. The address of a
+  VPN or of a second network card is never in the status by itself.
 - **Behind 1:1 NAT the status needs the address that arrives at the node.** That is
   usually the internal one. With the public address in `node-external-ip`, every
   request through the NAT is refused. Leave `node-external-ip` out there.

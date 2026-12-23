@@ -320,8 +320,8 @@ crates and packages your product uses.
     2. Move clients to an address in the status, or change what is in it with `node-external-ip`. The same section says
        how, and which two patches keep the old behavior if you need the `node-ip` address and another one together.
     3. Update. The policy works at once.
-    4. Remove the node ports that the Service still has. Without this, a restarted ServiceLB pod passes requests with
-       its own address for up to 2 seconds. A new cluster has no node ports, and you do not need this there:
+    4. Remove the node ports that the Service still has. Without this, a restarted ServiceLB pod can pass requests
+       with its own address for up to 2 seconds. A new cluster has no node ports, and you do not need this there:
 
        ```sh
        kubectl -n traefik patch svc traefik --type json \
