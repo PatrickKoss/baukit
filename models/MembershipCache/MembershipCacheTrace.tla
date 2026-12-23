@@ -16,7 +16,12 @@ TraceSchema ==
      DeliverEvent |-> [args |-> {"replica"}, state |-> {}],
      CachedRequest |-> [args |-> {"replica"}, state |-> {"role"}],
      StartRead |-> [args |-> {"replica"}, state |-> {"member"}, optional |-> {"role"}],
-     FinishRead |-> [args |-> {"replica"}, state |-> {"role"}]]
+     FinishRead |-> [args |-> {"replica"}, state |-> {"role"}],
+     ChangeOrganization |-> [args |-> {}, state |-> {"rev"}],
+     DeliverOrganization |-> [args |-> {"replica", "rev"}, state |-> {"row"}],
+     CachedSummary |-> [args |-> {"replica"}, state |-> {"rev"}],
+     StartSummary |-> [args |-> {"replica"}, state |-> {"rev"}],
+     FinishSummary |-> [args |-> {"replica"}, state |-> {"rev", "row"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -63,6 +68,35 @@ IsFinishRead ==
            stored == x.member /\ x.epoch = epoch[logline.args.replica]
        IN Logged(logline.state, "role", IF stored THEN x.role ELSE None)
 
+IsChangeOrganization ==
+    /\ IsEvent("ChangeOrganization")
+    /\ ChangeOrganization
+    /\ Logged(logline.state, "rev", orgRev')
+
+\* row is the revision of the stored summary after the line.
+IsDeliverOrganization ==
+    /\ IsEvent("DeliverOrganization")
+    /\ DeliverOrganization(logline.args.replica, logline.args.rev)
+    /\ Logged(logline.state, "row", row'.rev)
+
+IsCachedSummary ==
+    /\ IsEvent("CachedSummary")
+    /\ CachedSummary(logline.args.replica)
+    /\ Logged(logline.state, "rev", row.rev)
+
+IsStartSummary ==
+    /\ IsEvent("StartSummary")
+    /\ StartSummary(logline.args.replica)
+    /\ Logged(logline.state, "rev", sum'[logline.args.replica].rev)
+
+\* rev is the revision the caller got, 0 when it got none from this pull.
+IsFinishSummary ==
+    /\ IsEvent("FinishSummary")
+    /\ FinishSummary(logline.args.replica)
+    /\ Logged(logline.state, "row", row'.rev)
+    /\ LET r == logline.args.replica
+       IN Logged(logline.state, "rev", IF AnswersSummary(r) THEN sum[r].rev ELSE 0)
+
 \* An unlogged tick only matters while some replica holds a fresh entry: once
 \* every entry expired, more ticks change no guard, and a later FinishRead
 \* stores now + TTL either way. Without this bound a rejected trace explores
@@ -80,6 +114,11 @@ TraceNext ==
     \/ IsCachedRequest
     \/ IsStartRead
     \/ IsFinishRead
+    \/ IsChangeOrganization
+    \/ IsDeliverOrganization
+    \/ IsCachedSummary
+    \/ IsStartSummary
+    \/ IsFinishSummary
 
 TraceInit == Init /\ TraceCursorInit
 

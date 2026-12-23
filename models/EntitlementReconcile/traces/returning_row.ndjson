@@ -1,0 +1,12 @@
+{"v":1,"model":"EntitlementReconcile","seq":1,"clock":1,"node":"q1","event":"Pull","args":{"clock":0,"request":"q1"},"state":{"rev":1,"tier":"paid"}}
+{"v":1,"model":"EntitlementReconcile","seq":2,"clock":2,"node":"hub","event":"Activity","args":{},"state":{"active":false}}
+{"v":1,"model":"EntitlementReconcile","seq":3,"clock":3,"node":"d2","event":"Prepare","args":{"clock":0,"delivery":"d2","event":1},"state":{"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":4,"clock":4,"node":"d2","event":"Apply","args":{"delivery":"d2","event":1,"outcome":"applied"},"state":{"rev":1,"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":5,"clock":5,"node":"hub","event":"Activity","args":{},"state":{"active":true}}
+{"v":1,"model":"EntitlementReconcile","seq":6,"clock":6,"node":"hub","event":"HubChange","args":{"tier":"paid"},"state":{"rev":2}}
+{"v":1,"model":"EntitlementReconcile","seq":7,"clock":7,"node":"d1","event":"Prepare","args":{"clock":0,"delivery":"d1","event":2},"state":{"rev":2,"tier":"paid"}}
+{"v":1,"model":"EntitlementReconcile","seq":8,"clock":8,"node":"hub","event":"Activity","args":{},"state":{"active":false}}
+{"v":1,"model":"EntitlementReconcile","seq":9,"clock":9,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":1,"tier":"contested"}}
+{"v":1,"model":"EntitlementReconcile","seq":10,"clock":10,"node":"q1","event":"Pull","args":{"clock":0,"request":"q1"},"state":{"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":11,"clock":11,"node":"q1","event":"Store","args":{"request":"q1"},"state":{"rev":1,"tier":"free"}}
+{"v":1,"model":"EntitlementReconcile","seq":12,"clock":12,"node":"d1","event":"Apply","args":{"delivery":"d1","event":2,"outcome":"applied"},"state":{"rev":2,"tier":"contested"}}
