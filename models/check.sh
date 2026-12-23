@@ -3,13 +3,15 @@
 #   models/<Name>/<Name>.cfg          must pass (fixed design)
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
 #   models/<Name>/<Name>_*_fixed.cfg  must pass (more fixed-design settings)
+# TLC's exit status has to agree with its output, so a run that crashes or cannot
+# parse a spec is neither a pass nor a violation.
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
 # lib/ (shared trace modules), smoke/ (the trace-check smoke spec) and tools/
 # (the trace batch runner) hold no models; models/trace-check.sh runs the trace specs.
 # Independent configs run concurrently within a bounded thread budget
 # (BAUKIT_GATE_WORKERS, else TLC_WORKERS, else 4), respecting TLC_WORKERS as
 # the per-JVM worker cap. Each run uses its own -metadir and java.io.tmpdir.
-# Usage: models/check.sh [Name ...]
+# Usage: models/check.sh [Name | Name/Config.cfg ...]
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
@@ -40,27 +42,42 @@ if [ "$tlc_cap" -gt "$budget" ]; then
     tlc_cap=$budget
 fi
 
+safety_violation=12
+liveness_violation=13
+
 tab=$(printf '\t')
 scratch=$(mktemp -d)
+# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and each child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+stop_file="$scratch/stop"
 worker_pids=''
-child_pid=''
+ended_pid=''
 
+write_stop_file() {
+    echo stopping >"$stop_file" || true
+}
+exit_if_stopping() {
+    [ ! -e "$stop_file" ] || exit 143
+}
+stop_last_child() {
+    if [ "${!:-}" != "$ended_pid" ]; then
+        kill "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
+        ended_pid=$!
+    fi
+}
 cleanup() {
     trap '' HUP INT TERM
-    if [ -n "$child_pid" ]; then
-        kill "$child_pid" 2>/dev/null || true
-        wait "$child_pid" 2>/dev/null || true
-        child_pid=''
-    fi
-    if [ -n "$worker_pids" ]; then
-        for pid in $worker_pids; do
-            kill "$pid" 2>/dev/null || true
-        done
-        for pid in $worker_pids; do
-            wait "$pid" 2>/dev/null || true
-        done
-        worker_pids=''
-    fi
+    write_stop_file
+    for pid in $worker_pids; do
+        kill "$pid" 2>/dev/null || true
+    done
+    stop_last_child
+    for pid in $worker_pids; do
+        wait "$pid" 2>/dev/null || true
+    done
+    worker_pids=''
     rm -rf "$scratch"
 }
 cleanup_and_exit() {
@@ -87,14 +104,19 @@ tlc() {
     # share the directory delete each other's modules.
     mkdir -p "$tmp_dir"
     (
+        exit_if_stopping
         cd "$dir"
         exec java "$@" -XX:+UseParallelGC "-Djava.io.tmpdir=$tmp_dir" -cp "$jar" tlc2.TLC \
-            -workers "$tlc_workers" -deadlock -cleanup -metadir "$state_dir" \
+            -workers "$tlc_workers" -deadlock -cleanup -noGenerateSpecTE -metadir "$state_dir" \
             -config "$cfg" "$spec.tla"
     ) >"$log" 2>&1 &
-    child_pid=$!
-    wait "$child_pid" || true
-    child_pid=''
+    tlc_status=0
+    wait "$!" || tlc_status=$?
+    ended_pid=$!
+}
+
+violation_status() {
+    [ "$1" -eq "$safety_violation" ] || [ "$1" -eq "$liveness_violation" ]
 }
 
 summary() {
@@ -113,23 +135,23 @@ run_job() {
         tlc "$idx" "$root/$spec" "$spec" "$cfg" "$slot_workers" -Xmx2g
     fi
     if [ "$expect" = pass ]; then
-        if grep -q 'No error has been found' "$log"; then
+        if [ "$tlc_status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
             printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
             printf 'pass\n' >"$scratch/job-$idx.status"
         else
             {
-                printf 'FAIL  %s/%s expected pass: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                printf 'FAIL  %s/%s expected pass: %s(TLC exited %s)\n' "$spec" "$cfg" "$(summary "$log")" "$tlc_status"
                 tail -n 40 "$log"
             } >"$out"
             printf 'fail\n' >"$scratch/job-$idx.status"
         fi
     else
-        if grep -qE 'is violated|was violated|were violated' "$log"; then
+        if violation_status "$tlc_status" && grep -qE 'is violated|was violated|were violated' "$log"; then
             printf 'ok    %s/%s (expected violation): %s\n' "$spec" "$cfg" "$(summary "$log")" >"$out"
             printf 'pass\n' >"$scratch/job-$idx.status"
         else
             {
-                printf 'FAIL  %s/%s expected violation: %s\n' "$spec" "$cfg" "$(summary "$log")"
+                printf 'FAIL  %s/%s expected violation: %s(TLC exited %s)\n' "$spec" "$cfg" "$(summary "$log")" "$tlc_status"
                 tail -n 40 "$log"
             } >"$out"
             printf 'fail\n' >"$scratch/job-$idx.status"
@@ -140,8 +162,9 @@ run_job() {
 run_worker() {
     slot_workers=$1
     trap - EXIT
-    child_pid=''
-    trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' HUP INT TERM
+    ended_pid=${!:-}
+    trap 'trap "" HUP INT TERM; write_stop_file; stop_last_child; exit 143' HUP INT TERM
+    exit_if_stopping
     for idx in $queue_ids; do
         # uutils mkdir before 0.11 (Ubuntu 26.04) can return 0 on a concurrent EEXIST;
         # noclobber uses O_EXCL directly in the shell
@@ -191,7 +214,27 @@ if [ "$#" -eq 0 ]; then
     done
 fi
 
+enqueue_config() {
+    spec=${1%%/*}
+    cfg=${1#*/}
+    if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$cfg" ]; then
+        printf 'FAIL  %s: missing %s.tla or %s\n' "$1" "$spec" "$cfg"
+        failures=$((failures + 1))
+        return
+    fi
+    case $cfg in
+        *_current.cfg) enqueue_run "$spec" "$cfg" violation ;;
+        *) enqueue_run "$spec" "$cfg" pass ;;
+    esac
+}
+
 for spec in "$@"; do
+    case $spec in
+        */*)
+            enqueue_config "$spec"
+            continue
+            ;;
+    esac
     if [ ! -f "$root/$spec/$spec.tla" ] || [ ! -f "$root/$spec/$spec.cfg" ]; then
         printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$spec" "$spec" "$spec"
         failures=$((failures + 1))
@@ -204,6 +247,7 @@ for spec in "$@"; do
 done
 
 for spec in "$@"; do
+    case $spec in */*) continue ;; esac
     for cfg in "$root/$spec/$spec"*_current.cfg; do
         [ ! -f "$cfg" ] || enqueue_run "$spec" "$(basename "$cfg")" violation
     done
@@ -247,6 +291,7 @@ if [ "$total_jobs" -gt 0 ]; then
         for pid in $worker_pids; do
             wait "$pid" || true
         done
+        ended_pid=$!
         worker_pids=''
     fi
 fi

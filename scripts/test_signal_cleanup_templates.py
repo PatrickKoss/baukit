@@ -6,11 +6,13 @@ import re
 import shutil
 import unittest
 
+from fork_stops import needs_a_preloaded_library
 from signal_sandbox import (
     ROOT,
     Sandbox,
     Script,
     assert_cleaned_up,
+    assert_cleaned_up_at_each_fork,
     assert_names_of_its_own,
     program,
 )
@@ -45,6 +47,48 @@ def quality_gate(sandbox: Sandbox) -> list[str]:
     return ["sh", script, "--test-postgres"]
 
 
+STRICT_MANIFEST = """[quality]
+profile = "strict"
+critical_paths = ["e2e/tests/start.spec.ts"]
+webkit_repeats = 3
+[dependencies.baukit]
+source = "path"
+path = "rust"
+"""
+FAKE_COUNTS = "import sys\nsys.exit(sys.argv[1] == 'find-covered')\n"
+FAKE_FUZZ_OR_KANI = """#!/bin/sh
+case "$2 ${3:-}" in
+  "fuzz list") printf 'alpha\\nbeta\\n' ;;
+  "fuzz run" | "-p "*) exec waited-for ;;
+esac
+"""
+
+
+def quality_gate_step(step: str) -> Script:
+    def run_step(sandbox: Sandbox) -> list[str]:
+        shell, script, _ = quality_gate(sandbox)
+        program(sandbox.root / "baukit.toml", STRICT_MANIFEST)
+        program(sandbox.root / "scripts/gate_counts.py", FAKE_COUNTS)
+        program(sandbox.root / "backend/Cargo.lock", "")
+        program(sandbox.root / "backend/fuzz/Cargo.toml", "")
+        program(sandbox.root / "backend/crates/app/src/lib.rs", "#[cfg(kani)]\n")
+        program(sandbox.root / "web/e2e/tests/start.spec.ts", "")
+        version = re.search(r"^kani_version=(\S+)$", (sandbox.root / script).read_text(), re.M)
+        assert version
+        program(sandbox.root / f".tools/kani-{version[1]}/bin/cargo-kani", "")
+        sandbox.fake("cargo", FAKE_FUZZ_OR_KANI)
+        sandbox.fake("rustc", "#!/bin/sh\necho 'host: x86_64-unknown-linux-gnu'\n")
+        sandbox.fake("corepack", "#!/bin/sh\nexec waited-for\n")
+        sandbox.environment |= {
+            "BAUKIT_GATE_RUN_ID": "run",
+            "BAUKIT_E2E_NETWORK_ISOLATION": "0",
+            "BAUKIT_FUZZ_JOBS": "2",
+        }
+        return [shell, script, "--step", step]
+
+    return run_step
+
+
 def keycloak_theme(sandbox: Sandbox) -> list[str]:
     script = "scripts/test-keycloak-theme-patches.sh"
     names = {"context.app_name": "product", "context.login_theme": "product"}
@@ -56,6 +100,16 @@ def keycloak_theme(sandbox: Sandbox) -> list[str]:
         "KEYCLOAK_TEST_PASSWORD": "test",
     }
     return ["sh", script]
+
+
+def keycloak_theme_with_a_slow_start(sandbox: Sandbox) -> list[str]:
+    command = keycloak_theme(sandbox)
+    docker = sandbox.programs / "docker"
+    starts = 'compose\\ *" up "*) '
+    text = docker.read_text()
+    assert starts in text
+    docker.write_text(text.replace(starts, f"{starts}echo $$ >> processes; /bin/sleep 2; "))
+    return command
 
 
 def backend_image_smoke(sandbox: Sandbox) -> list[str]:
@@ -124,6 +178,10 @@ SCRIPTS: dict[str, Script] = {
     "make e2e-ios": end_to_end_recipe("ios"),
     "models-inductive.sh": models_inductive,
 }
+LONG_STEPS = {
+    f"quality-gate.sh --step {step}": quality_gate_step(step)
+    for step in ("fuzz", "kani", "webkit-repeats")
+}
 NAMES_OF_THEIR_OWN = (
     "quality-gate.sh",
     "backend-image-smoke.sh",
@@ -135,6 +193,18 @@ NAMES_OF_THEIR_OWN = (
 class SignalCleanupTest(unittest.TestCase):
     def test_a_signal_at_any_command_leaves_nothing(self) -> None:
         assert_cleaned_up(self, SCRIPTS)
+
+    @needs_a_preloaded_library
+    def test_a_signal_right_after_any_fork_leaves_nothing(self) -> None:
+        assert_cleaned_up_at_each_fork(
+            self,
+            {"test-keycloak-theme-patches.sh": keycloak_theme_with_a_slow_start},
+            own_status=1,
+        )
+
+    @needs_a_preloaded_library
+    def test_a_signal_right_after_any_fork_ends_a_long_step(self) -> None:
+        assert_cleaned_up_at_each_fork(self, LONG_STEPS, hang=True)
 
     def test_a_container_or_project_name_has_a_random_part(self) -> None:
         assert_names_of_its_own(self, {name: SCRIPTS[name] for name in NAMES_OF_THEIR_OWN})

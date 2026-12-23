@@ -9,7 +9,9 @@ ignores:
   - "**/baukit-test/**"
   - "**/*-test-support/**"
   - "**/*_test.rs"
+  - "**/*_tests.rs"
   - "**/tests.rs"
+  - "**/tests_*.rs"
 rule:
   not:
     inside:

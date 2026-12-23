@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Changed
 
 - An outage of the key set logs one error line per key fetch, or per minute and cause, with `baukit_auth::VerificationFailureLog`. The single request logs at debug.

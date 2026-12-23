@@ -1819,8 +1819,10 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 521 baukit-check.toml
-# Settings for `baukit check`. Limits may only go down.
+=== 1738 baukit-check.toml
+# Settings for `baukit check`. Limits may only go down. Every key and its default:
+# https://github.com/PatrickKoss/baukit/blob/main/docs/guide/check-settings.md
+# Lines that start with `#` and no space are examples. Remove the `#` to use one.
 
 [file_size]
 rust-max-lines = 1000
@@ -1844,9 +1846,39 @@ nosec = 0
 shellcheck-disable = 0
 nolint = 0
 
+# A doc may have 400 lines. A higher limit needs the reason next to it.
+#[docs]
+#max-lines = 600
+#max-lines-reason = "The API reference is one long page."
+
+# A `docs` finding that is false for this product. A waiver needs a reason and fails once it is unused.
+#[[docs.waivers]]
+#path = "docs/api/events.md"
+#kind = "unindexed"
+#reason = "Read by the event schema generator, not by people."
+
+# How many entries of `models/protocols.toml` may have no model. A higher number needs
+# `max-without-model-reason` next to it.
+[protocols]
+max-without-model = 0
+
+# `report` prints the findings of a check as notes. Only a person may lower a level.
+#level = "report"
+#level-reason = "First run after the upgrade, the findings are in issue 42."
+
+# A rule can have its own level.
+#[protocols.rules]
+#proto-ts-weblock = { level = "enforce" }
+
+# Accepts one finding that is false.
+#[[protocols.waivers]]
+#rule = "proto-sql-lease"
+#table = "seats"
+#reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
+
 === 553 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -1872,7 +1904,7 @@ pwa = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1891,7 +1923,7 @@ consumers = ["generated/openapi.d.ts"]
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 1141 data-inventory.toml
+=== 1792 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -1905,6 +1937,21 @@ data_subjects = "people using snapshot-app"
 [purposes.service]
 description = "Store and return the items a user saves."
 store = "app-functionality"
+
+[purposes.diagnostics]
+description = "Find and fix errors in the app."
+store = "diagnostics"
+
+# `linked` is true because the access log keeps the client address and time for as long as the report.
+# Write false only when no log or table you keep can lead from a report to the person who sent it.
+[reports.client-errors]
+purpose = "diagnostics"
+description = "The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server."
+data = ["crash", "diagnostics"]
+linked = true
+optional = false
+retention = "14 days in the server logs"
+legal_basis = "Art. 6(1)(f) GDPR"
 
 [store]
 account_deletion_url = { testing = "", production = "" }
@@ -1945,9 +1992,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2119,7 +2166,7 @@ change.>
 |---|---|---|---|
 | | | | |
 
-=== 2701 docs/observability-lint.md
+=== 2832 docs/observability-lint.md
 # Observability metric-name lint
 
 Dashboards, alerts, and recording rules reference metric names as strings.
@@ -2145,7 +2192,8 @@ like this:
 ```text
 # One product metric per line. Baukit's own metric names are always allowed.
 snapshot_app_items_created_total
-# "histogram" also allows the _bucket, _count, and _sum series.
+# "histogram" also allows the _bucket, _count, and _sum series. Give the metric its buckets with
+# TelemetryBuilder::histogram_buckets, otherwise `baukit check observability` fails on this line.
 snapshot_app_items_request_duration_seconds histogram
 ```
 
@@ -2172,7 +2220,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -2751,7 +2799,7 @@ export default (context: ConfigContext): ExpoConfig =>
     ? baseConfig(context)
     : withBuildVariant(baseConfig(context), buildVariant, {});
 
-=== 963 mobile/docs/store-checklist.md
+=== 1099 mobile/docs/store-checklist.md
 # Store checklist
 
 Work through this list before the first App Store or Google Play submission and again when
@@ -2773,6 +2821,8 @@ Work through this list before the first App Store or Google Play submission and 
 ## Both stores
 
 - [ ] `data-inventory.toml` has no `example.com` value left.
+- [ ] `[reports.client-errors].linked` in `data-inventory.toml` is `true`, or no log or table can lead from a
+      report to a person.
 - [ ] `[store].tracking` is true if an SDK tracks users across apps.
 - [ ] The listing has a privacy policy URL, an age rating and screenshots.
 
@@ -2919,23 +2969,23 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.3",
-    "@baukit/analytics-core": "0.51.3",
-    "@baukit/api-runtime": "0.51.3",
-    "@baukit/data-contracts": "0.51.3",
-    "@baukit/navigation": "0.51.3",
-    "@baukit/ui-tokens": "0.51.3",
-    "@baukit/data-contracts-expo-sqlite": "0.51.3",
-    "@baukit/localization-core": "0.51.3",
-    "@baukit/preferences-core": "0.51.3",
-    "@baukit/analytics-posthog-native": "0.51.3",
-    "@baukit/purchases-core": "0.51.3",
-    "@baukit/purchases-revenuecat": "0.51.3",
-    "@baukit/telemetry-native": "0.51.3",
-    "@baukit/async": "0.51.3",
-    "@baukit/type-guards": "0.51.3",
-    "@baukit/flags-core": "0.51.3",
-    "@baukit/pwa-web": "0.51.3",
+    "@baukit/a11y-core": "0.51.4",
+    "@baukit/analytics-core": "0.51.4",
+    "@baukit/api-runtime": "0.51.4",
+    "@baukit/data-contracts": "0.51.4",
+    "@baukit/navigation": "0.51.4",
+    "@baukit/ui-tokens": "0.51.4",
+    "@baukit/data-contracts-expo-sqlite": "0.51.4",
+    "@baukit/localization-core": "0.51.4",
+    "@baukit/preferences-core": "0.51.4",
+    "@baukit/analytics-posthog-native": "0.51.4",
+    "@baukit/purchases-core": "0.51.4",
+    "@baukit/purchases-revenuecat": "0.51.4",
+    "@baukit/telemetry-native": "0.51.4",
+    "@baukit/async": "0.51.4",
+    "@baukit/type-guards": "0.51.4",
+    "@baukit/flags-core": "0.51.4",
+    "@baukit/pwa-web": "0.51.4",
     "@expo/metro-runtime": "57.0.18",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
@@ -2962,8 +3012,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.3",
-    "@baukit/eslint-config": "0.51.3",
+    "@baukit/csp": "0.51.4",
+    "@baukit/eslint-config": "0.51.4",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -3163,7 +3213,7 @@ peerDependencyRules:
     'eslint-plugin-jsx-a11y>eslint': '10'
     'eslint-plugin-react-native-a11y>eslint': '10'
 
-=== 831 mobile/privacy-manifest.json
+=== 1445 mobile/privacy-manifest.json
 {
   "NSPrivacyAccessedAPITypes": [
     {
@@ -3194,7 +3244,24 @@ peerDependencyRules:
       ]
     }
   ],
-  "NSPrivacyCollectedDataTypes": [],
+  "NSPrivacyCollectedDataTypes": [
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    },
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    }
+  ],
   "NSPrivacyTracking": false,
   "NSPrivacyTrackingDomains": []
 }
@@ -3986,14 +4053,15 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 2692 mobile/scripts/qa/android-session.py
+=== 2913 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
 Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
 
 SESSION_FILE holds the pid of the session, which owns the device leases and the host lock.
 PIDS_FILE holds the processes in charge of the emulators: the script that starts or stops them, and
-in between the emulators themselves. Removes SESSION_FILE and exits 0 once the user is gone:
+in between the emulators themselves. The word "command" before the script's pid says that it still
+starts or stops them, which is no idle time. Removes SESSION_FILE and exits 0 once the user is gone:
 
 - the terminal of the start closed, or without a terminal, no QA command touched SESSION_FILE for
   IDLE_SECONDS
@@ -4012,6 +4080,7 @@ from pathlib import Path
 SUPERSEDED = 1
 USAGE_ERROR = 2
 ARGUMENTS = 3
+COMMAND = "command"
 POLL_SECONDS = 0.5
 
 
@@ -4041,12 +4110,15 @@ def terminal_shell() -> int | None:
 
 
 def user_gone(session: Session) -> bool:
-    pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
+    in_charge = session.pids.read_text(encoding="utf-8").split()
+    pids = [int(pid) for pid in in_charge if pid != COMMAND]
     running = running_processes()
     if pids and running.isdisjoint(pids):
         return True
     if session.terminal_shell is not None:
         return session.terminal_shell not in running
+    if COMMAND in in_charge:
+        return False
     return time.time() - session.file.stat().st_mtime > session.idle_seconds
 
 
@@ -4219,13 +4291,13 @@ services:
       timeout: 2s
       retries: 15
 
-=== 1409 mobile/scripts/qa/install-maestro.sh
+=== 1428 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
 
-maestro_version=2.13.0
-maestro_sha256=ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+maestro_version=2.14.0
+maestro_sha256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
 install_dir="${MAESTRO_DIR:-$HOME/.maestro}"
 
 case "${1:-install}" in
@@ -4254,7 +4326,7 @@ trap clean_up EXIT
 trap 'clean_up_and_exit 129' HUP
 trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
-curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
 [[ "$actual_sha256" == "$maestro_sha256" ]] || {
@@ -5371,6 +5443,71 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
+=== 1920 mobile/src/api-base-url.test.ts
+const mockExtra: { apiBaseUrl?: string } = {};
+jest.mock('expo-constants', () => ({ expoConfig: { extra: mockExtra } }));
+
+const ORIGIN = 'https://app.example.test';
+const DEVELOPMENT_API = 'http://localhost:8080';
+
+function loadApiBaseUrl(build: {
+  readonly os: 'android' | 'web';
+  readonly development: boolean;
+  readonly configured?: string;
+}): string {
+  Object.defineProperty(globalThis, '__DEV__', { configurable: true, value: build.development });
+  if (build.configured !== undefined) mockExtra.apiBaseUrl = build.configured;
+  let loaded = '';
+  jest.isolateModules(() => {
+    const native = jest.requireActual<typeof import('react-native')>('react-native');
+    jest.replaceProperty(native.Platform, 'OS', build.os);
+    loaded = jest.requireActual<typeof import('./api-base-url')>('./api-base-url').apiBaseUrl;
+  });
+  return loaded;
+}
+
+beforeEach(() => {
+  delete mockExtra.apiBaseUrl;
+  Object.defineProperty(window, 'location', { configurable: true, value: { origin: ORIGIN } });
+});
+afterAll(() => {
+  Object.defineProperty(globalThis, '__DEV__', { configurable: true, value: true });
+});
+
+it.each(['web', 'android'] as const)('takes the configured API on %s', (os) => {
+  const configured = 'https://api.example.test';
+  expect(loadApiBaseUrl({ os, development: false, configured })).toBe(configured);
+});
+
+it.each(['web', 'android'] as const)('takes the local API in development on %s', (os) => {
+  expect(loadApiBaseUrl({ os, development: true })).toBe(DEVELOPMENT_API);
+});
+
+it('has no API in a native production build without a configured one', () => {
+  expect(loadApiBaseUrl({ os: 'android', development: false })).toBe('');
+});
+
+it.each([undefined, ''])('takes its own origin in a web export with the API %p', (configured) => {
+  const build = { os: 'web', development: false } as const;
+  expect(loadApiBaseUrl(configured === undefined ? build : { ...build, configured })).toBe(ORIGIN);
+});
+
+=== 654 mobile/src/api-base-url.ts
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
+const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
+const buildBaseUrl =
+  typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
+
+/**
+ * The API of this build. Development falls back to the local API, and a web export to its own origin.
+ * A native production build without `EXPO_PUBLIC_API_URL` has no API and fails when it starts.
+ */
+export const apiBaseUrl: string =
+  buildBaseUrl === '' && Platform.OS === 'web' ? window.location.origin : buildBaseUrl;
+
 === 515 mobile/src/api-status.ts
 import { useSyncExternalStore } from 'react';
 
@@ -5388,13 +5525,13 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 1888 mobile/src/api.ts
-import Constants from 'expo-constants';
+=== 1672 mobile/src/api.ts
 import * as Network from 'expo-network';
 import { OriginCooldown, createApiRuntime, trackNetworkConnectivity } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
 
+import { apiBaseUrl } from './api-base-url';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { createAppTelemetry } from './telemetry';
 
@@ -5402,10 +5539,6 @@ export interface Item {
   readonly id: string;
   readonly name: string;
 }
-
-const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
-const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
-const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
 /** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
@@ -5416,10 +5549,10 @@ const connectivity = trackNetworkConnectivity(Network, () => {
   apiCooldown.reconnected();
 });
 
-export const telemetry = createAppTelemetry(baseUrl);
+export const telemetry = createAppTelemetry(apiBaseUrl);
 
 const api = createApiRuntime({
-  baseUrl,
+  baseUrl: apiBaseUrl,
   traceparentProvider: telemetry.traceparentProvider,
   cooldown: apiCooldown,
   environment: __DEV__ ? 'development' : 'production',
@@ -5441,6 +5574,106 @@ function parseItems(value: unknown): readonly Item[] {
 function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
+
+=== 3314 mobile/src/app-shell-sync.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+import { InMemoryRecordStore } from '@baukit/data-contracts';
+import { Text } from 'react-native';
+
+import type { AppPreferenceRecord } from './app-preferences';
+
+const mockSetConsent = jest.fn();
+let mockRecords: InMemoryRecordStore<AppPreferenceRecord>;
+
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ setConsent: mockSetConsent }),
+}));
+jest.mock('./app-status', () => ({
+  ApiUnavailableBanner: () => null,
+  ThemedErrorBoundary: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./purchases', () => ({ purchaseFlow: () => ({ signOut: () => Promise.resolve() }) }));
+jest.mock('@baukit/purchases-core/react', () => ({
+  PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./localization/i18n', () => ({
+  initializeI18n: jest.fn(() => Promise.resolve()),
+  supportedLocales: ['en', 'de'],
+}));
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
+}));
+jest.mock('./record-store', () => ({
+  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+}));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
+
+import { AppShell, useAppPreferences } from './app-shell';
+import { initializeI18n } from './localization/i18n';
+
+const stored: AppPreferenceRecord = {
+  id: 'device',
+  language: 'en',
+  mode: 'light',
+  primary: 'plum',
+  secondary: 'green',
+  analytics_consent: 'granted',
+};
+const synced: AppPreferenceRecord = {
+  ...stored,
+  language: 'de',
+  mode: 'dark',
+  analytics_consent: 'denied',
+};
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+
+function Shown() {
+  const { language, mode, analyticsConsent } = useAppPreferences().preferences;
+  return <Text>{[language, mode, analyticsConsent].join(' ')}</Text>;
+}
+
+function shell(syncRevision: number) {
+  return (
+    <AppShell syncRevision={syncRevision} telemetry={telemetry}>
+      <Shown />
+    </AppShell>
+  );
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  mockRecords = new InMemoryRecordStore<AppPreferenceRecord>();
+  await mockRecords.put(stored);
+});
+
+it.each([
+  { change: 'rises', before: 1, after: 2 },
+  { change: 'starts again at 0', before: 5, after: 0 },
+])('shows and applies synced preferences when the revision $change', async ({ before, after }) => {
+  const view = await render(shell(before));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
+
+  await mockRecords.put(synced);
+  await view.rerender(shell(after));
+
+  expect(await screen.findByText('de dark denied')).toBeTruthy();
+  expect(initializeI18n).toHaveBeenLastCalledWith('de');
+  expect(mockSetConsent).toHaveBeenLastCalledWith('denied');
+});
+
+it('keeps the shown preferences and reports the error when the read fails', async () => {
+  const view = await render(shell(1));
+  expect(await screen.findByText('en light granted')).toBeTruthy();
+  const failure = new Error('the database is locked');
+  jest.spyOn(mockRecords, 'get').mockRejectedValueOnce(failure);
+
+  await act(async () => {
+    await view.rerender(shell(2));
+  });
+
+  expect(screen.getByText('en light granted')).toBeTruthy();
+  expect(telemetry.captureError).toHaveBeenCalledWith(failure);
+});
 
 === 3077 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -6405,7 +6638,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 2182 mobile/src/settings/analytics-choice.tsx
+=== 2330 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -6417,11 +6650,19 @@ import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
-  const { consent, loading = false, notice, refresh, setConsent } = useAnalyticsConsent();
+  const {
+    consent,
+    loading = false,
+    notice,
+    onDevice = false,
+    refresh,
+    setConsent,
+  } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
+  const deviceSaveFailed = onDevice && notice === 'not_saved';
   const text = { color: theme.color.muted, lineHeight: 21 };
   return (
     <View style={styles.content}>
@@ -6429,7 +6670,7 @@ export function AnalyticsChoice(): ReactElement {
       {unread ? null : (
         <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
       )}
-      {notice === undefined ? null : (
+      {notice === undefined || deviceSaveFailed ? null : (
         <Text accessibilityLiveRegion="polite" style={text}>
           {t(`analytics.notice.${notice}`)}
         </Text>
@@ -6437,7 +6678,7 @@ export function AnalyticsChoice(): ReactElement {
       {notice === 'not_saved' && refresh !== undefined ? (
         <ActionButton label={t('analytics.checkAgain')} onPress={refresh} secondary />
       ) : null}
-      {saving.state.status === 'failed' ? (
+      {deviceSaveFailed || saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={[text, { color: theme.color.error }]}>
           {t('saveFailed')}
         </Text>
@@ -7119,6 +7360,101 @@ export const tokens = {
 
 export type Tokens = typeof tokens;
 
+=== 3462 mobile/src/unsaved-choice.test.tsx
+import type { ReactElement } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import type { ConsentState } from '@baukit/analytics-core';
+import { InMemoryRecordStore } from '@baukit/data-contracts';
+
+import type { AppPreferenceRecord } from './app-preferences';
+
+let mockRecords: InMemoryRecordStore<AppPreferenceRecord>;
+
+jest.mock('./analytics', () => ({
+  loadAnalytics: () => Promise.resolve({ setConsent: jest.fn(), capture: jest.fn() }),
+}));
+jest.mock('./api', () => ({ listItems: () => Promise.resolve([]) }));
+jest.mock('./app-status', () => ({
+  ApiUnavailableBanner: () => null,
+  ThemedErrorBoundary: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('./purchases', () => ({ purchaseFlow: () => ({ signOut: () => Promise.resolve() }) }));
+jest.mock('@baukit/purchases-core/react', () => ({
+  PurchasesProvider: ({ children }: { readonly children: unknown }) => children,
+}));
+jest.mock('expo-router', () => ({
+  ...jest.requireActual<typeof import('expo-router')>('expo-router'),
+  useFocusEffect: () => undefined,
+}));
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: () => Promise.resolve({ closeAsync: () => Promise.resolve() }),
+}));
+jest.mock('./record-store', () => ({
+  createAppPreferenceRecordStore: () => Promise.resolve(mockRecords),
+}));
+jest.mock('./screen-marker', () => ({ ScreenMarker: () => null }));
+
+import TodayScreen from '../app/(tabs)/index';
+import { AppShell } from './app-shell';
+import { defaultAppearance } from './settings/appearance';
+import { SettingsScreen } from './settings/settings-screen';
+
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+const ON = 'Usage analytics is on.';
+const OFF = 'Usage analytics is off.';
+const NOT_SAVED = 'Could not save your choice. Try again.';
+
+async function open(page: ReactElement, saved: ConsentState): Promise<void> {
+  mockRecords = new InMemoryRecordStore<AppPreferenceRecord>();
+  await mockRecords.put({
+    ...defaultAppearance,
+    id: 'device',
+    language: 'en',
+    analytics_consent: saved,
+  });
+  await render(<AppShell telemetry={telemetry}>{page}</AppShell>);
+  await screen.findByText('Usage analytics');
+}
+
+async function press(name: 'Allow' | 'Deny'): Promise<void> {
+  await fireEvent.press(screen.getByRole('button', { name }));
+}
+
+function failNextSave(): void {
+  jest.spyOn(mockRecords, 'put').mockRejectedValueOnce(new Error('the database is full'));
+}
+
+it('says in the settings that analytics is off while a refusal is not saved', async () => {
+  await open(<SettingsScreen />, 'granted');
+  failNextSave();
+
+  await press('Deny');
+  expect(await screen.findAllByText(NOT_SAVED)).toHaveLength(1);
+  expect(screen.getByText(OFF)).toBeOnTheScreen();
+  expect(screen.queryByText(ON)).toBeNull();
+  expect(screen.queryByText(/server/u)).toBeNull();
+
+  await press('Deny');
+  expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  expect(screen.getByText(OFF)).toBeOnTheScreen();
+});
+
+it.each(['Allow', 'Deny'] as const)(
+  'keeps the first choice on the start screen when saving %s fails',
+  async (choice) => {
+    await open(<TodayScreen />, 'unknown');
+    failNextSave();
+
+    await press(choice);
+    expect(await screen.findAllByText(NOT_SAVED)).toHaveLength(1);
+    expect(screen.queryByText(ON)).toBeNull();
+
+    await press(choice);
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+    expect(screen.queryByText('Usage analytics')).toBeNull();
+  },
+);
+
 === 575 mobile/stryker.config.json
 {
   "testRunner": "jest",
@@ -7161,81 +7497,6 @@ export type Tokens = typeof tokens;
   ],
   "exclude": ["expo-env.d.ts"]
 }
-
-=== 3816 models/README.md
-# TLA+ protocol models
-
-A model describes a protocol of this product that spans transactions, processes or devices and
-retries, where a unit test sees only one interleaving. TLC checks every interleaving of a small
-instance. `docs/threat-model.md` lists the candidate protocols.
-
-Baukit already checks the protocols of the crates this product uses (job leases, sync pull, erasure,
-suite delivery) in its own gate, so this directory holds only protocols the product adds. The
-`baukit-model` agent skill walks through writing one.
-
-## Models
-
-| Model | Code | Threat model rows | Paired code-level test |
-|---|---|---|---|
-
-Add one row per model directory.
-
-## Naming convention
-
-`baukit models check` and `baukit models trace` find files by name, so keep to these names.
-
-| Path | What it is | Verdict TLC must give |
-|---|---|---|
-| `<Name>/<Name>.tla` | the model | |
-| `<Name>/<Name>.cfg` | the fixed design | no error |
-| `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
-| `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
-| `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
-| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
-| `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
-| `<Name>/traces/*.ndjson` | golden traces | accepted |
-| `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
-| `<Name>/traces/*_invalid_at_<N>.ndjson` | golden traces with a schema error | invalid at line N |
-
-Other `.cfg` files are kept for reference and not run. Each config uses small constants so TLC
-finishes in seconds.
-
-## Running
-
-```sh
-baukit models check                # every model; does nothing while this README is alone here
-baukit models check Payment        # one model
-baukit models trace                # golden traces
-baukit models trace --collect .traces
-baukit models verify               # event names, paired tests, their traces and the golden traces
-baukit models verify --mutants     # the bug each paired test declares must be rejected
-```
-
-Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
-writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
-
-```toml
-[[paired]]
-model = "Payment"
-command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "integration", "payment_trace", "--", "--include-ignored"]
-mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
-```
-
-`docs/guide/cli.md` in baukit describes every key.
-
-The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
-`$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
-A model may also declare an inductive invariant, `IndInv ==`, next to `CInit` (the constants),
-`IndInit` (every typed state that satisfies `IndInv`), `Safety` and `IndInitIsEmpty` (a predicate
-some `IndInit` state violates). `scripts/models-inductive.sh` describes each.
-TLC checks only the small instance, while Apalache proves for any state that `IndInv` holds after
-`Init`, survives every `Next` step and implies `Safety`. `sh scripts/models-inductive.sh` runs those
-checks for each model that declares `IndInv` and does nothing otherwise. On first use it
-downloads the Apalache 0.63.0 jar, checked by sha256, into `.tools/bin` and needs Java 17 or
-later. `APALACHE_JAR` points it at another jar.
-
-`BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
-not copy them here.
 
 === 732 osv-scanner.toml
 # Add an [[IgnoredVulns]] entry only for an advisory without a fix, with an ignoreUntil date at most
@@ -7555,149 +7816,6 @@ class ResolvedLockTest(unittest.TestCase):
             )
             keep = osv_resolved_lock.resolved_packages(root / "Cargo.toml")
             self.assertEqual(keep, {("probe", "0.1.0")})
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-=== 1262 scripts/process_runner.py
-import shutil
-import subprocess
-
-
-def start_process(command: list[str], **options) -> subprocess.Popen:
-    executable = shutil.which(command[0])
-    if executable is None:
-        raise SystemExit(f"{command[0]} is not on PATH")
-    argv = [executable, *command[1:]]
-    return subprocess.Popen(argv, **options)  # noqa: S603 -- fixed program resolved by shutil.which, argv list, no shell
-
-
-def run_process(
-    command: list[str], *, check: bool = False, **options
-) -> subprocess.CompletedProcess:
-    stdin_data = options.pop("input", None)
-    timeout = options.pop("timeout", None)
-    if stdin_data is not None:
-        options["stdin"] = subprocess.PIPE
-    if options.pop("capture_output", False):
-        options["stdout"] = subprocess.PIPE
-        options["stderr"] = subprocess.PIPE
-    with start_process(command, **options) as process:
-        try:
-            stdout, stderr = process.communicate(stdin_data, timeout=timeout)
-        except BaseException:
-            process.kill()
-            raise
-        returncode = process.poll()
-    if check and returncode:
-        raise subprocess.CalledProcessError(returncode, process.args, output=stdout, stderr=stderr)
-    return subprocess.CompletedProcess(process.args, returncode, stdout, stderr)
-
-=== 3709 scripts/process_runner.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import subprocess
-import sys
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-SCRIPT = Path(__file__).with_name("process_runner.py")
-SPEC = importlib.util.spec_from_file_location("process_runner", SCRIPT)
-if SPEC is None or SPEC.loader is None:
-    raise RuntimeError(f"cannot load {SCRIPT}")
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
-run_process = MODULE.run_process
-start_process = MODULE.start_process
-
-SLEEP_SECONDS = 60
-TIMEOUT_SECONDS = 0.5
-FAILURE_CODE = 3
-
-
-def python(code: str) -> list[str]:
-    return [sys.executable, "-c", code]
-
-
-class RunProcessTest(unittest.TestCase):
-    def test_returns_the_completed_process(self) -> None:
-        completed = run_process(python("pass"))
-
-        self.assertEqual(completed.returncode, 0)
-        self.assertIsNone(completed.stdout)
-
-    def test_check_raises_on_a_failing_exit(self) -> None:
-        code = f"raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True)
-
-        self.assertEqual(raised.exception.returncode, FAILURE_CODE)
-
-    def test_a_failing_exit_is_returned_without_check(self) -> None:
-        completed = run_process(python(f"raise SystemExit({FAILURE_CODE})"))
-
-        self.assertEqual(completed.returncode, FAILURE_CODE)
-
-    def test_capture_output_with_text_returns_strings(self) -> None:
-        code = "import sys; print('out'); print('err', file=sys.stderr)"
-
-        completed = run_process(python(code), capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "out\n")
-        self.assertEqual(completed.stderr, "err\n")
-
-    def test_check_carries_the_captured_output(self) -> None:
-        code = f"print('boom'); raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True, capture_output=True, text=True)
-
-        self.assertEqual(raised.exception.output, "boom\n")
-
-    def test_input_reaches_stdin(self) -> None:
-        code = "import sys; print(sys.stdin.read().upper(), end='')"
-
-        completed = run_process(python(code), input="hello", capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "HELLO")
-
-    def test_timeout_kills_the_child_and_raises(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_process(python(code), timeout=TIMEOUT_SECONDS)
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit) as raised:
-            run_process(["baukit-no-such-executable"])
-
-        self.assertEqual(str(raised.exception), "baukit-no-such-executable is not on PATH")
-
-
-class StartProcessTest(unittest.TestCase):
-    def test_returns_a_live_popen(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        process = start_process(python(code))
-        try:
-            self.assertIsInstance(process, subprocess.Popen)
-            self.assertIsNone(process.poll())
-        finally:
-            process.kill()
-            process.wait()
-
-    def test_passes_options_to_popen(self) -> None:
-        process = start_process(python("print('piped')"), stdout=subprocess.PIPE, text=True)
-        with process:
-            self.assertEqual(process.communicate()[0], "piped\n")
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit):
-            start_process(["baukit-no-such-executable"])
 
 
 if __name__ == "__main__":

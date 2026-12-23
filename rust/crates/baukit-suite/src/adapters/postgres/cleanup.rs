@@ -1,6 +1,7 @@
-use super::{lock_owner, storage};
+use super::{invalid, lock_owner, outbox::enqueue_revoke, storage};
 use crate::domain::*;
 use crate::ports::*;
+use baukit_jobs::PostgresJobStore;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
@@ -8,6 +9,7 @@ use uuid::Uuid;
 /// Runs one cleanup pass unless another replica holds the cleanup lock.
 pub(super) async fn cleanup_in_transaction(
     tx: &mut sqlx::PgConnection,
+    jobs: &PostgresJobStore,
     now: Timestamp,
 ) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
     let acquired: bool = sqlx::query_scalar(
@@ -28,7 +30,8 @@ pub(super) async fn cleanup_in_transaction(
     .await
     .map_err(storage)?;
     let (requests, codes) = delete_expired_requests(tx, now, &owners).await?;
-    let (revoked_links, unused_links) = delete_expired_links(tx, now, &owners).await?;
+    let revoked_links = delete_revoked_links(tx, now, &owners).await?;
+    let unused_links = revoke_unused_links(tx, jobs, now, &owners).await?;
     let terminal_jobs = delete_terminal_jobs(tx, now, &links).await?;
     Ok(SuiteCleanupOutcome {
         requests,
@@ -45,7 +48,7 @@ fn replayable_since(now: Timestamp) -> Timestamp {
     now - SignedDuration::from_hours(24 * i64::from(SUITE_MAX_REPLAY_DAYS))
 }
 
-/// Locks and returns every owner with rows the cleanup pass may delete.
+/// Locks and returns every owner with rows the cleanup pass may change.
 async fn lock_cleanup_owners(
     tx: &mut sqlx::PgConnection,
     now: Timestamp,
@@ -54,7 +57,7 @@ async fn lock_cleanup_owners(
         r#"SELECT user_id FROM suite_link_requests WHERE expires_at<$1
         UNION SELECT user_id FROM suite_link_codes WHERE expires_at<$1
         UNION SELECT user_id FROM suite_links WHERE (status='revoked' AND revoked_at<$2)
-            OR (created_at<$3 AND last_delivery_at IS NULL AND last_received_at IS NULL
+            OR (status<>'revoked' AND created_at<$3 AND last_delivery_at IS NULL AND last_received_at IS NULL
                 AND (last_withheld_at IS NULL OR last_withheld_at<$6))
         UNION SELECT l.user_id FROM suite_links l WHERE
             EXISTS(SELECT 1 FROM job_outbox j WHERE j.payload->>'link_id'=l.id::text
@@ -102,55 +105,62 @@ async fn delete_expired_requests(
     Ok((requests, codes))
 }
 
-/// Deletes long-revoked and never-used links with their jobs, returning both link counts.
-async fn delete_expired_links(
+/// Deletes links revoked more than 30 days ago with their jobs and returns their count.
+async fn delete_revoked_links(
     tx: &mut sqlx::PgConnection,
     now: Timestamp,
     owners: &[Uuid],
-) -> Result<(u64, u64), SuiteStoreError> {
-    let expired_links: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT id FROM suite_links WHERE user_id=ANY($3) AND ((status='revoked' AND revoked_at<$1)
-         OR (created_at<$2 AND last_delivery_at IS NULL AND last_received_at IS NULL
-             AND (last_withheld_at IS NULL OR last_withheld_at<$4)))
+) -> Result<u64, SuiteStoreError> {
+    let expired: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT id FROM suite_links WHERE user_id=ANY($2) AND status='revoked' AND revoked_at<$1
          ORDER BY id FOR UPDATE"#,
     )
     .bind((now - SignedDuration::from_hours(24 * 30)).to_sqlx())
-    .bind((now - SignedDuration::from_hours(24 * 7)).to_sqlx())
     .bind(owners)
-    .bind(replayable_since(now).to_sqlx())
     .fetch_all(&mut *tx)
     .await
     .map_err(storage)?;
-    let ids: Vec<String> = expired_links.into_iter().map(|id| id.to_string()).collect();
+    let ids: Vec<String> = expired.iter().map(Uuid::to_string).collect();
     sqlx::query(r#"DELETE FROM job_outbox WHERE job_type=ANY($2) AND payload->>'link_id'=ANY($1)"#)
         .bind(&ids)
         .bind(SUITE_JOB_TYPES.as_slice())
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-    let revoked_links = sqlx::query(
-        r#"DELETE FROM suite_links WHERE status='revoked' AND revoked_at<$1 AND id::text=ANY($2)"#,
+    Ok(sqlx::query("DELETE FROM suite_links WHERE id=ANY($1)")
+        .bind(&expired)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?
+        .rows_affected())
+}
+
+/// Revokes links that were never used, enqueues the revoke that tells the peer, and returns their
+/// count.
+async fn revoke_unused_links(
+    tx: &mut sqlx::PgConnection,
+    jobs: &PostgresJobStore,
+    now: Timestamp,
+    owners: &[Uuid],
+) -> Result<u64, SuiteStoreError> {
+    let unused: Vec<Uuid> = sqlx::query_scalar(
+        r#"UPDATE suite_links SET status='revoked', revoked_at=$1, updated_at=$1
+        WHERE user_id=ANY($3) AND status<>'revoked' AND created_at<$2
+        AND last_delivery_at IS NULL AND last_received_at IS NULL
+        AND (last_withheld_at IS NULL OR last_withheld_at<$4)
+        RETURNING id"#,
     )
-    .bind((now - SignedDuration::from_hours(24 * 30)).to_sqlx())
-    .bind(&ids)
-    .execute(&mut *tx)
-    .await
-    .map_err(storage)?
-    .rows_affected();
-    let unused_links = sqlx::query(
-        r#"DELETE FROM suite_links WHERE created_at<$1
-        AND last_delivery_at IS NULL
-        AND last_received_at IS NULL
-        AND (last_withheld_at IS NULL OR last_withheld_at<$3) AND id::text=ANY($2)"#,
-    )
+    .bind(now.to_sqlx())
     .bind((now - SignedDuration::from_hours(24 * 7)).to_sqlx())
-    .bind(&ids)
+    .bind(owners)
     .bind(replayable_since(now).to_sqlx())
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await
-    .map_err(storage)?
-    .rows_affected();
-    Ok((revoked_links, unused_links))
+    .map_err(storage)?;
+    for id in &unused {
+        enqueue_revoke(jobs, tx, *id, now).await?;
+    }
+    u64::try_from(unused.len()).map_err(invalid)
 }
 
 /// Deletes finished suite jobs past retention for the given links or for links that no longer exist.

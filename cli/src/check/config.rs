@@ -3,6 +3,11 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use super::{
+    comments::SuppressionKind, exceptions::Settings, login_theme::LoginThemeSection,
+    models::ModelsSection, overflow::OverflowSection, protocols::ProtocolsSection,
+};
+
 pub const CONFIG_FILE: &str = "baukit-check.toml";
 pub const DEFAULT_RUST_MAX_LINES: usize = 1000;
 pub const DEFAULT_TS_MAX_LINES: usize = 500;
@@ -22,11 +27,19 @@ pub struct CheckConfig {
     #[serde(default)]
     pub docs: DocsConfig,
     #[serde(default)]
+    pub models: Settings<ModelsSection>,
+    #[serde(default)]
     pub mutants: MutantsConfig,
     #[serde(default)]
     pub maintenance: MaintenanceConfig,
     #[serde(default)]
     pub patterns: PatternsConfig,
+    #[serde(default)]
+    pub protocols: Settings<ProtocolsSection>,
+    #[serde(default)]
+    pub overflow: Settings<OverflowSection>,
+    #[serde(default, rename = "login-theme")]
+    pub login_theme: Settings<LoginThemeSection>,
     #[serde(default)]
     pub security: SecurityConfig,
 }
@@ -56,9 +69,9 @@ pub struct MaintenanceConfig {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PatternsConfig {
     /// Directory names under `backend/crates/` that hold adapters, such as a bank or protocol
-    /// client. `rust-ambient-time-rng` skips them. Each must exist.
+    /// client, each with the reason. `rust-ambient-time-rng` skips them. Each must match a finding.
     #[serde(default)]
-    pub adapter_crates: Vec<String>,
+    pub adapter_crates: BTreeMap<String, String>,
     /// Tables whose rows have no owner, each with the reason. `rust-sql-unscoped-by-id` skips
     /// queries on them. Each must match a query.
     #[serde(default)]
@@ -80,6 +93,8 @@ pub struct MutantsConfig {
 pub struct DocsConfig {
     /// The most lines a doc may have. A longer one needs a `length` waiver.
     pub max_lines: usize,
+    /// Why `max_lines` is above its default. Without it the default applies.
+    pub max_lines_reason: Option<String>,
     pub waivers: Vec<DocsWaiver>,
 }
 
@@ -87,6 +102,7 @@ impl Default for DocsConfig {
     fn default() -> Self {
         Self {
             max_lines: DEFAULT_MAX_DOC_LINES,
+            max_lines_reason: None,
             waivers: Vec::new(),
         }
     }
@@ -181,7 +197,7 @@ const fn default_ts_max_lines() -> usize {
 #[serde(deny_unknown_fields)]
 pub struct SuppressionsConfig {
     #[serde(default)]
-    pub max: BTreeMap<String, usize>,
+    pub max: BTreeMap<SuppressionKind, usize>,
 }
 
 /// Where a product keeps its dashboards, Prometheus rules and metric-emitting source.
@@ -312,6 +328,21 @@ mod tests {
         let config = CheckConfig::load(root.path())?;
         assert_eq!(config.policy.sibling_values, ["suite"]);
         assert_eq!(config.policy.non_tenant_namespaces, ["devices"]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_suppression_kind_is_rejected_with_the_known_ones() -> Result<()> {
+        let error = toml::from_str::<CheckConfig>("[suppressions.max]\nrust-alow = 2\n")
+            .err()
+            .context("expected an error")?;
+        assert!(error.message().contains("`rust-alow`"), "{error}");
+        for kind in SuppressionKind::ALL {
+            let key = kind.key();
+            assert!(error.message().contains(&format!("`{key}`")), "{error}");
+            let config: CheckConfig = toml::from_str(&format!("[suppressions.max]\n{key} = 2\n"))?;
+            assert_eq!(config.suppressions.max.get(&kind), Some(&2));
+        }
         Ok(())
     }
 

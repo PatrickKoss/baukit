@@ -1,8 +1,12 @@
 #![cfg(feature = "delivery")]
 use axum::{Router, http::StatusCode, routing::post};
+use baukit_egress::EGRESS_DESTINATION_INFO;
 use baukit_suite::adapters::peer::ReqwestSuitePeerClient;
+use baukit_suite::config::SuiteConfig;
 use baukit_suite::domain::*;
 use baukit_suite::ports::{SuitePeerClient, SuitePeerError, SuiteSignedCall};
+use baukit_telemetry::metrics;
+use metrics_util::debugging::DebuggingRecorder;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -100,5 +104,32 @@ async fn a_dead_peer_gets_at_most_the_breaker_threshold_across_links() -> TestRe
         }),
         DeliveryAction::Deferred { .. }
     ));
+    Ok(())
+}
+
+#[test]
+fn a_client_from_the_config_names_the_configured_peers() -> TestResult {
+    let config: SuiteConfig = serde_json::from_value(serde_json::json!({
+        "peers": {
+            "beta": { "api_url": "https://beta.example/api" },
+            "gamma": { "api_url": "https://gamma.example" },
+            "delta": {},
+        },
+    }))?;
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || ReqwestSuitePeerClient::from_config(&config))?;
+
+    let mut hosts: Vec<String> = snapshotter
+        .snapshot()
+        .into_vec()
+        .iter()
+        .filter(|(key, ..)| key.key().name() == EGRESS_DESTINATION_INFO)
+        .flat_map(|(key, ..)| key.key().labels())
+        .filter(|label| label.key() == "server_address")
+        .map(|label| label.value().to_owned())
+        .collect();
+    hosts.sort();
+    assert_eq!(hosts, ["beta.example", "gamma.example"]);
     Ok(())
 }

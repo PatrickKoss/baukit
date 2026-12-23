@@ -146,7 +146,9 @@ export function fakeBrowser(fetch: typeof globalThis.fetch): Browser {
           sessionStorage,
           currentUrl: () => currentUrl,
           navigate: (url) => navigations.push(url),
-          replaceUrl: () => undefined,
+          replaceUrl: (url) => {
+            currentUrl = url;
+          },
           now: () => now,
           ...(coordinated && waits ? { locks } : {}),
           ...(coordinated ? { openChannel: hub.open } : {}),

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use baukit_runtime::ShutdownToken;
+use baukit_runtime::{ShutdownToken, join_failure};
 use tokio::{
     task::{JoinError, JoinSet},
     time::Instant,
@@ -56,6 +56,11 @@ pub trait JobHandler: Send + Sync + 'static {
     }
 
     /// Handles one claimed job.
+    ///
+    /// A panic here ends only this attempt. The runner records it like a retryable error with the
+    /// text `panicked`, also while the worker shuts down. The handler serves the next jobs, so a
+    /// handler that a panic can leave unusable, for example with a poisoned lock, returns
+    /// [`JobError::stopping_worker`] when it finds itself in that state.
     ///
     /// The future is dropped on timeout or durable cancellation before the runner
     /// records the outcome, unless [`Self::finishes_despite_cancellation`] keeps it running.
@@ -354,19 +359,22 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
     /// [`WorkerConfig::release_reserve`] before the [`ShutdownToken`] deadline,
     /// then drops the handlers still running and releases their jobs to pending
     /// without consuming an attempt. A retryable failure returned during drain
-    /// is released the same way. A handler error built with
+    /// is released the same way. A panic of the handler never ends the run, see
+    /// [`JobHandler::handle`]. A handler error built with
     /// [`JobError::stopping_worker`] starts the same drain once its attempt
     /// is recorded, and `run` then returns `Ok(())`.
     ///
     /// # Errors
     ///
-    /// [`RunnerError::Task`] when a claim or attempt task panics or is aborted, and
+    /// [`RunnerError::Task`] when a claim task panics, the runner's own code in an attempt task
+    /// panics or either task is aborted, and
     /// [`RunnerError::InvalidConfig`] when a retry deadline overflows the timestamp range.
     pub async fn run(self, shutdown: ShutdownToken) -> Result<(), RunnerError> {
         let context = Arc::new(AttemptContext {
             clock: self.clock.clone(),
             store: Arc::clone(&self.store),
             handler: Arc::clone(&self.handler),
+            job_types: self.handler.job_types(),
             config: self.config.clone(),
             drain: CancellationToken::new(),
             release_now: CancellationToken::new(),
@@ -604,7 +612,10 @@ async fn release_late_claim<H, S: JobStore, C: Clock>(
         None | Some(Ok(Ok(None))) => {}
         Some(Ok(Err(error))) => tracing::warn!(%error, "claim in flight at shutdown failed"),
         Some(Err(error)) => {
-            tracing::error!(%error, "claim task in flight at shutdown failed");
+            tracing::error!(
+                ended = join_failure(&error),
+                "claim task in flight at shutdown failed"
+            );
         }
     }
 }

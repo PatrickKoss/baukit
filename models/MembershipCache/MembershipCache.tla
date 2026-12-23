@@ -2,6 +2,7 @@
 \* M-08: organization membership cached per replica.
 \* Guards: rust/crates/baukit-suite/src/platform/plan_organization.rs
 \* Mutant: models/MembershipCache/MembershipCache.tla: `(Design # "fixed" \/ x.epoch = epoch[r])` -> `(Design # "fixed" \/ TRUE)`
+\* Omits: rust/crates/baukit-suite/src/platform/plan_organization.rs::evict_organization (an organization update evicts every member, and the model has one member)
 \* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* Organization membership cached per replica, a hub that removes members or
    changes their role, and optional event delivery. See README.md for the

@@ -1064,7 +1064,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 70
       },
@@ -1093,6 +1093,53 @@
         }
       ],
       "title": "Failed runtime assertions (1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 70
+      },
+      "id": 75,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (service, file, line) (increase(panics_total{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[1h]))",
+          "legendFormat": "{{service}} {{file}}:{{line}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Panics by source line (1h)",
       "type": "timeseries"
     },
     {
@@ -1763,7 +1810,7 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 113
       },
@@ -1793,6 +1840,52 @@
       ],
       "title": "Circuit openings (1h)",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "The hosts each outbound client is configured for. user-chosen stands for a client whose hosts the operator did not list, such as webhooks. other stands for hosts past the first 20 of one client.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 113
+      },
+      "id": 74,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "max by (destination, server_address) (egress_destination_info{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"})",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "__auto",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Configured outbound hosts",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            }
+          }
+        }
+      ],
+      "type": "table"
     },
     {
       "collapsed": false,
@@ -2359,6 +2452,7 @@
           "targets": [
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (tool, le) (rate(mcp_tool_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{tool}}",
               "range": true,
@@ -2408,6 +2502,7 @@
           "targets": [
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (service, le) (rate(mcp_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{service}} request",
               "range": true,
@@ -2415,6 +2510,7 @@
             },
             {
               "editorMode": "code",
+              "exemplar": true,
               "expr": "histogram_quantile(0.95, sum by (service, le) (rate(mcp_authentication_policy_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
               "legendFormat": "{{service}} token check",
               "range": true,

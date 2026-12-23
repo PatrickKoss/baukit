@@ -46,7 +46,7 @@ max by (destination) (egress_circuit_state{service="<service>", environment="<en
   by setting `status = 'pending', attempts = 0, failure_reason = NULL, last_error = NULL` on them.
 - A permanent error such as a revoked peer or a rejected payload: fix the cause first. Requeued
   rows fail again otherwise.
-- A handler bug: roll back the worker image, then requeue.
+- A handler bug, which includes every job whose `last_error` is `panicked`: roll back the worker image, then requeue.
 
 ## Escalation
 

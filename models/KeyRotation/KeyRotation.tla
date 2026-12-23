@@ -4,7 +4,8 @@
 \* Guards: rust/crates/baukit-credential-vault/src/managed/rotation.rs
 \* Guards: rust/crates/baukit-credential-vault/src/managed/postgres.rs
 \* Guards: rust/crates/baukit-credential-vault/migrations/0001_baukit_data_keys.sql
-\* Mutant: models/KeyRotation/KeyRotation.tla: `![Active] = "retiring", ![plan.key] = "active"` -> `![plan.key] = "active"`
+\* Mutant: models/KeyRotation/KeyRotation.tla: `![Active] = "retiring", ![plan.key] = "active"` -> `![plan.key] = "active"` with KeyRotation_cache_only_fixed
+\* Omits: rust/crates/baukit-credential-vault/src/managed/postgres.rs::rewrap (wrapping by the root key changes neither the version nor the state of a key)
 \* Synced: affe4bf3f6a2a058296e6002684932057dbfc2b7
 (* One key ring, instances that cache its keys, a rotation loop that any
    instance runs under the ring's row lock, writers that pause between

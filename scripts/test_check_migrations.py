@@ -93,6 +93,62 @@ class ReleasedFilesTest(unittest.TestCase):
         self.assertIn("v0.10.0", error)
 
 
+class AddNewTest(unittest.TestCase):
+    PLAN = check_migrations.Plan([{"name": "jobs"}, {"name": "sync"}], frozenset(), "")
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name, "head")
+        self.release = Path(directory.name, "release")
+
+    def migration(self, root: Path, crate: str, name: str, sql: str) -> Path:
+        path = root / "rust" / "crates" / crate / "migrations" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(sql)
+        return path
+
+    def in_both(self, crate: str, name: str, sql: str) -> Path:
+        self.migration(self.root, crate, name, sql)
+        return self.migration(self.release, crate, name, sql)
+
+    def add_new(self) -> list[str]:
+        return check_migrations.add_new(self.PLAN, self.release, self.root)
+
+    def test_new_files_end_up_in_the_last_released_file(self) -> None:
+        first = self.in_both("jobs", "0001_a.sql", "SELECT 1;\n")
+        last = self.in_both("jobs", "0002_b.sql", "SELECT 2;\n")
+        other = self.in_both("sync", "0001_a.sql", "SELECT 9;\n")
+        self.migration(self.root, "jobs", "0004_d.sql", "SELECT 4;\n")
+        self.migration(self.root, "jobs", "0003_c.sql", "SELECT 3;\n")
+        self.assertEqual(
+            self.add_new(),
+            [
+                "rust/crates/jobs/migrations/0003_c.sql",
+                "rust/crates/jobs/migrations/0004_d.sql",
+            ],
+        )
+        statements = [line for line in last.read_text().splitlines() if line.startswith("SELECT")]
+        self.assertEqual(statements, ["SELECT 2;", "SELECT 3;", "SELECT 4;"])
+        self.assertEqual(first.read_text(), "SELECT 1;\n")
+        self.assertEqual(other.read_text(), "SELECT 9;\n")
+
+    def test_the_joined_file_runs_in_one_transaction(self) -> None:
+        last = self.in_both(
+            "jobs", "0001_a.sql", "-- no-transaction\nCREATE INDEX CONCURRENTLY a ON t (a);\n"
+        )
+        self.migration(self.root, "jobs", "0002_b.sql", "drop index concurrently a;\n")
+        self.add_new()
+        self.assertIn("CREATE INDEX a ON t (a);", last.read_text())
+        self.assertIn("drop index a;", last.read_text())
+
+    def test_a_release_without_the_crate_or_without_new_files_stays_as_it_is(self) -> None:
+        released = self.in_both("jobs", "0001_a.sql", "CREATE INDEX CONCURRENTLY a ON t (a);\n")
+        self.migration(self.root, "sync", "0001_a.sql", "SELECT 1;\n")
+        self.assertEqual(self.add_new(), [])
+        self.assertEqual(released.read_text(), "CREATE INDEX CONCURRENTLY a ON t (a);\n")
+
+
 class StoppedStepTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()

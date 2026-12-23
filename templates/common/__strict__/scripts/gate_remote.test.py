@@ -318,6 +318,7 @@ class RemoteGateCase(unittest.TestCase):
             start_new_session=True,
             env={
                 "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.home),
                 "XDG_CACHE_HOME": str(self.root / "cache"),
                 "PYTHONPATH": os.pathsep.join(sys.path),
@@ -1005,6 +1006,18 @@ class CacheTests(RemoteGateCase):
         self.assertIn("rust-tests passed on builder, second", self.passing_run())
 
 
+class LastHostTests(RemoteGateCase):
+    def test_a_step_goes_back_to_the_host_that_ran_it_last(self):
+        second = self.host("second")
+        self.hosts_file("second")
+        self.passing_run("--no-cache")
+        self.assertEqual(self.ran(second), ["install", "rust-tests"])
+        self.hosts_file("builder", "second")
+        output = self.passing_run("--no-cache")
+        self.assertRegex(output, r"rust-tests passed on second in \d+ s")
+        self.assertEqual(self.ran(self.root / "hosts/builder"), [])
+
+
 class ShardTests(RemoteGateCase):
     def setUp(self):
         super().setUp()
@@ -1101,7 +1114,7 @@ class SettingsTests(unittest.TestCase):
             "KEYS_JSON",
             "OPENAI_APIKEY",
             "DB_PASSWORD",
-            "SENTRY_DSN",
+            "REPORTS_DSN",
             "DATABASE_URL",
             "AWS_CREDENTIALS",
             "PRIVATE_PEM",

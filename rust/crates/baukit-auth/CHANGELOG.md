@@ -4,6 +4,12 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `tests/adapter_vs_fake.rs` holds `InMemoryApiTokenStore` equal to `PostgresApiTokenStore` with an active token limit on generated command streams.
+
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - `erase_subject_browser_sessions`, which "sign out everywhere" and data-subject erasure call, could leave a session alive when a refresh or login of the same subject ran at the same moment. Every session request now holds an advisory lock on its subject, and the erasure waits for these locks and deletes what the requests stored. It can take as long as one IdP request. A refresh that comes later answers `401`. During a rolling update an instance of an older release still races, so the fix holds once every instance runs this release.
@@ -27,6 +33,7 @@ All notable changes to `baukit-auth` are documented here.
 - A sign-in whose browser still has the cookie of a previous session fails with `503` when it cannot read that session because of a database error. Before, it could sign in and leave the previous session alive.
 - A batch of `purges(pool)` fails when the database does not answer for 5 minutes, and its connection closes. Before, a connection that the network dropped could stop the maintenance run until the process restarted.
 - A commit that went through although the database reported an error no longer ends the session.
+- Two refreshes with the same cookie at the same moment no longer end the session when one of them is held up in the backend, for example because it waits for a connection of a full pool, and the browser uses the new cookie meanwhile. An old cookie ends the session only when its request arrived after a newer cookie was used. A request that arrived earlier answers `503` with `Retry-After`, gets no token, and the next request with that cookie ends the session. A request that is held up in the network before it reaches the backend still counts from its arrival.
 - Each refresh makes one more commit. No migration is needed. Instances of older releases ignore the reservation, so the fix holds once every instance runs this release.
 
 ### Changed

@@ -107,6 +107,23 @@ describe('C-06 properties', () => {
       ),
     );
   });
+
+  it('two clocks that run at the same time under the web lock never issue one timestamp twice', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom(0, 1), { minLength: 2, maxLength: CLOCK_STEPS }),
+        async (order) => {
+          const storage = new MemoryStorage();
+          const clocks = [
+            await HybridLogicalClock.open('device-a', storage, () => 1_000),
+            await HybridLogicalClock.open('device-a', storage, () => 1_000),
+          ];
+          const issued = await Promise.all(order.map(async (index) => clocks[index]?.now()));
+          expect(new Set(issued).size).toBe(order.length);
+        },
+      ),
+    );
+  });
 });
 
 const EDITS = 4;

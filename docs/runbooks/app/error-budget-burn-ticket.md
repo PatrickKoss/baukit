@@ -3,7 +3,7 @@
 ## Meaning
 
 The 5xx ratio of one service has burned its 99.9% error budget faster than 1x in both the 1d and the
-3d window, for an hour, with at least 100 requests in the 3d window. At this rate the 30-day budget is
+3d window, for an hour, with at least 100 requests and 25 failures in the 3d window. At this rate the 30-day budget is
 gone before the month ends. The fast and slow burn alerts miss this: the leak is too small to page.
 
 ## Impact

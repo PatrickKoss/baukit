@@ -72,7 +72,8 @@ class RenovatePresetTests(unittest.TestCase):
                     self.assertIsNone(UNSUPPORTED.search(pattern))
 
     def test_every_tool_version_has_exactly_one_manager(self):
-        tools = tomllib.loads((ROOT / "deploy/tools.toml").read_text())["tools"]
+        manifest = tomllib.loads((ROOT / "deploy/tools.toml").read_text())
+        tools = manifest["tools"] | manifest.get("cli-tools", {})
         found: list[tuple[str, str]] = []
         for custom in PRESET["customManagers"]:
             for name, groups in matches(custom):

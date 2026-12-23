@@ -1,0 +1,128 @@
+id: proto-ts-weblock
+snapshots:
+  "async function take() { await navigator.locks.request(\"session\", run); }\n":
+    labels:
+    - source: navigator.locks.request("session", run)
+      style: primary
+      start: 30
+      end: 69
+    - source: request
+      style: secondary
+      start: 46
+      end: 53
+    - source: navigator.locks
+      style: secondary
+      start: 30
+      end: 45
+    - source: navigator.locks.request
+      style: secondary
+      start: 30
+      end: 53
+    - source: take
+      style: secondary
+      start: 15
+      end: 19
+    - source: async function take() { await navigator.locks.request("session", run); }
+      style: secondary
+      start: 0
+      end: 72
+  "await navigator.locks.request(\"session\", run);\n":
+    labels:
+    - source: navigator.locks.request("session", run)
+      style: primary
+      start: 6
+      end: 45
+    - source: request
+      style: secondary
+      start: 22
+      end: 29
+    - source: navigator.locks
+      style: secondary
+      start: 6
+      end: 21
+    - source: navigator.locks.request
+      style: secondary
+      start: 6
+      end: 29
+  "class Clock { async #serialized(run) { return this.#locks?.request(\"clock\", run); } }\n":
+    labels:
+    - source: this.#locks?.request("clock", run)
+      style: primary
+      start: 46
+      end: 80
+    - source: request
+      style: secondary
+      start: 59
+      end: 66
+    - source: this.#locks
+      style: secondary
+      start: 46
+      end: 57
+    - source: this.#locks?.request
+      style: secondary
+      start: 46
+      end: 66
+    - source: "#serialized"
+      style: secondary
+      start: 20
+      end: 31
+    - source: "async #serialized(run) { return this.#locks?.request(\"clock\", run); }"
+      style: secondary
+      start: 14
+      end: 83
+  "class Turns { async take() { await this.locks.request(\"session\", { signal }, run); } }\n":
+    labels:
+    - source: this.locks.request("session", { signal }, run)
+      style: primary
+      start: 35
+      end: 81
+    - source: request
+      style: secondary
+      start: 46
+      end: 53
+    - source: this.locks
+      style: secondary
+      start: 35
+      end: 45
+    - source: this.locks.request
+      style: secondary
+      start: 35
+      end: 53
+    - source: take
+      style: secondary
+      start: 20
+      end: 24
+    - source: async take() { await this.locks.request("session", { signal }, run); }
+      style: secondary
+      start: 14
+      end: 84
+  "const refresh = async () => { await locks.request(\"refresh\", () => run()); };\n":
+    labels:
+    - source: locks.request("refresh", () => run())
+      style: primary
+      start: 36
+      end: 73
+    - source: request
+      style: secondary
+      start: 42
+      end: 49
+    - source: locks
+      style: secondary
+      start: 36
+      end: 41
+    - source: locks.request
+      style: secondary
+      start: 36
+      end: 49
+    - source: refresh
+      style: secondary
+      start: 6
+      end: 13
+    - source: async () => { await locks.request("refresh", () => run()); }
+      style: secondary
+      start: 16
+      end: 76
+    - source: refresh = async () => { await locks.request("refresh", () => run()); }
+      style: secondary
+      start: 6
+      end: 76

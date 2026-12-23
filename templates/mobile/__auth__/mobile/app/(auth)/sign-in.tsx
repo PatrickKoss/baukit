@@ -2,22 +2,21 @@ import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-{% if context.pwa and not context.web %}import { useGlobalSearchParams } from 'expo-router';
-{% endif %}
+
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
-{% if context.pwa and not context.web %}import { rememberSignInReturn } from '../../src/sign-in-return';
-{% endif %}import { productScreenStyles } from '../../src/screen-styles';
+import { productScreenStyles } from '../../src/screen-styles';
 import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
-
+{% if context.pwa and not context.web %}import { rememberSignInReturn, useReturnTo } from '../../src/web-sign-in-return';
+{% endif %}
 export default function SignInScreen(): ReactElement {
   const auth = useAuth();
   const { t } = useTranslation('settings');
   const insets = useSafeAreaInsets();
   const { mode, theme } = useTheme();
-{% if context.pwa and not context.web %}  const { returnTo } = useGlobalSearchParams();
+{% if context.pwa and not context.web %}  const readReturnTo = useReturnTo();
 {% endif %}  const styles = productScreenStyles(theme);
   return (
     <View style={[styles.safeArea, { paddingTop: insets.top }]} testID="sign-in-screen">
@@ -48,7 +47,7 @@ export default function SignInScreen(): ReactElement {
             disabled={!auth.ready}
             label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
 {% if context.pwa and not context.web %}            onPress={() => {
-              rememberSignInReturn(returnTo);
+              rememberSignInReturn(readReturnTo());
               void auth.signIn(mode);
             }}
 {% else %}            onPress={() => void auth.signIn(mode)}

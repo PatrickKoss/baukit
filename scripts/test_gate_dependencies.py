@@ -15,7 +15,18 @@ from pathlib import Path, PurePosixPath
 from process_runner import run_process
 from test_gate_template import REPOSITORY, load_module
 
-INCLUDE = re.compile(r"include_(?:str|bytes|dir)!\s*\(\s*\"([^\"]+)\"")
+# The other alternatives consume comments and literals, so an include inside one is no match.
+RUST_TOKEN = re.compile(
+    r"""
+    include_(?:str|bytes|dir)!\s*\(\s*"(?P<include>[^"]+)"
+    | //[^\n]*
+    | /\*.*?\*/
+    | (?<!\w)[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)
+    | "(?:\\.|[^"\\])*"
+    | '(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^'\\])'
+    """,
+    re.S | re.X,
+)
 MANIFEST_FLAG = re.compile(r"--manifest-path\s+(\S*Cargo\.toml)")
 STEP_FUNCTION = re.compile(r"^step_(\w+)\(\)\s*\{\n(.*?)^\}", re.M | re.S)
 ONE_LINE_STEP = re.compile(r"^step_(\w+)\(\)\s*\{(.*)\}\s*$", re.M)
@@ -58,6 +69,9 @@ LIBRARY_ONLY_STEPS = {
     "examples-test",  # Builds examples/minimal-api against the libraries only.
 }
 
+# Steps that run only CLI commands which read none of the files the CLI embeds.
+CLI_WITHOUT_EMBEDS_STEPS = {"model-traces"}
+
 TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
 
 
@@ -93,12 +107,6 @@ def trace_filter_matches(crate: Path, target: str) -> bool:
             sources = [crate / f"tests/{part}.rs", crate / f"tests/{part}/mod.rs"]
     return True
 
-
-# Inputs that are not tracked repository files, with the reason they need no map entry.
-UNTRACKED_INCLUDES = {
-    # A string inside a generated test crate that the test writes to a temp dir.
-    ("cli/tests/dockerfile.rs", "/generated/output.txt"),
-}
 
 # Inputs read outside the include macros.
 EXTRA_INPUTS = {
@@ -220,11 +228,16 @@ def manifest_builders(script: str) -> dict[str, set[str]]:
     return builders
 
 
+def included_paths(source: str) -> list[str]:
+    """The literals that the include macros of a Rust file name, without those in its strings."""
+    return [token["include"] for token in RUST_TOKEN.finditer(source) if token["include"]]
+
+
 def include_targets(packages: Packages, source: str) -> Iterable[str]:
     text = (REPOSITORY / source).read_text()
     package = packages.owner(source)
-    for literal in INCLUDE.findall(text):
-        if (source, literal) in UNTRACKED_INCLUDES or "{" in literal:
+    for literal in included_paths(text):
+        if "{" in literal:
             continue
         if literal.startswith("$CARGO_MANIFEST_DIR/"):
             target = PurePosixPath(package) / literal.removeprefix("$CARGO_MANIFEST_DIR/")
@@ -243,6 +256,34 @@ def generator_source(generator: dict) -> str:
     if command[0] == "python3":
         return command[1]
     raise AssertionError(f"unknown vector generator command {command}")
+
+
+class IncludedPathsTests(unittest.TestCase):
+    def test_every_include_macro_counts(self):
+        source = """
+        const A: &str = include_str!("a.sql");
+        const B: &[u8] = include_bytes!(
+            "b.bin"
+        );
+        static C: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/c");
+        fn quote<'a>(text: &'a str) -> bool { text.contains('"') || text.contains('\\'') }
+        const D: &str = include_str!("d.sql"); // it's "half open
+        const E: (&str, &str) = ("\\"", include_str!("e.sql"));
+        """
+        self.assertEqual(
+            included_paths(source), ["a.sql", "b.bin", "$CARGO_MANIFEST_DIR/c", "d.sql", "e.sql"]
+        )
+
+    def test_an_include_inside_a_literal_or_comment_does_not_count(self):
+        source = """
+        const RAW: &str = r#"fn f() { query(include_str!("raw.sql")) }"#;
+        const DEEP: &[u8] = br##"r#"x"# include_str!("deep.sql")"##;
+        const PLAIN: &str = "include_str!(\\"plain.sql\\")";
+        // include_str!("line.sql")
+        /* include_str!("block.sql") */
+        const REAL: &str = include_str!("real.sql");
+        """
+        self.assertEqual(included_paths(source), ["real.sql"])
 
 
 class BuildInputTests(unittest.TestCase):
@@ -370,6 +411,8 @@ class BuildInputTests(unittest.TestCase):
                 continue
             for path, tests_only in sorted(self.package_inputs(package).items()):
                 needed = self.own_builders(package) if tests_only else steps
+                if package == "cli" and not path.startswith("cli/"):
+                    needed = needed - CLI_WITHOUT_EMBEDS_STEPS
                 missing = needed - self.steps_seeing(path)
                 if missing:
                     gaps.append(f"{path} (read by {package}) misses {sorted(missing)}")

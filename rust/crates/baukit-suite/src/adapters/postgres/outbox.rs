@@ -49,6 +49,26 @@ impl EmissionSkipReason {
     }
 }
 
+/// Enqueues the revoke that tells the peer of link `id`, once per link.
+pub(super) async fn enqueue_revoke(
+    jobs: &PostgresJobStore,
+    tx: &mut PgConnection,
+    id: Uuid,
+    now: Timestamp,
+) -> Result<(), SuiteStoreError> {
+    let job = NewJob::new_at(
+        SUITE_LINKS_REVOKE_JOB_TYPE,
+        serde_json::to_value(SuiteRevokeJobV1::new(id)).map_err(invalid)?,
+        SUITE_MAX_ATTEMPTS,
+        now,
+    )
+    .idempotency_key(id.to_string());
+    jobs.enqueue_in_transaction(tx, job)
+        .await
+        .map_err(storage)?;
+    Ok(())
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("suite emission failed for {event_type}")]
 pub struct SuiteEmissionError {
@@ -321,20 +341,7 @@ impl<I: SuiteIdentitySource, C: Clock> SuiteEventOutbox for PostgresSuiteEventOu
         tx: &mut PgConnection,
         id: Uuid,
     ) -> Result<(), SuiteStoreError> {
-        self.jobs
-            .enqueue_in_transaction(
-                tx,
-                NewJob::new_at(
-                    SUITE_LINKS_REVOKE_JOB_TYPE,
-                    serde_json::to_value(SuiteRevokeJobV1::new(id)).map_err(invalid)?,
-                    SUITE_MAX_ATTEMPTS,
-                    self.clock.now(),
-                )
-                .idempotency_key(id.to_string()),
-            )
-            .await
-            .map_err(storage)?;
-        Ok(())
+        enqueue_revoke(&self.jobs, tx, id, self.clock.now()).await
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn enqueue_replay_in_transaction(

@@ -20,6 +20,7 @@ from pathlib import Path
 from threading import Event, Timer
 from unittest import mock
 
+from process_runner import running_process
 from test_mutants import mutants
 from test_mutants_nightly import COMMANDS, KERNEL, kernel_mutant
 from test_mutants_postgres import PORT, WAIT_SECONDS, MutationRun, mutant
@@ -424,6 +425,27 @@ class OutcomesTest(unittest.TestCase):
                 self.assertNotIn("too: api killed", output.getvalue())
                 self.assertEqual(list(caught_mutants.caught_mutants(self.path)), kept)
 
+    def test_a_test_that_fails_after_the_stop_of_the_run_is_not_blamed(self) -> None:
+        for reason in ("signal", "interrupt"):
+            stop = f"  Cancelling due to {reason}: 1 test still running\n"
+            for early, status in ((PASSES, None), (FAILS, caught_mutants.BASELINE_FAILED)):
+                with self.subTest(reason=reason, early=early):
+                    self.outcomes(
+                        ({"Mutant": mutant("store")}, "CaughtMutant", f"{FAILS} store t\n", [])
+                    )
+                    log = f"{early} store early\n{stop}{FAILS} store t\n"
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
+                        found = caught_mutants.confirm_caught(
+                            self.path, lambda _, log=log: (None, log)
+                        )
+                    self.assertEqual(found, status, output.getvalue())
+                    self.assertNotIn("too: store t", output.getvalue())
+                    self.assertEqual(caught_mutants.caught_mutants(self.path), {})
+
+    def test_a_run_that_nothing_cut_short_counts_a_failure_after_a_signal(self) -> None:
+        log = f"  Cancelling due to signal: 1 test still running\n{FAILS} store t\n"
+        self.assertEqual(caught_mutants.test_results(log), (set(), {("store", "t")}))
+
     def further_runs(self, seconds_of_the_mutant: float, seconds_left: Iterable[float]) -> int:
         """How often a test of 0.1 s runs once more after it passed alone and next to the others."""
         self.outcomes(
@@ -498,8 +520,8 @@ class OutOfTimeTest(unittest.TestCase):
                     mutants,
                     ROOT=root,
                     sync_copy=lambda copy: (copy / "rust").mkdir(parents=True),
-                    start_process=lambda _, **options: mutants.subprocess.Popen(
-                        phase["argv"], **options
+                    running_process=lambda _, *arguments, **options: running_process(
+                        phase["argv"], *arguments, **options
                     ),
                 ),
                 contextlib.redirect_stdout(io.StringIO()),

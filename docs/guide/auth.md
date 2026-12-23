@@ -103,6 +103,7 @@ The routes live under `/auth/session`:
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
+  A request that arrived before the newer cookie was used, and was held up in the backend, gets `503` instead.
   Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
   access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
@@ -213,6 +214,9 @@ Users still sign in again in these cases:
 - The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
   hands them out one after the other. The owner needs a second for each.
 - A failover to an asynchronous replica loses the reservation or the stored token.
+- The clock of the database server jumps forward while a request waits, by more than the request is old. The
+  session then takes its cookie for a stolen one and ends. Let the time service slew the clock (`makestep` of
+  chrony only for the first updates), so that it never jumps while the database runs.
 
 When the network drops connections in the middle of a transaction, or while they wait for the session's
 lock, the session is blocked for at most 30 seconds. With an IdP request timeout above 22 seconds it is that
@@ -426,6 +430,10 @@ through `expo-auth-session`, keeps the session in `expo-secure-store`, rotates r
 takes the subject from UserInfo, never from an unverified ID token. Clerk and WorkOS have their own
 adapters in the same package. See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
+
+A signed-in person can start the generated app without network. It opens the local data of the profile that
+the server confirmed last for the same account, and closes it when the server answers 401 or 403. An account
+that was revoked keeps this data on a device until that device reaches the server once.
 
 Work that can outlive a sign-in needs `@baukit/auth-native/account`. `createAccountSession(client, subject)`
 returns a token only while its account is signed in, and signs out only that account. The generated app uses

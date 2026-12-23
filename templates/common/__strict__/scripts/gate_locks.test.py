@@ -29,6 +29,14 @@ locks = load("gate_locks")
 gate = load("gate")
 
 
+def wait_until(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"nothing happened within {seconds} s")
+        time.sleep(0.01)
+
+
 def finish(thread, seconds):
     # Thread.join(timeout) uses the wall clock on Pythons without sem_clockwait, and WSL steps it forward.
     deadline = time.monotonic() + seconds
@@ -801,12 +809,17 @@ class CountedResourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             leases = locks.SlotLeases(Path(directory))
             outcome = []
+            asking = threading.Event()
+
+            def ask():
+                asking.set()
+                outcome.extend(self.lease_once(leases))
+
             with leases.hold([rule(capacity=1)]):
-                waiter = threading.Thread(
-                    target=lambda: outcome.extend(self.lease_once(leases)), daemon=True
-                )
+                waiter = threading.Thread(target=ask, daemon=True)
                 waiter.start()
-                time.sleep(1)
+                wait_until(asking.is_set, 60)
+                time.sleep(1.5)
                 self.assertTrue(waiter.is_alive())
             finish(waiter, 10)
             self.assertFalse(waiter.is_alive())
@@ -839,6 +852,7 @@ class CountedResourceTests(unittest.TestCase):
     def lease_cli(self, directory, *command, held=""):
         environment = {
             "PATH": os.environ["PATH"],
+            "RUSTC_WRAPPER": "",
             "BAUKIT_GATE_ADMISSION": "off",
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             locks.HEAVY_SLOT_DIR_ENV: directory,
@@ -865,11 +879,10 @@ class CountedResourceTests(unittest.TestCase):
             leases = locks.SlotLeases(Path(directory))
             with leases.hold([rule(capacity=1)]):
                 process = self.lease_cli(directory, "sh", "-c", report)
-                time.sleep(1)
+                self.assertIn("Waiting for a free docker-heavy slot", process.stdout.readline())
                 self.assertIsNone(process.poll())
             output, _ = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 0)
-        self.assertIn("Waiting for a free docker-heavy slot", output)
         self.assertTrue(output.endswith(f"held={directory}/docker-heavy.slot-1.lock\n"))
 
     def test_the_lease_command_skips_a_held_resource_and_keeps_the_exit_code(self):
@@ -917,6 +930,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
         (root / "locks").mkdir()
         environment = {
             "PATH": os.environ["PATH"],
+            "RUSTC_WRAPPER": "",
             "BAUKIT_GATE_ADMISSION": "off",
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             "BAUKIT_GATE_CORES": "4",
@@ -1049,6 +1063,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                 cwd=repository,
                 env={
                     "PATH": os.environ["PATH"],
+                    "RUSTC_WRAPPER": "",
                     "BAUKIT_GATE_ADMISSION": "off",
                     "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
                     "BAUKIT_GATE_CORES": "4",
@@ -1143,7 +1158,6 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
             lock_dir.mkdir()
             holder = locks.ResourceLocks(lock_dir)
             with holder.hold(excl("docker-network")):
-                started = time.monotonic()
                 outcome = []
                 worker = threading.Thread(
                     target=lambda: outcome.append(
@@ -1158,14 +1172,15 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                     )
                 )
                 worker.start()
-                # Timed waits can follow the wall clock on Python builds without sem_clockwait.
+                wait_until(lambda: list(holder.queue.glob("*.ticket")), 60)
+                waiting_since = time.monotonic()
                 time.sleep(1.5)
                 self.assertTrue(worker.is_alive())
                 self.assertEqual(locks.CorePool(Path(pool) / "cores", 4).available(), 4)
             finish(worker, 30)
             result, _ = outcome[0]
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertGreaterEqual(time.monotonic() - started, 1.5)
+            self.assertGreaterEqual(time.monotonic() - waiting_since, 1.5)
             self.assertRegex(result.stdout, r"waited [1-9]\d* s for docker-network.lock")
 
 

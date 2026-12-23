@@ -4,7 +4,7 @@
 
 The 5xx ratio of one service burns its 99.9% error budget more than 6 times faster than allowed in
 both the 30m and the 6h window, for 15 minutes. A 30-day budget lasts about five days at this rate.
-This is a slow leak, not an outage.
+The 6h window needs at least 100 requests and 5 failures. This is a slow leak, not an outage.
 
 ## Impact
 

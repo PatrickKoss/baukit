@@ -1,4 +1,4 @@
-use std::{env, str::FromStr};
+use std::{borrow::Cow, env, str::FromStr};
 
 use url::{Host, Url};
 
@@ -7,9 +7,12 @@ const MIN_WILDCARD_LABELS: usize = 2;
 
 /// Environment variable with the [`HostAllowlist`] of every [`GuardedClient`](crate::GuardedClient)
 /// in the process, including the clients other baukit crates build.
+///
+/// It restricts hosts and does not name them in telemetry: the list says what the
+/// deployment permits, not whether the operator or a user chose the host of a request.
 pub const ALLOWED_HOSTS_ENV: &str = "BAUKIT_EGRESS_ALLOWED_HOSTS";
 
-/// Host names a guarded client may reach, read from deployment config.
+/// Host names a guarded client may reach, from deployment config or fixed in code.
 ///
 /// Entries are exact host names (`api.eu.posthog.com`) or a `*.` wildcard over
 /// one registrable domain with at least two labels (`*.eu-central-1.amazonaws.com`).
@@ -17,15 +20,39 @@ pub const ALLOWED_HOSTS_ENV: &str = "BAUKIT_EGRESS_ALLOWED_HOSTS";
 /// ASCII case and a trailing dot. IP literals never match, so the allowlist
 /// decides by name and the [`AddressPolicy`](crate::AddressPolicy) still checks
 /// every DNS answer.
+///
+/// An allowlist set with [`EgressOptions::with_host_allowlist`](crate::EgressOptions::with_host_allowlist)
+/// also tells telemetry which hosts it may name, so never build one from a host
+/// that a user typed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostAllowlist {
     entries: Vec<HostEntry>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum HostEntry {
+pub(crate) enum HostEntry {
     Exact(String),
     Subdomains(String),
+}
+
+impl HostEntry {
+    /// Returns whether the entry covers `name`, a [`normalize`]d host.
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::Exact(host) => host == name,
+            Self::Subdomains(domain) => name
+                .strip_suffix(domain.as_str())
+                .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.')),
+        }
+    }
+
+    /// The entry as the operator writes it.
+    pub(crate) fn label(&self) -> Cow<'_, str> {
+        match self {
+            Self::Exact(host) => Cow::Borrowed(host),
+            Self::Subdomains(domain) => Cow::Owned(format!("{WILDCARD_PREFIX}{domain}")),
+        }
+    }
 }
 
 /// A rejected host allowlist. Messages omit the input.
@@ -83,12 +110,11 @@ impl HostAllowlist {
             return false;
         };
         let name = normalize(name);
-        self.entries.iter().any(|entry| match entry {
-            HostEntry::Exact(host) => *host == name,
-            HostEntry::Subdomains(domain) => name
-                .strip_suffix(domain.as_str())
-                .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.')),
-        })
+        self.entries.iter().any(|entry| entry.matches(&name))
+    }
+
+    pub(crate) fn entries(&self) -> &[HostEntry] {
+        &self.entries
     }
 }
 
@@ -120,8 +146,14 @@ fn parse_entry(entry: &str) -> Result<HostEntry, HostAllowlistError> {
     Ok(HostEntry::Subdomains(name))
 }
 
-fn normalize(name: &str) -> String {
+pub(crate) fn normalize(name: &str) -> String {
     name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
+}
+
+/// The normalized host of `url`, an IPv6 address without its brackets.
+pub(crate) fn bare_host(url: &Url) -> Option<String> {
+    url.host_str()
+        .map(|host| normalize(host.trim_matches(['[', ']'])))
 }
 
 fn is_domain_name(name: &str) -> bool {

@@ -1852,7 +1852,7 @@ priority = 0
 target
 .git
 
-=== 3107 backend/Cargo.toml
+=== 3130 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1875,21 +1875,21 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.51.3"
-baukit-config = "0.51.3"
-baukit-egress = "0.51.3"
-baukit-flags = "0.51.3"
-baukit-http = "0.51.3"
-baukit-openapi = "0.51.3"
-baukit-ops = "0.51.3"
-baukit-ratelimit = "0.51.3"
-baukit-runtime = "0.51.3"
-baukit-sim = "0.51.3"
-baukit-sync = "0.51.3"
-baukit-telemetry = "0.51.3"
-baukit-test = "0.51.3"
-baukit-trace = "0.51.3"
-baukit-jobs = "0.51.3"
+baukit-core = "0.51.4"
+baukit-config = "0.51.4"
+baukit-egress = "0.51.4"
+baukit-flags = "0.51.4"
+baukit-http = "0.51.4"
+baukit-openapi = "0.51.4"
+baukit-ops = "0.51.4"
+baukit-ratelimit = "0.51.4"
+baukit-runtime = "0.51.4"
+baukit-sim = "0.51.4"
+baukit-sync = "0.51.4"
+baukit-telemetry = "0.51.4"
+baukit-test = "0.51.4"
+baukit-trace = "0.51.4"
+baukit-jobs = "0.51.4"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1962,6 +1962,7 @@ debug = false
 debug = false
 
 [profile.release]
+overflow-checks = true
 strip = "debuginfo"
 
 [profile.debugger]
@@ -2009,7 +2010,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2018,13 +2019,13 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/migrate"]
 
 FROM ${RUNTIME_IMAGE} AS worker
 WORKDIR /app
 COPY --from=builder /out/worker /app/worker
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/worker"]
 
 === 918 backend/clippy.toml
@@ -3006,7 +3007,7 @@ artifacts/
 coverage/
 Cargo.lock
 
-=== 560 backend/fuzz/Cargo.toml
+=== 583 backend/fuzz/Cargo.toml
 [package]
 name = "snapshot-app-fuzz"
 version = "0.0.0"
@@ -3027,6 +3028,7 @@ snapshot-app-api = { path = "../crates/snapshot-app-api" }
 snapshot-app-domain = { path = "../crates/snapshot-app-domain" }
 
 [profile.release]
+overflow-checks = true
 debug = 1
 
 [[bin]]
@@ -4468,8 +4470,10 @@ async fn worker_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<()
     Ok(())
 }
 
-=== 916 baukit-check.toml
-# Settings for `baukit check`. Limits may only go down.
+=== 2348 baukit-check.toml
+# Settings for `baukit check`. Limits may only go down. Every key and its default:
+# https://github.com/PatrickKoss/baukit/blob/main/docs/guide/check-settings.md
+# Lines that start with `#` and no space are examples. Remove the `#` to use one.
 
 [file_size]
 rust-max-lines = 1000
@@ -4493,6 +4497,36 @@ nosec = 0
 shellcheck-disable = 0
 nolint = 0
 
+# A doc may have 400 lines. A higher limit needs the reason next to it.
+#[docs]
+#max-lines = 600
+#max-lines-reason = "The API reference is one long page."
+
+# A `docs` finding that is false for this product. A waiver needs a reason and fails once it is unused.
+#[[docs.waivers]]
+#path = "docs/api/events.md"
+#kind = "unindexed"
+#reason = "Read by the event schema generator, not by people."
+
+# How many entries of `models/protocols.toml` may have no model. A higher number needs
+# `max-without-model-reason` next to it.
+[protocols]
+max-without-model = 0
+
+# `report` prints the findings of a check as notes. Only a person may lower a level.
+#level = "report"
+#level-reason = "First run after the upgrade, the findings are in issue 42."
+
+# A rule can have its own level.
+#[protocols.rules]
+#proto-ts-weblock = { level = "enforce" }
+
+# Accepts one finding that is false.
+#[[protocols.waivers]]
+#rule = "proto-sql-lease"
+#table = "seats"
+#reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
+
 # Dashboards and rules may only reference metrics the backend emits or the baukit catalog defines.
 [observability]
 dashboards = ["deploy/observability/dashboards"]
@@ -4502,9 +4536,13 @@ metric-prefix = "snapshot_app_"
 # `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
 runbooks = "docs/runbooks"
 
+# Crates under `backend/crates/` that are adapters and may read the clock and randomness. Each needs the reason.
+#[patterns.adapter-crates]
+#shop-bank-client = "Signs each request with the time, as the bank asks."
+
 === 776 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -4528,7 +4566,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4582,7 +4620,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.51.3
+    tag: v0.51.4
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5123,11 +5161,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5523,7 +5561,7 @@ change.>
 |---|---|---|---|
 | | | | |
 
-=== 2701 docs/observability-lint.md
+=== 2832 docs/observability-lint.md
 # Observability metric-name lint
 
 Dashboards, alerts, and recording rules reference metric names as strings.
@@ -5549,7 +5587,8 @@ like this:
 ```text
 # One product metric per line. Baukit's own metric names are always allowed.
 snapshot_app_items_created_total
-# "histogram" also allows the _bucket, _count, and _sum series.
+# "histogram" also allows the _bucket, _count, and _sum series. Give the metric its buckets with
+# TelemetryBuilder::histogram_buckets, otherwise `baukit check observability` fails on this line.
 snapshot_app_items_request_duration_seconds histogram
 ```
 
@@ -5576,7 +5615,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5858,81 +5897,6 @@ rust = { version = "1.100.1", components = "clippy,rustfmt" }
 "aqua:sigstore/cosign" = "3.1.4"
 "aqua:aquasecurity/trivy" = "0.76.2"
 
-=== 3816 models/README.md
-# TLA+ protocol models
-
-A model describes a protocol of this product that spans transactions, processes or devices and
-retries, where a unit test sees only one interleaving. TLC checks every interleaving of a small
-instance. `docs/threat-model.md` lists the candidate protocols.
-
-Baukit already checks the protocols of the crates this product uses (job leases, sync pull, erasure,
-suite delivery) in its own gate, so this directory holds only protocols the product adds. The
-`baukit-model` agent skill walks through writing one.
-
-## Models
-
-| Model | Code | Threat model rows | Paired code-level test |
-|---|---|---|---|
-
-Add one row per model directory.
-
-## Naming convention
-
-`baukit models check` and `baukit models trace` find files by name, so keep to these names.
-
-| Path | What it is | Verdict TLC must give |
-|---|---|---|
-| `<Name>/<Name>.tla` | the model | |
-| `<Name>/<Name>.cfg` | the fixed design | no error |
-| `<Name>/<Name>_<case>_fixed.cfg` | more settings of the fixed design | no error |
-| `<Name>/<Name>_current.cfg`, `<Name>/<Name>_<finding>_current.cfg` | today's code with a known bug | a violated invariant or property |
-| `<Name>/<Name>Trace.tla`, `<Name>/<Name>Trace.cfg` | the trace spec that maps logged events to model actions | |
-| `verify.toml` | the paired test of each model with a trace spec, run by `baukit models verify` | every trace it writes accepted |
-| `<Name>/<Name>Trace.project` | optional: the `args` key that splits a trace per entity, such as `job` | |
-| `<Name>/traces/*.ndjson` | golden traces | accepted |
-| `<Name>/traces/*_rejected_at_<N>.ndjson` | golden traces the spec must refuse | rejected, line N first unmatched |
-| `<Name>/traces/*_invalid_at_<N>.ndjson` | golden traces with a schema error | invalid at line N |
-
-Other `.cfg` files are kept for reference and not run. Each config uses small constants so TLC
-finishes in seconds.
-
-## Running
-
-```sh
-baukit models check                # every model; does nothing while this README is alone here
-baukit models check Payment        # one model
-baukit models trace                # golden traces
-baukit models trace --collect .traces
-baukit models verify               # event names, paired tests, their traces and the golden traces
-baukit models verify --mutants     # the bug each paired test declares must be rejected
-```
-
-Every model with a trace spec needs an entry in `verify.toml`. Its test drives the production code and
-writes the trace into `$BAUKIT_TRACE_DIR/<Name>/`:
-
-```toml
-[[paired]]
-model = "Payment"
-command = ["cargo", "test", "--manifest-path", "backend/Cargo.toml", "--test", "integration", "payment_trace", "--", "--include-ignored"]
-mutant = { file = "backend/crates/app/src/payment.rs", old = "AND attempt = $2", new = "" }
-```
-
-`docs/guide/cli.md` in baukit describes every key.
-
-The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
-`$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
-A model may also declare an inductive invariant, `IndInv ==`, next to `CInit` (the constants),
-`IndInit` (every typed state that satisfies `IndInv`), `Safety` and `IndInitIsEmpty` (a predicate
-some `IndInit` state violates). `scripts/models-inductive.sh` describes each.
-TLC checks only the small instance, while Apalache proves for any state that `IndInv` holds after
-`Init`, survives every `Next` step and implies `Safety`. `sh scripts/models-inductive.sh` runs those
-checks for each model that declares `IndInv` and does nothing otherwise. On first use it
-downloads the Apalache 0.63.0 jar, checked by sha256, into `.tools/bin` and needs Java 17 or
-later. `APALACHE_JAR` points it at another jar.
-
-`BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
-not copy them here.
-
 === 413 osv-scanner.toml
 # Add an [[IgnoredVulns]] entry only for an advisory without a fix, with an ignoreUntil date at most
 # 90 days out and a reason that names the dependency path.
@@ -6087,7 +6051,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.51.3
+version=v0.51.4
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -6419,7 +6383,7 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1812 scripts/mutants_cargo.py
+=== 2465 scripts/mutants_cargo.py
 #!/usr/bin/env python3
 """The cargo that cargo-mutants calls during a mutation run.
 
@@ -6428,11 +6392,15 @@ containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they crea
 mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
 stops the run at once, before the tests that started containers clean up after themselves, and
 cargo-mutants stops a test run that times out the same way.
+
+Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
+writes that file again after every mutant, so a kill can leave half of it.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import sys
 from pathlib import Path
@@ -6443,6 +6411,8 @@ from shared_postgres import remove_leftover_containers
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
+SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
 
 
@@ -6457,7 +6427,20 @@ def remove_leftovers() -> None:
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
 
 
+def saved_outcomes(outcomes: Path) -> Path:
+    return outcomes.with_name(f"{outcomes.name}{SAVED_SUFFIX}")
+
+
+def save_outcomes() -> None:
+    outcomes = Path(os.environ.get(OUTCOMES_VARIABLE, ""))
+    if outcomes.is_file():
+        staged = outcomes.with_name(f"{outcomes.name}.tmp")
+        shutil.copyfile(outcomes, staged)
+        staged.replace(saved_outcomes(outcomes))
+
+
 def main(arguments: list[str]) -> int:
+    save_outcomes()
     tests = runs_tests(arguments)
     if tests:
         remove_leftovers()
@@ -6698,149 +6681,6 @@ class ResolvedLockTest(unittest.TestCase):
             )
             keep = osv_resolved_lock.resolved_packages(root / "Cargo.toml")
             self.assertEqual(keep, {("probe", "0.1.0")})
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-=== 1262 scripts/process_runner.py
-import shutil
-import subprocess
-
-
-def start_process(command: list[str], **options) -> subprocess.Popen:
-    executable = shutil.which(command[0])
-    if executable is None:
-        raise SystemExit(f"{command[0]} is not on PATH")
-    argv = [executable, *command[1:]]
-    return subprocess.Popen(argv, **options)  # noqa: S603 -- fixed program resolved by shutil.which, argv list, no shell
-
-
-def run_process(
-    command: list[str], *, check: bool = False, **options
-) -> subprocess.CompletedProcess:
-    stdin_data = options.pop("input", None)
-    timeout = options.pop("timeout", None)
-    if stdin_data is not None:
-        options["stdin"] = subprocess.PIPE
-    if options.pop("capture_output", False):
-        options["stdout"] = subprocess.PIPE
-        options["stderr"] = subprocess.PIPE
-    with start_process(command, **options) as process:
-        try:
-            stdout, stderr = process.communicate(stdin_data, timeout=timeout)
-        except BaseException:
-            process.kill()
-            raise
-        returncode = process.poll()
-    if check and returncode:
-        raise subprocess.CalledProcessError(returncode, process.args, output=stdout, stderr=stderr)
-    return subprocess.CompletedProcess(process.args, returncode, stdout, stderr)
-
-=== 3709 scripts/process_runner.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import subprocess
-import sys
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-SCRIPT = Path(__file__).with_name("process_runner.py")
-SPEC = importlib.util.spec_from_file_location("process_runner", SCRIPT)
-if SPEC is None or SPEC.loader is None:
-    raise RuntimeError(f"cannot load {SCRIPT}")
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
-run_process = MODULE.run_process
-start_process = MODULE.start_process
-
-SLEEP_SECONDS = 60
-TIMEOUT_SECONDS = 0.5
-FAILURE_CODE = 3
-
-
-def python(code: str) -> list[str]:
-    return [sys.executable, "-c", code]
-
-
-class RunProcessTest(unittest.TestCase):
-    def test_returns_the_completed_process(self) -> None:
-        completed = run_process(python("pass"))
-
-        self.assertEqual(completed.returncode, 0)
-        self.assertIsNone(completed.stdout)
-
-    def test_check_raises_on_a_failing_exit(self) -> None:
-        code = f"raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True)
-
-        self.assertEqual(raised.exception.returncode, FAILURE_CODE)
-
-    def test_a_failing_exit_is_returned_without_check(self) -> None:
-        completed = run_process(python(f"raise SystemExit({FAILURE_CODE})"))
-
-        self.assertEqual(completed.returncode, FAILURE_CODE)
-
-    def test_capture_output_with_text_returns_strings(self) -> None:
-        code = "import sys; print('out'); print('err', file=sys.stderr)"
-
-        completed = run_process(python(code), capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "out\n")
-        self.assertEqual(completed.stderr, "err\n")
-
-    def test_check_carries_the_captured_output(self) -> None:
-        code = f"print('boom'); raise SystemExit({FAILURE_CODE})"
-
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            run_process(python(code), check=True, capture_output=True, text=True)
-
-        self.assertEqual(raised.exception.output, "boom\n")
-
-    def test_input_reaches_stdin(self) -> None:
-        code = "import sys; print(sys.stdin.read().upper(), end='')"
-
-        completed = run_process(python(code), input="hello", capture_output=True, text=True)
-
-        self.assertEqual(completed.stdout, "HELLO")
-
-    def test_timeout_kills_the_child_and_raises(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_process(python(code), timeout=TIMEOUT_SECONDS)
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit) as raised:
-            run_process(["baukit-no-such-executable"])
-
-        self.assertEqual(str(raised.exception), "baukit-no-such-executable is not on PATH")
-
-
-class StartProcessTest(unittest.TestCase):
-    def test_returns_a_live_popen(self) -> None:
-        code = f"import time; time.sleep({SLEEP_SECONDS})"
-
-        process = start_process(python(code))
-        try:
-            self.assertIsInstance(process, subprocess.Popen)
-            self.assertIsNone(process.poll())
-        finally:
-            process.kill()
-            process.wait()
-
-    def test_passes_options_to_popen(self) -> None:
-        process = start_process(python("print('piped')"), stdout=subprocess.PIPE, text=True)
-        with process:
-            self.assertEqual(process.communicate()[0], "piped\n")
-
-    def test_a_missing_executable_exits_with_a_message(self) -> None:
-        with self.assertRaises(SystemExit):
-            start_process(["baukit-no-such-executable"])
 
 
 if __name__ == "__main__":

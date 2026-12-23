@@ -1,7 +1,9 @@
 import contextlib
 import io
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check
 import egress
@@ -26,6 +28,16 @@ class PolicySmtTest(unittest.TestCase):
         self.assertIn("sat aggregated-roles", errors)
         self.assertIn("baukit-tenant-known-bad-edit", errors)
         self.assertIn("secrets", errors)
+
+    def test_an_edited_policy_fails_until_its_encoding_is_updated(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for path in check.POLICIES.glob("*.yaml"):
+                edited = path.read_text().replace('orValue("") == ""', 'orValue("") != ""')
+                (Path(directory) / path.name).write_text(edited)
+            with mock.patch.object(check, "POLICIES", Path(directory)):
+                (finding,) = check.query_policy_pins()
+        self.assertEqual(finding.query, "policy-pin")
+        self.assertIn("restrict-rbac-escalation.yaml changed", finding.detail)
 
 
 class EgressSmtTest(unittest.TestCase):

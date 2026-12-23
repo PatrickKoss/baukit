@@ -4,6 +4,16 @@
 
 ### Changed
 
+- The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
+
+### Added
+
+- `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
+
+## [0.51.4] - 2026-12-23
+
+### Changed
+
 - The SuiteInbox, SuiteLink and MembershipCache traces report a lost event with `baukit_trace::report_lost_events`. Before, SuiteInbox logged a warning that `trace-e2e.sh` did not notice, and the other two dropped the event silently.
 
 ### Fixed

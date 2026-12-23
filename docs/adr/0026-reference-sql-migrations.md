@@ -57,9 +57,10 @@ The `migrations` gate step runs three commands.
   reruns each file not in `[shipped]` and fails when a rerun errors or the schema
   dump changes.
 - `sh scripts/migrations-old-binary.sh` runs the previous release's store tests
-  against HEAD's schema. `[old_binary] tests` is empty today, so this check
-  passes without running anything. Expand and contract has no machine check
-  until that list has entries.
+  against HEAD's schema when a migration is newer than that release. It adds the
+  new migrations to the migration files in a checkout of the release, because the
+  tests build their databases from those files. `[old_binary] tests` names the
+  tests, and an empty list fails.
 
 ## Consequences
 

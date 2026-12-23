@@ -256,6 +256,13 @@ The inbound HTTP route returns 422 `suite_payload_invalid`; delivery treats
 422 as a permanent rejection. Use `domain::validation` field validators to
 share bounds with typed parsers. Keep `InvalidData` for corrupt stored data.
 
+Convert the `sqlx::Error` of a product query with `?` or `SuiteStoreError::from`, also in a product
+type that wraps `SuiteApi`. The conversion returns `Unavailable` when the database cannot be reached,
+`Timeout` for a lock or statement timeout and `InvalidData` or `Storage` for every other error. The
+suite routes answer `Unavailable` with 503 `suite_unavailable`, `Retry-After` and
+`x-baukit-unavailable-scope: service`. A query mapped to `Storage` by hand turns the same outage into a
+500, which a peer or a client does not take as a reason to wait.
+
 Return `Capped` when an owner reached a permanent cap. Ingest records the event
 and returns 200, so the sender stops. Return
 `SuiteStoreError::QuotaExceeded { retry_after_seconds }` for a quota that
@@ -320,10 +327,16 @@ may both notify for the current profile being erased. Implement
 lock. The adapter takes the suite advisory lock first, so domain writes that
 use the outbox owner lock finish before cleanup.
 
-The cleanup deletes links older than 7 days that never delivered or received an event. A link
+An erasure does not wait for a peer. When a peer misses the revoke, its user still sees the link as active. The
+next event the peer sends gets a 401 and sets its link to `needs_attention`. A peer that only receives shows
+the link until its user disconnects it. A retry after the erasure would need the link secret, which the
+erasure deletes.
+
+The cleanup revokes links older than 7 days that never delivered or received an event, and tells the peer
+with the same `suite.links.revoke` job as a disconnect. It deletes a link 30 days after it was revoked. A link
 whose events the product withheld stays until 365 days after the last one, as far back as `replay` goes.
 
-Hourly cleanup logs storage errors and increments `suite_cleanup_failures_total`.
+Hourly cleanup outlives storage errors and panics. It logs them and increments `suite_cleanup_failures_total`.
 It waits for the next UTC hour boundary after a failure. A database advisory
 lock lets one replica run cleanup while the others skip the concurrent run.
 

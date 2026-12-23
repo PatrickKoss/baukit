@@ -5,6 +5,7 @@ import {
   type PreferenceSideEffectContext,
   type PreferenceSideEffectFailurePolicy,
 } from './definitions.js';
+import { OverlappingValues } from './overlapping-values.js';
 import type { PreferenceStore } from './store.js';
 import type { OptionalWireValue } from './wire.js';
 
@@ -25,6 +26,13 @@ export interface SerializedPreferenceControllerState<
 export interface PreferenceController<TValues extends object> {
   getState(): PreferenceControllerState<TValues>;
   hydrate(): Promise<TValues>;
+  /**
+   * Reads the store again and shows what something else wrote to it, such as a sync. An update that
+   * starts before or during the read wins for its keys. It publishes only when a value differs, runs
+   * no side effect and leaves `status` alone. A failed read keeps the shown values and rejects. A
+   * read that an identity switch overtook publishes nothing and resolves to the current values.
+   */
+  refresh(): Promise<TValues>;
   update(patch: Partial<TValues>): Promise<TValues>;
   applyWireValue<TKey extends PreferenceKey<TValues>>(
     key: TKey,
@@ -60,6 +68,7 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
   readonly #onVisibleChange: (values: TValues) => void;
   readonly #updateMode: PreferenceUpdateMode;
   #store: PreferenceStore<TValues>;
+  #values: OverlappingValues<TValues>;
   #state: PreferenceControllerState<TValues>;
   #identityRevision = 0;
   #pendingCount = 0;
@@ -71,8 +80,10 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
     this.#store = options.store;
     this.#onVisibleChange = options.onVisibleChange;
     this.#updateMode = options.updateMode ?? 'optimistic';
+    const defaults = normalizePreferences(this.#definitions, undefined);
+    this.#values = new OverlappingValues(defaults);
     this.#state = this.#withPendingCount({
-      values: normalizePreferences(this.#definitions, undefined),
+      values: defaults,
       status: 'idle',
       error: null,
     });
@@ -84,19 +95,37 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
 
   async hydrate(): Promise<TValues> {
     const revision = this.#identityRevision;
+    const values = this.#values;
+    const read = values.start();
     this.#setState({ ...this.#state, status: 'hydrating', error: null });
     try {
       const stored = await this.#store.read();
-      const values = normalizePreferences(this.#definitions, stored);
-      if (!this.#setVisible(values, 'ready', null, revision)) {
-        return this.#state.values;
-      }
-      return values;
+      values.succeed(read, normalizePreferences(this.#definitions, stored));
+      this.#setVisible(this.#visibleValues(), 'ready', null, revision);
+      return this.#state.values;
     } catch (error) {
-      const values = normalizePreferences(this.#definitions, undefined);
-      this.#setVisible(values, 'ready', asError(error), revision);
+      values.failRead(read, normalizePreferences(this.#definitions, undefined));
+      this.#setVisible(this.#visibleValues(), 'ready', asError(error), revision);
       throw asError(error);
     }
+  }
+
+  async refresh(): Promise<TValues> {
+    const revision = this.#identityRevision;
+    const overlapping = this.#values;
+    const read = overlapping.start();
+    try {
+      const stored = await this.#store.read();
+      overlapping.succeed(read, normalizePreferences(this.#definitions, stored));
+    } catch (error) {
+      overlapping.fail(read);
+      throw asError(error);
+    }
+    const next = this.#visibleValues();
+    if (this.#changedKeys(this.#state.values, next, next).length > 0) {
+      this.#setVisible(next, this.#state.status, null, revision);
+    }
+    return this.#state.values;
   }
 
   update(patch: Partial<TValues>): Promise<TValues> {
@@ -125,6 +154,8 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
     const normalizedPatch = optimistic ? this.#normalizePatch(patch) : patch;
     const values = { ...previousValues, ...normalizedPatch };
     const changedKeys = this.#changedKeys(previousValues, values, normalizedPatch);
+    const overlapping = this.#values;
+    const write = overlapping.start(normalizedPatch);
 
     if (optimistic) {
       this.#setVisible(values, 'ready', null, revision);
@@ -141,8 +172,13 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
         const context = this.#effectContext(key, previousValues, values);
         await runPreview(() => effect.preview(context), effect.onError);
       }
-      persisted = normalizePreferences(this.#definitions, await store.patch(normalizedPatch));
+      const turn = overlapping.turnOf(write);
+      if (turn !== undefined) await turn;
+      const answer = await store.patch(normalizedPatch);
+      overlapping.succeed(write, normalizePreferences(this.#definitions, answer));
+      persisted = overlapping.stored;
     } catch (error) {
+      overlapping.fail(write);
       const updateError = asError(error);
       const rollbackError = await this.#rollbackPreviews(previewed, previousValues, values);
       const reportedError = rollbackError
@@ -152,15 +188,16 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
           )
         : updateError;
       if (optimistic) {
-        this.#setVisible(previousValues, 'ready', reportedError, revision);
+        this.#setVisible(this.#visibleValues(), 'ready', reportedError, revision);
       }
       throw reportedError;
     }
-    if (!this.#setVisible(persisted, 'ready', null, revision)) {
+    if (!this.#setVisible(this.#visibleValues(), 'ready', null, revision)) {
       await this.#rollbackPreviews(previewed, previousValues, values);
       return this.#state.values;
     }
-    await this.#runPersistedEffects(changedKeys, previousValues, persisted, revision);
+    const currentKeys = changedKeys.filter((key) => overlapping.isLastWrite(write, key));
+    await this.#runPersistedEffects(currentKeys, previousValues, persisted, revision);
     return persisted;
   }
 
@@ -218,12 +255,17 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
     this.#updateTail = Promise.resolve();
     this.#store = store;
     const defaults = normalizePreferences(this.#definitions, undefined);
+    this.#values = new OverlappingValues(defaults);
     this.#setVisible(defaults, 'idle', null);
     return this.hydrate();
   }
 
   stop(): void {
     this.#stopped = true;
+  }
+
+  #visibleValues(): TValues {
+    return this.#updateMode === 'serialized' ? this.#values.stored : this.#values.optimistic;
   }
 
   #setState(state: PreferenceControllerState<TValues>): void {

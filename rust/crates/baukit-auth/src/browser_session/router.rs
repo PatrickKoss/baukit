@@ -369,6 +369,7 @@ async fn refresh<
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
+    let arrived = state.inner.service.clock().instant();
     let credential = state.inner.cookie.read(&headers);
     let session_id = credential
         .as_ref()
@@ -379,7 +380,7 @@ async fn refresh<
     let Some(credential) = credential else {
         return state.expired();
     };
-    let issued = state.inner.service.refresh(&credential).await;
+    let issued = state.inner.service.refresh(&credential, arrived).await;
     state.issued_response(issued)
 }
 

@@ -13,7 +13,7 @@ auth_node=typescript/packages/auth-node
 workspace=$repo_root/.generated-fixture/keycloak-browser
 product=$workspace/keycloak-theme-fixture
 log=$workspace/theme.log
-keep_info=$workspace/keycloak-26-8-2.env
+keep_info=$workspace/keycloak-26-8-4.env
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
 
 if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
@@ -61,24 +61,24 @@ cleanup() {
     trap '' HUP INT TERM
     local status=$1
     if [[ -f "$keep_info" ]]; then
-        local KEYCLOAK_26_8_2_URL=""
-        local KEYCLOAK_26_8_2_PROJECT=""
-        local KEYCLOAK_26_8_2_IMAGE=""
-        local KEYCLOAK_26_8_2_COMPOSE=""
+        local KEYCLOAK_26_8_4_URL=""
+        local KEYCLOAK_26_8_4_PROJECT=""
+        local KEYCLOAK_26_8_4_IMAGE=""
+        local KEYCLOAK_26_8_4_COMPOSE=""
         # shellcheck source=/dev/null
         source "$keep_info"
-        if [[ -n "$KEYCLOAK_26_8_2_PROJECT" && -n "$KEYCLOAK_26_8_2_COMPOSE" && -d "$product" ]]; then
+        if [[ -n "$KEYCLOAK_26_8_4_PROJECT" && -n "$KEYCLOAK_26_8_4_COMPOSE" && -d "$product" ]]; then
             if ! (
                 cd "$product"
-                in_own_session env KEYCLOAK_IMAGE="$KEYCLOAK_26_8_2_IMAGE" docker compose \
-                    -f compose.yaml -f "$KEYCLOAK_26_8_2_COMPOSE" \
-                    -p "$KEYCLOAK_26_8_2_PROJECT" down --volumes --remove-orphans >/dev/null
+                in_own_session env KEYCLOAK_IMAGE="$KEYCLOAK_26_8_4_IMAGE" docker compose \
+                    -f compose.yaml -f "$KEYCLOAK_26_8_4_COMPOSE" \
+                    -p "$KEYCLOAK_26_8_4_PROJECT" down --volumes --remove-orphans >/dev/null
             ); then
-                echo "keycloak-browser.sh: the compose project $KEYCLOAK_26_8_2_PROJECT was not removed" >&2
+                echo "keycloak-browser.sh: the compose project $KEYCLOAK_26_8_4_PROJECT was not removed" >&2
                 [[ $status -ne 0 ]] || status=1
             fi
         fi
-        rm -f "$keep_info" "${KEYCLOAK_26_8_2_COMPOSE:-}"
+        rm -f "$keep_info" "${KEYCLOAK_26_8_4_COMPOSE:-}"
     fi
     trap - EXIT
     exit "$status"
@@ -101,7 +101,7 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
     cd "$product"
     KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin \
         KEYCLOAK_TEST_USERNAME=test KEYCLOAK_TEST_PASSWORD=development-password \
-        KEYCLOAK_KEEP_26_8_2_INFO="$keep_info" \
+        KEYCLOAK_KEEP_26_8_4_INFO="$keep_info" \
         KEYCLOAK_BROWSER_RUNNER="$repo_root/scripts/loopback_relay.py" \
         sh scripts/test-keycloak-theme-patches.sh
 ) | tee "$log"
@@ -109,10 +109,10 @@ ln -s "$(realpath "$auth_node/node_modules/@playwright/test")" "$product/e2e/nod
 # shellcheck source=/dev/null
 source "$keep_info"
 
-BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_2_URL" \
+BAUKIT_KEYCLOAK_URL="$KEYCLOAK_26_8_4_URL" \
 BAUKIT_KEYCLOAK_ADMIN=admin \
 BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \
-    python3 scripts/loopback_relay.py --port "${KEYCLOAK_26_8_2_URL##*:}" -- \
+    python3 scripts/loopback_relay.py --port "${KEYCLOAK_26_8_4_URL##*:}" -- \
     node "$auth_node/scripts/keycloak-conformance.mjs"
 
 scenarios=$(grep -c '^PASS .*' "$log")

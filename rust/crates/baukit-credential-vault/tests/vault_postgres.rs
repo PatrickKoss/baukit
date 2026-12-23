@@ -490,6 +490,10 @@ async fn an_erasure_deletes_the_credentials_of_one_owner() -> Result<(), TestErr
     Ok(())
 }
 
+/// PostgreSQL can answer before a poll reads the socket, so a single write that ended does not
+/// show that there is no later point to drop it at.
+const ENDED_IN_A_ROW: usize = 50;
+
 /// Polls `write` at most `polls` times and then drops it. `true` when it ended before that.
 async fn ends_within<F: Future>(polls: usize, write: F) -> bool {
     let mut write = pin!(write);
@@ -528,11 +532,11 @@ async fn a_failed_or_dropped_store_leaves_the_transaction_to_its_caller() -> Res
     assert!(late.is_err());
     aborted.rollback().await?;
 
-    let mut polls = 1;
-    loop {
+    let (mut polls, mut ended) = (1, 0);
+    while ended < ENDED_IN_A_ROW {
         let mut transaction = pool.begin().await?;
         let store = one.vault.store_in(&mut transaction, owner, scope, &secret);
-        let ended = ends_within(polls, store).await;
+        let write_ended = ends_within(polls, store).await;
         sqlx::query(caller_write).execute(&mut *transaction).await?;
         transaction.rollback().await?;
         let left: i64 = sqlx::query_scalar(
@@ -541,10 +545,12 @@ async fn a_failed_or_dropped_store_leaves_the_transaction_to_its_caller() -> Res
         .fetch_one(&pool)
         .await?;
         assert_eq!(left, 0, "a store dropped after {polls} polls");
-        if ended {
-            break;
+        if write_ended {
+            ended += 1;
+        } else {
+            ended = 0;
+            polls += 1;
         }
-        polls += 1;
     }
     assert!(polls > 3, "the store ended after {polls} polls");
     Ok(())

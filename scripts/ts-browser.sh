@@ -111,6 +111,7 @@ active_pids=()
 cleanup() {
     trap '' HUP INT TERM
     local status=$1
+    mapfile -t active_pids < <(jobs -p)
     if [[ ${#active_pids[@]} -gt 0 ]]; then
         for pid in "${active_pids[@]}"; do
             kill -TERM -- "-$pid" 2>/dev/null || true

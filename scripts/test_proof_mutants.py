@@ -113,7 +113,7 @@ class ProofMutantsTest(unittest.TestCase):
         copy.restore()
         for _ in range(100):
             for change in (
-                lambda: copy.apply(Mutant("src/lib.rs", "left", "right"), 0),
+                lambda: copy.apply(source, Mutant("src/lib.rs", "left", "right"), 0),
                 copy.restore,
             ):
                 build.write_text("")

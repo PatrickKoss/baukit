@@ -43,6 +43,7 @@ mod release_age;
 pub mod release_check;
 mod rust_paths;
 pub mod security_txt;
+pub mod tools;
 mod ts_aliases;
 
 pub use ports::{PortDeclaration, PortMapping};
@@ -182,6 +183,7 @@ const EXPECTED_MOBILE_FILES: &[&str] = &[
     "mobile/app/(tabs)/index.tsx",
     "mobile/scripts/generate-tokens.mjs",
     "mobile/src/action-button.tsx",
+    "mobile/src/app-preference-state.ts",
     "mobile/src/app-shell.tsx",
     "mobile/src/api.ts",
     "mobile/src/localization/catalogs.test.ts",

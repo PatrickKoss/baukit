@@ -44,6 +44,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 | `baukit models verify` | Runs the paired tests of `models/verify.toml` and checks that the traces the code writes follow the models. See [`baukit models verify`](#baukit-models-verify). |
+| `baukit models coverage DIR` | Names every model and trace event without a line in the traces a test run wrote under `DIR`. See [`baukit models coverage`](#baukit-models-coverage). |
 | `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
 | `baukit keys new FILE` | Puts a new root key into a SOPS file and moves the current one to `previous`. See [`baukit keys`](#baukit-keys). |
 | `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
@@ -51,8 +52,9 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
 `new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
-`policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
-`models trace` and `models verify` on a rejected trace; all three exit 2 when they cannot run; the
+`policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict,
+`models trace` and `models verify` on a rejected trace, and `models coverage` on a gap; all four exit 2 when
+they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -295,7 +297,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | Flag | Effect |
 | --- | --- |
 | `--root` | Directory to check. Default `.`. |
-| `--verbose` | Also prints hint-level `patterns` matches. |
+| `--verbose` | Also prints hint-level `patterns` matches, and for each entry of `models/protocols.toml` every function that writes its table. |
 | `--fix` | `agent-docs` writes the managed `CLAUDE.md` block and the `AGENTS.md` symlink. |
 | `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today in every `security.txt`, the backend and web copies alike. |
 
@@ -307,7 +309,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `portable-paths` | A path component is a reserved Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`) before its first dot in any case, ends in a space or a dot, or holds one of `<>:"\|?*` or a control character. Windows and go-git, which Flux uses, refuse to check out such a path. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
-| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or `[patterns] adapter-crates` in `baukit-check.toml` names a directory that does not exist under `backend/crates/`. Crates listed there hold adapters, such as a bank or protocol client, and `rust-ambient-time-rng` skips them. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it; an entry without a reason or without a query that needs it is an error. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
+| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or an entry in `baukit-check.toml` has no reason or is not needed. `[patterns.adapter-crates]` maps a crate under `backend/crates/` that holds an adapter, such as a bank or protocol client, to the reason, and `rust-ambient-time-rng` skips it. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`; `AGENTS.md` is not a symlink to `CLAUDE.md`; `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks; a link in `CLAUDE.md`, or a symlink under `.claude/` or `.agents/`, leaves the repository. A name counts as a skill when it stands in backticks and is a `baukit-*` skill or has the word `skill` after it. |
 | `docs` | A product doc breaks a rule of [product docs](#product-docs). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. |
@@ -317,14 +319,17 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `mutants` | An `exclude_re` or `exclude_globs` entry in a `.cargo/mutants.toml` has no `# reason` comment on its line or the line above, a config does not parse, or the entries across all configs pass `[mutants] max-excludes` in `baukit-check.toml`, which only goes down. A Cargo workspace without any `.cargo/mutants.toml`, or a pnpm workspace without a `stryker.config.json`, is a note. Files under `templates/` are skipped. |
 | `snapshots` | A `.snap` file passes 200 lines or holds an ISO timestamp or a UUID that is not redacted, a test that imports a component renderer (`@testing-library/react`, `@testing-library/react-native`, `react-test-renderer` and similar) calls `toMatchSnapshot()`, or a `package.json` script runs `jest` without `--ci`, which writes a missing snapshot instead of failing. |
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
-| `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
+| `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, a TLA+ model has no header or an `Omits:` line without a reason or a real function, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
+| `protocols` | Processes or browser tabs coordinate through a table, a web lock or a `BroadcastChannel` that `models/protocols.toml` does not list, or an entry there is wrong. See [Protocols](#protocols). |
+| `overflow` | A release build does not stop on an integer overflow: a Cargo workspace lacks `overflow-checks = true` under `[profile.release]`, or something turns the setting off. See [Overflow](#overflow). |
+| `login-theme` | A text of a Keycloak login theme has less contrast than 4.5:1 in light or in dark, or the check cannot work out its color. See [Login theme](#login-theme). |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
-| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. |
+| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. Fails in the same way on a `.rs` file under a crate's `src/` that no target reaches. There it accepts a file that `include_str!` or `include_bytes!` names, and one that a string in the build script names, such as `"src/schema.rs"`, or `"src/queries"` for a folder without compiled files. A generated file needs a `mod` or an `include!` like any other. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` and without an overlay under `deploy/gitops/` it prints a note and passes. Whatever the check leaves out is a note too (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
-| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, sets an `account_deletion_url` that no user reaches, or is `live` without a production link of its own; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
+| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, lacks a `[reports]` entry for the error reports of an app, sets an `account_deletion_url` that no user reaches, or is `live` without a production link of its own; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `maintenance` | A migration creates a table whose rows expire, and no code under `backend/` purges it. It covers the tables of baukit crates, by name and columns, and synced tables with `owner_id`, `revision` and `deleted_at`. The finding names the missing call. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason; an entry without a reason or for a table that needs none is an error. It also fails when values under `deploy/` set `maintenance.enabled: true` and the `api` stage of the backend Dockerfile does not hold the program of `maintenance.command`, `/app/purge` by default. See [One run for every purge](jobs.md#one-run-for-every-purge). |
 | `replay-redaction` | A `config/*.toml` file sets up `[replay]` capture, and its `redact_fields` list misses a column that `data-inventory.toml` classifies as personal or as a credential. Names compare without case, `_` or `-`, so `display_name` also covers `displayName`. |
 | `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |
@@ -366,6 +371,123 @@ For CORS origins, the rule splits JSON arrays and comma-separated lists and judg
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.
 
+### Overflow
+
+Cargo leaves out the overflow checks of a release build, so `a + b` past the end of its type gives a
+wrong number there and a panic in tests. `baukit check overflow` wants the panic in both. A handler
+that overflows answers 500, a job fails its attempt, and `BaukitPanic` names the line.
+
+| Rule | Finds |
+| --- | --- |
+| `overflow-release` | A workspace root `Cargo.toml`, or a package outside every workspace, without `overflow-checks = true` under `[profile.release]`. Cargo ignores profiles in other manifests. |
+| `overflow-disabled` | `overflow-checks = false` in any profile, `[profile.<name>.package.<package>]` or `build-override` of a `Cargo.toml` or `.cargo/config.toml`; `-C overflow-checks=off` in rustflags; and `CARGO_PROFILE_<NAME>_OVERFLOW_CHECKS=false`. It reads Cargo configs, Dockerfiles, shell scripts, makefiles, `mise.toml` and YAML files. |
+
+Code that wants another result says so: `wrapping_*` for a hash or a ring index, `checked_*` where
+the caller can handle the failure, `saturating_*` for a limit. A waiver names a package, and `*`
+stands for a whole workspace without a root package:
+
+```toml
+[[overflow.waivers]]
+rule = "overflow-disabled"
+package = "decoder"
+reason = "its format defines wrapping sums, and it has no wrapping_add in this version"
+```
+
+### Login theme
+
+`baukit check login-theme` reads each `login/theme.properties` whose theme builds on `keycloak.v2`. It
+applies Keycloak's own colors and then the stylesheets of the theme as a browser does, and measures the
+text of the page in light and in dark, at 360 and at 1280 pixels width. When a script of the theme takes
+the mode from the application, it also measures each mode on a device set to the other one.
+
+| Rule | Finds |
+| --- | --- |
+| `login-contrast` | A text with a contrast below 4.5:1, the minimum of WCAG 2.2 AA for normal text. Large text has to reach it too. |
+
+The finding names the pair, the mode, both colors, the contrast and the line that sets the color. The pairs
+are `page-heading`, `title`, `alert`, `label`, `required-mark`, `field`, `field-error`, `helper-text`,
+`check-label`, `link`, `link-hover`, `primary-button`, `primary-button-hover`, `secondary-button`,
+`footer-text` and `footer-link`.
+
+- A color that the check cannot work out is a finding too. That covers color functions such as
+  `oklch()`, `filter`, `@import`, selectors for a sibling and a stylesheet that does not exist. Write
+  a plain color.
+- A text on a picture is a note, because the picture decides the contrast. Look at it yourself.
+- An attribute that a script sets, such as `data-error`, counts as absent. A note names it.
+- A theme that does not lead back to `keycloak.v2` through its parents gets a note and no measurement.
+- Colors that a script writes, and pages with templates of your own, are outside the check.
+
+A browser draws text without a color of its own in white when the device is dark. A script that takes the
+mode from the application therefore sets `document.documentElement.style.colorScheme` as well as the class.
+
+The [settings page](check-settings.md#login-theme) shows a waiver.
+
+### Protocols
+
+A lease, a due-time claim or a lock between tabs is a protocol: its steps run at the same time in
+several processes, so a test of one function does not show that it holds. `baukit check protocols`
+finds them and wants each one in `models/protocols.toml` with a model and a test. A repository
+without findings needs no such file.
+
+| Rule | Finds |
+| --- | --- |
+| `proto-sql-lease` | An `UPDATE`, or an `INSERT` with `ON CONFLICT DO UPDATE`, that sets a lease column: `lease_*`, `locked_until`, `locked_by`, `claimed_until`, `claimed_by`, `claim_token`, `claim_expires_at`, `reserved_at`, `reserved_until` or `visible_at`, also behind a prefix such as `refresh_`. |
+| `proto-sql-claim` | A statement with `SKIP LOCKED` whose `UPDATE` sets `due_at`, `next_*_at`, `run_after` or an attempt count. |
+| `proto-sql-monotonic` | An `ON CONFLICT DO UPDATE ... WHERE` that compares a revision, version or sequence column with the new value by `<`, `<=`, `>` or `>=`. |
+| `proto-sql-foreign-lease` | In a product, a statement that sets a lease column of a table a baukit crate owns, such as `job_outbox`. Call the crate's store instead. |
+| `proto-ts-weblock` | `locks.request(...)` in TypeScript. |
+| `proto-ts-broadcast` | `new BroadcastChannel(...)` in TypeScript. |
+| `proto-register` | A wrong entry in `models/protocols.toml`. |
+
+The first three rules give one finding per table. It names every function that writes the table, in
+every crate and also in excluded files. The other code rules give one finding per function.
+
+```toml
+[[protocol]]
+name = "export-lease"
+table = "exports"
+model = "ExportLease"
+test = "backend/tests/exports.rs#two_workers_export_once"
+
+[[protocol]]
+name = "draft-lock"
+functions = ["web/src/drafts.ts#save"]
+tool = "fast-check"
+reason = "one lock and one stored value, which the test runs in random orders"
+test = "web/src/drafts.test.ts#two tabs keep the last draft"
+```
+
+- `table` is the table. `functions` lists steps as `path#function`, for browser code and for steps the
+  check cannot find. An entry has one of them or both. Code outside every function is `path#module`.
+- `model` names `models/<Name>/<Name>.tla`, or `<Directory>/<Name>` for a second spec in a directory. `baukit:<Name>`
+  names a model that baukit ships, such as `baukit:Lease` for a [lease table](lease-tables.md). Without a model, `tool` is `fast-check`, `kani`, `loom`, `proptest`,
+  `stateright` or `verus`, and `reason` says why there is no model.
+- `test` is `path#name`: a Rust test function, or the title of a TypeScript test. An `#[ignore]` on it
+  needs a reason. With `tool`, the file must use that tool.
+- An entry is stale, and fails, when no function writes its table or a listed function is gone. Two
+  entries for one table or function and names with a wildcard fail too.
+
+`[protocols]` in `baukit-check.toml` holds the settings. `lease-columns = ["held_until"]` adds column names
+to `proto-sql-lease`. `max-without-model` is how many entries may have no `model`, 0 by default. A higher
+number needs `max-without-model-reason` next to it, and a number higher than needed is a finding. A waiver names a `table` for the first three rules, a `function` as
+`path#function` for the others and a `protocol` for `proto-register`.
+
+The check reads the production code of every crate, without tests and migrations. It reads string literals,
+constants, `concat!`, `format!` with constants, `macro_rules!` that hold a string, the `sqlx::query!` macros,
+and the `.sql` files that `include_str!` and `sqlx::query_file!` name. It does not see:
+
+- a claim made with `INSERT` alone, a lock in Redis, an advisory lock, and a claim without a lease column
+  whose `SELECT ... SKIP LOCKED` and `UPDATE` are two statements
+- triggers, functions and other SQL in migrations
+- a table name or column list that the code builds at run time, for example with `QueryBuilder::push`, and
+  text joined by a function, such as `[A, B].concat()`
+- a constant that another crate defines, SQL that a macro from another crate builds, and SQL in
+  languages other than Rust
+- a lock manager under a name that does not end in `locks`, and browser code in `.js` files
+- a missing check after an `await`
+
+Add such a protocol by hand with `functions`. Reviews have to look for the ones nobody added.
+
 ### Product docs
 
 The `docs` rule reads Markdown at the repository root, in every `docs/` directory, directly in
@@ -384,11 +506,12 @@ The `docs` rule reads Markdown at the repository root, in every `docs/` director
 | `home-path` | A line names a Linux or macOS home directory path outside a URL. |
 | `threat-model-todo` | `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span. |
 
-Set another length limit in `baukit-check.toml`:
+Set another length limit in `baukit-check.toml`. A limit above 400 needs the reason:
 
 ```toml
 [docs]
 max-lines = 600
+max-lines-reason = "The API reference is one long page."
 ```
 
 ### Docs waivers
@@ -407,8 +530,9 @@ A waiver without a reason, or with a blank one, is a finding and waives nothing.
 matches no finding is a finding too, so waivers go when the file does. An unknown `kind` is a
 config error.
 
-`lint/README.md` documents `baukit-check.toml`, every suppression key and the bulk-suppression
-forms. The [quality gates guide](quality-gates.md) shows where the gate runs these rules.
+[Settings of `baukit check`](check-settings.md) lists every key of `baukit-check.toml` with its default, and
+says what to do when a finding is false. `lint/README.md` documents every suppression key and the
+bulk-suppression forms. The [quality gates guide](quality-gates.md) shows where the gate runs these rules.
 
 ### Fixes
 
@@ -671,6 +795,9 @@ The command runs three kinds of check:
    must pass and write at least one line for its model, and TLC must accept every trace it wrote.
 3. The golden traces get the verdict in their file names.
 
+The output ends with one line for each of them, `event names`, `paired traces` and `golden traces`, with `ok`
+or `failed`.
+
 | Key | Meaning |
 | --- | --- |
 | `model` | The directory under `models/`. |
@@ -687,6 +814,35 @@ A repository without a trace spec and without `models/verify.toml` passes withou
 download. The command exits 1 on a finding and 2 when it cannot run, for example when `old` no longer
 occurs in the file. The strict gate runs it as the step `model-traces`, and the nightly workflow runs
 `--mutants`.
+
+## `baukit models coverage`
+
+```sh
+baukit models coverage DIR [--root DIR]
+```
+
+Reads the trace files a test run wrote under `DIR`, its `BAUKIT_TRACE_DIR`, and compares them with the models
+under `models/`. It reports three gaps:
+
+- a model without a `<Name>Trace.tla`
+- a model with one that no line under `DIR` names
+- an event the trace spec maps with `IsEvent` that no line has, such as `SyncPull: Erase`
+
+Golden traces in `models/<Name>/traces` do not count, because no code wrote them in this run. `baukit models
+verify` prints missing events as a note and does not fail on them.
+
+`[models]` in `baukit-check.toml` holds the settings, in the same form as `[protocols]`. The rule is
+`trace-coverage`. A waiver names a `model`, and an `event` when only that event has no trace yet:
+
+```toml
+[[models.waivers]]
+rule = "trace-coverage"
+model = "Payment"
+event = "Refund"
+reason = "The refund endpoint is not built yet."
+```
+
+A waiver without a reason fails, and so does one whose gap is closed.
 
 ## `baukit models stale`
 

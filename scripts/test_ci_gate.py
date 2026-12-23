@@ -1,6 +1,7 @@
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -449,6 +450,7 @@ class CiGateTests(unittest.TestCase):
             "templates/backend/backend/Dockerfile.jinja",
             "templates/backend/compose.yaml",
             "cli/src/models/mod.rs",
+            "cli/src/tools.rs",
         ):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).exists())
@@ -602,6 +604,70 @@ class FuzzModeTests(unittest.TestCase):
             self.fuzz_command(BAUKIT_FUZZ_SECONDS="30"),
             "env BAUKIT_GATE_WORKERS=4 sh scripts/fuzz.sh all 30",
         )
+
+
+class LintFileSelectionTests(unittest.TestCase):
+    CLEAN = {
+        "old.py": "A = 1\n",
+        "kept.py": "A = 1\n",
+        "templates/common/old.py": "A = 1\n",
+        "templates/common/kept.py": "A = 1\n",
+        "templates/common/ruff.toml": "line-length = 100\n",
+        "old.sh": "#!/bin/sh\ntrue\n",
+        "kept.sh": "#!/bin/sh\ntrue\n",
+    }
+
+    def run_lint(self, step, new_files=None, deleted=()):
+        functions = re.search(
+            r"^[a-z_]+\(\) \{\n[^}]*git ls-files.*?^step_metric_names",
+            GATE_SCRIPT.read_text(),
+            re.M | re.S,
+        )
+        script = functions.group(0).removesuffix("step_metric_names")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, text in self.CLEAN.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            git = ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@t"]
+            run_process([*git, "init", "-q"], check=True)
+            run_process([*git, "add", "."], check=True)
+            run_process([*git, "commit", "-qm", "base"], check=True)
+            for name in deleted:
+                (root / name).unlink()
+            for name, text in (new_files or {}).items():
+                (root / name).write_text(text)
+            return run_process(
+                ["sh", "-euc", f"count() {{ cat >/dev/null; }}\n{script}\nstep_{step}"],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=directory,
+                stdin=subprocess.DEVNULL,
+            )
+
+    def test_new_files_fail_before_git_add(self):
+        cases = {
+            "new.py": ("python_lint", "a = {  'b':1 }\n"),
+            "templates/common/new.py": ("python_lint", "a = {  'b':1 }\n"),
+            "new.sh": ("shell_lint", "#!/bin/sh\necho $1\n"),
+        }
+        for name, (step, text) in cases.items():
+            with self.subTest(name=name):
+                result = self.run_lint(step, {name: text})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(Path(name).name, result.stdout + result.stderr)
+
+    def test_deleted_files_that_git_still_tracks_pass(self):
+        cases = {
+            "old.py": "python_lint",
+            "templates/common/old.py": "python_lint",
+            "old.sh": "shell_lint",
+        }
+        for name, step in cases.items():
+            with self.subTest(name=name):
+                result = self.run_lint(step, deleted=[name])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class RustTestSelectionTests(unittest.TestCase):

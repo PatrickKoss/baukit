@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `@baukit/a11y-core/native` has `KeyboardAwareView`, `keyboardAwareScrollProps` and `useKeyboardOpen`. They keep text fields and buttons of native pages, modals and dialogs above the open keyboard and scroll to the focused field.
+
+## 0.51.4
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+
 ## 0.51.3
 
 ### Patch Changes

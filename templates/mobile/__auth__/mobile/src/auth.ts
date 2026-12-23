@@ -44,7 +44,8 @@ import { decorateSignInClient } from './sign-in/client-hook';
   type SignInOutcome,
   type SignInSession,
 } from './sign-in/port';
-{% else %}import { SignInStoppedError, type SignInOutcome, type SignInSession } from './sign-in/port';
+{% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { webRedirectUri, webSessionEnvironment } from './sign-in/web-address';
+{% endif %}{% if not context.auth_oidc %}import { SignInStoppedError, type SignInOutcome, type SignInSession } from './sign-in/port';
 {% endif %}{% if context.auth_oidc %}
 import { {% if context.auth_oidc %}MOBILE_OIDC_CLIENT_ID, OIDC_REDIRECT_PATH, {% endif %}PRODUCT_NAME } from './product';
 
@@ -105,17 +106,22 @@ const configuredWebClientId: unknown = Constants.expoConfig?.extra?.['oidcWebCli
 function browserClient(): SignInClient {
   return browserSignInClient(
     () =>
-      new BrowserSessionClient({
-        apiBaseUrl: apiBaseUrl || window.location.origin,
-        issuer,
-        clientId:
-          typeof configuredWebClientId === 'string' ? configuredWebClientId : `${PRODUCT_NAME}-web`,
-        redirectUri: `${window.location.origin}/`,
-        scopes,
-        ...tokenBinding,
-        offlineAccess,
-        storageKeyPrefix: `${PRODUCT_NAME}:oidc`,
-      }),
+      new BrowserSessionClient(
+        {
+          apiBaseUrl,
+          issuer,
+          clientId:
+            typeof configuredWebClientId === 'string'
+              ? configuredWebClientId
+              : `${PRODUCT_NAME}-web`,
+          redirectUri: webRedirectUri(),
+          scopes,
+          ...tokenBinding,
+          offlineAccess,
+          storageKeyPrefix: `${PRODUCT_NAME}:oidc`,
+        },
+        webSessionEnvironment(),
+      ),
   );
 }
 {% endif %}

@@ -131,13 +131,13 @@ requirements = [
   "pyyaml==6.0.3 --hash=sha256:b8bb0864c5a28024fac8a632c443c87c5aa6f215c0b126c449ae1a150412f31d --hash=sha256:10892704fc220243f5305762e276552a0395f7beb4dbf9b14ec8fd43b57f126c --hash=sha256:652cb6edd41e718550aad172851962662ff2681490a8a711af6a4d288dd96824 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc --hash=sha256:9149cad251584d5fb4981be1ecde53a1ca46c891a79788c0df828d2f166bda28 --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0 --hash=sha256:0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6 --hash=sha256:ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c --hash=sha256:2283a07e2c21a2aa78d9c4442724ec1eb15f5e42a723b99cb3d822d48f5f7ad1 --hash=sha256:c458b6d084f9b935061bc36216e8a69a7e293a2f1e68bf956dcd9e6cbcd143f5 --hash=sha256:501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7 --hash=sha256:34d5fcd24b8445fadc33f9cf348c1047101756fd760b4dacb5c3e99755703310",
 ]
 
-# TLC for the models gate step. v1.7.4 is the last stable release; v1.8.0 is a pre-release whose jar is
-# re-uploaded in place. One platform-independent jar, so every platform has the same digest.
-# It installs as .tools/bin/tla2tools (still a jar) and runs with `java -cp`.
+# TLC for the models and model-traces gate steps. v1.8.0 is a stable release; builds of the main branch
+# go to the separate `rolling` pre-release. One platform-independent jar, so every platform has the same
+# digest. It installs as .tools/bin/tla2tools (still a jar) and runs with `java -cp`.
 [tools.tla2tools]
-version = "1.7.4"
+version = "1.8.0"
 url = "https://github.com/tlaplus/tlaplus/releases/download/v{version}/tla2tools.jar"
-sha256 = { linux-amd64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", linux-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", darwin-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" }
+sha256 = { linux-amd64 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7", linux-arm64 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7", darwin-arm64 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7" }
 
 # Apalache for the models-inductive gate step: it proves IndInv inductive with Z3, which the jar
 # bundles. The jar is platform-independent and runs with `java -jar` on the JVM TLC uses. It installs
@@ -168,6 +168,26 @@ sha256 = { linux-amd64 = "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e910
 version = "1.23.8"
 url = "https://maven-central.storage-download.googleapis.com/maven2/io/gitlab/arturbosch/detekt/detekt-cli/{version}/detekt-cli-{version}-all.jar"
 sha256 = { linux-amd64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", linux-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", darwin-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245" }
+
+# Tools that only the baukit CLI installs, on first use (cli/src/tools.rs). `members` are the files to take
+# out of a tar or zip archive; they land side by side in .tools/unpacked/<name>/<sha256>/.
+# scripts/install-deploy-tools.sh does not read this table.
+
+# Draws the Mermaid diagrams of the docs as pictures. The sha256 values come from the upstream checksum files.
+[cli-tools.merman-cli]
+version = "0.13.1"
+url = "https://github.com/Latias94/merman/releases/download/v{version}/merman-cli-{platform}.tar.xz"
+members = ["merman-cli-{platform}/merman-cli"]
+platform_names = { linux-amd64 = "x86_64-unknown-linux-gnu", linux-arm64 = "aarch64-unknown-linux-gnu", darwin-arm64 = "aarch64-apple-darwin" }
+sha256 = { linux-amd64 = "7533fb2392f937e91654a2630dac7d5d700a66a6cf7ab28538be7a0507a2a741", linux-arm64 = "327294e5839f488ebbfc06bcd5d4d7f3881a7af8b43e0d5ce0edf80cc6401cf3", darwin-arm64 = "f1af834407d1862ff7d34d0688a2183eaf2979bd3dd4a6a8dcaa2c1bf3d670b3" }
+
+# The font of those pictures, one archive for every platform. Upstream publishes no checksum file, so the
+# sha256 is that of a download.
+[cli-tools.inter]
+version = "4.1"
+url = "https://github.com/rsms/inter/releases/download/v{version}/Inter-{version}.zip"
+members = ["extras/ttf/Inter-Regular.ttf", "extras/ttf/Inter-Bold.ttf", "LICENSE.txt"]
+sha256 = { linux-amd64 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e", linux-arm64 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e", darwin-arm64 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e" }
 
 # Images run by validators, pinned by digest.
 [images]

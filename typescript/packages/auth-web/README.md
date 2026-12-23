@@ -65,6 +65,23 @@ Session calls are the only calls with `credentials: 'include'`. Each sends `X-Ba
 (`BROWSER_SESSION_HEADER`) and `cache: 'no-store'`. API calls should keep the default
 `same-origin` credentials and send the bearer token.
 
+### Routers that read the address early
+
+Expo Router reads the address when it loads and writes it into the history again after the app has mounted. Then
+`code` and `state` come back after `handleCallback()` removed them. Create the environment of the client
+before the router loads. It cleans the address at once and keeps the answer in memory until `handleCallback()`:
+
+```ts
+const environment = routedSessionEnvironment(config.redirectUri);
+// load the router, then
+const auth = new BrowserSessionClient(config, environment);
+```
+
+Give the client the same `redirectUri`. An address that is not the redirect URI stays as it is.
+
+With WorkOS, create the `WorkOsWebClient` before the router loads and call its `takeCallback()`. It starts the sign-in
+and cleans the address, also after a refused sign-in. `handleCallback()` waits for the same sign-in.
+
 ### What lives where
 
 - The access token, its expiry and subject live in the client object. Reload means one refresh.

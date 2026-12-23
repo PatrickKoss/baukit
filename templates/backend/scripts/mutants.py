@@ -8,7 +8,8 @@ budget.
 
 Without the timing of a `full` run, `diff` tests mutants until the budget is used up, build
 included, stores the timing it measured and prints how many are left. Changed lines whose survivors
-fail the run go first, then the other changed lines, then the rest of the workspace.
+fail the run go first, then the other changed lines, then the files that `mutants_first` under
+`[quality]` in baukit.toml lists, in its order, then the rest of the workspace.
 .mutants/progress.json records the tested mutants, so the next run continues with the others. The
 budgets come from `[quality.mutants_budget_seconds]` in baukit.toml: `first_run` until one mutant
 was tested, `later` after that. A run whose budget ends before the first result passes, and the next
@@ -22,12 +23,31 @@ backend/.cargo/mutants.toml, at least 20 seconds. The timeout is at most half of
 half of `first_run` without a stored time, so a mutant whose tests hang ends as a timeout before
 the budget does and the next run goes on with the others.
 
+`diff --baseline` runs the unmutated tests with its first mutants, unless .mutants/baseline.json
+says that they passed on the same inputs. A weekly run that calls the script many times passes it
+each time and tests the unmutated code once.
+
 `full` and `make mutants-diff` always run the unmutated tests and store their time, so the nightly
 run fails when they do not pass. A mutant that no test catches runs the whole suite. When the
 stored time is at least `first_run`, no run of the step can test such a mutant, and the step prints
 "deferred to nightly" until `first_run` is raised above it.
 
 `full` mutates the whole workspace, or one shard of it, and refreshes the timing file.
+
+A verdict counts only for the inputs it was found with: every tracked or unignored file of the
+repository, and the versions of cargo-mutants, nextest and rustc. Any change to them makes the
+mutant pending again. Mutants outside the changed lines then wait behind those that were not tested
+since their file changed, so runs with commits in between still get through the workspace.
+
+A run that is killed keeps what its batch found. cargo-mutants writes each result at once, and the
+next budgeted `diff` reads them. It keeps the survivors, the timeouts and the mutants proven not to
+build, and goes on with the next mutant. The failed tests of a caught mutant can no longer run
+against the servers it used, so it gets no verdict and waits behind the untested mutants. An
+interrupted run does the same before it ends.
+
+.mutants/survivors.json lists the survivors of all runs. A survivor leaves it when a later run gives
+the same change of the same file another result, or when a budgeted `diff` finds that the workspace
+no longer has that mutant.
 
 A survivor is a mutant no test caught. It fails the run when its file lies under a `kernels/`
 directory or holds a Kani proof. Every other survivor is listed, and so is every timeout, which
@@ -81,7 +101,7 @@ import sys
 import time
 import tomllib
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Container, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
@@ -95,8 +115,28 @@ from caught_mutants import (
     confirm_caught,
     drop_unproven,
 )
-from mutants_cargo import CARGO_VARIABLE, STARTED_VARIABLE, TREE_VARIABLE
-from process_runner import run_process, start_process
+from mutants_cargo import (
+    CARGO_VARIABLE,
+    OUTCOMES_VARIABLE,
+    STARTED_VARIABLE,
+    TREE_VARIABLE,
+    saved_outcomes,
+)
+from mutants_progress import (
+    SURVIVORS,
+    Batch,
+    Progress,
+    forget_removed_survivors,
+    load_progress,
+    load_survivors,
+    mutant_key,
+    only_run,
+    recorded_process,
+    store_progress,
+    update_survivors,
+    write_json,
+)
+from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import (
     URL_VARIABLE,
     SharedFixture,
@@ -116,13 +156,11 @@ MUTANTS_SETTINGS = Path(WORKSPACE, ".cargo", "mutants.toml")
 # cargo-mutants 27.1.0 defaults for the timeout it sets from the unmutated tests.
 DEFAULT_TIMEOUT_MULTIPLIER = 5.0
 MINIMUM_TEST_TIMEOUT_SECONDS = 20
-PROGRESS = "progress.json"
-# Part of each key in the progress file. Raise it when verdicts of earlier runs must not count.
-VERDICT_FORMAT = 2
 RUNS_WITHOUT_A_MUTANT = 2
 SETTINGS = "baukit.toml"
 BUDGET_KEY = "mutants_budget_seconds"
 FIXTURES_KEY = "mutants_fixtures"
+FIRST_KEY = "mutants_first"
 CARGO_WRAPPER = Path("scripts", "mutants_cargo.py")
 DEFAULT_BUDGET_SECONDS = {"first_run": 300, "later": 60}
 PARTIAL = "partial"
@@ -146,6 +184,11 @@ TARGET_DIR_VARIABLE = "BAUKIT_MUTANTS_TARGET_DIR"
 WORKSPACE_TARGET_VARIABLE = "BAUKIT_MUTANTS_USE_WORKSPACE_TARGET"
 # cargo-mutants skips #[cfg(test)], not #[cfg(kani)]; proof-mutants tests Kani proofs.
 KANI_PROOFS_EXCLUDE = ("--exclude-re", r"\bproofs::")
+VERSION_COMMANDS = (
+    ("cargo-mutants", "mutants", "--version"),
+    ("cargo", "nextest", "--version"),
+    ("rustc", "-vV"),
+)
 STAMP_FILE = ".stamp"
 
 
@@ -159,7 +202,8 @@ class Survivor:
 class Rank(IntEnum):
     GUARDED_CHANGE = 0
     CHANGE = 1
-    WORKSPACE = 2
+    LISTED = 2
+    WORKSPACE = 3
 
 
 @dataclass(frozen=True)
@@ -170,14 +214,50 @@ class Candidate:
     package: str
     file: str
     line: int
-    key: str
+    digest: str
     rank: Rank
 
+    @property
+    def key(self) -> str:
+        return mutant_key(self.digest, self.name)
 
-@dataclass
-class Progress:
-    tested: set[str] = field(default_factory=set)
-    empty_runs: int = 0
+
+@dataclass(frozen=True)
+class Inputs:
+    """What a verdict depends on: the tools, and every file the copy of the repository gets."""
+
+    tools: str
+    files: dict[str, str]
+    digest: str
+
+    @classmethod
+    def read(cls, tools: str | None = None) -> Inputs:
+        tools = tools or tool_versions()
+        files = {
+            name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            for name in repository_files()
+        }
+        return cls(tools, files, hashlib.sha256(json.dumps([tools, files]).encode()).hexdigest())
+
+    def unchanged(self) -> bool:
+        now = Inputs.read(self.tools)
+        changed = sorted(name for name, _ in self.files.items() ^ now.files.items())
+        if changed:
+            print(
+                f"mutants: {changed[0]} changed during the run, so its results are listed but do "
+                "not count as verdicts"
+            )
+        return not changed
+
+
+def tool_versions() -> str:
+    found = []
+    for command in VERSION_COMMANDS:
+        result = run_process(
+            list(command), cwd=ROOT / WORKSPACE, capture_output=True, text=True, check=True
+        )
+        found.append(result.stdout)
+    return "".join(found)
 
 
 def budget_seconds(settings: dict) -> dict[str, int]:
@@ -190,6 +270,17 @@ def budget_seconds(settings: dict) -> dict[str, int]:
         if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
             raise SystemExit(f"mutants: quality.{BUDGET_KEY}.{name} must be a positive integer")
     return {**DEFAULT_BUDGET_SECONDS, **configured}
+
+
+def first_files(settings: dict) -> list[str]:
+    """The files whose mutants go before the rest of the workspace, relative to the workspace."""
+    configured = settings.get("quality", {}).get(FIRST_KEY, [])
+    if not isinstance(configured, list) or not all(isinstance(name, str) for name in configured):
+        raise SystemExit(f"mutants: quality.{FIRST_KEY} must be an array of files")
+    for name in configured:
+        if PurePosixPath(name).parts[:1] != (WORKSPACE,) or not (ROOT / name).is_file():
+            raise SystemExit(f"mutants: quality.{FIRST_KEY}: {name} is no file under {WORKSPACE}/")
+    return [PurePosixPath(name).relative_to(WORKSPACE).as_posix() for name in configured]
 
 
 def full_timing(timing: dict) -> dict:
@@ -301,17 +392,24 @@ def baseline_test_seconds(outcomes: dict) -> float | None:
     return None
 
 
-def store_baseline(state: Path, outcomes: dict) -> bool:
+def store_baseline(state: Path, outcomes: dict, inputs: str | None) -> bool:
     """Keep the time of the unmutated tests; False when the outcomes hold none."""
     seconds = baseline_test_seconds(outcomes)
     if seconds is None:
         return False
     entry = {
+        "inputs": inputs,
         "test_seconds": seconds,
         "recorded_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
-    (state / BASELINE).write_text(json.dumps(entry, indent=2, sort_keys=True) + "\n")
+    write_json(state / BASELINE, entry)
     return True
+
+
+def baseline_passed(state: Path, inputs: Inputs) -> bool:
+    """Whether the unmutated tests passed on exactly these inputs."""
+    path = state / BASELINE
+    return path.is_file() and json.loads(path.read_text()).get("inputs") == inputs.digest
 
 
 def unmutated_tests_over(state: Path, first_run: float) -> str | None:
@@ -344,25 +442,15 @@ def skip_baseline(state: Path, root: Path, first_run: float) -> list[str]:
     return ["--baseline=skip", "--timeout", str(min(timeout, longest))]
 
 
-def load_progress(state: Path) -> Progress:
-    path = state / PROGRESS
-    if not path.is_file():
-        return Progress()
-    stored = json.loads(path.read_text())
-    return Progress(set(stored["tested"]), stored["empty_runs"])
-
-
-def store_progress(state: Path, progress: Progress) -> None:
-    entry = {"tested": sorted(progress.tested), "empty_runs": progress.empty_runs}
-    staged = state / f"{PROGRESS}.tmp"
-    staged.write_text(json.dumps(entry, indent=2) + "\n")
-    staged.replace(state / PROGRESS)
+def repository_files() -> list[str]:
+    """The tracked and unignored files."""
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    return sorted({name for name in listed if name and (ROOT / name).is_file()})
 
 
 def copy_repository(tree: Path) -> None:
     """Make `tree` hold the tracked and unignored files, writing only what changed."""
-    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
-    wanted = {name for name in listed if name and (ROOT / name).is_file()}
+    wanted = set(repository_files())
     if tree.is_dir():
         for path in copied_entries(tree):
             if path.relative_to(tree).as_posix() not in wanted:
@@ -401,9 +489,7 @@ def link_node_modules(tree: Path, wanted: set[str]) -> None:
 def interrupt(process: subprocess.Popen) -> None:
     """Make cargo-mutants stop its build or test and keep the outcomes it has written."""
     process.send_signal(signal.SIGINT)
-    try:
-        process.wait(STOP_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
+    if wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS) is None:
         process.kill()
 
 
@@ -412,8 +498,7 @@ def terminate_group(process: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(STOP_GRACE_SECONDS)
+            wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS)
         finally:
             os.killpg(process.pid, signal.SIGKILL)
 
@@ -424,14 +509,10 @@ def wait_until(
     stop: Callable[[subprocess.Popen], None] = interrupt,
 ) -> int | None:
     """The exit status, or None after stopping the process at the deadline."""
-    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
-    try:
-        return process.wait(timeout)
-    except BaseException as error:
+    status = wait_for_end(process, deadline)
+    if status is None:
         stop(process)
-        if isinstance(error, subprocess.TimeoutExpired):
-            return None
-        raise
+    return status
 
 
 @dataclass
@@ -523,8 +604,9 @@ def run_without_mutant(
     copy_repository(tree)
     with (
         path.open("w") as log,
-        start_process(
+        running_process(
             command,
+            terminate_group,
             cwd=tree / WORKSPACE,
             env={**environment, **INSTA_ENVIRONMENT},
             stdout=log,
@@ -546,6 +628,7 @@ def cargo_mutants(
     """Run cargo-mutants, then confirm what it caught. None when a time limit ended either."""
     tree = state / "tree"
     copy_repository(tree)
+    outcomes = outcomes_path(output)
     shutil.rmtree(output, ignore_errors=True)
     cargo = shutil.which("cargo")
     if cargo is None:
@@ -566,15 +649,18 @@ def cargo_mutants(
         CARGO_VARIABLE: cargo,
         TREE_VARIABLE: str(tree),
         STARTED_VARIABLE: str(servers.started),
+        OUTCOMES_VARIABLE: str(outcomes),
         "CARGO_TARGET_DIR": str(target_dir(state)),
     }
     shared = servers.environment(limits.mutants)
     if shared is None:
         return None
     environment |= shared
-    outcomes = outcomes_path(output)
     try:
-        with start_process(command, cwd=tree / WORKSPACE, env=environment) as process:
+        with (
+            running_process(command, interrupt, cwd=tree / WORKSPACE, env=environment) as process,
+            recorded_process(state, process.pid, output),
+        ):
             status = wait_until(process, limits.mutants)
         if status is not None and status not in CARGO_FINISHED:
             print(f"mutants: cargo mutants exited {status}", file=sys.stderr)
@@ -585,9 +671,6 @@ def cargo_mutants(
             ),
             limits.seconds_left,
         )
-    except BaseException:
-        drop_unproven(outcomes)
-        raise
     finally:
         remove_leftover_containers(tree, servers.started)
     return status if without_mutants == 0 else without_mutants
@@ -600,6 +683,16 @@ def outcomes_path(output: Path) -> Path:
 def read_outcomes(output: Path) -> dict:
     path = outcomes_path(output)
     return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def restore_outcomes(output: Path) -> None:
+    """Take the last whole copy of an outcomes.json that a kill cut short."""
+    path = outcomes_path(output)
+    try:
+        read_outcomes(output)
+    except json.JSONDecodeError:
+        saved = saved_outcomes(path)
+        path.write_text(saved.read_text() if saved.is_file() else '{"outcomes": []}\n')
 
 
 def require_cargo_mutants() -> None:
@@ -619,31 +712,64 @@ def listed_mutants(*arguments: str) -> list[dict]:
     return json.loads(result.stdout) if result.stdout.strip() else []
 
 
-def candidates(changed: list[dict], everything: list[dict], root: Path) -> list[Candidate]:
-    """Every mutant once: guarded changed lines, other changed lines, then the workspace."""
-    in_diff = {mutant["name"] for mutant in changed}
-    files = {mutant["file"] for mutant in everything}
-    digests = {
-        name: hashlib.sha256((root / WORKSPACE / name).read_bytes()).hexdigest() for name in files
+def file_digests(listed: list[dict]) -> dict[str, str]:
+    """The digest of each file with one of these mutants."""
+    return {
+        name: hashlib.sha256((ROOT / WORKSPACE / name).read_bytes()).hexdigest()
+        for name in {mutant["file"] for mutant in listed}
     }
-    guards = {name: guarded(f"{WORKSPACE}/{name}", root) for name in files}
+
+
+def candidates(changed: list[dict], everything: list[dict], first: list[str]) -> list[Candidate]:
+    """Every mutant once: guarded changed lines, other changed lines, `first`, the workspace."""
+    in_diff = {mutant["name"] for mutant in changed}
+    digests = file_digests(everything)
+    guards = {name: guarded(f"{WORKSPACE}/{name}", ROOT) for name in digests}
+    places = {name: place for place, name in enumerate(first)}
     found = []
     for mutant in everything:
-        rank = Rank.WORKSPACE
+        file = mutant["file"]
+        rank = Rank.LISTED if file in places else Rank.WORKSPACE
         if mutant["name"] in in_diff:
-            rank = Rank.GUARDED_CHANGE if guards[mutant["file"]] else Rank.CHANGE
-        key = f"{VERDICT_FORMAT} {digests[mutant['file']]} {mutant['name']}"
+            rank = Rank.GUARDED_CHANGE if guards[file] else Rank.CHANGE
         line = mutant["span"]["start"]["line"]
-        found.append(Candidate(mutant["name"], mutant["package"], mutant["file"], line, key, rank))
-    return sorted(found, key=lambda candidate: candidate.rank)
+        found.append(Candidate(mutant["name"], mutant["package"], file, line, digests[file], rank))
+
+    def order(candidate: Candidate) -> tuple[Rank, int]:
+        listed = candidate.rank is Rank.LISTED
+        return candidate.rank, places[candidate.file] if listed else 0
+
+    return sorted(found, key=order)
 
 
-def next_batch(pending: list[Candidate]) -> list[Candidate]:
-    """The leading mutants of one rank and package, so that the order between ranks holds."""
-    first = pending[0]
+def pending_mutants(order: list[Candidate], progress: Progress, inputs: Inputs) -> list[Candidate]:
+    """The mutants whose verdict does not count: changed lines first, then the others.
+
+    Within both the untested mutants go before those tested on other inputs, the oldest first.
+    """
+    ages = {key: age for age, key in enumerate(progress.verdicts)}
+    pending = [item for item in order if not progress.counts(item.key, inputs.digest)]
+
+    def place(item: Candidate) -> tuple[bool, bool, Rank, int]:
+        tested = item.key in ages
+        return item.rank >= Rank.LISTED, tested, item.rank, ages.get(item.key, 0)
+
+    return sorted(pending, key=place)
+
+
+def next_batch(pending: list[Candidate], tested: Container[str]) -> list[Candidate]:
+    """The leading mutants of one rank and package that all are in `tested` or all are not.
+
+    cargo-mutants tests a batch in the order of the source files, so only the batches keep an order.
+    """
+
+    def group(item: Candidate) -> tuple[Rank, str, bool]:
+        return item.rank, item.package, item.key in tested
+
+    first = group(pending[0])
     batch = []
     for candidate in pending[:BATCH_MUTANTS]:
-        if (candidate.rank, candidate.package) != (first.rank, first.package):
+        if group(candidate) != first:
             break
         batch.append(candidate)
     return batch
@@ -682,6 +808,25 @@ def finished_mutants(outcomes: dict) -> tuple[set[str], int]:
     return names, tested
 
 
+def mutants_in(outcomes: dict) -> list[dict]:
+    scenarios = [outcome["scenario"] for outcome in outcomes.get("outcomes", [])]
+    return [scenario["Mutant"] for scenario in scenarios if isinstance(scenario, dict)]
+
+
+def record_survivors(state: Path, outcomes: dict, digests: dict[str, str]) -> None:
+    """Bring .mutants/survivors.json up to date with the results of one cargo-mutants call."""
+    tested = {mutant["name"]: {"file": mutant["file"]} for mutant in mutants_in(outcomes)}
+    for survivor in survivors(outcomes):
+        tested[survivor.description]["line"] = survivor.line
+    if tested:
+        update_survivors(state, tested, digests)
+
+
+def report_survivors_file(state: Path) -> None:
+    if stored := load_survivors(state):
+        print(f"mutants: {STATE / SURVIVORS} lists {len(stored)} survivors of all runs")
+
+
 @dataclass
 class BudgetedRun:
     """Tests pending mutants batch by batch until a deadline."""
@@ -691,30 +836,45 @@ class BudgetedRun:
     first_run: float
     deadline: float
     progress: Progress
-    pending: list[Candidate]
-    outcomes: list[dict] = field(default_factory=list)
+    inputs: Inputs
+    pending: list[Candidate] = field(default_factory=list)
+    baseline: bool = False
+    outcomes: dict[str, dict] = field(default_factory=dict)
     tested: int = 0
     settled: int = 0
     failed: bool = False
 
+    def results(self) -> dict:
+        return {"outcomes": list(self.outcomes.values())}
+
+    @property
+    def output(self) -> Path:
+        return self.state / "budget"
+
     def run(self) -> None:
-        output = self.state / "budget"
+        output = self.output
         while self.pending and not self.failed and time.monotonic() < self.deadline:
-            batch = next_batch(self.pending)
+            batch = next_batch(self.pending, self.progress.verdicts)
             patterns = [part for item in batch for part in ("--re", name_pattern(item.name))]
             patch = self.state / "batch.diff"
             patch.write_text(selection_patch(batch, ROOT / WORKSPACE))
             selection = ["--in-diff", str(patch), *patterns]
-            status: int | None = None
+            shutil.rmtree(output, ignore_errors=True)
+            files = {item.file: item.digest for item in batch}
+            self.progress.batch = Batch(self.inputs.digest, files)
+            store_progress(self.state, self.progress)
+            baseline = [] if self.baseline else skip_baseline(self.state, ROOT, self.first_run)
+            grace = longest_test_seconds(self.first_run)
+            limits = Limits(self.deadline, self.deadline + grace)
             try:
-                baseline = skip_baseline(self.state, ROOT, self.first_run)
-                grace = longest_test_seconds(self.first_run)
-                limits = Limits(self.deadline, self.deadline + grace)
                 status = cargo_mutants(
                     self.servers, self.state, output, [*baseline, *selection], limits
                 )
-            finally:
-                settled = self.record(read_outcomes(output))
+            except BaseException:
+                self.recover()
+                raise
+            proven = status is None or status in CARGO_FINISHED
+            settled = self.record(read_outcomes(output), keep_baseline=proven)
             self.failed = status is not None and (status not in CARGO_FINISHED or not settled)
             if status in CARGO_FINISHED and not settled:
                 print(
@@ -722,31 +882,64 @@ class BudgetedRun:
                     f"is {batch[0].name}; the run fails. Log: {output / 'mutants.out/debug.log'}"
                 )
 
-    def record(self, outcomes: dict) -> int:
-        """Keep a batch's results and return how many pending mutants have one.
+    def recover(self) -> None:
+        """Keep what the batch in the progress file found before its run was cut short."""
+        batch = self.progress.batch
+        if batch is None:
+            return
+        restore_outcomes(self.output)
+        found = {
+            mutant["name"]: mutant_key(batch.files[mutant["file"]], mutant["name"])
+            for mutant in mutants_in(read_outcomes(self.output))
+        }
+        unproven = [found[name] for name in sorted(drop_unproven(outcomes_path(self.output)))]
+        outcomes = read_outcomes(self.output)
+        kept = self.record(outcomes, unproven, keep_baseline=True)
+        print(
+            f"mutants: kept the results of {kept} mutants of a run that was cut short; "
+            f"{len(unproven)} more need another test run"
+        )
 
-        Without a result the stored progress stays as it was. A survivor that fails the run is not
-        recorded as tested, so the next run tests it again.
+    def record(self, outcomes: dict, unproven: Iterable[str] = (), *, keep_baseline: bool) -> int:
+        """Keep a batch's results and return how many mutants have one.
+
+        A survivor that fails the run is not recorded as tested, so the next run tests it again.
+        Neither is a verdict that the run without the mutant refuted. The `unproven` mutants had no
+        such run. Their keys go behind the untested ones.
         """
+        batch, self.progress.batch = self.progress.batch, None
+        current = batch.inputs == self.inputs.digest
+        inputs = self.inputs.digest if current and self.inputs.unchanged() else None
+        record_survivors(self.state, outcomes, batch.files)
         names, tested = finished_mutants(outcomes)
-        settled = sum(item.name in names for item in self.pending)
-        if not settled:
-            return 0
         retest = {
             survivor.description for survivor in survivors(outcomes) if blocks(survivor, ROOT)
         }
-        self.outcomes += outcomes["outcomes"]
-        self.tested += tested
-        self.settled += settled
-        self.progress.tested |= {
-            item.key for item in self.pending if item.name in names and item.name not in retest
-        }
+        digests = {found["name"]: batch.files[found["file"]] for found in mutants_in(outcomes)}
+        for name in names:
+            key = mutant_key(digests[name], name)
+            if name in retest:
+                self.progress.verdicts.pop(key, None)
+            else:
+                self.progress.settle(key, inputs)
+        for key in unproven:
+            self.progress.settle(key, None)
+        if keep_baseline and store_baseline(self.state, outcomes, inputs):
+            self.baseline = False
+        if names and current:
+            self.outcomes |= {
+                outcome["scenario"]["Mutant"]["name"]: outcome
+                for outcome in outcomes["outcomes"]
+                if isinstance(outcome.get("scenario"), dict)
+            }
+            self.tested += tested
+            self.settled += len(names)
+            self.progress.empty_runs = 0
+            if self.tested:
+                store_timing(self.state, seconds_per_mutant(self.results()), PARTIAL)
         self.pending = [item for item in self.pending if item.name not in names]
-        self.progress.empty_runs = 0
-        if self.tested:
-            store_timing(self.state, seconds_per_mutant({"outcomes": self.outcomes}), PARTIAL)
         store_progress(self.state, self.progress)
-        return settled
+        return len(names)
 
 
 def cold(state: Path) -> bool:
@@ -778,37 +971,49 @@ def report_empty_run(run: BudgetedRun, seconds: float) -> int:
 
 
 def budgeted_diff(
-    state: Path, changed: list[dict], budgets: tuple[float, float], started: float
+    state: Path,
+    order: list[Candidate],
+    budgets: tuple[float, float],
+    started: float,
+    baseline: bool,
 ) -> int:
     """Test mutants for the first of `budgets` (this run's, first_run) seconds."""
     budget, first_run = budgets
-    order = candidates(changed, listed_mutants(), ROOT)
     if not order:
         print("mutants: the workspace has no mutants")
         note("checked 0 mutants")
         return 0
-    progress = load_progress(state)
-    progress.tested &= {candidate.key for candidate in order}
-    pending = [candidate for candidate in order if candidate.key not in progress.tested]
-    if not pending:
-        progress.tested.clear()
-        pending = order
     print(f"mutants: no timing from a full run yet; testing for up to {budget:.0f} s")
+    inputs = Inputs.read()
+    progress = load_progress(state)
     with shared_servers() as servers:
-        run = BudgetedRun(servers, state, first_run, started + budget, progress, pending)
+        run = BudgetedRun(servers, state, first_run, started + budget, progress, inputs)
+        run.baseline = baseline and not baseline_passed(state, inputs)
+        run.recover()
+        listed = {candidate.key for candidate in order}
+        progress.verdicts = {key: at for key, at in progress.verdicts.items() if key in listed}
+        earlier = dict(progress.verdicts)
+        if not (pending := pending_mutants(order, progress, inputs)):
+            progress.start_round()
+            pending = pending_mutants(order, progress, inputs)
+        run.pending = pending
         run.run()
     seconds = time.monotonic() - started
     if run.failed:
-        report({"outcomes": run.outcomes}, ROOT)
+        if run.settled == 0:
+            progress.verdicts = earlier
+            store_progress(state, progress)
+        report(run.results(), ROOT)
         return 1
     if run.settled == 0 and run.pending:
         return report_empty_run(run, seconds)
-    status = report({"outcomes": run.outcomes}, ROOT)
-    left = sum(candidate.rank < Rank.WORKSPACE for candidate in run.pending)
+    status = report(run.results(), ROOT)
+    left = sum(candidate.rank < Rank.LISTED for candidate in run.pending)
     print(
         f"mutants: tested {run.tested} in {seconds:.0f} s; {len(run.pending)} left, {left} of them "
         "in changed lines. Test every changed line by hand: make mutants-diff"
     )
+    report_survivors_file(state)
     note(f"checked {run.tested} mutants")
     note(f"skipped {len(run.pending)} mutants left for the next run")
     return status
@@ -826,7 +1031,8 @@ def diff(arguments: argparse.Namespace) -> int:
     print(f"mutants: {mutants} in the diff since {base[:12]}")
     seconds = estimate_seconds(mutants, full_timing(load_timing(state)))
     if not arguments.no_budget:
-        budgets = budget_seconds(tomllib.loads((ROOT / SETTINGS).read_text()))
+        settings = tomllib.loads((ROOT / SETTINGS).read_text())
+        budgets, listed_first = budget_seconds(settings), first_files(settings)
         later = arguments.budget or budgets["later"]
         if seconds is None:
             first = arguments.budget or budgets["first_run"]
@@ -836,7 +1042,10 @@ def diff(arguments: argparse.Namespace) -> int:
                 note("empty the unmutated tests take longer than the budget of this step")
                 return 0
             budget = first if cold(state) else later
-            return budgeted_diff(state, changed, (budget, first), started)
+            everything = listed_mutants()
+            forget_removed_survivors(state, everything)
+            order = candidates(changed, everything, listed_first)
+            return budgeted_diff(state, order, (budget, first), started, arguments.baseline)
         if reason := deferral(mutants, seconds, later):
             print(f"mutants: {reason}; deferred to nightly. Run it by hand: make mutants-diff")
             note(f"skipped {mutants} mutants that the nightly run tests")
@@ -845,27 +1054,47 @@ def diff(arguments: argparse.Namespace) -> int:
     if mutants == 0:
         note("empty the branch changes no line that has mutants")
         return 0
-    with shared_servers() as servers:
-        status = cargo_mutants(servers, state, state / "diff", ["--in-diff", str(patch)])
+    status, outcomes = run_to_the_end(state, "diff", ["--in-diff", str(patch)])
     print(f"mutants: ran in {time.monotonic() - started:.0f} s")
     if status not in CARGO_FINISHED:
         return 1
-    store_baseline(state, read_outcomes(state / "diff"))
     note(f"checked {mutants} mutants")
-    return report(read_outcomes(state / "diff"), ROOT)
+    return report(outcomes, ROOT)
+
+
+def run_to_the_end(state: Path, name: str, extra: list[str]) -> tuple[int | None, dict]:
+    """Test the unmutated code and every selected mutant, and keep the survivors."""
+    inputs = Inputs.read()
+    output = state / name
+    digests = {
+        PurePosixPath(name).relative_to(WORKSPACE).as_posix(): digest
+        for name, digest in inputs.files.items()
+        if PurePosixPath(name).is_relative_to(WORKSPACE)
+    }
+    try:
+        with shared_servers() as servers:
+            status = cargo_mutants(servers, state, output, extra)
+    except BaseException:
+        restore_outcomes(output)
+        drop_unproven(outcomes_path(output))
+        raise
+    finally:
+        record_survivors(state, read_outcomes(output), digests)
+        report_survivors_file(state)
+    outcomes = read_outcomes(output)
+    if status in CARGO_FINISHED:
+        store_baseline(state, outcomes, inputs.digest if inputs.unchanged() else None)
+    return status, outcomes
 
 
 def full(arguments: argparse.Namespace) -> int:
     state = ROOT / STATE
     extra = ["--shard", arguments.shard] if arguments.shard else []
-    with shared_servers() as servers:
-        status = cargo_mutants(servers, state, state / "full", extra)
-    outcomes = read_outcomes(state / "full")
+    status, outcomes = run_to_the_end(state, "full", extra)
     if measured := seconds_per_mutant(outcomes):
         store_timing(state, measured)
     if status not in CARGO_FINISHED:
         return 1
-    store_baseline(state, outcomes)
     note(f"checked {len(finished_mutants(outcomes)[0])} mutants")
     return report(outcomes, ROOT)
 
@@ -881,6 +1110,11 @@ def main(argv: list[str] | None = None) -> int:
     changed.add_argument("--base", help="defaults to the merge base with origin/main")
     changed.add_argument("--budget", type=float, help=f"seconds; default [quality.{BUDGET_KEY}]")
     changed.add_argument("--no-budget", action="store_true", help="run whatever the estimate")
+    changed.add_argument(
+        "--baseline",
+        action="store_true",
+        help="test the unmutated code first, unless it passed on the same inputs",
+    )
     changed.set_defaults(handler=diff)
     everything = commands.add_parser("full", help="mutate the whole workspace")
     everything.add_argument("--shard", help="K/N, one of N shards counted from 0")
@@ -891,7 +1125,8 @@ def main(argv: list[str] | None = None) -> int:
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
         signal.signal(signal.SIGHUP, raise_interrupt)
     try:
-        return arguments.handler(arguments)
+        with only_run(ROOT / STATE):
+            return arguments.handler(arguments)
     except KeyboardInterrupt:
         print("mutants: interrupted; the results so far are kept", file=sys.stderr)
         return INTERRUPTED_EXIT

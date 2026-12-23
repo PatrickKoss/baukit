@@ -134,3 +134,14 @@ tests:
         alertname: BaukitTraefikServiceErrorBudgetBurnFast
         exp_alerts: []
 
+  - name: 2 edge 5xx out of 120 requests in an hour page nobody
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-shop-shop-api-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-shop-shop-api-0@kubernetesgateway",backend="shop-shop-api",code="200",method="GET",protocol="http"}'
+        values: '0+2x90'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-shop-shop-api-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-shop-shop-api-0@kubernetesgateway",backend="shop-shop-api",code="502",method="GET",protocol="http"}'
+        values: '0x67 1 2x30'
+    alert_rule_test:
+      - eval_time: 72m
+        alertname: BaukitTraefikServiceErrorBudgetBurnFast
+        exp_alerts: []

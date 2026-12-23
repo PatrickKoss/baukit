@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
+- `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
+- `OidcError.providerError` holds the provider's OAuth `error` code from the callback, such as `access_denied`, when it uses only the RFC 6749 character set. `code` stays `authorization_failed`.
+
+## 0.51.4
+
 ### Fixed
 
 - `BrowserSessionClient` no longer reports a sign-in when the session ended before the callback was done.
@@ -37,6 +45,14 @@
 - `logout({ onSignedOut })`. It runs after the session ended and before the page leaves. Close local data and mark the app signed out there, not before `logout()`. A product that keeps the old order looks signed out after a failed logout and is signed in again on reload. Show an error when `logout()` rejects. The changelog of the generated web and mobile apps lists the files to copy.
 - `ClerkWebClient` and `WorkOsWebClient` emit `account_changed`, and Clerk also `signed_out`. Handle `account_changed` by closing the old account's data and loading the profile again, not as a sign-out.
 - `clearSession({ reason: 'profile_erased', erased })`. The event carries `erased`. In `onProfileErased` pass `erased: { profileId: context.subject, account: context.refusedAccount }`, and after an account deletion in the app `erased: { profileId }`. Without `erased`, other tabs now get `signed_out` instead of `profile_erased` and keep their local data.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

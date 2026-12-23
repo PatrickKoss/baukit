@@ -15,7 +15,8 @@ import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
-
+{% if context.pwa and not context.web %}import { useWebSignInReturn } from '../src/web-sign-in-return';
+{% endif %}
 const groupOptions = { headerShown: false };
 
 installNativeErrorHandlers(telemetry);
@@ -30,12 +31,17 @@ export default function RootLayout(): ReactElement {
 
 function AuthGate() {
   const auth = useAuth();
-  const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
+  const { profileId, profile, error, retry } = useServerProfile(
+    auth.accessToken,
+    auth.subject,
+    auth.ready,
+  );
   const signedIn = auth.accessToken !== undefined;
   const showsScreens = useAccountGuard(auth.subject) && signedIn;
   useLinkForOneAccount(showsScreens);
-  const persistence = {
-    profileId: profile?.id,
+{% if context.pwa and not context.web %}  useWebSignInReturn(showsScreens, auth);
+{% endif %}  const persistence = {
+    profileId,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
     sessionExpiredReason: auth.sessionExpiredReason,
     erased: auth.erased,
@@ -48,7 +54,7 @@ function AuthGate() {
   return (
     <AppShell
       accountConsent={accountConsent}
-      preferenceSubjectId={profile?.id ?? null}
+      preferenceSubjectId={profileId ?? null}
       telemetry={telemetry}
     >
       <AppNavigator

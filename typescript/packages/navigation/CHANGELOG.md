@@ -2,10 +2,24 @@
 
 ## [Unreleased]
 
+- `createRouteGuard` takes `keepQuery`, the query parameters that each route keeps. The guard then drops all others and the fragment, so an app can store the result.
+- New: `createSignInReturn` keeps a route of the app in a storage of the browser until the sign-in ends, and checks it when it stores and when it reads.
+- `startScrollHistory` saves the position of the last scroll event when the page unloads. A page that reflows while it unloads, for example after a font swap, no longer saves a position a few pixels off, also in the middle of the page where scroll anchoring moved it.
+- The open entry of the native tabs keeps `fontWeight`, 400 by default, when a font family is set without `activeFontWeight`. Android no longer shows Roboto there for a family with a single file.
+
+## 0.51.4
+
 - `useGoUp(destination)` also works on a screen that is a tab itself, because its folder below `Tabs` has no `Stack` layout. Expo Router sends `router.dismissTo` to the tab navigator there, which ignores it, so the button did nothing and no build logged a message. `useGoUp` now replaces the screen whenever the navigator that gets the action is not a stack. `router.canDismiss()` does not tell this: it is also true because of a stack around the tabs. A product that added a nested `Stack` as a workaround can keep it.
 - `useGoUp(destination)` also reaches a destination in another tab. The tab navigator gets that action too, so the button did nothing.
 - `fullTabHistory` skips an entry with the same screen and parameters as the open one when the user presses Back. After a cold start in a section with its own `Stack`, a `router.replace` or `useGoUp` back to the first screen added that screen a second time, and one Back press changed nothing. The same happened when the stack of the section still held the earlier screen, and in a tab without a stack that opened again with its earlier parameters. When no other entry is left, `router.canGoBack()` returns false. On the web, when a replace or new parameters lead back to the screen before, both share one browser entry.
 - After a cold start on a screen with parameters, such as `/library?filter=open`, Back on Android and iOS returns to it with those parameters when `router.replace` or a normal navigation opened the same screen with others. It showed the later parameters before.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/a11y-core@0.51.4
+  - @baukit/ui-tokens@0.51.4
 
 ## 0.51.3
 

@@ -24,6 +24,7 @@ on the same port.
 `metro.config.js` resolves `src/sign-in/local.ts` to `src/sign-in/production.ts` when `NODE_ENV` is `production`, which `expo export` and release builds set. QA builds set `BAUKIT_QA_BUILD=1` in their shell and keep the local adapter. Metro refuses to bundle when a `mobile/.env*` file sets the flag. `corepack pnpm check:bundle` exports Android and iOS{% if context.pwa and not context.web %} and web{% endif %} for production with a clear Metro cache and `mobile/.env` loaded and fails if the bundle contains the Keycloak adapter module, a `/realms/` URL, or a loopback URL from product or `@baukit` code.
 
 {% if context.auth_clerk %}For production, set `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`. Enable Clerk hosted sign-in and register the app's redirect and native identifiers. The production adapter uses the Expo SDK with SecureStore through `@baukit/auth-native/clerk-expo`.
+The app does not render below `ClerkProvider`, so call `useAuth()` from `src/sign-in`, not the hooks of `@clerk/expo`.
 See [Clerk Expo setup](https://clerk.com/docs/reference/expo/overview).
 {% else %}For production, set three values in `.env` or the build environment. None of them is a secret:
 
@@ -80,6 +81,10 @@ A variant takes its settings from the shell only. It ignores `.env` files, as if
 ## Purchases
 
 `src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. When the product joins the suite, replace the flow and its standalone entitlement backend with a `PurchaseSession` from the same package. Call `start(backend)` after sign-in and `end(backend)` on sign-out, with one backend per sign-in that reads its token from `createAccountSession` in `@baukit/auth-native/account`. The `@baukit/purchases-core` README has the full order.
+
+## Synced preferences
+
+`AppShell` in `app/_layout.tsx` takes an optional `syncRevision`. It is the `refreshRevision` from the snapshot of the `SyncStatusStore` in `@baukit/sync-client`, a number that changes whenever a sync run ends. Pass it when a sync of your product writes the language or appearance to the record store of `src/record-store.ts`. The app then reads the preferences again after each run and shows them without a restart. The template has no such sync, so it leaves the prop out. The analytics choice does not come from that record, because `src/consent.ts` reads it from the account.
 
 ## Delete profile
 

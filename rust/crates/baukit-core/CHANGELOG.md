@@ -6,6 +6,12 @@ All notable changes to `baukit-core` are documented here.
 
 ### Added
 
+- `baukit_core::fake` holds two helpers for in-memory fakes that must match a PostgreSQL adapter: `FirstSeen`, a map that refuses a taken id instead of overwriting it, and `postgres_timestamp`, which cuts a timestamp to the microseconds a `timestamptz` column keeps.
+
+## [0.51.4] - 2026-12-23
+
+### Added
+
 - `savepoint::Savepoint`, with the feature `sqlx-postgres`: a savepoint that cannot end the transaction around it. When the savepoint of `Transaction::begin` in sqlx 0.9.1 fails or its future is dropped, sqlx also rolls back the caller's transaction, and later writes commit one by one.
 - `savepoint::lend_transaction`, `take_back_transaction`, `require_lent_transaction` and `BEGIN_LENT`, with the same feature. They mark a transaction before other code gets it and return an error when that code hid a database error or ended the transaction, also with `COMMIT` or `ROLLBACK` as SQL text. Without the check, PostgreSQL rolls back and sqlx 0.9.1 reports a successful commit. What the other code committed stays stored.
 - `savepoint::require_open_transaction` checks a transaction that nobody marked. It does not notice `COMMIT` or `ROLLBACK` as SQL text.

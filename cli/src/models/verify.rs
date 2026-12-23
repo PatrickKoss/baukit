@@ -14,15 +14,17 @@ use anyhow::{Context, Result, bail};
 
 use super::{
     CollectReport, TraceLine, check_golden,
+    coverage::unseen_events,
     declaration::{DECLARATION, Declaration, PairedTest, RunUnit},
     merge::find_traces,
     mutants, projection, run_trace_script,
     scripts::{BaukitSpecs, TRACE_SCRIPT, TlcSource, Workspace, model_names},
-    split,
-    tlc::Fetch,
-    write_part,
+    split, write_part,
 };
-use crate::check::{CheckOptions, CheckRequest, run_check, trace_spec_events};
+use crate::{
+    check::{CheckOptions, CheckRequest, run_check},
+    tools::Fetch,
+};
 
 const TRACE_DIR_VARIABLE: &str = "BAUKIT_TRACE_DIR";
 const COUNTS_VARIABLE: &str = "BAUKIT_GATE_COUNTS";
@@ -59,16 +61,33 @@ pub fn verify<F: Fetch>(request: &VerifyRequest, tlc: &TlcSource<'_, F>) -> Resu
     if request.mutants {
         return mutants::run(&request.root, &declaration.paired, tlc);
     }
-    let mut report = check_event_names(&request.root)?;
+    let names = check_event_names(&request.root)?;
+    let mut paired = CollectReport::default();
     for model in unpaired(&traced, &declaration.paired) {
-        report.fail(format!(
+        paired.fail(format!(
             "{model}: models/{DECLARATION} declares no paired test, so no test checks that the code follows the model"
         ));
     }
-    let fresh = check_fresh(&request.root, &declaration.paired, tlc)?;
-    report.append(fresh);
-    report.append(check_golden(&models, tlc)?);
-    Ok(report)
+    paired.append(check_fresh(&request.root, &declaration.paired, tlc)?);
+    let golden = check_golden(&models, tlc)?;
+    Ok(with_verdicts([
+        ("event names", names),
+        ("paired traces", paired),
+        ("golden traces", golden),
+    ]))
+}
+
+/// The lines of every part, then one verdict line per part.
+fn with_verdicts(parts: [(&str, CollectReport); 3]) -> CollectReport {
+    let mut report = CollectReport::default();
+    let mut verdicts = Vec::new();
+    for (part, checked) in parts {
+        let verdict = if checked.failed { "failed" } else { "ok" };
+        verdicts.push(format!("{part}: {verdict}"));
+        report.append(checked);
+    }
+    report.lines.extend(verdicts);
+    report
 }
 
 fn check_fresh<F: Fetch>(
@@ -195,16 +214,16 @@ fn runs(traces: &Path, unit: RunUnit) -> Result<BTreeMap<PathBuf, Vec<TraceLine>
         .collect()
 }
 
-/// Events the trace spec maps that no paired test wrote.
+/// A note with the events of the trace spec that no paired test wrote.
 fn unseen(models: &Path, model: &str, seen: &BTreeSet<String>) -> Result<Option<String>> {
-    let path = models.join(model).join(format!("{model}Trace.tla"));
-    let Ok(spec) = fs::read_to_string(&path) else {
+    if !models
+        .join(model)
+        .join(format!("{model}Trace.tla"))
+        .is_file()
+    {
         return Ok(None);
-    };
-    let missing: Vec<String> = trace_spec_events(&spec)
-        .into_iter()
-        .filter(|event| !seen.contains(event))
-        .collect();
+    }
+    let missing = unseen_events(models, model, seen)?;
     Ok((!missing.is_empty()).then(|| {
         format!(
             "{model}: no paired test wrote the events {}",
@@ -219,14 +238,17 @@ fn check_event_names(root: &Path) -> Result<CollectReport> {
         rules: vec![NAME_RULE.to_owned()],
         options: CheckOptions::default(),
     })?;
+    let rule_ok = format!("{NAME_RULE}: ok");
+    let mut lines = report.lines;
+    lines.retain(|line| *line != rule_ok);
     Ok(CollectReport {
-        lines: report.lines,
+        lines,
         failed: report.failed,
     })
 }
 
 /// The models with a `<Name>Trace.tla`.
-fn traced_models(models: &Path) -> Result<Vec<String>> {
+pub(super) fn traced_models(models: &Path) -> Result<Vec<String>> {
     let mut names = model_names(models)?;
     names.retain(|name| models.join(name).join(format!("{name}Trace.tla")).is_file());
     Ok(names)

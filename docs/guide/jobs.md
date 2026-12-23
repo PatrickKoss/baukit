@@ -157,6 +157,12 @@ The error you return decides what happens next:
 `max_attempts` still caps retries. A job that runs out ends with `failure_reason` set to
 `attempts_exhausted`.
 
+A panic in the handler counts as a retryable failure with `last_error = 'panicked'`. The worker and its
+other jobs keep running. The runner logs `job handler panicked` without the panic text, which can hold
+user data. The panic hook of the process still prints that text to stderr. Handler state that a panic can
+break, such as a `std::sync::Mutex`, stays broken for the next jobs. Return an error built with
+`JobError::stopping_worker` when the handler finds it broken, so the worker drains and the process can restart.
+
 If a test binary fails to compile with `queries overflow the depth limit`, the handler's future nests too
 deeply inside the runner's. `cargo clippy` does not report it. Box the inner call, so the compiler
 stops at the box:
@@ -182,8 +188,22 @@ completion together:
    lease is gone. Return `JobError::retryable` in that case.
 3. Commit, call `cancellation.mark_completed_in_transaction()`, then return `Ok(())`.
 
-`check_lease_held_in_transaction` checks the same condition without completing. Call it before
-an intermediate write in a long job.
+Two methods check the same condition without completing the job:
+
+- `check_lease_held_without_lock` fits the transaction above, also when it takes longer than one
+  lease. The runner renews the lease meanwhile, and step 2 decides whether the result is written.
+- `check_lease_held_in_transaction` locks the job's row until the transaction ends. Use it when a
+  result commits before the job completes. No other worker can claim the job before that commit. The
+  lock also holds up the renewal, so end the transaction well within one lease. The runner drops a
+  handler whose lease ends, and its open transaction rolls back.
+
+If the result commits in one transaction and the job completes in a later one, the job can run
+again although its result exists. That happens when the lease expires or the process dies between
+the two. The later completion then returns `false`. Look for an existing result at the start of the handler,
+or give the result a unique key. To rule the case out, move the completion into the result's
+transaction as in the steps above. The
+[crate README](../../rust/crates/baukit-jobs/README.md#lease-checks-before-intermediate-writes)
+has the code.
 
 ## Run the worker process
 
@@ -194,7 +214,8 @@ The generated `worker.rs` builds a `WorkerRunner` from a `PostgresJobStore`, the
 the runner stops claiming and cancels running attempts. It waits until `release_reserve` (5 s)
 before the drain deadline, then puts the unfinished ones back to pending without spending their
 attempt. A store error does not stop the runner. It backs off up to 30 s and reports through
-`WorkerRunner::store_health()`, which the generated readiness check reads. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
+`WorkerRunner::store_health()`, which the generated readiness check reads. A panicking handler does not
+stop it either. A panic while claiming does, and the supervisor then ends the process. The ops listener serves readiness from `WorkerRunner::ready`, which runs the claim
 query with `LIMIT 0` and so catches a missing or incompatible table.
 
 The generated product reads these settings from the `worker` section of its config. The defaults
@@ -426,6 +447,7 @@ A queue-age alert with no failures often means a job type that no deployed handl
 
 ## Reference
 
+- [Lease tables](lease-tables.md), for work that needs its own table
 - [baukit-jobs README](../../rust/crates/baukit-jobs/README.md)
 - [baukit-runtime README](../../rust/crates/baukit-runtime/README.md)
 - [baukit-config README](../../rust/crates/baukit-config/README.md)
@@ -564,7 +586,7 @@ Each revert has one event its model rejects first:
 | Revert | Model | Event |
 |---|---|---|
 | `joblease-attempt` | JobLease | `Complete` |
-| `bff-inline-refresh` | BffSessionFamily | `IdpRefresh` |
+| `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |
 | `membership-no-epoch` | MembershipCache | `FinishRead` |

@@ -18,7 +18,8 @@
     "plugins/*.cjs!",
     "scripts/*.mjs!"{% if context.auth_enabled %},
     "src/sign-in/qa-bootstrap.ts!"{% if not context.auth_oidc %},
-    "src/sign-in/{lab,production}.ts!"{% endif %}{% endif %}
+    "src/sign-in/{lab,production}.ts!"{% if context.pwa and not context.web %},
+    "src/sign-in/take-web-answer.web.ts!"{% endif %}{% endif %}{% endif %}
   ],
   "project": [
     "{app,src}/**/*.{ts,tsx}!",

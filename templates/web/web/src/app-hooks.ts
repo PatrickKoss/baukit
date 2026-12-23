@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 
 import { analytics } from './analytics';
@@ -19,10 +19,8 @@ export function useItemsViewedEvent(
 /** `window.location.search`, refreshed when the navigation shell reports a location change. */
 export function useLocationSearch(): readonly [string, () => void] {
   const [search, setSearch] = useState(window.location.search);
-  return [
-    search,
-    () => {
-      setSearch(window.location.search);
-    },
-  ];
+  const refreshSearch = useCallback((): void => {
+    setSearch(window.location.search);
+  }, []);
+  return [search, refreshSearch];
 }

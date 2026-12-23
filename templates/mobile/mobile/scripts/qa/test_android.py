@@ -993,6 +993,7 @@ touch "$apk"
         events = self.events.read_text().splitlines()
         bundle = next(event for event in events if event.startswith("expo export:embed"))
         self.assertIn("--entry-file node_modules/expo-router/entry.js", bundle)
+        self.assertIn("--dev false --minify false", bundle)
         self.assertIn(
             f"--bundle-output {self.root}/mobile/android/app/src/main/assets/index.android.bundle",
             bundle,

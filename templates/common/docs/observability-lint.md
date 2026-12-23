@@ -23,7 +23,8 @@ like this:
 ```text
 # One product metric per line. Baukit's own metric names are always allowed.
 {{ context.app_crate }}_items_created_total
-# "histogram" also allows the _bucket, _count, and _sum series.
+# "histogram" also allows the _bucket, _count, and _sum series. Give the metric its buckets with
+# TelemetryBuilder::histogram_buckets, otherwise `baukit check observability` fails on this line.
 {{ context.app_crate }}_items_request_duration_seconds histogram
 ```
 

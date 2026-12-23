@@ -20,6 +20,7 @@ use crate::{
         request_span, request_timeout,
     },
     metrics::record_request,
+    named_hosts::NamedHosts,
 };
 
 /// Opens raw TCP tunnels to destinations the address policy allows.
@@ -38,6 +39,7 @@ pub struct GuardedConnector<R: Resolver = SystemResolver> {
     options: EgressOptions,
     deployment_hosts: Option<HostAllowlist>,
     guard: Guard,
+    hosts: NamedHosts,
     transport: EgressTransport,
 }
 
@@ -75,9 +77,11 @@ impl<R: Resolver> GuardedConnector<R> {
             options.circuit_breaker().copied(),
             options.max_in_flight(),
         );
+        let deployment_hosts = deployment_hosts()?;
         Ok(Self {
             resolver,
-            deployment_hosts: deployment_hosts()?,
+            deployment_hosts,
+            hosts: NamedHosts::register(guard.destination(), &options),
             options,
             guard,
             transport: EgressTransport::Live,
@@ -114,7 +118,7 @@ impl<R: Resolver> GuardedConnector<R> {
     /// request deadline runs out, and [`EgressError::Transport`] when no address
     /// accepts the connection.
     pub async fn connect_tunnel(&self, destination: &Url) -> Result<TcpStream, EgressError> {
-        let span = request_span(&Method::CONNECT, destination);
+        let span = request_span(&Method::CONNECT, destination, &self.hosts);
         let result = self.open(destination).instrument(span.clone()).await;
         if let Err(error) = &result {
             record_error(&span, error);

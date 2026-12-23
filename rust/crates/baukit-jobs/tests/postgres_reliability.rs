@@ -366,6 +366,58 @@ async fn a_slot_that_fails_every_attempt_still_schedules_the_next_slot()
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn slots_queued_by_hand_under_a_prefix_are_not_queued_again() -> Result<(), Box<dyn Error>> {
+    const PREFIX: &str = "retention.purge:";
+    let (_fixture, pool, store) = fixture().await?;
+    let interval = FixedUtcInterval::new(Duration::from_secs(86_400))?;
+    let now = Timestamp::now();
+    let current = interval.slot_at(now)?;
+    let next = interval.next_slot(current, now)?;
+    let mut by_hand = Vec::new();
+    for slot in [current, next] {
+        let job = NewJob::new("retention.purge", json!({ "slot": slot.starts_at() }), 1)
+            .run_after(slot.starts_at())
+            .idempotency_key(format!("{PREFIX}{}", slot.identifier()));
+        by_hand.push(store.enqueue(job).await?.job.id);
+    }
+    let recurring = RecurringJob::new("retention.purge", interval, 1).with_key_prefix(PREFIX)?;
+
+    let seeded = recurring.enqueue_initial(&store, now).await?.job;
+    let shutdown = ShutdownToken::new(Duration::from_secs(5));
+    let runner = WorkerRunner::new(
+        Arc::new(store.clone()),
+        Arc::new(AlwaysFails),
+        worker("prefixed"),
+    )?
+    .with_recurring(recurring)?;
+    let task = tokio::spawn(runner.run(shutdown.clone()));
+    while status(&pool, seeded.id).await? != "failed" {
+        tokio::time::sleep(POLL).await;
+    }
+    shutdown.trigger();
+    task.await??;
+
+    let rows: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM job_outbox ORDER BY run_after")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(rows, by_hand);
+    let mut transaction = pool.begin().await?;
+    store
+        .request_cancellation_by_key_prefix_in_transaction(
+            &mut transaction,
+            "retention.purge",
+            PREFIX,
+            Timestamp::now(),
+        )
+        .await?;
+    transaction.commit().await?;
+    assert_eq!(status(&pool, by_hand[1]).await?, "cancelled");
+    baukit_test::assertions::check();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn a_worker_that_dies_on_the_last_attempt_does_not_end_the_chain()
 -> Result<(), Box<dyn Error>> {
     const DEAD_LEASE: Duration = Duration::from_secs(1);

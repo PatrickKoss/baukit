@@ -41,6 +41,7 @@ from gate_compiler import (
     choose_wrapper,
     compiler_settings_error,
     nextest_threads,
+    sccache_server_error,
 )
 from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
@@ -143,7 +144,7 @@ from gate_timing import (
     pre_gate_wait,
     write_timings,
 )
-from process_runner import run_process, start_process
+from process_runner import run_process, running_process, start_process, wait_for_end
 
 MODES = ("always", "selected", "affected")
 DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
@@ -1978,24 +1979,27 @@ class Runner:
     ) -> bool:
         log = self.log_directory / TEARDOWN_LOG
         print(f"gate: {starter} {reason}; running {teardown}", flush=True)
+
+        def end(process: subprocess.Popen) -> None:
+            end_process_trees([process.pid], 0)
+
         with log.open("a") as output:
             output.write(f"\n==> {teardown}\n")
             output.flush()
-            process = start_process(
+            with running_process(
                 [*self.command, teardown],
+                end,
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 env=self.environment,
                 start_new_session=True,
-            )
-        try:
-            while process.poll() is None and not cut_short():
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.wait(CANCEL_POLL_SECONDS)
-        finally:
-            if process.poll() is None:
-                end_process_trees([process.pid], 0)
-            returncode = process.wait()
+            ) as process:
+                while not cut_short():
+                    if wait_for_end(process, time.monotonic() + CANCEL_POLL_SECONDS) is not None:
+                        break
+                else:
+                    end(process)
+        returncode = process.returncode
         if returncode != 0:
             print(f"gate: {teardown} failed with exit {returncode}; log {log}", flush=True)
         return returncode == 0
@@ -2547,14 +2551,17 @@ def report_uncounted(runner: Runner) -> None:
         print(f"gate: steps that cannot count what they checked: {'; '.join(uncounted)}")
 
 
-def plan_or_disk_exit(
+def plan_or_host_exit(
     plan_only: bool, settings: dict, planned: list[PlannedStep], environment: dict[str, str]
 ) -> int | None:
     if plan_only:
         return 0
-    shortage = disk_error(settings, [item.step.name for item in planned], Path.cwd(), environment)
-    if shortage:
-        print(shortage, file=sys.stderr)
+    names = [item.step.name for item in planned]
+    problem = disk_error(settings, names, Path.cwd(), environment)
+    if problem is None and names:
+        problem = sccache_server_error(environment)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
     return None
 
@@ -2850,7 +2857,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     )
     extras.extend(sharing_lines(running, sharing, settings))
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
-    if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
+    if (stop := plan_or_host_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
     log_directory = log_directory_for(arguments, environment)
     started = time.monotonic()

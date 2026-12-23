@@ -83,19 +83,25 @@ impl PlatformHubConfig {
         })
     }
 
-    pub(crate) fn hub_client(&self) -> Result<GuardedClient, Box<dyn std::error::Error>> {
+    pub(crate) fn hub_client(
+        &self,
+        platform: &PlatformConfig,
+    ) -> Result<GuardedClient, Box<dyn std::error::Error>> {
         let policy = if self.allow_local_http {
             AddressPolicy::AllowLoopback
         } else {
             AddressPolicy::PublicOnly
         };
-        Ok(GuardedClient::new(
-            "hub",
-            EgressOptions::default()
-                .with_policy(policy)
-                .with_max_response_bytes(RESPONSE_LIMIT)?
-                .with_error_body_limit(RESPONSE_LIMIT)?,
-        )?)
+        let options = EgressOptions::default()
+            .with_policy(policy)
+            .with_max_response_bytes(RESPONSE_LIMIT)?
+            .with_error_body_limit(RESPONSE_LIMIT)?;
+        let options = [&self.ticket_url, &self.api_url, &platform.jwks_url]
+            .into_iter()
+            .flatten()
+            .filter_map(|value| Url::parse(value).ok())
+            .fold(options, |options, url| options.with_named_host(&url));
+        Ok(GuardedClient::new("hub", options)?)
     }
 }
 
@@ -138,7 +144,7 @@ impl HubTicketSource {
                 .as_deref()
                 .ok_or("hub ticket URL is required")?,
         )?;
-        let client = hub.hub_client()?;
+        let client = hub.hub_client(platform)?;
         let verifier = platform
             .ticket_verifier(client.clone())?
             .ok_or("hub mode is required")?;
@@ -225,7 +231,7 @@ impl HubErasureCompletions {
             ..HubClientConfig::default()
         };
         Ok(Self {
-            client: HubClient::new(&config, &platform.product_id, hub.hub_client()?)?,
+            client: HubClient::new(&config, &platform.product_id, hub.hub_client(platform)?)?,
         })
     }
 }
@@ -279,7 +285,28 @@ mod tests {
     use baukit_egress::EgressError;
     use baukit_suite::platform::EntitlementSourceError;
 
-    use super::source_error;
+    use super::{PlatformConfig, PlatformHubConfig, source_error};
+
+    #[test]
+    fn the_hub_client_names_the_configured_hosts() -> Result<(), Box<dyn std::error::Error>> {
+        let hub = PlatformHubConfig {
+            ticket_url: Some("https://tickets.example/internal".to_owned()),
+            api_url: Some("https://api.example".to_owned()),
+            ..PlatformHubConfig::default()
+        };
+        let platform = PlatformConfig {
+            jwks_url: Some("https://keys.example/jwks".to_owned()),
+            ..PlatformConfig::default()
+        };
+
+        let client = hub.hub_client(&platform)?;
+
+        assert_eq!(
+            client.options().named_hosts(),
+            ["tickets.example", "api.example", "keys.example"]
+        );
+        Ok(())
+    }
 
     #[test]
     fn an_open_circuit_cools_the_source_down() {

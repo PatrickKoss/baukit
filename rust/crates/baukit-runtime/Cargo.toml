@@ -47,7 +47,7 @@ metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
 serde.workspace = true
 tempfile.workspace = true
-baukit-telemetry = { path = "../baukit-telemetry" }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
 

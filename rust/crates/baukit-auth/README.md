@@ -909,6 +909,22 @@ an access token, because every response since may be lost:
 - Otherwise it is reuse. The backend revokes the family, locally and at the
   IdP, and answers `401`.
 
+A refresh can be held up in the backend, because it waits for a connection or for
+another refresh of the same session. Meanwhile the browser can already use the
+cookie that the other refresh brought. The backend therefore compares when the
+request arrived with when a newer cookie was first used. A request that arrived
+before that proves no theft. It answers `503` with `Retry-After`, gets no token
+and leaves the family alone. When the same old cookie comes in a new request
+after that `503`, the backend revokes the family.
+
+The age of a request comes from the monotonic clock of its instance, and the
+time of the use from the database, so the clocks of the instances need not
+agree. A request that is held up in the network, before it reaches the backend,
+counts from its arrival. If the browser used a newer cookie by then, the family
+is revoked although nobody stole anything. The browser client refreshes in one
+tab at a time, so only a request that a closed or reloaded page left behind can
+be such a one.
+
 The TLA+ model in `models/BffSessionFamily/` covers the rotation and grace
 rules. Its README lists the lost-response cases that still log a user out.
 

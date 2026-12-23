@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { qaConfig } from '../qa.config.ts';
-import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+import { EXPLORE_STUBS, findStub, isApiCall, stubsInMatchOrder } from './stubs.ts';
 
 const ORIGIN = 'http://localhost:4173';
 
@@ -21,6 +21,21 @@ describe('findStub', () => {
     const stub = { url, status: 200, body: {} };
 
     expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('isApiCall', () => {
+  it.each([
+    ['a fetch', { 'sec-fetch-dest': 'empty', accept: '*/*' }, true],
+    ['a page', { 'sec-fetch-dest': 'document', accept: 'text/html' }, false],
+    [
+      'a page that a service worker fetches',
+      { 'sec-fetch-dest': 'empty', accept: 'text/html,*/*' },
+      false,
+    ],
+    ['a request without headers', {}, false],
+  ])('says for %s: %j is %s', (_name, headers, expected) => {
+    expect(isApiCall(headers)).toBe(expected);
   });
 });
 

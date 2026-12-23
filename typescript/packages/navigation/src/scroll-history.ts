@@ -49,19 +49,6 @@ function restore(browser: Window, top: number, signal: AbortSignal, onEnd: () =>
   attempt();
 }
 
-function isAtBottom(browser: Window): boolean {
-  const root = browser.document.documentElement;
-  return browser.scrollY >= root.scrollHeight - root.clientHeight - 1;
-}
-
-/**
- * The position to keep when the page unloads. A page that reflows while it unloads can only pull the
- * position up to its new bottom, so there the position of the last scroll event wins.
- */
-function unloadTop(browser: Window, scrolledTop: number): number {
-  return isAtBottom(browser) ? Math.max(browser.scrollY, scrolledTop) : browser.scrollY;
-}
-
 function pageOf(entry: NavigationHistoryEntry | null): string {
   const { pathname, search } = new URL(entry?.url ?? 'about:blank');
   return pathname + search;
@@ -111,7 +98,7 @@ export function startScrollHistory(browser: Window = window): () => void {
     scrolledTop = browser.scrollY;
   };
   const onPageHide = () => {
-    savePosition(unloadTop(browser, scrolledTop));
+    savePosition(scrolledTop);
     storage?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(positions)));
   };
 

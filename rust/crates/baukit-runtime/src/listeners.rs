@@ -54,7 +54,7 @@ pub enum ListenerPairError {
         source: io::Error,
     },
     /// A listener task panicked or was externally cancelled.
-    #[error("listener task failed: {0}")]
+    #[error("listener task {}", crate::join_failure(.0))]
     Task(#[source] JoinError),
     /// A listener stopped successfully before shutdown was requested.
     #[error("{0} listener exited before shutdown")]

@@ -65,6 +65,7 @@ SPEC_METRICS = (
     "egress_request_duration_seconds",
     "egress_circuit_state",
     "egress_circuit_transitions_total",
+    "egress_destination_info",
     "push_notifications_total",
     "push_receipts_total",
     "suite_deliveries_total",
@@ -89,6 +90,7 @@ SPEC_METRICS = (
     "background_loop_started_timestamp_seconds",
     "background_loop_interval_seconds",
     "baukit_assertion_failures_total",
+    "panics_total",
     "baukit_feature_flag_evaluations_total",
     "credential_issued_timestamp_seconds",
     "credential_expiry_timestamp_seconds",
@@ -125,6 +127,8 @@ HISTOGRAM_METRICS = {
     "egress_request_duration_seconds",
     "mcp_tool_duration_seconds",
 }
+BUCKET_TABLE_FILE = ROOT / "rust/crates/baukit-telemetry/src/buckets.rs"
+BUCKET_TABLE = re.compile(r"const METRIC_BUCKETS\b.*?= \[(.*?)^\];", re.DOTALL | re.MULTILINE)
 METRIC_SELECTOR = re.compile(r"(?<![A-Za-z0-9_:])([A-Za-z_:][A-Za-z0-9_:]*)\s*(?=\{|\[)")
 IDENTIFIER = re.compile(r"(?<![A-Za-z0-9_:])([A-Za-z_:][A-Za-z0-9_:]*)")
 RECORD_NAME = re.compile(r"^\s*-?\s*record:\s*([A-Za-z_:][A-Za-z0-9_:]*)\s*$", re.MULTILINE)
@@ -501,6 +505,24 @@ def allowed_metric_names(
     return exposed_metrics | PROMETHEUS_BUILTINS | local_recordings
 
 
+def registered_histograms(source: str) -> set[str]:
+    table = BUCKET_TABLE.search(source)
+    return set(re.findall(r'"([a-z_]+)"', table.group(1))) if table else set()
+
+
+def lint_histogram_buckets(source: str, problems: list[str]) -> None:
+    registered = registered_histograms(source)
+    location = display_path(BUCKET_TABLE_FILE)
+    problems.extend(
+        f"{location}: catalog histogram '{metric}' has no buckets, so it is scraped as a summary"
+        for metric in sorted(HISTOGRAM_METRICS - registered)
+    )
+    problems.extend(
+        f"{location}: '{metric}' has buckets but the catalog does not call it a histogram"
+        for metric in sorted(registered - HISTOGRAM_METRICS)
+    )
+
+
 def lint_dashboards(paths: Sequence[Path], allowed_metrics: set[str], problems: list[str]) -> None:
     for path in paths:
         try:
@@ -547,6 +569,9 @@ def main(argv: Sequence[str] = ()) -> int:
     allowed_metrics = allowed_metric_names(
         product_metrics, product_histograms, local_recordings, catalog=not arguments.no_catalog
     )
+
+    if observability.resolve() == OBSERVABILITY:
+        lint_histogram_buckets(BUCKET_TABLE_FILE.read_text(encoding="utf-8"), problems)
 
     dashboard_paths = sorted((observability / "dashboards").glob("*.json"))
     lint_dashboards(dashboard_paths, allowed_metrics, problems)

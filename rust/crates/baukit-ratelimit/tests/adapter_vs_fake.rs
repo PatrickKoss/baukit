@@ -153,7 +153,7 @@ async fn memory_store_matches_redis_on_generated_streams() -> Result<(), TestErr
     let mut run = 0_u64;
     assert_differential(
         DifferentialConfig::default(),
-        generate,
+        || generate,
         async || {
             run += 1;
             let store = connected

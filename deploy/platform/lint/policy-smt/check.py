@@ -15,7 +15,7 @@ policy pins the sha256 of its spec: an edit to the policy fails the check until 
 updated to match.
 
 Guards: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml
-Mutant: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml: `== ""` -> `!= ""`
+Mutant: deploy/platform/lint/policy-smt/check.py: ` cluster_scoped,` -> ` z3.Not(cluster_scoped),`
 Synced: 7b09f2d11fdbc857d5ce1e9803e693a51b23c414
 """
 

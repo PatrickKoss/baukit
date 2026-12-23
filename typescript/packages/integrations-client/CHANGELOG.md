@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.51.4
+
 ### Fixed
 
 - `OAuthSessionCoordinator` opens no sign-in window after the authorization timed out.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
 
 ## 0.51.3
 

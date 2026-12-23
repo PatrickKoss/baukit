@@ -6,11 +6,13 @@ import textwrap
 import unittest
 
 import yaml
+from fork_stops import needs_a_preloaded_library
 from signal_sandbox import (
     ROOT,
     Sandbox,
     Script,
     assert_cleaned_up,
+    assert_cleaned_up_at_each_fork,
     deploy_tools,
     program,
 )
@@ -25,8 +27,24 @@ case "$*" in
     signal_at ;;
   *" wait "*) exit 1 ;;
   *"delete cluster"*) /bin/rm -f "$FAKE_STATE/left-restore-cluster" ;;
-  *port-forward*) exec waited-for ;;
+  *port-forward*)
+    [ -z "$HANGS_UNTIL" ] || exec waited-for
+    trap '/bin/rm -f "$FAKE_STATE/left-forward"; exit 1' HUP TERM EXIT
+    touch "$FAKE_STATE/left-forward"
+    echo $$ | tee -a "$FAKE_STATE/processes" > "$FAKE_STATE/forward"
+    until [ -e "$FAKE_STATE/slept" ]; do /bin/sleep 0.01; done
+    exit 1 ;;
 esac
+"""
+
+# The pause between two looks at a port-forward ends once the port-forward has. So the script always
+# looks twice, and each run of it has the same number of commands.
+FAKE_SLEEP = """#!/bin/sh
+[ "$1" = 1 ] && [ -z "$HANGS_UNTIL" ] || exec /bin/sleep "$@"
+signal_at
+until [ -s "$FAKE_STATE/forward" ] || [ -e "$FAKE_STATE/signalled" ]; do /bin/sleep 0.01; done
+touch "$FAKE_STATE/slept"
+while grep -qs '^State:.[^ZX]' "/proc/$(cat "$FAKE_STATE/forward")/status"; do /bin/sleep 0.01; done
 """
 
 
@@ -85,6 +103,7 @@ def observe_forward(sandbox: Sandbox) -> list[str]:
     sandbox.copy("deploy/platform/observe-forward.sh", "deploy/platform/runtime-identity.sh")
     deploy_tools(sandbox, "kubectl")
     program(sandbox.root / ".tools/bin/kubectl", FAKE_KUBECTL)
+    sandbox.fake("sleep", FAKE_SLEEP)
     sandbox.environment["BAUKIT_OBSERVE_STATE_DIR"] = str(sandbox.temporary)
     return ["bash", "deploy/platform/observe-forward.sh", "--free-ports"]
 
@@ -191,6 +210,12 @@ SCRIPTS: dict[str, Script] = {
 class SignalCleanupTest(unittest.TestCase):
     def test_a_signal_at_any_command_leaves_nothing(self) -> None:
         assert_cleaned_up(self, SCRIPTS, waiting=("check-rules.sh", "observe-forward.sh"))
+
+    @needs_a_preloaded_library
+    def test_a_signal_right_after_any_fork_leaves_nothing(self) -> None:
+        assert_cleaned_up_at_each_fork(
+            self, {"check-rules.sh": observability_rules}, own_status=1, hang=True
+        )
 
 
 if __name__ == "__main__":

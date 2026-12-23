@@ -561,7 +561,9 @@ must expose a callback-scoped view and make all callback writes visible
 together, or none if the callback throws/rejects. The stronger composite suite
 also proves callback results, compound and write-plus-outbox-shaped atomicity,
 joined reentrancy, quota normalization, close behavior, and concurrent
-transaction serialization. The scoped suite proves offline E→F→E record and
+transaction serialization. It also starts several writes at once: they commit
+together, or none is stored when one fails, and an ended transaction context
+rejects with `storage_closed`. The scoped suite proves offline E→F→E record and
 outbox isolation, close-before-open ordering, memory reset,
 corrupt-registry blocking, server-subject checks, and terminal expiry. It also
 proves that a deleted account leaves nothing in the store and that other

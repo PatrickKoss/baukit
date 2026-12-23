@@ -133,13 +133,30 @@ fn a_process_names_the_addresses_it_cannot_start_without() {
         load(environment, "", |loader| loader).expect("a process without backing services");
     }
     load(Environment::Local, "", requires).expect("local uses the defaults");
-    load(Environment::Production, "", |loader| {
+    let error = load(Environment::Production, "", |loader| {
         loader.requires_redis().allow_outside_local(
             "rate_limit.redis_url",
             "the Redis proxy runs in the same pod",
         )
     })
-    .expect("a reason allows the default address");
+    .expect_err("a reason allows this host, not a missing address");
+    assert!(
+        error
+            .to_string()
+            .contains("rate_limit.redis_url: must be set outside local"),
+        "{error}"
+    );
+    load(
+        Environment::Production,
+        &redis("redis://127.0.0.1:6379"),
+        |loader| {
+            loader.requires_redis().allow_outside_local(
+                "rate_limit.redis_url",
+                "the Redis proxy runs in the same pod",
+            )
+        },
+    )
+    .expect("a reason allows an address on this host");
 }
 
 #[test]

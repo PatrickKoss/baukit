@@ -16,6 +16,12 @@ import {
 import { defaultActions } from '@antithesishq/bombadil/browser/defaults';
 
 import { qaConfig } from '../qa.config.ts';
+import {
+  dialogsWithoutAnswer,
+  escapeIsExcused,
+  hasUsableButton,
+  strictDialogs,
+} from './dialogs.ts';
 import { MISSING_STUB_STATUS } from './stubs.ts';
 import { visibleTexts } from './texts.ts';
 
@@ -68,23 +74,40 @@ export const everyApiCallHasAStub = always(() => pathsWithoutStub.current.length
 const openDialogs = extract(({ document }) =>
   [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')]
     .filter((dialog) => dialog.checkVisibility())
-    .map((dialog) => getFingerprint(dialog).accessibleName ?? 'a dialog without a name'),
+    .map((dialog) => {
+      const { testId, accessibleName: name } = getFingerprint(dialog);
+      const hasFocus = dialog.contains(document.activeElement);
+      return { testId, name, hasFocus, hasUsableButton: hasUsableButton(dialog) };
+    }),
 );
+const dialogsThatStayOpen = qaConfig.dialogsThatStayOpen ?? [];
+const strictCount = () => strictDialogs(openDialogs.current, dialogsThatStayOpen).length;
+/** How many dialogs the next Escape could close if every one of them follows the rule. */
+const closableCount = () =>
+  escapeIsExcused(openDialogs.current, dialogsThatStayOpen) ? 0 : strictCount();
+const hasDialogWithoutAnswer = () =>
+  dialogsWithoutAnswer(openDialogs.current, dialogsThatStayOpen).length > 0;
 const lastAction = extract(({ lastAction: action }) => {
   const isKey = typeof action === 'object' && action !== null && 'PressKey' in action;
   if (isKey && action.PressKey.code === ESCAPE) return 'escape';
   return action === 'Wait' ? 'wait' : 'other';
 });
 export const escapeClosesTheDialog = always(() => {
-  const open = openDialogs.current.length;
+  const open = closableCount();
   return now(() => open > 0).implies(
     next(() =>
       now(() => lastAction.current === 'escape').implies(
-        eventually(() => openDialogs.current.length < open).within(CLOSE_SECONDS, 'seconds'),
+        eventually(() => strictCount() < open).within(CLOSE_SECONDS, 'seconds'),
       ),
     ),
   );
 });
+
+export const listedDialogsHaveAButton = always(
+  now(hasDialogWithoutAnswer).implies(
+    eventually(() => !hasDialogWithoutAnswer()).within(CLOSE_SECONDS, 'seconds'),
+  ),
+);
 
 const pressEscape = actions(() =>
   openDialogs.current.length > 0 ? [{ PressKey: { code: ESCAPE } }] : [],
@@ -122,11 +145,15 @@ let dialogsAtEscape = Infinity;
 
 /** Leaving the page, or a click on Cancel, would hide that the page itself never recovers. */
 function mustWait(): boolean {
-  const dialogs = openDialogs.current.length;
-  if (lastAction.current === 'escape') dialogsAtEscape = dialogsBefore;
+  if (lastAction.current === 'escape') dialogsAtEscape = dialogsBefore || Infinity;
   if (lastAction.current === 'other') dialogsAtEscape = Infinity;
-  dialogsBefore = dialogs;
-  return blank.current || loadingTexts.current.length > 0 || dialogs >= dialogsAtEscape;
+  dialogsBefore = closableCount();
+  return (
+    blank.current ||
+    loadingTexts.current.length > 0 ||
+    hasDialogWithoutAnswer() ||
+    strictCount() >= dialogsAtEscape
+  );
 }
 
 export const explore = new ActionGenerator(() => (mustWait() ? wait : everything).generate());

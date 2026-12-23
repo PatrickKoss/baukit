@@ -21,7 +21,8 @@ interleaving of a small instance.
 | M-12 | [EntitlementReconcile](EntitlementReconcile/README.md) | `rust/crates/baukit-suite/src/platform/cache.rs` | none | `entitlement_reconcile_trace.rs` |
 | M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
 | M-14 | [JwksFlight](JwksFlight/README.md) | `rust/crates/baukit-auth/src/key_flight.rs` | F-03 | P-03, `verifier/trace_tests.rs` |
-| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts` and its property test |
+| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts`, its property test and `partition-owner-trace.property.test.ts` |
+| M-18 | [Lease](Lease/README.md) | `rust/crates/baukit-test/src/protocol.rs`, and the lease tables of products | none | `lease_trace.rs` and `lease_conformance.rs` in `baukit-test` |
 
 ## Config convention
 
@@ -83,11 +84,19 @@ catch:
 \* M-02: the lease and attempt fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
+\* Omits: rust/crates/baukit-jobs/src/store.rs::cleanup_terminal_jobs (deletes ended rows, which no slot can claim)
 \* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 ```
 
 `python3 scripts/list-proofs.py --check` and `baukit check proofs` check the header. The grammar is
 in [verification targets](../docs/verification.md#proof-headers).
+
+A `Mutant:` line may end in `` with <Config>``, the config that catches it, without `.cfg`. The default is the
+config named after the model. `python3 scripts/proof-mutants.py M-02` runs the mutants of one model, and
+`models/check.sh Name/Config.cfg` checks one config.
+
+`Omits:` names a function the model leaves out and why. Another module in the directory that declares
+variables needs its own header.
 
 `Synced:` names the commit where the model last matched the code. A test run ties a model to the
 code only through the traces it happens to write, so a model can keep passing after the code
@@ -128,15 +137,17 @@ cannot log, such as lease expiry, and leaves the cursor where it is. `baukit che
 on an action of `Next` that no trace-spec definition with `IsEvent(` names, unless a
 `\* trace: not observed (reason)` comment sits directly above its definition.
 
-Acceptance is an inverted invariant, because 1.7.4 has no `POSTCONDITION`. `TraceIncomplete` is violated
-exactly when a behavior moved the cursor past the last line, so TLC reporting that violation (exit code
-non-zero) means the whole trace was matched, and `trace-check.sh` reports it as accepted. A clean TLC run
-("No error has been found") means no behavior got there, and the trace is rejected. A prefix match never
-counts: one extra line no behavior can match makes the whole file rejected.
+Acceptance is an inverted invariant and not a `POSTCONDITION`, because TLC stops at the first behavior
+that matches the whole trace. `TraceIncomplete` is violated exactly when a behavior moved the cursor past
+the last line, so TLC reporting that violation (exit code 12) means the whole trace was matched, and
+`trace-check.sh` reports it as accepted. A clean TLC run ("No error has been found") means no behavior got
+there, and the trace is rejected. A prefix match never counts: one extra line no behavior can match makes
+the whole file rejected. When the batch runner is off, the output has a `note` line with the reason.
 
 Each trace spec passes `Schema <- TraceSchema`, which maps every event to `[args |-> keys, state |->
-keys]`, and states `ASSUME TraceSchemaValid`. A line with an unknown event, an `args` or `state` key
-outside its event's set, or a missing `args` key stops TLC before model checking and prints
+keys]`, plus `optional |-> keys` for state keys a line may omit, and states `ASSUME TraceSchemaValid`. A
+line with an unknown event, a key outside its event's sets, or a missing `args` or `state` key stops TLC
+before model checking and prints
 `<<"trace schema error", n, problem>>`. trace-check.sh reports that as `invalid at line n`, not as a
 rejection. Without this check a misspelled state key would turn its `Logged` comparison off, and the
 line would match anything.
@@ -161,7 +172,9 @@ One JSON object per line, keys in this order, no whitespace:
 merge in commit order; a local event after it repeats that `seq` and follows it by `clock`. Cross-process
 traces may add a `vc` object (node to integer). Keys inside `args` and `state` are sorted. Values are strings,
 integers, booleans, arrays and objects; there is no null and no float, and an absent value is an absent
-key. A `state` key the line omits leaves that model variable unconstrained.
+key. A line must carry every `state` key of its event. Only a key the trace spec lists under `optional`
+may be absent, and it then leaves that model variable unconstrained. When a key is required only in some
+cases, the action says so with `HasKeys(logline.state, {...})`, and a line without it is rejected.
 
 ### Running
 
@@ -242,6 +255,9 @@ repeatable. The command then splits each model by the `args` key its `<Name>Trac
 parts (`--models` points at another `models/` directory) and exits 1 on the first rejected file in path
 order, printing its `FAIL` line, the offending line and its event. A missing directory or a line
 without `seq`, `clock`, `node`, `model` or `args` exits 2.
+
+`baukit models coverage <dir>` fails when a model, or an event of its trace spec, has no line in the traces
+that a test run wrote under `<dir>`.
 
 ## Pairing with code
 

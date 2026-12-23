@@ -6,10 +6,14 @@ mod ring;
 
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod compose;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod database_failure;
 #[cfg(feature = "jobs")]
 mod delivery_withheld;
 #[cfg(feature = "platform")]
 mod entitlement_cache_conformance;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod entitlement_cache_vs_fake;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod erasure_fence;
 #[cfg(feature = "platform")]

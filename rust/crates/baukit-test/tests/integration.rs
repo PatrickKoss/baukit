@@ -13,6 +13,10 @@ mod dependency_readiness;
 #[cfg(feature = "sqlx-postgres")]
 mod faults;
 mod identity_erasure_routes;
+#[cfg(feature = "sqlx-postgres")]
+mod lease_conformance;
+#[cfg(feature = "sqlx-postgres")]
+mod lease_stores;
 mod oidc_clients;
 mod oidc_grants;
 mod oidc_token_validation;

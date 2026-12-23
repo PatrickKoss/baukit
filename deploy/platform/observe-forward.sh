@@ -45,10 +45,12 @@ usage() {
 
 cleanup() {
   trap '' HUP INT TERM
-  local pid
-  for pid in "${pids[@]}"; do
-    kill "$pid" 2>/dev/null || true
-  done
+  local running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || {
+    kill "${running[@]}" 2>/dev/null || true
+    wait "${running[@]}" 2>/dev/null || true
+  }
   [[ -z $work_dir ]] || rm -rf -- "$work_dir"
 }
 

@@ -37,6 +37,11 @@ echo device-phase >> "$EVENTS"
 """
 
 
+def end_if_running(pid: int) -> None:
+    if process_running(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
 class ExpoAndroidPhaseTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -74,7 +79,7 @@ class ExpoAndroidPhaseTest(unittest.TestCase):
         return [
             "sdk-setup",
             f"pnpm --dir {self.root}/typescript install --frozen-lockfile",
-            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts run build",
+            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts... run build",
             f"pnpm --dir {self.example} install --frozen-lockfile",
             f"pnpm --dir {self.example} run typecheck",
             f"pnpm --dir {self.example} exec expo prebuild --clean --platform android",
@@ -361,6 +366,7 @@ esac
         "signal.signal(name, lambda *_: sys.exit(1)); "
         "os.killpg(int(sys.argv[1]), name); time.sleep(0.2)"
     )
+    WITH_KVM = "expo_android_can_use_kvm() { true; }\n"
     WITHOUT_KVM = "expo_android_can_use_kvm() { false; }\n"
     CONTAINER_RUNS = 'until compgen -G "$EVENTS.containers/*" >/dev/null; do sleep 0.02; done\n'
     KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
@@ -393,7 +399,7 @@ esac
         self.events.unlink(missing_ok=True)
         driver = (
             'set -euo pipefail\nsource "$1"\nexpo_android_init "$2" dev.baukit.conformance\n'
-            f"trap {trap} EXIT\n{before}expo_android_boot\n{after}"
+            f"trap {trap} EXIT\n{self.WITH_KVM}{before}expo_android_boot\n{after}"
         )
         return run_process(
             [
@@ -496,6 +502,47 @@ esac
                 self.assertEqual((self.containers(), self.sessions()), ([], []))
                 self.await_free_host_lock()
                 self.assertEqual(self.events.read_text().count("docker rm "), 1, "started again")
+
+    def stop_before_kept(self, pid: str, started: str, before: str = "", after: str = "") -> int:
+        """Stops the run once `started` holds, right before it keeps the pid of that job."""
+        waits = f"trap - DEBUG; until {started}; do sleep 0.02; done"
+        stop = f'{waits}; jobs -p | tail -n 1 > "$EVENTS.job"; kill $$'
+        at_the_gap = f"set -T\ntrap '[[ $BASH_COMMAND != {pid}=* ]] || {{ {stop}; }}' DEBUG\n"
+        stopped = self.boot("OK", before + at_the_gap, after, trap="expo_android_cleanup")
+        self.assertEqual(stopped.returncode, 128 + signal.SIGTERM, stopped.stderr)
+        self.await_free_host_lock()
+        return int(Path(f"{self.events}.job").read_text())
+
+    def test_a_stop_before_the_run_keeps_the_pid_ends_the_emulator(self) -> None:
+        for name, started, before in (
+            ("process", 'grep -q "^emulator " "$EVENTS"', "EMULATOR_EXIT_SECONDS=1\n"),
+            ("container", 'compgen -G "$EVENTS.containers/*" >/dev/null', self.WITHOUT_KVM),
+            ("container client that starts", "true", self.WITHOUT_KVM),
+        ):
+            with self.subTest(name):
+                emulator = self.stop_before_kept("emulator_pid", started, before)
+                self.assertFalse(process_running(emulator))
+                self.assertEqual(list(Path(f"{self.events}.containers").glob("*")), [])
+
+    def test_a_stop_before_the_run_keeps_the_pid_ends_metro(self) -> None:
+        metro = self.root / "sdk/bin/corepack"
+        metro.write_text('#!/bin/sh\ntouch "$EVENTS.metro"\nexec sleep 60\n')
+        without_a_group = self.root / "sdk/bin/setsid"
+        without_a_group.write_text(metro.read_text())
+        for path in (metro, without_a_group):
+            path.chmod(0o755)
+        for name in ("before it has a group of its own", "in its own group"):
+            with self.subTest(name):
+                Path(f"{self.events}.metro").unlink(missing_ok=True)
+                pid = self.stop_before_kept(
+                    "metro_pid",
+                    '[[ -e "$EVENTS.metro" ]]',
+                    "EMULATOR_EXIT_SECONDS=1\n",
+                    "expo_android_start_metro\n",
+                )
+                self.addCleanup(end_if_running, pid)
+                self.assertFalse(process_running(pid))
+            without_a_group.unlink(missing_ok=True)
 
     def test_a_container_that_does_not_stop_keeps_the_host_lock(self) -> None:
         stubborn = Path(f"{self.events}.stubborn")
@@ -705,6 +752,7 @@ source "$1"
 expo_android_boot() { echo boot >> "$EVENTS"; android_serial=emulator-5554; }
 expo_android_install() { echo install >> "$EVENTS"; }
 expo_android_start_metro() { echo metro >> "$EVENTS"; }
+expo_android_check_keyboard() { echo keyboard >> "$EVENTS"; return "${KEYBOARD_STATUS:-0}"; }
 corepack() {
   printf 'corepack %s\n' "$*" >> "$EVENTS"
   if [[ "$*" == *"exec expo prebuild"* ]]; then
@@ -792,6 +840,7 @@ expo_android_run_device "$2"
             self.assertEqual(events.count("boot"), 1)
             self.assertEqual(events.count("install"), 1)
             self.assertEqual(events.count("metro"), 1)
+            self.assertEqual(events.count("keyboard"), 1)
             self.assertIn(
                 "adb shell pm grant dev.baukit.deviceconformance "
                 "android.permission.POST_NOTIFICATIONS",
@@ -872,6 +921,7 @@ done
         self.assertIn("@baukit/data-contracts-expo-sqlite", output["sqlite"])
         self.assertIn("@baukit/notifications-expo", output["notifications"])
         for pkg in (
+            "@baukit/a11y-core",
             "@baukit/async",
             "@baukit/data-contracts",
             "@baukit/data-contracts-expo-sqlite",

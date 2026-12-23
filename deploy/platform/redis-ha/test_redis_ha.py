@@ -6,10 +6,12 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import textwrap
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("redis-ha.sh")
@@ -22,19 +24,21 @@ ENV_POLICIES = [
 ]
 KUSTOMIZE = shutil.which("kustomize")
 KYVERNO = shutil.which("kyverno")
-PROCESS_RUNNER = Path(__file__).resolve().parents[3] / "scripts" / "process_runner.py"
+SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 
 
-def load_process_runner():
-    spec = importlib.util.spec_from_file_location("process_runner", PROCESS_RUNNER)
+def load_script_module(name: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
     if spec is None or spec.loader is None:
-        raise ImportError(PROCESS_RUNNER)
+        raise ImportError(name)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
-process_runner = load_process_runner()
+process_runner = load_script_module("process_runner")
+fork_stops = load_script_module("fork_stops")
 SENTINEL_TILT_MS = 30000
 SUFFIX = ".redis-headless.platform-redis.svc.cluster.local"
 STUB = textwrap.dedent(
@@ -579,6 +583,7 @@ LOCAL_REDIS_STUB = textwrap.dedent(
 BROKEN_ANSWER = "tls.key broken: ERR Unable to update TLS configuration"
 WAIT_SECONDS = 20
 SEVERAL_POLLS = 8
+FORKS_UNTIL_SENTINEL_IS_POLLED = 40
 
 
 class SentinelCertificateTest(unittest.TestCase):
@@ -605,8 +610,8 @@ class SentinelCertificateTest(unittest.TestCase):
         staged.symlink_to(content)
         staged.replace(self.tls_dir)
 
-    def start(self, mode: str, extra_env: dict[str, str]) -> subprocess.Popen[bytes]:
-        env = {
+    def environment(self, extra_env: dict[str, str]) -> dict[str, str]:
+        return {
             **os.environ,
             "PATH": f"{self.stub_dir}:{os.environ['PATH']}",
             "STUB_DIR": str(self.stub_dir),
@@ -615,20 +620,29 @@ class SentinelCertificateTest(unittest.TestCase):
             "REDIS_TLS_ACCEPTED_FILE": str(self.stub_dir / "accepted"),
             **extra_env,
         }
+
+    def start(self, mode: str, extra_env: dict[str, str]) -> subprocess.Popen[bytes]:
         script = process_runner.start_process(
-            ["sh", str(SCRIPT), mode], env=env, stderr=subprocess.DEVNULL
+            ["sh", str(SCRIPT), mode],
+            env=self.environment(extra_env),
+            stderr=subprocess.DEVNULL,
         )
         self.addCleanup(self.stop, script)
         return script
+
+    def sentinel_settings(self, conf: Path) -> dict[str, str]:
+        return {
+            "SENTINEL_CONF": str(conf),
+            "RETRY_SECONDS": "0",
+            "LOCAL_WAIT_ATTEMPTS": "1",
+            "TLS_POLL_SECONDS": "0.1",
+        }
 
     def start_sentinel(self, restart_step_seconds: int = 0) -> subprocess.Popen[bytes]:
         script = self.start(
             "sentinel",
             {
-                "SENTINEL_CONF": str(self.conf),
-                "RETRY_SECONDS": "0",
-                "LOCAL_WAIT_ATTEMPTS": "1",
-                "TLS_POLL_SECONDS": "0.1",
+                **self.sentinel_settings(self.conf),
                 "SENTINEL_RESTART_STEP_SECONDS": str(restart_step_seconds),
             },
         )
@@ -745,6 +759,36 @@ class SentinelCertificateTest(unittest.TestCase):
         script.send_signal(signal.SIGTERM)
         self.assertEqual(script.wait(WAIT_SECONDS), 7)
         self.wait_for_log(["start tls.crt v1", "stop"])
+
+    def ends_when_stopped_at(self, library: Path, stop: fork_stops.ForkStop) -> bool:
+        conf = self.stub_dir / f"{stop.fork}-{stop.sender}.conf"
+        script = process_runner.start_process(
+            fork_stops.preloaded(
+                library, Path(f"{conf}.forks"), stop, ["sh", str(SCRIPT), "sentinel"]
+            ),
+            env=self.environment(self.sentinel_settings(conf)),
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            script.wait(WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            fork_stops.end_session(script)
+        return True
+
+    @fork_stops.needs_a_preloaded_library
+    def test_termination_right_after_any_fork_ends_the_script(self) -> None:
+        library = fork_stops.build_library(self.stub_dir)
+        stops = [
+            fork_stops.ForkStop(fork, sender, only_the_script=True)
+            for fork in range(1, FORKS_UNTIL_SENTINEL_IS_POLLED + 1)
+            for sender in ("child", "parent")
+        ]
+        with ThreadPoolExecutor(fork_stops.PARALLEL_RUNS) as pool:
+            ends = list(pool.map(lambda stop: self.ends_when_stopped_at(library, stop), stops))
+        self.assertEqual([stop for stop, ended in zip(stops, ends, strict=True) if not ended], [])
 
     def test_a_sentinel_that_dies_ends_the_container(self) -> None:
         script = self.start_sentinel()

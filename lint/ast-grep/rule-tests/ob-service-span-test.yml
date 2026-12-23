@@ -19,6 +19,16 @@ valid:
     impl Service { #[instrument(err(level=tracing::Level::WARN), skip_all)] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
   - |
     impl Service { #[tracing::instrument(skip_all, err( level = "WARN" ))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
+  - |
+    impl BookingStore for PgBookings {
+        #[tracing::instrument(skip_all)]
+        async fn book(&self) -> Result<Slot, BookingError> { log_failure(async { let slot = self.free().await?; Ok(slot) }).await }
+    }
+  - |
+    impl BookingStore for PgBookings {
+        #[tracing::instrument(skip_all)]
+        fn book(&self) -> impl Future<Output = Result<Slot, BookingError>> + Send { baukit_trace::log_failure(self.reserve()) }
+    }
 invalid:
   - |
     impl<R: ItemRepository> ItemService<R> {
@@ -41,3 +51,17 @@ invalid:
     impl Service { #[tracing::instrument(skip_all, err(level = "error"))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
   - |
     impl Service { #[tracing::instrument(skip_all, err(level = Level::ERROR))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
+  - |
+    impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = "info"))] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }
+  - |
+    impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { self.reserve().await } }
+  - |
+    impl BookingStore for PgBookings { #[tracing::instrument(skip_all, err(level = "info"))] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }
+  - |
+    impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { let slot = self.free().await?; log_failure(self.reserve(slot)).await } }
+  - |
+    impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve(self.free().await?)).await } }
+  - |
+    impl BookingStore for PgBookings { #[tracing::instrument(skip_all)] async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await?; Ok(slot) } }
+  - |
+    impl BookingStore for PgBookings { async fn book(&self) -> Result<Slot, BookingError> { log_failure(self.reserve()).await } }

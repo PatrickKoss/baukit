@@ -239,6 +239,9 @@ Edit it there, not here.
 - Run the repo gate before you call a task done. Rust tests run with `-- --include-ignored`, so the
   Docker-gated tests run too. A red gate is never "unrelated" until you have read the failure.
 - `baukit check` must pass. Every rule it enforces is listed below.
+- You may waive a `baukit check` finding when you can show that it is false. Write the reason into the waiver
+  and name the waiver in your final message. A lower level, an excluded path or a higher limit needs a yes
+  from a person.
 
 ### The baukit checkout
 

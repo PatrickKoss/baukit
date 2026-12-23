@@ -13,6 +13,7 @@ mod clock;
 pub mod database;
 mod encode;
 mod error;
+mod failure;
 mod macros;
 pub mod protocol;
 mod record;
@@ -27,6 +28,7 @@ pub use assert::{
 pub use clock::{LamportClock, SeqCounter};
 pub use encode::encode_line;
 pub use error::{TextFault, TraceError};
+pub use failure::log_failure;
 pub use record::TraceRecord;
 pub use sink::{
     NdjsonFileSink, NoopTraceSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink,

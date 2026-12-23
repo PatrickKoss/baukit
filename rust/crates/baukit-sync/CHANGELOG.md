@@ -6,6 +6,12 @@ All notable changes to `baukit-sync` are documented here.
 
 ### Changed
 
+- The SyncPull trace spec requires one `ReadRow` line per returned row, in key order, before the next `ReadTable`, `Finish` or `Abort`.
+
+## [0.51.4] - 2026-12-23
+
+### Changed
+
 - `SyncTrace` reports a write that SyncPull cannot describe, and an owner whose trace stops, with `baukit_trace::report_lost_events`. Before, they were `tracing` errors that `trace-e2e.sh` did not notice.
 
 ### Fixed

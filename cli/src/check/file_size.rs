@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use anyhow::Result;
 
@@ -22,6 +22,7 @@ impl Rule for FileSize {
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
         let settings = &context.config.file_size;
         let mut findings = Vec::new();
+        let mut measured = BTreeSet::new();
         for path in walk::files(context.root, |path| limit_kind(path).is_some())? {
             let display = relative(context.root, &path);
             let Some(kind) = limit_kind(&path) else {
@@ -47,15 +48,21 @@ impl Rule for FileSize {
                 limit,
                 settings.allowlist.get(&display),
             ));
+            measured.insert(display);
         }
         for listed in settings.allowlist.keys() {
-            if !context.root.join(listed).is_file() {
-                findings.push(Finding::error(
-                    NAME,
-                    CONFIG_FILE,
-                    format!("allowlist entry `{listed}` no longer exists; drop it"),
-                ));
-            }
+            let problem = if measured.contains(listed) {
+                continue;
+            } else if context.root.join(listed).is_file() {
+                "names a file without a limit, such as a test or generated code"
+            } else {
+                "no longer exists"
+            };
+            findings.push(Finding::error(
+                NAME,
+                CONFIG_FILE,
+                format!("allowlist entry `{listed}` {problem}; drop it"),
+            ));
         }
         Ok(findings)
     }
@@ -222,6 +229,24 @@ mod tests {
                 "file-size: small.rs: 900 lines is within the limit of 1000; drop its baukit-check.toml allowlist entry",
                 "file-size: baukit-check.toml: allowlist entry `gone.rs` no longer exists; drop it",
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_allowlisted_file_without_a_limit_fails() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(
+            root.path().join(CONFIG_FILE),
+            "[file_size.allowlist]\n\"src/tests.rs\" = 1100\n\"src/tool.py\" = 1100\n",
+        )?;
+        write_lines(root.path(), "src/tests.rs", 1100)?;
+        write_lines(root.path(), "src/tool.py", 1100)?;
+        assert_eq!(
+            run(root.path())?,
+            ["src/tests.rs", "src/tool.py"].map(|path| format!(
+                "file-size: baukit-check.toml: allowlist entry `{path}` names a file without a limit, such as a test or generated code; drop it"
+            ))
         );
         Ok(())
     }

@@ -76,6 +76,7 @@ fn openapi_documents_the_outage_answer_on_every_route() {
 #[test]
 fn only_a_lost_database_holds_back_every_route() {
     let keys = |source: sqlx::Error| SuiteServiceError::Keys(ManagedKeyError::from(source));
+    let from_product = |source: sqlx::Error| SuiteServiceError::Store(source.into());
     let sealed = SuiteStoreError::Unavailable("connection refused".to_owned());
     let cases = [
         (keys(sqlx::Error::PoolTimedOut), 503, Some("service")),
@@ -92,6 +93,17 @@ fn only_a_lost_database_holds_back_every_route() {
         ),
         (SuiteServiceError::RateLimiter, 503, None),
         (keys(sqlx::Error::RowNotFound), 500, None),
+        (
+            from_product(sqlx::Error::PoolTimedOut),
+            503,
+            Some("service"),
+        ),
+        (from_product(sqlx::Error::RowNotFound), 500, None),
+        (
+            from_product(sqlx::Error::ColumnNotFound("subject".to_owned())),
+            500,
+            None,
+        ),
     ];
     for (error, status, scope) in cases {
         let name = format!("{error:?}");

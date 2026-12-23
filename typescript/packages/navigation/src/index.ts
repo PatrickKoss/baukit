@@ -2,9 +2,19 @@ import { getLayoutMode } from '@baukit/ui-tokens';
 import type { ReactNode } from 'react';
 
 export * from './back-or-replace.js';
-export { createRouteGuard, type RouteOf } from './route-guard.js';
+export {
+  createRouteGuard,
+  type RouteGuardOptions,
+  type RouteOf,
+  type RouteQuery,
+} from './route-guard.js';
 export * from './route-state.js';
 export { startScrollHistory } from './scroll-history.js';
+export {
+  createSignInReturn,
+  type SignInReturn,
+  type SignInReturnOptions,
+} from './sign-in-return.js';
 
 export interface NavigationSubItem<Route extends string, Icon = unknown> {
   readonly id: string;

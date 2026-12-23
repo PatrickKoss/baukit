@@ -19,13 +19,14 @@ use baukit_cli::{
     generate_dockerfile, generate_flags, generate_gitops, generate_new, generate_openapi_client,
     generate_scaffolds,
     models::{
-        CollectRequest, ModelCheckRequest, TlcSource, VerifyRequest, check as check_models,
-        check_golden, collect, tlc::CurlFetch, verify,
+        CollectRequest, CoverageRequest, ModelCheckRequest, TlcSource, VerifyRequest,
+        check as check_models, check_golden, collect, coverage, verify,
     },
     plan_new,
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
     release_check::{Moment, ReleaseCheckRequest, check_release},
+    tools::CurlFetch,
 };
 use clap::Parser;
 
@@ -71,6 +72,11 @@ fn main() -> ExitCode {
         Commands::Models {
             command: ModelsCommand::Verify { root, mutants },
         } => models_verify(root, mutants),
+        Commands::Models {
+            command: ModelsCommand::Coverage { traces, root },
+        } => findings_report(
+            coverage(&CoverageRequest { root, traces }).map(|report| (report.lines, report.failed)),
+        ),
         Commands::Models {
             command: ModelsCommand::Stale { root },
         } => report(model_drift(&root, &GitHistory { root: &root })),

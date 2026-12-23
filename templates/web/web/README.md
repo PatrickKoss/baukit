@@ -133,8 +133,8 @@ When updating QA files generated before this template version, replace `field` a
 
 | Spec                 | What it proves                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, on any route, overlay, or route state                                              |
-| `qa-smoke`           | Every static page opens without an axe violation, an uncaught exception or a console error                                           |
+| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, and no text of unknown contrast, on any screen, in dark and in light               |
+| `qa-smoke`           | Every static page opens without an axe violation in dark or light, an uncaught exception or a console error                          |
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
@@ -156,7 +156,7 @@ Install the browsers once with `pnpm exec playwright install --with-deps chromiu
 
 ## Random exploration
 
-`make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. Add your own properties to that file. Baukit owns the other files in `e2e/explore`.
+`make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. A dialog that stays open on Escape because it needs an answer goes into `dialogsThatStayOpen` of `e2e/qa.config.ts`, with a reason. It has to show a button that works, and a test of the app has to name it. Add your own properties to `e2e/explore/spec.ts`. Baukit owns the other files in `e2e/explore`.
 
 A violation prints the actions before it, the property and the command that opens the trace with a screenshot per action. The reproduce command that Bombadil prints can diverge from the first run, and its exit 0 does not mean that the violation is fixed. Fix the finding together with a Playwright spec that fails first. `.github/workflows/ui-explore.yml` runs it every week, and the quality gate does not. [The guide](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/frontend.md#explore-the-ui-at-random) lists the properties.
 

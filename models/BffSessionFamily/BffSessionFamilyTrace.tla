@@ -2,7 +2,9 @@
 (* Trace spec for BffSessionFamily, fixed design with response loss. Each
    refresh logs its steps in order: Begin, then Replay, or IdpRefresh or
    RecoverHead followed by CommitStore when the IdP rotated. A failed commit
-   logs StoreFailed in between. GraceLapse comes
+   logs StoreFailed in between. A refresh that waits for another one logs
+   Begin and BackOff, and LookAgain before what it does then. GiveWay follows
+   when its cookie cannot rotate any more. GraceLapse comes
    before the Replay, RecoverHead or Logout that found the grace passed. The
    logged state is what the driver observed in the store and at the IdP, and
    the service leaves out what it cannot observe (idpCur, delivered). Nothing is silent. See README.md. *)
@@ -12,12 +14,15 @@ VARIABLES l
 
 TraceSchema ==
     [Begin |-> [args |-> {"tab"}, state |-> {"cookie", "nrows"}],
+     BackOff |-> [args |-> {"tab"}, state |-> {}],
+     LookAgain |-> [args |-> {"tab"}, state |-> {}],
+     GiveWay |-> [args |-> {"tab"}, state |-> {}],
      Replay |-> [args |-> {"tab"}, state |-> {"access", "loggedOut"}],
-     IdpRefresh |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
-     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
+     IdpRefresh |-> [args |-> {"tab"}, state |-> {"loggedOut"}, optional |-> {"idpCur"}],
+     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows"}, optional |-> {"cookie", "delivered"}],
      StoreFailed |-> [args |-> {"tab"}, state |-> {}],
      StoreAbandoned |-> [args |-> {"tab"}, state |-> {}],
-     RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
+     RecoverHead |-> [args |-> {"tab"}, state |-> {"loggedOut"}, optional |-> {"idpCur"}],
      GraceLapse |-> [args |-> {"row"}, state |-> {}],
      Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone", "revoked"}],
      SignIn |-> [args |-> {"tab"}, state |-> {"cookie", "revoked"}],
@@ -36,6 +41,20 @@ IsBegin ==
     /\ Begin(logline.args.tab)
     /\ Logged(logline.state, "cookie", cookie)
     /\ Logged(logline.state, "nrows", nrows)
+
+\* Logged at the first wait only. More polls that find the reservation change
+\* nothing in the model.
+IsBackOff ==
+    /\ IsEvent("BackOff")
+    /\ BackOff(logline.args.tab)
+
+IsLookAgain ==
+    /\ IsEvent("LookAgain")
+    /\ LookAgain(logline.args.tab)
+
+IsGiveWay ==
+    /\ IsEvent("GiveWay")
+    /\ GiveWay(logline.args.tab)
 
 \* access: the response carried an access token.
 IsReplay ==
@@ -87,6 +106,7 @@ IsGraceLapse ==
 IsLogout ==
     /\ IsEvent("Logout")
     /\ logline.args.tab \in Tabs
+    /\ pc[logline.args.tab] = "idle"
     /\ \E inCap \in BOOLEAN :
        \/ /\ Logged(logline.state, "cookie", cookie)
           /\ Logout(logline.args.tab, inCap)
@@ -109,6 +129,9 @@ IsPurge ==
 
 TraceNext ==
     \/ Served(IsBegin)
+    \/ Served(IsBackOff)
+    \/ Served(IsLookAgain)
+    \/ Served(IsGiveWay)
     \/ Served(IsReplay)
     \/ Served(IsIdpRefresh)
     \/ Served(IsCommitStore)

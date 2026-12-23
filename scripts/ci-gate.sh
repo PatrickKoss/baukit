@@ -77,7 +77,7 @@ fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
 models-inductive models models selected -
-model-traces model-traces - selected -
+model-traces model-traces fixture-cli selected -
 kani kani - selected -
 verus verus - selected -
 verus-equivalence verus-equivalence - selected verus
@@ -171,22 +171,31 @@ step_osv() {
   osv-scanner scan source --config osv-scanner.toml "$@"
   count checked $(($# / 2)) lockfiles
 }
+repository_files() {
+  git ls-files -z --cached --others --exclude-standard -- "$@" \
+    | python3 -c '
+import os, sys
+for name in sys.stdin.buffer.read().split(b"\0"):
+    if os.path.isfile(name):
+        sys.stdout.buffer.write(name + b"\0")
+'
+}
 # templates/ hold Jinja sources that generated products lint after rendering. Their Python
 # carries no Jinja, so python-lint also checks it with the products' ruff config.
-tracked_sources() {
-  git ls-files -z -- "$@" | grep -zvE '(^|/)(node_modules|target|vendor)/|^templates/'
+repository_sources() {
+  repository_files "$@" | grep -zvE '(^|/)(node_modules|target|vendor)/|^templates/'
 }
 step_python_lint() {
-  tracked_sources '*.py' | xargs -0 ruff check --force-exclude
-  tracked_sources '*.py' | xargs -0 ruff format --check --force-exclude
-  git ls-files -z -- 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
-  git ls-files -z -- 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
-  tracked_sources '*.py' | tr '\0' '\n' | count lines Python files
+  repository_sources '*.py' | xargs -0 ruff check --force-exclude
+  repository_sources '*.py' | xargs -0 ruff format --check --force-exclude
+  repository_files 'templates/*.py' | xargs -0 ruff check --config templates/common/ruff.toml
+  repository_files 'templates/*.py' | xargs -0 ruff format --check --config templates/common/ruff.toml
+  repository_sources '*.py' | tr '\0' '\n' | count lines Python files
   count files "Python template files" 'templates/*.py'
 }
 step_shell_lint() {
-  tracked_sources '*.sh' | xargs -0 shellcheck
-  tracked_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
+  repository_sources '*.sh' | xargs -0 shellcheck
+  repository_sources '*.sh' | tr '\0' '\n' | count lines shell scripts
 }
 step_metric_names() {
   counted python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app
@@ -275,7 +284,8 @@ step_media_grants() {
 }
 step_scripts_tests() {
   python3 scripts/list-proofs.py --check
-  counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
+  jar=$(tla2tools_jar)
+  counted env TLA2TOOLS_JAR="$jar" python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
   counted python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py' \
@@ -395,7 +405,14 @@ step_proof_mutants_full() {
 run_proof_mutants() {
   kani_setup
   jar=$(tla2tools_jar)
-  counted env TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
+  scripts/install-deploy-tools.sh --only helm,z3
+  (
+    # shellcheck source=deploy/lib/tools.sh
+    . deploy/lib/tools.sh
+    baukit_use_tools "$repository_root" helm
+    counted env TLA2TOOLS_JAR="$jar" PYTHONPATH="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3" \
+      python3 scripts/proof-mutants.py "$@"
+  )
 }
 no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
@@ -451,7 +468,7 @@ step_models_inductive() {
 # TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
 # models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with up
 # to 4 TLC worker JVMs capped at -Xmx1g each.
-trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace"
+trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace baukit-test:lease_trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -505,13 +522,17 @@ step_model_traces() {
     --filter '@baukit/api-runtime^...' \
     --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
-    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
+    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts \
+    src/partition-owner-trace.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/api-runtime exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
+  cli_built fixture-cli
+  [ -n "${BAUKIT_CLI_BUILT:-}" ] || cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  counted cli/target/debug/baukit models coverage "$traces"
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   [ "$trace_check_jobs" -le 4 ] || trace_check_jobs=4
   counted env TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS="$trace_check_jobs" sh models/trace-check.sh "$traces"/*
@@ -698,7 +719,7 @@ step_target_dirs() {
   fi
   case "$1" in
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
-    model-traces) echo rust/target/model-traces ;;
+    model-traces) echo rust/target/model-traces cli/target ;;
     vectors | twin-diff) echo rust/target/vectors ;;
     cli-* | baukit-check | fixture-cli | template-duplicates) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;

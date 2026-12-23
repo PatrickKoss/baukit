@@ -118,12 +118,34 @@ that names no function, and on a mutant whose `old` text is gone or no longer un
 `scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
 where paths are relative to `backend/`.
 
-Each `models/<Name>/<Name>.tla` and each check in `deploy/platform/lint/policy-smt` carries the same
-header with an `M-` or `S-` plan id. Paths there are relative to the repo root, `Guards:` names a
-file or directory, and `Mutant:` names a change to the model, the policy or the guarded code. A
-model puts the header in `\*` comments, a check in its module docstring. Both parsers report a
-missing header. Both test suites read `fixtures/proof-headers/cases.json`, so
-add a case there when you change the grammar.
+Each model and each check in `deploy/platform/lint/policy-smt` carries the same header with an `M-` or
+`S-` plan id. A model is `models/<Name>/<Name>.tla` or another module in that directory that declares
+variables. Trace specs and `models/lib` are none. Paths there are relative to the repo root,
+`Guards:` names a file or directory, and `Mutant:` names a change to the model, the check or the
+guarded code. A model's mutant runs against `<Name>.cfg`. If another config catches it, name that one at
+the end of the line, without `.cfg`: ``Mutant: models/Lease/Lease.tla: `old` -> `new` with Lease_two_fixed``.
+A model puts the header in `\*` comments, a check in its module docstring. Both parsers
+report a missing header. A product's models need the header too, without a plan id.
+
+A model may have more lines, each in one `\*` comment:
+
+| Line | Meaning |
+|---|---|
+| ``Omits: path/to/file::function (reason)`` | the model leaves this function out on purpose |
+| `Actor: slot in Slots "Runner slot" does Claim, Finish owns held` | who takes which actions and holds which variables. `in Set`, and one of `does` and `owns`, may be left out |
+| `Store: db "PostgreSQL" table job_outbox has status, attempts` | which variables a store holds. `table` may be left out |
+| `Ghost: writes` | variables that only the properties read |
+| `Hide: clock` | variables a diagram leaves out |
+| `States: status`, `States: held[s] for s in Slots`, `States: phase = <expression>` | what a state diagram shows |
+| `Scenario: reclaim "A second slot takes the job" with Lease_current via Claim, Expire: <goal>` | a run worth showing that ends where the goal holds. `with` a config and `via` some actions may be left out |
+
+A line that starts with one of these words and breaks the grammar fails, and so does an `Omits:` line
+without a reason, or one that names no file or no function in it. Nothing checks yet that the other
+lines name real variables, actions and sets. A mutant's old text must not occur in such a line, because
+it has to be unique in the file.
+
+Both test suites read `fixtures/proof-headers/cases.json`, so add a case there when you change the
+grammar.
 
 ## Declared mutants
 
@@ -137,6 +159,13 @@ mutant doesn't compile, when no test matches the proof, and when a run times out
 - The gate step `proof-mutants` uses `--changed-since` with the base of `--affected` or of the pull
   request. A gate run without a base compares with the merge base of `HEAD` and `origin/main`, as the
   pull request would. The nightly `proof-mutants-full` runs them all.
+- Each model and SMT check runs too. `M-01` runs the mutants of one model, and `--changed-since`
+  selects a model when a file in its directory or `models/check.sh` changed. It selects an SMT check
+  when a file next to it, a guarded file, a mutated file or the exported egress tables changed.
+- A model catches a mutant only with a violated invariant or property and TLC's exit status 12 or 13.
+  A deadlock, a parse error, a crash and a timeout are errors. An SMT check catches one only with a
+  counterexample. A changed policy pin is none, because it says nothing about the property.
+- A mutant of `baukit-egress` runs the crate's table export first, because the check reads the tables.
 - If a test proof writes traces, `models/trace-check.sh` must accept them. P-15 fails only there.
 
 Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps
@@ -375,10 +404,9 @@ the matching one.
 
 ## Known gaps
 
-- `scripts/migrations-old-binary.sh` runs the `[old_binary] tests` from `rust/migrations.toml`
-  against the previous release's binary. The list is empty because no published release read
-  `BAUKIT_TEST_DATABASE_URL` when it was added. Until it is filled, the double-apply and Postgres
-  suites cover the expand migrations, and no old binary runs against the new schema.
+- `scripts/migrations-old-binary.sh` covers the crates in `rust/migrations.toml` with the tests of the
+  previous release. Those tests start on an empty database, so nothing checks how old code reads
+  rows that a new migration rewrote.
 - Suite receivers still accept live deliveries signed only with v1. They refuse `x-suite-replay`
   without `x-suite-signature-v2`. Refusing every v1-only delivery waits until all peers send v2.
   See `docs/migrations/suite-correctness-hardening.md`.

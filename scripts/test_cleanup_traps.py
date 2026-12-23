@@ -133,7 +133,7 @@ raise SystemExit(proc.returncode)
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("PASS Keycloak 26.7.5 browser suite", run.stdout)
-        self.assertIn("PASS Keycloak 26.8.2 browser suite", run.stdout)
+        self.assertIn("PASS Keycloak 26.8.4 browser suite", run.stdout)
         self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
 
     def test_the_keycloak_theme_test_starts_its_browser_through_the_named_runner(self) -> None:
@@ -217,7 +217,8 @@ esac
 
     def test_the_contract_fuzz_run_reports_the_first_failure_and_the_stack_it_left(self) -> None:
         self.program(self.root / "cli/target/debug/baukit", "#!/bin/sh\n")
-        shutil.copy(ROOT / "scripts/own-session.sh", self.root / "scripts")
+        for helper in ("own-session.sh", "docker-retry.sh"):
+            shutil.copy(ROOT / "scripts" / helper, self.root / "scripts")
         run = self.run_script("sh", FUZZ)
         self.assertEqual(run.returncode, COMMAND_FAILED, run.stderr)
         self.assertIn("was not removed", run.stderr)

@@ -86,6 +86,7 @@ product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+
 models. A product may raise a cap in `[proofs.caps]` of `baukit.toml` with a
 `reason` that names the threat the extra proof covers. `baukit check proofs`
 counts every bundled TLA+ module that declares its own state as one model.
+A model that baukit ships, such as `baukit:Lease`, does not count.
 
 The PR proof lane of a product stays under 5 minutes: 60 seconds per Kani
 harness and 20 to 30 seconds per fuzz target. Longer runs are nightly. Most

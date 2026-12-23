@@ -14,7 +14,7 @@ kube-apiserver-arg:
   - audit-policy-file=/etc/baukit/k3s/audit-policy.yaml
   - audit-log-path=/var/log/kubernetes/audit/audit.log
   - audit-log-maxage=7
-  - audit-log-maxbackup=3
+  - audit-log-maxbackup=60
   - audit-log-maxsize=100
   - audit-webhook-config-file=/etc/baukit/k3s/audit-webhook.yaml
   - audit-webhook-batch-max-wait=5s

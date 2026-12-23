@@ -1560,6 +1560,16 @@ def running(pid):
     return pid in gate_processes.live_parents()
 
 
+def use_an_extra_pid_every_second_time(attempt):
+    """Reach every remainder of a pid by 8, which orders a set of two pids.
+
+    On a quiet host each attempt takes the same number of pids. With four of them the attempts
+    alternate between two remainders for ever.
+    """
+    if attempt % 2 == 1:
+        subprocess.run(["true"], check=True)
+
+
 class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1596,7 +1606,8 @@ class ProcessTreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
             script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
-            for _ in range(MAX_PID_ORDER_ATTEMPTS):
+            for attempt in range(MAX_PID_ORDER_ATTEMPTS):
+                use_an_extra_pid_every_second_time(attempt)
                 shell = subprocess.Popen(["sh", "-c", script])
                 deadline = time.monotonic() + 10
                 child = None
@@ -2211,6 +2222,27 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("wrapper <>  basedirs=<>", ran_disabled)
             self.assertIn("gate: cache: rustc wrapper none (--no-compiler-cache)", disabled.stdout)
 
+    def test_a_server_of_sccache_without_its_folder_stops_the_run_before_the_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory)
+            for name, body in (
+                ("rustc", ""),
+                (
+                    "sccache",
+                    'case "$1" in */rustc) echo "Failed to create temp dir" >&2; exit 2 ;; esac',
+                ),
+            ):
+                (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+                (bin_dir / name).chmod(0o755)
+            env = {"PATH": self._isolated_path(bin_dir)}
+            steps = ["a fast - always -"]
+            result, ran, _, _ = self.run_gate(steps, [], env=env)
+            self.assertEqual((result.returncode, ran), (2, []), result.stdout)
+            self.assertIn("sccache --stop-server", result.stderr)
+            for flag in ("--plan", "--no-compiler-cache"):
+                result, _, _, _ = self.run_gate(steps, [], flag, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(
             ["a fast - always -"], [], settings_text="[gate.worker-caps]\nNOPE = 2\n"
@@ -2363,6 +2395,7 @@ class TierPlanTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(root / "home"),
                 "XDG_CACHE_HOME": str(root / "home/cache"),
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -2506,6 +2539,7 @@ class OnlyTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.root / "home"),
                 "XDG_CACHE_HOME": str(self.root / "home/cache"),
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -2713,6 +2747,7 @@ class PlanJsonTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.root / "home"),
                 "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
             },

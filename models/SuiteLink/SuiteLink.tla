@@ -2,6 +2,10 @@
 \* M-04: suite account linking for one link request.
 \* Guards: rust/crates/baukit-suite/src/services/link.rs
 \* Mutant: models/SuiteLink/SuiteLink.tla: `IN IF ok /\ delivered` -> `IN IF delivered`
+\* Omits: rust/crates/baukit-suite/src/adapters/postgres/cleanup.rs::delete_expired_requests (runs a day after `Expire`, and a call that finds no request or code fails, which any `complete` may)
+\* Omits: rust/crates/baukit-suite/src/adapters/postgres/cleanup.rs::revoke_unused_links (revokes and enqueues the peer revoke like `RevokeAtI` and `RevokeAtA`)
+\* Omits: rust/crates/baukit-suite/src/adapters/postgres/cleanup.rs::delete_revoked_links (deletes a revoked link and its revoke job after 30 days; the job ends long before, and if it ended as failed the peer keeps an active link)
+\* Omits: rust/crates/baukit-suite/src/adapters/postgres/erasure.rs::erase_owner (deletes the link and its revoke job after one attempt to tell the peer; an erasure must not wait for a peer, so a peer that missed it keeps an active link until its next event gets a 401 or its user disconnects)
 \* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
 (* Suite account linking between an initiator app I and an authorizer app A
    for one link request. See README.md for the mapping to baukit-suite. *)

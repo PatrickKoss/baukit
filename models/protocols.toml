@@ -1,0 +1,44 @@
+# The protocols of baukit's crates and packages: which model and which test guard each one.
+# `baukit check protocols` compares this file with the code; docs/guide/cli.md explains the keys.
+
+[[protocol]]
+name = "job-lease"
+table = "job_outbox"
+model = "JobLease"
+test = "rust/crates/baukit-jobs/tests/postgres_trace_two_workers.rs#two_workers_produce_one_mergeable_trace"
+
+[[protocol]]
+name = "push-receipt-polling"
+table = "push_pending_receipts"
+tool = "proptest"
+reason = "SendOnce models the send and the stored ticket, not several pollers that take due tickets; the test runs concurrent pollers against PostgreSQL"
+test = "rust/crates/baukit-push/tests/registry_model.rs#concurrent_pollers_take_every_ticket_once"
+
+[[protocol]]
+name = "entitlement-cache"
+table = "platform_entitlement_cache"
+model = "EntitlementReconcile"
+test = "rust/crates/baukit-suite/tests/entitlement_reconcile_trace.rs#postgres_cache_trace_matches_the_model"
+
+[[protocol]]
+name = "sync-purge-horizon"
+table = "sync_purge_horizons"
+model = "SyncPull"
+test = "rust/crates/baukit-sync/tests/pull_trace.rs#sync_pull_trace_replica_matches_reference"
+
+[[protocol]]
+name = "browser-session-turns"
+functions = [
+  "typescript/packages/auth-web/src/session-turns.ts#take",
+  "typescript/packages/auth-web/src/browser-session-support.ts#openBroadcastChannel",
+]
+tool = "fast-check"
+reason = "no model has the tabs that share one browser session; the test runs three tabs in random orders with a shared lock and channel"
+test = "typescript/packages/auth-web/src/browser-session-orders.test.ts#after longer random orders in 3 tabs"
+
+[[protocol]]
+name = "sync-clock-lock"
+functions = ["typescript/packages/sync-client/src/hlc.ts#serialized"]
+tool = "fast-check"
+reason = "no model has the stored clock that tabs share; the test runs two clocks at the same time on one storage"
+test = "typescript/packages/sync-client/src/properties.test.ts#two clocks that run at the same time under the web lock never issue one timestamp twice"

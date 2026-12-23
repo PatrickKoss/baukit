@@ -23,9 +23,9 @@ cp .env.example .env
 npx expo start{% if context.metro_port %} --port {{ context.metro_port }}{% endif %}
 ```
 
-`EXPO_PUBLIC_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. A physical device cannot reach your computer through its own `localhost`; use the computer's LAN address instead.
+`EXPO_PUBLIC_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. A physical device cannot reach your computer through its own `localhost`; use the computer's LAN address instead. A production build of the native app needs the variable.{% if context.pwa and not context.web %} A web export without it calls the origin that serves it, so set it when the API has a host of its own.{% endif %}
 
-The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, appearance, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
+The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, appearance, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter. If a sync writes that record, pass the `refreshRevision` of its status to `AppShell` as `syncRevision`, and synced values show without a restart. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
 
 `src/localization/i18n.ts` composes `@baukit/localization-core`, i18next, react-i18next, and Expo Localization. It normalizes the identity-scoped preference from `src/app-preferences.ts`, checks the full ordered device-locale list, and registers every bundled catalog through literal imports. The app waits for preference hydration and localization before rendering product UI.
 
@@ -42,6 +42,7 @@ app/
     settings.tsx       app settings
 src/
   app-shell.tsx        shared startup and analytics consent state
+  app-preference-state.ts  reads, saves and applies the preferences of the current person
   app-preferences.ts  typed preferences over the SQLite record store
   domain/             pure product rules, such as the item name limit without sign-in
 ```

@@ -290,7 +290,13 @@ impl SessionTransaction for MemoryTransaction {
         &mut self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<TimedRow>, sqlx::Error>> + Send {
-        self.lock_timed(id)
+        let timed = self.lock_timed(id);
+        async move {
+            Ok(timed.await?.map(|timed| TimedRow {
+                read_at: timed.read_at + SignedDuration::from_micros(1),
+                ..timed
+            }))
+        }
     }
 
     fn signed_in_since(

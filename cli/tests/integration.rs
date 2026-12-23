@@ -32,6 +32,7 @@ mod check_trace_build;
 mod check_walk_outer_repo;
 mod client_trees;
 mod data_inventory;
+mod data_inventory_reports;
 mod dev_ports;
 mod docs_reference;
 mod doctor_mcp_mount;
@@ -48,6 +49,7 @@ mod generator_hooks;
 #[cfg(unix)]
 mod mobile_template;
 mod models_check;
+mod models_coverage;
 mod models_trace;
 #[cfg(unix)]
 mod models_verify;

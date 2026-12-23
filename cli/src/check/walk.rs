@@ -141,6 +141,23 @@ pub fn read_text(path: &Path) -> Result<Option<String>> {
     }
 }
 
+/// `path` without `.` and with each `..` folded into its parent, without touching the disk.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component);
+                }
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
 pub fn file_name(path: &Path) -> &str {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -150,6 +167,14 @@ pub fn file_name(path: &Path) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_folds_parent_dirs_without_the_disk() {
+        assert_eq!(
+            normalize(Path::new("./backend/crates/app/../../tests/a.rs")),
+            PathBuf::from("backend/tests/a.rs")
+        );
+    }
 
     #[test]
     fn skips_build_and_dependency_directories() -> Result<()> {

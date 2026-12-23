@@ -2,10 +2,16 @@
 
 ## [Unreleased]
 
+## 0.51.4
+
 ### Added
 
 - `trackNetworkConnectivity(network, onReconnect)` follows the device network state. It moved here from `@baukit/api-runtime`, which still exports it, so `@baukit/sync-client/expo` follows the same rule.
 - `withTimeLimit(work, milliseconds)` rejects when `work` has not settled in time.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
 
 ## 0.51.3
 

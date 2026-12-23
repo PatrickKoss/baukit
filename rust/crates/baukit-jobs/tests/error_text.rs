@@ -1,4 +1,4 @@
-use baukit_jobs::{StoreError, database_error_without_values, is_database_outage};
+use baukit_jobs::{RunnerError, StoreError, database_error_without_values, is_database_outage};
 use baukit_test::PostgresTestOptions;
 use sqlx::PgPool;
 
@@ -109,4 +109,21 @@ async fn a_statement_over_its_timeout_is_no_outage() -> Result<(), Box<dyn std::
         assert_eq!(is_database_outage(&error), outage, "{sqlstate}");
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn the_text_of_a_panic_stays_out_of_a_failed_task() {
+    let failed = || async {
+        tokio::spawn(async { panic!("{SUBJECT}") })
+            .await
+            .expect_err("the task panics")
+    };
+    assert_eq!(
+        StoreError::Task(failed().await).to_string(),
+        "job store task panicked"
+    );
+    assert_eq!(
+        RunnerError::Task(failed().await).to_string(),
+        "worker task panicked"
+    );
 }

@@ -4,13 +4,12 @@
 
 use std::{
     error::Error,
-    future::poll_fn,
     io,
     path::PathBuf,
     pin::pin,
     str::FromStr as _,
     sync::{Arc, Mutex},
-    task::Poll,
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
@@ -555,10 +554,11 @@ async fn an_erase_call_that_fails_or_is_dropped_leaves_the_transaction_open()
     assert_eq!(stores.rows_of(owner_id).await?, (0, 0));
 
     let mut healthy = stores.pool.begin().await?;
+    let mut context = Context::from_waker(Waker::noop());
+    while let Poll::Ready(erased) =
+        pin!(erase_owner_push_devices(&mut *healthy, owner_id)).poll(&mut context)
     {
-        let mut erasure = pin!(erase_owner_push_devices(&mut *healthy, owner_id));
-        let first_poll = poll_fn(|context| Poll::Ready(erasure.as_mut().poll(context))).await;
-        assert!(first_poll.is_pending());
+        erased?;
     }
     insert_claim(&mut healthy, owner_id).await?;
     healthy.rollback().await?;

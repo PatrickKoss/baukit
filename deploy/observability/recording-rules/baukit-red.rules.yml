@@ -108,7 +108,7 @@ groups:
             rate(http_request_duration_seconds_count[5m])
           )
 
-  # Request counts per long window, the low-traffic floors of every burn-rate alert.
+  # Request and 5xx counts per long window, the minimums of the burn-rate alerts.
   - name: baukit-slo-traffic-recording
     interval: 1m
     rules:
@@ -118,12 +118,23 @@ groups:
             increase(http_requests_total[1h])
           )
 
+      - record: baukit:http_requests_5xx:increase1h
+        expr: |
+          sum by (product, service, environment) (
+            increase(http_requests_total{status=~"5.."}[1h])
+          )
+
       - record: baukit:http_requests:increase6h
         expr: |
           sum by (product, service, environment) (
             increase(http_requests_total[6h])
           )
 
+      - record: baukit:http_requests_5xx:increase6h
+        expr: |
+          sum by (product, service, environment) (
+            increase(http_requests_total{status=~"5.."}[6h])
+          )
 
   # Ticket tier: 1d and 3d windows. Long ranges are expensive, so this group runs every 5m.
   - name: baukit-error-budget-long-recording
@@ -133,6 +144,22 @@ groups:
         expr: |
           sum by (product, service, environment) (
             increase(http_requests_total[3d])
+          )
+
+      - record: baukit:http_requests_5xx:increase3d
+        expr: |
+          sum by (product, service, environment) (
+            increase(http_requests_total{status=~"5.."}[3d])
+          )
+
+      - record: baukit:http_requests_over_target:increase3d
+        expr: |
+          sum by (product, service, environment) (
+            increase(http_request_duration_seconds_count[3d])
+          )
+          -
+          sum by (product, service, environment) (
+            increase(http_request_duration_seconds_bucket{le="0.5"}[3d])
           )
 
       - record: baukit:http_requests_5xx:error_budget_burn_rate1d
@@ -210,6 +237,25 @@ groups:
               baukit_assertion_failures_total
               unless
               baukit_assertion_failures_total offset 15m
+            )
+            and on (namespace, job)
+            max by (namespace, job) (up offset 15m)
+          )
+
+  # A panic series also appears with its first panic.
+  - name: baukit-panics
+    rules:
+      - record: baukit:panics:increase15m
+        expr: |
+          sum by (product, service, environment, namespace, file, line) (
+            increase(panics_total[15m])
+          ) > 0
+          or
+          sum by (product, service, environment, namespace, file, line) (
+            (
+              panics_total
+              unless
+              panics_total offset 15m
             )
             and on (namespace, job)
             max by (namespace, job) (up offset 15m)

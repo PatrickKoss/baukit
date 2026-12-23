@@ -1412,10 +1412,10 @@ fn assert_oidc_compose_and_theme_runner(first: &Path) -> anyhow::Result<()> {
     let compose = fs::read_to_string(first.join("compose.yaml"))?;
     assert!(compose.contains("keycloak-data:"));
     assert!(compose.contains("./keycloak/themes:/opt/keycloak/themes:ro"));
-    assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"));
+    assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"));
     let theme_runner = fs::read_to_string(first.join("scripts/test-keycloak-theme-patches.sh"))?;
     assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.7.5"));
-    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.2"));
+    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.4"));
     assert!(theme_runner.contains("127.0.0.1::8080"));
     assert!(theme_runner.contains("port keycloak 8080"));
     let reconcile = fs::read_to_string(first.join("keycloak/reconcile.json"))?;
@@ -1963,7 +1963,7 @@ fn doctor_validates_long_name_products_of_every_flavor() -> anyhow::Result<()> {
     Ok(())
 }
 
-const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
+const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 11] = [
     (
         "web/src/product.ts",
         "long-product-name-fixture",
@@ -2008,12 +2008,6 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
     ),
     (
         "web/src/test-runtime-config.ts",
-        "localhost:8180",
-        "localhost:9999",
-        "port offset 100",
-    ),
-    (
-        "mobile/src/delete-profile.ts",
         "localhost:8180",
         "localhost:9999",
         "port offset 100",
@@ -3064,6 +3058,26 @@ fn doctor_accepts_an_env_only_api_source() -> anyhow::Result<()> {
 }
 
 #[test]
+fn doctor_finds_a_stale_api_port_in_a_mobile_app_without_sign_in() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut local = frontend_options(parent.path(), "doctor-port", true, false);
+    local.port_offset = 100;
+    let root = generate_new(&local)?;
+    let path = root.join("mobile/src/api-base-url.ts");
+    let source = fs::read_to_string(&path)?;
+    assert!(source.contains("localhost:8180"));
+    fs::write(&path, source.replace("localhost:8180", "localhost:8080"))?;
+
+    let error = doctor(&root).expect_err("doctor must find a stale localhost port");
+    assert!(
+        error
+            .to_string()
+            .contains("mobile/src/api-base-url.ts` does not use port offset 100")
+    );
+    Ok(())
+}
+
+#[test]
 fn doctor_rejects_an_auth_redis_port_without_the_offset() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let mut local = options(parent.path(), "doctor-redis");
@@ -3771,12 +3785,16 @@ fn move_keycloak_tools_and_migrations(root: &Path) -> anyhow::Result<()> {
 }
 
 fn rewrite_moved_paths(root: &Path, roles: &[&str]) -> anyhow::Result<()> {
+    const CHECKOUT: &str = "{baukit checkout}";
+    let checkout = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))?;
+    let checkout = checkout.to_str().expect("the checkout path is UTF-8");
     for (relative, contents) in read_tree(root)? {
         let Ok(source) = String::from_utf8(contents) else {
             continue;
         };
         let path = root.join(relative);
         let mut source = source
+            .replace(checkout, CHECKOUT)
             .replace("/(auth)/sign-in", "/(auth)/login")
             .replace("../../migrations", "../../../database/schema")
             .replace("backend/migrations", "database/schema")
@@ -3821,7 +3839,7 @@ fn rewrite_moved_paths(root: &Path, roles: &[&str]) -> anyhow::Result<()> {
         for role in roles {
             source = source.replace(&format!("layout-product-{role}"), &format!("sl-{role}"));
         }
-        fs::write(path, source)?;
+        fs::write(path, source.replace(CHECKOUT, checkout))?;
     }
     Ok(())
 }

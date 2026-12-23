@@ -43,6 +43,7 @@ export class SuiteLinkedFlow {
     const { runtime, url, signedIn } = this.options;
     this.#active = true;
     this.#machine ??= new SuiteLinkedMachine({
+      platform: runtime.platform,
       originalUrl: url,
       session: runtime.session,
       navigation: runtime.navigation,

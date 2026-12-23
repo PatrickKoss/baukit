@@ -2,9 +2,17 @@
 
 ## Unreleased
 
+## 0.51.4
+
 ### Patch Changes
 
 - `baukit-format` and `baukit-lint-audit` also check files that are not added to Git yet, unless Git ignores them. Before, a new file passed until it was committed, and the step failed only then.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/ui-tokens@0.51.4
 
 ## 0.51.3
 

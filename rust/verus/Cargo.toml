@@ -8,6 +8,9 @@ description = "Verus twins of the HLC, token-bucket and pull-cursor kernels with
 
 [workspace]
 
+[profile.release]
+overflow-checks = true
+
 [dependencies]
 vstd = "=0.0.0-2026-12-06-0432"
 

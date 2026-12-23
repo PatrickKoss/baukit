@@ -145,7 +145,17 @@ fn a_ninth_harness_fails() -> Result<()> {
     )
 }
 
-fn model(name: &str) -> String {
+/// A model in `models/<directory>/` with the header every model needs.
+fn model(directory: &str, name: &str) -> String {
+    bare_model(name).replace(
+        "EXTENDS",
+        &format!(
+            "\\* Guards: {KERNEL}\n\\* Mutant: models/{directory}/{name}.tla: `Init == x = 0` -> `Init == x = 1`\nEXTENDS"
+        ),
+    )
+}
+
+fn bare_model(name: &str) -> String {
     format!(
         "---- MODULE {name} ----\nEXTENDS Naturals\nVARIABLES x\nInit == x = 0\nNext == x' = x\n====\n"
     )
@@ -169,7 +179,7 @@ fn other_kinds_have_caps_too() -> Result<()> {
         write(
             root.path(),
             &format!("models/{name}/{name}.tla"),
-            &model(name),
+            &model(name, name),
         )?;
         write(
             root.path(),
@@ -181,6 +191,54 @@ fn other_kinds_have_caps_too() -> Result<()> {
     assert_finding(root.path(), "3 TLA+ models, at most 2 are allowed")
 }
 
+#[test]
+fn a_product_model_needs_a_header() -> Result<()> {
+    let root = product("")?;
+    write(
+        root.path(),
+        "models/Writes/Writes.tla",
+        &model("Writes", "Writes"),
+    )?;
+    write(
+        root.path(),
+        "models/Writes/Receipt.tla",
+        &model("Writes", "Receipt"),
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+
+    write(
+        root.path(),
+        "models/Writes/Receipt.tla",
+        &bare_model("Receipt"),
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    for missing in ["no `Guards:` line", "no `Mutant:` line"] {
+        assert!(stdout.contains(missing), "{stdout}");
+    }
+    assert!(stdout.contains("models/Writes/Receipt.tla"), "{stdout}");
+    assert!(!stdout.contains("models/Writes/Writes.tla"), "{stdout}");
+    assert!(!stdout.contains("plan id"), "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn a_model_gap_without_a_reason_fails() -> Result<()> {
+    let root = product("")?;
+    let path = "models/Jobs/Jobs.tla";
+    let gap = format!("\\* Omits: {KERNEL}::page");
+    let with = |line: &str| model("Jobs", "Jobs").replace("EXTENDS", &format!("{line}\nEXTENDS"));
+    write(root.path(), path, &with(&format!("{gap} (reads only)")))?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    write(root.path(), path, &with(&gap))?;
+    assert_finding(
+        root.path(),
+        "malformed header line `Omits: backend/crates/shop-domain/src/limits.rs::page`",
+    )
+}
+
 /// Bundling protocols into one directory under a module that instances them does not hide them.
 #[test]
 fn protocols_bundled_in_one_directory_count_one_by_one() -> Result<()> {
@@ -189,7 +247,7 @@ fn protocols_bundled_in_one_directory_count_one_by_one() -> Result<()> {
         write(
             root.path(),
             &format!("models/Writes/{name}.tla"),
-            &model(name),
+            &model("Writes", name),
         )?;
     }
     write(
@@ -206,13 +264,33 @@ fn protocols_bundled_in_one_directory_count_one_by_one() -> Result<()> {
 }
 
 #[test]
+fn a_model_that_baukit_ships_does_not_count_toward_the_cap() -> Result<()> {
+    let root = product("")?;
+    for name in ["Jobs", "Sync"] {
+        write(
+            root.path(),
+            &format!("models/{name}/{name}.tla"),
+            &model(name, name),
+        )?;
+    }
+    write(
+        root.path(),
+        "models/protocols.toml",
+        "[[protocol]]\nname = \"export-lease\"\ntable = \"exports\"\nmodel = \"baukit:Lease\"\ntest = \"backend/tests/exports.rs#leases\"\n",
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
 fn a_raised_cap_with_a_reason_admits_more_and_is_named() -> Result<()> {
     let root = product("")?;
     for name in ["Jobs", "Sync", "Orders"] {
         write(
             root.path(),
             &format!("models/{name}/{name}.tla"),
-            &model(name),
+            &model(name, name),
         )?;
     }
     write(

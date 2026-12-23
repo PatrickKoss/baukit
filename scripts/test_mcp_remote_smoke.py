@@ -40,7 +40,7 @@ class McpSmokeProjectTest(unittest.TestCase):
                     else:
                         SMOKE.run(repository / "fixture", repository)
                 commands = [call.args[0] for call in mocked.call_args_list]
-                compose = [command for command in commands if command[:2] == ["docker", "compose"]]
+                compose = [command for command in commands if "compose" in command]
                 self.assertEqual(len(compose), 2 if fail_startup else 3)
                 for command in compose:
                     project = command[command.index("--project-name") + 1]

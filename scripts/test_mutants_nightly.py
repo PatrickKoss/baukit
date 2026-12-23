@@ -225,6 +225,7 @@ class NightlyRunTest(MutationRun):
 
     def test_a_stop_of_a_run_in_the_background_reaches_cargo(self) -> None:
         (self.state / "hangs").touch()
+        (self.state / "clock-runs").touch()
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         with self.start("rust-full", "--nightly-job", "1") as process:
             self.wait_for(self.runs)

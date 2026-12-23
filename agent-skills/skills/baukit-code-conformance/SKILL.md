@@ -29,6 +29,35 @@ Reviewers reject the whole change for any of these:
   bug, `let _ =`, `.ok()` that drops an error, `if let Some(x) = ... {}` with no `else`.
 - Moving code into `#[cfg(test)]` or a test file to dodge a production lint.
 - Raising a number in `baukit-check.toml` without a listed suppression that justifies it.
+- Setting a `level` to `report` or `off`, or adding an `exclude` path, without a yes from a person.
+
+## When a finding is false
+
+A finding is false when the danger the rule guards against cannot happen in this code. It is not false
+because the fix is long, the code is old, or tests pass.
+
+1. Read what the rule protects, in this skill and in `<baukit>/docs/guide/cli.md#baukit-check`.
+2. Find the fact that rules the danger out, and check it in the code or the deployment. For `proto-sql-lease`
+   that can be "`reserved_until` is only shown to the customer, and no worker claims a row". If you cannot
+   point at such a fact, the finding is true: fix the code.
+3. Use a key that states the fact if there is one, such as `[patterns.global-tables]` for a table without
+   owners, `[patterns.adapter-crates]` for a crate that is an adapter, or `[docs] waivers` for a doc.
+4. Else, in a check with shared settings such as `protocols`, add one waiver for that rule and target:
+
+   ```toml
+   [[protocols.waivers]]
+   rule = "proto-sql-lease"
+   table = "seats"
+   reason = "reserved_until shows a customer how long the seat is held. No worker claims a row."
+   ```
+
+   `baukit check` fails on a waiver without a reason and on one that matches no finding.
+5. Name each waiver and its fact in your final message.
+6. If the rule is wrong for every product, say so there too, so that someone fixes it in baukit.
+
+For clippy, eslint and `patterns`, the exception is a suppression with its reason in the code. It raises a
+number in `[suppressions.max]`, so ask a person first. If a check has no fitting key at all, report the false
+finding with file and line, and leave the check red. `<baukit>/docs/guide/check-settings.md` lists every key.
 
 ## `baukit check` rules
 
@@ -96,7 +125,8 @@ count drops, lower the max (see "Lowering the budget").
 - `rust-ambient-time-rng`: `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`,
   `thread_rng` or `rand::rng` in a domain, ports or services crate. Take a `baukit_core::clock::Clock`,
   `Rng` or `SecretRng` and pass `SystemClock`, `SplitMixRng` or `OsSecretRng` from the bin crate; tests pass `SimClock` or
-  a seeded fake. `tokio::time::Instant` is allowed.
+  a seeded fake. `tokio::time::Instant` is allowed. A crate that is an adapter, such as a bank client, goes into
+  `[patterns.adapter-crates]` of `baukit-check.toml` with the reason.
 - `ts-double-cast`: `as unknown as T` outside tests. Parse with a guard from `@baukit/type-guards`.
 - `ts-token-web-storage`: a token goes into `localStorage`, `sessionStorage` or IndexedDB. Keep it in
   memory or in the auth package's broker.
@@ -107,6 +137,27 @@ count drops, lower the max (see "Lowering the budget").
 allocate. Take `impl Trait` or `T: Trait`, not `&dyn Trait`. Put bounds on impl blocks, name each
 assembled service with a type alias, and bundle many ports in one trait with associated types
 (`SuitePorts` in baukit-suite).
+
+**overflow.** The release build does not stop on an integer overflow. Put `overflow-checks = true` under
+`[profile.release]` in the named manifest, or remove what turns it off. Where the arithmetic is meant to
+wrap or clamp, write `wrapping_*`, `checked_*` or `saturating_*` there.
+
+**login-theme.** A text of the Keycloak login theme is too faint against what lies behind it. Change the color
+in the named line of the theme's stylesheet, for light and dark apart. A color that the check cannot read
+becomes a plain one, such as `#1f2937`. If the finding says "when the application asks for", the theme's
+script sets the mode without `document.documentElement.style.colorScheme`, or the stylesheet follows
+`prefers-color-scheme` where it should follow the class `pf-v5-theme-dark`. Look at the page in both modes
+before you finish.
+
+**protocols.** Several processes or tabs coordinate through a table, a web lock or a channel that
+`models/protocols.toml` does not list. Write or extend a model with the `baukit-model` skill, add a test that
+runs the production code from two sides, and add the `[[protocol]]` entry with `model` and `test`. The
+finding lists every function that writes the table; the model needs a step for each. `tool` with a `reason`
+is only for a protocol whose test explores all of its orders without a model. Each such entry counts toward
+`max-without-model` in `baukit-check.toml`, 0 by default; only a person raises it, with a
+`max-without-model-reason`. For `proto-sql-foreign-lease`
+call the store of the baukit crate instead of writing its table. The guide section
+`<baukit>/docs/guide/cli.md#protocols` lists the keys and what the check cannot see.
 
 **agent-docs.** `CLAUDE.md` does not hold exactly one managed block equal to `lint/agent-rules.md`, or
 `AGENTS.md` is not a symlink to it. Run `baukit check agent-docs --fix`. Edit the rules in baukit, not in
@@ -267,5 +318,5 @@ split it first.
 
 When your fix removes suppressions, `baukit check suppressions` prints `lower max to N`. Run
 `baukit check suppressions --update` and commit the lower `baukit-check.toml`. The command never raises a
-value. If you must add a suppression, raise its max by exactly one in the same commit and list the
+value. If a person agreed to a suppression, raise its max by exactly one in the same commit and list the
 suppression, its file:line and its reason in the change description.

@@ -11,7 +11,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.51.3 | Crates, packages, templates and the chart release together at this version |
+| Baukit | 0.51.4 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.1 from `mise.toml` |
 | Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.37.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
@@ -23,7 +23,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | cargo-fuzz | 0.13.2 | pinned via `mise.toml`; the `fuzz` gate step runs each target with its oracle on nightly |
 | Kani | 0.68.0 | pinned via `mise.toml`; `kani` runs on pull requests, `kani-full` nightly |
 | Verus | 0.2026.12.06.d8ac11a | pinned via `mise.toml` with its bundled z3 |
-| TLC | 1.7.4 | `tla2tools.jar` pinned in `deploy/tools.toml`; 1.8.0 is a pre-release |
+| TLC | 1.8.0 | `tla2tools.jar` pinned in `deploy/tools.toml` |
 
 ## Backend (Rust)
 
@@ -41,7 +41,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | Outbound HTTP | reqwest | 0.13, rustls with the platform verifier | |
 | Auth | aws-lc-rs + JWKS | latest | Keycloak OIDC default; Clerk session-token adapter with `azp` validation; WorkOS AuthKit adapter bound to `client_id`. `ApiTokenStore` returns `ApiTokenStoreError` since 0.3.0. |
 | Local object storage | RustFS | 1.0.7 | [Release 1.0.7](https://github.com/rustfs/rustfs/releases/tag/1.0.7), pinned by multi-platform image digest. Local Loki, PostHog and CNPG use path-style S3 with region `us-east-1`. |
-| Development identity provider | Keycloak | 26.8.2 | Generated `compose.yaml` image; `make dev` reconciles the development realm from `realm-policy.json`. |
+| Development identity provider | Keycloak | 26.8.4 | Generated `compose.yaml` image; `make dev` reconciles the development realm from `realm-policy.json`. |
 | Integration tests | testcontainers | 0.28.0 | `baukit-test` uses `GenericImage` and no longer depends on testcontainers-modules, whose 0.15.0 release requires 0.27. `baukit-test` pins `postgres:18.7-alpine`; templates and smoke deploys use the same image. |
 | Sync revisions | `baukit-sync` | 0.32.0 | Per-owner revision allocation, locking revision reads, tombstone purge horizons with a pull-cursor guard, the syncable-table column convention, and a `user_id` to `owner_id` migration. SQLx 0.9 and PostgreSQL behind the `sqlx-postgres` feature; the hybrid logical clock needs neither. |
 | Provider connectors | `baukit-integrations` | 0.32.0 | Contract-only connector port, cursor-paged pages, and `baukit-http` retry classes; no SQLx, no HTTP client. |
@@ -97,7 +97,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Web accessibility checks | axe-core | 4.13.0 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
 | Web e2e | Playwright | 1.66.0 | Chromium 160.0.8195.19 (revision 1259) and WebKit 27.2 (revision 2405) |
 | Android native compile | Expo prebuild + Gradle | API 36, build-tools 36.0.0, Temurin 25.0.4.1+1 | Blocking for relevant generated-product and Baukit fixture changes |
-| Native e2e | Maestro | 2.13.0 | Pinned in the generated `mobile/scripts/qa/install-maestro.sh`. Configurable for product-owned critical paths; scheduled/manual in products, not part of the universal pull-request promise |
+| Native e2e | Maestro | 2.14.0 | Pinned in the generated `mobile/scripts/qa/install-maestro.sh`. Configurable for product-owned critical paths; scheduled/manual in products, not part of the universal pull-request promise |
 | iOS native compile | Xcode + iOS Simulator | Xcode 27.2, hosted image `xcode-27` | Scheduled/manual in products. Baukit's CI builds the generated app and runs its Maestro flows without sign-in, and the SQLite and notifications conformance apps, the last one on iOS 26.5 with Xcode 26.6 and the `macos-26` image. Sign-in and API flows need a Mac with Docker. Linux is recorded as blocked, never as a passing skip. |
 
 ## Dependencies kept on a compatible line
@@ -120,7 +120,7 @@ releases.
 | Gradle / AGP / Kotlin / NDK | 9.8.2 / 9.5.0 / 2.4.21 / r29 | Baukit pins none of them. The Expo SDK 57 template generates Gradle 9.3.1, and React Native 0.86.3 pins AGP 8.12.0, Kotlin 2.1.20, and NDK 27.1.12297006. Overriding them would go past what Expo SDK 57 supports. |
 | Java | Temurin 27 | Expo SDK 57 generates Gradle 9.3.1. [Java 27 requires Gradle 9.8](https://docs.gradle.org/current/userguide/compatibility.html), so Android builds use Temurin 25.0.4.1+1. Gradle supports Java 25 since 9.1.0. |
 | PostgreSQL | 18.7 | PostgreSQL stays on 18.x. Version 19 is still in beta. PostHog's separate database stays on 14.x, currently 14.25. |
-| Keycloak | 26.8.2 | The theme matrix covers 26.7.5 and 26.8.2. |
+| Keycloak | 26.8.4 | The theme matrix covers 26.7.5 and 26.8.4. |
 
 Platform charts and images follow their newest stable release, majors included,
 since v0.26.0. PostHog stays on its last published chart, 30.46.0, with

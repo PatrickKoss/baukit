@@ -131,3 +131,80 @@ tests:
       - eval_time: 70m
         alertname: BaukitSloAvailabilityBurnFast
         exp_alerts: []
+
+  - name: 2 failed requests out of 120 in an hour page nobody
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="200"}'
+        values: '0+2x90'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="500"}'
+        values: '0x67 1 2x30'
+    alert_rule_test:
+      - eval_time: 72m
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts: []
+
+  - name: half of 120 requests an hour failing or slow fires every burn alert
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="200"}'
+        values: '0+1x400'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="500"}'
+        values: '0+1x400'
+      - series: 'http_request_duration_seconds_bucket{product="fixture",service="fixture-api",environment="testing",route="/items",le="0.25"}'
+        values: '0+1x400'
+      - series: 'http_request_duration_seconds_count{product="fixture",service="fixture-api",environment="testing",route="/items"}'
+        values: '0+2x400'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: critical
+            exp_annotations:
+              summary: Fast default availability budget burn
+              description: 'The 5m and 1h windows burn more than 14.4x the error budget of the 0.999 availability objective for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+      - eval_time: 6h
+        alertname: BaukitSloLatencyBurnFast
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: critical
+            exp_annotations:
+              summary: Fast default latency budget burn
+              description: 'Requests over 0.25s burn more than 14.4x the budget of the 0.99 latency objective in the 5m and 1h windows for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+      - eval_time: 6h
+        alertname: BaukitSloAvailabilityBurnSlow
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: warning
+            exp_annotations:
+              summary: Slow default availability budget burn
+              description: 'The 30m and 6h windows burn more than 6x the error budget of the 0.999 availability objective for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+      - eval_time: 6h
+        alertname: BaukitSloLatencyBurnSlow
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: warning
+            exp_annotations:
+              summary: Slow default latency budget burn
+              description: 'Requests over 0.25s burn more than 6x the budget of the 0.99 latency objective in the 30m and 6h windows for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn

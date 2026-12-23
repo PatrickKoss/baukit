@@ -19,7 +19,9 @@ ignores:
   - "**/benches/**"
   - "**/examples/**"
   - "**/*_test.rs"
+  - "**/*_tests.rs"
   - "**/tests.rs"
+  - "**/tests_*.rs"
 rule:
   any:
     - kind: generic_type

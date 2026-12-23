@@ -130,6 +130,29 @@ router.navigate(`/items/${item.id}`);
 URLs, `//host`, backslashes, whitespace, `javascript:`, dot segments and their encoded forms. It
 does not check the query or the hash, so parse those in the screen.
 
+With `keepQuery` the guard returns the route without its fragment and with only the query parameters that the route
+names. A parameter that occurs twice keeps both values, and the encoding of a value does not change. Use it for a route
+that you store, because a query can hold a one-time code. `createSignInReturn` keeps such a route while the browser is
+at the sign-in page of the provider:
+
+```ts
+import { createRouteGuard, createSignInReturn } from '@baukit/navigation';
+
+const parse = createRouteGuard(['/', '/items/[id]'], { keepQuery: { '/items/[id]': ['tab'] } });
+const signInReturn = createSignInReturn({
+  key: 'product.return-route',
+  storage: () => window.sessionStorage,
+  parse,
+});
+
+signInReturn.remember('/items/42?tab=notes&code=one-time#top');
+signInReturn.take(); // '/items/42?tab=notes'
+signInReturn.take(); // null
+```
+
+`remember` forgets the kept route when `parse` rejects the new one, and `take` checks the stored value again. Name only
+parameters that are no secret.
+
 ## Layout
 
 Below 1024 pixels the component renders a bottom bar with icons above labels.
@@ -281,7 +304,13 @@ and `letterSpacing`. Selected entries use `activeFontFamily` when set and `fontF
 otherwise. Set it when the font ships one file per weight, such as
 `IBMPlexSans_600SemiBold` from Expo Google Fonts, so Android renders a real
 semibold. Sizes and line height use React Native units. Omitted fields
-keep the default sizes and weights. The font family also applies to menu entries,
+keep the default sizes and weights. The selected entry has weight 700 in the system
+font. In a font family of the app it has `fontWeight`, or 400 without one, unless you
+set `activeFontWeight`. A family that `expo-font` loads from a single static file
+has no bold or italic face, and Android then draws text with a `fontWeight` of 600 or
+more, or with `fontStyle: 'italic'`, in Roboto. So name the file of the heavier face
+in `activeFontFamily`, and set `activeFontWeight` only for a family that has that
+weight. The font family also applies to menu entries,
 initials and section pickers, as the web navigation inherits its CSS font family.
 
 ## Brand and accessory slots

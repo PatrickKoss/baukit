@@ -11,24 +11,30 @@ mod config;
 mod continuity;
 mod data_inventory;
 mod docs;
+mod exceptions;
+pub(crate) use exceptions::{Place, Problem};
 mod file_size;
 mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
+mod login_theme;
 mod maintenance;
 mod markup_comments;
 mod models;
-pub(crate) use models::trace_spec_events;
+pub(crate) use models::{ModelTarget, TRACE_COVERAGE as MODEL_TRACE_COVERAGE, trace_spec_events};
 mod mutants;
 mod observability;
 mod operability;
+mod overflow;
 mod patterns;
 mod policy;
 mod portable_paths;
 mod proofs;
+mod protocols;
 mod replay_redaction;
 mod runbooks;
+mod rust_tokens;
 mod security;
 mod security_txt;
 mod snapshots;
@@ -60,6 +66,8 @@ pub struct Finding {
     pub line: Option<usize>,
     pub message: String,
     pub severity: Severity,
+    /// The finding is about a waiver that accepts nothing.
+    pub unused_waiver: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +84,7 @@ impl Finding {
             line: None,
             message: message.into(),
             severity: Severity::Error,
+            unused_waiver: false,
         }
     }
 
@@ -84,6 +93,12 @@ impl Finding {
             severity: Severity::Note,
             ..Self::error(rule, path, message)
         }
+    }
+
+    #[must_use]
+    fn about_unused_waiver(mut self) -> Self {
+        self.unused_waiver = true;
+        self
     }
 
     #[must_use]
@@ -127,6 +142,12 @@ pub struct CheckContext<'a> {
 trait Rule {
     fn name(&self) -> &'static str;
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>>;
+
+    /// One line that counts the exceptions the settings hold for this rule. `unused_waivers` of its
+    /// waivers accept nothing.
+    fn exceptions(&self, _config: &CheckConfig, _unused_waivers: usize) -> Option<String> {
+        None
+    }
 }
 
 fn all_rules() -> Vec<Box<dyn Rule>> {
@@ -153,6 +174,9 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(trace_build::TraceBuild),
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
+        Box::new(protocols::Protocols),
+        Box::new(overflow::Overflow),
+        Box::new(login_theme::LoginTheme),
         Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
         Box::new(flags::Flags),
@@ -194,10 +218,15 @@ pub fn run_check(request: &CheckRequest) -> Result<CheckReport> {
         config: &config,
         options: request.options,
     };
+    run_rules(&rules, &context)
+}
+
+fn run_rules(rules: &[Box<dyn Rule>], context: &CheckContext<'_>) -> Result<CheckReport> {
     let mut report = CheckReport::default();
     let mut summaries = Vec::new();
+    let mut exceptions = Vec::new();
     for rule in rules {
-        let findings = rule.run(&context)?;
+        let findings = rule.run(context)?;
         let errors = findings
             .iter()
             .filter(|finding| finding.severity == Severity::Error)
@@ -207,8 +236,14 @@ pub fn run_check(request: &CheckRequest) -> Result<CheckReport> {
             .extend(findings.iter().map(ToString::to_string));
         report.failed |= errors > 0;
         summaries.push(summary_line(rule.name(), errors));
+        let unused_waivers = findings
+            .iter()
+            .filter(|finding| finding.unused_waiver)
+            .count();
+        exceptions.extend(rule.exceptions(context.config, unused_waivers));
     }
     report.lines.extend(summaries);
+    report.lines.extend(exceptions);
     Ok(report)
 }
 

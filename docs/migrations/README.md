@@ -3,6 +3,267 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.51.4 to 0.52.0
+
+1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
+   the `quantile` label of the `mcp_*` histograms to `_bucket`.
+2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
+   fast and slow pairs and 25 for the tickets. Load the recording rules together with the alerts, which read
+   the new `baukit:http_requests_5xx:increase1h`, `increase6h`, `increase3d`,
+   `baukit:http_requests_over_target:increase3d` and `baukit:traefik_service_requests_5xx:increase1h`.
+3. Bare metal servers: copy `audit-log-maxbackup=60` from `deploy/platform/k3s/baremetal/config.yaml` and
+   check that `/var/log/kubernetes/audit` has 6.4 GB free. Then restart k3s, one server at a time.
+4. `baukit check` has a new check, `protocols`. It fails on a table, web lock or channel that coordinates
+   several processes or tabs and has no entry in `models/protocols.toml`. If it finds more than you can fix with
+   the bump, start on `report` in `baukit-check.toml`, which prints the findings as notes:
+
+   ```toml
+   [protocols]
+   level = "report"
+   level-reason = "First run after the bump to 0.52.0, the findings are in issue 42."
+   ```
+
+   Then add the entries, or a waiver with a reason where a finding is false, and delete both lines. To enforce
+   one finished rule earlier, set `[protocols.rules] proto-register = { level = "enforce" }`.
+   [Settings of `baukit check`](../guide/check-settings.md) has every key.
+
+   For a table with a lease you need no model of your own. Set `model = "baukit:Lease"`, implement
+   `baukit_test::protocol::LeaseStore` for the table and call `lease_conformance` in the test you name.
+   [Lease tables](../guide/lease-tables.md) has a complete example. When the test fails, fix the store: it
+   found a write that a worker without the lease can still make.
+5. Products with a trace spec under `models/`: every `state` key of an event is required now. Move the keys the
+   code cannot always log to `optional`. See [trace-state-keys.md](trace-state-keys.md).
+6. `baukit check` is stricter about `baukit-check.toml`. Look for these in yours:
+   - `adapter-crates = ["shop-bank-client"]` under `[patterns]` is a config error. Write a table with the reason
+     for each crate:
+
+     ```toml
+     [patterns.adapter-crates]
+     shop-bank-client = "Signs each request with the time, as the bank asks."
+     ```
+
+     Leave out a crate that `rust-ambient-time-rng` does not report without the entry.
+   - `max-lines` above 400 under `[docs]` needs `max-lines-reason = "..."` next to it.
+   - A name under `[suppressions.max]` that is no kind of suppression is a config error, which lists the kinds.
+   - An entry in `[file_size.allowlist]` for a file without a limit, such as a test or generated code, is a
+     finding. Delete it.
+7. `baukit check test-programs` fails on a Rust file under `tests/` that Cargo never compiles. This happens when a
+   crate has `autotests = false`, or the file lies in a subdirectory, and no `mod` line names it. Add the line to
+   `backend/tests/main.rs` or the `mod.rs` beside the file, then run the tests in it, because nothing ran them
+   before. Delete the file if another test covers the same behaviour.
+   A product without a worker deletes `backend/tests/support/outbound_job.rs`, which only the worker tests use.
+8. [overflow-checks.md](overflow-checks.md): set `overflow-checks = true` for release builds, add `overflow` to
+   the `baukit check` lists, and copy the supervised erasure tasks. Panics now have a metric, an alert and a
+   log line with the source line.
+
+   The check also fails on a file under `src/` that no target reaches. It is dead code: delete it, or add the
+   `mod` line if the crate should have it. For a file that only the build script reads, name it in the script
+   from `src/` on, such as `"src/schema.rs"`.
+9. `baukit check protocols` allows no entry without a `model` in `models/protocols.toml`. Add
+   `max-without-model = 0` under `[protocols]` in `baukit-check.toml`. If you have entries with a `tool`
+   instead, set their number and the reason:
+
+   ```toml
+   [protocols]
+   max-without-model = 1
+   max-without-model-reason = "The draft lock guards one stored value. Its test runs random orders."
+   ```
+
+   Lower the number when an entry gets a model. A number higher than needed fails.
+10. `baukit check` has a new check, `login-theme`. Products with a Keycloak login theme do this:
+    - Copy `keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js`. When the application asked
+      for light on a device set to dark, the old script left the title and the labels white on white. Also copy
+      `keycloak/themes/baukit-accessible-test/login/theme.properties`, `scripts/keycloak-theme.browser.mjs` and
+      `scripts/tests/keycloak_theme_preferences.test.mjs`. If another repository builds your Keycloak image from
+      its own copy of the themes, update that copy too.
+    - Run `baukit check login-theme --root .` and change each color that it names. It fails below a contrast of
+      4.5:1. The red mark of a required field is the usual one, because Keycloak's `#c9190b` is too faint on a
+      dark card. The [CLI guide](../guide/cli.md#login-theme) lists what it measures.
+    - In your stylesheet, write the dark colors under `.pf-v5-theme-dark` and the light ones without a condition.
+      `@media (prefers-color-scheme: ...)` ignores the mode that the application asked for.
+    - Add `login-theme` after `overflow` to the `baukit check` lists in `.github/workflows/ci.yml` and `CLAUDE.md`.
+      Strict products copy `scripts/quality-gate.sh` and `docs/quality-gate.md`.
+11. `baukit check proofs` reads the header of every TLA+ model under `models/`. Each `<Name>/<Name>.tla`, and each
+    other module there that declares variables, needs at least one `Guards:` and one `Mutant:` line. Trace specs
+    and `models/lib` need none. Write each line in a `\*` comment, with paths from the repo root:
+
+    ```tla
+    \* Guards: backend/crates/app/src/payment.rs
+    \* Mutant: models/Payment/Payment.tla: `/\ attempt = held[s]` -> `/\ TRUE`
+    \* Omits: backend/crates/app/src/payment.rs::refund (a refund starts after the payment ended)
+    ```
+
+    The old text of a mutant occurs once in its file, `Mutant:` lines not counted. The check does not run the
+    mutant, so make the change once and see that `baukit models check <Name>` fails.
+    Add an `Omits:` line for each function that writes the same state and has no action in the model. It needs a
+    reason and a function that exists. A `\*` comment that already starts with `Actor:`, `Store:`, `Ghost:`,
+    `Hide:`, `States:`, `Scenario:` or `Omits:` must follow the [grammar](../verification.md#proof-headers), so
+    reword a comment that only happens to start like that.
+12. `baukit_sync::purge::guard_pull_cursor` is gone. Call `baukit_sync::pull::open_pull_window` instead, which was
+    already in 0.51, so you can switch before the bump. [sync-pull-window.md](sync-pull-window.md) shows the old and
+    the new call, what happens to the cursors that devices hold and how a full resync over several pages survives
+    a purge. An adapter for `baukit_test::check_purge_horizon_conformance` also needs `pull_page`,
+    `Position` and `push_deletion`.
+13. Products that purge tombstones: the `SELECT` of a `TombstoneTable` must go by a time the server set. If a push
+    stores the client's time in `deleted_at`, follow
+    [Purge by the time of the server](sync-pull-window.md#purge-by-the-time-of-the-server).
+14. Every product: copy `scripts/process_runner.py` and `scripts/process_runner.test.py` from a fresh render. A program
+    that runs out of time now ends with everything it started. Start a program that has to outlive its caller with
+    `start_new_session=True`.
+15. Web products: copy `web/e2e/tests/qa.ts`, so the axe specs check every page in dark and in light. Then give
+    `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
+    background as its first color per mode. Fix the dark colors that the specs now name. Text whose contrast axe
+    cannot measure fails too. Put a plain background color behind text on an image or a gradient. A spec that calls
+    `expectNoAxeViolations` leaves the page in light.
+16. Mobile products: when the account changes, a late answer for the earlier one no longer changes the settings of
+    the next. It could apply the default language and analytics choice, or store the default colors for the next
+    start. The code that reads, saves and applies the preferences moved from `mobile/src/app-shell.tsx` to the new
+    `mobile/src/app-preference-state.ts`. From a fresh render, copy both files, `mobile/src/app-preferences.ts` and
+    `mobile/src/app-shell-late-answers.test.tsx`. If you changed one of these files, take over `applyAnswer` and
+    `switchSubject`, and run every read, save and sync of the preferences through them. `AppPreferenceRuntime` has
+    `identity` instead of `ready`.
+
+    Products without sign-in, and apps that copied `usePreferenceActions` to store the analytics choice on the
+    device: a refusal now stops analytics before the app saves it. It stays stopped for the session when the save
+    fails, also after another setting changes or a sync writes the preferences. A sync no longer starts analytics for
+    a grant that is still being saved. When that save fails, analytics follows the choice that the sync stored. The
+    settings and the start screen say when the choice was not saved. Copy also
+    `mobile/src/settings/analytics-choice.tsx`, `mobile/src/app-shell-refusal.test.tsx` and
+    `mobile/src/unsaved-choice.test.tsx`. In `mobile/app/(tabs)/index.tsx` show `AnalyticsChoice` also while `notice`
+    is `not_saved`. If you changed `app-shell.tsx`, take over `createDeviceConsent` with its calls in
+    `app-preference-state.ts`, and the values that `AppShell` puts into its context without `accountConsent`. An own
+    screen that shows the choice reads `consent` from `useAnalyticsConsent()`, not `preferences.analyticsConsent`.
+    This part changes nothing for products that pass `accountConsent` to `AppShell`.
+17. Products with a backend: copy `scripts/mutants.py` and `scripts/mutants.test.py`. Strict products: copy
+    `scripts/gate.py`. Both need the `scripts/process_runner.py` of step 14, which has the new `running_process`.
+    Mobile products: copy `mobile/scripts/qa/android-host-lock.py`. In own scripts whose handler of a stop signal raises,
+    start programs with `running_process` and wait with `wait_for_end` instead of `Popen.wait` with a timeout.
+18. Mobile apps with sign-in and a web build from Expo: a link that somebody opens signed out, and the page on which
+    a session expired, now open after the sign-in. After a sign-out the next account starts on the start screen.
+    - Every sign-in provider: copy the new `mobile/src/web-sign-in-return.ts` and
+      `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
+      `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
+      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount(showsScreens)`. In
+      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` and `useReturnTo` from `web-sign-in-return` and
+      read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
+      `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
+      `mobile/src/authenticated-layout.test.tsx`, as the template does.
+    - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
+      code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
+      `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
+      `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
+    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret, and
+      never put a token into the path of a route in `LINKABLE_ROUTES`.
+    - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
+      that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
+      `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
+      `"main": "./index.ts"` in `mobile/package.json` and add `"index.ts"` to `include` in
+      `mobile/tsconfig.json`. In `mobile/src/auth.ts` take `webRedirectUri()` as `redirectUri` and pass
+      `webSessionEnvironment()` as the second argument of `BrowserSessionClient`. If you have an entry file of
+      your own, import `./src/sign-in/take-web-answer` in it before `expo-router/entry`.
+    - With Clerk or WorkOS, do the same in `browserClient` of `mobile/src/sign-in/local.ts` and `lab.ts` instead of
+      `mobile/src/auth.ts`. Also copy `mobile/src/sign-in/take-web-answer.web.ts` and add
+      `"src/sign-in/take-web-answer.web.ts!"` to `entry` in `mobile/knip.json`. With WorkOS, `browserClient` in
+      `mobile/src/sign-in/production.ts` creates the `WorkOsWebClient` at once and calls its `takeCallback()`.
+19. Web apps with sign-in: the page on which the user starts the sign-in opens again after it, also after an expired
+    session. After a sign-out the next account starts on the start page.
+    - Copy the new `web/src/sign-in-return.ts` and `web/src/sign-in-return.test.tsx`, and
+      `web/src/account-deletion-link.ts`, `account-deletion-link.test.ts` and `routes.test.ts`. In `web/src/App.tsx`
+      wrap `useAuthSession` in `useSignInReturn`, and pass its `signIn` to every sign-in button. Make `refreshSearch`
+      in `web/src/app-hooks.ts` a `useCallback`, as the template does.
+    - Add `SIGN_IN_QUERY` and `parseSignInReturn` to `web/src/routes.ts`. Name each query parameter that a page needs
+      to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
+      `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
+    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn(route)` instead.
+20. Products in a suite with a web build: a person who comes back to `/suite/linked` signed out has to connect the app
+    again after the sign-in, because the one-time code no longer goes into `sessionStorage`. Check that your text for
+    `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
+    `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
+    `SuiteLinkedMachine` itself passes `platform`.
+21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
+    a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
+    storage adapter of your own has to pass the four new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`.
+22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
+    `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
+    `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
+    own wrapper, and a dialog's backdrop has to be a `ScrollView`. Drop the bottom safe-area padding while
+    `useKeyboardOpen()` is true.
+23. Mobile apps with sign-in: a signed-in person who starts the app without network, or while the server fails, gets
+    their local data.
+    - In `mobile/` copy `src/server-profile.ts`, `src/api-session.ts`, `app/_layout.tsx` and `app/(tabs)/index.tsx`,
+      and in `src/` the tests `server-profile.test.tsx`, `authenticated-layout.test.tsx` and the new
+      `home-screen.test.tsx`. With Clerk or WorkOS also copy `sign-in/production.test.tsx`. If you built such a start
+      yourself, delete your own entry in the secure store when you switch.
+    - `useServerProfile` takes a third argument that says whether the sign-in was restored. It returns `profileId`
+      without `profile` while only the device knows the profile. Search your code for every read of `profile`. A missing
+      profile means unknown. Do not read it as "no", such as a feature that is off, and do not write it over cached data.
+    - A screen that compares `apiSessionSubject()` after a load has to use `useApiSessionSubject()`, and load when the
+      subject equals the one of the open partition. The local data can now be open before the server confirmed the
+      profile.
+    - Show local data first and the failure of a request beside it. Say "no items yet" only after the server answered.
+    - Update the rows of your threat model from `docs/threat-model.md` of a fresh render, `M-04` and the data class of
+      the saved account.
+24. Mobile apps with Clerk through `createClerkExpoClient`: the app no longer renders below `ClerkProvider`. Search for
+    imports from `@clerk/expo` and replace its hooks with the client or your `useAuth()`. Tests that mock `@clerk/expo`
+    need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
+25. Mobile apps with a `ClerkProvider` of their own that call `ClerkNativeClient.bind()`: `initialize()` returns after
+    at most 5 seconds without a change on your side. For a start without network pass `{ storage, storageKey }` to the
+    client, call `bind()` only once Clerk answered, call `loadFailed(cause)` when the SDK fails to load, and load it
+    again. The section "Provider adapters" of the
+    [auth-native README](../../typescript/packages/auth-native/README.md) has the details.
+26. Mobile products that lease a phone from a device broker: copy `mobile/scripts/qa/android-env.sh`. It sends
+    `10.0.2.2` on the leased phone to the machine that runs the tests. Delete a route of your own in
+    `mobile/scripts/qa/local.sh` and list extra ports in `qa_reverse_ports`. The phone needs a `google_apis` system
+    image. A `google_apis_playstore` image has no `su 0`, and the run fails with a message that says so, also when
+    the app only uses `localhost`.
+27. Mobile apps that set a font family for the native tabs: the open tab keeps the normal weight, because Android shows
+    Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
+    `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
+    for a weight of 600 or more, or italic, next to a family with a single file.
+28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
+    gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
+    `sccache --stop-server` when no other build uses the server.
+29. Web and mobile apps with sign-in, and every client that passes `onUnauthorized` to `createApiFetch`: when the token
+    renewal fails, the call now rejects with a `NetworkError` whose `cause` is the error of the hook, or of
+    `tokenProvider` when that rejects for the replay. Before, it rejected with the 401, as if the server had refused the
+    session.
+    - Delete code of your own that remembered such a failure to tell it from a refusal.
+    - A `tokenProvider` that rejects before the first send now gives the message `API credentials could not be renewed`
+      too, not `API network request failed`. Search your code and tests for the old text. With Clerk copy
+      `mobile/src/sign-in/production.test.tsx`.
+    - A hook of your own that throws to say that the session is over has to return `'handled'`. The caller then gets the
+      401 as before.
+    - Search for code that reads a 401 as a temporary failure because the renewal could have failed, and remove it. A 401
+      now means a refusal wherever the hook rejects on a failed renewal, as `NativeOidcClient` does.
+    - In `mobile/src/` copy `authenticated-api.test.ts` and `server-profile.test.tsx`, in `web/src/`
+      `authenticated-api.test.ts`. They prove that a failed renewal keeps the session, and on mobile also the saved
+      profile and the local data.
+30. Web and mobile apps: declare the error reports that the app sends. `baukit check data-inventory` fails when an
+    app creates the baukit telemetry client and `data-inventory.toml` has no `[reports.<name>]` entry.
+    - Raise the CLI pin first. Older versions reject `[reports]` and the store purpose `diagnostics`.
+    - Copy `[purposes.diagnostics]` and `[reports.client-errors]` from `data-inventory.toml` of a fresh render. Set
+      `retention` to the retention of your log store.
+    - Keep `linked = true` unless none of your logs and tables can lead from a report to a person.
+      [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
+    - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
+      Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
+31. Web apps: copy the template-owned `properties.ts`, `dialogs.ts`, `dialogs.test.ts`, `vite.config.ts` and
+    `vite.config.test.ts` from `web/e2e/explore/`, also when you took some of them for 0.51.4. An app whose
+    `web/vite.config.ts` exports a function no longer needs its own version of the explore config. In `web/e2e/qa.config.ts` add the type `QaDialogException` and the
+    optional field `dialogsThatStayOpen` of `QaConfig` from a fresh render, or the type check of `web/e2e` fails. The
+    file is yours, so no check compares it.
+    - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
+      [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
+    - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
+32. Backend products: run `baukit generate dockerfile`. A plain `docker build` of a second checkout could put the
+    program of the first one into the image, because both share a Cargo target cache and Cargo compares only file
+    times. Builds through `scripts/docker.sh` were safe. The cache has a new name, so the next image build compiles
+    everything once. `docker buildx prune` removes the old cache.
+33. If your product queued its recurring slots itself before it uses `WorkerRunner::with_recurring`, pass the
+    text in front of the slot identifier in your old idempotency keys to `RecurringJob::with_key_prefix`.
+    Otherwise each slot that is already queued runs a second time after the deploy.
+
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
@@ -27,6 +288,10 @@ Work through the parts in order. The numbers run through all of them.
      script of step 3.
    - Web: `scripts/with-loopback-network.sh`, `scripts/with-loopback-network.test.py`, and in `web/scripts/` the
      files `image-smoke.sh`, `playwright-image.sh`, `playwright-image.test.mjs` and `ui-explore.test.mjs`.
+     In `web/e2e/explore/` also `properties.ts`, `stubs.ts`, `stubs.test.ts` and `vite.config.ts`. With the old
+     `properties.ts`, an Escape without an open dialog made `make ui-explore` wait until its time was over and then
+     pass. So a green run may have tested very little. Run it again after the copy, and expect findings that
+     earlier runs missed.
    - Mobile: `.github/workflows/native.yml`, and in `mobile/scripts/qa/` the new `android-adb-relay.py`,
      `android-emulator.sh`, `android-host-lock.py`, `android-session.py`, `build-dependencies.sh` and
      `default-build-variant.py`, and the changed `android-adb.py`, `android-broker.sh`, `android-env.sh`,
@@ -83,6 +348,11 @@ Work through the parts in order. The numbers run through all of them.
    overrides osv-scanner fails on GHSA-wp8c-jm64-5g84 and, in the mobile app, GHSA-rwwr-mcmf-whxp.
    - `web/pnpm-workspace.yaml`: `parse5@8: 8.1.1`
    - `mobile/pnpm-workspace.yaml`: `parse5@7: 8.1.1`, `parse5@8: 8.1.1` and `plist@3: 5.2.2`
+
+   Set 12.30.1 everywhere the product names a pnpm version, also in a `mise.toml` pin and in the
+   `packageManagerDependencies` of every `pnpm-lock.yaml`. `git grep -nE 'pnpm(@| = |.*: )' -- '*package.json' '*mise.toml'`
+   and `git grep -nA6 packageManagerDependencies` list them. osv-scanner stays green with an old version there. Only
+   the install with `--frozen-lockfile` fails, and the `tool-versions` step in a product that has it.
 
    If a config plugin of yours calls `simple-plist`, a `<data>` value now reads as a `Uint8Array` instead of a
    `Buffer`, and writing skips `null` and `undefined` values.
@@ -373,12 +643,26 @@ These steps fail no check when you leave them out, except where the step says so
       plugin.
 
     Mobile apps with sign-in:
-    - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx` and `session-restore.test.tsx`.
+    - Copy `mobile/src/opened-link.ts`, `opened-link.test.ts`, `cold-link.test.tsx`, `link-query.test.tsx`,
+      `callback-return.test.tsx` and `session-restore.test.tsx`.
     - `mobile/app/+native-intent.ts`: take the file of the render. Then move the code of your own that maps a path to
       another one into `redirectPath`. Keep `redirectSystemPath` as it is, with its calls of `rememberStartLink` and
       `rememberLaterLink`. For a link that Android reports late, `redirectPath` runs twice, first for the start
-      screen and then for the link. So it only maps a path. Code that stores, sends or counts something goes to the
-      end of `redirectSystemPath`, right before its `return`. There it does not see a late link.
+      screen and then for the link. Code that sends or counts something goes to the end of
+      `redirectSystemPath`, right before its `return`. There it does not see a late link. Code that keeps a value of
+      the link for a later screen, such as an invitation token, stays in `redirectPath`, or a late link loses the
+      value. It has to give the same result when it runs twice, and when Android reports an old link again.
+    - With Clerk, a file of your own has to treat Clerk's callback `clerk://<package>.hosted-callback` like the OIDC
+      callback. Without it, Expo Router opens the callback as a screen and shows "Unmatched Route" after a sign-in on
+      Android. The render returns `/` for both, with the line for `CLERK_CALLBACK`. If your code does more for the OIDC
+      callback, such as keeping a pending link, a return route or an invitation, send the Clerk callback through the same
+      code, or a sign-in with Clerk loses that value. Do this in the function that handles the OIDC callback, right after
+      the check of `applySignInRedirector` and before every other mapping. The address still has its scheme there.
+      `useSSO` and `useOAuth` of `@clerk/expo` come back to the app's own scheme instead, by default with the path
+      `sso-callback` and `oauth-native-callback`. If your app uses one of them, treat its callback, or the
+      `redirectUrl` that you pass, in the same way, unless you have a screen for it.
+      `callback-return.test.tsx` renders the layout of the template. If your layout differs much, do not copy it. Add
+      the Clerk callback next to the OIDC one in your own link tests.
     - `mobile/src/sign-in-return.ts`: take the file of the render and drop a workaround of yours for links that open
       the start screen. Put only your other changes back. A rule of yours for the screen after a restored session
       belongs into `startRoute`. Leave the order of the effect in `useSignInReturn` as it is. Do not keep your old
@@ -386,10 +670,20 @@ These steps fail no check when you leave them out, except where the step says so
     - `mobile/src/routes.ts`: keep your file. Check that `LINKABLE_ROUTES` names every screen that a link opens. A
       link to another screen opens the start screen after the sign-in, and nothing reports it.
     - If your start screen `/` redirects to another screen, a late link does not open.
+    - A late link, and a link that waited for the session, open their screen with the query of the link and without its
+      fragment. A screen that reads a one-time code from the link can be in `LINKABLE_ROUTES`. It gets the code once.
+      The app keeps the query in memory only, until the screen is open or the session ends. Do not log or store
+      `href` of `OpenedLink`.
+    - `useSignInReturn` replaces no screen before the navigator of the root layout has rendered. Until then Expo Router
+      still opens the link by itself. Do not call `router.replace` for the link yourself.
+    - Call `useSignInReturn` in a component that stays mounted during a sign-in, above every provider that mounts
+      anew for an account and above every loading screen that takes the place of the navigator. A hook that mounts
+      anew forgets that nobody was signed in, and the link is lost.
     - `mobile/app/_layout.tsx`: call `useLinkForOneAccount(showsScreens)` in `AuthGate`, as in the render. Tests that mock
-      `./sign-in-return` need `useLinkForOneAccount: jest.fn()`.
+      `./sign-in-return` need `useLinkForOneAccount: jest.fn()`. Tests that mock `expo-router` and render the layout
+      need `useNavigationContainerRef`.
 
-    To check, run `corepack pnpm exec jest src/cold-link src/opened-link src/session-restore src/native-intent`
+    To check, run `corepack pnpm exec jest src/callback-return src/cold-link src/link-query src/opened-link src/session-restore src/native-intent`
     in `mobile/`.
 
 30. Mobile apps with sign-in: close the screens of one account before the next one sees them. When another account
@@ -441,6 +735,15 @@ so that the ports are yours.
 32. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
     `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
     Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
+    Also copy both `KEYCLOAK_IMAGE` defaults, in `keycloak` and in `trace-net`. They move from Keycloak 26.8.2 to
+    26.8.4, which fixes an account takeover and other security issues. If you run your own Keycloak, move it too and
+    read its [upgrading guide](https://www.keycloak.org/docs/26.8.4/upgrading/) first. A realm with the client policy
+    executor `secure-redirect-uris-enforcer` no longer treats `localhost` as a loopback address.
+    - `scripts/reconcile_keycloak.py` needs `manage-realm` when it changes the default client scopes of the realm.
+      `manage-clients` is no longer enough. The server administrator of `compose.yaml` has both.
+    - Keycloak now checks all protocol mappers of a client when it creates or updates the client. If the script fails
+      with a `400`, correct or remove the mapper that the message names.
+    - "Forgot password" sends one mail in 30 seconds to the same user. A test that asks for a second one waits in vain.
 33. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
@@ -518,6 +821,8 @@ These steps are for the people who run them, not for products.
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
       of the security-pager and security-tickets routes. Without them a burst of alerts in one namespace hides those
       of another, and the lint fails.
+    - The `keycloak` base moves to Keycloak 26.8.4. The server updates its database when it starts, so take a backup
+      first.
 
 ## Upgrading 0.51.2 to 0.51.3
 
@@ -1393,7 +1698,7 @@ There are no SQL migrations.
    and `ItemStore` over Postgres and the in-memory store without auth. MCP flavors call the free
    functions `tool_definitions()` and `tools_schema()`. Drop `async-trait` from the backend manifests.
    `templates/common/CHANGELOG.md` lists the files to copy for your flavor.
-5. `baukit check` is stricter, so run it before you gate the upgrade:
+6. `baukit check` is stricter, so run it before you gate the upgrade:
    - `lints` requires 14 more clippy lints in `[workspace.lints.clippy]`: `redundant_clone`,
      `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`,
      `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`,

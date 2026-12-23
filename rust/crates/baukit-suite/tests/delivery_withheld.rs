@@ -257,8 +257,8 @@ async fn idle_link(pool: &PgPool, now: Timestamp) -> Result<Uuid, sqlx::Error> {
     Ok(id)
 }
 
-async fn links(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM suite_links ORDER BY id")
+async fn connected_links(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM suite_links WHERE status<>'revoked' ORDER BY id")
         .fetch_all(pool)
         .await
 }
@@ -276,7 +276,11 @@ async fn a_link_with_a_withheld_event_stays_until_no_replay_can_send_it() -> Tes
     work_until_withheld(jobs, &runner).await?;
 
     assert_eq!(store.cleanup(now).await?.unused_links, 1);
-    assert_eq!(links(&pool).await?, [withheld], "{unused} was never used");
+    assert_eq!(
+        connected_links(&pool).await?,
+        [withheld],
+        "{unused} was never used"
+    );
 
     let after_the_jobs = now + SignedDuration::from_hours(24 * 31);
     assert_eq!(store.cleanup(after_the_jobs).await?.terminal_jobs, 1);
@@ -287,11 +291,11 @@ async fn a_link_with_a_withheld_event_stays_until_no_replay_can_send_it() -> Tes
     let replay_days = i64::from(SUITE_MAX_REPLAY_DAYS);
     let last_day = now + SignedDuration::from_hours(24 * (replay_days - 1));
     assert_eq!(store.cleanup(last_day).await?.unused_links, 0);
-    assert_eq!(links(&pool).await?, [withheld]);
+    assert_eq!(connected_links(&pool).await?, [withheld]);
 
     let nothing_to_replay = now + SignedDuration::from_hours(24 * (replay_days + 1));
     assert_eq!(store.cleanup(nothing_to_replay).await?.unused_links, 1);
-    assert!(links(&pool).await?.is_empty());
+    assert!(connected_links(&pool).await?.is_empty());
     Ok(())
 }
 
@@ -315,6 +319,10 @@ async fn the_migration_keeps_links_whose_events_were_withheld_before_it() -> Tes
 
     let store = PostgresSuiteLinkStore::new(pool.clone());
     assert_eq!(store.cleanup(now).await?.unused_links, 1);
-    assert_eq!(links(&pool).await?, [withheld], "{unused} was never used");
+    assert_eq!(
+        connected_links(&pool).await?,
+        [withheld],
+        "{unused} was never used"
+    );
     Ok(())
 }

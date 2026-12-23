@@ -14,7 +14,7 @@ use tokio::task::AbortHandle;
 use tracing::Instrument as _;
 use tracing_subscriber::{EnvFilter, Registry, filter::Directive, reload};
 
-use crate::RMCP_TARGET;
+use crate::log_filter::{RMCP_TARGET, cap_libraries, is_target_or_module};
 
 /// Longest directive string [`LogLevelControl::raise`] accepts, in bytes.
 pub const MAX_LOG_FILTER_BYTES: usize = 256;
@@ -92,6 +92,7 @@ impl LogLevelControl {
 
     /// Adds `directives` to the configured filter until `ttl` has passed.
     ///
+    /// Libraries that log hosts or addresses keep their caps unless `directives` name them.
     /// Replaces any override still active. Must run inside a Tokio runtime.
     ///
     /// # Errors
@@ -101,8 +102,7 @@ impl LogLevelControl {
         let directives = validate_override(directives, ttl)?;
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| LogLevelError::NoRuntime)?;
-        let combined = format!("{},{directives}", self.inner.base);
-        let filter = EnvFilter::try_new(&combined)
+        let filter = EnvFilter::try_new(self.combined(directives))
             .map_err(|_| LogLevelError::InvalidDirective(directives.to_owned()))?;
         let mut pending = self
             .inner
@@ -132,9 +132,13 @@ impl LogLevelControl {
     /// The validation errors [`Self::raise`] returns.
     pub fn validate(&self, directives: &str, ttl: Duration) -> Result<(), LogLevelError> {
         let directives = validate_override(directives, ttl)?;
-        EnvFilter::try_new(format!("{},{directives}", self.inner.base))
+        EnvFilter::try_new(self.combined(directives))
             .map(drop)
             .map_err(|_| LogLevelError::InvalidDirective(directives.to_owned()))
+    }
+
+    fn combined(&self, directives: &str) -> String {
+        cap_libraries(&format!("{},{directives}", self.inner.base))
     }
 
     fn restore_base(&self) -> Result<(), LogLevelError> {
@@ -173,11 +177,16 @@ fn validate_directives(directives: &str) -> Result<&str, LogLevelError> {
         }
         let directive = Directive::from_str(part)
             .map_err(|_| LogLevelError::InvalidDirective(part.to_owned()))?;
-        if directive.to_string().starts_with(RMCP_TARGET) {
+        if names_rmcp(&directive.to_string()) {
             return Err(LogLevelError::RmcpTarget);
         }
     }
     Ok(directives)
+}
+
+fn names_rmcp(directive: &str) -> bool {
+    let target = directive.split(['=', '[']).next().unwrap_or(directive);
+    is_target_or_module(target, RMCP_TARGET)
 }
 
 #[cfg(test)]
@@ -211,6 +220,7 @@ mod tests {
             validate_directives("rmcp::service=debug"),
             Err(LogLevelError::RmcpTarget)
         ));
+        assert!(validate_directives("rmcp_other=debug").is_ok());
         assert_eq!(
             validate_directives(" orders=debug,billing::db=trace ").ok(),
             Some("orders=debug,billing::db=trace")
@@ -259,6 +269,27 @@ mod tests {
             control.validate("rmcp=trace", DEFAULT_LOG_LEVEL_TTL),
             Err(LogLevelError::RmcpTarget)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_raised_global_level_keeps_the_library_caps_unless_it_names_the_library() {
+        use tracing::{Level, enabled};
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let Ok((layer, control)) = LogLevelControl::reloadable("info") else {
+            panic!("info is a valid filter");
+        };
+        let _guard = crate::capture::capture_default(tracing_subscriber::registry().with(layer));
+        for (raised, hyper_util) in [("trace", false), ("trace,hyper_util=trace", true)] {
+            assert!(control.raise(raised, DEFAULT_LOG_LEVEL_TTL).is_ok());
+            assert!(enabled!(target: "orders", Level::DEBUG));
+            assert!(!enabled!(target: "rmcp", Level::TRACE));
+            assert!(!enabled!(target: "reqwest::connect", Level::DEBUG));
+            assert_eq!(
+                enabled!(target: "hyper_util::client", Level::DEBUG),
+                hyper_util
+            );
+        }
     }
 
     #[test]

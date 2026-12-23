@@ -1,16 +1,18 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use baukit_egress::{
     AddressPolicy, AllowedEndpoint, DestinationRejection, EgressError, EgressOptions,
     EgressTransport, GuardedGrpcChannel, HostAllowlist, StaticResolver, UnrecordedReason,
 };
 use baukit_test::RefusingPort;
-use tonic::Code;
+use tonic::{Code, Status};
 
 use super::support::{
     Channel, ECHO, HOST, LOOPBACK, METADATA, RebindingResolver, Server, channel, egress_error,
     loopback, unary, url,
 };
+
+const RECONNECT_LIMIT: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn unary_calls_share_one_connection() {
@@ -46,6 +48,17 @@ async fn a_channel_builds_while_the_server_is_down_and_connects_later() {
     unary(&channel, ECHO, "x").await.expect("the server is up");
 }
 
+async fn error_once_the_closed_connection_is_gone(channel: &Channel<RebindingResolver>) -> Status {
+    loop {
+        let error = unary(channel, ECHO, "x")
+            .await
+            .expect_err("the name now points at the metadata service");
+        if !matches!(egress_error(&error), Some(EgressError::Transport(_))) {
+            return error;
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_rebound_name_fails_the_reconnect() {
     let server = Server::plain().await;
@@ -59,9 +72,12 @@ async fn a_rebound_name_fails_the_reconnect() {
     unary(&channel, ECHO, "x").await.expect("the first address");
 
     server.drop_connections().await;
-    let error = unary(&channel, ECHO, "x")
-        .await
-        .expect_err("the name now points at the metadata service");
+    let error = tokio::time::timeout(
+        RECONNECT_LIMIT,
+        error_once_the_closed_connection_is_gone(&channel),
+    )
+    .await
+    .expect("a call that opens a new connection");
 
     assert_eq!(error.code(), Code::FailedPrecondition, "{error:?}");
     assert!(

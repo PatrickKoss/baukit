@@ -4,6 +4,7 @@
 \* Guards: rust/crates/baukit-push/src/postgres.rs
 \* Guards: rust/crates/baukit-push/src/memory.rs
 \* Mutant: models/SendOnce/SendOnce.tla: `Design = "current" \/ held = tok[w]` -> `TRUE`
+\* Omits: rust/crates/baukit-push/src/postgres.rs::register_device (a registration after the erasure counts as a new account)
 \* Synced: ed7e5edab22abeb1d201126169f2731b113b0c8b
 (* Several workers evaluate the same owner, date and kind. A worker claims the
    key, sends, and releases the claim only when the provider certainly did not

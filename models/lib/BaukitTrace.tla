@@ -35,8 +35,17 @@ IsEvent(e) ==
 \* An action the code does not log. It leaves the cursor where it is.
 Silent(A) == A /\ UNCHANGED l
 
-\* Logged key k of record r, if present, equals v.
+\* Logged key k of record r, if present, equals v. The schema requires every
+\* key that is not in its event's optional set.
 Logged(r, k, v) == k \in DOMAIN r => r[k] = v
+
+\* Record r carries every key of ks. A trace spec conjoins it for optional
+\* keys that some lines need: logline.args.owned => HasKeys(logline.state, ks).
+HasKeys(r, ks) == ks \subseteq DOMAIN r
+
+\* Schema maps an event to [args |-> keys, state |-> keys], all required, and
+\* to optional |-> keys when a line may leave some state keys out.
+OptionalState(e) == IF "optional" \in DOMAIN Schema[e] THEN Schema[e].optional ELSE {}
 
 \* "" when line i fits Schema, otherwise what is wrong with it.
 LineProblem(i) ==
@@ -47,12 +56,15 @@ LineProblem(i) ==
             THEN "unknown args keys " \o ToString(DOMAIN e.args \ Schema[e.event].args)
         ELSE IF Schema[e.event].args \ DOMAIN e.args # {}
             THEN "missing args keys " \o ToString(Schema[e.event].args \ DOMAIN e.args)
-        ELSE IF DOMAIN e.state \ Schema[e.event].state # {}
-            THEN "unknown state keys " \o ToString(DOMAIN e.state \ Schema[e.event].state)
+        ELSE IF DOMAIN e.state \ (Schema[e.event].state \cup OptionalState(e.event)) # {}
+            THEN "unknown state keys " \o
+                 ToString(DOMAIN e.state \ (Schema[e.event].state \cup OptionalState(e.event)))
+        ELSE IF Schema[e.event].state \ DOMAIN e.state # {}
+            THEN "missing state keys " \o ToString(Schema[e.event].state \ DOMAIN e.state)
         ELSE ""
 
-\* Checked before model checking. A misspelled key would otherwise switch its
-\* Logged check off, so the first bad line stops TLC with a printed
+\* Checked before model checking. A misspelled or missing key would otherwise
+\* switch its Logged check off, so the first bad line stops TLC with a printed
 \* <<"trace schema error", line, problem>>.
 TraceSchemaValid ==
     \A i \in 1..Len(TraceLog) :

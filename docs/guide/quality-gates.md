@@ -106,7 +106,7 @@ flows and the product's own Kotlin code before the emulators boot. `--list-steps
 list. `baukit doctor` fails when it lacks a template step for a declared capability.
 
 `baukit-check` runs every `baukit check` rule. The [CLI reference](cli.md#baukit-check) lists
-them.
+them, and [Settings of `baukit check`](check-settings.md) lists the keys of `baukit-check.toml`.
 
 `deploy-config` renders each overlay and runs every product binary in it with `--check-config` and
 placeholder secrets. `deploy/config-check.toml` replaces a placeholder that has the wrong format.
@@ -258,7 +258,8 @@ Start at the first failed step in the summary, then open its lane log. A red ste
 unrelated until you have read its output. Fix the cause, then rerun only that step with
 `--only NAME`, and finish with `--affected` against the base. Do not lower a threshold, add a
 suppression without a reason, or raise a `baukit-check.toml` limit to get green. `baukit check`
-rejects most of those. The `baukit-quality-gates` agent skill walks through common failures.
+rejects most of those. When a `baukit check` finding is false,
+[show why and waive that one finding](check-settings.md#when-a-finding-is-false). The `baukit-quality-gates` agent skill walks through common failures.
 
 ## Reference
 
@@ -267,6 +268,7 @@ rejects most of those. The `baukit-quality-gates` agent skill walks through comm
 - [`docs/platform/native-quality-gates.md`](../platform/native-quality-gates.md)
 - [`lint/README.md`](../../lint/README.md)
 - [The baukit CLI](cli.md)
+- [Settings of `baukit check`](check-settings.md)
 - [`baukit.toml` reference](manifest.md)
 - [ADR 0014: one quality gate](../adr/0014-one-quality-gate.md)
 - [ADR 0027: verification strategy](../adr/0027-verification-strategy.md)

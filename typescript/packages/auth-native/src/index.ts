@@ -2,6 +2,7 @@ import { retryableOnce } from '@baukit/async';
 import { OidcError } from './oidc-errors.js';
 import {
   assertAuthorizationSucceeded,
+  signInPrompt,
   discoverProvider,
   endSessionUrl,
   fetchSubject,
@@ -29,7 +30,7 @@ export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-erro
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
-import { withProviderDeadline } from './provider-deadline.js';
+import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
 import { sessionExpiredEvent } from './session-expired-event.js';
 import type {
@@ -146,7 +147,7 @@ export class NativeOidcClient {
         scopes: this.config.scopes,
         ...(this.config.audience === undefined ? {} : { audience: this.config.audience }),
         ...(this.config.resource === undefined ? {} : { resource: this.config.resource }),
-        ...(forceLogin ? { prompt: 'login' as const } : {}),
+        ...signInPrompt(options.entry, forceLogin),
         ...(options.stateDecoration === undefined
           ? {}
           : { stateDecoration: options.stateDecoration }),
@@ -338,7 +339,7 @@ export class NativeOidcClient {
     const session = this.currentSession;
     if (session === undefined || session.expiresAt > this.environment.now()) return;
     try {
-      await this.accessToken();
+      await withinStartWait(this.accessToken());
     } catch (cause) {
       if (!(cause instanceof OidcError && cause.retryable)) throw cause;
     }

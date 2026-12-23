@@ -1,10 +1,11 @@
 import { retryableOnce } from '@baukit/async';
+import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import {
   authorizationPrompt,
   decoratedAuthorizationState,
   type LoginOptions,
 } from './login-options.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError, oauthErrorCode } from './oidc-errors.js';
 import {
   base64UrlEncode,
   buildAuthorizationUrl,
@@ -69,16 +70,6 @@ interface NormalizedConfig {
   readonly scopes: readonly string[];
   readonly storageKeyPrefix: string;
 }
-
-const CALLBACK_PARAMETERS = [
-  'code',
-  'state',
-  'session_state',
-  'iss',
-  'error',
-  'error_description',
-  'error_uri',
-] as const;
 
 /**
  * Browser OIDC authorization-code redirect with S256 PKCE. It never redeems the
@@ -147,8 +138,7 @@ export class OidcClient {
 
   /** Whether the current URL is an answer of the provider that `completeCallback()` did not take yet. */
   public hasCallback(): boolean {
-    const url = new URL(this.environment.currentUrl());
-    return isRedirectTarget(url, this.config.redirectUri) && hasCallbackParameters(url);
+    return isCallbackAddress(new URL(this.environment.currentUrl()), this.config.redirectUri);
   }
 
   /**
@@ -163,11 +153,8 @@ export class OidcClient {
     const code = callback.searchParams.get('code');
     const returnedState = callback.searchParams.get('state');
     const returnedIssuer = callback.searchParams.get('iss');
-    const providerError = callback.searchParams.has('error');
-    for (const parameter of CALLBACK_PARAMETERS) {
-      callback.searchParams.delete(parameter);
-    }
-    this.environment.replaceUrl(callback.toString());
+    const providerError = callback.searchParams.get('error');
+    this.environment.replaceUrl(withoutCallbackParameters(callback).toString());
 
     const transaction = readTransaction(
       this.environment.sessionStorage.getItem(this.transactionStorageKey),
@@ -179,8 +166,8 @@ export class OidcClient {
     if (returnedIssuer !== null && normalizeIssuer(returnedIssuer) !== this.config.issuer) {
       throw new OidcError('issuer_mismatch');
     }
-    if (providerError) {
-      throw new OidcError('authorization_failed');
+    if (providerError !== null) {
+      throw new OidcError('authorization_failed', { providerError: oauthErrorCode(providerError) });
     }
     if (code === null) {
       throw new OidcError('callback_state_mismatch');
@@ -224,17 +211,6 @@ function normalizeConfig(config: OidcClientConfig): NormalizedConfig {
     scopes: normalizeScopes(config.scopes, config.offlineAccess),
     storageKeyPrefix,
   };
-}
-
-function isRedirectTarget(url: URL, redirectUri: string): boolean {
-  const redirect = new URL(redirectUri);
-  return url.origin === redirect.origin && url.pathname === redirect.pathname;
-}
-
-function hasCallbackParameters(url: URL): boolean {
-  return ['code', 'state', 'error', 'iss', 'session_state'].some((name) =>
-    url.searchParams.has(name),
-  );
 }
 
 export function browserOidcEnvironment(): OidcClientEnvironment {

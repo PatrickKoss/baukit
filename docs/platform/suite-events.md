@@ -47,6 +47,10 @@ UUIDv5 under `SUITE_EVENT_NAMESPACE`, using `{type}:{natural_key}`. A product's
 live and replay builders must use the same natural key, time precision and
 payload. PostgreSQL stores timestamps at microsecond precision.
 
+The ID does not contain the account or the source app. Two links can therefore send the same ID for different
+events. A receiver with a table of its own uses the link ID and the event ID together as the key, as the baukit
+inbox does.
+
 Delivery sends these headers over the exact stored envelope bytes:
 
 | Header | Value |
@@ -159,6 +163,10 @@ Errors use the Baukit error envelope. Protocol codes include `suite_disabled`
 `suite_quota_exceeded` (429, from an applier quota that resets),
 `suite_peer_unreachable` (502) and `suite_unavailable` (503).
 Envelope validation retains the `event_*` codes from `baukit-events`.
+Every route that reads the database returns 503 `suite_unavailable` with `Retry-After: 5` and
+`x-baukit-unavailable-scope: service` while the database is unreachable. A statement that the database
+refuses is a fault of the service and returns 500. Product code behind the routes keeps this
+distinction when it converts its `sqlx::Error` with `SuiteStoreError::from`.
 An absent applier returns 503 with `Retry-After: 300` before persisting activity.
 Other users' links and requests return 404 `not_found`.
 
@@ -198,8 +206,9 @@ the replay window again. `SuiteLinkStore::find_link` gives the link's
 owner, and `consent_permits` in `baukit-data-subject` reads the decision on the
 product's connection.
 
-The cleanup deletes a link that is older than 7 days and never delivered or
-received an event. A withheld event sets `last_withheld_at` on the link, and the
+The cleanup revokes a link that is older than 7 days and never delivered or
+received an event, and enqueues `suite.links.revoke`, so the peer ends its side
+too. It deletes a link 30 days after it was revoked. A withheld event sets `last_withheld_at` on the link, and the
 cleanup keeps the link until 365 days after that time. `replay` goes back no
 further, so a link whose newest withheld event is older has nothing left to send.
 
@@ -300,7 +309,7 @@ labels.
    `domain::validation` module exposes field validators for typed parsers.
 5. Construct `PostgresSuiteLinkStore::new(pool)` and
    `PostgresSuiteEventOutbox::new(pool, registry, catalog, identities, share_xp)`.
-   Put those stores, a `ReqwestSuitePeerClient::new(allow_loopback)`, limiter,
+   Put those stores, a `ReqwestSuitePeerClient::from_config(&config)`, limiter,
    replay source and identities into `SuiteDependencies`. Construct
    `SuiteContext::new(registry, catalog, dependencies, SuiteServiceConfig)`.
    The service config carries the data keys, initial replay days
@@ -350,7 +359,10 @@ labels.
    Call `erase_with_suite` with the erasure service, notifier, subject,
    `principal.authenticated_at()`, idempotency key and product erasure adapter.
    It sends best-effort revokes before opening an erasure transaction, with
-   a 500 ms bound per link and ignored errors. It covers active, attention,
+   a 500 ms bound per link. The erasure goes on when a revoke fails, and it
+   deletes the link secret, so nothing can retry. That peer shows the link as
+   active until its next event gets a 401 and sets `needs_attention`, or until its
+   user disconnects. It covers active, attention,
    disabled, and revoked links with a pending revoke job. Suite jobs and rows
    are then deleted before product rows in the erasure transaction.
    `owner_in_transaction` reads without `FOR UPDATE`. The adapter takes the suite

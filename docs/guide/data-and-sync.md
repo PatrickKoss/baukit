@@ -45,7 +45,7 @@ for a new syncable table. Every syncable table has five columns:
 | `id` | `UUID NOT NULL` | Client-generated, so a row exists offline first. |
 | `owner_id` | `UUID NOT NULL` | The partition a pull reads. |
 | `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Input for last-writer-wins, if you use it. |
-| `deleted_at` | `TIMESTAMPTZ` | Tombstone. Null means live. |
+| `deleted_at` | `TIMESTAMPTZ` | Tombstone, set to the server's `now()`. Null means live. |
 | `revision` | `BIGINT NOT NULL` | The value `next_revision` allocated for this row state. |
 
 Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_idx ON <table>
@@ -148,8 +148,6 @@ Owner ids, table names and deleted data stay out of the response. A client that 
 revision-only cursor converts it with `PullCursor::after_revision(n)`. `PullCursor::START` is the
 full rebuild cursor.
 
-`guard_pull_cursor` still exists but returns no window. New code uses `open_pull_window`.
-
 Test the pull against your own SQL with `baukit_test::check_pull_conformance`. It seeds several
 rows per revision and checks that paging returns each row once.
 
@@ -162,7 +160,9 @@ revision, gets `resync_required`, and the client rebuilds from zero.
 Describe each syncable table as a `baukit_sync::purge::TombstoneTable`. The selector binds the
 cutoff as `$1` and the batch limit as `$2`, returns `id`, `owner_id` and `revision`, and locks with
 `FOR UPDATE SKIP LOCKED`. The delete binds the selected ids as `$1` and their owners as `$2`. List
-children before parents. The
+children before parents. The selector compares the cutoff with a time the server set, never with one
+the client sent. If users see the time of the client, keep it in a
+[second column](../migrations/sync-pull-window.md#purge-by-the-time-of-the-server). The
 [purging section](../../rust/crates/baukit-sync/README.md#purging) of the README has a parent and
 child example as a doctest.
 
@@ -177,7 +177,10 @@ the job's slot, not the wall clock, so a retried attempt purges the same rows. T
 how to enqueue the next slot.
 
 `baukit_test::check_purge_horizon_conformance` checks horizon growth, batch bounds, a purge racing
-an open pull, owner isolation and erasure against your adapter.
+an open pull, owner isolation and erasure against your adapter. It also runs a full resync page by
+page: the pass must finish below the horizon, and it must restart when a purge runs between two of
+its pages. Two pushed deletions, from clocks 90 days behind and 90 days ahead, must stay for the
+whole retention and then go.
 
 ### Erasing an owner who can come back
 
@@ -300,6 +303,28 @@ outranks a transport failure, and unsent work outranks a bare error. `deriveInit
 maps a snapshot to `unknown`, `syncing`, `offline-cached`, `sync-error-cached` or `settled`, so a
 cold start does not flash an empty screen. Persist both timestamps and restore them with
 `status.hydrate`.
+
+### Show synced preferences
+
+A preference that a sync writes to the local store shows only after the controller reads the store
+again. Call `refresh()` on the `@baukit/preferences-core` controller when `refreshRevision` of the
+status snapshot changes. An update that starts before or during that read wins for its keys, and
+nothing is published when no value differs. Compare the revision with `!==`, because `reset()` sets
+it to 0. It also rises after a failed run, which may have applied some changes before it failed.
+
+The mobile template does this in `AppShell`. Pass it the revision:
+
+```tsx
+const syncRevision = useSyncExternalStore(
+  (listener) => syncStatus.subscribe(listener),
+  () => syncStatus.getSnapshot().refreshRevision,
+);
+
+<AppShell syncRevision={syncRevision} telemetry={telemetry}>
+```
+
+It then applies the synced language, appearance and analytics consent without a restart. The sync has
+to write to the `RecordStore` that the app opens in `src/app-shell.tsx`.
 
 ### Order timestamps
 

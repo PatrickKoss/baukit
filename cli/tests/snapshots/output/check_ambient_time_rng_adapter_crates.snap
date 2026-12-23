@@ -9,10 +9,13 @@ patterns: backend/crates/app-services/src/lib.rs:2: rust-ambient-time-rng: Ambie
 patterns: 1 finding
 --- stderr
 
-## unknown crate
+## wrong entries
 exit: 1
 --- stdout
-patterns: baukit-check.toml: [patterns] adapter-crates names `app-bank`, but backend/crates/app-bank is not a crate directory
+patterns: baukit-check.toml: [patterns.adapter-crates] `app-bank` names no crate; backend/crates/app-bank is not a directory
+patterns: baukit-check.toml: [patterns.adapter-crates] `app-banking` has no reason; say why the crate is an adapter
+patterns: baukit-check.toml: [patterns.adapter-crates] `app-domain` matches no finding of `rust-ambient-time-rng`; remove the entry
+patterns: backend/crates/app-banking/src/lib.rs:2: rust-ambient-time-rng: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
 patterns: backend/crates/app-services/src/lib.rs:2: rust-ambient-time-rng: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
-patterns: 2 findings
+patterns: 5 findings
 --- stderr

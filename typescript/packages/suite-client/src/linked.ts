@@ -2,11 +2,13 @@ import { ignoreFailure } from '@baukit/async';
 import { suiteFailure } from './failure.js';
 import type { SuiteSession } from './session.js';
 import type { SuiteNavigationStore } from './navigation.js';
+const LINKED_PATH = '/suite/linked';
 export type LinkedState =
   | { readonly type: 'restoring' | 'completing' }
   | { readonly type: 'login'; readonly returnPath: string }
   | { readonly type: 'connected_apps'; readonly noticeToken?: string };
 export interface SuiteLinkedOptions {
+  readonly platform: 'web' | 'native';
   readonly originalUrl: string;
   readonly session: SuiteSession;
   readonly navigation: SuiteNavigationStore;
@@ -19,7 +21,7 @@ export class SuiteLinkedMachine {
   #state: LinkedState = { type: 'restoring' };
   #operation: Promise<LinkedState> | undefined;
   public constructor(private readonly options: SuiteLinkedOptions) {
-    options.scrubHistory('/suite/linked');
+    options.scrubHistory(LINKED_PATH);
   }
   public get state(): LinkedState {
     return this.#state;
@@ -29,12 +31,17 @@ export class SuiteLinkedMachine {
     if (!signedIn) {
       this.#state = {
         type: 'login',
-        returnPath: `/suite/linked${new URL(this.options.originalUrl).search}`,
+        returnPath: this.returnPath(),
       };
       return this.#state;
     }
     this.#operation ??= this.complete();
     return this.#operation;
+  }
+  /** A web sign-in leaves the page, so its return path is stored and must not hold the one-time code. */
+  private returnPath(): string {
+    if (this.options.platform === 'web') return LINKED_PATH;
+    return `${LINKED_PATH}${new URL(this.options.originalUrl).search}`;
   }
   private async complete(): Promise<LinkedState> {
     this.#state = { type: 'completing' };

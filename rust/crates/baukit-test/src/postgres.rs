@@ -16,7 +16,7 @@ use crate::postgres_database::{
 };
 #[cfg(feature = "sqlx-postgres")]
 use crate::{CleanupKind, OwnedResourceCheck};
-use crate::{InspectContainer as _, StartContainer as _, start_with_stable_ports};
+use crate::{InspectContainer as _, start_with_stable_ports};
 
 const POSTGRES_IMAGE_NAME: &str = "postgres";
 const POSTGRES_IMAGE_TAG: &str =
@@ -337,7 +337,8 @@ impl PostgresTestOptions {
 
     async fn start_server(&self) -> Result<ContainerAsync<GenericImage>, PostgresTestError> {
         if !self.stable_host_port {
-            return Ok(self.server_request().start_container().await?);
+            let ([], container) = start_with_stable_ports(|[]| self.server_request()).await?;
+            return Ok(container);
         }
         let started = start_with_stable_ports(|[port]| {
             self.server_request()

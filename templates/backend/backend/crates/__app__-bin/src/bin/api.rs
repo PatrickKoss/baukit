@@ -13,12 +13,13 @@ use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% endif %}{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
+{% if context.auth_enabled %}    DrainBudget, ProcessKind, RestartPolicy, ServiceInfo, ShutdownOrder, ShutdownToken,
+    TaskSupervisor, build_info, serve_listener_pair_with_shutdown_order,
+{% else %}    DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, TaskSupervisor,
     build_info, serve_listener_pair_with_shutdown_order,
-};
+{% endif %}};
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
-{% if context.auth_enabled %}use tracing::Instrument as _;
-{% endif %}
+
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
@@ -277,7 +278,7 @@ impl Backend {
 
 async fn serve(
     config: &BaukitConfig<ProductConfig>,
-    {% if context.auth_enabled %}mut {% endif %}tasks: TaskSupervisor,
+    {% if context.auth_enabled or context.platform %}mut {% endif %}tasks: TaskSupervisor,
     shutdown: ShutdownToken,
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
@@ -291,8 +292,12 @@ async fn serve(
     });
 {% if context.auth_enabled %}    let erasure = backend.api.api_state.erasure.service.clone();
     let audit = audit_events(backend.api.pool.clone())?;
-{% endif %}{% if context.platform and not context.auth_enabled %}    let erasure_reports =
-        spawn_erasure_reports(backend.api.pool.clone(), &config.product, shutdown.clone())?;
+{% endif %}{% if context.platform and not context.auth_enabled %}    spawn_erasure_reports(
+        &mut tasks,
+        backend.api.pool.clone(),
+        &config.product,
+        &shutdown,
+    )?;
 {% endif %}    let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -322,16 +327,7 @@ async fn serve(
     }
 {% else %}    drop(readiness);
 {% endif %}    let (api_listener, operations_listener) = bind_listeners(config).await?;
-{% if context.auth_enabled %}    let erasure_shutdown = shutdown.clone();
-    let erasure_runner = backend.erasure_runner;
-    let erasure = async move {
-        let result = erasure_runner.run(erasure_shutdown.clone()).await;
-        if result.is_err() {
-            erasure_shutdown.trigger();
-        }
-        result
-    };
-    let erasure_task = tokio::spawn(erasure.in_current_span());
+{% if context.auth_enabled %}    supervise_erasure(&mut tasks, &shutdown, backend.erasure_runner);
 {% endif %}    let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
@@ -348,11 +344,8 @@ async fn serve(
     }
     let _signal_result = signal_task.await;
 {% if context.auth_enabled %}    let stored = api.pending_rotations.map(PendingRotations::stored);
-    end_background_work(&shutdown, tasks, erasure_task, stored).await?;
+    end_background_work(&shutdown, tasks, stored).await?;
 {% else %}    shutdown.run_during_drain(tasks.join()).await??;
-{% endif %}{% if context.platform and not context.auth_enabled %}    if let Some(erasure_reports) = erasure_reports {
-        shutdown.run_during_drain(erasure_reports).await??;
-    }
 {% endif %}    if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
@@ -362,7 +355,27 @@ async fn serve(
     result?;
     Ok(())
 }
-
+{% if context.auth_enabled %}
+fn supervise_erasure(
+    tasks: &mut TaskSupervisor,
+    shutdown: &ShutdownToken,
+    runner: WorkerRunner<IdentityDeletionHandler>,
+) {
+    let shutdown = shutdown.child_token();
+    tasks.spawn(
+        "identity-erasure-runner",
+        RestartPolicy::FailProcess,
+        move || {
+            let (runner, shutdown) = (runner.clone(), shutdown.clone());
+            async move {
+                if let Err(error) = runner.run(shutdown).await {
+                    tracing::error!(%error, message = "identity erasure runner failed");
+                }
+            }
+        },
+    );
+}
+{% endif %}
 async fn bind_listeners(
     config: &BaukitConfig<ProductConfig>,
 ) -> Result<(TcpListener, TcpListener), std::io::Error> {
