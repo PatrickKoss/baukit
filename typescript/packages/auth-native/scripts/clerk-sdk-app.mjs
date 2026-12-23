@@ -140,6 +140,11 @@ const { DUMMY_CLERK_ENVIRONMENT_RESOURCE: environment } = require(
   join(clerkExpo, 'dist/cache/dummy-data/environment-resource.js'),
 );
 
+/** Clerk answers the request for the environment, and `client` answers the one for the client. */
+function onlyEnvironment(client) {
+  return (path) => (path.endsWith('/environment') ? json(environment) : client());
+}
+
 /** The answers of Clerk, or of what stands in front of it. */
 const NETWORKS = {
   offline: () => {
@@ -155,6 +160,16 @@ const NETWORKS = {
     if (path.includes('/tokens')) return json({ object: 'token', jwt: sessionToken() });
     return json({ response: clientResource() });
   },
+  clientNoContent: onlyEnvironment(() => new Response(null, { status: 204 })),
+  clientHangs: onlyEnvironment(() => new Promise(() => undefined)),
+  clientOffline: onlyEnvironment(() => NETWORKS.offline()),
+  clientFails: onlyEnvironment(() => json({ errors: [] }, 503)),
+  clientLoginPage: onlyEnvironment(() => NETWORKS.loginPage()),
+  clientEmptyAnswer: onlyEnvironment(() => json({})),
+  noClient: onlyEnvironment(() => json({ response: null, client: null })),
+  noSession: onlyEnvironment(() =>
+    json({ response: { ...clientResource(), sessions: [], last_active_session_id: null } }),
+  ),
 };
 
 /** Starts an app with the built package and the real Clerk SDK. */

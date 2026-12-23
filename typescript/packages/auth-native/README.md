@@ -214,11 +214,13 @@ start without network do three more things:
 
 - Pass `{ storage, storageKey }` to `new ClerkNativeClient(...)`.
 - Call `bind()` only once Clerk answered. The SDK also reports `isLoaded` with
-  empty objects of its own, so check that the client or the display config of
-  the environment has an `id`.
+  an empty client of its own when only the request for the client failed, for
+  example while the system says that the device is offline. A client that Clerk
+  sent has an `id`. Without that check a bound client ends the saved session.
 - Call `loadFailed(cause)` when the SDK reports the status `error` or its
   `load()` rejects, and call `load({ standardBrowser: false })` again. The SDK
-  does not retry by itself.
+  does not retry by itself. Once `loaded` is true, `load()` does nothing. Call
+  `__internal_reloadInitialResources()` then, as `createClerkExpoClient` does.
 
 `@baukit/auth-native/workos` exports `createWorkOsNativeClient`. Supply the
 AuthKit public client ID and the existing Expo browser/storage environment.

@@ -27,11 +27,36 @@ function hasId(value: unknown): boolean {
   return isRecord(value) && typeof value['id'] === 'string' && value['id'] !== '';
 }
 
-/** The SDK also counts as loaded with empty objects of its own. Only what Clerk sent has an ID. */
+/** Whether Clerk answered that the device has no client. The SDK keeps an empty client for that. */
+const answersWithoutClient = new WeakMap<object, boolean>();
+
+/** Listens to the answers of Clerk through the hook that `@clerk/expo` uses for its device token. */
+function watchClientAnswers(sdk: object): void {
+  if (answersWithoutClient.has(sdk) || !isRecord(sdk)) return;
+  const onAfterResponse = sdk['__internal_onAfterResponse'];
+  if (typeof onAfterResponse !== 'function') return;
+  answersWithoutClient.set(sdk, false);
+  onAfterResponse.call(sdk, (request: unknown, response: unknown) => {
+    if (!isRecord(request) || request['path'] !== '/client' || !isRecord(response)) return;
+    const payload = response['payload'];
+    const isAnswer = response['ok'] === true && isRecord(payload);
+    answersWithoutClient.set(sdk, isAnswer && payload['response'] === null);
+  });
+}
+
+/**
+ * The SDK also counts as loaded with an empty client of its own, for example when the system says that
+ * the device is offline. Only a client that Clerk sent has an ID.
+ */
 function isAnsweredByClerk(sdk: unknown): boolean {
   if (!isRecord(sdk)) return false;
+  if (hasId(sdk['client'])) return true;
   const environment = sdk['environment'];
-  return hasId(sdk['client']) || (isRecord(environment) && hasId(environment['displayConfig']));
+  return (
+    answersWithoutClient.get(sdk) === true &&
+    isRecord(environment) &&
+    hasId(environment['displayConfig'])
+  );
 }
 
 function retryDelayMs(failures: number): number {
@@ -96,7 +121,9 @@ async function reload(
   let failure: unknown;
   try {
     const sdk = getClerkInstance();
-    await sdk.load({ standardBrowser: false });
+    if (answersWithoutClient.has(sdk)) answersWithoutClient.set(sdk, false);
+    if (sdk.loaded) await sdk.__internal_reloadInitialResources();
+    else await sdk.load({ standardBrowser: false });
     if (isAnsweredByClerk(sdk)) return true;
   } catch (cause) {
     failure = cause;
@@ -188,6 +215,9 @@ export function createClerkExpoClient(
   const held: HeldSession = {};
 
   function Bridge({ remount }: { readonly remount: () => void }) {
+    useState(() => {
+      watchClientAnswers(getClerkInstance());
+    });
     const { isLoaded } = useAuth();
     const clerk = useClerk();
     const { startHostedAuth } = useHostedAuth();

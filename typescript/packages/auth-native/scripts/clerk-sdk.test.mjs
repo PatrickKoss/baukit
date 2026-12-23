@@ -33,7 +33,18 @@ async function startWithout(network, storage) {
 /** Each runs in a process of its own, because the SDK is one object per process. */
 const STARTS = {
   ...Object.fromEntries(
-    ['offline', 'loginPage', 'blocked'].map((network) => [
+    [
+      'offline',
+      'loginPage',
+      'blocked',
+      'emptyAnswer',
+      'clientHangs',
+      'clientOffline',
+      'clientFails',
+      'clientLoginPage',
+      'clientEmptyAnswer',
+      'clientNoContent',
+    ].map((network) => [
       network,
       async (storage) => {
         const { client, session, changeNetwork } = await startWithout(network, storage);
@@ -45,11 +56,17 @@ const STARTS = {
       },
     ]),
   ),
-  emptyAnswer: async (storage) => {
-    const { client, session } = await startWithout('emptyAnswer', storage);
-    assert.equal(session?.subject, 'user_1');
-    await assert.rejects(client.accessToken(), { code: 'refresh_failed', retryable: true });
-  },
+  ...Object.fromEntries(
+    ['noClient', 'noSession'].map((network) => [
+      network,
+      async (storage) => {
+        const { client, session } = await startWithout(network, storage);
+        assert.equal(session, undefined);
+        assert.equal(await client.accessToken(), undefined);
+        assert.equal(savedSessionKey(storage), undefined);
+      },
+    ]),
+  ),
   signedOut: async (storage) => {
     const { session } = await startWithout('signedOut', storage);
     assert.equal(session, undefined);
