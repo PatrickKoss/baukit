@@ -5677,8 +5677,8 @@ function isItem(value: unknown): value is Item {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
-=== 887 web/src/app-hooks.ts
-import { useEffect, useState } from 'react';
+=== 945 web/src/app-hooks.ts
+import { useCallback, useEffect, useState } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 
 import { analytics } from './analytics';
@@ -5699,12 +5699,10 @@ export function useItemsViewedEvent(
 /** `window.location.search`, refreshed when the navigation shell reports a location change. */
 export function useLocationSearch(): readonly [string, () => void] {
   const [search, setSearch] = useState(window.location.search);
-  return [
-    search,
-    () => {
-      setSearch(window.location.search);
-    },
-  ];
+  const refreshSearch = useCallback((): void => {
+    setSearch(window.location.search);
+  }, []);
+  return [search, refreshSearch];
 }
 
 === 1231 web/src/app-panels.test.tsx

@@ -10953,13 +10953,60 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
-=== 414 mobile/src/api-base-url.ts
+=== 1656 mobile/src/api-base-url.test.ts
+const mockExtra: { apiBaseUrl?: string } = {};
+jest.mock('expo-constants', () => ({ expoConfig: { extra: mockExtra } }));
+
+const ORIGIN = 'https://app.example.test';
+const DEVELOPMENT_API = 'http://localhost:8080';
+
+function loadApiBaseUrl(build: {
+  readonly os: 'android' | 'web';
+  readonly development: boolean;
+  readonly configured?: string;
+}): string {
+  Object.defineProperty(globalThis, '__DEV__', { configurable: true, value: build.development });
+  if (build.configured !== undefined) mockExtra.apiBaseUrl = build.configured;
+  let loaded = '';
+  jest.isolateModules(() => {
+    const native = jest.requireActual<typeof import('react-native')>('react-native');
+    jest.replaceProperty(native.Platform, 'OS', build.os);
+    loaded = jest.requireActual<typeof import('./api-base-url')>('./api-base-url').apiBaseUrl;
+  });
+  return loaded;
+}
+
+beforeEach(() => {
+  delete mockExtra.apiBaseUrl;
+  Object.defineProperty(window, 'location', { configurable: true, value: { origin: ORIGIN } });
+});
+afterAll(() => {
+  Object.defineProperty(globalThis, '__DEV__', { configurable: true, value: true });
+});
+
+it.each(['web', 'android'] as const)('takes the configured API on %s', (os) => {
+  const configured = 'https://api.example.test';
+  expect(loadApiBaseUrl({ os, development: false, configured })).toBe(configured);
+});
+
+it.each(['web', 'android'] as const)('takes the local API in development on %s', (os) => {
+  expect(loadApiBaseUrl({ os, development: true })).toBe(DEVELOPMENT_API);
+});
+
+it('has no API in a native production build without a configured one', () => {
+  expect(loadApiBaseUrl({ os: 'android', development: false })).toBe('');
+});
+
+=== 461 mobile/src/api-base-url.ts
 import Constants from 'expo-constants';
 
 const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
 const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
 
-/** The API origin from Expo config; development falls back to the local API, production to the app's own origin. */
+/**
+ * The API of this build. Development falls back to the local API. A production build without
+ * `EXPO_PUBLIC_API_URL` has no API and fails when it starts.
+ */
 export const apiBaseUrl: string =
   typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
@@ -13235,7 +13282,7 @@ export function useServerProfile(
     : { ...state, retry };
 }
 
-=== 3418 mobile/src/session-restore.test.tsx
+=== 3277 mobile/src/session-restore.test.tsx
 import { useEffect, useState, type ReactElement } from 'react';
 import { Text } from 'react-native';
 import { act, screen } from '@testing-library/react-native';
@@ -13257,8 +13304,8 @@ function LinkedScreen(): ReactElement {
   return <Text>{`Linked with ${String(code)}`}</Text>;
 }
 
-async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
-  if (os === 'native') redirectSystemPath({ path: initialUrl, initial: true });
+async function openApp(initialUrl: string) {
+  redirectSystemPath({ path: initialUrl, initial: true });
   let restore: (next: RestoredSession) => void = () => undefined;
   function Layout(): ReactElement {
     const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
@@ -13317,11 +13364,10 @@ it('keeps the query of a screen that needs no session while the session comes ba
 });
 
 it.each([
-  ['native', '/delete-profile', 'Delete profile screen'],
-  ['native', '/', 'Start screen'],
-  ['web', '/delete-profile', 'Start screen'],
-] as const)('%s: a later sign-in after a start with %s opens the %s', async (os, url, text) => {
-  const app = await openApp(url, os);
+  ['/delete-profile', 'Delete profile screen'],
+  ['/', 'Start screen'],
+])('a later sign-in after a start with %s opens the %s', async (url, text) => {
+  const app = await openApp(url);
   await app.restore({ signedIn: false, ready: true });
   await app.restore({ signedIn: true, ready: true });
   expect(await screen.findByText(text)).toBeOnTheScreen();
@@ -18767,109 +18813,20 @@ describe('AccessibleDialogExample', () => {
   });
 });
 
-=== 1858 web/src/account-deletion-link.test.ts
-import { describe, expect, it, vi } from 'vitest';
+=== 215 web/src/account-deletion-link.test.ts
+import { expect, it } from 'vitest';
 
-import {
-  DELETE_PROFILE_HREF,
-  rememberSignInReturn,
-  takeSignInReturn,
-} from './account-deletion-link';
+import { DELETE_PROFILE_HREF } from './account-deletion-link';
 
-function memoryStorage(): Storage {
-  const values = new Map<string, string>();
-  return {
-    get length() {
-      return values.size;
-    },
-    clear: () => {
-      values.clear();
-    },
-    key: (index) => [...values.keys()][index] ?? null,
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => {
-      values.set(key, value);
-    },
-    removeItem: (key) => {
-      values.delete(key);
-    },
-  };
-}
-
-function blockedStorage(): Storage {
-  throw new DOMException('blocked', 'SecurityError');
-}
-
-describe('account deletion link', () => {
-  it('points at the delete profile page', () => {
-    expect(DELETE_PROFILE_HREF).toBe('/?page=delete-profile');
-  });
-
-  it('returns to the deletion page once after sign-in', () => {
-    const storage = memoryStorage();
-    rememberSignInReturn(() => storage, DELETE_PROFILE_HREF);
-    expect(takeSignInReturn(() => storage)).toBe(DELETE_PROFILE_HREF);
-    expect(takeSignInReturn(() => storage)).toBeNull();
-  });
-
-  it('does not return anywhere when sign-in started elsewhere', () => {
-    expect(takeSignInReturn(() => memoryStorage())).toBeNull();
-  });
-
-  it.each([
-    'https://evil.example',
-    '//evil.example',
-    '/\\evil.example',
-    '/%2Fevil.example',
-    'javascript:alert(1)',
-  ])('does not return to the stored value %s', (stored) => {
-    const storage = memoryStorage();
-    vi.spyOn(storage, 'getItem').mockReturnValue(stored);
-    expect(takeSignInReturn(() => storage)).toBeNull();
-  });
-
-  it('tolerates blocked storage', () => {
-    expect(() => {
-      rememberSignInReturn(blockedStorage, DELETE_PROFILE_HREF);
-    }).not.toThrow();
-    expect(takeSignInReturn(blockedStorage)).toBeNull();
-  });
+it('points at the delete profile page', () => {
+  expect(DELETE_PROFILE_HREF).toBe('/?page=delete-profile');
 });
 
-=== 1170 web/src/account-deletion-link.ts
-import { PRODUCT_NAME } from './product';
-import { parseAppRoute, type AppRoute } from './routes';
-
+=== 219 web/src/account-deletion-link.ts
 export const DELETE_PROFILE_PAGE = 'delete-profile';
 
 /** The public account deletion link for app store listings; it works without the mobile app. */
 export const DELETE_PROFILE_HREF = `/?page=${DELETE_PROFILE_PAGE}`;
-
-const RETURN_ROUTE_KEY = `${PRODUCT_NAME}.return-route`;
-
-type PageStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-
-/** Remembers a route across the sign-in redirect, which always returns to `/`. */
-export function rememberSignInReturn(storage: () => PageStorage, route: AppRoute): void {
-  try {
-    storage().setItem(RETURN_ROUTE_KEY, route);
-  } catch {
-    // Blocked storage only costs the return trip: the user lands on the home page signed in.
-    return;
-  }
-}
-
-/** The route sign-in started on, if it is one of the app's. Clears it either way. */
-export function takeSignInReturn(storage: () => PageStorage): AppRoute | null {
-  try {
-    const target = storage();
-    const route = target.getItem(RETURN_ROUTE_KEY);
-    target.removeItem(RETURN_ROUTE_KEY);
-    return parseAppRoute(route);
-  } catch {
-    return null;
-  }
-}
 
 === 1348 web/src/analytics.ts
 import { AnalyticsClient, NoopTransport } from '@baukit/analytics-core';
@@ -19401,8 +19358,8 @@ function isCurrentUser(value: unknown): value is CurrentUser {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['subject'] === 'string';
 }
 
-=== 887 web/src/app-hooks.ts
-import { useEffect, useState } from 'react';
+=== 945 web/src/app-hooks.ts
+import { useCallback, useEffect, useState } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
 
 import { analytics } from './analytics';
@@ -19423,12 +19380,10 @@ export function useItemsViewedEvent(
 /** `window.location.search`, refreshed when the navigation shell reports a location change. */
 export function useLocationSearch(): readonly [string, () => void] {
   const [search, setSearch] = useState(window.location.search);
-  return [
-    search,
-    () => {
-      setSearch(window.location.search);
-    },
-  ];
+  const refreshSearch = useCallback((): void => {
+    setSearch(window.location.search);
+  }, []);
+  return [search, refreshSearch];
 }
 
 === 1228 web/src/app-link.test.tsx
@@ -20960,15 +20915,15 @@ function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null 
   );
 }
 
-=== 484 web/src/routes.test.ts
+=== 514 web/src/routes.test.ts
 import { expect, it } from 'vitest';
 
-import { parseAppRoute } from './routes';
+import { parseSignInReturn } from './routes';
 
-it.each(['/', '/?page=delete-profile', '/?page=settings', '/#items-title'])(
-  'opens the page %s',
+it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
+  'opens the page %s after the sign-in',
   (route) => {
-    expect(parseAppRoute(route)).toBe(route);
+    expect(parseSignInReturn(route)).toBe(route);
   },
 );
 
@@ -20981,11 +20936,11 @@ it.each([
   '/missing',
   null,
 ])('opens nothing for %s', (value) => {
-  expect(parseAppRoute(value)).toBeNull();
+  expect(parseSignInReturn(value)).toBeNull();
 });
 
-=== 539 web/src/routes.ts
-import { createRouteGuard, type RouteOf } from '@baukit/navigation';
+=== 881 web/src/routes.ts
+import { createRouteGuard, type RouteOf, type RouteQuery } from '@baukit/navigation';
 
 /** Every static page. Links outside this list do not compile, and `qa-smoke` opens each one. */
 export const STATIC_ROUTES = ['/'] as const;
@@ -20993,8 +20948,17 @@ export const STATIC_ROUTES = ['/'] as const;
 /** A link inside this app. Every page is `/` with a query or a hash. */
 export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
 
-/** The only way to turn a notification's route or a sign-in return path into a link. */
-export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGuard(STATIC_ROUTES);
+/**
+ * The query parameters that a page keeps across the sign-in. All others are dropped. Never name one
+ * that holds a secret, because `sessionStorage` keeps it until the sign-in ends.
+ */
+const SIGN_IN_QUERY: RouteQuery<(typeof STATIC_ROUTES)[number]> = { '/': ['page', 'item'] };
+
+/** The page to open after the sign-in, with only the parameters in `SIGN_IN_QUERY`. */
+export const parseSignInReturn: (value: unknown) => AppRoute | null = createRouteGuard(
+  STATIC_ROUTES,
+  { keepQuery: SIGN_IN_QUERY },
+);
 
 === 3250 web/src/runtime-config.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21753,6 +21717,70 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
       inBrowser() ? client().subscribeSessionExpired(listener) : () => undefined,
     clearSession: (options) => {
       client().clearSession(options);
+    },
+  };
+}
+
+=== 2319 web/src/sign-in-return.ts
+import { useEffect, useRef } from 'react';
+import { createSignInReturn } from '@baukit/navigation';
+
+import type { AuthSession } from './auth-session';
+import { PRODUCT_NAME } from './product';
+import { parseSignInReturn, type AppRoute } from './routes';
+
+const START_PAGE = '/';
+
+const signInReturn = createSignInReturn({
+  key: `${PRODUCT_NAME}.return-route`,
+  storage: () => window.sessionStorage,
+  parse: parseSignInReturn,
+});
+
+const currentPage = (): string =>
+  `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+/** The page of a session that ended on purpose. The next account does not return to it. */
+function useLeftPage(session: AuthSession): () => string | undefined {
+  const { authenticated, sessionExpiredReason } = session;
+  const wasAuthenticated = useRef(false);
+  const left = useRef<string>(undefined);
+  useEffect(() => {
+    if (wasAuthenticated.current && !authenticated) {
+      left.current = sessionExpiredReason === 'refresh_rejected' ? undefined : currentPage();
+    }
+    wasAuthenticated.current = authenticated;
+  }, [authenticated, sessionExpiredReason]);
+  return () => left.current;
+}
+
+interface ReturningSession extends Omit<AuthSession, 'signIn'> {
+  /** Returns to the current page after the sign-in, or to the given one. */
+  readonly signIn: (returnTo?: AppRoute) => Promise<void>;
+}
+
+/** Opens the page of a sign-in again, because the provider always sends the browser to the start page. */
+export function useSignInReturn(
+  session: AuthSession,
+  refreshSearch: () => void,
+): ReturningSession {
+  const { authenticated, finishingSignIn } = session;
+  const leftPage = useLeftPage(session);
+  const cameFromProvider = useRef(finishingSignIn);
+  useEffect(() => {
+    if (finishingSignIn || !(authenticated || cameFromProvider.current)) return;
+    cameFromProvider.current = false;
+    const route = signInReturn.take();
+    if (route === null || parseSignInReturn(currentPage()) !== START_PAGE) return;
+    window.history.replaceState(null, '', route);
+    refreshSearch();
+  }, [authenticated, finishingSignIn, refreshSearch]);
+  return {
+    ...session,
+    signIn: (returnTo) => {
+      const page = currentPage();
+      signInReturn.remember(returnTo ?? (page === leftPage() ? null : page));
+      return session.signIn();
     },
   };
 }

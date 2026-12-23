@@ -5404,6 +5404,71 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
+=== 1920 mobile/src/api-base-url.test.ts
+const mockExtra: { apiBaseUrl?: string } = {};
+jest.mock('expo-constants', () => ({ expoConfig: { extra: mockExtra } }));
+
+const ORIGIN = 'https://app.example.test';
+const DEVELOPMENT_API = 'http://localhost:8080';
+
+function loadApiBaseUrl(build: {
+  readonly os: 'android' | 'web';
+  readonly development: boolean;
+  readonly configured?: string;
+}): string {
+  Object.defineProperty(globalThis, '__DEV__', { configurable: true, value: build.development });
+  if (build.configured !== undefined) mockExtra.apiBaseUrl = build.configured;
+  let loaded = '';
+  jest.isolateModules(() => {
+    const native = jest.requireActual<typeof import('react-native')>('react-native');
+    jest.replaceProperty(native.Platform, 'OS', build.os);
+    loaded = jest.requireActual<typeof import('./api-base-url')>('./api-base-url').apiBaseUrl;
+  });
+  return loaded;
+}
+
+beforeEach(() => {
+  delete mockExtra.apiBaseUrl;
+  Object.defineProperty(window, 'location', { configurable: true, value: { origin: ORIGIN } });
+});
+afterAll(() => {
+  Object.defineProperty(globalThis, '__DEV__', { configurable: true, value: true });
+});
+
+it.each(['web', 'android'] as const)('takes the configured API on %s', (os) => {
+  const configured = 'https://api.example.test';
+  expect(loadApiBaseUrl({ os, development: false, configured })).toBe(configured);
+});
+
+it.each(['web', 'android'] as const)('takes the local API in development on %s', (os) => {
+  expect(loadApiBaseUrl({ os, development: true })).toBe(DEVELOPMENT_API);
+});
+
+it('has no API in a native production build without a configured one', () => {
+  expect(loadApiBaseUrl({ os: 'android', development: false })).toBe('');
+});
+
+it.each([undefined, ''])('takes its own origin in a web export with the API %p', (configured) => {
+  const build = { os: 'web', development: false } as const;
+  expect(loadApiBaseUrl(configured === undefined ? build : { ...build, configured })).toBe(ORIGIN);
+});
+
+=== 654 mobile/src/api-base-url.ts
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
+const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
+const buildBaseUrl =
+  typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
+
+/**
+ * The API of this build. Development falls back to the local API, and a web export to its own origin.
+ * A native production build without `EXPO_PUBLIC_API_URL` has no API and fails when it starts.
+ */
+export const apiBaseUrl: string =
+  buildBaseUrl === '' && Platform.OS === 'web' ? window.location.origin : buildBaseUrl;
+
 === 515 mobile/src/api-status.ts
 import { useSyncExternalStore } from 'react';
 
@@ -5421,13 +5486,13 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 1888 mobile/src/api.ts
-import Constants from 'expo-constants';
+=== 1672 mobile/src/api.ts
 import * as Network from 'expo-network';
 import { OriginCooldown, createApiRuntime, trackNetworkConnectivity } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
 
+import { apiBaseUrl } from './api-base-url';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { createAppTelemetry } from './telemetry';
 
@@ -5435,10 +5500,6 @@ export interface Item {
   readonly id: string;
   readonly name: string;
 }
-
-const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
-const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
-const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
 /** One cooldown for every runtime that calls this API, so a `Retry-After` seen by one holds for all. */
 export const apiCooldown = new OriginCooldown(
@@ -5449,10 +5510,10 @@ const connectivity = trackNetworkConnectivity(Network, () => {
   apiCooldown.reconnected();
 });
 
-export const telemetry = createAppTelemetry(baseUrl);
+export const telemetry = createAppTelemetry(apiBaseUrl);
 
 const api = createApiRuntime({
-  baseUrl,
+  baseUrl: apiBaseUrl,
   traceparentProvider: telemetry.traceparentProvider,
   cooldown: apiCooldown,
   environment: __DEV__ ? 'development' : 'production',
