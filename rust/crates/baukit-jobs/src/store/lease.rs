@@ -3,7 +3,7 @@ use std::time::Duration;
 use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, Postgres, Row as _, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use super::PostgresJobStore;
@@ -54,7 +54,7 @@ pub(super) async fn heartbeat_on(
 }
 
 pub(super) async fn release_on(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     key: LeaseKey<'_>,
     run_after: Timestamp,
     reason: ReleaseReason,
@@ -79,7 +79,7 @@ pub(super) async fn release_on(
     .bind(reason.consumes_attempt())
     .bind(reason.counts_deferral())
     .bind(key.attempt)
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await
     .map_err(StoreError::database)?;
     status

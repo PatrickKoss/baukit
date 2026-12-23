@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection as _, PgConnection, PgPool, Postgres, Transaction};
 
 use crate::{SelectedTraceSink, TraceError, TraceRecord};
 
@@ -148,13 +148,13 @@ impl DatabaseTrace {
 /// The transaction a single-statement write runs in, so its trace line
 /// commits with it.
 #[derive(Debug)]
-pub struct TraceTx(Transaction<'static, Postgres>);
+pub struct TraceTx<'c>(Transaction<'c, Postgres>);
 
-impl TraceTx {
+impl<'c> TraceTx<'c> {
     /// # Errors
-    /// [`TraceError::Database`] when no connection is available.
-    pub async fn begin(pool: &PgPool) -> Result<Self, TraceError> {
-        Ok(Self(pool.begin().await?))
+    /// [`TraceError::Database`] when the transaction does not begin.
+    pub async fn begin(connection: &'c mut PgConnection) -> Result<Self, TraceError> {
+        Ok(Self(connection.begin().await?))
     }
 
     pub fn conn(&mut self) -> &mut PgConnection {

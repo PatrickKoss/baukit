@@ -54,9 +54,9 @@ impl TraceSeq {
 
 /// The transaction a single-statement write runs in, so its trace line
 /// commits with it.
-pub(in crate::store) struct TraceTx(database::TraceTx);
+pub(in crate::store) struct TraceTx<'c>(database::TraceTx<'c>);
 
-impl TraceTx {
+impl TraceTx<'_> {
     pub(in crate::store) fn conn(&mut self) -> &mut PgConnection {
         self.0.conn()
     }
@@ -132,8 +132,11 @@ impl Tracer {
         }
     }
 
-    pub(in crate::store) async fn begin(&self, pool: &PgPool) -> Result<TraceTx, StoreError> {
-        database::TraceTx::begin(pool)
+    pub(in crate::store) async fn begin<'c>(
+        &self,
+        connection: &'c mut PgConnection,
+    ) -> Result<TraceTx<'c>, StoreError> {
+        database::TraceTx::begin(connection)
             .await
             .map(TraceTx)
             .map_err(store_error)
