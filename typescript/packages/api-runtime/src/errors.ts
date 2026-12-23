@@ -36,7 +36,7 @@ export class ApiError<Code extends string = string> extends Error {
 
 /**
  * A transport failure where no HTTP response was available (including CORS failures), or a 401 whose
- * credentials could not be renewed because `onUnauthorized` rejected.
+ * credentials could not be renewed because `onUnauthorized` rejected, or `tokenProvider` did for the replay.
  */
 export class NetworkError extends Error {
   readonly kind = 'network' as const;

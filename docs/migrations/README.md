@@ -225,8 +225,9 @@ crates and packages your product uses.
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
 29. Web and mobile apps with sign-in, and every client that passes `onUnauthorized` to `createApiFetch`: when the token
-    renewal fails, the call now rejects with a `NetworkError` whose `cause` is the error of the hook. Before, it rejected
-    with the 401, as if the server had refused the session.
+    renewal fails, the call now rejects with a `NetworkError` whose `cause` is the error of the hook, or of
+    `tokenProvider` when that rejects for the replay. Before, it rejected with the 401, as if the server had refused the
+    session.
     - Delete code of your own that remembered such a failure to tell it from a refusal.
     - A hook of your own that throws to say that the session is over has to return `'handled'`. The caller then gets the
       401 as before.

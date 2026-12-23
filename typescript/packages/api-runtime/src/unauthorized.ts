@@ -11,7 +11,7 @@ export async function notifyObserver(notify: () => void | Promise<void>): Promis
   }
 }
 
-/** `onUnauthorized` could not renew the credentials. The runtime does not send the request again. */
+/** `onUnauthorized` or `tokenProvider` could not renew the credentials. The runtime does not send the request again. */
 export class RenewalError extends NetworkError {
   constructor(requestId: string, cause: unknown) {
     super('API credentials could not be renewed', requestId, cause);
