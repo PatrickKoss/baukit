@@ -261,6 +261,7 @@ def wait_on_the_clock(process, timeout=None):
     return process.returncode
 
 
+os.environ["FAKE_STEP"] = str(os.getpid())
 time.monotonic = clock.monotonic
 select.select = select_on_the_clock
 subprocess.Popen.wait = wait_on_the_clock
@@ -450,11 +451,27 @@ def record(call):
         calls.write(call + "\\n")
 
 
+clock = Path(os.environ["FAKE_CLOCK"])
+stops = []
+
+
 def stopped(*_):
     record("unmutated tests stopped")
     if not plan.get("unmutated_ignores_stop"):
         sys.exit(100)
-    Path(os.environ["FAKE_CLOCK"]).write_text("2000")
+    stops.append(True)
+
+
+def let_the_grace_period_end():
+    clock.write_text(str(int(clock.read_text()) + 1000))
+
+
+def step_runs():
+    try:
+        os.kill(int(os.environ["FAKE_STEP"]), 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 if plan.get("unmutated_hangs"):
@@ -462,11 +479,12 @@ if plan.get("unmutated_hangs"):
     if plan["unmutated_hangs"] == "in time":
         record("unmutated tests hang")
     else:
-        Path(os.environ["FAKE_CLOCK"]).write_text("1000")
-    parent = os.getppid()
-    while os.getppid() == parent:
+        clock.write_text("1000")
+    while step_runs():
         time.sleep(0.05)
-    record("unmutated tests orphaned")
+        if stops:
+            let_the_grace_period_end()
+    sys.exit("the step is gone")
 if plan.get("unmutated_build_fails"):
     sys.exit(101)
 unstable = plan.get("fail_on_the_fifth_run" if alone else "fail_next_to_others", [])
