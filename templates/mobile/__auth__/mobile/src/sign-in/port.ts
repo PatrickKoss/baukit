@@ -55,6 +55,13 @@ export interface SignInClient {
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
+  /**
+   * Tells that another tab signed in another account. The session of the one before is over then.
+   * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
+   */
+  readonly subscribeNextAccount?: (
+    listener: (restore: SignInClient['initialize']) => void,
+  ) => () => void;
   readonly accessToken: (options?: {
     readonly forceRefresh?: boolean;
   }) => Promise<string | undefined>;

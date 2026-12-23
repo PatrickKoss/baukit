@@ -150,6 +150,7 @@ export type SignOutOutcome = SignOutResult & { readonly anotherSignedIn?: true }
 export interface ProductAuth {
   readonly accessToken?: string;
   readonly subject?: string;
+  /** False until the session is restored, and again while the web build loads the account of another tab. */
   readonly ready: boolean;
   /** True while the web build finishes a sign-in, which can take over a minute. */
   readonly finishingSignIn?: boolean;
@@ -158,8 +159,9 @@ export interface ProductAuth {
   /** True after a sign-in of the web build stopped. The account from before stays signed in. */
   readonly signInStopped?: boolean;
   /**
-   * True while the browser remembers an account that the provider could not confirm yet. `ready` stays
-   * false and there is no session. The app asks again by itself.
+   * True while the browser remembers an account that the provider could not confirm yet, also after
+   * another tab signed in another account. `ready` is false and there is no session. The app asks
+   * again by itself.
    */
   readonly sessionUnavailable?: boolean;
   /** Asks the provider at once for the session that `sessionUnavailable` tells about. */
@@ -239,7 +241,7 @@ function useClientSession(): ClientSessionState {
   const [isUnconfirmed, setUnconfirmed] = useState(false);
   const start = useRef<SessionStart>(undefined);
   const retrySession = useCallback(() => start.current?.retry(), []);
-  const [hasCallback] = useState(() => authClient.hasCallback?.() === true);
+  const [hasCallback, setHasCallback] = useState(() => authClient.hasCallback?.() === true);
   const [opensRegistration] = useState(
     () => hasCallback && authClient.opensRegistration?.() === true,
   );
@@ -276,6 +278,12 @@ function useClientSession(): ClientSessionState {
       onFailed: (cause) => {
         setNotice(withError(cause));
         setReady(true);
+      },
+      onNextAccount: () => {
+        setNotice({});
+        setHasCallback(false);
+        setUnconfirmed(false);
+        setReady(false);
       },
     });
     start.current = running;

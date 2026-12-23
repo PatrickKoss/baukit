@@ -14,6 +14,11 @@
   it is enabled again. Until then the container holds it, and a container without a `tabindex` gets
   `tabindex="-1"`.
 - `useRovingMenu` moves focus off a removed item before the overlay around it reacts.
+- Two `announce()` calls in a row both reach the screen reader. Before, the second one replaced the first in
+  the live region of the web, and on iOS it interrupted the first. On the web each message is an element of
+  its own that is removed after 7 seconds, and the region has `aria-atomic="false"`. Native calls
+  `announceForAccessibilityWithOptions` with `queue: true`, and `announceForAccessibility` for
+  `assertive: true`. Change the mock in tests of your own.
 
 ## 0.51.4
 
