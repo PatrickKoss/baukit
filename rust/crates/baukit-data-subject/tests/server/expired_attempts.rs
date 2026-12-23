@@ -2,7 +2,8 @@
 use super::*;
 
 use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobHandler as _, JobLease, JobStore as _, StoreError,
+    ClaimedJob, JobCancellation, JobError, JobHandler as _, JobLease, JobStore as _, NewJob,
+    StoreError,
 };
 use fixture::Product;
 use tokio::task::JoinHandle;
@@ -58,6 +59,29 @@ async fn a_claim_fails_the_operation_once_the_expired_attempt_has_let_go_of_it()
     assert!(expired.claim_after_the_lease().await??.is_none());
     assert_eq!(expired.operation_status().await?, "failed");
     assert_eq!(expired.job_status().await?, "failed");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_expired_job_without_a_valid_operation_id_does_not_stop_the_claims() -> TestResult {
+    let f = Fixture::new(false).await?;
+    let jobs = PostgresJobStore::new(f.pool.clone());
+    let broken = NewJob::new(EXPORT_JOB_TYPE, json!({"operationId": "not-a-uuid"}), 1);
+    let broken = jobs.enqueue(broken).await?.job.id;
+    let now = Timestamp::now();
+    assert!(
+        jobs.claim("worker-a", &[EXPORT_JOB_TYPE], now, LEASE)
+            .await?
+            .is_some()
+    );
+    let next = jobs.enqueue(NewJob::new("other", json!({}), 1)).await?.job;
+    let claimed = jobs
+        .claim("worker-b", &["other"], now + LEASE, LEASE)
+        .await?
+        .ok_or("the other job was not claimed")?;
+    assert_eq!(claimed.id, next.id);
+    assert_eq!(job_status(&f, broken).await?, "failed");
     Ok(())
 }
 
@@ -146,9 +170,13 @@ impl Expired {
     }
 
     async fn job_status(&self) -> Result<String, sqlx::Error> {
-        sqlx::query_scalar("SELECT status FROM job_outbox WHERE id = $1")
-            .bind(self.job.id)
-            .fetch_one(&self.f.pool)
-            .await
+        job_status(&self.f, self.job.id).await
     }
+}
+
+async fn job_status<X>(f: &Fixture<X>, id: Uuid) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT status FROM job_outbox WHERE id = $1")
+        .bind(id)
+        .fetch_one(&f.pool)
+        .await
 }

@@ -21,6 +21,10 @@ pub const POSTGRES_MIGRATION_SQL: &str = include_str!("../../migrations/0001_dat
 /// Apply after [`POSTGRES_MIGRATION_SQL`] to enable export storage.
 pub const POSTGRES_EXPORTS_MIGRATION_SQL: &str =
     include_str!("../../migrations/0002_data_subject_exports.sql");
+/// Apply after [`POSTGRES_EXPORTS_MIGRATION_SQL`]. A claim that ends an expired job no longer waits
+/// for the attempt that still works on its operation.
+pub const POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0004_data_subject_expired_attempt.sql");
 /// Durable job kind for export execution.
 pub const EXPORT_JOB_TYPE: &str = "data-subject.export";
 /// Durable job kind for erasure execution.
