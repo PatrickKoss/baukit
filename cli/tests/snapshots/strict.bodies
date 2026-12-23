@@ -2117,20 +2117,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.51.3"
-baukit-config = "0.51.3"
-baukit-egress = "0.51.3"
-baukit-flags = "0.51.3"
-baukit-http = "0.51.3"
-baukit-openapi = "0.51.3"
-baukit-ops = "0.51.3"
-baukit-ratelimit = "0.51.3"
-baukit-runtime = "0.51.3"
-baukit-sim = "0.51.3"
-baukit-sync = "0.51.3"
-baukit-telemetry = "0.51.3"
-baukit-test = "0.51.3"
-baukit-trace = "0.51.3"
+baukit-core = "0.51.4"
+baukit-config = "0.51.4"
+baukit-egress = "0.51.4"
+baukit-flags = "0.51.4"
+baukit-http = "0.51.4"
+baukit-openapi = "0.51.4"
+baukit-ops = "0.51.4"
+baukit-ratelimit = "0.51.4"
+baukit-runtime = "0.51.4"
+baukit-sim = "0.51.4"
+baukit-sync = "0.51.4"
+baukit-telemetry = "0.51.4"
+baukit-test = "0.51.4"
+baukit-trace = "0.51.4"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2251,13 +2251,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2266,7 +2266,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -4380,7 +4380,7 @@ runbooks = "docs/runbooks"
 
 === 1862 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -4446,7 +4446,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4475,7 +4475,7 @@ rpo = "15m"
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 2879 data-inventory.toml
+=== 3530 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -4489,6 +4489,21 @@ data_subjects = "people using snapshot-app"
 [purposes.service]
 description = "Store and return the items a user saves."
 store = "app-functionality"
+
+[purposes.diagnostics]
+description = "Find and fix errors in the app."
+store = "diagnostics"
+
+# `linked` is true because the access log keeps the client address and time for as long as the report.
+# Write false only when no log or table you keep can lead from a report to the person who sent it.
+[reports.client-errors]
+purpose = "diagnostics"
+description = "The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server."
+data = ["crash", "diagnostics"]
+linked = true
+optional = false
+retention = "14 days in the server logs"
+legal_basis = "Art. 6(1)(f) GDPR"
 
 [tables.items]
 purpose = "service"
@@ -4564,7 +4579,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.51.3
+    tag: v0.51.4
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5150,12 +5165,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5504,7 +5519,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6242,7 +6257,7 @@ export default (context: ConfigContext): ExpoConfig =>
     ? baseConfig(context)
     : withBuildVariant(baseConfig(context), buildVariant, {});
 
-=== 963 mobile/docs/store-checklist.md
+=== 1099 mobile/docs/store-checklist.md
 # Store checklist
 
 Work through this list before the first App Store or Google Play submission and again when
@@ -6264,6 +6279,8 @@ Work through this list before the first App Store or Google Play submission and 
 ## Both stores
 
 - [ ] `data-inventory.toml` has no `example.com` value left.
+- [ ] `[reports.client-errors].linked` in `data-inventory.toml` is `true`, or no log or table can lead from a
+      report to a person.
 - [ ] `[store].tracking` is true if an SDK tracks users across apps.
 - [ ] The listing has a privacy policy URL, an age rating and screenshots.
 
@@ -6408,22 +6425,22 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.3",
-    "@baukit/analytics-core": "0.51.3",
-    "@baukit/api-runtime": "0.51.3",
-    "@baukit/data-contracts": "0.51.3",
-    "@baukit/navigation": "0.51.3",
-    "@baukit/ui-tokens": "0.51.3",
-    "@baukit/data-contracts-expo-sqlite": "0.51.3",
-    "@baukit/localization-core": "0.51.3",
-    "@baukit/preferences-core": "0.51.3",
-    "@baukit/analytics-posthog-native": "0.51.3",
-    "@baukit/purchases-core": "0.51.3",
-    "@baukit/purchases-revenuecat": "0.51.3",
-    "@baukit/telemetry-native": "0.51.3",
-    "@baukit/async": "0.51.3",
-    "@baukit/type-guards": "0.51.3",
-    "@baukit/flags-core": "0.51.3",
+    "@baukit/a11y-core": "0.51.4",
+    "@baukit/analytics-core": "0.51.4",
+    "@baukit/api-runtime": "0.51.4",
+    "@baukit/data-contracts": "0.51.4",
+    "@baukit/navigation": "0.51.4",
+    "@baukit/ui-tokens": "0.51.4",
+    "@baukit/data-contracts-expo-sqlite": "0.51.4",
+    "@baukit/localization-core": "0.51.4",
+    "@baukit/preferences-core": "0.51.4",
+    "@baukit/analytics-posthog-native": "0.51.4",
+    "@baukit/purchases-core": "0.51.4",
+    "@baukit/purchases-revenuecat": "0.51.4",
+    "@baukit/telemetry-native": "0.51.4",
+    "@baukit/async": "0.51.4",
+    "@baukit/type-guards": "0.51.4",
+    "@baukit/flags-core": "0.51.4",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -6447,8 +6464,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.3",
-    "@baukit/eslint-config": "0.51.3",
+    "@baukit/csp": "0.51.4",
+    "@baukit/eslint-config": "0.51.4",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -6648,7 +6665,7 @@ peerDependencyRules:
     'eslint-plugin-jsx-a11y>eslint': '10'
     'eslint-plugin-react-native-a11y>eslint': '10'
 
-=== 1141 mobile/privacy-manifest.json
+=== 1753 mobile/privacy-manifest.json
 {
   "NSPrivacyAccessedAPITypes": [
     {
@@ -6682,6 +6699,22 @@ peerDependencyRules:
   "NSPrivacyCollectedDataTypes": [
     {
       "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherUserContent",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    },
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    },
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
       "NSPrivacyCollectedDataTypeLinked": true,
       "NSPrivacyCollectedDataTypePurposes": [
         "NSPrivacyCollectedDataTypePurposeAppFunctionality"
@@ -7470,14 +7503,15 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 2692 mobile/scripts/qa/android-session.py
+=== 2913 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
 Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
 
 SESSION_FILE holds the pid of the session, which owns the device leases and the host lock.
 PIDS_FILE holds the processes in charge of the emulators: the script that starts or stops them, and
-in between the emulators themselves. Removes SESSION_FILE and exits 0 once the user is gone:
+in between the emulators themselves. The word "command" before the script's pid says that it still
+starts or stops them, which is no idle time. Removes SESSION_FILE and exits 0 once the user is gone:
 
 - the terminal of the start closed, or without a terminal, no QA command touched SESSION_FILE for
   IDLE_SECONDS
@@ -7496,6 +7530,7 @@ from pathlib import Path
 SUPERSEDED = 1
 USAGE_ERROR = 2
 ARGUMENTS = 3
+COMMAND = "command"
 POLL_SECONDS = 0.5
 
 
@@ -7525,12 +7560,15 @@ def terminal_shell() -> int | None:
 
 
 def user_gone(session: Session) -> bool:
-    pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
+    in_charge = session.pids.read_text(encoding="utf-8").split()
+    pids = [int(pid) for pid in in_charge if pid != COMMAND]
     running = running_processes()
     if pids and running.isdisjoint(pids):
         return True
     if session.terminal_shell is not None:
         return session.terminal_shell not in running
+    if COMMAND in in_charge:
+        return False
     return time.time() - session.file.stat().st_mtime > session.idle_seconds
 
 
@@ -11188,7 +11226,7 @@ echo "migration immutability tests: passed"
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.51.3
+version=v0.51.4
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -12687,7 +12725,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -12997,6 +13035,83 @@ describe('module preloads', () => {
     expect(scripts).not.toContain('__vite__mapDeps');
   });
 });
+
+=== 2667 web/e2e/explore/dialogs.ts
+import type { QaDialogException } from '../qa.config.ts';
+
+export interface OpenDialog {
+  readonly testId: string | null;
+  readonly name: string | null;
+  readonly hasFocus: boolean;
+  /** A button is visible, enabled and in the tab order. */
+  readonly hasUsableButton: boolean;
+}
+
+/** An entry without a reason excuses nothing. */
+function isExcused(dialog: OpenDialog, exceptions: readonly QaDialogException[]): boolean {
+  return exceptions.some(
+    (entry) =>
+      entry.reason.trim() !== '' &&
+      ('testId' in entry ? entry.testId === dialog.testId : entry.name === dialog.name),
+  );
+}
+
+/** The open dialogs that Escape has to close. */
+export function strictDialogs(
+  dialogs: readonly OpenDialog[],
+  exceptions: readonly QaDialogException[],
+): OpenDialog[] {
+  return dialogs.filter((dialog) => !isExcused(dialog, exceptions));
+}
+
+/** While a listed dialog has the focus, Escape goes to it and not to a dialog below it. */
+export function escapeIsExcused(
+  dialogs: readonly OpenDialog[],
+  exceptions: readonly QaDialogException[],
+): boolean {
+  return dialogs.some((dialog) => dialog.hasFocus && isExcused(dialog, exceptions));
+}
+
+/** The listed dialogs that leave a keyboard user without a way to answer. */
+export function dialogsWithoutAnswer(
+  dialogs: readonly OpenDialog[],
+  exceptions: readonly QaDialogException[],
+): OpenDialog[] {
+  return dialogs.filter((dialog) => isExcused(dialog, exceptions) && !dialog.hasUsableButton);
+}
+
+const BUTTONS =
+  'button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]';
+
+export function hasUsableButton(dialog: Element): boolean {
+  return [...dialog.querySelectorAll<HTMLElement>(BUTTONS)].some(
+    (button) =>
+      button.checkVisibility({ visibilityProperty: true }) &&
+      button.tabIndex >= 0 &&
+      !button.matches(':disabled, [aria-disabled="true"]') &&
+      button.closest('[inert], [aria-hidden="true"]') === null,
+  );
+}
+
+const QUOTES = ["'", '"', '`', '/'];
+
+/** What is wrong with the entries, given the source text of the product's tests. */
+export function exceptionProblems(
+  exceptions: readonly QaDialogException[],
+  testSources: readonly string[],
+): string[] {
+  return exceptions.flatMap((entry) => {
+    const label = 'testId' in entry ? entry.testId : entry.name;
+    if (label.trim() === '') return ['an entry has an empty testId or name'];
+    const isNamed = testSources.some((source) =>
+      QUOTES.some((quote) => source.includes(`${quote}${label}${quote}`)),
+    );
+    return [
+      ...(entry.reason.trim() === '' ? [`"${label}" has no reason`] : []),
+      ...(isNamed ? [] : [`no test names "${label}"`]),
+    ];
+  });
+}
 
 === 454 web/e2e/explore/spec.ts
 import { englishCatalog } from '../../src/localization/en.ts';
@@ -14349,23 +14464,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.3",
-    "@baukit/analytics-core": "0.51.3",
-    "@baukit/api-runtime": "0.51.3",
-    "@baukit/data-contracts": "0.51.3",
-    "@baukit/navigation": "0.51.3",
-    "@baukit/ui-tokens": "0.51.3",
-    "@baukit/preferences-core": "0.51.3",
-    "@baukit/telemetry-web": "0.51.3",
-    "@baukit/type-guards": "0.51.3",
-    "@baukit/flags-core": "0.51.3",
+    "@baukit/a11y-core": "0.51.4",
+    "@baukit/analytics-core": "0.51.4",
+    "@baukit/api-runtime": "0.51.4",
+    "@baukit/data-contracts": "0.51.4",
+    "@baukit/navigation": "0.51.4",
+    "@baukit/ui-tokens": "0.51.4",
+    "@baukit/preferences-core": "0.51.4",
+    "@baukit/telemetry-web": "0.51.4",
+    "@baukit/type-guards": "0.51.4",
+    "@baukit/flags-core": "0.51.4",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.3",
-    "@baukit/eslint-config": "0.51.3",
+    "@baukit/csp": "0.51.4",
+    "@baukit/eslint-config": "0.51.4",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.0",

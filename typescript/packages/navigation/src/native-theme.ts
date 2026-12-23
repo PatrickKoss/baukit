@@ -18,6 +18,7 @@ export interface NavigationTypography {
   readonly barFontSize?: number;
   readonly subtitleFontSize?: number;
   readonly fontWeight?: TextStyle['fontWeight'];
+  /** Defaults to 700 in the system font and to `fontWeight` in a font family of the app. */
   readonly activeFontWeight?: TextStyle['fontWeight'];
   readonly lineHeight?: number;
   readonly letterSpacing?: number;
@@ -77,7 +78,10 @@ function fontSize(typography: NavigationTypography, bar: boolean): number {
 }
 
 function fontWeight(typography: NavigationTypography, selected: boolean): TextStyle['fontWeight'] {
-  return selected ? (typography.activeFontWeight ?? '700') : (typography.fontWeight ?? '400');
+  const weight = typography.fontWeight ?? '400';
+  if (!selected) return weight;
+  const systemFont = fontFamily(typography, selected) === undefined;
+  return typography.activeFontWeight ?? (systemFont ? '700' : weight);
 }
 
 export function textStyle(theme: NavigationTheme, selected = false, bar = false): TextStyle {

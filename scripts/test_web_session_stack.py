@@ -230,7 +230,8 @@ class WebSessionStackTest(unittest.TestCase):
                         STACK.run(Path("/repo/fixture"), Path("/repo"))
                 commands = [call.args[0] for call in mocked.call_args_list]
                 self.assertEqual(commands[-1][-2:], ["down", "--volumes"])
-                self.assertTrue(all("baukit-web-session-" in command[3] for command in commands))
+                projects = [command[command.index("--project-name") + 1] for command in commands]
+                self.assertTrue(all("baukit-web-session-" in project for project in projects))
 
     def test_keep_stack_info_hands_off_to_mcp_smoke_and_teardown_cleans_up(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

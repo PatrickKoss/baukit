@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 - The sign-in page stays readable when the app asks for another mode than the device has. `theme-preferences.js` set the class for the mode but not the page's `color-scheme`, so the title, labels and footer were white on white in light mode on a dark device. Copy the script.
 - The test theme `baukit-accessible-test` loads Keycloak's stylesheet again.
 - `scripts/test-keycloak-theme-patches.sh` starts each check in a process group of its own without job control, so it also works without a terminal, as in CI. Copy the script.

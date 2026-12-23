@@ -126,6 +126,8 @@ function nestedError(error: unknown): unknown {
 /**
  * Executes work against a transaction-scoped context. If the callback throws
  * or rejects, none of its writes become visible. Its return value is preserved.
+ * Await every call on the context: once the callback settles, the context
+ * accepts no new work.
  */
 export interface Transaction<TContext> {
   withTransaction<TResult>(

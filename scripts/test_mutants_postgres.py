@@ -26,6 +26,7 @@ COPIED = (
     "shared-postgres.sh",
     "nextest-postgres.sh",
     "own-session.sh",
+    "docker-retry.sh",
     "step_count.py",
     "rust-test-features.py",
 )

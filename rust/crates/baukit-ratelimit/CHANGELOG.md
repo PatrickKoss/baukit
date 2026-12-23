@@ -4,6 +4,8 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - Releasing an amount budget no longer returns units of other callers when the consume was allowed because the store failed, or was denied.

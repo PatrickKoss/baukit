@@ -200,6 +200,9 @@ importers:
 
   .:
     dependencies:
+      '@baukit/a11y-core':
+        specifier: file:../../typescript/packages/a11y-core
+        version: file:../../typescript/packages/a11y-core(react-native@0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       '@baukit/async':
         specifier: file:../../typescript/packages/async
         version: file:../../typescript/packages/async(react@19.2.3)
@@ -616,6 +619,16 @@ packages:
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
 
+  '@baukit/a11y-core@file:../../typescript/packages/a11y-core':
+    resolution: {directory: ../../typescript/packages/a11y-core, type: directory}
+    engines: {node: '>=24.0.0'}
+    peerDependencies:
+      react: ^19.2.0
+      react-native: ^0.86.3
+    peerDependenciesMeta:
+      react-native:
+        optional: true
+
   '@baukit/api-runtime@file:../../typescript/packages/api-runtime':
     resolution: {directory: ../../typescript/packages/api-runtime, type: directory}
     engines: {node: '>=24.0.0'}
@@ -633,7 +646,7 @@ packages:
     resolution: {directory: ../../typescript/packages/data-contracts-expo-sqlite, type: directory}
     engines: {node: '>=24.0.0'}
     peerDependencies:
-      '@baukit/data-contracts': ^0.51.3
+      '@baukit/data-contracts': ^0.51.4
       expo-sqlite: ^57.0.3
 
   '@baukit/data-contracts@file:../../typescript/packages/data-contracts':
@@ -653,13 +666,13 @@ packages:
     resolution: {directory: ../../typescript/packages/notifications-core, type: directory}
     engines: {node: '>=24.0.0'}
     peerDependencies:
-      '@baukit/localization-core': ^0.51.3
+      '@baukit/localization-core': ^0.51.4
 
   '@baukit/notifications-expo@file:../../typescript/packages/notifications-expo':
     resolution: {directory: ../../typescript/packages/notifications-expo, type: directory}
     engines: {node: '>=24.0.0'}
     peerDependencies:
-      '@baukit/notifications-core': ^0.51.3
+      '@baukit/notifications-core': ^0.51.4
       expo-notifications: ^57.0.21
 
   '@baukit/type-guards@file:../../typescript/packages/type-guards':
@@ -1525,6 +1538,7 @@ packages:
     resolution: {integrity: sha512-IbGSGrglkN55O1VhJT7CeCRchaFgPxUotC73jQ8/PB7LEob8r65dbDCV3aZeZUqIbVzslNHKcRjrrXdsNEp3WA==}
     hasBin: true
     peerDependencies:
+      '@expo/dom-webview': '*'
       '@expo/metro-runtime': '*'
       react: '*'
       react-dom: '*'
@@ -1532,6 +1546,8 @@ packages:
       react-native-web: '*'
       react-native-webview: '*'
     peerDependenciesMeta:
+      '@expo/dom-webview':
+        optional: true
       '@expo/metro-runtime':
         optional: true
       react-dom:
@@ -3090,6 +3106,12 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
+
+  '@baukit/a11y-core@file:../../typescript/packages/a11y-core(react-native@0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)':
+    dependencies:
+      react: 19.2.3
+    optionalDependencies:
+      react-native: 0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1)
 
   '@baukit/api-runtime@file:../../typescript/packages/api-runtime(react@19.2.3)':
     dependencies:

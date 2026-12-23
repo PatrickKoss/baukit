@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - A decimal with 16 or 17 digits keeps its exact value when it is read from a JSON request body. Before, a build without `baukit-test` could read it one step off.

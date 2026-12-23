@@ -29,6 +29,8 @@ The web template uses it in two places:
 
 Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` from `@baukit/a11y-core` to Expo Router's `useFocusEffect`.
 
+The mobile template has no text field, so it does not show how to handle the keyboard. When you add a page or a dialog with one, wrap its outermost `ScrollView` in `KeyboardAwareView` and spread `keyboardAwareScrollProps` onto it, both from `@baukit/a11y-core/native`. Otherwise the open keyboard covers fields and buttons, and people cannot scroll to them. A `Modal` needs its own `KeyboardAwareView`, and a dialog needs a `ScrollView`. The [package README](../../typescript/packages/a11y-core/README.md#fields-and-buttons-above-the-keyboard) has the code for each case.
+
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. Chromium logs every 4xx or 5xx response as a console error, so the smoke has no allowlist for them: stub each API call a page makes in `qaConfig.apiStubs`. An empty state the API answers with 404 fails the smoke, so either stub it with the empty success body or have the API answer it with 200 and an empty body. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
 The same suite fails each API call of a route, once with a 500 and once with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must bring the page back. `LoadFailure` in `src/app-panels.tsx` is the template's version. A page that loads nothing from the API, such as the settings page, sets `loadsNothing` with the reason in `e2e/qa.config.ts`. `qa-route-state` then holds every API call open and expects the settled page instead of a loading text.
@@ -54,8 +56,19 @@ These properties come with the template:
 | `noRawValues` | a text contains `undefined`, `NaN` or `[object Object]` |
 | `noTranslationKeys` | a text is a key of the translation catalog, such as `status.retry` |
 | `noHorizontalOverflow` | the page is wider than the window |
-| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape |
+| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape, unless `dialogsThatStayOpen` lists it |
+| `listedDialogsHaveAButton` | a dialog in `dialogsThatStayOpen` shows no enabled button in the tab order for 5 seconds |
 | `everyApiCallHasAStub` | the app calls an API path that `qa.config.ts` does not stub. The output names the method and the path |
+
+Some dialogs stay open on Escape on purpose, such as a question that a game cannot go on without. List them in `web/e2e/qa.config.ts`, by the `data-testid` of the dialog element or by its exact accessible name:
+
+```ts
+dialogsThatStayOpen: [
+  { testId: 'round-question', reason: 'The round cannot go on without an answer.' },
+],
+```
+
+Each entry needs a reason. An entry with a blank reason excuses nothing. Give the user a button in the dialog, because the exploration fails without one. A product test has to name each entry as a quoted text or a whole pattern, since the exploration reaches a dialog only by chance. The unit test `web/e2e/explore/dialogs.test.ts` fails for an entry without a reason and for one that no test under `web/src` or `web/e2e` names. Do not put such a dialog into `overlays`, because `qa-overlay-dismiss` closes every overlay with Escape. An unlisted dialog that opens a listed one on Escape, such as "Discard your changes?", still has to close itself, or needs an entry too.
 
 `spec.ts` belongs to the product. The other files of the directory belong to the template, and `baukit check template-files` fails when they change. Export your own properties and actions there. To drop a template property, export the ones you want by name instead of `*`:
 

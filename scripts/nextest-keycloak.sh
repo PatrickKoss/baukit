@@ -24,7 +24,7 @@ start_shared_keycloak() {
   if [ -n "${2:-}" ]; then
     shared_keycloak_container=$2
   fi
-  started=$(docker run --detach ${2:+--name "$2"} \
+  started=$(bash scripts/docker-retry.sh docker run --detach ${2:+--name "$2"} \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \

@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - `PostgresKeyRingStore` waits at most 5 seconds for the answer to a read of the keys and then closes the connection. Before, a connection that the network dropped could keep its place in the pool until the process restarted, and every other read of the ring waited for it. The steps of a rotation have no such limit yet.

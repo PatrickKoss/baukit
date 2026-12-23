@@ -1,9 +1,10 @@
 //! What a request with an old cookie finds that was held up while the browser used a newer one.
 
-use super::*;
-
-/// Between the polls of a request that waits.
-const POLL: Duration = Duration::from_millis(25);
+use super::{
+    super::erasure::waiting_in,
+    late_store::{eventually, pool_of},
+    *,
+};
 
 /// Lets time pass on the clocks of the instances. The first one shares its with the database.
 fn pass(sites: &[&Site<MemoryStore>], seconds: i64) {
@@ -210,35 +211,48 @@ async fn an_old_cookie_that_first_arrives_while_another_request_waits_ends_the_s
     Ok(())
 }
 
+/// Another instance whose pool has two connections.
+async fn narrow_peer(
+    site: &Site<PostgresSessionStore>,
+    url: &str,
+) -> Result<(Site<PostgresSessionStore>, sqlx::PgPool), TestError> {
+    let narrow = pool_of(2, url).await?;
+    let clock = clock_at(Timestamp::now(), true);
+    let peer = Site::new(postgres_store(&narrow).await?, Arc::clone(&site.idp), clock)?;
+    Ok((peer, narrow))
+}
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn requests_that_wait_on_postgres_survive_the_use_of_the_newer_cookie() -> TestResult {
+async fn a_request_that_waits_on_postgres_survives_the_use_of_the_newer_cookie() -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
     let site = on_postgres(&pool).await?;
-    let mut gave_way = 0;
+    let (busy, narrow) = narrow_peer(&site, postgres.connection_url()).await?;
     for _ in 0..20 {
         let old = site.sign_in(None).await?;
         fail_postgres_commits(&pool, 1).await?;
-        let owner = site.start_refresh(&old);
-        sleep(POLL).await;
-        let waiting = [site.start_refresh(&old), site.start_refresh(&old)];
+        let owner = site.start_rotation(&old).await;
+        let waiting = busy.start_refresh(&old);
+        eventually("the request waits for the rotation", || async {
+            Ok(waiting_in(&pool).await? == 1)
+        })
+        .await?;
+        site.idp.released.notify_one();
+        let connections = tokio::try_join!(narrow.acquire(), narrow.acquire())?;
         let (status, newer) = owner.await??;
         assert_eq!(status, StatusCode::OK);
 
         let (status, newest) = site.refresh(&newer).await?;
 
         assert_eq!(status, StatusCode::OK);
-        for waiting in waiting {
-            let (status, kept) = waiting.await??;
-            assert_ne!(status, StatusCode::UNAUTHORIZED);
-            assert_eq!(kept, old);
-            gave_way += usize::from(status == StatusCode::SERVICE_UNAVAILABLE);
-        }
+        drop(connections);
+        let (status, kept) = waiting.await??;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(kept, old);
         assert_eq!(site.refresh(&newest).await?.0, StatusCode::OK);
     }
-    assert!(gave_way > 0, "no request waited while the cookie was used");
     Ok(())
 }
 
@@ -248,22 +262,14 @@ async fn a_request_that_waits_for_a_postgres_connection_is_judged_by_its_arrival
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
-    let narrow = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(2)
-        .connect(postgres.connection_url())
-        .await?;
     let site = on_postgres(&pool).await?;
-    let busy = Site::new(
-        postgres_store(&narrow).await?,
-        Arc::clone(&site.idp),
-        clock_at(Timestamp::now(), true),
-    )?;
+    let (busy, narrow) = narrow_peer(&site, postgres.connection_url()).await?;
     let old = site.sign_in(None).await?;
     let all = async || tokio::try_join!(narrow.acquire(), narrow.acquire());
 
     let connections = all().await?;
     let sent_before = busy.start_refresh(&old);
-    sleep(POLL).await;
+    busy.pending.running(1).await;
     let (_, newer) = site.refresh(&old).await?;
     let (_, newest) = site.refresh(&newer).await?;
     drop(connections);
@@ -272,9 +278,10 @@ async fn a_request_that_waits_for_a_postgres_connection_is_judged_by_its_arrival
     assert_eq!(status, StatusCode::OK);
 
     assert_eq!(site.refresh(&head).await?.0, StatusCode::OK);
+    busy.pending.clone().stored().await;
     let connections = all().await?;
     let sent_after = busy.start_refresh(&newest);
-    sleep(POLL).await;
+    busy.pending.running(1).await;
     drop(connections);
     assert_eq!(sent_after.await??.0, StatusCode::UNAUTHORIZED);
     Ok(())

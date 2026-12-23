@@ -49,7 +49,9 @@ clean_up() {
     for pid in "${running[@]}"; do
         kill -- "-$pid" 2>/dev/null || true
     done
-    wait 2>/dev/null || true
+    for pid in "${running[@]}"; do
+        wait "$pid" 2>/dev/null || true
+    done
 }
 clean_up_and_exit() {
     clean_up

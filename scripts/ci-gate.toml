@@ -287,6 +287,10 @@ migrations = 30
 "examples/expo-device-conformance/package.json" = ["ts", "expo-device"]
 "examples/expo-device-conformance/pnpm-lock.yaml" = ["ts", "expo-device"]
 "examples/expo-device-conformance/pnpm-workspace.yaml" = ["ts", "expo-device"]
+"scripts/expo_keyboard_probe.py" = ["expo-device"]
+"typescript/packages/a11y-core/src/keyboard-aware-view.tsx" = ["expo-device"]
+"typescript/packages/a11y-core/src/scroll-to-focused-field.ts" = ["expo-device"]
+"typescript/packages/a11y-core/src/use-keyboard-open.ts" = ["expo-device"]
 "deploy/media-grants/njs/package.json" = ["ts"]
 # Template manifests land in generated products, like the rest of templates/**.
 "templates/**/package.json" = ["cli", "fixtures", "native-android"]

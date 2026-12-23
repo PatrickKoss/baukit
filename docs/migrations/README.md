@@ -3,7 +3,7 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
-## Upgrading 0.51.3 to 0.52.0
+## Upgrading 0.51.4 to 0.52.0
 
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.
@@ -112,7 +112,8 @@ crates and packages your product uses.
     `start_new_session=True`.
 15. Web products: copy `web/e2e/tests/qa.ts`, so the axe specs check every page in dark and in light. Then give
     `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
-    background as its first color per mode. Fix the dark colors that the specs now name. A spec that calls
+    background as its first color per mode. Fix the dark colors that the specs now name. Text whose contrast axe
+    cannot measure fails too. Put a plain background color behind text on an image or a gradient. A spec that calls
     `expectNoAxeViolations` leaves the page in light.
 16. Mobile products: when the account changes, a late answer for the earlier one no longer changes the settings of
     the next. It could apply the default language and analytics choice, or store the default colors for the next
@@ -179,6 +180,81 @@ crates and packages your product uses.
     `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
     `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
     `SuiteLinkedMachine` itself passes `platform`.
+21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
+    a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
+    storage adapter of your own has to pass the four new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`.
+22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
+    `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
+    `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
+    own wrapper, and a dialog's backdrop has to be a `ScrollView`. Drop the bottom safe-area padding while
+    `useKeyboardOpen()` is true.
+23. Mobile apps with sign-in: a signed-in person who starts the app without network, or while the server fails, gets
+    their local data.
+    - In `mobile/` copy `src/server-profile.ts`, `src/api-session.ts`, `app/_layout.tsx` and `app/(tabs)/index.tsx`,
+      and in `src/` the tests `server-profile.test.tsx`, `authenticated-layout.test.tsx` and the new
+      `home-screen.test.tsx`. With Clerk or WorkOS also copy `sign-in/production.test.tsx`. If you built such a start
+      yourself, delete your own entry in the secure store when you switch.
+    - `useServerProfile` takes a third argument that says whether the sign-in was restored. It returns `profileId`
+      without `profile` while only the device knows the profile. Search your code for every read of `profile`. A missing
+      profile means unknown. Do not read it as "no", such as a feature that is off, and do not write it over cached data.
+    - A screen that compares `apiSessionSubject()` after a load has to use `useApiSessionSubject()`, and load when the
+      subject equals the one of the open partition. The local data can now be open before the server confirmed the
+      profile.
+    - Show local data first and the failure of a request beside it. Say "no items yet" only after the server answered.
+    - Update the rows of your threat model from `docs/threat-model.md` of a fresh render, `M-04` and the data class of
+      the saved account.
+24. Mobile apps with Clerk through `createClerkExpoClient`: the app no longer renders below `ClerkProvider`. Search for
+    imports from `@clerk/expo` and replace its hooks with the client or your `useAuth()`. Tests that mock `@clerk/expo`
+    need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
+25. Mobile apps with a `ClerkProvider` of their own that call `ClerkNativeClient.bind()`: `initialize()` returns after
+    at most 5 seconds without a change on your side. For a start without network pass `{ storage, storageKey }` to the
+    client, call `bind()` only once Clerk answered, call `loadFailed(cause)` when the SDK fails to load, and load it
+    again. The section "Provider adapters" of the
+    [auth-native README](../../typescript/packages/auth-native/README.md) has the details.
+26. Mobile products that lease a phone from a device broker: copy `mobile/scripts/qa/android-env.sh`. It sends
+    `10.0.2.2` on the leased phone to the machine that runs the tests. Delete a route of your own in
+    `mobile/scripts/qa/local.sh` and list extra ports in `qa_reverse_ports`. The phone needs a `google_apis` system
+    image. A `google_apis_playstore` image has no `su 0`, and the run fails with a message that says so, also when
+    the app only uses `localhost`.
+27. Mobile apps that set a font family for the native tabs: the open tab keeps the normal weight, because Android shows
+    Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
+    `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
+    for a weight of 600 or more, or italic, next to a family with a single file.
+28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
+    gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
+    `sccache --stop-server` when no other build uses the server.
+29. Web and mobile apps with sign-in, and every client that passes `onUnauthorized` to `createApiFetch`: when the token
+    renewal fails, the call now rejects with a `NetworkError` whose `cause` is the error of the hook, or of
+    `tokenProvider` when that rejects for the replay. Before, it rejected with the 401, as if the server had refused the
+    session.
+    - Delete code of your own that remembered such a failure to tell it from a refusal.
+    - A `tokenProvider` that rejects before the first send now gives the message `API credentials could not be renewed`
+      too, not `API network request failed`. Search your code and tests for the old text. With Clerk copy
+      `mobile/src/sign-in/production.test.tsx`.
+    - A hook of your own that throws to say that the session is over has to return `'handled'`. The caller then gets the
+      401 as before.
+    - Search for code that reads a 401 as a temporary failure because the renewal could have failed, and remove it. A 401
+      now means a refusal wherever the hook rejects on a failed renewal, as `NativeOidcClient` does.
+    - In `mobile/src/` copy `authenticated-api.test.ts` and `server-profile.test.tsx`, in `web/src/`
+      `authenticated-api.test.ts`. They prove that a failed renewal keeps the session, and on mobile also the saved
+      profile and the local data.
+30. Web and mobile apps: declare the error reports that the app sends. `baukit check data-inventory` fails when an
+    app creates the baukit telemetry client and `data-inventory.toml` has no `[reports.<name>]` entry.
+    - Raise the CLI pin first. Older versions reject `[reports]` and the store purpose `diagnostics`.
+    - Copy `[purposes.diagnostics]` and `[reports.client-errors]` from `data-inventory.toml` of a fresh render. Set
+      `retention` to the retention of your log store.
+    - Keep `linked = true` unless none of your logs and tables can lead from a report to a person.
+      [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
+    - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
+      Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
+31. Web apps: copy the template-owned `properties.ts`, `dialogs.ts` and `dialogs.test.ts` from `web/e2e/explore/`, also when
+    you took `properties.ts` for 0.51.4. In `web/e2e/qa.config.ts` add the type `QaDialogException` and the
+    optional field `dialogsThatStayOpen` of `QaConfig` from a fresh render, or the type check of `web/e2e` fails. The
+    file is yours, so no check compares it.
+    - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
+      [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
+    - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
 
 ## Upgrading to 0.51.4
 

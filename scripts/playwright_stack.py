@@ -9,6 +9,7 @@ distribution with a glibc no newer than the one of the Playwright image.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from process_runner import run_process
 
@@ -20,6 +21,7 @@ PYTHON_IMAGE = (
     "docker.io/library/python:3.15.3-slim-bookworm"
     "@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017"
 )
+DOCKER_RETRY = ("bash", str(Path(__file__).resolve().with_name("docker-retry.sh")))
 STACK_IMAGE = "localhost/baukit-playwright-python:v1.66.0-34fd38488e43-3.15.3-d774b04182cb"
 
 

@@ -65,6 +65,13 @@ impl PendingRotations {
         let mut state = self.0.0.subscribe();
         let _ = state.wait_for(|state| state.refreshes == 0).await;
     }
+
+    /// Waits until this many refreshes run. The arrival of each is known by then.
+    #[cfg(test)]
+    pub(in crate::browser_session) async fn running(&self, refreshes: usize) {
+        let mut state = self.0.0.subscribe();
+        let _ = state.wait_for(|state| state.refreshes == refreshes).await;
+    }
 }
 
 impl std::fmt::Debug for PendingRotations {

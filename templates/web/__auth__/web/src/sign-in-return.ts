@@ -36,10 +36,7 @@ interface ReturningSession extends Omit<AuthSession, 'signIn'> {
 }
 
 /** Opens the page of a sign-in again, because the provider always sends the browser to the start page. */
-export function useSignInReturn(
-  session: AuthSession,
-  refreshSearch: () => void,
-): ReturningSession {
+export function useSignInReturn(session: AuthSession, refreshSearch: () => void): ReturningSession {
   const { authenticated, finishingSignIn } = session;
   const leftPage = useLeftPage(session);
   const cameFromProvider = useRef(finishingSignIn);

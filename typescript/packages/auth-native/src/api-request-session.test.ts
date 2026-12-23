@@ -39,17 +39,17 @@ function app({
   refresh = renewal,
   serve = () => new Response('{}'),
   bindTo = 'confirmed profile',
+  deleteSession = () => Promise.resolve(),
 }: {
-  readonly refresh?: () => Response;
+  readonly refresh?: () => Response | Promise<Response>;
   readonly serve?: (token: string | null) => Response;
   readonly bindTo?: SubjectSource;
+  readonly deleteSession?: () => Promise<void>;
 } = {}) {
   const stored = new Map([[SESSION_KEY, JSON.stringify(storedSession)]]);
   const clock = { now: 1_000 };
-  const identityFetch: FetchPort = (url) =>
-    Promise.resolve(
-      url.endsWith('/.well-known/openid-configuration') ? Response.json(discovery) : refresh(),
-    );
+  const identityFetch: FetchPort = async (url) =>
+    url.endsWith('/.well-known/openid-configuration') ? Response.json(discovery) : refresh();
   const client = new NativeOidcClient(
     {
       issuer: ISSUER,
@@ -63,7 +63,10 @@ function app({
       storage: {
         get: (key) => Promise.resolve(stored.get(key) ?? null),
         set: (key, value) => Promise.resolve(void stored.set(key, value)),
-        delete: (key) => Promise.resolve(void stored.delete(key)),
+        delete: async (key) => {
+          await deleteSession();
+          stored.delete(key);
+        },
       },
       browser: {
         authorize: () => Promise.reject(new Error('nobody signs in here')),
@@ -121,6 +124,82 @@ it('repeats a save after a 401 with the renewed token', async () => {
 it('gives the caller the 401 when the refresh token is rejected', async () => {
   const { client, restore, save, sent } = app({ refresh: rejection, serve: refuseFirstToken });
   await restore();
+
+  await expect(save()).rejects.toMatchObject({ name: 'HttpError', status: UNAUTHORIZED });
+  expect(client.session()).toBeUndefined();
+  expect(sent).toEqual([bearer(1)]);
+});
+
+it('gives the caller the 401 when the ended session cannot be deleted from the device', async () => {
+  const { client, restore, save } = app({
+    refresh: rejection,
+    serve: refuseFirstToken,
+    deleteSession: () => Promise.reject(new Error('locked')),
+  });
+  await restore();
+
+  await expect(save()).rejects.toMatchObject({ name: 'HttpError', status: UNAUTHORIZED });
+  expect(client.session()).toBeUndefined();
+});
+
+it.each([
+  ['answers 503', () => new Response(null, { status: 503 }), 503],
+  ['answers 429', () => new Response(null, { status: 429 }), 429],
+  ['does not answer', () => Promise.reject(new TypeError('fetch failed')), undefined],
+])('gives the caller a network failure when the sign-in service %s', async (_, refresh, status) => {
+  const { client, restore, save, sent } = app({ refresh, serve: refuseFirstToken });
+  await restore();
+
+  await expect(save()).rejects.toMatchObject({
+    name: 'NetworkError',
+    aborted: false,
+    cause: { code: 'refresh_failed', retryable: true, status },
+  });
+  expect(client.session()?.subject).toBe('account-a');
+  expect(sent).toEqual([bearer(1)]);
+});
+
+/** The renewed token is over when the replay asks for it, so the client renews a second time. */
+async function appThatSleepsAfterRenewal(
+  secondRefresh: () => Response,
+  deleteSession?: () => Promise<void>,
+) {
+  let hasRenewed = false;
+  const slept = app({
+    refresh: () => {
+      if (hasRenewed) return secondRefresh();
+      hasRenewed = true;
+      return renewal();
+    },
+    serve: refuseFirstToken,
+    bindTo: 'sign-in session',
+    ...(deleteSession === undefined ? {} : { deleteSession }),
+  });
+  await slept.restore();
+  slept.client.subscribe((session) => {
+    if (session !== undefined) slept.clock.now = EXPIRED;
+  });
+  return slept;
+}
+
+it('gives the caller a network failure when the second renewal, for the replay, answers 503', async () => {
+  const { client, save, sent } = await appThatSleepsAfterRenewal(
+    () => new Response(null, { status: 503 }),
+  );
+
+  await expect(save()).rejects.toMatchObject({
+    name: 'NetworkError',
+    aborted: false,
+    cause: { code: 'refresh_failed', retryable: true, status: 503 },
+  });
+  expect(client.session()?.subject).toBe('account-a');
+  expect(sent).toEqual([bearer(1)]);
+});
+
+it('gives the caller the 401 when the session ends during the replay and cannot be deleted', async () => {
+  const { client, save, sent } = await appThatSleepsAfterRenewal(rejection, () =>
+    Promise.reject(new Error('locked')),
+  );
 
   await expect(save()).rejects.toMatchObject({ name: 'HttpError', status: UNAUTHORIZED });
   expect(client.session()).toBeUndefined();
