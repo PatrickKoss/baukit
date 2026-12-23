@@ -1,4 +1,4 @@
-import { posthog, type PostHogConfig } from 'posthog-js';
+import { posthog, type CaptureResult, type PostHogConfig, type Properties } from 'posthog-js';
 
 import type {
   AnalyticsEnvelope,
@@ -117,6 +117,26 @@ function captureProperties<E extends AnalyticsEvent>(
     environment: envelope.event.environment,
     locale: envelope.event.locale,
   };
+}
+
+const ADDRESS_PROPERTY = /^\$.*(?:url|pathname|referrer)$/u;
+
+function withoutAddresses(properties: Properties): Properties {
+  return Object.fromEntries(
+    Object.entries(properties).filter(([name]) => !ADDRESS_PROPERTY.test(name)),
+  );
+}
+
+/** A path can hold a secret, such as the code of an invitation, and the SDK adds it to each event. */
+function dropAddresses(event: CaptureResult | null): CaptureResult | null {
+  return (
+    event && {
+      ...event,
+      properties: withoutAddresses(event.properties),
+      ...(event.$set && { $set: withoutAddresses(event.$set) }),
+      ...(event.$set_once && { $set_once: withoutAddresses(event.$set_once) }),
+    }
+  );
 }
 
 /** Translates privacy-checked core envelopes to a PostHog browser client. */
@@ -316,6 +336,7 @@ export function createPostHogWebTransport<E extends AnalyticsEvent = AnalyticsEv
       person_profiles: 'identified_only',
       save_campaign_params: false,
       save_referrer: false,
+      before_send: [config.options?.before_send ?? [], dropAddresses].flat(),
       bootstrap: initialIdentity(firstEnvelope),
     };
     return initializer(apiKey, options);

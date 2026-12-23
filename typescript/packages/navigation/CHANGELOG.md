@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `createRouteGuard` takes `keepQuery`, the query parameters that each route keeps. The guard then drops all others and the fragment, so an app can store the result.
+- `createRouteGuard` takes `storage`, which says for each route with a placeholder whether an app may store it. The guard returns `null` for a `memory` route, such as `/invite/[token]`. A guard with options and such a route does not compile without it. New type: `RouteStorage`.
 - New: `createSignInReturn` keeps a route of the app in a storage of the browser until the sign-in ends, and checks it when it stores and when it reads.
 - `startScrollHistory` saves the position of the last scroll event when the page unloads. A page that reflows while it unloads, for example after a font swap, no longer saves a position a few pixels off, also in the middle of the page where scroll anchoring moved it.
 - The open entry of the native tabs keeps `fontWeight`, 400 by default, when a font family is set without `activeFontWeight`. Android no longer shows Roboto there for a family with a single file.
