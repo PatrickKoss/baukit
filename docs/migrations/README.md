@@ -237,6 +237,16 @@ crates and packages your product uses.
     Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
     `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
     for a weight of 600 or more, or italic, next to a family with a single file.
+    - All mobile apps: with an enlarged font size, Android draws the letters larger than a fixed line and can cut the
+      lower part of g, j and p. Copy `mutedTextStyle` in `mobile/src/screen-styles.ts`, its use in
+      `mobile/src/settings/analytics-choice.tsx` and the test `mobile/src/screen-styles.test.ts`. In your own styles
+      replace a fixed `lineHeight` on text with `...lineHeightStyle(value)` from `@baukit/navigation/native`.
+    - All mobile apps: native dialogs and the buttons of the Android navigation bar follow the look chosen in the app.
+      Add `expo-navigation-bar` 57.0.3 and copy `mobile/src/theme.ts` with `mobile/src/theme-provider.test.tsx`. This
+      needs a new native build.
+    - All mobile apps: in a release build the app ends after a fatal error once the report was sent, or after two
+      seconds. Nothing to change. A test that calls the global error handler with `isFatal` true outside `__DEV__`
+      must wait for the previous handler.
 28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
