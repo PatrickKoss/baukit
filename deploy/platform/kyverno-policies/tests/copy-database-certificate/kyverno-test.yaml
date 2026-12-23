@@ -19,6 +19,7 @@ results:
     kind: Secret
     resources:
       - shop/platform-db-web-direct
+      - shop/platform-db-web-migrate-direct
       - news/platform-db-news-direct
     patchedResources: filled.yaml
     result: pass

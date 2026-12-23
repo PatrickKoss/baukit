@@ -76,6 +76,12 @@ expiry frees the job, and on its last attempt the sweep fails it without a run.
 The runner gives back a late claim whose lease ends before the first renewal (`release_claimed`). The model has
 no action for that, as for every other `release`.
 
+`EveryAttemptReceived` assumes that the answer to a claim's `COMMIT` arrives. The store waits 35 s for it
+(`answered_on` in `store/answers.rs`). When the connection is lost, or the `COMMIT` takes longer, the claim can commit
+although the store returned an error. The slot then behaves as in `lost_claim` for that one claim: the lease expires,
+and the attempt counts without a run. No other write of the store needs that assumption. Such a write commits in one
+transaction with its check of the lease, so it counts as done before the slot drops the attempt (`Abandon`).
+
 ## Counterexample for long work under the row lock
 
 `Design = "check_locks"` has the fixed predicate, but long work begins with the check that locks the row. Slot s1

@@ -9,7 +9,7 @@ spec:
     While the copied Secret is empty, the app pod is not ready and an event names the Secret, and the
     same pod starts once Kyverno has filled it. After CNPG rotates the login that the copy does not
     hold, the copy and the pod switch to it, and no login with the mounted files fails on the way,
-    directly or through the pooler. The new login alters a table that the old one created. A
+    directly or through the pooler. A
     placeholder that is deleted and created again gets the same login without a rotation. An
     expiration that CNPG writes after the password is applied triggers the copy, and the scheduled
     resync repairs a copy that missed a rotation. The tenant's admin cannot edit or delete the copy,
@@ -29,7 +29,7 @@ spec:
         - script:
             timeout: 30m
             content: |
-              kubectl -n postgres wait database/e2e-rotation databaserole/e2e-rotation-owner-a databaserole/e2e-rotation-owner-b databaserole/e2e-rotation-database --for=delete --timeout=29m
+              kubectl -n postgres wait database/e2e-rotation databaserole/e2e-rotation-app-a databaserole/e2e-rotation-app-b databaserole/e2e-rotation-migrate databaserole/e2e-rotation-schema databaserole/e2e-rotation-app-group databaserole/e2e-rotation-database --for=delete --timeout=29m
     - name: empty-placeholder-keeps-the-pod-unready
       try:
         - script:
@@ -67,7 +67,7 @@ spec:
               YAML
               ./render.sh access | kubectl --as="$flux" apply -f -
               helm install rotation-app ../../../../chart/baukit-app --namespace "$ns" --values values.yaml
-              message='MountVolume.SetUp failed for volume "baukit-secrets-platform-db-e2e-rotation-owner"'
+              message='MountVolume.SetUp failed for volume "baukit-secrets-platform-db-e2e-rotation-app"'
               deadline=$(($(date +%s) + 120))
               until kubectl -n "$ns" get events --field-selector reason=FailedMount -o jsonpath='{.items[*].message}' | grep -F "$message"; do
                 [ "$(date +%s)" -lt "$deadline" ] || { echo 'no event names the empty Secret' >&2; exit 1; }
@@ -79,9 +79,9 @@ spec:
               waiting=$(pods '{.metadata.uid}')
 
               ./render.sh cnpg | kubectl --as="$flux" apply -f -
-              kubectl -n postgres wait databaserole/e2e-rotation-owner-a databaserole/e2e-rotation-owner-b --for=jsonpath='{.status.applied}'=true --timeout=3m
+              kubectl -n postgres wait databaserole/e2e-rotation-app-a databaserole/e2e-rotation-app-b --for=jsonpath='{.status.applied}'=true --timeout=3m
               deadline=$(($(date +%s) + 60))
-              until [ "$(kubectl -n "$ns" get secret platform-db-e2e-rotation-owner -o jsonpath='{.data.username}' | base64 -d)" = e2e_rotation_owner_b ]; do
+              until [ "$(kubectl -n "$ns" get secret platform-db-e2e-rotation-app -o jsonpath='{.data.username}' | base64 -d)" = e2e_rotation_app_b ]; do
                 [ "$(date +%s)" -lt "$deadline" ] || { echo 'the copy never held the login that expires last' >&2; exit 1; }
                 sleep 1
               done
@@ -96,9 +96,9 @@ spec:
             content: |
               kubectl delete namespace e2e-rotation --ignore-not-found --wait=true --timeout=3m
               kubectl -n postgres delete database e2e-rotation --ignore-not-found --wait=false
-              kubectl -n postgres delete databaserole e2e-rotation-owner-a e2e-rotation-owner-b e2e-rotation-database --ignore-not-found --wait=false
-              kubectl -n postgres delete role,rolebinding e2e-rotation-owner-password --ignore-not-found
-              kubectl -n postgres delete configmap platform-db-e2e-rotation-owner --ignore-not-found
+              kubectl -n postgres delete databaserole e2e-rotation-app-a e2e-rotation-app-b e2e-rotation-migrate e2e-rotation-schema e2e-rotation-app-group e2e-rotation-database --ignore-not-found --wait=false
+              kubectl -n postgres delete role,rolebinding e2e-rotation-database-passwords --ignore-not-found
+              kubectl -n postgres delete configmap platform-db-e2e-rotation-app platform-db-e2e-rotation-migrate --ignore-not-found
     - name: pods-switch-to-the-other-login-without-a-failed-one
       try:
         - script:
@@ -126,15 +126,14 @@ spec:
               works() {
                 seen "$1 postgres-cluster-rw ok"
                 seen "$1 postgres-cluster-pooler-rw ok"
-                seen "$1 migration ok"
               }
-              works e2e_rotation_owner_b
+              works e2e_rotation_app_b
               lines | grep -F ' failed: ' | head -n 10 || true
               before=$(lines | wc -l)
               # Both passwords are new, so the shipped duration would leave b as the one that expires last.
-              kubectl -n postgres patch databaserole e2e-rotation-owner-a --type merge \
+              kubectl -n postgres patch databaserole e2e-rotation-app-a --type merge \
                 -p '{"metadata":{"annotations":{"cnpg.io/rotatePassword":"true"}},"spec":{"password":{"duration":"726h"}}}'
-              works e2e_rotation_owner_a
+              works e2e_rotation_app_a
               failed=$(lines | tail -n +"$before" | grep -F ' failed: ' || true)
               [ -z "$failed" ] || { echo "a login failed during the switch: $failed" >&2; exit 1; }
               echo "PASS: the pod moved from b to a and every login worked"
@@ -146,8 +145,8 @@ spec:
               set -eu
               ns=e2e-rotation
               flux=system:serviceaccount:flux-system:kustomize-controller
-              name=platform-db-e2e-rotation-owner
-              version() { kubectl -n postgres get databaserole e2e-rotation-owner-a e2e-rotation-owner-b -o jsonpath='{.items[*].status.secretResourceVersion}'; }
+              name=platform-db-e2e-rotation-app
+              version() { kubectl -n postgres get databaserole e2e-rotation-app-a e2e-rotation-app-b -o jsonpath='{.items[*].status.secretResourceVersion}'; }
               digest() { kubectl -n "$ns" get secret "$name" -o jsonpath='{.data.username} {.data.password}' | sha256sum; }
               before=$(version)
               copied=$(digest)
@@ -165,7 +164,7 @@ spec:
               set -eu
               ns=e2e-rotation
               kyverno=system:serviceaccount:kyverno:kyverno-background-controller
-              name=platform-db-e2e-rotation-owner
+              name=platform-db-e2e-rotation-app
               digest() { kubectl -n "$ns" get secret "$name" -o jsonpath='{.data.username} {.data.password}' | sha256sum; }
               copied=$(digest)
               kubectl --as="$kyverno" -n "$ns" get secret "$name" -o json |
@@ -173,9 +172,9 @@ spec:
                 kubectl --as="$kyverno" replace -f -
               [ "$copied" != "$(digest)" ] || { echo 'the copy is not stale' >&2; exit 1; }
               # CNPG's operator sets the expiration after its instance manager has applied the password.
-              later=$(kubectl -n postgres get databaserole e2e-rotation-owner-a -o json |
+              later=$(kubectl -n postgres get databaserole e2e-rotation-app-a -o json |
                 jq -r '.status.password.expiration | fromdate + 1 | todate')
-              kubectl -n postgres patch databaserole e2e-rotation-owner-a --subresource=status --type merge \
+              kubectl -n postgres patch databaserole e2e-rotation-app-a --subresource=status --type merge \
                 -p "{\"status\":{\"password\":{\"expiration\":\"$later\"}}}"
               deadline=$(($(date +%s) + 60))
               until [ "$copied" = "$(digest)" ]; do
@@ -191,7 +190,7 @@ spec:
               set -eu
               ns=e2e-rotation
               kyverno=system:serviceaccount:kyverno:kyverno-background-controller
-              name=platform-db-e2e-rotation-owner
+              name=platform-db-e2e-rotation-app
               digest() { kubectl -n "$ns" get secret "$name" -o jsonpath='{.data.username} {.data.password}' | sha256sum; }
               copied=$(digest)
               kubectl --as="$kyverno" -n "$ns" get secret "$name" -o json |
@@ -214,7 +213,7 @@ spec:
               set -eu
               ns=e2e-rotation
               as=system:serviceaccount:$ns:flux-reconciler
-              copy=platform-db-e2e-rotation-owner
+              copy=platform-db-e2e-rotation-app
               refused() {
                 wanted=$1
                 shift
@@ -228,10 +227,10 @@ spec:
               refused "$guard" kubectl --as="$as" -n "$ns" patch secret "$copy" --type merge -p '{"stringData":{"password":"mine"}}'
               refused "$guard" kubectl --as="$as" -n "$ns" delete secret "$copy"
               refused "$guard" kubectl --as="$as" delete --raw "/api/v1/namespaces/$ns/secrets?fieldSelector=metadata.name%3D$copy"
-              refused "$guard" kubectl --as="$as" -n "$ns" create secret generic platform-db-other-owner
-              refused "$guard" kubectl --as="$as" -n "$ns" delete rolebinding "$copy"
-              refused 'forbidden' kubectl --as="$as" -n postgres get secret e2e-rotation-owner-a-password
-              refused 'forbidden' kubectl --as="$as" -n postgres get secret e2e-rotation-owner-b-password
+              refused "$guard" kubectl --as="$as" -n "$ns" create secret generic platform-db-other-app
+              refused "$guard" kubectl --as="$as" -n "$ns" delete rolebinding platform-db-e2e-rotation-passwords
+              refused 'forbidden' kubectl --as="$as" -n postgres get secret e2e-rotation-app-a-password
+              refused 'forbidden' kubectl --as="$as" -n postgres get secret e2e-rotation-app-b-password
               kubectl --as="$as" -n "$ns" create secret generic tenant-own --from-literal=key=value
               kubectl --as="$as" -n "$ns" delete secret tenant-own
               echo "PASS: only the platform changes the copy"

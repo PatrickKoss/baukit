@@ -18,6 +18,7 @@ ROLE_TIMEOUTS = {
 KEYCLOAK_POOL_MAX = 10
 TENANT_GROUP = "baukit_tenants"
 CERTIFICATE_GROUP = "baukit_tenants_cert"
+APP_GROUP = "shop_app"
 TENANT_CONNECTION_LIMIT = 30
 MAX_CONNECTIONS = 175
 TENANTS_IN_BUDGET = 5
@@ -53,34 +54,48 @@ class PostgresTenantIsolationTest(unittest.TestCase):
         kustomization = yaml.safe_load((POSTGRES / "kustomization.yaml").read_text())
         self.assertIn("tenant-group.yaml", kustomization["resources"])
 
-    def test_both_component_logins_join_the_group_and_the_role_that_owns_the_database(self) -> None:
-        docs = rendered(PLATFORM / "lint/tenant-database-universe")
+    def logins(self, universe: str) -> tuple[str, dict[str, dict]]:
+        docs = rendered(PLATFORM / "lint" / universe)
         (database,) = by_kind(docs, "Database")
-        roles = {doc["spec"]["name"]: doc["spec"] for doc in by_kind(docs, "DatabaseRole")}
         name = database["spec"]["name"]
-        self.assertEqual(database["spec"]["owner"], name)
-        self.assertFalse(roles.pop(name)["login"])
-        self.assertEqual(sorted(roles), [f"{name}_owner_a", f"{name}_owner_b"])
-        for login in roles.values():
-            self.assertTrue(login["login"])
-            self.assertFalse(login["superuser"])
-            self.assertEqual(sorted(login["inRoles"]), sorted([TENANT_GROUP, name]))
-            self.assertEqual(login["connectionLimit"], TENANT_CONNECTION_LIMIT)
+        self.assertEqual(database["spec"]["owner"], f"{name}_schema")
+        roles = {doc["spec"]["name"]: doc["spec"] for doc in by_kind(docs, "DatabaseRole")}
+        logins = {role: spec for role, spec in roles.items() if spec["login"]}
+        self.assertEqual(roles.keys() - logins.keys(), {name, f"{name}_schema", APP_GROUP})
+        for spec in logins.values():
+            self.assertFalse(spec["superuser"])
+        return name, logins
 
-    def test_only_the_certificate_login_joins_the_certificate_group(self) -> None:
-        docs = rendered(PLATFORM / "lint/tenant-database-certificate-universe")
-        (database,) = by_kind(docs, "Database")
-        name = database["spec"]["name"]
-        roles = {doc["spec"]["name"]: doc["spec"] for doc in by_kind(docs, "DatabaseRole")}
-        members = [r for r, spec in roles.items() if CERTIFICATE_GROUP in spec.get("inRoles", [])]
-        self.assertEqual(members, [f"{name}_direct"])
-        login = roles[f"{name}_direct"]
-        self.assertEqual(sorted(login["inRoles"]), sorted([CERTIFICATE_GROUP, name]))
-        self.assertTrue(login["login"])
-        self.assertFalse(login["superuser"])
-        self.assertTrue(login["disablePassword"])
-        self.assertNotIn("password", login)
-        self.assertNotIn("passwordSecret", login)
+    def test_the_component_logins_join_the_role_that_admits_them_and_one_that_has_rights(
+        self,
+    ) -> None:
+        name, logins = self.logins("tenant-database-universe")
+        app = ([TENANT_GROUP, name, APP_GROUP], TENANT_CONNECTION_LIMIT)
+        self.assertEqual(
+            {role: (spec["inRoles"], spec["connectionLimit"]) for role, spec in logins.items()},
+            {
+                f"{name}_app_a": app,
+                f"{name}_app_b": app,
+                f"{name}_migrate": ([TENANT_GROUP, name, f"{name}_schema"], 2),
+            },
+        )
+
+    def test_only_the_certificate_logins_join_the_certificate_group(self) -> None:
+        name, logins = self.logins("tenant-database-certificate-universe")
+        members = {
+            role: spec for role, spec in logins.items() if CERTIFICATE_GROUP in spec["inRoles"]
+        }
+        self.assertEqual(
+            {role: spec["inRoles"] for role, spec in members.items()},
+            {
+                f"{name}_direct": [CERTIFICATE_GROUP, name, APP_GROUP],
+                f"{name}_migrate_direct": [CERTIFICATE_GROUP, name, f"{name}_schema"],
+            },
+        )
+        for login in members.values():
+            self.assertTrue(login["disablePassword"])
+            self.assertNotIn("password", login)
+            self.assertNotIn("passwordSecret", login)
 
     def test_two_logins_share_the_connections_of_one_tenant(self) -> None:
         (database,) = by_kind(rendered(PLATFORM / "lint/tenant-database-universe"), "Database")

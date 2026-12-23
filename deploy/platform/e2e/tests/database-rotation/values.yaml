@@ -6,7 +6,7 @@ backing:
   postgres:
     mode: shared
     passwordSecretRef:
-      name: platform-db-e2e-rotation-owner
+      name: platform-db-e2e-rotation-app
 api:
   image:
     repository: localhost/baukit-e2e/echo

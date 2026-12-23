@@ -16,6 +16,6 @@ results:
   - isMutatingPolicy: true
     policy: copy-database-credentials
     kind: Secret
-    resources: [shop/platform-db-shop-owner]
+    resources: [shop/platform-db-shop-app]
     patchedResources: filled.yaml
     result: pass
