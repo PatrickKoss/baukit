@@ -1,6 +1,6 @@
 import { isRecord } from '@baukit/type-guards';
 
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { normalizeIssuer, requiredUrl } from './oidc-helpers.js';
 import type { OidcProviderMetadata } from './oidc-client.js';
 

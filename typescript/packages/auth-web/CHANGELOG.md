@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `OidcError` is the class that `@baukit/auth-native` exports too. Before, each package had its own, and in the web build of a mobile app the functions of `@baukit/auth-native` did not know the errors of the browser client. The app then showed `OIDC login failed.` for each of them, renewed a refused session again and again, and did not open the saved profile during an outage.
 - A sign-in that another tab finishes, for example through the link of a confirmation mail, no longer ends in an error in both tabs. The first tab starts the same sign-in once more and is signed in without a second password. A tab that gets an answer but started no sign-in drops it, and `handleCallback()` resolves `false`. Before, it rejected with `callback_state_mismatch`.
 
 ### Added
@@ -15,6 +16,7 @@
 
 ### Changed
 
+- The message of `invalid_token_response` is `The sign-in service returned an invalid token response.`, the same as in `@baukit/auth-native`. `OidcErrorCode` has the codes of both packages.
 - `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
 - `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.
 - `OidcClient.repeatLogin()` starts a sign-in again after `completeCallback()` rejected with `already_signed_in`. `BrowserSessionClient` calls it on its own.

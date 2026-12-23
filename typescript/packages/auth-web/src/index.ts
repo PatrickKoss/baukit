@@ -22,7 +22,11 @@ export {
   type OidcProviderMetadata,
   type PkceAuthorizationRequest,
 } from './oidc-client.js';
-export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-errors.js';
+export {
+  OidcError,
+  safeAuthErrorMessage,
+  type OidcErrorCode,
+} from '@baukit/api-runtime/oidc-error';
 export { buildAuthorizationUrl, normalizeIssuer } from './oidc-helpers.js';
 export { routedSessionEnvironment } from './routed-environment.js';
 export { BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH } from './session-backend.js';

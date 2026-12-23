@@ -1,5 +1,5 @@
 import { withTimeLimit } from '@baukit/async';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import {
   sessionExpiredEvent,
   type ClearSessionOptions,

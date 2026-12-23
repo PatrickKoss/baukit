@@ -10,7 +10,7 @@ import { isCallbackAddress, withoutCallbackParameters } from './callback-address
 import { FreshLogin } from './fresh-login.js';
 import { decoratedAuthorizationState, type LoginOptions } from './login-options.js';
 import { readTransaction, type LoginTransaction } from './login-transaction.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import {
   base64UrlEncode,
   buildAuthorizationUrl,

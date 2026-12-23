@@ -9,7 +9,7 @@ import {
   type SignOutResult,
 } from './index.js';
 import { ignoreFailure } from '@baukit/async';
-import { isClerkSessionRefusal, isClerkSignedOutError } from './clerk-refusal.js';
+import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 import { ClerkSavedSession, type ClerkSavedSessionOptions } from './clerk-saved-session.js';
 import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
 import { sessionExpiredEvent } from './session-expired-event.js';

@@ -1,7 +1,7 @@
 import { retryableOnce } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import type { LogoutOptions } from './session-events.js';
 import { VendorClient } from './vendor-session.js';
 

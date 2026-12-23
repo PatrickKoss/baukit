@@ -1,6 +1,6 @@
 import { retryableOnce } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import type { LogoutOptions } from './session-events.js';
 import { VendorClient } from './vendor-session.js';
 
