@@ -21,8 +21,9 @@ const mockBrowser = {
   listeners: new Set<ExpiredListener>(),
 };
 function mockCreateClient() {
-  const { browserSignInClient } =
-    jest.requireActual<typeof import('./sign-in/browser-client')>('./sign-in/browser-client');
+  const { browserSignInClient } = jest.requireActual<typeof import('./sign-in/browser-client')>(
+    './sign-in/browser-client',
+  );
   return browserSignInClient(() => ({
     account: () => ({ subject: mockBrowser.account }),
     accessToken: async () => {
