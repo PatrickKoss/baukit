@@ -3,7 +3,11 @@ import { {% if not context.auth_clerk %}afterEach, beforeEach, {% endif %}descri
 import type { PropsWithChildren } from 'react';
 import { Text } from 'react-native';
 {% endif %}
-import { {% if context.auth_clerk %}MockFetch, {% endif %}unverifiedSignInSessionFromJwt{% if context.auth_clerk %}, withoutTokenCredential{% endif %} } from '@baukit/api-runtime';
+{% if context.auth_clerk %}import {
+  MockFetch,
+  unverifiedSignInSessionFromJwt,
+  withoutTokenCredential,
+} from '@baukit/api-runtime';{% else %}import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';{% endif %}
 
 jest.mock('expo-constants', () => ({
   __esModule: true,

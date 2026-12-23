@@ -107,9 +107,7 @@ it('opens the local data of a signed-in person on a start without network', asyn
   });
   await online.unmount();
 
-  jest
-    .mocked(currentUser)
-    .mockRejectedValueOnce(new NetworkError('offline', 'request', undefined));
+  jest.mocked(currentUser).mockRejectedValueOnce(new NetworkError('offline', 'request', undefined));
   await render(<RootLayout />);
 
   await waitFor(() => {
