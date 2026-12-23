@@ -76,6 +76,19 @@ export class VendorSession {
     this.notify(user === undefined ? 'signed_out' : 'account_changed');
   }
 
+  /** For an SDK whose tabs share one session without telling each other about a new user. */
+  public followOtherTabs(): void {
+    this.saved.subscribe(() => {
+      this.followSaved();
+    });
+  }
+
+  /** Takes the account another tab saved, for a page that got no event of the browser. */
+  public followSaved(): void {
+    const saved = this.saved.read()?.subject;
+    if (saved !== undefined && this.user !== undefined) this.follow(saved);
+  }
+
   private take(user: string | undefined): void {
     this.user = user;
     if (user === undefined) return;

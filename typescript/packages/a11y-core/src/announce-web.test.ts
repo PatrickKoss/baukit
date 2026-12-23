@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => {
   throw new Error('the web announcer must not import react-native');
 });
 
 import { announce, DEFAULT_LIVE_REGION_ID } from './announce-web.js';
+
+const LONGEST_STAY_MS = 60_000;
 
 function region(id: string = DEFAULT_LIVE_REGION_ID): HTMLElement | null {
   return document.getElementById(id);
@@ -17,7 +19,15 @@ function liveRegion(id: string = DEFAULT_LIVE_REGION_ID): HTMLElement {
   return element;
 }
 
+function messages(): (string | null)[] {
+  return [...liveRegion().children].map(({ textContent }) => textContent);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 afterEach(() => {
+  vi.useRealTimers();
   document.body.innerHTML = '';
 });
 
@@ -29,7 +39,7 @@ describe('announce on web', () => {
     expect(live).not.toBeNull();
     expect(live?.getAttribute('aria-live')).toBe('polite');
     expect(live?.getAttribute('role')).toBe('status');
-    expect(live?.getAttribute('aria-atomic')).toBe('true');
+    expect(live?.getAttribute('aria-atomic')).toBe('false');
     expect(live?.textContent).toBe('Import complete');
   });
 
@@ -49,12 +59,28 @@ describe('announce on web', () => {
     expect(region()?.getAttribute('role')).toBe('alert');
   });
 
-  it('reuses the same region instead of stacking one per call', () => {
+  it('keeps two messages of the same moment in one region, each on its own', () => {
     announce('First');
     announce('Second');
 
     expect(document.querySelectorAll(`#${DEFAULT_LIVE_REGION_ID}`)).toHaveLength(1);
-    expect(region()?.textContent).toBe('Second');
+    expect(messages()).toEqual(['First', 'Second']);
+  });
+
+  it('keeps an earlier message when an assertive one follows at once', () => {
+    announce('Saved');
+    announce('Sync failed', { assertive: true });
+
+    expect(messages()).toEqual(['Saved', 'Sync failed']);
+  });
+
+  it('removes each message later and leaves the region for the next one', () => {
+    announce('First');
+    vi.advanceTimersByTime(LONGEST_STAY_MS);
+    expect(messages()).toEqual([]);
+
+    announce('Second');
+    expect(messages()).toEqual(['Second']);
   });
 
   it('changes urgency on the region it already created', () => {
@@ -81,23 +107,14 @@ describe('announce on web', () => {
 
     expect(document.querySelectorAll('#product-announcer')).toHaveLength(1);
     expect(own.textContent).toBe('Saved');
+    expect(own.getAttribute('aria-atomic')).toBe('false');
   });
 
-  it('clears the region so the same message twice is announced twice', () => {
+  it('adds the same message again, so it is announced twice', () => {
     announce('Set saved');
-    const live = liveRegion();
-
-    const observer = new MutationObserver(() => undefined);
-    observer.observe(live, { characterData: true, childList: true, subtree: true });
-
     announce('Set saved');
-    const records = observer.takeRecords();
-    observer.disconnect();
 
-    // A screen reader re-reads the region only when its content actually
-    // changes, so repeating a message has to clear it first.
-    expect(records.length).toBeGreaterThan(1);
-    expect(live.textContent).toBe('Set saved');
+    expect(messages()).toEqual(['Set saved', 'Set saved']);
   });
 
   it('drops a blank message without disturbing the region', () => {

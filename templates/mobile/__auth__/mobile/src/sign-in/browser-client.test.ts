@@ -47,6 +47,16 @@ function fakeProvider() {
   return { provider, expire };
 }
 
+/** Loads the next account at once, as the app does. */
+function followNextAccount(client: SignInClient) {
+  let running: ReturnType<SignInClient['initialize']> = Promise.resolve(undefined);
+  client.subscribeNextAccount?.((restore) => {
+    running = restore();
+    running.catch(() => undefined);
+  });
+  return { restored: () => running };
+}
+
 describe('browserSignInClient', () => {
   it('builds the provider lazily and publishes the in-memory session', async () => {
     const { provider } = fakeProvider();
@@ -247,15 +257,21 @@ describe('browserSignInClient', () => {
   });
 
   describe('when another tab signs in another account', () => {
+    const outage = new OidcError('refresh_failed', { retryable: true });
+
     async function signedIn() {
       const { provider, expire } = fakeProvider();
-      const client = browserSignInClient(() => provider);
+      const client = browserSignInClient(() => ({
+        ...provider,
+        account: () => ({ subject: 'user_2' }),
+      }));
+      const { restored } = followNextAccount(client);
       const sessions: unknown[] = [];
       const reasons: string[] = [];
       client.subscribe((session) => sessions.push(session?.subject));
       client.subscribeSessionExpired((event) => reasons.push(event.reason));
       await client.initialize();
-      return { provider, client, sessions, reasons, expire };
+      return { provider, client, sessions, reasons, expire, restored };
     }
 
     it('drops the session at once and publishes the next account without an expiry', async () => {
@@ -290,15 +306,41 @@ describe('browserSignInClient', () => {
       expect(client.session()?.subject).toBe('user_2');
     });
 
-    it('reports an unavailable session when the next account has no token yet', async () => {
-      const { provider, client, reasons, expire } = await signedIn();
-      provider.accessToken.mockRejectedValueOnce(new Error('offline'));
+    it('keeps the next account unconfirmed during an outage, and restores it later', async () => {
+      const { provider, client, reasons, expire, restored } = await signedIn();
+      provider.accessToken.mockRejectedValueOnce(outage);
 
       expire('account_changed');
-      await flush();
+      await expect(restored()).rejects.toBeInstanceOf(SessionUnconfirmedError);
 
       expect(client.session()).toBeUndefined();
-      expect(reasons).toEqual(['refresh_unavailable']);
+      expect(reasons).toEqual([]);
+      provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+      await expect(client.initialize()).resolves.toMatchObject({ subject: 'user_2' });
+    });
+
+    it('does not repeat that a sign-in stopped before', async () => {
+      const { provider, client, expire, restored } = await signedIn();
+      provider.handleCallback.mockRejectedValue(new OidcError('token_exchange_failed'));
+      await expect(client.initialize()).rejects.toBeInstanceOf(SignInStoppedError);
+
+      expire('account_changed');
+
+      await expect(restored()).resolves.toMatchObject({ subject: 'user_1' });
+    });
+
+    it.each([
+      ['fails', () => Promise.reject(outage)],
+      ['ends without a token', () => Promise.resolve(undefined)],
+    ])('restores the next account when the running restore %s', async (_how, answer) => {
+      const { provider, client, expire } = await signedIn();
+      provider.accessToken.mockImplementationOnce(() => {
+        expire('account_changed');
+        provider.accessToken.mockResolvedValue(tokenOf('user_2'));
+        return answer();
+      });
+
+      await expect(client.initialize()).resolves.toMatchObject({ subject: 'user_2' });
     });
   });
 
@@ -306,6 +348,7 @@ describe('browserSignInClient', () => {
     function pendingToken() {
       const { provider, expire } = fakeProvider();
       const client = browserSignInClient(() => provider);
+      followNextAccount(client);
       const reasons: string[] = [];
       client.subscribeSessionExpired((event) => reasons.push(event.reason));
       const settle: { resolve?: (token: string) => void; reject?: (error: Error) => void } = {};
@@ -405,6 +448,7 @@ describe('browserSignInClient', () => {
   it('keeps the account that signed in while the one before was signing out', async () => {
     const { provider, expire } = fakeProvider();
     const client = browserSignInClient(() => provider);
+    followNextAccount(client);
     client.subscribeSessionExpired(jest.fn());
     await client.initialize();
     provider.logout.mockImplementationOnce(async () => {

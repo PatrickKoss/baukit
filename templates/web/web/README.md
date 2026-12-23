@@ -71,6 +71,8 @@ docker build -f web/Dockerfile .
 
 The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
 
+An address can hold a code, so the access log has the whole path only for files of the image, missing files below `/assets/` and pages with one segment such as `/settings`. A request for `/invite/CODE?token=x` is `GET /invite/*`, with its time and status. A segment counts as a name when it has only lowercase letters, `.`, `_` and `-`, otherwise the line says `/*`. Do not put a code directly below `/`. The error log starts with the level `emerg`, because nginx adds the whole address and the `Referer` to each line about a request. If a location in `nginx/product.d/` sends requests to another server and you need the reason of a failure, set `error_log /dev/stderr error;` in that location, but only when its addresses hold no code.
+
 | Variable                        | Required                                         | JSON key           |
 | ------------------------------- | ------------------------------------------------ | ------------------ |
 | `BAUKIT_WEB_API_URL`            | yes                                              | `apiUrl`           |

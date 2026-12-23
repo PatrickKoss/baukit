@@ -21,7 +21,7 @@ A generic native hook cannot reliably discover which element previously held acc
 
 ### Announcements and state changes
 
-Announce important asynchronous outcomes that are not otherwise reached naturally, such as a completed save, a failed refresh, or a newly available result. Use `announce(message, { assertive, liveRegionId })`, which writes an `aria-live` status or alert region on web and calls `AccessibilityInfo.announceForAccessibility` on native. Keep announcements short, localized, and specific; do not announce every render or duplicate visible focus changes.
+Announce important asynchronous outcomes that are not otherwise reached naturally, such as a completed save, a failed refresh, or a newly available result. Use `announce(message, { assertive, liveRegionId })`, which adds the message to an `aria-live` status or alert region on web and passes it to `AccessibilityInfo` on native. Messages of the same moment do not replace each other, and `assertive` interrupts on web and iOS. Keep announcements short, localized, and specific; do not announce every render or duplicate visible focus changes.
 
 Loading, error, empty, and ready states must be mutually understandable. Preserve stable machine codes outside user-facing copy and give errors a recovery action when one exists.
 

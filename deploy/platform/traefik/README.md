@@ -110,9 +110,12 @@ nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy:
 strict-origin-when-cross-origin`. A route that must be framed or must not
 preload HSTS needs its own reviewed entrypoint, not a weaker default.
 
-Access logs are JSON, drop every request header and drop the query string from
-`RequestPath` (`accessLog.fields.queryParameters.defaultMode: drop`, Traefik
-3.7.3 or newer), so OAuth codes and tokens in URLs never reach Loki.
+Access logs are JSON without request headers and without the path
+(`RequestPath`), because a path or its query can hold a sign-in code or an
+invitation. A line still has the time, host, method, router, service, status and
+duration. To see which part of an app failed, read the access log of its web
+image, which has the first path segment, or the `request completed` lines of its
+API, which have the route pattern.
 `global.checkNewVersion` and `global.sendAnonymousUsage` are off.
 
 ### Gateway `platform`
