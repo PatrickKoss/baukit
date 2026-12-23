@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- `handleAccountErased` with a `profileId` deletes the partition of that profile also when it is still selected at that moment, as soon as it closes. Before, the call did nothing, and the data of an account that was just signing out stayed. The same retry covers a registry that could not be written while another account was open.
+
 ### Added
 
+- `ErasedProfileReports` and the option `otherErasures` of `useSessionPersistence`. Reported profiles lose their local data while the open partition and the session stay. Connect it to `onOtherProfileErased` of `@baukit/api-runtime`.
+- `useSessionPersistence` takes the optional `client`, a sign-in client with `subscribeSessionExpired`. A `profile_erased` event with `erased` then deletes the data of that profile at once, also when the next session arrives before React renders the end.
 - The transaction contract suite in `@baukit/data-contracts/vitest` has seven new cases: writes that run at once, a context used after its transaction ended, calls from outside the callback, and calls on the store after a failed transaction.
 
 ## 0.51.4

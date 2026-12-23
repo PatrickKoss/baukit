@@ -87,8 +87,9 @@ erasure marker. An unreadable marker stops no deletion, but no partition opens u
 With `erased`, the hook erases the named profile, also when the app was restarted and has no confirmed
 profile. `handleAccountErased(erased)` on the lifecycle decides which partition that is:
 
-- It never touches the partition that is selected, and never one whose owner is unknown or another
-  account. An older refused token never erases the partition of a newer confirmation.
+- It never touches the partition that is selected. When the `profileId` names it, that partition goes
+  as soon as it closes, unless a newer token confirmed it. It never touches one whose owner is unknown or
+  another account. An older refused token never erases the partition of a newer confirmation.
 - When the request started with a confirmed profile, it looks only at the partition of that profile.
 - When no profile was confirmed, the refused token must be newer than the confirming one, or be the same
   token. `iat` counts whole seconds, so another token of the same second erases nothing. When both tokens
@@ -103,6 +104,15 @@ A partition of another account that can't be deleted does not make the call reje
 it in `failedErasures`, each entry with the `subject`, the `error` and `dataDeleted`, and tells the
 listeners of `subscribe` when an entry comes or goes. `dataDeleted: true` means that the data is gone and
 only the registry entry or the erasure marker is left.
+
+Pass the sign-in client as `client` as well. The hook then starts the erasure at the `profile_erased` event.
+Without it, the hook sees only what React renders, and a session that arrives before that hides the event.
+The erased data then stays on the device.
+
+Pass an `ErasedProfileReports` as `otherErasures`, and report to it from `onOtherProfileErased` of
+`@baukit/api-runtime`. The hook then deletes the data of an account whose refusal arrives after it left. The
+session and the open partition stay. A report that waits for the hook or for a partition to close is only in
+memory, so the end of the app loses it.
 
 Without `erased`, `profile_erased` erases the last profile that was confirmed while the app runs, whoever
 the refused request belonged to. That is the behaviour of products that don't pass it yet.

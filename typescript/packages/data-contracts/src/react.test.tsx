@@ -7,13 +7,21 @@ import {
   PersistenceIdentityMismatchError,
   ScopedPersistenceLifecycle,
 } from './index.js';
-import { useSessionPersistence, type PersistenceSession } from './react.js';
+import {
+  useSessionPersistence,
+  type PersistenceSession,
+  type SessionExpiryClient,
+} from './react.js';
 
 const TOKEN = { issuer: 'https://issuer.example.test', tokenIssuedAt: 100, tokenId: 'token' };
 const ACCOUNT_A = { ...TOKEN, subject: 'account-a' };
 const ACCOUNT_B = { ...TOKEN, subject: 'account-b' };
 
-function setUp(profileId: string | undefined, account?: PersistenceSession['account']) {
+function setUp(
+  profileId: string | undefined,
+  account?: PersistenceSession['account'],
+  client?: SessionExpiryClient,
+) {
   const close = vi.fn(() => Promise.resolve());
   const erase = vi.fn((_partition: unknown) => Promise.resolve());
   const lifecycle = new ScopedPersistenceLifecycle({
@@ -27,6 +35,7 @@ function setUp(profileId: string | undefined, account?: PersistenceSession['acco
     profileId,
     sessionExpiredReason: undefined,
     account,
+    client,
   };
   const hook = renderHook(
     (session: PersistenceSession) => useSessionPersistence(lifecycle, session),
@@ -161,5 +170,139 @@ describe('useSessionPersistence', () => {
 
     await act(() => result.current.clear());
     expect(result.current.state.status).toBe('signed-out');
+  });
+
+  describe('with the sign-in client', () => {
+    type Listener = Parameters<SessionExpiryClient['subscribeSessionExpired']>[0];
+    const ERASED = { profileId: 'profile-a', account: ACCOUNT_A };
+    const NOBODY = { profileId: undefined, sessionExpiredReason: undefined };
+
+    async function readyWithClient(profileId: string, account: PersistenceSession['account']) {
+      const listeners = new Set<Listener>();
+      const client: SessionExpiryClient = {
+        subscribeSessionExpired: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      };
+      const hook = setUp(profileId, account, client);
+      await waitFor(() => {
+        expect(hook.result.current.state.status).toBe('ready');
+      });
+      const end = (event: Parameters<Listener>[0]) => {
+        for (const listener of listeners) listener(event);
+      };
+      return { ...hook, client, end, listeners };
+    }
+
+    it('erases the profile whose end was never rendered and keeps the next one', async () => {
+      const { result, rerender, erase, client, end } = await readyWithClient(
+        'profile-a',
+        ACCOUNT_A,
+      );
+
+      act(() => {
+        end({ reason: 'profile_erased', erased: ERASED });
+        rerender({ ...NOBODY, client });
+      });
+      rerender({ ...NOBODY, profileId: 'profile-b', account: ACCOUNT_B, client });
+
+      await waitFor(() => {
+        expect(result.current.state).toMatchObject({
+          status: 'ready',
+          partition: { subject: 'profile-b' },
+        });
+      });
+      expect(erase).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ subject: 'profile-a' }),
+      );
+    });
+
+    it('erases an open profile that the event names only by its account', async () => {
+      const { result, rerender, erase, client, end } = await readyWithClient(
+        'profile-a',
+        ACCOUNT_A,
+      );
+
+      act(() => {
+        end({ reason: 'profile_erased', erased: { account: ACCOUNT_A } });
+        rerender({ ...NOBODY, client });
+      });
+      rerender({ ...NOBODY, profileId: 'profile-b', account: ACCOUNT_B, client });
+
+      await waitFor(() => {
+        expect(result.current.state).toMatchObject({
+          status: 'ready',
+          partition: { subject: 'profile-b' },
+        });
+      });
+      expect(erase).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ subject: 'profile-a' }),
+      );
+    });
+
+    it('deletes once when the end is rendered too', async () => {
+      const { result, rerender, erase, client, end } = await readyWithClient(
+        'profile-a',
+        ACCOUNT_A,
+      );
+
+      act(() => {
+        end({ reason: 'profile_erased', erased: ERASED });
+      });
+      rerender({ ...NOBODY, sessionExpiredReason: 'profile_erased', erased: ERASED, client });
+
+      await waitFor(() => {
+        expect(result.current.state).toMatchObject({
+          reason: 'profile-erased',
+          cleanup: 'complete',
+        });
+      });
+      expect(erase).toHaveBeenCalledOnce();
+    });
+
+    it('neither closes nor erases the next profile when the end is told again', async () => {
+      const { result, rerender, erase, close, client, end } = await readyWithClient(
+        'profile-a',
+        ACCOUNT_A,
+      );
+      act(() => {
+        end({ reason: 'profile_erased', erased: ERASED });
+      });
+      rerender({ ...NOBODY, profileId: 'profile-b', account: ACCOUNT_B, client });
+      await waitFor(() => {
+        expect(result.current.state).toMatchObject({ partition: { subject: 'profile-b' } });
+      });
+
+      await act(async () => {
+        end({ reason: 'profile_erased', erased: ERASED });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(result.current.state).toMatchObject({
+        status: 'ready',
+        partition: { subject: 'profile-b' },
+      });
+      expect(close).toHaveBeenCalledOnce();
+      expect(erase).toHaveBeenCalledOnce();
+    });
+
+    it('leaves every other end to the rendered session', async () => {
+      const { result, end } = await readyWithClient('profile-a', ACCOUNT_A);
+
+      act(() => {
+        end({ reason: 'refresh_rejected' });
+      });
+
+      expect(result.current.state.status).toBe('ready');
+    });
+
+    it('stops listening when it unmounts', async () => {
+      const { unmount, listeners } = await readyWithClient('profile-a', ACCOUNT_A);
+
+      unmount();
+
+      expect(listeners.size).toBe(0);
+    });
   });
 });

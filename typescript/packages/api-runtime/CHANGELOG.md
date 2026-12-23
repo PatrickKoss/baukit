@@ -9,6 +9,7 @@
 
 ### Added
 
+- `onOtherProfileErased` runs when a `profile_erased` answer is not provably about the current profile, for example because another account signed in while the request was open. Before, no hook ran, so the app never heard of it and the local data of the erased profile stayed on the device. The hook gets `subject` and `refusedAccount`, needs `sessionSubject`, and must keep the session.
 - With `sessionSubject`, `createApiRuntime` and `createApiFetch` return an `AccountBoundFetch`, which has `accountBound: true`. Code that must never send a request with the token of another account can demand it by type. New types `AccountBoundApiRuntime` and `AccountBoundApiRuntimeOptions`.
 - `OidcError`, `safeAuthErrorMessage` and `OidcErrorCode` from `@baukit/api-runtime/oidc-error` are the one error of the sign-in packages. `@baukit/auth-web` and `@baukit/auth-native` export them under the same names. `instanceof OidcError` compares the shape, so it also accepts the error of another installed copy.
 - `isClerkSignedOutError` and `isClerkSessionRefusal` from `@baukit/api-runtime/clerk-refusal` tell whether Clerk itself ended a session. A 401 from a proxy does not count.

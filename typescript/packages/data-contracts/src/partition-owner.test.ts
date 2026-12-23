@@ -192,7 +192,63 @@ describe('an account that was erased while the app was closed', () => {
   });
 });
 
+describe('an account that is erased while its partition is still selected', () => {
+  const erased = { profileId: 'profile-a', account: account('a', DAY) };
+
+  it('loses its partition when the next account opens', async () => {
+    const { start, left } = await deviceWithTwoAccounts();
+    const app = start();
+    await app.selectSubject('profile-a', account('a', DAY));
+
+    await app.handleAccountErased(erased);
+    expect(await left()).toEqual(['profile-a', 'profile-b']);
+    await app.selectSubject('profile-b', account('b', DAY));
+
+    expect(await left()).toEqual(['profile-b']);
+    expect(app.current()?.subject).toBe('profile-b');
+  });
+
+  it('keeps it when a newer token confirmed the profile', async () => {
+    const { start, left } = await deviceWithTwoAccounts();
+    const app = start();
+    await app.selectSubject('profile-a', account('a', DAY + 1));
+
+    await app.handleAccountErased(erased);
+    await app.clear();
+
+    expect(await left()).toEqual(['profile-a', 'profile-b']);
+  });
+
+  it('keeps a new profile that the same token confirmed', async () => {
+    const { start, left } = device();
+    const app = start();
+    await app.selectSubject('profile-new', account('a', DAY));
+
+    await app.handleAccountErased({ account: account('a', DAY) });
+    await app.handleAccountErased(erased);
+    await app.clear();
+
+    expect(await left()).toEqual(['profile-new']);
+  });
+});
+
 describe('a failed erasure of an account', () => {
+  it('is tried again when the registry could not name the account while another one is open', async () => {
+    const { registry, start, left } = await deviceWithTwoAccounts();
+    const app = start();
+    await app.selectSubject('profile-b', account('b', DAY));
+    const write = vi.spyOn(registry, 'write').mockRejectedValueOnce(new Error('full'));
+
+    const erasure = app.handleAccountErased({ profileId: 'profile-a', account: account('a', DAY) });
+    await expect(erasure).rejects.toThrow('full');
+    write.mockRestore();
+    expect(app.current()?.subject).toBe('profile-b');
+    expect(await left()).toEqual(['profile-a', 'profile-b']);
+    await app.clear();
+
+    expect(await left()).toEqual(['profile-b']);
+  });
+
   it('leaves the open profile of another account usable', async () => {
     const { start } = await deviceWithTwoAccounts();
     const app = start({ erase: () => Promise.reject(new Error('disk')) });

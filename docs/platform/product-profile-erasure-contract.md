@@ -541,6 +541,11 @@ available to the handler. Handler failures do not replace the API error. The opt
 `sessionSubject`, so that a late answer for one account never ends the session of another. The handler
 ends the session before it does anything else.
 
+When the refused request may belong to another profile than the current one, for example because its account
+signed out or the next one signed in while it was open, `onOtherProfileErased` runs instead. It gets the same
+context and keeps the session. The templates pass it to `handleAccountErased`, so the data of the erased
+profile goes and the open partition stays. With an opaque token nothing is deleted.
+
 Authenticated templates call `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
 profile and the account of the refused request.
 The session-expired listener calls `ScopedPersistenceLifecycle.handleProfileErased(subject)`
