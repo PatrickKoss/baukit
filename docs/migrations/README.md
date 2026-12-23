@@ -614,6 +614,105 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+60. Backends that renew the access tokens of connected providers themselves: replace that code with `TokenRenewals`
+    from `baukit-integrations`. It renews a connection once at a time over all processes, keeps new tokens when the
+    database is away for a moment, and does not bring back a connection that its owner removed.
+    [Renew the access token](../guide/integrations.md#renew-the-access-token) has the calls. Keep this order:
+
+    1. Enable the features `postgres` and `token-renewal` of `baukit-integrations`. Copy
+       `TOKEN_RENEWALS_MIGRATION_SQL` into a migration under your next free number, after the one from step 52. It
+       needs no `GRANT`, because the default privileges of that step cover new tables. Add the foreign key at the end
+       of the file, with your owner table:
+
+       ```sql
+       ALTER TABLE baukit_token_renewals ADD CONSTRAINT baukit_token_renewals_owner
+           FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE;
+       ```
+
+    2. Call `erase_owner_renewals(connection, owner_id)` in your `ProductErasure`, after the statement that deletes the
+       credentials and in the same transaction. Do it with the foreign key too. The key covers a renewal that starts
+       after the call, and the call covers a product that keeps the owner row.
+    3. Classify the table in `data-inventory.toml`, or `baukit check data-inventory` fails with one error per column.
+       Use a purpose that your file defines:
+
+       ```toml
+       [tables.baukit_token_renewals]
+       purpose = "operations"
+       retention = "until the renewal ends or the owner connects again, disconnects or erases the account"
+       legal_basis = "Art. 6(1)(b) GDPR"
+       erasure = { delete = "erase_owner_renewals" }
+       export = { exempt = "state of a running token renewal, not data the user gave" }
+
+       [tables.baukit_token_renewals.columns]
+       owner_id = { category = "user-id", personal = true }
+       scope_id = { category = "identifier", personal = false }
+       claim_id = { category = "identifier", personal = false }
+       claimed_until = { category = "operational", personal = false }
+       tokens_digest = { category = "credential", personal = true }
+       attempts = { category = "operational", personal = false }
+       retry_at = { category = "operational", personal = false }
+       refused = { category = "operational", personal = false }
+       ```
+
+       The table needs no purge and no entry in your `models/protocols.toml`.
+    4. With a vault table of your own, add a nullable `uuid` column for the version and implement
+       `VersionedCredentialVault`. Run `check_versioned_vault_conformance` against it.
+       `PostgresCredentialVault` implements the trait already.
+    5. Compare the field names of your stored connections with the ones that a renewal reads. These are
+       `access_token`, `refresh_token`, `access_expires_at` and `access_renew_at`. Both times are RFC 3339 text, and
+       `access_renew_at` may be missing. Under other names a connection breaks. `current` returns it without an
+       `access_token`, and `renew_refused` finds no `refresh_token` and answers `NeedsReconnect` without asking the
+       provider. If only the expiry has another name or format, `current` never renews and each renewal waits for a 401.
+
+       SQL cannot rename a field, because its name is part of what the vault authenticates. Convert a connection
+       before its first `current` or `renew_refused`, and only if it still has an old name. This function is for the
+       old names `token`, `refresh` and `expires_at`, with the expiry in RFC 3339:
+
+       ```rust
+       const RENAMED: [(&str, &str); 3] = [
+           ("token", ACCESS_TOKEN),
+           ("refresh", REFRESH_TOKEN),
+           ("expires_at", ACCESS_EXPIRES_AT),
+       ];
+
+       async fn rename_fields<V: VersionedCredentialVault>(
+           vault: &V,
+           owner_id: Uuid,
+           scope_id: Uuid,
+       ) -> Result<(), CredentialVaultError> {
+           loop {
+               let stored = vault.load_version(owner_id, scope_id).await?;
+               if stored.secrets.get(ACCESS_TOKEN).is_some() {
+                   return Ok(());
+               }
+               let mut secrets = CredentialSecrets::new();
+               for name in stored.secrets.field_names() {
+                   let renamed = RENAMED.iter().find(|(old, _)| *old == name);
+                   if let Some(value) = stored.secrets.get(name) {
+                       secrets.insert(renamed.map_or(name, |(_, new)| *new), value)?;
+                   }
+               }
+               let replaced = vault
+                   .replace_version(owner_id, scope_id, stored.version, &secrets)
+                   .await?;
+               if matches!(replaced, Replacement::Replaced(_)) {
+                   return Ok(());
+               }
+           }
+       }
+       ```
+
+       Adapt the first check when your access token already has the right name and another field does not.
+    6. Implement `TokenProvider` with one request and no retry. Replace your refresh code with `current` and
+       `renew_refused`, store new connections with `ProviderTokens::into_secrets`, and remove a connection with
+       `disconnect`. At shutdown run `shutdown.run_during_drain(renewals.pending().stored())` before the pool closes.
+    7. For this release stop every process with the old refresh code before the first new one starts. The old code knows
+       neither the claim nor the new names, so in a rolling deploy both could send the same refresh token.
+    8. Remove `rename_fields` once every connection is converted. The names are not encrypted. With
+       `PostgresCredentialVault` this lists what is stored:
+       `SELECT field_names, count(*) FROM baukit_credentials GROUP BY field_names`.
+    9. Alert on `integration_token_renewals_total` with the outcomes `unreadable`, `misconfigured` and `not_stored`.
+       The owner of the connection does not see these.
 
 ## Upgrading to 0.51.4
 
