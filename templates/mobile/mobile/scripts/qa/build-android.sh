@@ -228,7 +228,7 @@ run_gradle() {
 embed_js_bundle() {
   local assets="$root/mobile/android/app/src/main/assets"
   mkdir -p "$assets"
-  ./node_modules/.bin/expo export:embed --platform android --dev false \
+  ./node_modules/.bin/expo export:embed --platform android --dev false --minify false \
     --max-workers "$gradle_workers" \
     --entry-file "$qa_bundle_entry" \
     --bundle-output "$assets/index.android.bundle" \

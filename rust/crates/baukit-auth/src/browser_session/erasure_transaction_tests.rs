@@ -1,4 +1,7 @@
-use std::{pin::pin, task::Poll};
+use std::{
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 
 use baukit_credential_vault::managed::RowWriteError;
 use sqlx::{Connection as _, PgConnection};
@@ -226,12 +229,6 @@ async fn a_spawned_erasure_step_runs_in_its_transaction() -> TestResult {
     Ok(())
 }
 
-/// Polls `future` once and drops it, as a timeout does while a round trip is under way.
-async fn cancel_after_one_poll(future: impl Future) -> bool {
-    let mut future = pin!(future);
-    std::future::poll_fn(|context| Poll::Ready(future.as_mut().poll(context).is_pending())).await
-}
-
 async fn create_caller_writes(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("CREATE TABLE caller_writes (number integer)")
         .execute(pool)
@@ -299,8 +296,15 @@ async fn a_cancelled_erasure_leaves_the_callers_transaction_open() -> TestResult
 
     let mut cancelled = sessions.pool.begin().await?;
     write(&mut cancelled, 1).await?;
-    let erasure = erase_subject_browser_sessions(&mut *cancelled, QUOTED_SUBJECT);
-    assert!(cancel_after_one_poll(erasure).await);
+    let mut context = Context::from_waker(Waker::noop());
+    while let Poll::Ready(erased) = pin!(erase_subject_browser_sessions(
+        &mut *cancelled,
+        QUOTED_SUBJECT
+    ))
+    .poll(&mut context)
+    {
+        erased?;
+    }
     for number in 2..=4 {
         write(&mut cancelled, number).await?;
     }
@@ -308,8 +312,12 @@ async fn a_cancelled_erasure_leaves_the_callers_transaction_open() -> TestResult
     assert_eq!(written(&sessions.pool).await?, Vec::<i32>::new());
 
     let mut idle = PgConnection::connect(postgres.connection_url()).await?;
-    let erasure = erase_subject_browser_sessions(&mut idle, QUOTED_SUBJECT);
-    assert!(cancel_after_one_poll(erasure).await);
+    while let Poll::Ready(erased) =
+        pin!(erase_subject_browser_sessions(&mut idle, QUOTED_SUBJECT)).poll(&mut context)
+    {
+        erased?;
+        sessions.sign_in(QUOTED_SUBJECT).await?;
+    }
     write(&mut idle, 6).await?;
     idle.close().await?;
     assert_eq!(written(&sessions.pool).await?, [6]);

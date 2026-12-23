@@ -16,7 +16,7 @@
     "lint:workspace": "eslint . --max-warnings=0 --cache --cache-location .eslintcache",
     "lint:root": "eslint . --ignore-pattern 'packages/**' --max-warnings=0",
     "format:check": "turbo run format:check",
-    "format:check:workspace": "prettier --check .",
+    "format:check:workspace": "prettier --check . --ignore-path ../.gitignore --ignore-path .gitignore --ignore-path .prettierignore",
     "check": "turbo run build lint test format:check && pnpm run lint:root",
     "check:workspace": "pnpm run build:workspace && pnpm run lint:workspace && pnpm run test:workspace && pnpm run format:check:workspace",
     "changeset": "changeset",

@@ -43,6 +43,8 @@ FUNCTION = re.MULTILINE | re.DOTALL
 IGNORES_STOP_SIGNALS = re.compile(
     r"\s*(?:local status=(?:\$\?|\"\$1\").*\n\s*)?trap '' HUP INT TERM[;\n]"
 )
+BASH = re.compile(r"#!.*\bbash\b")
+WAITS_FOR_ANY_JOB = re.compile(r"^\s*wait(?: 2>/dev/null)?(?: \|\| true)?$", re.MULTILINE)
 CLIENT = re.compile(r"^\s*(?:if )?(?:! )?(?:docker|k3d|helm|kubectl|flux)\b", re.MULTILINE)
 
 
@@ -80,6 +82,17 @@ def signals_without_a_trap(text: str) -> list[str]:
     ]
 
 
+def cleanups(text: str) -> list[tuple[str, str]]:
+    """The command of each EXIT trap and the body of the function it calls."""
+    found = []
+    for quoted, bare in re.findall(r"\btrap (?:'(.+?)'|(\w+)) EXIT\b", code(text)):
+        handler = quoted or bare
+        name = handler.split()[0]
+        function = re.search(rf"^( *|\t+){name}\(\) \{{(.*?)(?:^\1\}}|\}}; \\)", text, FUNCTION)
+        found.append((handler, function[2] if function else ""))
+    return found
+
+
 def interruptible_cleanups(text: str) -> list[str]:
     """The EXIT traps whose cleanup a further stop signal can cut off.
 
@@ -87,15 +100,23 @@ def interruptible_cleanups(text: str) -> list[str]:
     for the same signal. So a cleanup ignores the signals first. The clients of docker, k3d and
     Kubernetes stop at a signal that their parent ignores, so they need a session of their own.
     """
-    found = []
-    for quoted, bare in re.findall(r"\btrap (?:'(.+?)'|(\w+)) EXIT\b", code(text)):
-        handler = quoted or bare
-        name = handler.split()[0]
-        function = re.search(rf"^( *|\t+){name}\(\) \{{(.*?)(?:^\1\}}|\}}; \\)", text, FUNCTION)
-        body = function[2] if function else ""
-        if not IGNORES_STOP_SIGNALS.match(body) or CLIENT.search(body):
-            found.append(handler)
-    return found
+    return [
+        handler
+        for handler, body in cleanups(text)
+        if not IGNORES_STOP_SIGNALS.match(body) or CLIENT.search(body)
+    ]
+
+
+def cleanups_that_can_wait_forever(text: str) -> list[str]:
+    """The EXIT traps of bash that wait without naming the jobs.
+
+    A signal right after a fork runs the trap in the new child as well. There bash 5.3 waits without
+    end for the jobs of its parent, see
+    https://ftp.gnu.org/gnu/bash/bash-5.3-patches/bash53-010
+    """
+    if not BASH.match(text):
+        return []
+    return [handler for handler, body in cleanups(text) if WAITS_FOR_ANY_JOB.search(body)]
 
 
 class SignalTrapsTest(unittest.TestCase):
@@ -152,6 +173,25 @@ class SignalTrapsTest(unittest.TestCase):
             with self.subTest(body):
                 text = f"clean_up() {{\n  {body}\n}}\ntrap clean_up EXIT\n"
                 self.assertEqual(interruptible_cleanups(text), [] if safe else ["clean_up"])
+
+    def test_a_cleanup_in_bash_names_the_jobs_it_waits_for(self) -> None:
+        found = {
+            name: cleanups
+            for name, text in tracked(".sh").items()
+            if (cleanups := cleanups_that_can_wait_forever(text))
+        }
+        self.assertEqual(found, {})
+
+    def test_the_guard_sees_a_cleanup_that_waits_for_any_job(self) -> None:
+        for shell, line, safe in (
+            ("bash", "wait", False),
+            ("bash", "wait 2>/dev/null || true", False),
+            ("bash", 'wait "${running[@]}" 2>/dev/null || true', True),
+            ("sh", "wait || true", True),
+        ):
+            with self.subTest(shell=shell, line=line):
+                text = f"#!/usr/bin/env {shell}\nclean_up() {{\n  {line}\n}}\ntrap clean_up EXIT\n"
+                self.assertEqual(cleanups_that_can_wait_forever(text), [] if safe else ["clean_up"])
 
     def test_no_script_loses_its_cleanup_to_a_signal_trap_that_only_exits(self) -> None:
         found = {

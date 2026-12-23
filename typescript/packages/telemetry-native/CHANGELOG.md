@@ -4,6 +4,14 @@
 
 - Error reports go out without cookies. Before, the network layer added the ones it had stored for the server of the endpoint. The relay ignored them.
 
+## 0.51.4
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/telemetry-web@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

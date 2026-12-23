@@ -4,6 +4,8 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - A send that ends after its owner's erasure no longer stores a delivery claim or a receipt ticket. An erased owner no longer drops the tickets of other owners in the same batch, and `record` skips tickets of unregistered tokens.

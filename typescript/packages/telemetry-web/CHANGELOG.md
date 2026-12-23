@@ -4,6 +4,14 @@
 
 - Error reports go out with `credentials: 'omit'`. Before, a browser added the cookies of the page when the endpoint had the same origin. The relay ignored them.
 
+## 0.51.4
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/type-guards@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

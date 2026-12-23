@@ -3,7 +3,7 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
-## Upgrading 0.51.3 to 0.52.0
+## Upgrading 0.51.4 to 0.52.0
 
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.

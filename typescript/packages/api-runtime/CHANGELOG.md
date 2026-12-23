@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects, before the first send or after the hook returned `'retry-once'`. The message of that error is `API credentials could not be renewed`, and `aborted` is `false` also when the sign-in service ran into a time limit. Before, a failure before the first send had the message of an API that cannot be reached, or passed on a `NetworkError` of the provider. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
+
+### Added
+
+- `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
+
+## 0.51.4
+
 ### Fixed
 
 - `trackNetworkConnectivity` counts only `isConnected: false` as offline. Before, `isInternetReachable: false` did too, but on Android that value is false whenever the system cannot reach its own probe hosts, also while your server answers. An unknown state is not offline either. `onReconnect` still runs when `isInternetReachable` goes from false to true on an open connection, now at most once per 30 seconds. A return within that time is reported at its end. A missing value after `false` no longer counts as a return.
@@ -10,14 +20,19 @@
 
 ### Changed
 
-- When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects, before the first send or after the hook returned `'retry-once'`. The message of that error is `API credentials could not be renewed`, and `aborted` is `false` also when the sign-in service ran into a time limit. Before, a failure before the first send had the message of an API that cannot be reached, or passed on a `NetworkError` of the provider. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
 - With `sessionSubject`, the runtime calls `tokenProvider` again after a 401, a second time when it answers none, and compares the unverified `sub` with that of the refused token. When they differ, the request fails with `account_changed` and no hook runs. When the token was renewed while the request ran, the request is replayed with it and `onUnauthorized` is not called. When a token is opaque, the subject must be set and unchanged for a replay. With session cookies and no `tokenProvider`, a 401 is replayed only while the subject is set and unchanged.
 
 ### Added
 
-- `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
 - `context.refusedAccount` for `onProfileErased`, and `unverifiedTokenAccount(token)`.
 - The types `TokenAccount`, `ErasedProfile` and `ClearSessionOptions`. The auth packages and `@baukit/data-contracts` export the same types.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 
