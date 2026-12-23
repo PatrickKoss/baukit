@@ -451,6 +451,24 @@ fn validate_resources(
     }
 }
 
+fn validate_path_globs(quality: &QualityManifest, failures: &mut Vec<String>) {
+    for (key, globs) in [
+        ("shared", quality.shared.as_slice()),
+        ("docs_only", &quality.docs_only),
+        (
+            "cache.image_inputs",
+            quality.cache.image_inputs.as_deref().unwrap_or_default(),
+        ),
+        ("shell_lint_exclude", &quality.shell_lint_exclude),
+    ] {
+        for glob in globs.iter().filter(|glob| invalid_glob(glob)) {
+            failures.push(format!(
+                "quality.{key} glob `{glob}` must be a relative path without `..`"
+            ));
+        }
+    }
+}
+
 pub fn validate(
     quality: &QualityManifest,
     capabilities: &Capabilities,
@@ -526,21 +544,7 @@ pub fn validate(
         &lanes_and_steps,
         failures,
     );
-    for (key, globs) in [
-        ("shared", quality.shared.as_slice()),
-        ("docs_only", &quality.docs_only),
-        (
-            "cache.image_inputs",
-            quality.cache.image_inputs.as_deref().unwrap_or_default(),
-        ),
-        ("shell_lint_exclude", &quality.shell_lint_exclude),
-    ] {
-        for glob in globs.iter().filter(|glob| invalid_glob(glob)) {
-            failures.push(format!(
-                "quality.{key} glob `{glob}` must be a relative path without `..`"
-            ));
-        }
-    }
+    validate_path_globs(quality, failures);
 }
 
 mod admission;
