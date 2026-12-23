@@ -260,6 +260,9 @@ crates and packages your product uses.
     program of the first one into the image, because both share a Cargo target cache and Cargo compares only file
     times. Builds through `scripts/docker.sh` were safe. The cache has a new name, so the next image build compiles
     everything once. `docker buildx prune` removes the old cache.
+33. If your product queued its recurring slots itself before it uses `WorkerRunner::with_recurring`, pass the
+    text in front of the slot identifier in your old idempotency keys to `RecurringJob::with_key_prefix`.
+    Otherwise each slot that is already queued runs a second time after the deploy.
 
 ## Upgrading to 0.51.4
 
