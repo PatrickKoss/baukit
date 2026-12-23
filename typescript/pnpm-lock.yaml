@@ -304,6 +304,9 @@ importers:
       '@baukit/analytics-core':
         specifier: workspace:*
         version: link:../analytics-core
+      jsdom:
+        specifier: 30.1.1
+        version: 30.1.1(@noble/hashes@1.8.0)
       posthog-js:
         specifier: 1.435.8
         version: 1.435.8(@types/react@19.3.0)(react@19.3.0)

@@ -36,6 +36,11 @@ Autocapture, pageview/pageleave capture, exception capture, session recording, s
 initial feature-flag request are disabled. Person profiles are limited to identified users.
 Automatic campaign and referrer person properties are also disabled.
 
+Events carry no address of the page or the referrer, because a path can hold a secret, such as the code of an invitation.
+Send the pattern of the route as an event property instead. The SDK keeps the first address of a session in
+`localStorage`. If a path of your app holds a secret, pass `options: { persistence: 'memory' }`. PostHog then starts a new
+session with each page load.
+
 An application that already owns a configured `posthog-js` instance can wrap it instead:
 
 ```ts
@@ -46,7 +51,7 @@ const transport = new PostHogWebTransport(posthog);
 ```
 
 When wrapping an instance, the application remains responsible for initializing it only after
-consent and applying equivalent privacy settings.
+consent and applying equivalent privacy settings, including a `before_send` that removes the addresses.
 
 ## Mapping
 
