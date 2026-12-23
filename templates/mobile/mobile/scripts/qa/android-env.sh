@@ -229,14 +229,29 @@ launch_app() {
   fi
 }
 
+# 10.0.2.2 is this machine only on an emulator that runs here; on a leased phone it is the host of the lease.
+# https://developer.android.com/studio/run/emulator-networking
+route_host_address() {
+  local device="$1" port="$2" rule
+  [[ "$device" != emulator-* ]] || return 0
+  rule="OUTPUT -d 10.0.2.2 -p tcp --dport $port -j REDIRECT --to-ports $port"
+  if adb_checked -s "$device" shell "su 0 iptables -w -t nat -C $rule 2>/dev/null || su 0 iptables -w -t nat -A $rule"; then
+    return 0
+  fi
+  echo "qa: could not send 10.0.2.2:$port on $device to this machine" >&2
+  if adb_checked -s "$device" shell "su 0 id -u >/dev/null 2>&1 || echo no-root" && [[ "$CHECKED_OUTPUT" == no-root* ]]; then
+    echo "qa: the system image of $device has no 'su 0'; lease a phone with a google_apis image, not google_apis_playstore" >&2
+  fi
+  return 1
+}
+
 apply_reverse() {
-  local device="$1" port
-  adb_bounded -s "$device" reverse "tcp:$api_port" "tcp:$api_port"
-  for port in "${qa_reverse_ports[@]}"; do
-    adb_bounded -s "$device" reverse "tcp:$port" "tcp:$port"
+  local device="$1" port ports=("$api_port" "${qa_reverse_ports[@]}"{% if context.auth_enabled %} "$keycloak_port"{% endif %})
+  for port in "${ports[@]}"; do
+    adb_bounded -s "$device" reverse "tcp:$port" "tcp:$port" || return
+    route_host_address "$device" "$port" || return
   done
-{% if context.auth_enabled %}  adb_bounded -s "$device" reverse "tcp:$keycloak_port" "tcp:$keycloak_port"
-{% endif %}}
+}
 
 {% if context.auth_enabled %}# Chrome's first start in a fresh profile keeps its main thread busy for seconds. Inside the
 # login flow that work lands on the Custom Tab's first input, which under host load times out
