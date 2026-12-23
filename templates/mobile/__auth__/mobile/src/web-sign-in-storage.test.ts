@@ -19,7 +19,8 @@ jest.mock('expo-auth-session', () => ({
 }));
 
 {% if context.pwa and not context.web and not context.auth_oidc %}const mockVendorConfigs: unknown[] = [];
-jest.mock('{{ "@baukit/auth-web/clerk" if context.auth_clerk else "@baukit/auth-web/workos" }}', () => ({
+{% if context.auth_workos %}const mockTakenAddresses: string[] = [];
+{% endif %}jest.mock('{{ "@baukit/auth-web/clerk" if context.auth_clerk else "@baukit/auth-web/workos" }}', () => ({
   {{ "ClerkWebClient" if context.auth_clerk else "WorkOsWebClient" }}: class {
     public constructor(config: unknown) {
       mockVendorConfigs.push(config);
@@ -30,7 +31,10 @@ jest.mock('{{ "@baukit/auth-web/clerk" if context.auth_clerk else "@baukit/auth-
     public subscribeSessionExpired = () => () => undefined;
     public logout = () => Promise.resolve(true);
     public clearSession = () => undefined;
-  },
+{% if context.auth_workos %}    public takeCallback = () => {
+      mockTakenAddresses.push(globalThis.window.location.href);
+    };
+{% endif %}  },
 }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -240,7 +244,7 @@ describe('web build sign-in', () => {
     const authorization = new URL(browser.navigations[0] ?? '');
     expect(authorization.searchParams.get('state')).toMatch(state);
   });
-{% if context.auth_oidc %}
+
   it('takes the answer of the provider out of the address before the app loads', async () => {
     const browser = installBrowser();
     await webClient().signIn();
@@ -248,11 +252,12 @@ describe('web build sign-in', () => {
     browser.href = `${ORIGIN}/?code=web-code&state=${state}`;
 
     const { client, address } = webModule(() => {
-      jest.requireActual('./sign-in/take-web-answer');
+      jest.requireActual('./sign-in/take-web-answer{{ "" if context.auth_oidc else ".web" }}');
       const afterStart = browser.href;
       return {
         address: afterStart,
-        client: jest.requireActual<typeof import('./auth')>('./auth').authClient,
+        client: {% if context.auth_oidc %}jest.requireActual<typeof import('./auth')>('./auth').authClient{% else %}jest.requireActual<typeof import('./sign-in/local')>('./sign-in/local')
+          .signInAdapter.client{% endif %},
       };
     });
 
@@ -261,7 +266,7 @@ describe('web build sign-in', () => {
     await expect(client.initialize()).resolves.toMatchObject({ subject: 'web-user' });
     expect(browser.href).toBe(`${ORIGIN}/`);
   });
-{% endif %}{% if not context.auth_oidc %}
+{% if not context.auth_oidc %}
   it('hands production web builds to the {{ "Clerk" if context.auth_clerk else "WorkOS" }} browser SDK instead of a token cache', async () => {
     const browser = installBrowser();
     const adapter = webModule(
@@ -271,7 +276,8 @@ describe('web build sign-in', () => {
     );
 
     expect(adapter.Provider).toBeUndefined();
-    await expect(adapter.client.initialize()).resolves.toBeUndefined();
+{% if context.auth_workos %}    expect(mockTakenAddresses).toEqual([`${ORIGIN}/`]);
+{% endif %}    await expect(adapter.client.initialize()).resolves.toBeUndefined();
     expect(mockVendorConfigs).toEqual([
       expect.objectContaining({ {{ "publishableKey: 'pk_test_web'" if context.auth_clerk else "clientId: 'client_web'" }}, redirectUri: `${ORIGIN}/` }),
     ]);

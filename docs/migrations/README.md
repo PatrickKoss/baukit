@@ -153,13 +153,17 @@ crates and packages your product uses.
       `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
     - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret, and
       never put a token into the path of a route in `LINKABLE_ROUTES`.
-    - OIDC only: the address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
+    - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
       that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
       `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
       `"main": "./index.ts"` in `mobile/package.json` and add `"index.ts"` to `include` in
       `mobile/tsconfig.json`. In `mobile/src/auth.ts` take `webRedirectUri()` as `redirectUri` and pass
       `webSessionEnvironment()` as the second argument of `BrowserSessionClient`. If you have an entry file of
       your own, import `./src/sign-in/take-web-answer` in it before `expo-router/entry`.
+    - With Clerk or WorkOS, do the same in `browserClient` of `mobile/src/sign-in/local.ts` and `lab.ts` instead of
+      `mobile/src/auth.ts`. Also copy `mobile/src/sign-in/take-web-answer.web.ts` and add
+      `"src/sign-in/take-web-answer.web.ts!"` to `entry` in `mobile/knip.json`. With WorkOS, `browserClient` in
+      `mobile/src/sign-in/production.ts` creates the `WorkOsWebClient` at once and calls its `takeCallback()`.
 19. Web apps with sign-in: the page on which the user starts the sign-in opens again after it, also after an expired
     session. After a sign-out the next account starts on the start page.
     - Copy the new `web/src/sign-in-return.ts` and `web/src/sign-in-return.test.tsx`, and

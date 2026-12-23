@@ -12,7 +12,8 @@ import { authStorage } from '../auth-storage';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from '../product';
 {% if context.pwa and not context.web %}import { browserSignInClient } from './browser-client';
 {% endif %}import type { SignInAdapter, SignInClient } from './port';
-
+{% if context.pwa and not context.web %}import { webRedirectUri, webSessionEnvironment } from './web-address';
+{% endif %}
 completeExpoAuthSession();
 
 function setting(name: string): string {
@@ -44,17 +45,21 @@ function nativeClient(): SignInClient {
 {% if context.pwa and not context.web %}
 /** The web build redeems the code through the backend's `/auth/session`, which keeps the refresh token. */
 function browserClient(): SignInClient {
+  const environment = webSessionEnvironment();
   return browserSignInClient(
     () =>
-      new BrowserSessionClient({
-        apiBaseUrl,
-        issuer,
-        clientId: `${PRODUCT_NAME}-web`,
-        redirectUri: `${window.location.origin}/`,
-        scopes: [],
-        offlineAccess: true,
-        storageKeyPrefix: `${PRODUCT_NAME}:lab-oidc`,
-      }),
+      new BrowserSessionClient(
+        {
+          apiBaseUrl,
+          issuer,
+          clientId: `${PRODUCT_NAME}-web`,
+          redirectUri: webRedirectUri(),
+          scopes: [],
+          offlineAccess: true,
+          storageKeyPrefix: `${PRODUCT_NAME}:lab-oidc`,
+        },
+        environment,
+      ),
   );
 }
 {% endif %}

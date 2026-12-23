@@ -1,5 +1,6 @@
 import { retryableOnce } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
+import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import { OidcError } from './oidc-errors.js';
 import type { LogoutOptions } from './session-events.js';
 import { VendorClient } from './vendor-session.js';
@@ -34,6 +35,18 @@ export class WorkOsWebClient extends VendorClient {
       },
     });
     return this.sdk;
+  }
+
+  /**
+   * Starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before
+   * the router loads when the router reads the address then and writes it back later, such as Expo Router.
+   * `handleCallback()` waits for the same sign-in.
+   */
+  public takeCallback(): void {
+    const address = new URL(window.location.href);
+    if (!isCallbackAddress(address, this.config.redirectUri)) return;
+    void this.loading();
+    window.history.replaceState(null, '', withoutCallbackParameters(address));
   }
 
   public hasSession(): boolean {
