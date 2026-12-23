@@ -7852,7 +7852,7 @@ export default function AuthLayout(): ReactElement {
   return <Stack screenOptions={screenOptions} />;
 }
 
-=== 2338 mobile/app/(auth)/sign-in.tsx
+=== 2398 mobile/app/(auth)/sign-in.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -7894,7 +7894,7 @@ export default function SignInScreen(): ReactElement {
           )}
           {auth.finishingSignIn === true ? (
             <Text accessibilityLiveRegion="polite" style={styles.muted}>
-              {t('finishingSignIn')}
+              {t(auth.openingRegistration === true ? 'openingRegistration' : 'finishingSignIn')}
             </Text>
           ) : null}
           <SignInChoice
@@ -13885,103 +13885,6 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 3999 mobile/src/settings/copy.ts
-import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
-
-import { COLOR_NAMES } from './accent-presets';
-
-export const englishSettings = {
-  ...SETTINGS_LABELS.en,
-  colors: COLOR_NAMES.en,
-  choiceHint: 'The app saves your choice at once',
-  saveFailed: 'Could not save your choice. Try again.',
-  signedInAs: 'Signed in as {{subject}}',
-  signingOut: 'Signing out…',
-  finishingSignIn: 'Finishing sign-in…',
-  signInStopped: 'Sign-in did not finish. Sign in again.',
-  signOutFailed: 'Could not sign out. Try again.',
-  createAccount: 'Create account',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
-      login:
-        'This browser is already signed in. Continue with that account, or sign out to use another one.',
-    },
-    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
-    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
-    continue: 'Continue',
-    signInAgain: 'Sign in again',
-    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
-    signOutFailed: 'Signing out did not work. Try again.',
-  },
-  analytics: {
-    title: 'Usage analytics',
-    loading: 'Loading your choice…',
-    state: {
-      unknown: 'You have not chosen yet. The app sends no usage data.',
-      granted: 'Usage analytics is on.',
-      denied: 'Usage analytics is off.',
-    },
-    allow: 'Allow',
-    deny: 'Deny',
-    checkAgain: 'Check again',
-    notice: {
-      policy_changed: 'The privacy policy changed. Please choose again.',
-      global_privacy_control:
-        'A browser signed in to your account asked not to be tracked, so analytics is off.',
-      not_saved: 'We could not confirm your choice with the server.',
-    },
-  },
-} as const;
-
-export const germanSettings = {
-  ...SETTINGS_LABELS.de,
-  colors: COLOR_NAMES.de,
-  choiceHint: 'Die App speichert deine Auswahl sofort',
-  saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
-  signedInAs: 'Angemeldet als {{subject}}',
-  signingOut: 'Du wirst abgemeldet…',
-  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
-  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
-  signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
-  createAccount: 'Konto erstellen',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
-      login:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
-    },
-    access_denied:
-      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
-    other:
-      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
-    continue: 'Fortfahren',
-    signInAgain: 'Erneut anmelden',
-    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
-    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
-  },
-  analytics: {
-    title: 'Nutzungsanalyse',
-    loading: 'Deine Auswahl wird geladen…',
-    state: {
-      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
-      granted: 'Die Nutzungsanalyse ist an.',
-      denied: 'Die Nutzungsanalyse ist aus.',
-    },
-    allow: 'Erlauben',
-    deny: 'Ablehnen',
-    checkAgain: 'Erneut prüfen',
-    notice: {
-      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
-      global_privacy_control:
-        'Ein Browser mit deinem Konto hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
-      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
-    },
-  },
-} as const;
-
 === 1455 mobile/src/settings/device-appearance.test.ts
 import { createDeviceAppearance } from './device-appearance';
 import { defaultAppearance } from './appearance';
@@ -14204,7 +14107,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 2473 mobile/src/sign-in/port.ts
+=== 2620 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -14241,6 +14144,8 @@ export interface SignInClient {
   readonly session: () => OidcSession | undefined;
   /** Whether `initialize` finishes a sign-in of the web build. Read it before that call. */
   readonly hasCallback?: () => boolean;
+  /** Whether `initialize` opens the registration form instead. Only while `hasCallback` is true. */
+  readonly opensRegistration?: () => boolean;
   /** Rejects with `SignInStoppedError` when a sign-in of the web build stopped. */
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
@@ -14393,7 +14298,7 @@ export function SignInChoice({
   );
 }
 
-=== 1827 mobile/src/sign-in-layout.test.tsx
+=== 2452 mobile/src/sign-in-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14434,6 +14339,20 @@ it('shows and announces that a sign-in finishes', async () => {
   await render(<SignInScreen />);
 
   expect(screen.getByText('Finishing sign-in…')).toHaveProp('accessibilityLiveRegion', 'polite');
+});
+
+it.each([
+  ['en', 'Opening registration…'],
+  ['de', 'Registrierung wird geöffnet…'],
+] as const)('shows and announces in %s that the registration opens', async (language, text) => {
+  await initializeI18n(language);
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  mockAuth = { ready: false, finishingSignIn: true, openingRegistration: true };
+  await render(<SignInScreen />);
+
+  expect(screen.getByText(text)).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.queryByText(/Finishing sign-in|wird abgeschlossen/u)).toBeNull();
 });
 
 it('says that a sign-in did not finish', async () => {
@@ -22072,103 +21991,6 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 4056 web/src/settings/copy.ts
-import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
-
-import type { Language } from '../localization/language';
-import { COLOR_NAMES } from './accent-presets';
-
-const english = {
-  ...SETTINGS_LABELS.en,
-  colors: COLOR_NAMES.en,
-  signingOut: 'Signing out…',
-  signOutFailed: 'Could not sign out. You are still signed in.',
-  signOutUnconfirmed:
-    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
-  finishingSignIn: 'Finishing sign-in…',
-  signInStopped: 'Sign-in did not finish. Sign in again.',
-  createAccount: 'Create account',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
-      login:
-        'This browser is already signed in. Continue with that account, or sign out to use another one.',
-    },
-    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
-    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
-    continue: 'Continue',
-    signInAgain: 'Sign in again',
-    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
-    signOutFailed: 'Signing out did not work. Try again.',
-  },
-  analytics: {
-    title: 'Usage analytics',
-    loading: 'Loading your choice…',
-    state: {
-      unknown: 'You have not chosen yet. The app sends no usage data.',
-      granted: 'Usage analytics is on.',
-      denied: 'Usage analytics is off.',
-    },
-    allow: 'Allow',
-    deny: 'Deny',
-    checkAgain: 'Check again',
-    notice: {
-      policy_changed: 'The privacy policy changed. Please choose again.',
-      global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
-      not_saved: 'We could not confirm your choice with the server.',
-    },
-  },
-} as const;
-
-const german = {
-  ...SETTINGS_LABELS.de,
-  colors: COLOR_NAMES.de,
-  signingOut: 'Du wirst abgemeldet…',
-  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
-  signOutUnconfirmed:
-    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
-  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
-  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
-  createAccount: 'Konto erstellen',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
-      login:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
-    },
-    access_denied:
-      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
-    other:
-      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
-    continue: 'Fortfahren',
-    signInAgain: 'Erneut anmelden',
-    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
-    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
-  },
-  analytics: {
-    title: 'Nutzungsanalyse',
-    loading: 'Deine Auswahl wird geladen…',
-    state: {
-      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
-      granted: 'Die Nutzungsanalyse ist an.',
-      denied: 'Die Nutzungsanalyse ist aus.',
-    },
-    allow: 'Erlauben',
-    deny: 'Ablehnen',
-    checkAgain: 'Erneut prüfen',
-    notice: {
-      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
-      global_privacy_control:
-        'Dein Browser hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
-      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
-    },
-  },
-} as const;
-
-export const settingsCopy = { en: english, de: german } as const satisfies Record<Language, object>;
-
 === 803 web/src/settings/follow-settings.ts
 import { catalogLanguage, languageChoice } from '../localization/language';
 import { appearance, applyAppearance } from './appearance';
@@ -22385,7 +22207,7 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
-=== 2845 web/src/sign-in/entry.test.ts
+=== 3922 web/src/sign-in/entry.test.ts
 // @vitest-environment jsdom
 import { BrowserSessionClient } from '@baukit/auth-web';
 import { beforeEach, expect, it } from 'vitest';
@@ -22452,12 +22274,35 @@ beforeEach(() => {
   appearance.set({ ...DEFAULT_APPEARANCE, mode: 'dark' });
 });
 
-it('opens the registration form of the provider in the mode of the app', async () => {
-  const { port, address } = openTab();
-  await port.signIn({ entry: 'register' });
+it('opens the registration form in the mode of the app, for a person the provider does not know', async () => {
+  const before = openTab();
+  await before.port.signIn({ entry: 'register' });
+  const question = before.address().searchParams;
+  expect(question.get('prompt')).toBe('none');
+  expect(question.get('state')).toMatch(/^ap1\.d\./u);
 
-  expect(address().searchParams.get('prompt')).toBe('create');
-  expect(address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+  const after = openTab();
+  after.returnTo(`${APP}?error=login_required&state=${question.get('state') ?? ''}`);
+  expect(after.port.opensRegistration()).toBe(true);
+  void after.port.handleCallback();
+
+  await expect.poll(() => after.address().searchParams.get('prompt')).toBe('create');
+  expect(after.address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+  expect(after.port.opensRegistration()).toBe(false);
+});
+
+it('signs nobody in and opens no form for a person the provider knows', async () => {
+  const before = openTab();
+  await before.port.signIn({ entry: 'register' });
+  const state = before.address().searchParams.get('state') ?? '';
+
+  const after = openTab();
+  after.returnTo(`${APP}?code=one-time&state=${state}`);
+  expect(after.port.opensRegistration()).toBe(false);
+  await expect(after.port.handleCallback()).rejects.toMatchObject({ reason: 'already_signed_in' });
+
+  expect(after.address().href).toBe(APP);
+  expect(after.port.hasSession()).toBe(false);
 });
 
 it('ends the session of the provider before it opens the registration form', async () => {
@@ -22471,6 +22316,7 @@ it('ends the session of the provider before it opens the registration form', asy
   const after = openTab();
   after.returnTo(`${APP}?state=${signOut.searchParams.get('state') ?? ''}`);
   expect(after.port.hasCallback()).toBe(true);
+  expect(after.port.opensRegistration()).toBe(true);
   void after.port.handleCallback();
 
   await expect.poll(() => after.address().searchParams.get('prompt')).toBe('create');
@@ -22512,7 +22358,7 @@ export function createLocalSignIn(environment?: BrowserSessionEnvironment): Sign
   });
 }
 
-=== 1390 web/src/sign-in/port.ts
+=== 1540 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
   ClearSessionOptions,
@@ -22529,6 +22375,8 @@ export interface SignInPort {
   readonly hasSession: () => boolean;
   /** Whether `handleCallback` finishes a sign-in, which can take over a minute. Read it before that call. */
   readonly hasCallback: () => boolean;
+  /** Whether `handleCallback` opens the registration form instead. Only while `hasCallback` is true. */
+  readonly opensRegistration: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
   /** `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both. */
   readonly signIn: (options?: Pick<LoginOptions, 'entry'>) => Promise<void>;
@@ -22654,7 +22502,7 @@ export function createProductionSignIn(): SignInPort {
   );
 }
 
-=== 2788 web/src/sign-in/provider-client.ts
+=== 2906 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
@@ -22674,6 +22522,7 @@ export interface ProviderClient {
   login(options?: LoginOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
+  opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
@@ -22704,6 +22553,7 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     providerLabel,
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
+    opensRegistration: () => inBrowser() && client().opensRegistration?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
     signIn: (options) => client().login(inAppMode(options)),
     signOut: (options) =>
