@@ -79,7 +79,7 @@ class ExpoAndroidPhaseTest(unittest.TestCase):
         return [
             "sdk-setup",
             f"pnpm --dir {self.root}/typescript install --frozen-lockfile",
-            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts run build",
+            f"pnpm --dir {self.root}/typescript --filter @baukit/data-contracts... run build",
             f"pnpm --dir {self.example} install --frozen-lockfile",
             f"pnpm --dir {self.example} run typecheck",
             f"pnpm --dir {self.example} exec expo prebuild --clean --platform android",
