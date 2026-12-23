@@ -112,7 +112,8 @@ crates and packages your product uses.
     `start_new_session=True`.
 15. Web products: copy `web/e2e/tests/qa.ts`, so the axe specs check every page in dark and in light. Then give
     `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
-    background as its first color per mode. Fix the dark colors that the specs now name. A spec that calls
+    background as its first color per mode. Fix the dark colors that the specs now name. Text whose contrast axe
+    cannot measure fails too. Put a plain background color behind text on an image or a gradient. A spec that calls
     `expectNoAxeViolations` leaves the page in light.
 16. Mobile products: when the account changes, a late answer for the earlier one no longer changes the settings of
     the next. It could apply the default language and analytics choice, or store the default colors for the next
