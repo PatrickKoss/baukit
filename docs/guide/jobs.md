@@ -586,11 +586,12 @@ The exit status names the result, and the last line repeats it as `result=`:
 | 4 | collect rejected a trace | collect rejected any trace but the expected one |
 | 5 | not used | the scenario passed and collect accepted every trace |
 
-Each revert has one event its model rejects first:
+Each revert has the event its model rejects first. In `f05` the resumed process either renews its lost
+lease or completes the job first, whichever is due:
 
 | Revert | Model | Event |
 |---|---|---|
-| `joblease-attempt` | JobLease | `Complete` |
+| `joblease-attempt` | JobLease | `Extend` or `Complete` |
 | `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |

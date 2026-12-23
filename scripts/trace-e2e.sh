@@ -163,10 +163,11 @@ revert_suitelink_fresh_prepare() {
     && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs"
 }
 
-# Prints the scenario of a revert, its model, and the event that model rejects first.
+# Prints the scenario of a revert, its model, and the event that model rejects first. In f05 the resumed
+# process renews its lost lease or completes the job first, whichever is due.
 revert_target() {
   case $1 in
-    joblease-attempt) echo "f05 JobLease Complete" ;;
+    joblease-attempt) echo "f05 JobLease Extend|Complete" ;;
     bff-inline-refresh) echo "refresh-cancel BffSessionFamily BackOff" ;;
     erasure-any-not-found) echo "delete-during-sync ErasureSaga Inline" ;;
     erasure-lock-free-guard) echo "delete-during-sync ErasureSaga RequestGuarded" ;;
@@ -401,10 +402,10 @@ REVERT=${5:-}
 contains "$SCENARIOS" "$SCENARIO" || { echo "unknown scenario $SCENARIO (one of: $SCENARIOS)" >&2; exit 2; }
 [ -z "$REVERT" ] || contains "$REVERTS" "$REVERT" || { echo "unknown revert $REVERT (one of: $REVERTS)" >&2; exit 2; }
 REVERT_MODEL=
-REVERT_EVENT=
+REVERT_EVENTS=
 if [ -n "$REVERT" ]; then
   target=$(revert_target "$REVERT")
-  read -r revert_scenario REVERT_MODEL REVERT_EVENT <<<"$target"
+  read -r revert_scenario REVERT_MODEL REVERT_EVENTS <<<"$target"
   [ "$SCENARIO" = "$revert_scenario" ] \
     || { echo "revert $REVERT belongs to scenario $revert_scenario, not $SCENARIO" >&2; exit 2; }
 fi
@@ -1417,9 +1418,10 @@ verdict() {
   local model models refused expected='' unexpected closing events
   ! grep -rqs '"tab":"overflow"' "$TRACES/BffSessionFamily" \
     || finish_with "more than three session requests ran at once, and the trace has names for three" "$EXIT_SETUP"
-  [ -z "$REVERT" ] || expected="$REVERT_MODEL rejected $REVERT_EVENT"
+  [ -z "$REVERT" ] || expected="$REVERT_MODEL rejected $REVERT_EVENTS"
   refused=$(refused_traces)
-  unexpected=$(printf '%s\n' "$refused" | awk -v expected="$expected" 'NF && $2 != "unknown" && $0 != expected' | sort -u | paste -sd ';')
+  unexpected=$(printf '%s\n' "$refused" | awk -v model="$REVERT_MODEL" -v events="|$REVERT_EVENTS|" \
+    'NF && $2 != "unknown" && !($1 == model && $2 == "rejected" && index(events, "|" $3 "|"))' | sort -u | paste -sd ';')
   [ -z "$unexpected" ] || finish_with "collect rejected a trace${expected:+ other than \"$expected\"}: $unexpected" "$EXIT_REJECTED"
   if [ -n "$expected" ] && [ -n "$refused" ] && ! grep -q ' unknown ' <<<"$refused"; then
     [ -s "$FAULT" ] || finish_with "$expected, but the scenario stopped before its fault" "$EXIT_SCENARIO"
