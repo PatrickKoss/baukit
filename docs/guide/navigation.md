@@ -354,9 +354,13 @@ The package's browser suite checks Chromium and WebKit at 320, 1023 and 1024
 pixels and heights 568 and 720. Keep product checks for actual primary actions,
 scroll containers, console messages and screen-reader behavior.
 
-On native, the compact bar reserves `64 * max(1, fontScale) + bottomInset`.
-Use `useNavigationBarHeight(bottomInset)` from `@baukit/navigation/native` for
-content padding outside a navigator that measures its tab bar.
+On native, the compact bar is 75 dp high at the normal text size, plus the bottom
+inset. It grows with the system text size, to 111 dp at twice the size. The
+theme's `navigation` metrics and a slot above the entries change the height too.
+Use `useNavigationBarHeight(bottomInset, theme, slotHeight)` from
+`@baukit/navigation/native` for content padding outside a navigator that measures
+its tab bar. It returns the height the bar draws, also when long labels are
+drawn smaller to fit.
 
 ## Reference
 
