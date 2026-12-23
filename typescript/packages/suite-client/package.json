@@ -32,6 +32,11 @@
       "import": "./dist/react.js",
       "default": "./dist/react.js"
     },
+    "./conformance": {
+      "types": "./dist/conformance.d.ts",
+      "import": "./dist/conformance.js",
+      "default": "./dist/conformance.js"
+    },
     "./peers": {
       "import": {
         "types": "./dist/peers.d.ts",
@@ -68,6 +73,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
+    "@baukit/api-runtime": "workspace:*",
     "@baukit/auth-native": "workspace:*",
     "@baukit/data-contracts": "workspace:*",
     "@baukit/integrations-client": "workspace:*",
