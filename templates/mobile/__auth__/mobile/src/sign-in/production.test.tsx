@@ -421,6 +421,7 @@ describe('WorkOS production session', () => {
       baseUrl: 'https://api.example.test',
       environment: 'test',
       fetch: api.fetch,
+      sessionSubject: () => undefined,
     });
 
     await expect(runtime.fetch('/me')).resolves.toHaveProperty('status', 200);

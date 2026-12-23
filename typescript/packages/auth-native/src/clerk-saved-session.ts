@@ -6,7 +6,7 @@ import {
 import { ignoreFailure } from '@baukit/async';
 
 import type { OidcSession, SecureStoragePort } from './native-oidc-types.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { serialStorage } from './serial-storage.js';
 import { tokenTiming } from './workos.js';
 

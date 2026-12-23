@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Clerk and WorkOS: a page that opens while the provider cannot be reached keeps the account and shows a retry button. Before, it showed the sign-in.
+
 ### Changed
 
 - "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `sign-in/port.ts` has the new method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de).

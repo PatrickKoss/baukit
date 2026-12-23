@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 {% if context.auth_oidc %}import Constants from 'expo-constants';
@@ -34,6 +35,7 @@ import { Platform } from 'react-native';
 import type { ThemePreference } from './app-preferences';
 import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
 import { useNextAccount } from './next-account';
+import { startSession, type SessionStart } from './session-start';
 {% if context.auth_oidc and context.pwa and not context.web %}import { apiBaseUrl } from './api-base-url';
 {% endif %}import {
   refusalReason,
@@ -155,6 +157,13 @@ export interface ProductAuth {
   readonly openingRegistration?: boolean;
   /** True after a sign-in of the web build stopped. The account from before stays signed in. */
   readonly signInStopped?: boolean;
+  /**
+   * True while the browser remembers an account that the provider could not confirm yet. `ready` stays
+   * false and there is no session. The app asks again by itself.
+   */
+  readonly sessionUnavailable?: boolean;
+  /** Asks the provider at once for the session that `sessionUnavailable` tells about. */
+  readonly retrySession?: () => void;
   /** Why the provider refused the last sign-in, until the next one starts. */
   readonly signInRefusal?: SignInRefusal | undefined;
   readonly error?: string;
@@ -207,6 +216,8 @@ interface ClientSessionState {
   readonly session: OidcSession | undefined;
   readonly ready: boolean;
   readonly finishingSignIn: boolean;
+  readonly sessionUnavailable: boolean;
+  readonly retrySession: () => void;
   readonly openingRegistration: boolean;
   readonly notice: Notice;
   readonly setNotice: Dispatch<SetStateAction<Notice>>;
@@ -225,6 +236,9 @@ function withError(cause: unknown): (notice: Notice) => Notice {
 function useClientSession(): ClientSessionState {
   const [session, setSession] = useState<OidcSession>();
   const [ready, setReady] = useState(false);
+  const [isUnconfirmed, setUnconfirmed] = useState(false);
+  const start = useRef<SessionStart>(undefined);
+  const retrySession = useCallback(() => start.current?.retry(), []);
   const [hasCallback] = useState(() => authClient.hasCallback?.() === true);
   const [opensRegistration] = useState(
     () => hasCallback && authClient.opensRegistration?.() === true,
@@ -250,32 +264,37 @@ function useClientSession(): ClientSessionState {
         }));
       }
     });
-    void authClient
-      .initialize()
-      .then((nextSession) => {
-        if (active) {
-          setSession(nextSession);
-          setReady(true);
-        }
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setNotice(withError(cause));
-          setReady(true);
-        }
-      });
+    const running = startSession(authClient, {
+      onReady: (nextSession) => {
+        setSession(nextSession);
+        setReady(true);
+      },
+      onUnconfirmed: ({ cause }) => {
+        if (cause !== undefined) setNotice(withError(cause));
+        setUnconfirmed(true);
+      },
+      onFailed: (cause) => {
+        setNotice(withError(cause));
+        setReady(true);
+      },
+    });
+    start.current = running;
     return () => {
       active = false;
+      running.stop();
       unsubscribe();
       unsubscribeExpired();
     };
   }, []);
 
+  const isWaiting = !ready && !isUnconfirmed;
   return {
     session,
     ready,
-    finishingSignIn: hasCallback && !ready,
-    openingRegistration: opensRegistration && !ready,
+    finishingSignIn: hasCallback && isWaiting,
+    openingRegistration: opensRegistration && isWaiting,
+    sessionUnavailable: isUnconfirmed && !ready,
+    retrySession,
     notice,
     setNotice,
   };
@@ -315,8 +334,7 @@ async function signOutSubject(subject: string | undefined): Promise<SignOutOutco
 }
 
 function useAuthState(): ProductAuth {
-  const { session, ready, finishingSignIn, openingRegistration, notice, setNotice } =
-    useClientSession();
+  const { session, notice, setNotice, ...start } = useClientSession();
   useTokenRenewal(session, setNotice);
 
   const startSignIn = useCallback(
@@ -377,9 +395,7 @@ function useAuthState(): ProductAuth {
     ...(signInSession === undefined ? {} : { session: signInSession }),
     ...(session?.accessToken === undefined ? {} : { accessToken: session.accessToken }),
     ...(session?.subject === undefined ? {} : { subject: session.subject }),
-    ready,
-    finishingSignIn,
-    openingRegistration,
+    ...start,
     ...shownNotice,
     signInRefusal,
     sessionExpired: notice.sessionExpiredReason !== undefined,

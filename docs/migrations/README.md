@@ -237,6 +237,16 @@ crates and packages your product uses.
     Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
     `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
     for a weight of 600 or more, or italic, next to a family with a single file.
+    - All mobile apps: with an enlarged font size, Android draws the letters larger than a fixed line and can cut the
+      lower part of g, j and p. Copy `mutedTextStyle` in `mobile/src/screen-styles.ts`, its use in
+      `mobile/src/settings/analytics-choice.tsx` and the test `mobile/src/screen-styles.test.ts`. In your own styles
+      replace a fixed `lineHeight` on text with `...lineHeightStyle(value)` from `@baukit/navigation/native`.
+    - All mobile apps: native dialogs and the buttons of the Android navigation bar follow the look chosen in the app.
+      Add `expo-navigation-bar` 57.0.3 and copy `mobile/src/theme.ts` with `mobile/src/theme-provider.test.tsx`. This
+      needs a new native build.
+    - All mobile apps: in a release build the app ends after a fatal error once the report was sent, or after two
+      seconds. Nothing to change. A test that calls the global error handler with `isFatal` true outside `__DEV__`
+      must wait for the previous handler.
 28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
@@ -360,13 +370,48 @@ crates and packages your product uses.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
     - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
       a 409 answer.
+39. Web and mobile apps with sign-in: `@baukit/auth-web` and `@baukit/auth-native` export the same `OidcError`, so
+    keep your imports and delete code that treated the two as different classes. If you wrapped `ClerkWebClient` to
+    translate Clerk's own errors, delete that too: it rejects with an `OidcError`, and `retryable` says whether the
+    account stays. `WorkOsWebClient.handleCallback()` now rejects the same way during an outage instead of resolving
+    `false`. A test that mocks `Clerk` needs `loaded = true` in its fake. A `switch` or a `Record` over
+    `OidcErrorCode` needs the codes of both packages. A test that compares the message of `invalid_token_response`
+    needs `The sign-in service returned an invalid token response.` Web apps with Clerk or WorkOS also take
+    `web/src/session-failure.ts` and `auth-session.ts` from a fresh render, so a page that opens during an outage
+    shows the retry button and no error text.
+40. Mobile apps with sign-in and an Expo web build: when the web build opens without a connection, it keeps the account
+    and offers a retry. Copy `mobile/src/session-start.ts` and `session-unavailable.tsx`, and take `src/auth.ts`,
+    `src/sign-in/port.ts`, `src/sign-in/browser-client.ts`, `app/(auth)/sign-in.tsx`, `app/_layout.tsx` and the text
+    `sessionUnavailable` in `src/settings/copy.ts` from a fresh render.
+    - `initialize()` rejects with `SessionUnconfirmedError` in this case. If your app publishes a session without a
+      token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
+      can take it for a session.
+    - The phone still opens the saved profile. Nothing changes there.
+41. Products with background loops of their own that query PostgreSQL: give each query a limit with
+    `baukit_runtime::answer_limit` (feature `sqlx-postgres`). Without one, a loop whose connection the network
+    dropped waits until the process restarts. The [baukit-runtime README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits) shows the
+    calls. Handlers that run as jobs have the timeout of the job and need nothing. Neither do the loops of the baukit
+    crates, and there is no setting. To find your loops:
+
+    ```sh
+    git grep -nE 'supervised_loop|tokio::spawn|tasks\.spawn' -- 'backend/*.rs' ':!*/tests/*'
+    ```
+
+    Platform backends without sign-in: copy the three methods `unreported`, `mark_reported` and
+    `purge_reported_before` in `backend/crates/<app>-postgres/src/platform.rs` from a fresh render, and the
+    `baukit-runtime` line in the `Cargo.toml` of that crate.
+    `spawn_enqueue_listener` now opens its connection outside the pool you pass. Count one connection more for the
+    process, and one place less for that pool.
+    `PostgresJobStore` ends its own statements after 30 s, also in a worker whose pool has a longer `statement_timeout`.
+    An enqueue outside a transaction of yours can return an error although the job is stored. If a caller repeats it,
+    set `NewJob::idempotency_key`.
 42. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
     change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
     the running product, so move each database first. The order is in
     [Move a database whose logins own the schema](../../deploy/platform/components/tenant-database/README.md#move-a-database-whose-logins-own-the-schema):
     1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
-       `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, or CNPG may put the old
-       owner back.
+       `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
+       owner back at the next change of that object.
     2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
     3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
        `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and

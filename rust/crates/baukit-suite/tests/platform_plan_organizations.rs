@@ -126,15 +126,25 @@ impl EntitlementCache for ShiftedCache {
         let now = now + self.offset.load(Ordering::SeqCst);
         self.inner.get(subject, product_id, now).await
     }
-    async fn retained(
+    async fn stored(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
-        self.inner.retained(subject, product_id).await
+    ) -> Result<Option<StoredEntitlement>, PlatformError> {
+        self.inner.stored(subject, product_id).await
     }
     async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError> {
         self.inner.revision(subject, product_id).await
+    }
+    async fn require_revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+        revision: u64,
+    ) -> Result<(), PlatformError> {
+        self.inner
+            .require_revision(subject, product_id, revision)
+            .await
     }
     async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
         self.inner.forget(subject).await

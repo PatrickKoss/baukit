@@ -10,7 +10,7 @@ use baukit_suite::{
     adapters::postgres::PostgresSuiteLinkStore,
     platform::{
         EntitlementCache as _, EntitlementEventHandler, EntitlementSnapshot, EntitlementSource,
-        EntitlementSourceError, Entitlements, PLATFORM_MIGRATION_SQL, PlatformEvent,
+        EntitlementSourceError, Entitlements, EventContext, PLATFORM_MIGRATION_SQL, PlatformEvent,
         PlatformEventDecoder, PlatformEventHandler, PlatformInbox as _, PostgresEntitlementCache,
         PostgresPlatformInbox, ReceiptOutcome,
     },
@@ -198,6 +198,29 @@ async fn a_read_that_ends_after_the_erasure_stores_no_entitlement() -> TestResul
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn a_worker_read_that_ends_after_the_erasure_stores_no_entitlement() -> TestResult {
+    let world = World::new().await?;
+    assert_eq!(
+        world.event("before", 1, "pro").await?,
+        ReceiptOutcome::Applied
+    );
+    let seen = world.cache.stored(SUBJECT, PRODUCT).await?;
+    let answer = world.hub.pull(SUBJECT, PRODUCT).await?;
+    world.erase().await?;
+    world.cache.store_after(seen.as_ref(), &answer).await?;
+    assert_eq!(world.stored().await?, None);
+
+    let again = Some(Timestamp::now() + SignedDuration::from_secs(1));
+    assert_eq!(world.read_tier(again).await?, "pro");
+    *world.hub.0.lock().await = (2, "free");
+    let changed = world.hub.pull(SUBJECT, PRODUCT).await?;
+    world.cache.store(&changed).await?;
+    assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn an_entitlement_read_inside_an_open_write_does_not_wait() -> TestResult {
     let world = World::new().await?;
     let entitlements = world.entitlements();
@@ -283,6 +306,46 @@ async fn a_late_read_of_the_erased_session_revokes_the_row_of_the_new_login() ->
     world
         .request(world.login, world.cache.store(&revoked))
         .await?;
+    assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
+    assert_eq!(world.read_tier(again).await?, "free");
+    Ok(())
+}
+
+/// Two answers "pro" that were pulled before the erasure and arrive after it, by a read of the
+/// erased session and by an event.
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn held_answers_create_no_row_after_the_erasure_and_undo_no_later_one() -> TestResult {
+    let world = World::new().await?;
+    let held = world.hub.pull(SUBJECT, PRODUCT).await?;
+    let free = EntitlementSnapshot {
+        tier: "free".into(),
+        features: Vec::new(),
+        ..held.clone()
+    };
+    world.cache.store_after(None, &free).await?;
+    assert_eq!(world.stored().await?, Some((1, "free".to_owned())));
+    world.erase().await?;
+    let arrive = async || -> TestResult {
+        world
+            .request(world.login, world.cache.store_after(None, &held))
+            .await?;
+        let mut inbox = world.pool.begin().await?;
+        let mut context = EventContext::with_postgres(&mut inbox);
+        world
+            .cache
+            .store_after_in_context(None, &held, &mut context)
+            .await?;
+        inbox.commit().await?;
+        Ok(())
+    };
+    arrive().await?;
+    assert_eq!(world.stored().await?, None);
+
+    *world.hub.0.lock().await = (2, "free");
+    let again = Some(Timestamp::now() + SignedDuration::from_secs(1));
+    assert_eq!(world.read_tier(again).await?, "free");
+    arrive().await?;
     assert_eq!(world.stored().await?, Some((2, "free".to_owned())));
     assert_eq!(world.read_tier(again).await?, "free");
     Ok(())

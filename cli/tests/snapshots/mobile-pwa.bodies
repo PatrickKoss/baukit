@@ -2943,7 +2943,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3632 mobile/package.json
+=== 3669 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2994,6 +2994,7 @@ export default config;
     "expo-crypto": "57.0.4",
     "expo-linking": "57.0.14",
     "expo-localization": "57.0.2",
+    "expo-navigation-bar": "57.0.3",
     "expo-network": "57.0.3",
     "expo-router": "57.0.31",
     "expo-sqlite": "57.0.5",
@@ -6553,8 +6554,33 @@ const styles = StyleSheet.create({
   marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
 });
 
-=== 1717 mobile/src/screen-styles.ts
+=== 717 mobile/src/screen-styles.test.ts
+import { PixelRatio, Platform } from 'react-native';
+
+import { productScreenStyles } from './screen-styles';
+import { createTheme } from './theme';
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+it.each([
+  { os: 'android', fontScale: 1, lineHeight: 21 },
+  { os: 'android', fontScale: 1.5, lineHeight: undefined },
+  { os: 'ios', fontScale: 1.5, lineHeight: 21 },
+] as const)(
+  'gives muted text on $os at font scale $fontScale the line height $lineHeight',
+  ({ os, fontScale, lineHeight }) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(fontScale);
+
+    expect(productScreenStyles(createTheme('light')).muted.lineHeight).toBe(lineHeight);
+  },
+);
+
+=== 1928 mobile/src/screen-styles.ts
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
+import { lineHeightStyle } from '@baukit/navigation/native';
 
 import type { AppTheme } from './theme';
 
@@ -6562,6 +6588,12 @@ type ProductScreenStyles = Record<'safeArea' | 'page' | 'card', ViewStyle> &
   Record<'eyebrow' | 'title' | 'subtitle' | 'sectionTitle' | 'error' | 'muted', TextStyle>;
 type TitledScreenStyles = Record<'screen' | 'page', ViewStyle> &
   Record<'title' | 'text', TextStyle>;
+
+const MUTED_LINE_HEIGHT = 21;
+
+export function mutedTextStyle(theme: AppTheme): TextStyle {
+  return { color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
+}
 
 /** The styles of a screen that opens with the product name, and of its cards. */
 export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
@@ -6579,7 +6611,7 @@ export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
     },
     sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
     error: { color: theme.color.error },
-    muted: { color: theme.color.muted, lineHeight: 21 },
+    muted: mutedTextStyle(theme),
   });
 }
 
@@ -6637,7 +6669,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 2330 mobile/src/settings/analytics-choice.tsx
+=== 2358 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -6645,6 +6677,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../action-button';
 import { useAnalyticsConsent } from '../app-shell';
+import { mutedTextStyle } from '../screen-styles';
 import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
@@ -6662,7 +6695,7 @@ export function AnalyticsChoice(): ReactElement {
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
   const deviceSaveFailed = onDevice && notice === 'not_saved';
-  const text = { color: theme.color.muted, lineHeight: 21 };
+  const text = mutedTextStyle(theme);
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
@@ -6838,103 +6871,6 @@ function createStyles(theme: AppTheme) {
     error: { color: theme.color.error },
   });
 }
-
-=== 3999 mobile/src/settings/copy.ts
-import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
-
-import { COLOR_NAMES } from './accent-presets';
-
-export const englishSettings = {
-  ...SETTINGS_LABELS.en,
-  colors: COLOR_NAMES.en,
-  choiceHint: 'The app saves your choice at once',
-  saveFailed: 'Could not save your choice. Try again.',
-  signedInAs: 'Signed in as {{subject}}',
-  signingOut: 'Signing out…',
-  finishingSignIn: 'Finishing sign-in…',
-  signInStopped: 'Sign-in did not finish. Sign in again.',
-  signOutFailed: 'Could not sign out. Try again.',
-  createAccount: 'Create account',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
-      login:
-        'This browser is already signed in. Continue with that account, or sign out to use another one.',
-    },
-    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
-    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
-    continue: 'Continue',
-    signInAgain: 'Sign in again',
-    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
-    signOutFailed: 'Signing out did not work. Try again.',
-  },
-  analytics: {
-    title: 'Usage analytics',
-    loading: 'Loading your choice…',
-    state: {
-      unknown: 'You have not chosen yet. The app sends no usage data.',
-      granted: 'Usage analytics is on.',
-      denied: 'Usage analytics is off.',
-    },
-    allow: 'Allow',
-    deny: 'Deny',
-    checkAgain: 'Check again',
-    notice: {
-      policy_changed: 'The privacy policy changed. Please choose again.',
-      global_privacy_control:
-        'A browser signed in to your account asked not to be tracked, so analytics is off.',
-      not_saved: 'We could not confirm your choice with the server.',
-    },
-  },
-} as const;
-
-export const germanSettings = {
-  ...SETTINGS_LABELS.de,
-  colors: COLOR_NAMES.de,
-  choiceHint: 'Die App speichert deine Auswahl sofort',
-  saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
-  signedInAs: 'Angemeldet als {{subject}}',
-  signingOut: 'Du wirst abgemeldet…',
-  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
-  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
-  signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
-  createAccount: 'Konto erstellen',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
-      login:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
-    },
-    access_denied:
-      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
-    other:
-      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
-    continue: 'Fortfahren',
-    signInAgain: 'Erneut anmelden',
-    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
-    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
-  },
-  analytics: {
-    title: 'Nutzungsanalyse',
-    loading: 'Deine Auswahl wird geladen…',
-    state: {
-      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
-      granted: 'Die Nutzungsanalyse ist an.',
-      denied: 'Die Nutzungsanalyse ist aus.',
-    },
-    allow: 'Erlauben',
-    deny: 'Ablehnen',
-    checkAgain: 'Erneut prüfen',
-    notice: {
-      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
-      global_privacy_control:
-        'Ein Browser mit deinem Konto hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
-      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
-    },
-  },
-} as const;
 
 === 1455 mobile/src/settings/device-appearance.test.ts
 import { createDeviceAppearance } from './device-appearance';
@@ -7242,6 +7178,135 @@ it('matches the React Native runtime, which has no BroadcastChannel', () => {
 // React Native has no BroadcastChannel. Node's is ref'd once it has a listener, and
 // @clerk/clerk-js opens one at import, so an in-band Jest run would never exit.
 Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+
+=== 4063 mobile/src/theme-provider.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+import { NavigationBar } from 'expo-navigation-bar';
+import { Appearance, Platform, Text } from 'react-native';
+
+import type { ThemePreference } from './app-preferences';
+import { defaultAppearance } from './settings/appearance';
+import { AppThemeProvider, useTheme } from './theme';
+
+jest.unmock('react-native/Libraries/Utilities/useColorScheme');
+
+type Look = 'light' | 'dark';
+
+function nativeLook(device: Look) {
+  const listeners = new Set<() => void>();
+  const native = { device, forced: undefined as Look | undefined };
+  const shown = (): Look => native.forced ?? native.device;
+  const changed = (): void => {
+    for (const listener of listeners) listener();
+  };
+  jest.spyOn(Appearance, 'getColorScheme').mockImplementation(shown);
+  jest.spyOn(Appearance, 'addChangeListener').mockImplementation((listener) => {
+    const notify = (): void => {
+      listener({ colorScheme: shown() });
+    };
+    listeners.add(notify);
+    return { remove: () => listeners.delete(notify) };
+  });
+  const setColorScheme = jest.spyOn(Appearance, 'setColorScheme').mockImplementation((scheme) => {
+    native.forced = scheme === 'unspecified' ? undefined : scheme;
+    changed();
+  });
+  return {
+    shown,
+    setColorScheme,
+    changeDevice: (look: Look): void => {
+      native.device = look;
+      changed();
+    },
+  };
+}
+
+function ShownLook() {
+  return <Text testID="app-look">{useTheme().resolvedScheme}</Text>;
+}
+
+function app(mode: ThemePreference) {
+  const appearance = { ...defaultAppearance, mode };
+  return (
+    <AppThemeProvider appearance={appearance} persistAppearance={() => Promise.resolve()}>
+      <ShownLook />
+    </AppThemeProvider>
+  );
+}
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('AppThemeProvider', () => {
+  it.each([
+    ['light', 'dark'],
+    ['dark', 'light'],
+    ['dark', 'dark'],
+    ['light', 'light'],
+  ] as const)('gives native views the look of the app: device %s, app %s', async (device, mode) => {
+    const native = nativeLook(device);
+
+    await render(app(mode));
+
+    expect(native.shown()).toBe(mode);
+    expect(screen.getByTestId('app-look')).toHaveTextContent(mode);
+  });
+
+  it('follows the device again after a look of its own', async () => {
+    const native = nativeLook('light');
+    const view = await render(app('dark'));
+
+    await view.rerender(app('system'));
+    expect(native.shown()).toBe('light');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+
+    await act(() => {
+      native.changeDevice('dark');
+    });
+    expect(native.shown()).toBe('dark');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
+  });
+
+  it('keeps its own look when the device changes', async () => {
+    const native = nativeLook('light');
+    const view = await render(app('light'));
+
+    await act(() => {
+      native.changeDevice('dark');
+    });
+    expect(native.shown()).toBe('light');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+
+    await view.rerender(app('system'));
+    expect(native.shown()).toBe('dark');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
+  });
+
+  it('keeps the buttons of the Android navigation bar readable', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle').mockImplementation(() => undefined);
+    nativeLook('light');
+
+    const view = await render(app('dark'));
+    expect(buttons).toHaveBeenLastCalledWith('light');
+
+    await view.rerender(app('system'));
+    expect(buttons).toHaveBeenLastCalledWith('dark');
+  });
+
+  it('sets no native look on the web', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    const native = nativeLook('dark');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle');
+
+    await render(app('light'));
+
+    expect(buttons).not.toHaveBeenCalled();
+    expect(native.setColorScheme).not.toHaveBeenCalled();
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+  });
+});
 
 === 2683 mobile/src/theme.test.ts
 import { checkAccentPresets, checkContrast, validateTokens } from '@baukit/ui-tokens';

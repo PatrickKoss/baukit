@@ -435,7 +435,8 @@ required. The pack README has the full invocation.
 
 Generated web and mobile apps send unhandled errors to `POST /telemetry/v1/logs` on their own API.
 `@baukit/telemetry-web` catches `error`, `unhandledrejection` and render errors in the root boundary.
-`@baukit/telemetry-native` hooks React Native's `ErrorUtils`. Both send one OTLP/JSON log record per
+`@baukit/telemetry-native` hooks React Native's `ErrorUtils` and, in release builds, the rejection tracker
+of Hermes. In the web build of an Expo app it listens to the window. Both send one OTLP/JSON log record per
 error with the W3C trace id the failed request carried, and store nothing on the device.
 
 By default a report carries only `exception.type`, `component.name`, `http.route`, `app.version`,

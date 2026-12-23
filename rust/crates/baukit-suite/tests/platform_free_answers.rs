@@ -31,15 +31,33 @@ const SUBJECT: &str = "suite-test|alice";
 const TICKET_SECONDS: i64 = 7 * 24 * 60 * 60;
 const FREE_EXPIRES: i64 = FREE_CACHE_TTL_SECONDS + 1;
 const REPLICAS: usize = 2;
+/// How far the second replica's clock is ahead of the first one's, in seconds.
+const CLOCKS: [i64; 3] = [0, 7, -7];
 
+/// One process's clock. All processes share `time` and differ by `ahead` seconds.
 #[derive(Clone)]
-struct TestClock(Arc<AtomicI64>);
+struct TestClock {
+    time: Arc<AtomicI64>,
+    ahead: Arc<AtomicI64>,
+}
 impl TestClock {
+    fn starting_at(second: i64) -> Self {
+        Self {
+            time: Arc::new(AtomicI64::new(second)),
+            ahead: Arc::default(),
+        }
+    }
+    fn of_another_process(&self) -> Self {
+        Self {
+            time: Arc::clone(&self.time),
+            ahead: Arc::default(),
+        }
+    }
     fn advance(&self, seconds: i64) {
-        self.0.fetch_add(seconds, Ordering::SeqCst);
+        self.time.fetch_add(seconds, Ordering::SeqCst);
     }
     fn second(&self) -> i64 {
-        self.0.load(Ordering::SeqCst)
+        self.time.load(Ordering::SeqCst) + self.ahead.load(Ordering::SeqCst)
     }
 }
 impl Clock for TestClock {
@@ -179,6 +197,7 @@ impl<C: EntitlementCache> PlatformEventHandler for Handler<C> {
 
 struct World<C, I> {
     clock: TestClock,
+    second_clock: TestClock,
     hub: Arc<Hub>,
     cache: Arc<C>,
     inbox: I,
@@ -187,14 +206,15 @@ struct World<C, I> {
 }
 impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
     fn new(cache: C, inbox: I) -> TestResult<Self> {
-        let clock = TestClock(Arc::new(AtomicI64::new(1_800_000_000)));
+        let clock = TestClock::starting_at(1_800_000_000);
+        let second_clock = clock.of_another_process();
         let hub = Arc::new(Hub {
             clock: clock.clone(),
             state: Mutex::new(None),
             holds: Mutex::default(),
         });
         let cache = Arc::new(cache);
-        let source = || -> TestResult<Source> {
+        let source = |clock: &TestClock| -> TestResult<Source> {
             let verifier = TicketVerifier::with_source_and_clock(
                 ISSUER.into(),
                 PRODUCT.into(),
@@ -203,11 +223,11 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             )?;
             Ok(VerifiedTicketSource::new(Arc::clone(&hub), verifier))
         };
-        let plan = || -> TestResult<Arc<Plan<C>>> {
+        let plan = |clock: &TestClock| -> TestResult<Arc<Plan<C>>> {
             Ok(Arc::new(
                 HubAccountPlan::new(
                     PRODUCT.into(),
-                    source()?,
+                    source(clock)?,
                     Arc::clone(&cache),
                     Arc::new(NoCredits),
                     "https://accounts.example.test/plans",
@@ -216,18 +236,19 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             ))
         };
         Ok(Self {
-            plans: (0..REPLICAS).map(|_| plan()).collect::<TestResult<_>>()?,
+            plans: vec![plan(&clock)?, plan(&second_clock)?],
             handler: Handler {
                 clock: clock.clone(),
                 inner: EntitlementEventHandler::new(
                     PRODUCT.into(),
                     Arc::clone(&cache),
-                    Arc::new(source()?),
+                    Arc::new(source(&clock)?),
                     Arc::new(Ignore),
                 ),
             },
             hub,
             clock,
+            second_clock,
             cache,
             inbox,
         })
@@ -249,6 +270,14 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             self.clock.now(),
         )?;
         Ok(self.inbox.receive(&event, [7; 32], &self.handler).await)
+    }
+
+    /// Forgets the subject and sets the second replica's clock `ahead` seconds off.
+    async fn start_without_a_row(&self, ahead: i64) -> TestResult {
+        self.cache.forget(SUBJECT).await?;
+        self.hub.set(None);
+        self.second_clock.ahead.store(ahead, Ordering::SeqCst);
+        Ok(())
     }
 
     async fn stored(&self) -> TestResult<Option<(String, u64)>> {
@@ -392,6 +421,166 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
         assert_eq!(self.tiers().await, Self::all("free"));
         Ok(())
     }
+
+    /// A refresh that has the hub's answer and has not stored it yet.
+    async fn held(&self, replica: usize) -> TestResult<Held> {
+        let (answered, release) = self.hub.hold_next();
+        let plan = Arc::clone(&self.plans[replica]);
+        let call = tokio::spawn(async move { plan.refresh(SUBJECT).await });
+        answered.await?;
+        Ok(Held { release, call })
+    }
+
+    /// Both replicas answer `tier`, now and after every free row expired.
+    async fn stays(&self, tier: &str) -> TestResult {
+        assert_eq!(self.tiers().await, Self::all(tier));
+        self.clock.advance(FREE_EXPIRES);
+        assert_eq!(self.tiers().await, Self::all(tier));
+        Ok(())
+    }
+
+    async fn without_a_row_a_held_paid_answer_does_not_undo_a_free_one(&self) -> TestResult {
+        for ahead in CLOCKS {
+            self.start_without_a_row(ahead).await?;
+            self.hub.set(Some(("premium", 4)));
+            let held = self.held(0).await?;
+            self.hub.set(None);
+            self.plans[1].refresh(SUBJECT).await?;
+            held.finish().await?;
+            self.stays("free").await?;
+        }
+        Ok(())
+    }
+
+    async fn without_a_row_a_held_free_answer_does_not_undo_a_purchase(&self) -> TestResult {
+        for ahead in CLOCKS {
+            self.start_without_a_row(ahead).await?;
+            let held = self.held(0).await?;
+            self.hub.set(Some(("premium", 1)));
+            self.plans[1].refresh(SUBJECT).await?;
+            held.finish().await?;
+            self.stays("premium").await?;
+        }
+        Ok(())
+    }
+
+    /// The free answer is the newer one here, but it finds what the test above finds.
+    async fn without_a_row_a_paid_answer_does_not_hide_an_ended_plan(&self) -> TestResult {
+        for ahead in CLOCKS {
+            self.start_without_a_row(ahead).await?;
+            self.hub.set(Some(("premium", 1)));
+            let paid = self.held(0).await?;
+            self.hub.set(None);
+            let free = self.held(1).await?;
+            paid.finish().await?;
+            free.finish().await?;
+            self.stays("free").await?;
+        }
+        Ok(())
+    }
+
+    async fn without_a_row_a_free_answer_does_not_hide_a_purchase(&self) -> TestResult {
+        for ahead in CLOCKS {
+            self.start_without_a_row(ahead).await?;
+            let free = self.held(0).await?;
+            self.hub.set(Some(("premium", 1)));
+            let paid = self.held(1).await?;
+            free.finish().await?;
+            paid.finish().await?;
+            self.stays("premium").await?;
+        }
+        Ok(())
+    }
+
+    async fn a_held_paid_answer_does_not_undo_a_free_one_of_the_same_second(&self) -> TestResult {
+        for ahead in CLOCKS {
+            self.start_without_a_row(ahead).await?;
+            self.plans[1].refresh(SUBJECT).await?;
+            self.hub.set(Some(("premium", 1)));
+            let held = self.held(0).await?;
+            self.hub.set(None);
+            self.plans[1].refresh(SUBJECT).await?;
+            held.finish().await?;
+            self.stays("free").await?;
+        }
+        Ok(())
+    }
+
+    async fn events_around_a_held_paid_answer_leave_the_ended_plan_free(&self) -> TestResult {
+        self.hub.set(Some(("premium", 1)));
+        let held = self.held(0).await?;
+        self.hub.set(None);
+        assert_eq!(self.deliver(1).await?, Ok(ReceiptOutcome::Applied));
+        held.finish().await?;
+        self.stays("free").await?;
+        assert_eq!(self.deliver(2).await?, Ok(ReceiptOutcome::Applied));
+        self.stays("free").await
+    }
+
+    async fn an_event_that_paid_answers_overtake_does_not_undo_a_free_one(&self) -> TestResult {
+        self.hub.set(Some(("premium", 1)));
+        let (answered, release) = self.hub.hold_next();
+        let event = self.deliver(1);
+        let others = async {
+            answered.await?;
+            self.hub.set(None);
+            self.plans[1].refresh(SUBJECT).await?;
+            release.send(()).map_err(|()| "the event ended")?;
+            TestResult::Ok(())
+        };
+        let (receipt, others) = tokio::join!(event, others);
+        others?;
+        assert_eq!(receipt?, Ok(ReceiptOutcome::Applied));
+        self.stays("free").await?;
+        self.hub.set(Some(("premium", 2)));
+        assert_eq!(self.deliver(2).await?, Ok(ReceiptOutcome::Applied));
+        self.stays("premium").await
+    }
+
+    async fn a_read_that_meets_another_answer_asks_again(&self) -> TestResult {
+        self.hub.set(Some(("premium", 1)));
+        let (answered, release) = self.hub.hold_next();
+        let plan = Arc::clone(&self.plans[0]);
+        let read = tokio::spawn(async move { plan.current(SUBJECT).await });
+        answered.await?;
+        self.hub.set(None);
+        self.plans[1].refresh(SUBJECT).await?;
+        release.send(()).map_err(|()| "the held call ended")?;
+        assert_eq!(read.await??.tier, "free");
+        self.stays("free").await
+    }
+
+    async fn a_read_that_keeps_meeting_other_answers_returns_its_own(&self) -> TestResult {
+        self.start_without_a_row(0).await?;
+        let (mut answered, mut release) = self.hub.hold_next();
+        let plan = Arc::clone(&self.plans[0]);
+        let mut read = tokio::spawn(async move { plan.current(SUBJECT).await });
+        for last in [false, false, true] {
+            tokio::select! {
+                asked = answered => asked?,
+                read = &mut read => return Err(format!("the read ended early: {read:?}").into()),
+            }
+            self.plans[1].refresh(SUBJECT).await?;
+            let next = (!last).then(|| self.hub.hold_next());
+            release.send(()).map_err(|()| "the held call ended")?;
+            let Some(next) = next else { break };
+            (answered, release) = next;
+        }
+        assert_eq!(read.await??.tier, "free");
+        self.stays("free").await
+    }
+}
+
+struct Held {
+    release: oneshot::Sender<()>,
+    call: tokio::task::JoinHandle<Result<AccountEntitlement, PlanError>>,
+}
+impl Held {
+    async fn finish(self) -> TestResult {
+        self.release.send(()).map_err(|()| "the held call ended")?;
+        self.call.await??;
+        Ok(())
+    }
 }
 
 macro_rules! in_both_caches {
@@ -432,4 +621,13 @@ in_both_caches!(
     a_held_paid_answer_does_not_undo_a_free_read_of_an_expired_row,
     a_held_free_answer_does_not_undo_a_purchase,
     an_older_paid_answer_does_not_undo_a_cancellation,
+    without_a_row_a_held_paid_answer_does_not_undo_a_free_one,
+    without_a_row_a_held_free_answer_does_not_undo_a_purchase,
+    without_a_row_a_paid_answer_does_not_hide_an_ended_plan,
+    without_a_row_a_free_answer_does_not_hide_a_purchase,
+    a_held_paid_answer_does_not_undo_a_free_one_of_the_same_second,
+    events_around_a_held_paid_answer_leave_the_ended_plan_free,
+    an_event_that_paid_answers_overtake_does_not_undo_a_free_one,
+    a_read_that_meets_another_answer_asks_again,
+    a_read_that_keeps_meeting_other_answers_returns_its_own,
 );

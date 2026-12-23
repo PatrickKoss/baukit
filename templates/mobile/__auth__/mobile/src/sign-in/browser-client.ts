@@ -5,10 +5,9 @@
   SignInOptions,
 } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
-import { ignoreFailure } from '@baukit/async';
 import { OidcError } from '@baukit/auth-web';
 
-import { SignInStoppedError, type SignInClient } from './port';
+import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
 
@@ -20,6 +19,8 @@ export interface BrowserProviderClient {
   hasCallback?(): boolean;
   opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
+  /** The account that signed in last and was not signed out, also while nobody can confirm it. */
+  account?(): { readonly subject: string } | undefined;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`. */
@@ -95,6 +96,36 @@ function publishedSession(provider: () => BrowserProviderClient) {
   return { current: () => current, listeners, endSession, accessToken, loadNextAccount };
 }
 
+/** Finishes a sign-in that returned to the page, then loads the session of the remembered account. */
+function sessionRestorer(
+  provider: () => BrowserProviderClient,
+  { accessToken, current }: Pick<ReturnType<typeof publishedSession>, 'accessToken' | 'current'>,
+): SignInClient['initialize'] {
+  const isOutage = (cause: unknown): boolean =>
+    cause instanceof OidcError && cause.retryable && provider().account?.() !== undefined;
+
+  const restore = async (stopped?: SignInStoppedError): Promise<OidcSession | undefined> => {
+    try {
+      await accessToken();
+    } catch (cause) {
+      if (isOutage(cause)) throw new SessionUnconfirmedError({ cause: stopped });
+      if (stopped === undefined) throw cause;
+    }
+    if (stopped !== undefined) throw stopped;
+    return current();
+  };
+
+  return async () => {
+    try {
+      await provider().handleCallback();
+    } catch (cause) {
+      const isSignIn = !(cause instanceof OidcError && cause.code === 'refresh_failed');
+      return restore(isSignIn ? stoppedSignIn(cause) : undefined);
+    }
+    return restore();
+  };
+}
+
 /**
  * Maps a browser client onto the app's sign-in client for the Expo web build.
  * The browser client keeps the access token in memory and leaves refresh to an
@@ -106,21 +137,14 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
   const { current, listeners, endSession, accessToken, loadNextAccount } =
     publishedSession(provider);
 
+  const initialize = sessionRestorer(provider, { accessToken, current });
+
   return {
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
     opensRegistration: () =>
       typeof window !== 'undefined' && provider().opensRegistration?.() === true,
-    initialize: async () => {
-      try {
-        await provider().handleCallback();
-      } catch (cause) {
-        await ignoreFailure(accessToken(), 'the stopped sign-in is the failure to report');
-        throw stoppedSignIn(cause);
-      }
-      await accessToken();
-      return current();
-    },
+    initialize,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

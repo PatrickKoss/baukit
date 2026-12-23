@@ -252,21 +252,33 @@ browser; the product backend holds it.
 `@baukit/auth-web/clerk` exports `ClerkWebClient`, using the optional
 `@clerk/clerk-js` peer. Supply a publishable key and redirect URI. An optional
 JWT template can add a REST audience. The adapter uses Clerk's hosted sign-in,
-refresh and sign-out without exposing its SDK to product components.
+refresh and sign-out without exposing its SDK to product components. Errors of Clerk become an
+`OidcError`. Without an answer within 15 seconds, `handleCallback()` and `accessToken()` reject with a
+retryable `refresh_failed` and `login()` with a retryable `authorization_failed`. The account stays.
+When Clerk's own error body says that the session is over, `accessToken()` resolves `undefined` and
+emits `refresh_rejected`. A bare 401 is not enough, because a proxy can send one.
 
 `@baukit/auth-web/workos` exports `WorkOsWebClient`, using the optional
 `@workos-inc/authkit-js` peer. Supply the public AuthKit client ID and redirect
 URI. Network refresh failures retain the session; terminal rejection emits the
 same session-expired event as `BrowserSessionClient`. Both adapters implement `hasSession`,
-`handleCallback`, `login`, `accessToken`, `clearSession`, `logout` and
+`account`, `handleCallback`, `login`, `accessToken`, `clearSession`, `logout` and
 `subscribeSessionExpired`.
+
+`account()` names the account that signed in last in this browser and was not signed out. The adapters
+keep `{ subject, signedInAt }` without a token in `localStorage[baukit-clerk:<publishableKey>:account]` and
+`localStorage[baukit-workos:<clientId>:account]`, where `subject` is the user ID of Clerk or WorkOS. A
+sign-out, a refused session and an erased profile remove it. When `handleCallback()` rejects with a retryable
+error and `account()` names someone, the provider could not be reached. Offer a retry instead of the
+sign-in, and call `accessToken()` or `handleCallback()` again. `hasSession()` is `true` for this
+account until the provider refuses it.
 
 A sign-in in another tab can move the SDK session of this tab to another user. Both adapters then emit
 `account_changed` in the same tick, and an `accessToken()` call that began under the old user resolves
 `undefined`. Clerk's SDK learns of the change when it reads its client again, for example when the
 window gets the focus, and AuthKit's SDK when it refreshes the token. `ClerkWebClient` emits
 `signed_out` when its SDK reports that nobody is signed in any more. A test that mocks `Clerk` needs its
-`addListener` method.
+`addListener` method and its `loaded` property.
 
 Clerk and browser WorkOS emit `profile_erased` and block local token access, but
 do not persist a force-login marker or force fresh provider authentication. Their

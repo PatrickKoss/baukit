@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+
+import type * as AuthKit from '@workos-inc/authkit-js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { WorkOsWebClient } from './workos.js';
+
+const page = vi.hoisted((): { close: () => void } => ({ close: () => undefined }));
+vi.mock('@workos-inc/authkit-js', async (importOriginal) => {
+  const original = await importOriginal<typeof AuthKit>();
+  return {
+    ...original,
+    createClient: async (...parameters: Parameters<typeof original.createClient>) => {
+      const sdk = await original.createClient(...parameters);
+      page.close = () => {
+        sdk.dispose();
+      };
+      return sdk;
+    },
+  };
+});
+
+const APP = `${window.location.origin}/`;
+const SECOND_MS = 1_000;
+const TOKEN_LIFETIME_S = 300;
+const VENDOR_ANSWER_MS = 15_000;
+
+function unsignedToken(claims: object): string {
+  const encoded = [{ alg: 'none' }, claims].map((part) =>
+    btoa(JSON.stringify(part)).replace(/=+$/u, ''),
+  );
+  return `${encoded.join('.')}.signature`;
+}
+
+function session(user: string): Response {
+  const now = Math.floor(Date.now() / SECOND_MS);
+  return Response.json({
+    user: { id: user },
+    access_token: unsignedToken({ sub: user, sid: 's', iat: now, exp: now + TOKEN_LIFETIME_S }),
+    refresh_token: 'refresh',
+  });
+}
+
+const server = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+const answers = (answer: () => Response) =>
+  server.mockImplementation(() => Promise.resolve(answer()));
+
+const RETRYABLE = { name: 'OidcError', code: 'refresh_failed', retryable: true };
+const OUTAGES = [
+  ['no request gets through', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['WorkOS is down', () => Promise.resolve(new Response('{}', { status: 503 }))],
+  ['WorkOS limits the calls', () => Promise.resolve(new Response('{}', { status: 429 }))],
+] as const;
+
+/** The SDK keeps its session in module state, which outlives a client without `dispose`. */
+function openPage() {
+  page.close();
+  const client = new WorkOsWebClient({ clientId: 'client_app', redirectUri: APP });
+  const reasons: string[] = [];
+  client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+  return { client, reasons };
+}
+
+async function signIn(user: string) {
+  sessionStorage.setItem('workos:code-verifier', 'verifier');
+  window.history.replaceState(null, '', '/?code=one-time&state=%7B%7D');
+  answers(() => session(user));
+  await openPage().client.handleCallback();
+}
+
+beforeEach(async () => {
+  vi.stubGlobal('fetch', server);
+  await signIn('alice');
+});
+afterEach(() => {
+  page.close();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+describe('a page load with the AuthKit SDK', () => {
+  it.each(OUTAGES)('keeps the account and offers a retry when %s', async (_why, outage) => {
+    server.mockImplementation(outage);
+    const { client, reasons } = openPage();
+
+    await expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+    await expect(client.accessToken()).rejects.toMatchObject(RETRYABLE);
+    expect(client.hasSession()).toBe(true);
+    expect(client.account()?.subject).toBe('alice');
+
+    answers(() => session('alice'));
+    await expect(client.accessToken()).resolves.toMatch(/\.signature$/u);
+    expect(client.hasSession()).toBe(true);
+    expect(reasons).toEqual([]);
+  });
+
+  it('stops waiting for an answer that never comes', async () => {
+    vi.useFakeTimers();
+    server.mockReturnValue(new Promise<never>(() => undefined));
+    const { client } = openPage();
+
+    const start = expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+    await vi.advanceTimersByTimeAsync(VENDOR_ANSWER_MS);
+    await start;
+  });
+
+  it('ends the account of the last visit when WorkOS refuses the session', async () => {
+    answers(() => new Response('{"error":"invalid_grant"}', { status: 400 }));
+    const { client, reasons } = openPage();
+
+    await expect(client.handleCallback()).resolves.toBe(false);
+    expect(client.hasSession()).toBe(false);
+    expect(client.account()).toBeUndefined();
+    expect(reasons).toEqual(['refresh_rejected']);
+  });
+
+  it('ends the account it named when WorkOS refuses the session after the outage', async () => {
+    server.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { client, reasons } = openPage();
+    await expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+
+    answers(() => new Response('{"error":"invalid_grant"}', { status: 400 }));
+    await expect(client.accessToken()).resolves.toBeUndefined();
+    expect(client.account()).toBeUndefined();
+    expect(reasons).toEqual(['refresh_rejected']);
+  });
+
+  it('reports another account that comes back after the outage', async () => {
+    server.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { client, reasons } = openPage();
+    await expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+
+    answers(() => session('bob'));
+    await expect(client.accessToken()).resolves.toBeUndefined();
+    expect(reasons).toEqual(['account_changed']);
+    expect(client.account()?.subject).toBe('bob');
+  });
+
+  it('does not claim a sign-out that WorkOS could not hear of', async () => {
+    server.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { client } = openPage();
+    await expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+
+    await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed', retryable: true });
+    expect(client.account()?.subject).toBe('alice');
+  });
+});

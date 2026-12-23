@@ -19,6 +19,7 @@
     "expo-sqlite": "~57.0.5",
     "jest-expo": "~57.0.6",
     "expo-system-ui": "~57.0.4",
+    "expo-navigation-bar": "~57.0.3",
     "expo-network": "~57.0.3"
   },
   "authNativeModules": {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BrowserSessionClient } from './index.js';
 import { REFRESH_TIMEOUT_MS } from './session-backend.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { problem, requestUrl } from './test-support/browser-session.js';
 import {
   ACCESS_TOKEN,

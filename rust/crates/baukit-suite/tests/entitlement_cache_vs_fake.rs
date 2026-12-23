@@ -39,12 +39,18 @@ enum Command {
         subject: usize,
         product: usize,
     },
+    RequireRevision {
+        subject: usize,
+        product: usize,
+        revision: u64,
+    },
     Forget(usize),
 }
 
 #[derive(Debug, PartialEq)]
 enum Observed {
     Stored,
+    Required,
     Snapshot(Option<EntitlementSnapshot>),
     Revision(u64),
     Forgotten,
@@ -58,7 +64,7 @@ fn second(rng: &mut DifferentialRng) -> i64 {
 fn generate(rng: &mut DifferentialRng) -> Command {
     let subject = rng.index(SUBJECTS.len());
     let product = rng.index(PRODUCTS.len());
-    match rng.below(9) {
+    match rng.below(10) {
         0..=3 => Command::Store {
             subject,
             product,
@@ -74,6 +80,11 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         },
         6 => Command::Retained { subject, product },
         7 => Command::Revision { subject, product },
+        8 => Command::RequireRevision {
+            subject,
+            product,
+            revision: rng.below(REVISIONS),
+        },
         _ => Command::Forget(subject),
     }
 }
@@ -134,6 +145,15 @@ impl<C: EntitlementCache> DifferentialSubject<Command> for Subject<C> {
                 .revision(SUBJECTS[subject], PRODUCTS[product])
                 .await
                 .map(Observed::Revision),
+            Command::RequireRevision {
+                subject,
+                product,
+                revision,
+            } => self
+                .0
+                .require_revision(SUBJECTS[subject], PRODUCTS[product], revision)
+                .await
+                .map(|()| Observed::Required),
             Command::Forget(subject) => self
                 .0
                 .forget(SUBJECTS[subject])

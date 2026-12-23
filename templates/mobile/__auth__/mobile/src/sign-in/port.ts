@@ -29,6 +29,18 @@ export class SignInStoppedError extends Error {
   }
 }
 
+/**
+ * The browser remembers an account, but the provider gave no answer. The account is not signed out, and
+ * nobody confirmed it, so there is no session. The `cause` is a `SignInStoppedError` when a sign-in
+ * stopped right before.
+ */
+export class SessionUnconfirmedError extends Error {
+  public constructor(options?: ErrorOptions) {
+    super('The session could not be confirmed.', options);
+    this.name = 'SessionUnconfirmedError';
+  }
+}
+
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
   readonly session: () => OidcSession | undefined;
@@ -36,7 +48,10 @@ export interface SignInClient {
   readonly hasCallback?: () => boolean;
   /** Whether `initialize` opens the registration form instead. Only while `hasCallback` is true. */
   readonly opensRegistration?: () => boolean;
-  /** Rejects with `SignInStoppedError` when a sign-in of the web build stopped. */
+  /**
+   * Rejects with `SignInStoppedError` when a sign-in of the web build stopped, and with
+   * `SessionUnconfirmedError` when another call can still restore the session of the web build.
+   */
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;

@@ -80,7 +80,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   `Authorization`. `@baukit/csp` builds the web CSP the templates serve. Scripts never get
   `'unsafe-inline'`.
 - On web, the mobile template's `auth-storage.ts` throws `WebTokenStorageRefused`, and OIDC uses the
-  same backend routes. Clerk and WorkOS keep their vendor's browser session model.
+  same backend routes. Clerk and WorkOS keep their vendor's browser session model. Their
+  adapters in `@baukit/auth-web` keep the hint `{ subject, signedInAt }` with the vendor's user ID in
+  `localStorage`, without a token, so an outage does not look like a sign-out.
 - Keycloak is the development and test IdP. Production signs in with Clerk or WorkOS. See [ADR 0017](0017-identity-providers-and-bearer-verification.md).
 
 ## Enforced by

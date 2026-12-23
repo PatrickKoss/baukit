@@ -14,7 +14,7 @@ import { ignoreFailure } from '@baukit/async';
 import { isRecord } from '@baukit/type-guards';
 import type { SecureStoragePort } from './index.js';
 import { ClerkNativeClient, type ClerkNativePort } from './clerk.js';
-import { isClerkSignedOutError } from './clerk-refusal.js';
+import { isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 
 /** A load that takes longer than this gets a second attempt beside it. */
 const LOAD_PATIENCE_MS = 10_000;

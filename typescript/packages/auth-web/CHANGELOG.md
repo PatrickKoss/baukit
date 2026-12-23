@@ -4,10 +4,14 @@
 
 ### Fixed
 
+- `OidcError` is the class that `@baukit/auth-native` exports too. Before, each package had its own, and in the web build of a mobile app the functions of `@baukit/auth-native` did not know the errors of the browser client. The app then showed `OIDC login failed.` for each of them, renewed a refused session again and again, and did not open the saved profile during an outage.
+- `ClerkWebClient` rejects with an `OidcError`, no longer with the errors of Clerk. `handleCallback()` and `accessToken()` reject with a retryable `refresh_failed` and `login()` with a retryable `authorization_failed` when Clerk cannot be reached or gives no answer within 15 seconds. When Clerk says that the session is over, `accessToken()` resolves `undefined` and emits `refresh_rejected`.
+- `WorkOsWebClient` no longer looks signed out when the page loads while WorkOS cannot be reached. `handleCallback()` and `accessToken()` reject with a retryable `refresh_failed` for a browser that had an account, and `login()` rejects with an `OidcError`. `logout()` rejects with `logout_failed` then, because AuthKit would sign the account in again at the next page load.
 - A sign-in that another tab finishes, for example through the link of a confirmation mail, no longer ends in an error in both tabs. The first tab starts the same sign-in once more and is signed in without a second password. A tab that gets an answer but started no sign-in drops it, and `handleCallback()` resolves `false`. Before, it rejected with `callback_state_mismatch`.
 
 ### Added
 
+- `ClerkWebClient` and `WorkOsWebClient` have `account()`, as `BrowserSessionClient` does. It names the account that signed in last and was not signed out, also while the provider cannot be reached. The clients keep the user ID in `localStorage`, without a token. `hasSession()` is `true` for this account from the start of the page, until the provider refuses it.
 - `opensRegistration()` on `BrowserSessionClient` and `OidcClient` tells that `handleCallback()` opens the registration form instead of finishing a sign-in. Read it before that call and show "Opening registration".
 - `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
 - `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
@@ -16,6 +20,7 @@
 
 ### Changed
 
+- The message of `invalid_token_response` is `The sign-in service returned an invalid token response.`, the same as in `@baukit/auth-native`. `OidcErrorCode` has the codes of both packages.
 - `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
 - `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.
 - `OidcClient.continueLogin()` goes on after `completeCallback()` rejected: it opens the registration form for a person who is not signed in at the provider, and starts a sign-in again that ended with `already_signed_in`. `BrowserSessionClient` calls it on its own.

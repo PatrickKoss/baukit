@@ -1,8 +1,9 @@
-import { retryableOnce } from '@baukit/async';
+import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { retryableOnce, withTimeLimit } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
-import { OidcError } from './oidc-errors.js';
 import type { LogoutOptions } from './session-events.js';
-import { VendorClient } from './vendor-session.js';
+import { refreshFailed, VENDOR_ANSWER_MS, VendorClient } from './vendor-session.js';
 
 export interface ClerkWebConfig {
   readonly publishableKey: string;
@@ -16,12 +17,12 @@ export interface ClerkWebConfig {
  */
 export class ClerkWebClient extends VendorClient {
   private readonly sdk: Clerk;
-  private readonly loaded = retryableOnce(() => this.sdk.load());
+  private readonly loaded = retryableOnce(() => this.load());
   /** The session of a sign-out that failed. The SDK drops its own reference before it asks Clerk. */
   private held: Clerk['session'];
 
   public constructor(private readonly config: ClerkWebConfig) {
-    super();
+    super(`baukit-clerk:${config.publishableKey}`);
     this.sdk = new Clerk(config.publishableKey);
     this.sdk.addListener(({ user }) => {
       const betweenSessions = user === undefined;
@@ -31,31 +32,43 @@ export class ClerkWebClient extends VendorClient {
     });
   }
 
+  /** True also until Clerk confirmed or refused the session of `account()`. */
   public hasSession(): boolean {
-    return !this.local.cleared && this.session() != null;
+    return !this.local.cleared && (this.session() != null || this.local.user !== undefined);
   }
 
+  /**
+   * Rejects with a retryable `refresh_failed` when Clerk cannot be reached. Resolves `false` when Clerk
+   * says that nobody is signed in.
+   */
   public async handleCallback(): Promise<boolean> {
-    await this.loaded();
-    return this.hasSession();
+    return (await this.isLoaded()) && this.hasSession();
   }
 
+  /** Rejects with a retryable `authorization_failed` when Clerk cannot be reached. */
   public async login(): Promise<void> {
-    await this.loaded();
-    this.local.reopen(this.sdk.user?.id);
-    await this.sdk.redirectToSignIn({ signInForceRedirectUrl: this.config.redirectUri });
+    try {
+      await withTimeLimit(this.loaded(), VENDOR_ANSWER_MS);
+      this.local.reopen(this.sdk.user?.id);
+      await this.sdk.redirectToSignIn({ signInForceRedirectUrl: this.config.redirectUri });
+    } catch (cause) {
+      throw new OidcError('authorization_failed', { retryable: !isClerkSignedOutError(cause) });
+    }
   }
 
+  /**
+   * Rejects with a retryable `refresh_failed` and keeps the account when Clerk gives no answer within
+   * 15 seconds. A session that Clerk refuses ends with `refresh_rejected`.
+   */
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
-    await this.loaded();
-    if (!this.hasSession()) return undefined;
+    if (!(await this.isLoaded()) || !this.hasSession()) return undefined;
     const { user } = this.local;
-    const token = await this.session()?.getToken({
-      skipCache: options.forceRefresh ?? false,
-      ...(this.config.jwtTemplate === undefined ? {} : { template: this.config.jwtTemplate }),
-    });
+    const token = await this.requestToken(
+      options.forceRefresh ?? false,
+      () => this.local.user === user,
+    );
     if (this.local.user !== user) return undefined;
     if (token == null) {
       this.local.expire('refresh_rejected');
@@ -85,6 +98,44 @@ export class ClerkWebClient extends VendorClient {
         await this.sdk.navigate(this.config.redirectUri);
       },
     });
+  }
+
+  /** Offline, the SDK would otherwise report an empty client, or return without being loaded. */
+  private async load(): Promise<void> {
+    await this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
+    if (!this.sdk.loaded) throw refreshFailed();
+  }
+
+  /** Resolves `false` when Clerk answered that the browser has no session. */
+  private async isLoaded(): Promise<boolean> {
+    try {
+      await withTimeLimit(this.loaded(), VENDOR_ANSWER_MS);
+      return true;
+    } catch (cause) {
+      if (isClerkSignedOutError(cause)) {
+        this.local.follow(undefined);
+        return false;
+      }
+      throw refreshFailed();
+    }
+  }
+
+  /** Resolves `undefined` when Clerk refuses the session or the account changed meanwhile. */
+  private async requestToken(
+    skipCache: boolean,
+    isCurrent: () => boolean,
+  ): Promise<string | null | undefined> {
+    const { jwtTemplate: template } = this.config;
+    const token = this.session()?.getToken({
+      skipCache,
+      ...(template === undefined ? {} : { template }),
+    });
+    try {
+      return await (token && withTimeLimit(token, VENDOR_ANSWER_MS));
+    } catch (cause) {
+      if (!isCurrent() || isClerkSessionRefusal(cause)) return undefined;
+      throw refreshFailed();
+    }
   }
 
   private session(): Clerk['session'] {
