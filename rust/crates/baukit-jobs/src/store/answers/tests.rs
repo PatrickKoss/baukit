@@ -36,7 +36,9 @@ impl Fixture {
         Self {
             _server: server,
             link,
-            store: PostgresJobStore::new(pool).with_answer_limit(LIMIT),
+            store: PostgresJobStore::new(pool)
+                .with_answer_limit(LIMIT)
+                .with_purge_limit(LIMIT),
         }
     }
 
@@ -158,7 +160,7 @@ async fn enqueue_sampling_and_cleanup_work_after_a_cut() {
 async fn sleep_in(store: &PostgresJobStore, trigger: &'static str) {
     sqlx::raw_sql(
         "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql \
-         AS 'BEGIN PERFORM pg_sleep(3); RETURN NULL; END'",
+         AS 'BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END'",
     )
     .execute(store.pool())
     .await
