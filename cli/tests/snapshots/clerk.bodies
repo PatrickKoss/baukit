@@ -7852,7 +7852,7 @@ export default function AuthLayout(): ReactElement {
   return <Stack screenOptions={screenOptions} />;
 }
 
-=== 2338 mobile/app/(auth)/sign-in.tsx
+=== 2764 mobile/app/(auth)/sign-in.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -7861,7 +7861,9 @@ import { appearanceStateDecoration } from '@baukit/auth-native';
 
 import { useAuth } from '../../src/auth';
 import { productScreenStyles } from '../../src/screen-styles';
+import { SessionUnavailable } from '../../src/session-unavailable';
 import { SignInChoice } from '../../src/sign-in-choice';
+import type { SignInEntry } from '../../src/sign-in-refusal';
 import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
@@ -7872,6 +7874,9 @@ export default function SignInScreen(): ReactElement {
   const insets = useSafeAreaInsets();
   const { mode, theme } = useTheme();
   const styles = productScreenStyles(theme);
+  const signIn = (entry: SignInEntry): void => {
+    void auth.signIn(mode, entry);
+  };
   return (
     <View style={[styles.safeArea, { paddingTop: insets.top }]} testID="sign-in-screen">
       <ScrollView contentContainerStyle={styles.page}>
@@ -7897,15 +7902,22 @@ export default function SignInScreen(): ReactElement {
               {t('finishingSignIn')}
             </Text>
           ) : null}
-          <SignInChoice
-            auth={auth}
-            onSignIn={(entry) => {
-              void auth.signIn(mode, entry);
-            }}
-            onSignOutAndRestart={({ signOutAndRestart }) => {
-              void signOutAndRestart({ stateDecoration: appearanceStateDecoration({ mode }) });
-            }}
-          />
+          {auth.sessionUnavailable === true ? (
+            <SessionUnavailable
+              onRetry={() => auth.retrySession?.()}
+              onSignIn={() => {
+                signIn('login');
+              }}
+            />
+          ) : (
+            <SignInChoice
+              auth={auth}
+              onSignIn={signIn}
+              onSignOutAndRestart={({ signOutAndRestart }) => {
+                void signOutAndRestart({ stateDecoration: appearanceStateDecoration({ mode }) });
+              }}
+            />
+          )}
         </View>
       </ScrollView>
     </View>
@@ -8117,7 +8129,7 @@ export function redirectSystemPath({
   return target;
 }
 
-=== 3322 mobile/app/_layout.tsx
+=== 3358 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
@@ -8167,7 +8179,7 @@ function AuthGate() {
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,
     profile?.id,
-    error !== undefined,
+    error !== undefined || auth.sessionUnavailable === true,
   );
   return (
     <AppShell
@@ -13639,6 +13651,140 @@ it('opens the opened route when the session comes before the path has changed', 
   expect(mockRouter.replace.mock.calls).toEqual([['/delete-profile']]);
 });
 
+=== 3020 mobile/src/session-start.ts
+import * as Network from 'expo-network';
+import { trackNetworkConnectivity } from '@baukit/api-runtime';
+import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
+import type { NetworkConnectivity } from '@baukit/async';
+import type { OidcSession } from '@baukit/auth-native';
+
+import { SessionUnconfirmedError, type SignInClient } from './sign-in/port';
+
+const RETRY_BACKOFF = { baseDelayMs: 2_000, maxDelayMs: 30_000 };
+
+export interface SessionStartEvents {
+  /** The provider confirmed the session, or said that nobody is signed in. */
+  readonly onReady: (session: OidcSession | undefined) => void;
+  /** An account is remembered, but the provider gave no answer. May come again after a retry. */
+  readonly onUnconfirmed: (cause: SessionUnconfirmedError) => void;
+  readonly onFailed: (cause: unknown) => void;
+}
+
+export interface SessionStart {
+  /** Asks the provider at once. Does nothing while a question is open or after the answer. */
+  readonly retry: () => void;
+  readonly stop: () => void;
+}
+
+/**
+ * Restores the session at the start of the app. While the provider cannot be reached it asks again, with
+ * growing pauses and as soon as the network returns.
+ */
+export function startSession(
+  client: Pick<SignInClient, 'initialize' | 'subscribe'>,
+  { onReady, onUnconfirmed, onFailed }: SessionStartEvents,
+): SessionStart {
+  let isOver = false;
+  let isAsking = false;
+  let retries = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let connectivity: NetworkConnectivity | undefined;
+  let unsubscribe: (() => void) | undefined;
+
+  const stop = (): void => {
+    isOver = true;
+    clearTimeout(timer);
+    connectivity?.dispose();
+    unsubscribe?.();
+  };
+
+  const finish = (report: () => void): void => {
+    if (isOver) return;
+    stop();
+    report();
+  };
+
+  const waitForProvider = (cause: SessionUnconfirmedError): void => {
+    if (isOver) return;
+    timer = setTimeout(retry, fullJitterBackoffMs(retries, RETRY_BACKOFF));
+    retries += 1;
+    connectivity ??= trackNetworkConnectivity(Network, retry);
+    unsubscribe ??= client.subscribe(followOtherTab);
+    onUnconfirmed(cause);
+  };
+
+  const ask = async (): Promise<void> => {
+    isAsking = true;
+    try {
+      const session = await client.initialize();
+      finish(() => {
+        onReady(session);
+      });
+    } catch (cause) {
+      if (cause instanceof SessionUnconfirmedError) {
+        waitForProvider(cause);
+      } else {
+        finish(() => {
+          onFailed(cause);
+        });
+      }
+    } finally {
+      isAsking = false;
+    }
+  };
+
+  function retry(): void {
+    if (isOver || isAsking) return;
+    clearTimeout(timer);
+    void ask();
+  }
+
+  /** Another tab can sign the account out or another one in while this one waits. */
+  function followOtherTab(session: OidcSession | undefined): void {
+    if (isAsking) return;
+    if (session === undefined) {
+      retry();
+      return;
+    }
+    finish(() => {
+      onReady(session);
+    });
+  }
+
+  retry();
+  return { retry, stop };
+}
+
+=== 960 mobile/src/session-unavailable.tsx
+import type { ReactElement } from 'react';
+import { Text } from 'react-native';
+import { useTranslation } from 'react-i18next';
+
+import { ActionButton } from './action-button';
+import { productScreenStyles } from './screen-styles';
+import { useTheme } from './theme';
+
+/** Says that nobody could confirm the remembered account yet, and that it was not signed out. */
+export function SessionUnavailable({
+  onRetry,
+  onSignIn,
+}: {
+  readonly onRetry: () => void;
+  readonly onSignIn: () => void;
+}): ReactElement {
+  const { t } = useTranslation(['settings', 'status']);
+  const styles = productScreenStyles(useTheme().theme);
+  return (
+    <>
+      <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.muted}>
+        {t('sessionUnavailable')}
+      </Text>
+      <ActionButton label={t('status:retry')} onPress={onRetry} />
+      <ActionButton label={t('signInRefusal.signInAgain')} onPress={onSignIn} secondary />
+    </>
+  );
+}
+
 === 1205 mobile/src/settings/accent-presets.ts
 import type { AccentPreset } from '@baukit/ui-tokens';
 
@@ -13885,103 +14031,6 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 3999 mobile/src/settings/copy.ts
-import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
-
-import { COLOR_NAMES } from './accent-presets';
-
-export const englishSettings = {
-  ...SETTINGS_LABELS.en,
-  colors: COLOR_NAMES.en,
-  choiceHint: 'The app saves your choice at once',
-  saveFailed: 'Could not save your choice. Try again.',
-  signedInAs: 'Signed in as {{subject}}',
-  signingOut: 'Signing out…',
-  finishingSignIn: 'Finishing sign-in…',
-  signInStopped: 'Sign-in did not finish. Sign in again.',
-  signOutFailed: 'Could not sign out. Try again.',
-  createAccount: 'Create account',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
-      login:
-        'This browser is already signed in. Continue with that account, or sign out to use another one.',
-    },
-    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
-    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
-    continue: 'Continue',
-    signInAgain: 'Sign in again',
-    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
-    signOutFailed: 'Signing out did not work. Try again.',
-  },
-  analytics: {
-    title: 'Usage analytics',
-    loading: 'Loading your choice…',
-    state: {
-      unknown: 'You have not chosen yet. The app sends no usage data.',
-      granted: 'Usage analytics is on.',
-      denied: 'Usage analytics is off.',
-    },
-    allow: 'Allow',
-    deny: 'Deny',
-    checkAgain: 'Check again',
-    notice: {
-      policy_changed: 'The privacy policy changed. Please choose again.',
-      global_privacy_control:
-        'A browser signed in to your account asked not to be tracked, so analytics is off.',
-      not_saved: 'We could not confirm your choice with the server.',
-    },
-  },
-} as const;
-
-export const germanSettings = {
-  ...SETTINGS_LABELS.de,
-  colors: COLOR_NAMES.de,
-  choiceHint: 'Die App speichert deine Auswahl sofort',
-  saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
-  signedInAs: 'Angemeldet als {{subject}}',
-  signingOut: 'Du wirst abgemeldet…',
-  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
-  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
-  signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
-  createAccount: 'Konto erstellen',
-  signInRefusal: {
-    already_signed_in: {
-      register:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
-      login:
-        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
-    },
-    access_denied:
-      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
-    other:
-      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
-    continue: 'Fortfahren',
-    signInAgain: 'Erneut anmelden',
-    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
-    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
-  },
-  analytics: {
-    title: 'Nutzungsanalyse',
-    loading: 'Deine Auswahl wird geladen…',
-    state: {
-      unknown: 'Du hast noch nicht gewählt. Die App sendet keine Nutzungsdaten.',
-      granted: 'Die Nutzungsanalyse ist an.',
-      denied: 'Die Nutzungsanalyse ist aus.',
-    },
-    allow: 'Erlauben',
-    deny: 'Ablehnen',
-    checkAgain: 'Erneut prüfen',
-    notice: {
-      policy_changed: 'Die Datenschutzerklärung hat sich geändert. Bitte wähle erneut.',
-      global_privacy_control:
-        'Ein Browser mit deinem Konto hat dem Tracking widersprochen, deshalb ist die Analyse aus.',
-      not_saved: 'Wir konnten deine Auswahl nicht mit dem Server abgleichen.',
-    },
-  },
-} as const;
-
 === 1455 mobile/src/settings/device-appearance.test.ts
 import { createDeviceAppearance } from './device-appearance';
 import { defaultAppearance } from './appearance';
@@ -14204,7 +14253,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 2473 mobile/src/sign-in/port.ts
+=== 3035 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -14236,12 +14285,27 @@ export class SignInStoppedError extends Error {
   }
 }
 
+/**
+ * The browser remembers an account, but the provider gave no answer. The account is not signed out, and
+ * nobody confirmed it, so there is no session. The `cause` is a `SignInStoppedError` when a sign-in
+ * stopped right before.
+ */
+export class SessionUnconfirmedError extends Error {
+  public constructor(options?: ErrorOptions) {
+    super('The session could not be confirmed.', options);
+    this.name = 'SessionUnconfirmedError';
+  }
+}
+
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {
   readonly session: () => OidcSession | undefined;
   /** Whether `initialize` finishes a sign-in of the web build. Read it before that call. */
   readonly hasCallback?: () => boolean;
-  /** Rejects with `SignInStoppedError` when a sign-in of the web build stopped. */
+  /**
+   * Rejects with `SignInStoppedError` when a sign-in of the web build stopped, and with
+   * `SessionUnconfirmedError` when another call can still restore the session of the web build.
+   */
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
@@ -14393,8 +14457,8 @@ export function SignInChoice({
   );
 }
 
-=== 1827 mobile/src/sign-in-layout.test.tsx
-import { render, screen } from '@testing-library/react-native';
+=== 2663 mobile/src/sign-in-layout.test.tsx
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import SignInScreen from '../app/(auth)/sign-in';
@@ -14443,6 +14507,24 @@ it('says that a sign-in did not finish', async () => {
   await render(<SignInScreen />);
 
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
+});
+
+it.each([
+  ['Try again', 'retrySession'],
+  ['Sign in again', 'signIn'],
+] as const)('keeps the account of an unconfirmed session and offers "%s"', async (label, call) => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  const calls = { retrySession: jest.fn(), signIn: jest.fn() };
+  mockAuth = { ready: false, sessionUnavailable: true, providerLabel: 'Provider', ...calls };
+  await render(<SignInScreen />);
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'The server cannot be reached. You stay signed in, and the app keeps trying by itself.',
+  );
+  expect(screen.queryByText('Preparing sign in...')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: label }));
+  expect(calls[call]).toHaveBeenCalledTimes(1);
 });
 
 === 2680 mobile/src/sign-in-refusal.ts
@@ -21792,11 +21874,16 @@ describe('sessionFailure', () => {
   });
 });
 
-=== 501 web/src/session-failure.ts
+=== 736 web/src/session-failure.ts
 import { OidcError, safeAuthErrorMessage } from '@baukit/auth-web';
 
 export type SessionFailure =
   { readonly kind: 'retry' } | { readonly kind: 'error'; readonly message: string };
+
+/** The page still names an account, and loading its session offers the retry. */
+export function isSessionOutage(cause: unknown): boolean {
+  return cause instanceof OidcError && cause.code === 'refresh_failed' && cause.retryable;
+}
 
 /** A retryable sign-in error keeps the account and offers a retry; anything else is shown. */
 export function sessionFailure(cause: unknown): SessionFailure {
@@ -22544,7 +22631,7 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 2941 web/src/sign-in/production.test.ts
+=== 2976 web/src/sign-in/production.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sdk = vi.hoisted(() => ({
@@ -22557,6 +22644,7 @@ const sdk = vi.hoisted(() => ({
 
 vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
+    public readonly loaded = true;
     public session: { getToken: typeof sdk.token } | null = null;
     public constructor(publishableKey: string) {
       sdk.constructed.push(publishableKey);
