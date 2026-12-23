@@ -515,6 +515,21 @@ After the bump, run the steps that release branches often miss before you start 
     lines keep their codes until your log retention removes them.
 49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
     web image logs the first path segment, and the API logs the route pattern in `request completed`.
+50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read.
+    - With mobile, add `affected_replaces = ["mobile/.maestro/**"]` under `[quality]`. Under `[quality.affected]` set
+      `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add
+      `"mobile/.maestro/screens*" = ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own
+      steps that read flows in the first entry. If your `mobile/**` entry has extra steps, copy them into the two others.
+    - Run `python3 scripts/test-inventory.py`. For each finding, add the step to the entry, or put the file under
+      `[[not_read]]` with a reason in `scripts/test-inventory.local.toml`.
+    - If your scripts replace `step_images`, list what that step reads beyond the template's list in `image_inputs`
+      under `[quality.cache]`. If the Dockerfile copies a folder that git does not track, or tracks only in part, list there what
+      the folder is made from, with the script that writes it. For a wholly untracked folder every changed file reruns
+      `images` until you do, and the gate names the path. For a partly tracked one the gate says nothing.
+    - If your own `images` step scans for vulnerabilities, add the `day` probe or put `images` into `never`. Setting
+      `probes` replaces the default ones, so repeat those you need.
+    - If you keep a changed copy of `quality-gate.sh`, take over the new `after` values of `maestro-lint` and
+      `android-build`, and add `gate_images.test.py` and `gate_readers.test.py` to `scripts-tests`.
 
 ## Upgrading to 0.51.4
 
