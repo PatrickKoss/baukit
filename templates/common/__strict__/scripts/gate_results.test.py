@@ -699,6 +699,7 @@ class GateRunTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "BAUKIT_GATE_ADMISSION": "off",
                 "HOME": str(self.root),
                 "XDG_CACHE_HOME": str(self.root / "cache"),

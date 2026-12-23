@@ -41,6 +41,7 @@ from gate_compiler import (
     choose_wrapper,
     compiler_settings_error,
     nextest_threads,
+    sccache_server_error,
 )
 from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
@@ -2550,14 +2551,17 @@ def report_uncounted(runner: Runner) -> None:
         print(f"gate: steps that cannot count what they checked: {'; '.join(uncounted)}")
 
 
-def plan_or_disk_exit(
+def plan_or_host_exit(
     plan_only: bool, settings: dict, planned: list[PlannedStep], environment: dict[str, str]
 ) -> int | None:
     if plan_only:
         return 0
-    shortage = disk_error(settings, [item.step.name for item in planned], Path.cwd(), environment)
-    if shortage:
-        print(shortage, file=sys.stderr)
+    names = [item.step.name for item in planned]
+    problem = disk_error(settings, names, Path.cwd(), environment)
+    if problem is None and names:
+        problem = sccache_server_error(environment)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
     return None
 
@@ -2853,7 +2857,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     )
     extras.extend(sharing_lines(running, sharing, settings))
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
-    if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
+    if (stop := plan_or_host_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
     log_directory = log_directory_for(arguments, environment)
     started = time.monotonic()

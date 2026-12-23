@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -165,6 +166,60 @@ class SettingsTests(unittest.TestCase):
                     "gate.nextest-threads must be a positive integer",
                     gate_compiler.compiler_settings_error(settings(nextest_threads=threads)),
                 )
+
+
+FAKE_SCCACHE = """#!/bin/sh
+echo "${TMPDIR-unset} $1" >> "$CALLS"
+[ -z "$SERVER_ERROR" ] || { echo "$SERVER_ERROR" >&2; exit 2; }
+"""
+TEMP_DIR_ERROR = "sccache: error: Failed to create temp dir"
+
+
+class SccacheServerTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.calls = self.root / "calls"
+
+    def error(self, wrapper="sccache", server_error="", programs=("sccache", "kache", "rustc")):
+        for name in programs:
+            (self.root / name).write_text(FAKE_SCCACHE)
+            (self.root / name).chmod(0o755)
+        environment = {
+            "PATH": f"{self.root}{os.pathsep}/usr/bin{os.pathsep}/bin",
+            "RUSTC_WRAPPER": str(self.root / wrapper) if wrapper else "",
+            "TMPDIR": str(self.root / "private"),
+            "CALLS": str(self.calls),
+            "SERVER_ERROR": server_error,
+        }
+        return gate_compiler.sccache_server_error(
+            environment, lambda name: installed_at(self.root, name)
+        )
+
+    def test_the_first_compile_starts_the_server_without_the_private_tmpdir(self):
+        self.assertIsNone(self.error())
+        self.assertTrue(self.calls.read_text().startswith(f"unset {self.root / 'rustc'}"))
+
+    def test_a_server_whose_folder_is_gone_is_named_with_the_way_out(self):
+        error = self.error(server_error=TEMP_DIR_ERROR)
+        self.assertIn("TMPDIR", error)
+        self.assertIn("sccache --stop-server", error)
+        self.assertIn("--no-compiler-cache", error)
+
+    def test_another_compile_error_is_left_to_the_steps(self):
+        self.assertIsNone(self.error(server_error="error: no default toolchain configured"))
+
+    def test_nothing_runs_without_sccache_or_without_rust(self):
+        self.assertIsNone(self.error(wrapper="kache"))
+        self.assertIsNone(self.error(wrapper=""))
+        (self.root / "rustc").unlink()
+        self.assertIsNone(self.error(programs=("sccache",)))
+        self.assertFalse(self.calls.exists())
+
+
+def installed_at(root, name):
+    return str(root / name) if (root / name).exists() else None
 
 
 if __name__ == "__main__":

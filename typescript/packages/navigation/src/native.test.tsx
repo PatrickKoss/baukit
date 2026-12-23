@@ -14,6 +14,7 @@ import {
   SectionPicker,
   type NavigationIcon,
   type NavigationTheme,
+  type NavigationTypography,
 } from './native.js';
 import { getNavigationBarHeight, type NavigationItem } from './index.js';
 
@@ -884,6 +885,31 @@ it('uses activeFontFamily for the selected menu entry only', async () => {
   expect(screen.getByText('Help')).toHaveStyle({ fontFamily: 'Plex_400Regular' });
   expect(screen.getByText('Close')).toHaveStyle({ fontFamily: 'Plex_400Regular' });
 });
+
+type FontWeight = NavigationTypography['fontWeight'];
+it.each<{ typography: NavigationTypography; selected: FontWeight; other: FontWeight }>([
+  { typography: { fontFamily: 'Plex' }, selected: '400', other: '400' },
+  { typography: { activeFontFamily: 'Plex_600SemiBold' }, selected: '400', other: '400' },
+  { typography: { fontFamily: 'Plex', fontWeight: '500' }, selected: '500', other: '500' },
+  { typography: { fontFamily: 'Plex', activeFontWeight: '700' }, selected: '700', other: '400' },
+  { typography: { fontSize: 18 }, selected: '700', other: '400' },
+])(
+  'gives the open entry a bold weight only by request or in the system font: $typography',
+  async ({ typography, selected, other }) => {
+    await render(
+      <AppNavigation
+        {...labels}
+        items={items}
+        width={1024}
+        pathname="/"
+        theme={{ ...theme, typography }}
+        onNavigate={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Home')).toHaveStyle({ fontWeight: selected });
+    expect(screen.getByText('Progress')).toHaveStyle({ fontWeight: other });
+  },
+);
 
 it('uses product typography for compact labels and section pickers', async () => {
   const themed: NavigationTheme = {

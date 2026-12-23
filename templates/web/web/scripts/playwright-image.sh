@@ -94,7 +94,7 @@ if [ -n "$report" ]; then
 fi
 # Runs in the container, because its pids.events is gone once it ends. The watcher reports while
 # Playwright still runs, since a run at the limit can hang, and it starts no process of its own
-# after the browsers. TINI_KILL_PROCESS_GROUP sends a signal to Playwright too, and the trap keeps
+# after the browsers. The line comes again at the end, below Playwright's list of timeouts. TINI_KILL_PROCESS_GROUP sends a signal to Playwright too, and the trap keeps
 # the shell alive for Playwright's status.
 run_playwright=$(
   cat <<'CONTAINER'
@@ -125,7 +125,8 @@ node node_modules/@playwright/test/cli.js "$@"
 status=$?
 if [ -n "${watcher:-}" ]; then
   kill "$watcher" 2>/dev/null
-  wait "$watcher" 2>/dev/null || report_refusals
+  wait "$watcher" 2>/dev/null
+  report_refusals
 fi
 exit "$status"
 CONTAINER

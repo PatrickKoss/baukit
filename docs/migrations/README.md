@@ -212,6 +212,18 @@ crates and packages your product uses.
     client, call `bind()` only once Clerk answered, call `loadFailed(cause)` when the SDK fails to load, and load it
     again. The section "Provider adapters" of the
     [auth-native README](../../typescript/packages/auth-native/README.md) has the details.
+26. Mobile products that lease a phone from a device broker: copy `mobile/scripts/qa/android-env.sh`. It sends
+    `10.0.2.2` on the leased phone to the machine that runs the tests. Delete a route of your own in
+    `mobile/scripts/qa/local.sh` and list extra ports in `qa_reverse_ports`. The phone needs a `google_apis` system
+    image. A `google_apis_playstore` image has no `su 0`, and the run fails with a message that says so, also when
+    the app only uses `localhost`.
+27. Mobile apps that set a font family for the native tabs: the open tab keeps the normal weight, because Android shows
+    Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
+    `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
+    for a weight of 600 or more, or italic, next to a family with a single file.
+28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
+    gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
+    `sccache --stop-server` when no other build uses the server.
 
 ## Upgrading to 0.51.4
 

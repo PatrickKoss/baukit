@@ -206,6 +206,12 @@ Use the accent for activeText and ancestorText. Check activeText against
 activeBackground and ancestorText against background in both themes with
 ui-tokens contrast helpers.
 
+An app that sets `typography.fontFamily` gets no bold open entry by itself. Name the
+file of the heavier face in `activeFontFamily`, or set `activeFontWeight` for a family
+that has that weight. This holds for every text of the app: next to a family that
+`expo-font` loaded from a single static file, Android draws a `fontWeight` of 600 or
+more and `fontStyle: 'italic'` in Roboto.
+
 The package's browser suite checks Chromium and WebKit at 320, 1023 and 1024
 pixels and heights 568 and 720. Keep product checks for actual primary actions,
 scroll containers, console messages and screen-reader behavior.

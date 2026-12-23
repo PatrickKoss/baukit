@@ -304,7 +304,13 @@ and `letterSpacing`. Selected entries use `activeFontFamily` when set and `fontF
 otherwise. Set it when the font ships one file per weight, such as
 `IBMPlexSans_600SemiBold` from Expo Google Fonts, so Android renders a real
 semibold. Sizes and line height use React Native units. Omitted fields
-keep the default sizes and weights. The font family also applies to menu entries,
+keep the default sizes and weights. The selected entry has weight 700 in the system
+font. In a font family of the app it has `fontWeight`, or 400 without one, unless you
+set `activeFontWeight`. A family that `expo-font` loads from a single static file
+has no bold or italic face, and Android then draws text with a `fontWeight` of 600 or
+more, or with `fontStyle: 'italic'`, in Roboto. So name the file of the heavier face
+in `activeFontFamily`, and set `activeFontWeight` only for a family that has that
+weight. The font family also applies to menu entries,
 initials and section pickers, as the web navigation inherits its CSS font family.
 
 ## Brand and accessory slots
