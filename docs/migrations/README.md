@@ -428,7 +428,8 @@ crates and packages your product uses.
     1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
        `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
        owner back at the next change of that object.
-    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login. It is
+       `backend/migrations/0031_app_role_grants.sql` of the render, under the next free number of the product.
     3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
        `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
        `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
