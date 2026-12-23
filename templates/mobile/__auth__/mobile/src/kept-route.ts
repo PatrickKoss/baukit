@@ -4,7 +4,7 @@ import { isRecord, isSafeInteger, isString, parseJson } from '@baukit/type-guard
 
 import { authStorage } from './auth-storage';
 import { PRODUCT_NAME } from './product';
-import { parseAppRoute, type AppRoute } from './routes';
+import { parseStoredRoute, type AppRoute } from './routes';
 
 /** How long a route waits for the end of a sign-in, also of one that registers an account first. */
 const KEPT_ROUTE_LIFETIME_MS = 30 * 60 * 1000;
@@ -36,16 +36,19 @@ export function forgetRoute(): void {
 
 /**
  * Keeps the one route that waits for the sign-in on the device, because Android can end the app while
- * the browser is open. A route has no query, which can hold a one-time code. The same route keeps its
- * age. `null` says that no route waits any more, and leaves one of an earlier process that nobody has
- * read yet.
+ * the browser is open. It stores no query, which can hold a one-time code, and no route that
+ * `routes.ts` keeps in memory. Such a route replaces the stored one all the same. The same route keeps
+ * its age. `null` says that no route waits any more, and leaves one of an earlier process that nobody
+ * has read yet.
  */
-export function keepRoute(route: AppRoute | null): void {
-  if (Platform.OS === 'web' || route === known) return;
+export function keepRoute(waiting: AppRoute | null): void {
+  if (Platform.OS === 'web') return;
+  const route = parseStoredRoute(waiting);
   if (route === null) {
-    if (known !== undefined) forgetRoute();
+    if (waiting !== null || known !== undefined) forgetRoute();
     return;
   }
+  if (route === known) return;
   known = route;
   const kept: KeptRoute = { route, keptAt: Date.now() };
   void access(() => authStorage.set(STORAGE_KEY, JSON.stringify(kept)));
@@ -54,7 +57,7 @@ export function keepRoute(route: AppRoute | null): void {
 function routeInTime(kept: KeptRoute | undefined): AppRoute | null {
   if (kept === undefined) return null;
   const age = Date.now() - kept.keptAt;
-  return age >= 0 && age <= KEPT_ROUTE_LIFETIME_MS ? parseAppRoute(kept.route) : null;
+  return age >= 0 && age <= KEPT_ROUTE_LIFETIME_MS ? parseStoredRoute(kept.route) : null;
 }
 
 /** The route that waits for the sign-in, also from an earlier process, unless it is too old. */

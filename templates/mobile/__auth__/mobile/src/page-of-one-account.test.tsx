@@ -66,6 +66,7 @@ jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest
 jest.mock('./routes', () => ({
   parseAppRoute: mockGuard(),
   parseSignInReturn: mockGuard(),
+  parseStoredRoute: mockGuard(),
 }));
 jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
