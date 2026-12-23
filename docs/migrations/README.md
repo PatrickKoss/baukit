@@ -338,6 +338,14 @@ crates and packages your product uses.
     needs `The sign-in service returned an invalid token response.` Web apps with Clerk or WorkOS also take
     `web/src/session-failure.ts` and `auth-session.ts` from a fresh render, so a page that opens during an outage
     shows the retry button and no error text.
+40. Mobile apps with sign-in and an Expo web build: when the web build opens without a connection, it keeps the account
+    and offers a retry. Copy `mobile/src/session-start.ts` and `session-unavailable.tsx`, and take `src/auth.ts`,
+    `src/sign-in/port.ts`, `src/sign-in/browser-client.ts`, `app/(auth)/sign-in.tsx`, `app/_layout.tsx` and the text
+    `sessionUnavailable` in `src/settings/copy.ts` from a fresh render.
+    - `initialize()` rejects with `SessionUnconfirmedError` in this case. If your app publishes a session without a
+      token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
+      can take it for a session.
+    - The phone still opens the saved profile. Nothing changes there.
 
 ## Upgrading to 0.51.4
 

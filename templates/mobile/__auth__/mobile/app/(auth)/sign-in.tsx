@@ -6,7 +6,9 @@ import { appearanceStateDecoration } from '@baukit/auth-native';
 
 import { useAuth } from '../../src/auth';
 import { productScreenStyles } from '../../src/screen-styles';
+import { SessionUnavailable } from '../../src/session-unavailable';
 import { SignInChoice } from '../../src/sign-in-choice';
+import type { SignInEntry } from '../../src/sign-in-refusal';
 import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
@@ -19,6 +21,10 @@ export default function SignInScreen(): ReactElement {
   const { mode, theme } = useTheme();
 {% if context.pwa and not context.web %}  const readReturnTo = useReturnTo();
 {% endif %}  const styles = productScreenStyles(theme);
+  const signIn = (entry: SignInEntry): void => {
+{% if context.pwa and not context.web %}    rememberSignInReturn(readReturnTo());
+{% endif %}    void auth.signIn(mode, entry);
+  };
   return (
     <View style={[styles.safeArea, { paddingTop: insets.top }]} testID="sign-in-screen">
       <ScrollView contentContainerStyle={styles.page}>
@@ -44,16 +50,22 @@ export default function SignInScreen(): ReactElement {
               {t('finishingSignIn')}
             </Text>
           ) : null}
-          <SignInChoice
-            auth={auth}
-            onSignIn={(entry) => {
-{% if context.pwa and not context.web %}              rememberSignInReturn(readReturnTo());
-{% endif %}              void auth.signIn(mode, entry);
-            }}
-            onSignOutAndRestart={({ signOutAndRestart }) => {
-              void signOutAndRestart({ stateDecoration: appearanceStateDecoration({ mode }) });
-            }}
-          />
+          {auth.sessionUnavailable === true ? (
+            <SessionUnavailable
+              onRetry={() => auth.retrySession?.()}
+              onSignIn={() => {
+                signIn('login');
+              }}
+            />
+          ) : (
+            <SignInChoice
+              auth={auth}
+              onSignIn={signIn}
+              onSignOutAndRestart={({ signOutAndRestart }) => {
+                void signOutAndRestart({ stateDecoration: appearanceStateDecoration({ mode }) });
+              }}
+            />
+          )}
         </View>
       </ScrollView>
     </View>

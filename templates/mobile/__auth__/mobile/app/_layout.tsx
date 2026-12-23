@@ -49,7 +49,7 @@ function AuthGate() {
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,
     profile?.id,
-    error !== undefined,
+    error !== undefined || auth.sessionUnavailable === true,
   );
   return (
     <AppShell

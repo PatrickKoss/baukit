@@ -5,10 +5,9 @@
   SignInOptions,
 } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
-import { ignoreFailure } from '@baukit/async';
 import { OidcError } from '@baukit/auth-web';
 
-import { SignInStoppedError, type SignInClient } from './port';
+import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
 
 type BrowserSessionEvent = Omit<SessionExpiredEvent, 'reason'> & { readonly reason: string };
 
@@ -19,6 +18,8 @@ export interface BrowserProviderClient {
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
+  /** The account that signed in last and was not signed out, also while nobody can confirm it. */
+  account?(): { readonly subject: string } | undefined;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`. */
@@ -105,6 +106,20 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
   const { current, listeners, endSession, accessToken, loadNextAccount } =
     publishedSession(provider);
 
+  const isOutage = (cause: unknown): boolean =>
+    cause instanceof OidcError && cause.retryable && provider().account?.() !== undefined;
+
+  const restore = async (stopped?: SignInStoppedError): Promise<OidcSession | undefined> => {
+    try {
+      await accessToken();
+    } catch (cause) {
+      if (isOutage(cause)) throw new SessionUnconfirmedError({ cause: stopped });
+      if (stopped === undefined) throw cause;
+    }
+    if (stopped !== undefined) throw stopped;
+    return current();
+  };
+
   return {
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
@@ -112,11 +127,10 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
       try {
         await provider().handleCallback();
       } catch (cause) {
-        await ignoreFailure(accessToken(), 'the stopped sign-in is the failure to report');
-        throw stoppedSignIn(cause);
+        const isSignIn = !(cause instanceof OidcError && cause.code === 'refresh_failed');
+        return restore(isSignIn ? stoppedSignIn(cause) : undefined);
       }
-      await accessToken();
-      return current();
+      return restore();
     },
     subscribe: (listener) => {
       listeners.add(listener);

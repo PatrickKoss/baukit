@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import SignInScreen from '../app/(auth)/sign-in';
@@ -47,4 +47,22 @@ it('says that a sign-in did not finish', async () => {
   await render(<SignInScreen />);
 
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
+});
+
+it.each([
+  ['Try again', 'retrySession'],
+  ['Sign in again', 'signIn'],
+] as const)('keeps the account of an unconfirmed session and offers "%s"', async (label, call) => {
+  const insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  jest.mocked(useSafeAreaInsets).mockReturnValue(insets);
+  const calls = { retrySession: jest.fn(), signIn: jest.fn() };
+  mockAuth = { ready: false, sessionUnavailable: true, providerLabel: 'Provider', ...calls };
+  await render(<SignInScreen />);
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'The server cannot be reached. You stay signed in, and the app keeps trying by itself.',
+  );
+  expect(screen.queryByText('Preparing sign in...')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: label }));
+  expect(calls[call]).toHaveBeenCalledTimes(1);
 });
