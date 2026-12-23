@@ -7464,9 +7464,10 @@ export default library({
   pinDarkMode(root, mode === 'dark');
 })();
 
-=== 71 keycloak/themes/baukit-accessible/login/theme.properties
+=== 102 keycloak/themes/baukit-accessible/login/theme.properties
 parent=keycloak.v2
 scripts=js/accessibility.js js/theme-preferences.js
+kcMarginTopClass=pf-v5-u-mt-md
 
 === 42 keycloak/themes/baukit-accessible-test/login/messages/messages_en.properties
 loginAccountTitle=Neutral overlay sign in
@@ -7837,15 +7838,16 @@ export default function AuthLayout(): ReactElement {
   return <Stack screenOptions={screenOptions} />;
 }
 
-=== 2125 mobile/app/(auth)/sign-in.tsx
+=== 2338 mobile/app/(auth)/sign-in.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { appearanceStateDecoration } from '@baukit/auth-native';
 
-import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 import { productScreenStyles } from '../../src/screen-styles';
+import { SignInChoice } from '../../src/sign-in-choice';
 import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
@@ -7865,7 +7867,7 @@ export default function SignInScreen(): ReactElement {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Sign in</Text>
-          {auth.signInStopped === true ? (
+          {auth.signInStopped === true && auth.signInRefusal === undefined ? (
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
               {t('signInStopped')}
             </Text>
@@ -7881,10 +7883,14 @@ export default function SignInScreen(): ReactElement {
               {t('finishingSignIn')}
             </Text>
           ) : null}
-          <ActionButton
-            disabled={!auth.ready}
-            label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
-            onPress={() => void auth.signIn(mode)}
+          <SignInChoice
+            auth={auth}
+            onSignIn={(entry) => {
+              void auth.signIn(mode, entry);
+            }}
+            onSignOutAndRestart={({ signOutAndRestart }) => {
+              void signOutAndRestart({ stateDecoration: appearanceStateDecoration({ mode }) });
+            }}
           />
         </View>
       </ScrollView>
@@ -13012,7 +13018,7 @@ it('reads categories and reasons in either key order', () => {
   }
 });
 
-=== 955 mobile/src/product.ts
+=== 1097 mobile/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
 /** The realm's mobile client, `[auth] mobile_client_id` in `baukit.toml`. */
 export const MOBILE_OIDC_CLIENT_ID = 'snapshot-app-mobile';
@@ -13031,6 +13037,8 @@ export const VARIANT_PUBLIC_INPUTS = [
   'EXPO_PUBLIC_TERMS_URL',
   'EXPO_PUBLIC_ACCESSIBILITY_URL',
 ];
+/** Whether people may create an account, `[auth] open_registration` in `baukit.toml`. */
+export const SIGN_IN = { openRegistration: false };
 /** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = 'oauth';
 
@@ -13896,7 +13904,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2384 mobile/src/settings/copy.ts
+=== 3999 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -13911,6 +13919,21 @@ export const englishSettings = {
   finishingSignIn: 'Finishing sign-in…',
   signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
+  createAccount: 'Create account',
+  signInRefusal: {
+    already_signed_in: {
+      register:
+        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
+      login:
+        'This browser is already signed in. Continue with that account, or sign out to use another one.',
+    },
+    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
+    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
+    continue: 'Continue',
+    signInAgain: 'Sign in again',
+    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
+    signOutFailed: 'Signing out did not work. Try again.',
+  },
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -13941,6 +13964,23 @@ export const germanSettings = {
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
+  createAccount: 'Konto erstellen',
+  signInRefusal: {
+    already_signed_in: {
+      register:
+        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
+      login:
+        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
+    },
+    access_denied:
+      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
+    other:
+      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
+    continue: 'Fortfahren',
+    signInAgain: 'Erneut anmelden',
+    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
+    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
+  },
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',
@@ -14183,8 +14223,9 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 2028 mobile/src/sign-in/port.ts
+=== 2473 mobile/src/sign-in/port.ts
 import type {
+  AuthorizationFailureReason,
   ClearSessionOptions,
   OidcSession,
   SessionExpiredEvent,
@@ -14204,7 +14245,11 @@ export type SignInOutcome = SignInResult | { readonly status: 'redirecting' };
  * still signed in, and `subscribe` already published it.
  */
 export class SignInStoppedError extends Error {
-  public constructor(options?: ErrorOptions) {
+  /** `refusal` says why, when it was the provider that refused. */
+  public constructor(
+    options?: ErrorOptions,
+    public readonly refusal?: AuthorizationFailureReason,
+  ) {
     super('The sign-in did not finish.', options);
     this.name = 'SignInStoppedError';
   }
@@ -14224,6 +14269,11 @@ export interface SignInClient {
   }) => Promise<string | undefined>;
   readonly signIn: (options?: SignInOptions) => Promise<SignInOutcome>;
   readonly signOut: () => Promise<SignOutResult>;
+  /**
+   * Ends the session of the provider, also one that the app does not know, and opens the form of
+   * `options` after that. Only the web build has it, because its page leaves for the sign-out.
+   */
+  readonly signOutThenSignIn?: (options: SignInOptions) => Promise<void>;
   readonly clearSession: (options?: ClearSessionOptions) => Promise<void>;
 }
 
@@ -14292,6 +14342,103 @@ export function applySignInRedirector(path: string): string | undefined {
   return adapterRedirector?.(path);
 }
 
+=== 2934 mobile/src/sign-in-choice.tsx
+import type { ReactElement } from 'react';
+import { Text } from 'react-native';
+import { useTranslation } from 'react-i18next';
+
+import { ActionButton } from './action-button';
+import type { ProductAuth } from './auth';
+import { SIGN_IN } from './product';
+import { productScreenStyles } from './screen-styles';
+import type { SignInEntry, SignInRefusal } from './sign-in-refusal';
+import { useTheme } from './theme';
+
+interface SignInChoiceProps {
+  readonly auth: Pick<ProductAuth, 'providerLabel' | 'ready' | 'signInRefusal'>;
+  readonly onSignIn: (entry: SignInEntry) => void;
+  readonly onSignOutAndRestart: (refusal: SignInRefusal) => void;
+}
+
+function RefusedSignIn({
+  refusal,
+  onSignIn,
+  onSignOutAndRestart,
+}: Omit<SignInChoiceProps, 'auth'> & { readonly refusal: SignInRefusal }): ReactElement {
+  const { t } = useTranslation('settings');
+  const styles = productScreenStyles(useTheme().theme);
+  const { reason, entryAfterSignOut, signingOut, signOutFailed } = refusal;
+  const isSignedIn = reason === 'already_signed_in';
+  return (
+    <>
+      <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+        {isSignedIn
+          ? t(`signInRefusal.already_signed_in.${entryAfterSignOut}`)
+          : t(`signInRefusal.${reason}`)}
+      </Text>
+      {signOutFailed ? (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+          {t('signInRefusal.signOutFailed')}
+        </Text>
+      ) : null}
+      <ActionButton
+        disabled={signingOut}
+        label={t(isSignedIn ? 'signInRefusal.continue' : 'signInRefusal.signInAgain')}
+        onPress={() => {
+          onSignIn('login');
+        }}
+      />
+      <ActionButton
+        disabled={signingOut}
+        label={t(`signInRefusal.signOutFirst.${entryAfterSignOut}`)}
+        onPress={() => {
+          onSignOutAndRestart(refusal);
+        }}
+        secondary
+      />
+    </>
+  );
+}
+
+/** The buttons of a person who is not signed in, or the notice about a refused sign-in with its two ways on. */
+export function SignInChoice({
+  auth,
+  onSignIn,
+  onSignOutAndRestart,
+}: SignInChoiceProps): ReactElement {
+  const { t } = useTranslation('settings');
+  if (auth.ready && auth.signInRefusal !== undefined) {
+    return (
+      <RefusedSignIn
+        refusal={auth.signInRefusal}
+        onSignIn={onSignIn}
+        onSignOutAndRestart={onSignOutAndRestart}
+      />
+    );
+  }
+  return (
+    <>
+      <ActionButton
+        disabled={!auth.ready}
+        label={auth.ready ? `Sign in with ${auth.providerLabel}` : 'Preparing sign in...'}
+        onPress={() => {
+          onSignIn('login');
+        }}
+      />
+      {SIGN_IN.openRegistration ? (
+        <ActionButton
+          disabled={!auth.ready}
+          label={t('createAccount')}
+          onPress={() => {
+            onSignIn('register');
+          }}
+          secondary
+        />
+      ) : null}
+    </>
+  );
+}
+
 === 1827 mobile/src/sign-in-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14343,6 +14490,76 @@ it('says that a sign-in did not finish', async () => {
 
   expect(screen.getByRole('alert')).toHaveTextContent('Sign-in did not finish. Sign in again.');
 });
+
+=== 2680 mobile/src/sign-in-refusal.ts
+import { useCallback } from 'react';
+import { useAsyncAction } from '@baukit/async/react';
+import {
+  OidcError,
+  type AuthorizationFailureReason,
+  type SignInOptions,
+} from '@baukit/auth-native';
+
+import { SIGN_IN } from './product';
+import { SignInStoppedError, type SignInClient } from './sign-in/port';
+
+export type SignInEntry = NonNullable<SignInOptions['entry']>;
+
+export interface SignInRefusal {
+  readonly reason: AuthorizationFailureReason;
+  /** `register` when the sign-out leads to the registration form. */
+  readonly entryAfterSignOut: SignInEntry;
+  /** Ends the session at the provider and opens the form of `entryAfterSignOut` after that. */
+  readonly signOutAndRestart: (options?: Omit<SignInOptions, 'entry'>) => Promise<void>;
+  readonly signingOut: boolean;
+  readonly signOutFailed: boolean;
+}
+
+/** Why the provider refused, or `undefined` for every other failure. */
+export function refusalReason(cause: unknown): AuthorizationFailureReason | undefined {
+  if (cause instanceof SignInStoppedError) return cause.refusal;
+  if (!(cause instanceof OidcError) || cause.code !== 'authorization_failed') return undefined;
+  return cause.reason ?? 'other';
+}
+
+/** Resolves whether the page is leaving for the provider, which opens the form by itself. */
+async function endProviderSession(client: SignInClient, options: SignInOptions): Promise<boolean> {
+  if (client.signOutThenSignIn !== undefined) {
+    await client.signOutThenSignIn(options);
+    return true;
+  }
+  const { providerLogout } = await client.signOut();
+  if (providerLogout === 'failed') throw new Error('The provider did not end its session.');
+  return false;
+}
+
+export function useSignInRefusal(
+  reason: AuthorizationFailureReason | undefined,
+  client: SignInClient,
+  signIn: (options: SignInOptions) => Promise<unknown>,
+): SignInRefusal | undefined {
+  const entryAfterSignOut =
+    reason === 'already_signed_in' && SIGN_IN.openRegistration ? 'register' : 'login';
+  const { runAsync, state } = useAsyncAction(
+    useCallback((options: SignInOptions) => endProviderSession(client, options), [client]),
+  );
+  const signOutAndRestart = useCallback(
+    async (options: Omit<SignInOptions, 'entry'> = {}): Promise<void> => {
+      const next = { ...options, entry: entryAfterSignOut } as const;
+      const outcome = await runAsync(next);
+      if (outcome.status === 'done' && !outcome.value) await signIn(next);
+    },
+    [entryAfterSignOut, runAsync, signIn],
+  );
+  if (reason === undefined) return undefined;
+  return {
+    reason,
+    entryAfterSignOut,
+    signOutAndRestart,
+    signingOut: state.status === 'running',
+    signOutFailed: state.status === 'failed',
+  };
+}
 
 === 2225 mobile/src/tab-layout.test.tsx
 import { render, screen } from '@testing-library/react-native';
@@ -20889,17 +21106,17 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 2836 web/src/identity-panel.tsx
+=== 2657 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
 import { AppLink } from './app-link';
 import { LoadFailure } from './app-panels';
-import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
 import { useLanguage } from './localization/language';
 import { settingsCopy } from './settings/copy';
+import { SignInChoice } from './sign-in-choice';
 
 function SignedInIdentity({ session }: { readonly session: AuthSession }): ReactElement {
   const { user, localData, signInSession } = session;
@@ -20967,11 +21184,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       <SessionUnavailable session={session} />
       <LocalDataBlocked localData={session.localData} />
       {session.authenticated ? <SignedInIdentity session={session} /> : null}
-      {session.authenticated || session.finishingSignIn ? null : (
-        <button className="action" type="button" onClick={() => void session.signIn()}>
-          Sign in with {authClient.providerLabel}
-        </button>
-      )}
+      <SignInChoice session={session} />
     </section>
   );
 }
@@ -21265,8 +21478,10 @@ export function createProductPersistenceLifecycle<TPersistence extends ClosableS
   });
 }
 
-=== 44 web/src/product.ts
+=== 186 web/src/product.ts
 export const PRODUCT_NAME = 'snapshot-app';
+/** Whether people may create an account, `[auth] open_registration` in `baukit.toml`. */
+export const SIGN_IN = { openRegistration: false };
 
 === 1513 web/src/profile-menu.test.ts
 import { resolveActiveMenuEntry } from '@baukit/navigation';
@@ -21893,7 +22108,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 2441 web/src/settings/copy.ts
+=== 4056 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -21908,6 +22123,21 @@ const english = {
     'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
   finishingSignIn: 'Finishing sign-in…',
   signInStopped: 'Sign-in did not finish. Sign in again.',
+  createAccount: 'Create account',
+  signInRefusal: {
+    already_signed_in: {
+      register:
+        'This browser is already signed in. Continue with that account, or sign out to create a new one.',
+      login:
+        'This browser is already signed in. Continue with that account, or sign out to use another one.',
+    },
+    access_denied: 'You declined access, so you are not signed in. Sign in again to continue.',
+    other: 'The sign-in service stopped with an error. Sign in again, or sign out and start over.',
+    continue: 'Continue',
+    signInAgain: 'Sign in again',
+    signOutFirst: { register: 'Sign out and create account', login: 'Sign out and start over' },
+    signOutFailed: 'Signing out did not work. Try again.',
+  },
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -21936,6 +22166,23 @@ const german = {
     'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
+  createAccount: 'Konto erstellen',
+  signInRefusal: {
+    already_signed_in: {
+      register:
+        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein neues zu erstellen.',
+      login:
+        'Dieser Browser ist schon angemeldet. Fahre mit diesem Konto fort oder melde dich ab, um ein anderes zu verwenden.',
+    },
+    access_denied:
+      'Du hast den Zugriff abgelehnt, deshalb bist du nicht angemeldet. Melde dich erneut an, um fortzufahren.',
+    other:
+      'Der Anmeldedienst hat mit einem Fehler abgebrochen. Melde dich erneut an oder melde dich ab und beginne neu.',
+    continue: 'Fortfahren',
+    signInAgain: 'Erneut anmelden',
+    signOutFirst: { register: 'Abmelden und Konto erstellen', login: 'Abmelden und neu beginnen' },
+    signOutFailed: 'Die Abmeldung hat nicht geklappt. Versuche es erneut.',
+  },
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',
@@ -22174,6 +22421,98 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
+=== 2845 web/src/sign-in/entry.test.ts
+// @vitest-environment jsdom
+import { BrowserSessionClient } from '@baukit/auth-web';
+import { beforeEach, expect, it } from 'vitest';
+
+import { appearance, DEFAULT_APPEARANCE } from '../settings/appearance';
+import { createSignInPort } from './provider-client';
+
+const ISSUER = 'https://login.example.test/realms/product';
+const APP = 'https://app.example.test/';
+
+const DISCOVERY = {
+  issuer: ISSUER,
+  authorization_endpoint: `${ISSUER}/auth`,
+  token_endpoint: `${ISSUER}/token`,
+  end_session_endpoint: `${ISSUER}/logout`,
+};
+
+/** The tab of a person whom only the provider knows: the backend has no session. */
+function openTab() {
+  let address = APP;
+  const port = createSignInPort(
+    'test provider',
+    () =>
+      new BrowserSessionClient(
+        {
+          apiBaseUrl: 'https://api.example.test',
+          issuer: ISSUER,
+          clientId: 'product-web',
+          redirectUri: APP,
+        },
+        {
+          fetch: (input) =>
+            Promise.resolve(
+              new Request(input).url.startsWith(ISSUER)
+                ? Response.json(DISCOVERY)
+                : new Response(null, { status: 204 }),
+            ),
+          crypto: globalThis.crypto,
+          localStorage,
+          sessionStorage,
+          currentUrl: () => address,
+          navigate: (url) => {
+            address = url;
+          },
+          replaceUrl: (url) => {
+            address = url;
+          },
+          now: () => Date.now(),
+        },
+      ),
+  );
+  return {
+    port,
+    address: () => new URL(address),
+    returnTo: (url: string) => {
+      address = url;
+    },
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  appearance.set({ ...DEFAULT_APPEARANCE, mode: 'dark' });
+});
+
+it('opens the registration form of the provider in the mode of the app', async () => {
+  const { port, address } = openTab();
+  await port.signIn({ entry: 'register' });
+
+  expect(address().searchParams.get('prompt')).toBe('create');
+  expect(address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+});
+
+it('ends the session of the provider before it opens the registration form', async () => {
+  const before = openTab();
+  await before.port.signOut({ endIdpSession: 'always', thenLogin: { entry: 'register' } });
+  const signOut = before.address();
+  expect(signOut.href).toContain(`${ISSUER}/logout?`);
+  expect(signOut.searchParams.get('client_id')).toBe('product-web');
+  expect(signOut.searchParams.get('post_logout_redirect_uri')).toBe(APP);
+
+  const after = openTab();
+  after.returnTo(`${APP}?state=${signOut.searchParams.get('state') ?? ''}`);
+  expect(after.port.hasCallback()).toBe(true);
+  void after.port.handleCallback();
+
+  await expect.poll(() => after.address().searchParams.get('prompt')).toBe('create');
+  expect(after.address().searchParams.get('state')).toMatch(/^ap1\.d\./u);
+});
+
 === 1204 web/src/sign-in/local.ts
 import { BrowserSessionClient, type BrowserSessionEnvironment } from '@baukit/auth-web';
 
@@ -22209,9 +22548,14 @@ export function createLocalSignIn(environment?: BrowserSessionEnvironment): Sign
   });
 }
 
-=== 1181 web/src/sign-in/port.ts
+=== 1390 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
-import type { ClearSessionOptions, LogoutOptions, SessionExpiredEvent } from '@baukit/auth-web';
+import type {
+  ClearSessionOptions,
+  LoginOptions,
+  LogoutOptions,
+  SessionExpiredEvent,
+} from '@baukit/auth-web';
 
 export type { SignInSession } from '@baukit/api-runtime';
 
@@ -22222,9 +22566,12 @@ export interface SignInPort {
   /** Whether `handleCallback` finishes a sign-in, which can take over a minute. Read it before that call. */
   readonly hasCallback: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
-  readonly signIn: () => Promise<void>;
+  /** `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both. */
+  readonly signIn: (options?: Pick<LoginOptions, 'entry'>) => Promise<void>;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
-  readonly signOut: (options?: Pick<LogoutOptions, 'onSignedOut'>) => Promise<boolean>;
+  readonly signOut: (
+    options?: Pick<LogoutOptions, 'endIdpSession' | 'onSignedOut' | 'thenLogin'>,
+  ) => Promise<boolean>;
   readonly accessToken: (options?: {
     readonly forceRefresh?: boolean;
   }) => Promise<string | undefined>;
@@ -22346,7 +22693,7 @@ export function createProductionSignIn(): SignInPort {
   );
 }
 
-=== 2461 web/src/sign-in/provider-client.ts
+=== 2788 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
@@ -22362,18 +22709,29 @@ import type { SignInPort } from './port';
 /** The calls shared by the OIDC, Clerk and WorkOS browser clients. */
 export interface ProviderClient {
   hasSession(): boolean;
-  /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take none. */
-  login(options?: Pick<LoginOptions, 'stateDecoration'>): Promise<void>;
+  /** `stateDecoration` tells the sign-in page the mode of the app. The vendor SDKs take no options. */
+  login(options?: LoginOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
-  logout(options?: Pick<LogoutOptions, 'onSignedOut'>): Promise<boolean>;
+  /** The vendor SDKs take only `onSignedOut`. */
+  logout(options?: LogoutOptions): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
 
 const inBrowser = (): boolean => typeof window !== 'undefined';
+
+function inAppMode(options: Pick<LoginOptions, 'entry'> = {}): LoginOptions {
+  const { mode } = appearance.get();
+  return { ...options, stateDecoration: appearanceStateDecoration({ mode }) };
+}
+
+function withAppMode(options: LogoutOptions = {}): LogoutOptions {
+  const { thenLogin } = options;
+  return thenLogin === undefined ? options : { ...options, thenLogin: inAppMode(thenLogin) };
+}
 
 /** Builds the client on first use in a browser and maps it onto the port. */
 export function createSignInPort(providerLabel: string, create: () => ProviderClient): SignInPort {
@@ -22386,11 +22744,9 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     hasSession: () => inBrowser() && client().hasSession(),
     hasCallback: () => inBrowser() && client().hasCallback?.() === true,
     handleCallback: () => (inBrowser() ? client().handleCallback() : Promise.resolve(false)),
-    signIn: () => {
-      const { mode } = appearance.get();
-      return client().login({ stateDecoration: appearanceStateDecoration({ mode }) });
-    },
-    signOut: (options) => (inBrowser() ? client().logout(options) : Promise.resolve(false)),
+    signIn: (options) => client().login(inAppMode(options)),
+    signOut: (options) =>
+      inBrowser() ? client().logout(withAppMode(options)) : Promise.resolve(false),
     accessToken,
     session: async () => {
       const token = await accessToken();
@@ -22404,13 +22760,174 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
   };
 }
 
-=== 2312 web/src/sign-in-return.ts
+=== 2931 web/src/sign-in-choice.tsx
+import type { ReactElement } from 'react';
+
+import { authClient } from './auth';
+import type { AuthSession } from './auth-session';
+import { useLanguage } from './localization/language';
+import { SIGN_IN } from './product';
+import { settingsCopy } from './settings/copy';
+import type { SignInRefusal } from './sign-in-refusal';
+
+type SignInSession = Pick<
+  AuthSession,
+  'authenticated' | 'finishingSignIn' | 'signIn' | 'signInRefusal'
+>;
+
+function refusalText(
+  copy: (typeof settingsCopy)[keyof typeof settingsCopy]['signInRefusal'],
+  { reason, entryAfterSignOut }: SignInRefusal,
+): string {
+  return reason === 'already_signed_in' ? copy.already_signed_in[entryAfterSignOut] : copy[reason];
+}
+
+function RefusedSignIn({
+  refusal,
+  signIn,
+}: {
+  readonly refusal: SignInRefusal;
+  readonly signIn: AuthSession['signIn'];
+}): ReactElement {
+  const copy = settingsCopy[useLanguage()].signInRefusal;
+  return (
+    <>
+      <p className="error" role="alert">
+        {refusalText(copy, refusal)}
+      </p>
+      {refusal.signOutFailed ? (
+        <p className="error" role="alert">
+          {copy.signOutFailed}
+        </p>
+      ) : null}
+      <button
+        className="action"
+        type="button"
+        disabled={refusal.signingOut}
+        onClick={() => void signIn()}
+      >
+        {refusal.reason === 'already_signed_in' ? copy.continue : copy.signInAgain}
+      </button>
+      <button
+        className="action secondary"
+        type="button"
+        disabled={refusal.signingOut}
+        onClick={refusal.signOutAndRestart}
+      >
+        {copy.signOutFirst[refusal.entryAfterSignOut]}
+      </button>
+    </>
+  );
+}
+
+/** The notice about a refused sign-in with its two ways on, while nobody is signed in. */
+export function SignInRefusalNotice({
+  session,
+}: {
+  readonly session: SignInSession;
+}): ReactElement | null {
+  const { authenticated, finishingSignIn, signIn, signInRefusal } = session;
+  if (authenticated || finishingSignIn || signInRefusal === undefined) return null;
+  return <RefusedSignIn refusal={signInRefusal} signIn={signIn} />;
+}
+
+/** The buttons of a person who is not signed in. */
+export function SignInChoice({
+  session,
+}: {
+  readonly session: SignInSession;
+}): ReactElement | null {
+  const copy = settingsCopy[useLanguage()];
+  const { authenticated, finishingSignIn, signIn, signInRefusal } = session;
+  if (authenticated || finishingSignIn) return null;
+  if (signInRefusal !== undefined) return <SignInRefusalNotice session={session} />;
+  return (
+    <>
+      <button className="action" type="button" onClick={() => void signIn()}>
+        Sign in with {authClient.providerLabel}
+      </button>
+      {SIGN_IN.openRegistration ? (
+        <button
+          className="action secondary"
+          type="button"
+          onClick={() => void signIn({ entry: 'register' })}
+        >
+          {copy.createAccount}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+=== 2147 web/src/sign-in-refusal.ts
+import { useSyncExternalStore } from 'react';
+import { useAsyncAction } from '@baukit/async/react';
+import { OidcError, type AuthorizationFailureReason, type LoginEntry } from '@baukit/auth-web';
+
+import { authClient } from './auth';
+import { SIGN_IN } from './product';
+
+export interface SignInRefusal {
+  readonly reason: AuthorizationFailureReason;
+  /** `register` when the sign-out leads to the registration form. */
+  readonly entryAfterSignOut: LoginEntry;
+  /** Ends the session at the provider and opens the form of `entryAfterSignOut` after that. */
+  readonly signOutAndRestart: () => void;
+  readonly signingOut: boolean;
+  readonly signOutFailed: boolean;
+}
+
+let lastReason: AuthorizationFailureReason | undefined;
+const listeners = new Set<() => void>();
+
+function setReason(reason: AuthorizationFailureReason | undefined): void {
+  lastReason = reason;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function forgetSignInRefusal(): void {
+  setReason(undefined);
+}
+
+/** Keeps the reason when the provider refused the sign-in, and returns whether it did. */
+export function keepSignInRefusal(cause: unknown): boolean {
+  if (!(cause instanceof OidcError) || cause.code !== 'authorization_failed') return false;
+  setReason(cause.reason ?? 'other');
+  return true;
+}
+
+/** Why the provider refused the last sign-in. It stays for a new mount, until the next attempt starts. */
+export function useSignInRefusal(): SignInRefusal | undefined {
+  const reason = useSyncExternalStore(subscribe, () => lastReason);
+  const entryAfterSignOut =
+    reason === 'already_signed_in' && SIGN_IN.openRegistration ? 'register' : 'login';
+  const { run, state } = useAsyncAction(() =>
+    authClient.signOut({ endIdpSession: 'always', thenLogin: { entry: entryAfterSignOut } }),
+  );
+  if (reason === undefined) return undefined;
+  return {
+    reason,
+    entryAfterSignOut,
+    signOutAndRestart: run,
+    signingOut: state.status === 'running',
+    signOutFailed: state.status === 'failed',
+  };
+}
+
+=== 2178 web/src/sign-in-return.ts
 import { useEffect, useRef } from 'react';
 import { createSignInReturn } from '@baukit/navigation';
 
 import type { AuthSession } from './auth-session';
 import { PRODUCT_NAME } from './product';
-import { parseSignInReturn, type AppRoute } from './routes';
+import { parseSignInReturn } from './routes';
 
 const START_PAGE = '/';
 
@@ -22437,13 +22954,11 @@ function useLeftPage(session: AuthSession): () => string | undefined {
   return () => left.current;
 }
 
-interface ReturningSession extends Omit<AuthSession, 'signIn'> {
-  /** Returns to the current page after the sign-in, or to the given one. */
-  readonly signIn: (returnTo?: AppRoute) => Promise<void>;
-}
-
-/** Opens the page of a sign-in again, because the provider always sends the browser to the start page. */
-export function useSignInReturn(session: AuthSession, refreshSearch: () => void): ReturningSession {
+/**
+ * Opens the page of a sign-in again, because the provider always sends the browser to the start page.
+ * That is the page on which the sign-in began, or its `returnTo`.
+ */
+export function useSignInReturn(session: AuthSession, refreshSearch: () => void): AuthSession {
   const { authenticated, finishingSignIn } = session;
   const leftPage = useLeftPage(session);
   const cameFromProvider = useRef(finishingSignIn);
@@ -22457,10 +22972,10 @@ export function useSignInReturn(session: AuthSession, refreshSearch: () => void)
   }, [authenticated, finishingSignIn, refreshSearch]);
   return {
     ...session,
-    signIn: (returnTo) => {
+    signIn: (options = {}) => {
       const page = currentPage();
-      signInReturn.remember(returnTo ?? (page === leftPage() ? null : page));
-      return session.signIn();
+      signInReturn.remember(options.returnTo ?? (page === leftPage() ? null : page));
+      return session.signIn(options);
     },
   };
 }

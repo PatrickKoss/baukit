@@ -7299,9 +7299,10 @@ check, and to the platform owner when Flagger events show a provider or Gateway 
   pinDarkMode(root, mode === 'dark');
 })();
 
-=== 71 keycloak/themes/baukit-accessible/login/theme.properties
+=== 102 keycloak/themes/baukit-accessible/login/theme.properties
 parent=keycloak.v2
 scripts=js/accessibility.js js/theme-preferences.js
+kcMarginTopClass=pf-v5-u-mt-md
 
 === 42 keycloak/themes/baukit-accessible-test/login/messages/messages_en.properties
 loginAccountTitle=Neutral overlay sign in
