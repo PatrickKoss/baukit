@@ -182,8 +182,9 @@ crates and packages your product uses.
     `SuiteLinkedMachine` itself passes `platform`.
 21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
     a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
-    storage adapter of your own has to pass the four new cases of the transaction contract suite in
-    `@baukit/data-contracts/vitest`.
+    storage adapter of your own has to pass the new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`. A fake of `ExpoSqliteDatabase` that you wrote for tests needs
+    `isInTransactionAsync()`.
 22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
     `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
     `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
@@ -288,6 +289,10 @@ crates and packages your product uses.
     `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a rule of
     your own that adds the gap above "Try another way", and your changed copy of `test-keycloak-theme-patches.sh` if a
     second service with a fixed host port was its reason.
+36. Web apps with `@baukit/data-contracts-dexie`: search your code for `withTransaction`. Inside the callback use only
+    the context, call it from the callback itself and await each call. A call on the store in there does not join the
+    transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
+    from an event handler, a timer or after the callback ended rejects with `storage_closed`.
 
 ## Upgrading to 0.51.4
 
