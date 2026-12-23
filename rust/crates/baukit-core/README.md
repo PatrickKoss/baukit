@@ -386,6 +386,8 @@ async fn refresh(pool: &PgPool, ids: &[i64]) -> Result<(), sqlx::Error> {
   limit around a pass of many statements.
 - After the limit the call returns `sqlx::Error::Io` with `TimedOut`. After every error the connection closes, and its
   place in the pool is free after at most 5 seconds.
+- After `Ok` sqlx pings the connection before the pool takes it back, without a limit. When the network goes during that
+  ping, the place stays taken until TCP gives up, on Linux after about 15 minutes. The caller has its answer by then.
 - `ANSWER_LIMIT` is 35 seconds, 6 more than the default `statement_timeout`, so a slow statement ends with the
   error of the server. Take a longer limit where you raised `statement_timeout` for slow statements.
 - PostgreSQL may have done the work whose answer is missing, a `COMMIT` too. The next run has to be safe to repeat, for
