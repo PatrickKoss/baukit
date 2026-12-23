@@ -19,6 +19,7 @@ expo_conformance_packages() {
       ;;
     device)
       EXPO_CONFORMANCE_PACKAGES=(
+        @baukit/a11y-core
         @baukit/async
         @baukit/data-contracts
         @baukit/data-contracts-expo-sqlite
@@ -43,7 +44,7 @@ expo_prepare_example() {
   shift 2
   local filters=()
   local package
-  for package in "$@"; do filters+=(--filter "$package"); done
+  for package in "$@"; do filters+=(--filter "$package..."); done
 
   if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
     corepack pnpm --dir "$repo_dir/typescript" install --frozen-lockfile

@@ -1,8 +1,8 @@
-# Expo device conformance (SQLite, Hermes vectors, and notifications)
+# Expo device conformance (SQLite, Hermes vectors, notifications, and keyboard)
 
 This Expo SDK 57 app combines the SQLite contract suite, Hermes vector suite, and
 `expo-notifications` permission/scheduling conformance into one native build and one
-emulator or Simulator session.
+emulator or Simulator session. On Android the same build also shows the keyboard probe screens.
 
 - **Real Expo SQLite conformance (`@baukit/data-contracts-expo-sqlite`).** Mirrors every case
   registered by `@baukit/data-contracts/vitest` (key/value, record CRUD, transactions, per-file
@@ -17,6 +17,13 @@ emulator or Simulator session.
   notification scheduling, replacement, idempotent reruns, clearing, foreign/prefix-sibling
   isolation when granted, and `permission_denied` handling with leftover cleanup when denied.
 
+- **Keyboard probe on Android (`@baukit/a11y-core/native`).** The link
+  `baukit-conformance://keyboard/<page|modal|dialog|middle>/<on|off>` opens one screen with text
+  fields, with or without `KeyboardAwareView`. `scripts/expo_keyboard_probe.py` opens the keyboard
+  and compares the bounds of each field and button with the keyboard's frame. It taps submit once,
+  closes the keyboard and expects the frames from before. It repeats this after a rotation and, for
+  the dialog, on a short screen with large text. Each screen has to fail without the wrapper.
+
 On Linux with Temurin 25.0.4.1+1 and KVM available:
 
 ```sh
@@ -26,7 +33,7 @@ make expo-device-conformance
 The Android run boots one ephemeral emulator, builds and installs one debug APK, starts Metro once,
 grants `POST_NOTIFICATIONS` for the first launch (Hermes vectors + SQLite + notifications granted),
 and revokes it with `user-fixed` for the second launch (Hermes vectors + notifications denied).
-Diagnostics are kept in `artifacts/`. Set `METRO_PORT` to move Metro off 8081.
+Then it runs the keyboard probe. Diagnostics are kept in `artifacts/`. Set `METRO_PORT` to move Metro off 8081.
 
 On a Mac with Xcode 26.6 or newer, CocoaPods, stock `/bin/bash`, and the pinned Maestro installed by
 `templates/mobile/mobile/scripts/qa/install-maestro.sh`:

@@ -183,6 +183,11 @@ crates and packages your product uses.
     a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
     storage adapter of your own has to pass the four new cases of the transaction contract suite in
     `@baukit/data-contracts/vitest`.
+22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
+    `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
+    `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
+    own wrapper, and a dialog's backdrop has to be a `ScrollView`. Drop the bottom safe-area padding while
+    `useKeyboardOpen()` is true.
 
 ## Upgrading to 0.51.4
 
