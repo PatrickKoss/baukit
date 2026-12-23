@@ -6,12 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 {% endif %}
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
-{% if context.pwa and not context.web %}import { rememberSignInReturn } from '../../src/sign-in-return';
-{% endif %}import { productScreenStyles } from '../../src/screen-styles';
+import { productScreenStyles } from '../../src/screen-styles';
 import { useTheme } from '../../src/theme';
 
 import { PRODUCT_NAME } from '../../src/product';
-
+{% if context.pwa and not context.web %}import { rememberSignInReturn } from '../../src/web-sign-in-return';
+{% endif %}
 export default function SignInScreen(): ReactElement {
   const auth = useAuth();
   const { t } = useTranslation('settings');

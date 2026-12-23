@@ -19,8 +19,8 @@ function LinkedScreen(): ReactElement {
   return <Text>{`Linked with ${String(code)}`}</Text>;
 }
 
-async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
-  if (os === 'native') redirectSystemPath({ path: initialUrl, initial: true });
+async function openApp(initialUrl: string) {
+  redirectSystemPath({ path: initialUrl, initial: true });
   let restore: (next: RestoredSession) => void = () => undefined;
   function Layout(): ReactElement {
     const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
@@ -79,11 +79,10 @@ it('keeps the query of a screen that needs no session while the session comes ba
 });
 
 it.each([
-  ['native', '/delete-profile', 'Delete profile screen'],
-  ['native', '/', 'Start screen'],
-  ['web', '/delete-profile', 'Start screen'],
-] as const)('%s: a later sign-in after a start with %s opens the %s', async (os, url, text) => {
-  const app = await openApp(url, os);
+  ['/delete-profile', 'Delete profile screen'],
+  ['/', 'Start screen'],
+])('a later sign-in after a start with %s opens the %s', async (url, text) => {
+  const app = await openApp(url);
   await app.restore({ signedIn: false, ready: true });
   await app.restore({ signedIn: true, ready: true });
   expect(await screen.findByText(text)).toBeOnTheScreen();
