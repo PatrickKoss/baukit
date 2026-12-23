@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS baukit_idempotency_receipts (
     key_digest bytea NOT NULL CHECK (length(key_digest) = 32),
     fingerprint bytea NOT NULL CHECK (length(fingerprint) = 32),
     finished boolean NOT NULL DEFAULT false,
-    status smallint NULL CHECK (status BETWEEN 200 AND 299),
+    status bigint NULL CHECK (status BETWEEN 200 AND 299),
     body bytea NULL,
     expires_at timestamptz NOT NULL,
     forget_at timestamptz NOT NULL,

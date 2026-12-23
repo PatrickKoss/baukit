@@ -54,7 +54,7 @@ impl Default for PostgresIdempotencyReceipts {
 struct ReceiptRow {
     fingerprint_matches: bool,
     finished: bool,
-    status: Option<i16>,
+    status: Option<i64>,
     body: Option<Vec<u8>>,
     expires_at: SqlTimestamp,
 }
@@ -75,7 +75,7 @@ impl ReceiptRow {
     }
 }
 
-fn stored_answer(status: i16, body: Vec<u8>) -> Result<StoredAnswer, sqlx::Error> {
+fn stored_answer(status: i64, body: Vec<u8>) -> Result<StoredAnswer, sqlx::Error> {
     let status = u16::try_from(status).map_err(|error| sqlx::Error::Decode(error.into()))?;
     let status = StatusCode::from_u16(status).map_err(|error| sqlx::Error::Decode(error.into()))?;
     StoredAnswer::new(status, body).map_err(|error| sqlx::Error::Decode(error.into()))
@@ -252,8 +252,7 @@ impl IdempotencyReceipts for PostgresIdempotencyReceipts {
         answer: &StoredAnswer,
     ) -> Result<(), sqlx::Error> {
         let id = &claim.request.id;
-        let status = i16::try_from(answer.status().as_u16())
-            .map_err(|error| sqlx::Error::Encode(error.into()))?;
+        let status = i64::from(answer.status().as_u16());
         let finished = sqlx::query(
             "UPDATE baukit_idempotency_receipts SET finished = true, status = $4, body = $5
              WHERE owner = $1 AND operation = $2 AND key_digest = $3 AND NOT finished",
