@@ -73,7 +73,12 @@ jest.mock('expo-router/build/react-navigation/elements/useFrameSize', () => ({
   FrameSizeProvider: ({ render }: { readonly render: (frame: object) => ReactElement }) =>
     render({}),
 }));
-jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
+jest.mock('@baukit/navigation/expo-router', () => ({
+  ...jest.requireActual<typeof import('@baukit/navigation/expo-router')>(
+    '@baukit/navigation/expo-router',
+  ),
+  useWebHistorySnapshot: jest.fn(),
+}));
 jest.mock('./routes', () => {
   const { createRouteGuard } =
     jest.requireActual<typeof import('@baukit/navigation')>('@baukit/navigation');

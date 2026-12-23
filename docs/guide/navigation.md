@@ -119,29 +119,97 @@ If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotifi
 ## Screens that show one record
 
 A screen can stay mounted while its address changes from record A to record B. Its state then stays too, so a form
-saves what somebody typed for A into B. Give the part that holds the state the record's id as `key`:
+saves what somebody typed for A into B.
+
+### In an Expo Router app
+
+Give each navigator that has pages with a record in the path the layout `pageOfOneRecord`:
 
 ```tsx
-export default function ItemScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  return <ItemEditor key={id} id={id} />;
+import { Stack } from 'expo-router';
+import { pageOfOneRecord } from '@baukit/navigation/expo-router';
+
+export default function ItemsLayout() {
+  return <Stack screenLayout={pageOfOneRecord} />;
 }
 ```
 
-Expo Router keeps the instance in these cases:
+A page such as `items/[id].tsx` then needs nothing of its own. It starts anew when its path names another record, and it
+keeps its state when only the query changes. A title that the page sets with `Stack.Screen` stays. The mobile template
+sets the layout on its tabs, on the stack of the workspace section and on the root stack. Set it on every `Stack` that
+you add. A layout does not see the parameters of the pages in a navigator below it.
 
-| Route | Same instance, new id |
+In an app with sign-in the root stack has `pageOfOneAccount`, which includes `pageOfOneRecord`. A page there closes
+when its session ends, and a page for another record belongs to the account that opened it.
+
+Without the layout Expo Router keeps the page in these cases:
+
+| Route | Same page, new id |
 | --- | --- |
-| Screen in the root stack | `setParams`, and `dismissTo` on the same screen |
+| Screen in the root stack | `setParams`, and `dismissTo` or `useGoUp` to another record of the same route |
 | Screen in a stack inside a tab or inside another stack | Also a link from the system |
 | Screen directly in the tabs | Every way to open it: push, navigate, replace and links |
 
-In a web app with TanStack Router, set `defaultRemountDeps: ({ params }) => params` in `createRouter`. Each page then
+Two kinds of pages must keep their state when the path changes:
+
+- The steps of one flow, such as `setup/[step]`. A new page for each step would lose the answers.
+- A page that waits for an outside service, such as `[id]/consent`. A new page would drop the open request. Such a
+  page must tie the request to the id it was started for. Keep that id with the request, and when the answer comes,
+  use it for that id only and not for the id in the address by then.
+
+Leave such a page out by its route name, which is the path of its file below the folder of the navigator:
+
+```tsx
+<Stack
+  screenLayout={(page) =>
+    page.route.name === 'setup/[step]' ? page.children : pageOfOneRecord(page)
+  }
+/>
+```
+
+A `layout` on a single `Stack.Screen` has no effect here, because Expo Router does not pass it on.
+
+In the root stack of an app with sign-in, return `flowOfOneAccount(page)` for the page that you leave out and
+`pageOfOneAccount(page)` for all others. Both are in `src/page-of-one-account.tsx`. The page then keeps its state but
+still closes when its session ends.
+
+If a navigator has a `screenLayout` of its own, put it inside, so that its state starts anew too:
+
+```tsx
+function screenLayout(props: Parameters<typeof ownLayout>[0]) {
+  return pageOfOneRecord({ route: props.route, children: ownLayout(props) });
+}
+```
+
+The layout has three limits:
+
+- It compares only the path. A page that picks its record from the query needs `key={id}` on the part with the state.
+- It resets only what the page holds. A provider or a store above the page keeps its values.
+- A request or a timer of the closed page can still finish. A late write to a cache, a draft store or the database must
+  use the id it started with, or check that this record is still the open one.
+
+### In a web app
+
+The web template has no router. Its detail page is `/?item=<id>`, and `DetailRouteStateView` in
+`web/src/route-state-view.tsx` takes that id as `record`. The content of `renderReady` starts anew for another record.
+
+With TanStack Router, set `defaultRemountDeps: ({ params }) => params` in `createRouter`. Each page then
 starts anew when a path parameter changes, and keeps its state when only a search value changes. Two cases need more.
 A page that picks its record from a search value needs a `key`. A route that two pages share on purpose, such as a list
 beside a detail, needs a `remountDeps` of its own.
 
-Test it with the real router: type into the form of A, open B by a link, and expect an empty form.
+React Router keeps the page too, and has no such setting. Give the part that holds the state the id as `key`:
+
+```tsx
+export function ItemPage() {
+  const { id } = useParams();
+  return <ItemEditor key={id} id={id} />;
+}
+```
+
+### Test it
+
+Use the real router: type into the form of A, open B by a link, and expect an empty form.
 
 ## Profile menu
 

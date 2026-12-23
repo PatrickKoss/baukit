@@ -536,6 +536,25 @@ After the bump, run the steps that release branches often miss before you start 
       of its own in your product, such as a large build inside `android-e2e`, set a higher value in
       `[quality.max_cores]`.
     - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
+51. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
+    could swap the record under an open form, and the form saved the draft of A into B.
+    - Mobile: list your pages with `git ls-files 'mobile/app/**' | grep '\['`. Each of them with a form, a selection
+      or loaded data in its state has the fault in a section, in the tabs and in any nested navigator. On the root
+      `Stack` only `dismissTo` and `useGoUp` cause it.
+    - Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` and on the `Stack` of each
+      section. Without sign-in also set it on the root `Stack`. With sign-in keep `pageOfOneAccount` there and copy
+      `mobile/src/page-of-one-account.tsx` with its test, because it includes the new layout. In your own tests that mock
+      `@baukit/navigation/expo-router`, spread `jest.requireActual` of the module, as `memory-route.test.tsx` does.
+    - If you have such a layout of your own, replace it with the import and delete the file. Keep your tests of the
+      pages. If you combined it with another layout, pass that one as `children`, as in the guide. A `key={id}` on a
+      page can go once its navigator has the layout, but not where the id comes from the query.
+    - A flow whose steps share their state, such as `setup/[step]`, and a page that waits for an outside service must
+      keep their state. Leave them out by their route name, as the guide shows. In the root `Stack` of an app with
+      sign-in they get `flowOfOneAccount`. Look for these pages before you set the layout.
+    - The layout does not stop a request of the closed page. Check that each late write to a cache, a draft store or the
+      database uses the id it started with.
+    - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
+      a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
 
 ## Upgrading to 0.51.4
 
