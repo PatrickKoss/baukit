@@ -346,16 +346,75 @@ after commit; rollback preserves the jobs.
 
 ## Lease checks before intermediate writes
 
-Call `check_lease_held_in_transaction(transaction, cancellation.lease(), now)`
-before writing intermediate product state. It returns true only when the job is
-running, the worker owns it with the same attempt, its lease expires strictly after `now`, and no
-cancellation was requested. It checks the same predicate as completion and
-leaves the lifecycle unchanged.
+Two methods ask whether an attempt still owns its job, inside the transaction that
+writes product state. Both return true only when the job is running, the worker owns
+it with the same attempt, its lease expires strictly after `now`, and no cancellation
+was requested. That is the condition of completion. Neither changes the job.
 
-The check uses `SELECT FOR UPDATE` and holds the row lock until commit or
-rollback. Concurrent cancellation and reclaim wait for the lock; claim's
-`SKIP LOCKED` selection skips the row. Keep the transaction short. The lock
-does not extend the lease deadline, so use a fresh timestamp when completing.
+| Method | Row lock | Use it when |
+|---|---|---|
+| `check_lease_held_in_transaction` | `FOR UPDATE` until commit or rollback | the transaction ends well within one lease. The job may complete in a later transaction |
+| `check_lease_held_without_lock` | none | the transaction may outlast one lease, and it completes the job itself |
+
+### With the lock
+
+No other worker can claim the job between the check and the commit, because a claim skips
+a locked row. Two attempts never write at the same time, and an attempt that starts later
+sees what the earlier one committed.
+
+The lock also holds up the runner's lease renewal and a cancellation request. `WorkerRunner` renews every third of
+the lease, so while renewals succeed a transaction that starts with the check has about two
+thirds of `lease_duration` left, 40 s of the default 60 s. When the lease ends without a renewal, the runner drops the
+handler, its open transaction rolls back, and the next attempt starts from the beginning.
+
+### Without the lock
+
+The runner renews the lease on another connection while the transaction is open, so the
+work may take longer than one lease. Cancellation and another worker's claim go on too, and
+the answer can be out of date right after the call. Only completion decides. Call
+`complete_lease_in_transaction` with a fresh timestamp in the same transaction, and roll back
+when it returns false. A result that commits without that call has no protection.
+
+### Result and completion in two transactions
+
+A handler can write its result in transaction A, commit it, and complete the job later, in
+transaction B or by returning `Ok(())`.
+
+Safe, with the locking check in A: no second worker claims the job before A commits, and an
+attempt that has lost its lease writes nothing, because its check returns false.
+
+Not safe: that the job runs only once. The lock ends with A. If the lease has expired by then,
+another worker can claim the job right after the commit, and the first worker's completion returns
+false because the attempt number has changed. The same happens when the process dies between A
+and B. The result is there and the job runs again. If the lease expires in the last attempt, the job ends
+as failed, and after a cancellation request it ends as cancelled, each time with the result committed.
+So the handler must look for an existing result first, or a unique key must stop the second one.
+A repeated `check_lease_held_in_transaction` does not help, because the second attempt owns its lease.
+
+To close the gap, move the completion into A:
+
+```rust,ignore
+let mut transaction = pool.begin().await?;
+if !store
+    .check_lease_held_without_lock(&mut transaction, cancellation.lease(), clock.now())
+    .await?
+{
+    return Err(JobError::retryable("job lease lost"));
+}
+write_result(&mut transaction).await?;
+if !store
+    .complete_lease_in_transaction(&mut transaction, cancellation.lease(), clock.now())
+    .await?
+{
+    return Err(JobError::retryable("job lease lost"));
+}
+transaction.commit().await?;
+cancellation.mark_completed_in_transaction();
+Ok(())
+```
+
+Now the result and the completion commit together or not at all. A handler with several result
+transactions completes in the last one and keeps the locking check in the others.
 
 ## Runtime assertions
 
@@ -375,7 +434,9 @@ a row. Check the table directly when a type has no worker.
 
 Claim recovery still runs for every type. Before selecting a row, a claim
 cancels expired leases that carry a cancellation request and fails expired
-final attempts, whatever their type. Neither transition runs a handler.
+final attempts, whatever their type. Neither transition runs a handler. A claim
+skips such a job while another transaction holds its row, so the job can still be
+`running` after the claim. The next claim after that transaction ends it.
 Reclaiming an expired lease for another attempt stays limited to the requested
 types.
 

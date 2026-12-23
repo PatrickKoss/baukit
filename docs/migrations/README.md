@@ -181,6 +181,10 @@ Work through the parts in order. The numbers run through all of them.
      script of step 3.
    - Web: `scripts/with-loopback-network.sh`, `scripts/with-loopback-network.test.py`, and in `web/scripts/` the
      files `image-smoke.sh`, `playwright-image.sh`, `playwright-image.test.mjs` and `ui-explore.test.mjs`.
+     In `web/e2e/explore/` also `properties.ts`, `stubs.ts`, `stubs.test.ts` and `vite.config.ts`. With the old
+     `properties.ts`, an Escape without an open dialog made `make ui-explore` wait until its time was over and then
+     pass. So a green run may have tested very little. Run it again after the copy, and expect findings that
+     earlier runs missed.
    - Mobile: `.github/workflows/native.yml`, and in `mobile/scripts/qa/` the new `android-adb-relay.py`,
      `android-emulator.sh`, `android-host-lock.py`, `android-session.py`, `build-dependencies.sh` and
      `default-build-variant.py`, and the changed `android-adb.py`, `android-broker.sh`, `android-env.sh`,
@@ -624,6 +628,15 @@ so that the ports are yours.
 32. Backends with sign-in: set `start_period: 300s` in the health check of `keycloak`, and copy
     `scripts/reconcile_keycloak.py`. Without them `docker compose up --wait` can give up on a busy host while
     Keycloak still starts. Remove a retry or a longer timeout of your own around the Keycloak start.
+    Also copy both `KEYCLOAK_IMAGE` defaults, in `keycloak` and in `trace-net`. They move from Keycloak 26.8.2 to
+    26.8.4, which fixes an account takeover and other security issues. If you run your own Keycloak, move it too and
+    read its [upgrading guide](https://www.keycloak.org/docs/26.8.4/upgrading/) first. A realm with the client policy
+    executor `secure-redirect-uris-enforcer` no longer treats `localhost` as a loopback address.
+    - `scripts/reconcile_keycloak.py` needs `manage-realm` when it changes the default client scopes of the realm.
+      `manage-clients` is no longer enough. The server administrator of `compose.yaml` has both.
+    - Keycloak now checks all protocol mappers of a client when it creates or updates the client. If the script fails
+      with a `400`, correct or remove the mapper that the message names.
+    - "Forgot password" sends one mail in 30 seconds to the same user. A test that asks for a second one waits in vain.
 33. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
@@ -701,6 +714,8 @@ These steps are for the people who run them, not for products.
     - If you keep your own `alertmanager-routing` Secret, add `k8s_ns_name` and `ka_target_namespace` to `group_by`
       of the security-pager and security-tickets routes. Without them a burst of alerts in one namespace hides those
       of another, and the lint fails.
+    - The `keycloak` base moves to Keycloak 26.8.4. The server updates its database when it starts, so take a backup
+      first.
 
 ## Upgrading 0.51.2 to 0.51.3
 

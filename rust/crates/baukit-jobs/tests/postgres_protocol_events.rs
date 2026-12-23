@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! Every JobLease step exports one `baukit.protocol` span event whose
+//! Every JobLease step but a granted renewal exports one `baukit.protocol` span event whose
 //! attributes are the step's enum states and counts, never a job or worker id.
 
 use std::{error::Error, path::PathBuf, time::Duration};
@@ -31,6 +31,7 @@ async fn every_lease_step_exports_its_protocol_event() -> Result<(), Box<dyn Err
         event("worker", "Claim", &[("attempt", "1")]),
         event("worker", "Complete", &[("owned", "true")]),
         event("worker", "Complete", &[("owned", "false")]),
+        event("worker", "Extend", &[("owned", "false")]),
         event("api", "Enqueue", &[("attempt", "0")]),
         event("api", "RequestCancel", &[("count", "1")]),
         event("api", "Enqueue", &[("attempt", "0")]),
@@ -56,8 +57,10 @@ async fn lease_steps(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
     let claimed = store.claim("worker-a", &["protocol.a"], now, LEASE).await?;
     assert_eq!(claimed.map(|job| job.id), Some(first.id));
     let lease = JobLease::new(first.id, "worker-a", 1);
+    assert!(store.heartbeat(&lease, LEASE, now).await?);
     assert!(store.complete(&lease, now).await?);
     assert!(!store.complete(&lease, now).await?);
+    assert!(!store.heartbeat(&lease, LEASE, now).await?);
 
     let pending = store
         .enqueue(NewJob::new("protocol.b", json!({}), 3))

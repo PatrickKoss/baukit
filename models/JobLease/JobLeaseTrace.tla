@@ -3,8 +3,9 @@
    model action must fire with the logged worker and attempt, and the logged
    state fields must hold afterwards. A refused write may omit them. Lease
    expiry, a slot abandoning its attempt after a store error, and a claim that
-   outlives its timeout or then takes no row have no emission point, so they
-   are the silent actions between lines.
+   outlives its timeout or then takes no row have no emission point. A lease
+   check changes no row, and the product commits its own results. These are the
+   silent actions between lines.
    See README.md for the event table. *)
 EXTENDS JobLease
 
@@ -19,6 +20,7 @@ TraceSchema ==
      Complete |-> [args |-> Lease, state |-> {}, optional |-> Owned],
      Fail |-> [args |-> Lease \cup {"retry"}, state |-> {}, optional |-> Owned],
      Cancel |-> [args |-> Lease, state |-> {}, optional |-> Owned],
+     Extend |-> [args |-> Lease, state |-> {}, optional |-> Owned],
      RequestCancel |-> [args |-> {}, state |-> Row],
      Sweep |-> [args |-> {}, state |-> Owned],
      Enqueue |-> [args |-> {}, state |-> {"attempt", "status"}]]
@@ -78,6 +80,14 @@ IsCancel ==
         /\ Cancel(s)
     /\ LeaseWriteMatches(logline)
 
+IsExtend ==
+    /\ IsEvent("Extend")
+    /\ \E s \in Slots :
+        /\ HoldsLease(s, logline)
+        /\ Owns(s) = logline.args.owned
+        /\ Extend(s)
+    /\ LeaseWriteMatches(logline)
+
 IsRequestCancel ==
     /\ IsEvent("RequestCancel")
     /\ RequestCancel
@@ -99,11 +109,13 @@ IsSweep ==
 TraceNext ==
     \/ Silent(Expire)
     \/ \E s \in Slots :
-        Silent(Abandon(s)) \/ Silent(StopWaiting(s)) \/ Silent(LateClaimEmpty(s))
+        \/ Silent(Check(s)) \/ Silent(CommitResult(s)) \/ Silent(CheckWithoutLock(s))
+        \/ Silent(Abandon(s)) \/ Silent(StopWaiting(s)) \/ Silent(LateClaimEmpty(s))
     \/ IsClaim
     \/ IsComplete
     \/ IsFail
     \/ IsCancel
+    \/ IsExtend
     \/ IsRequestCancel
     \/ IsSweep
     \/ IsEnqueue

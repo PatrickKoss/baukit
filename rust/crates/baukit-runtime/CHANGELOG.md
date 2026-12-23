@@ -4,6 +4,10 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Each iteration of `supervised_loop` starts a trace of its own. Before, a loop started inside a span put every iteration into one trace that never ended.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

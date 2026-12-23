@@ -75,11 +75,12 @@ impl JobTrace {
     }
 }
 
-/// A terminal write by a lease holder.
+/// A write by a lease holder.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum LeaseWrite {
     Complete,
     Cancel,
+    Extend,
 }
 
 /// The always-on half of every JobLease step: one `baukit::protocol` span
@@ -107,10 +108,14 @@ pub(super) mod protocol {
         }
     }
 
+    /// A renewal is an event only when it was refused: a job that runs for hours would
+    /// otherwise fill its span with renewals.
     pub(in crate::store) fn lease_write(write: LeaseWrite, owned: bool) {
         let event = match write {
             LeaseWrite::Complete => "Complete",
             LeaseWrite::Cancel => "Cancel",
+            LeaseWrite::Extend if owned => return,
+            LeaseWrite::Extend => "Extend",
         };
         protocol_event!(MODEL, WORKER, event, { owned: owned });
     }

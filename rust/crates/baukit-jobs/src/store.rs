@@ -41,9 +41,7 @@ use trace::{LeaseWrite, Tracer, lease_state_columns};
 /// The claim's candidate query, exposed so tests can `EXPLAIN` it.
 #[doc(hidden)]
 pub const CLAIM_CANDIDATE_SQL: &str = claim::CANDIDATE_SQL;
-use lease::{
-    LeaseKey, attempt_param, check_lease_on, finish_on, heartbeat_on, lease_deadline, release_on,
-};
+use lease::{LeaseKey, attempt_param, finish_on, heartbeat_on, lease_deadline, release_on};
 use queue::{oldest_ready_age_on, queue_depth_on};
 
 use validation::{
@@ -444,28 +442,6 @@ impl PostgresJobStore {
         Ok(row.is_some())
     }
 
-    /// Checks that `lease` still owns the job, locking the row until commit.
-    ///
-    /// Returns true only for a running job held by the lease's worker and
-    /// attempt, with a lease strictly later than `now` and no cancellation
-    /// request. Concurrent cancellation or reclaim waits for the row lock, and
-    /// claim's `SKIP LOCKED` skips the row. Time can still pass the deadline,
-    /// so completion checks the lease again with a fresh timestamp.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt and
-    /// [`StoreError::Database`] when the query fails.
-    pub async fn check_lease_held_in_transaction(
-        &self,
-        transaction: &mut Transaction<'_, Postgres>,
-        lease: &JobLease,
-        now: Timestamp,
-    ) -> Result<bool, StoreError> {
-        validate_worker_id(&lease.worker_id)?;
-        check_lease_on(transaction, LeaseKey::attempt(lease)?, now).await
-    }
-
     /// Cancels jobs with an exact idempotency key inside the caller's transaction.
     ///
     /// Only `job_type` matches are changed. Pending jobs become cancelled with
@@ -805,7 +781,15 @@ impl JobStore for PostgresJobStore {
     ) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
         let locked_until = lease_deadline(now, lease_for)?;
-        heartbeat_on(&self.pool, LeaseKey::attempt(lease)?, locked_until, now).await
+        let key = LeaseKey::attempt(lease)?;
+        self.tracer.prepare(&self.pool).await?;
+        let mut transaction = self.tracer.begin(&self.pool).await?;
+        let row = heartbeat_on(transaction.conn(), key, locked_until, now).await?;
+        self.tracer
+            .lease_write(transaction.conn(), LeaseWrite::Extend, lease, row.as_ref())
+            .await?;
+        transaction.commit().await?;
+        Ok(row.is_some())
     }
 
     async fn release<'a>(
