@@ -1,13 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use super::*;
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
-use baukit_test::start_postgres;
-use tokio::{
-    io::copy_bidirectional,
-    net::{TcpListener, TcpStream},
-    sync::Notify,
-};
+use baukit_test::{CuttableLink, start_postgres};
 
 const SHORT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(1);
 const QUERY_CANCELED: &str = "57014";
@@ -111,30 +106,6 @@ async fn session_reports_configured_timeouts() {
     }
 }
 
-/// Where to reach `url` through a proxy. A notification makes it swallow everything on the
-/// connections that are open by then, also their end.
-async fn cuttable(url: &str, cut: Arc<Notify>) -> std::io::Result<String> {
-    let options: PgConnectOptions = url.parse().expect("a PostgreSQL URL");
-    let database = format!("{}:{}", options.get_host(), options.get_port());
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let proxy = listener.local_addr()?.to_string();
-    let linked = url.replace(&database, &proxy);
-    assert_ne!(linked, url);
-    tokio::spawn(async move {
-        while let Ok((mut client, _)) = listener.accept().await {
-            let (database, cut) = (database.clone(), Arc::clone(&cut));
-            tokio::spawn(async move {
-                let mut server = TcpStream::connect(database).await?;
-                tokio::select! {
-                    copied = copy_bidirectional(&mut client, &mut server) => copied.map(drop),
-                    () = cut.notified() => std::future::pending().await,
-                }
-            });
-        }
-    });
-    Ok(linked)
-}
-
 async fn backend(pool: &PgPool) -> Result<i32, sqlx::Error> {
     sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(pool)
@@ -145,16 +116,17 @@ async fn backend(pool: &PgPool) -> Result<i32, sqlx::Error> {
 #[ignore = "requires Docker PostgreSQL"]
 async fn dropped_queries_on_dead_connections_give_every_place_back() {
     let container = start_postgres().await.expect("start PostgreSQL");
-    let cut = Arc::new(Notify::new());
-    let url = cuttable(container.connection_url(), Arc::clone(&cut)).await;
-    let mut database = config(&url.expect("start the proxy"));
+    let link = CuttableLink::open(container.connection_url())
+        .await
+        .expect("open the link");
+    let mut database = config(link.url());
     database.max_connections = 3;
     database.acquire_timeout = Duration::from_secs(20);
     let pool = connect_pool(&database).await.expect("connect pool");
     let all = || async { tokio::try_join!(pool.acquire(), pool.acquire(), pool.acquire()) };
     let (mut first, mut second, mut third) = all().await.expect("the whole pool");
 
-    cut.notify_waiters();
+    link.cut();
     for connection in [&mut first, &mut second, &mut third] {
         let query = sqlx::query("SELECT 1").execute(&mut **connection);
         let unanswered = timeout(Duration::from_millis(100), query).await;

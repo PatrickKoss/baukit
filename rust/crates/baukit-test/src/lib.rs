@@ -49,6 +49,8 @@ mod container_labels;
 mod container_start;
 mod credential_probe;
 mod cross_tenant;
+#[cfg(feature = "sqlx-postgres")]
+mod cuttable_link;
 #[cfg(feature = "data-subject")]
 mod data_subject;
 #[cfg(feature = "data-subject")]
@@ -144,6 +146,8 @@ pub use cross_tenant::{
     CrossTenantCase, CrossTenantError, CrossTenantReport, assert_cross_tenant_denied,
     check_cross_tenant_denied,
 };
+#[cfg(feature = "sqlx-postgres")]
+pub use cuttable_link::CuttableLink;
 #[cfg(feature = "data-subject")]
 pub use data_subject::{
     DataSubjectFault, DataSubjectOutcome, DataSubjectScript, DataSubjectScriptError,

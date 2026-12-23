@@ -237,6 +237,16 @@ crates and packages your product uses.
     Roboto when a family without a bold file gets a bold weight. If your family has a real bold, set
     `activeFontWeight: '700'`. For a bold family with its own name, set `activeFontFamily`. Look in your own styles
     for a weight of 600 or more, or italic, next to a family with a single file.
+    - All mobile apps: with an enlarged font size, Android draws the letters larger than a fixed line and can cut the
+      lower part of g, j and p. Copy `mutedTextStyle` in `mobile/src/screen-styles.ts`, its use in
+      `mobile/src/settings/analytics-choice.tsx` and the test `mobile/src/screen-styles.test.ts`. In your own styles
+      replace a fixed `lineHeight` on text with `...lineHeightStyle(value)` from `@baukit/navigation/native`.
+    - All mobile apps: native dialogs and the buttons of the Android navigation bar follow the look chosen in the app.
+      Add `expo-navigation-bar` 57.0.3 and copy `mobile/src/theme.ts` with `mobile/src/theme-provider.test.tsx`. This
+      needs a new native build.
+    - All mobile apps: in a release build the app ends after a fatal error once the report was sent, or after two
+      seconds. Nothing to change. A test that calls the global error handler with `isFatal` true outside `__DEV__`
+      must wait for the previous handler.
 28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
@@ -377,7 +387,25 @@ crates and packages your product uses.
       token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
       can take it for a session.
     - The phone still opens the saved profile. Nothing changes there.
-41. Products with an `EntitlementCache` of their own, which `git grep -nE 'EntitlementCache for' -- backend` finds. This
+41. Products with background loops of their own that query PostgreSQL: give each query a limit with
+    `baukit_runtime::answer_limit` (feature `sqlx-postgres`). Without one, a loop whose connection the network
+    dropped waits until the process restarts. The [baukit-runtime README](../../rust/crates/baukit-runtime/README.md#limits-for-database-waits) shows the
+    calls. Handlers that run as jobs have the timeout of the job and need nothing. Neither do the loops of the baukit
+    crates, and there is no setting. To find your loops:
+
+    ```sh
+    git grep -nE 'supervised_loop|tokio::spawn|tasks\.spawn' -- 'backend/*.rs' ':!*/tests/*'
+    ```
+
+    Platform backends without sign-in: copy the three methods `unreported`, `mark_reported` and
+    `purge_reported_before` in `backend/crates/<app>-postgres/src/platform.rs` from a fresh render, and the
+    `baukit-runtime` line in the `Cargo.toml` of that crate.
+    `spawn_enqueue_listener` now opens its connection outside the pool you pass. Count one connection more for the
+    process, and one place less for that pool.
+    `PostgresJobStore` ends its own statements after 30 s, also in a worker whose pool has a longer `statement_timeout`.
+    An enqueue outside a transaction of yours can return an error although the job is stored. If a caller repeats it,
+    set `NewJob::idempotency_key`.
+42. Products with an `EntitlementCache` of their own, which `git grep -nE 'EntitlementCache for' -- backend` finds. This
     step replaces step 21 of 0.51.4.
     - Rename `retained` to `stored` and return the row with a `RowVersion`. Every write gives the row a new version, also
       a write that repeats the content and an insert after a delete. On PostgreSQL select `xmin::text`.
