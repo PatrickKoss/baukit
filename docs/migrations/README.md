@@ -430,6 +430,10 @@ Work through the parts in order. The numbers run through all of them.
    and `git grep -nA6 packageManagerDependencies` list them. osv-scanner stays green with an old version there. Only
    the install with `--frozen-lockfile` fails, and the `tool-versions` step in a product that has it.
 
+   In a product with `web/csp/script-inventory.json`, run `corepack pnpm run scripts:inventory` in `web/` after the
+   install, and write a purpose for each new entry. The build can have new chunks, for example `assets/react.js`,
+   and `web-build` fails for each one without a purpose.
+
    If a config plugin of yours calls `simple-plist`, a `<data>` value now reads as a `Uint8Array` instead of a
    `Buffer`, and writing skips `null` and `undefined` values.
 5. Mobile: three edits outside the template-owned files.
