@@ -5,6 +5,25 @@ use serde_json::Value;
 
 use crate::ApiError;
 
+#[cfg(feature = "test-support")]
+mod memory;
+#[cfg(feature = "idempotency-postgres")]
+mod postgres;
+mod receipts;
+
+#[cfg(feature = "test-support")]
+pub use memory::{MemoryIdempotencyReceipts, MemoryReceiptError, MemoryReceiptTransaction};
+#[cfg(feature = "idempotency-postgres")]
+pub use postgres::{
+    POSTGRES_IDEMPOTENCY_RECEIPTS_MIGRATION_SQL, PostgresIdempotencyReceipts,
+    erase_owner_idempotency_receipts, idempotency_purges, purge_idempotency_answers,
+    purge_idempotency_receipts,
+};
+pub use receipts::{
+    ClaimError, Claimed, IdempotencyReceipts, NotASuccess, ReceiptClaim, ReceiptRequest,
+    ReceiptRetention, StoredAnswer,
+};
+
 /// The `Idempotency-Key` request header.
 pub const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 
@@ -22,6 +41,9 @@ pub const IDEMPOTENCY_KEY_REUSED_CODE: &str = "idempotency_key_reused";
 
 /// Error code for a key whose first request has not finished.
 pub const IDEMPOTENCY_KEY_IN_PROGRESS_CODE: &str = "idempotency_key_in_progress";
+
+/// Error code for a key whose answer the server no longer has. The effect may have happened.
+pub const IDEMPOTENCY_KEY_EXPIRED_CODE: &str = "idempotency_key_expired";
 
 const REASON_DETAIL: &str = "reason";
 
@@ -230,7 +252,8 @@ impl StdError for InvalidIdempotencyKey {}
 /// A keyed mutation that cannot run or replay.
 ///
 /// Converts into [`ApiError`] as 400 `idempotency_key_required`, 400 `invalid_idempotency_key`,
-/// 409 `idempotency_key_reused`, or 409 `idempotency_key_in_progress`.
+/// 409 `idempotency_key_reused`, 409 `idempotency_key_in_progress`, or 409
+/// `idempotency_key_expired`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IdempotencyError {
     /// A route that requires `Idempotency-Key` received none.
@@ -241,6 +264,8 @@ pub enum IdempotencyError {
     Reused,
     /// The first request with this key has not finished, and the product chose not to wait.
     InProgress,
+    /// An earlier request with this key committed, and its answer is no longer stored.
+    Expired,
 }
 
 impl IdempotencyError {
@@ -249,7 +274,7 @@ impl IdempotencyError {
     pub const fn status(&self) -> StatusCode {
         match self {
             Self::Required | Self::Invalid(_) => StatusCode::BAD_REQUEST,
-            Self::Reused | Self::InProgress => StatusCode::CONFLICT,
+            Self::Reused | Self::InProgress | Self::Expired => StatusCode::CONFLICT,
         }
     }
 
@@ -261,6 +286,7 @@ impl IdempotencyError {
             Self::Invalid(_) => INVALID_IDEMPOTENCY_KEY_CODE,
             Self::Reused => IDEMPOTENCY_KEY_REUSED_CODE,
             Self::InProgress => IDEMPOTENCY_KEY_IN_PROGRESS_CODE,
+            Self::Expired => IDEMPOTENCY_KEY_EXPIRED_CODE,
         }
     }
 
@@ -270,6 +296,7 @@ impl IdempotencyError {
             Self::Invalid(_) => "Idempotency-Key is not a valid key for this route",
             Self::Reused => "Idempotency-Key was already used with a different request",
             Self::InProgress => "A request with this Idempotency-Key is still running",
+            Self::Expired => "The answer for this Idempotency-Key is no longer stored",
         }
     }
 
@@ -278,7 +305,7 @@ impl IdempotencyError {
             Self::Invalid(reason) => {
                 BTreeMap::from([(REASON_DETAIL.to_owned(), Value::from(reason.reason()))])
             }
-            Self::Required | Self::Reused | Self::InProgress => BTreeMap::new(),
+            Self::Required | Self::Reused | Self::InProgress | Self::Expired => BTreeMap::new(),
         }
     }
 }

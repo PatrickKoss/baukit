@@ -9,7 +9,7 @@ use tower::ServiceExt;
 
 use super::{
     IDEMPOTENCY_KEY, IdempotencyError, IdempotencyKeyRule, InvalidIdempotencyKey,
-    InvalidIdempotencyKeyRule, MAX_IDEMPOTENCY_KEY_BYTES,
+    InvalidIdempotencyKeyRule, MAX_IDEMPOTENCY_KEY_BYTES, ReceiptRequest, StoredAnswer,
 };
 use crate::{ApiError, HttpOptions, finalize};
 
@@ -136,6 +136,7 @@ fn storage_outcomes_map_to_conflicts() {
     for (error, code) in [
         (IdempotencyError::Reused, "idempotency_key_reused"),
         (IdempotencyError::InProgress, "idempotency_key_in_progress"),
+        (IdempotencyError::Expired, "idempotency_key_expired"),
     ] {
         assert_eq!(error.status(), StatusCode::CONFLICT);
         assert_eq!(error.code(), code);
@@ -196,4 +197,48 @@ async fn a_malformed_key_is_400_with_a_reason() {
         assert_eq!(body["error"]["code"], "invalid_idempotency_key", "{reason}");
         assert_eq!(body["error"]["details"]["reason"], reason);
     }
+}
+
+fn receipt_request(key: &str, body: &str) -> ReceiptRequest {
+    let value = HeaderValue::from_str(key).expect("a header value");
+    let key = IdempotencyKeyRule::new(1, 128)
+        .parse(&value)
+        .expect("a valid key");
+    ReceiptRequest::new("owner-7", "create_note", &key, body.as_bytes())
+}
+
+#[test]
+fn equal_bodies_under_two_keys_have_no_digest_in_common() {
+    let first = receipt_request("key-a", "yes");
+    let second = receipt_request("key-b", "yes");
+    assert_ne!(first.fingerprint, second.fingerprint);
+    assert_ne!(first.id.key_digest, second.id.key_digest);
+    assert_eq!(
+        first.fingerprint,
+        receipt_request("key-a", "yes").fingerprint
+    );
+    assert_ne!(
+        first.fingerprint,
+        receipt_request("key-a", "no").fingerprint
+    );
+}
+
+#[test]
+fn a_receipt_holds_only_the_answer_of_a_commit() {
+    for status in [
+        StatusCode::CONFLICT,
+        StatusCode::SEE_OTHER,
+        StatusCode::BAD_GATEWAY,
+    ] {
+        assert!(StoredAnswer::new(status, Vec::new()).is_err(), "{status}");
+    }
+    let answer = StoredAnswer::new(StatusCode::CREATED, b"secret".to_vec()).expect("a success");
+    assert_eq!(answer.body(), b"secret");
+    assert!(!format!("{answer:?}").contains("secret"));
+}
+
+#[test]
+fn debug_shows_neither_the_owner_nor_a_digest() {
+    let shown = format!("{:?}", receipt_request("key-a", "yes"));
+    assert_eq!(shown, r#"ReceiptRequest { operation: "create_note", .. }"#);
 }
