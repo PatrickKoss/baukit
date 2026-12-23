@@ -224,6 +224,15 @@ crates and packages your product uses.
 28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
+29. Web and mobile apps: declare the error reports that the app sends. `baukit check data-inventory` fails when an
+    app creates the baukit telemetry client and `data-inventory.toml` has no `[reports.<name>]` entry.
+    - Raise the CLI pin first. Older versions reject `[reports]` and the store purpose `diagnostics`.
+    - Copy `[purposes.diagnostics]` and `[reports.client-errors]` from `data-inventory.toml` of a fresh render. Set
+      `retention` to the retention of your log store.
+    - Decide `linked`. [Compliance](../guide/compliance.md#decide-whether-a-report-is-linked-to-a-person) lists the
+      facts for each answer. With `[release] live = true` the check fails on `"undecided"`.
+    - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
+      Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
 
 ## Upgrading to 0.51.4
 
