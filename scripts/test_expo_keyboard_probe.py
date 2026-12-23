@@ -44,6 +44,14 @@ class ParsingTest(unittest.TestCase):
 
         self.assertEqual(screen, Screen({"field": Frame(0, 1571, 1080, 1697)}, 2))
 
+    def test_reads_which_field_has_the_focus(self) -> None:
+        xml = (
+            '<hierarchy><node resource-id="field" focused="false" bounds="[0,0][1,1]"/>'
+            '<node resource-id="second" focused="true" bounds="[0,1][1,2]"/></hierarchy>'
+        )
+
+        self.assertEqual(probe.parse_screen(xml).focused, "second")
+
     def test_reads_only_a_keyboard_that_is_visible(self) -> None:
         self.assertEqual(probe.parse_keyboard(API_36_OPEN), KEYBOARD)
         self.assertIsNone(probe.parse_keyboard(API_36_CLOSED))
@@ -88,6 +96,17 @@ class CoveredTest(unittest.TestCase):
 
         self.assertEqual(len(problems), 2)
         self.assertEqual(problems[1], "submit is not on the screen")
+
+
+class NextKeyTest(unittest.TestCase):
+    def test_taps_the_action_key_of_the_keyboard(self) -> None:
+        action_key = Frame(921, 2118, 1068, 2243)
+        with mock.patch.object(probe.Device, "adb", return_value="") as adb:
+            probe.Device().tap_next_key(Frame(0, 1517, 1080, 2400))
+
+        x, y = map(int, adb.call_args.args[-2:])
+        self.assertTrue(action_key.left < x < action_key.right)
+        self.assertTrue(action_key.top < y < action_key.bottom)
 
 
 class KeyboardTimeoutTest(unittest.TestCase):

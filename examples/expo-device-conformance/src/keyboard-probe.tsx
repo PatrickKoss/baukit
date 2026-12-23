@@ -38,6 +38,7 @@ function Field({
       autoCorrect={false}
       disableFullscreenUI
       onSubmitEditing={onNext}
+      returnKeyType={onNext ? 'next' : 'done'}
       style={styles.control}
       submitBehavior={onNext ? 'submit' : 'blurAndSubmit'}
       testID={id}

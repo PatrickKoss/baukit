@@ -38,7 +38,8 @@ STATE_SECONDS = 20
 SETTLE_SECONDS = 0.7
 SCROLL_ROUNDS = 6
 KEY_BACK = "4"
-KEY_ENTER = "66"
+NEXT_KEY_ACROSS = 0.92
+NEXT_KEY_DOWN = 0.75
 
 IME_SOURCE = re.compile(
     r"InsetsSource id=\S+ type=ime frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"
@@ -96,6 +97,7 @@ class Frame(NamedTuple):
 class Screen:
     frames: dict[str, Frame]
     submits: int | None = None
+    focused: str | None = None
 
     def frame(self, name: str) -> Frame:
         if name not in self.frames:
@@ -113,6 +115,7 @@ def parse_screen(dump: str) -> Screen:
     parser.Parse(dump, True)
     frames = {}
     submits = None
+    focused = None
     for node in nodes:
         bounds = BOUNDS.fullmatch(node.get("bounds", ""))
         name = node.get("resource-id", "")
@@ -120,10 +123,12 @@ def parse_screen(dump: str) -> Screen:
             raise RedPageError(f"the app shows a red page: {node.get('text', '')[:300]}")
         if bounds and name:
             frames[name] = Frame(*map(int, bounds.groups()))
+        if node.get("focused") == "true":
+            focused = name
         counted = SUBMITTED.fullmatch(node.get("text", ""))
         if counted:
             submits = int(counted.group(1))
-    return Screen(frames, submits)
+    return Screen(frames, submits, focused)
 
 
 def parse_keyboard(dump: str) -> Frame | None:
@@ -218,6 +223,15 @@ class Device:
 
     def tap(self, frame: Frame) -> None:
         self.shell("input", "tap", *map(str, frame.center))
+
+    def tap_next_key(self, keyboard: Frame) -> None:
+        """Taps the action key at the lower right of the keyboard.
+
+        `input keyevent 66` is a hardware Enter key, and React Native closes the keyboard on it.
+        """
+        x = keyboard.left + int((keyboard.right - keyboard.left) * NEXT_KEY_ACROSS)
+        y = keyboard.top + int(keyboard.height * NEXT_KEY_DOWN)
+        self.shell("input", "tap", str(x), str(y))
 
     def key(self, code: str) -> None:
         self.shell("input", "keyevent", code)
@@ -433,8 +447,10 @@ class Probe:
             f"{problem} after the focus"
             for problem in covered_elements(focused, keyboard, ("field",), full)
         ]
-        self.device.key(KEY_ENTER)
+        self.device.tap_next_key(keyboard)
         following = self.settled_screen()
+        if following.focused != "second":
+            raise ProbeError(f"the next key moved the focus to {following.focused}, not to second")
         keyboard = self.current_keyboard()
         self.report("next-field", following, keyboard)
         problems += [
