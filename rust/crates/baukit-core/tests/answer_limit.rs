@@ -46,7 +46,7 @@ async fn backend(pool: &PgPool) -> Result<i32, sqlx::Error> {
 async fn a_statement_without_an_answer_fails_and_frees_its_place() {
     let (_server, link, pool) = cuttable().await;
     for bytes in [1, LARGE] {
-        link.cut();
+        link.cut_idle(&pool).await;
         let started = Instant::now();
 
         let error = length(&pool, bytes).await.expect_err("no answer");
@@ -80,7 +80,7 @@ async fn each_statement_of_a_pass_has_its_own_limit() {
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_dropped_caller_frees_the_place_too() {
     let (_server, link, pool) = cuttable().await;
-    link.cut();
+    link.cut_idle(&pool).await;
 
     let work = on_connection(&pool, async |connection| {
         sqlx::query("SELECT 1").execute(connection).await

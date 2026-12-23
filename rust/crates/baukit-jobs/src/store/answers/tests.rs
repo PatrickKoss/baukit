@@ -45,7 +45,7 @@ impl Fixture {
         &self,
         operation: impl AsyncFn(&PostgresJobStore) -> Result<T, StoreError>,
     ) -> T {
-        self.link.cut();
+        self.link.cut_idle(self.store.pool()).await;
         let error = timeout(HANGS, operation(&self.store))
             .await
             .expect("the operation ends")
