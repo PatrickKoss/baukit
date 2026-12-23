@@ -629,6 +629,8 @@ After the bump, run the steps that release branches often miss before you start 
       workflow, Dockerfile, `.nvmrc` and `.node-version` with another Node version, and each `package.json` whose
       `engines` exclude it. Backends without an app copy only the script.
     - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
+    - Strict: on each host in `gate-hosts.toml`, run `mise install` in a checkout and list the mise shims first in
+      `path`. The gate leaves out a host with another Node or corepack than the pinned one.
 
 ## Upgrading to 0.51.4
 
