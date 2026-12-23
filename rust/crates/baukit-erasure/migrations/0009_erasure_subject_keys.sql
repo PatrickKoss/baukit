@@ -15,7 +15,7 @@ BEGIN
           AND indisvalid
     ) THEN
         RAISE EXCEPTION 'the unique index erasure_operations_subject_key_idx is missing or invalid'
-            USING HINT = 'Run DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx, then 0008_erasure_subject_key_index.sql again, then this migration.';
+            USING HINT = 'Run DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx, then the SQL of the migration that creates it, then this migration again.';
     END IF;
 END
 $$;
