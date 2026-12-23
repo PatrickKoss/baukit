@@ -46,6 +46,11 @@ test = "typescript/packages/sync-client/src/properties.test.ts#two clocks that r
 [[protocol]]
 name = "idempotency-key-turns"
 functions = ["typescript/packages/api-runtime/src/idempotency-turns.ts#underWebLock"]
-tool = "fast-check"
-reason = "no model has the keys that tabs share; the test runs two tabs in random orders on one slow storage against a server with receipts"
+model = "IdempotencyLifecycle"
 test = "typescript/packages/api-runtime/src/idempotency.property.test.ts#give each intent one effect and never answer a new intent with an old receipt"
+
+[[protocol]]
+name = "idempotency-receipts"
+table = "baukit_idempotency_receipts"
+model = "IdempotencyLifecycle"
+test = "rust/crates/baukit-http/tests/idempotency_store.rs#a_purge_leaves_the_receipt_that_a_retry_reads"
