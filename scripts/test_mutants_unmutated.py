@@ -20,6 +20,7 @@ from pathlib import Path
 from threading import Event, Timer
 from unittest import mock
 
+from process_runner import running_process
 from test_mutants import mutants
 from test_mutants_nightly import COMMANDS, KERNEL, kernel_mutant
 from test_mutants_postgres import PORT, WAIT_SECONDS, MutationRun, mutant
@@ -498,8 +499,8 @@ class OutOfTimeTest(unittest.TestCase):
                     mutants,
                     ROOT=root,
                     sync_copy=lambda copy: (copy / "rust").mkdir(parents=True),
-                    start_process=lambda _, **options: mutants.subprocess.Popen(
-                        phase["argv"], **options
+                    running_process=lambda _, *arguments, **options: running_process(
+                        phase["argv"], *arguments, **options
                     ),
                 ),
                 contextlib.redirect_stdout(io.StringIO()),

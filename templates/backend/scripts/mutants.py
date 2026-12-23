@@ -136,7 +136,7 @@ from mutants_progress import (
     update_survivors,
     write_json,
 )
-from process_runner import run_process, start_process
+from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import (
     URL_VARIABLE,
     SharedFixture,
@@ -167,8 +167,6 @@ PARTIAL = "partial"
 # One cargo-mutants call tests at most this many mutants.
 BATCH_MUTANTS = 200
 STOP_GRACE_SECONDS = 10
-STOP_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
-POLL_SECONDS = 0.05
 # The gate stores no pass of a step that leaves this file in its log directory.
 NO_STORE_SUFFIX = ".no-store"
 STEP = "mutants"
@@ -488,30 +486,6 @@ def link_node_modules(tree: Path, wanted: set[str]) -> None:
             link.symlink_to(installed, target_is_directory=True)
 
 
-@contextlib.contextmanager
-def stop_signals_held() -> Iterator[None]:
-    """Deliver a stop signal after the block instead of inside it."""
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
-    try:
-        yield
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, before)
-
-
-def wait_for_end(process: subprocess.Popen, ends: float | None) -> int | None:
-    """The exit status, or None when the process still runs at the time `ends`.
-
-    `Popen.wait` can keep its lock when a signal handler raises inside it, and then never sees the
-    process end.
-    """
-    while True:
-        with stop_signals_held():
-            status = process.poll()
-        if status is not None or (ends is not None and time.monotonic() >= ends):
-            return status
-        time.sleep(POLL_SECONDS)
-
-
 def interrupt(process: subprocess.Popen) -> None:
     """Make cargo-mutants stop its build or test and keep the outcomes it has written."""
     process.send_signal(signal.SIGINT)
@@ -535,11 +509,7 @@ def wait_until(
     stop: Callable[[subprocess.Popen], None] = interrupt,
 ) -> int | None:
     """The exit status, or None after stopping the process at the deadline."""
-    try:
-        status = wait_for_end(process, deadline)
-    except BaseException:
-        stop(process)
-        raise
+    status = wait_for_end(process, deadline)
     if status is None:
         stop(process)
     return status
@@ -634,8 +604,9 @@ def run_without_mutant(
     copy_repository(tree)
     with (
         path.open("w") as log,
-        start_process(
+        running_process(
             command,
+            terminate_group,
             cwd=tree / WORKSPACE,
             env={**environment, **INSTA_ENVIRONMENT},
             stdout=log,
@@ -687,7 +658,7 @@ def cargo_mutants(
     environment |= shared
     try:
         with (
-            start_process(command, cwd=tree / WORKSPACE, env=environment) as process,
+            running_process(command, interrupt, cwd=tree / WORKSPACE, env=environment) as process,
             recorded_process(state, process.pid, output),
         ):
             status = wait_until(process, limits.mutants)

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import proof_headers
-from process_runner import run_process, start_process
+from process_runner import end_now, run_process, running_process, stop_signals_held
 from step_count import environment_without_counts, note
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -244,7 +244,11 @@ def discover_targets(
 
 
 class ProcessRegistry:
-    """Tracks live `cargo kani` process groups so timeouts and signals kill CBMC cleanly."""
+    """Tracks live `cargo kani` process groups so timeouts and signals kill CBMC cleanly.
+
+    The handler of a stop signal calls `kill_all`, so no such handler may run while the main thread
+    has the lock.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -252,14 +256,14 @@ class ProcessRegistry:
         self._cancelled = False
 
     def register(self, process: subprocess.Popen) -> bool:
-        with self._lock:
+        with stop_signals_held(), self._lock:
             if self._cancelled:
                 return False
             self._processes.add(process)
             return True
 
     def unregister(self, process: subprocess.Popen) -> None:
-        with self._lock:
+        with stop_signals_held(), self._lock:
             self._processes.discard(process)
 
     def kill_all(self) -> None:
@@ -286,7 +290,7 @@ def run_target(
 ) -> TargetResult:
     started = time.monotonic()
     command = kani_command(target, harness_jobs)
-    process = start_process(
+    with running_process(
         command,
         cwd=target.directory,
         env=env,
@@ -295,32 +299,27 @@ def run_target(
         text=True,
         errors="replace",
         start_new_session=True,
-    )
-    if not registry.register(process):
-        _kill_group(process)
-        process.communicate()
-        return TargetResult(target, None, "", time.monotonic() - started, ("cancelled",))
-    try:
-        output, _ = process.communicate(timeout=timeout)
-        returncode: int | None = process.returncode
-    except subprocess.TimeoutExpired as exc:
-        _kill_group(process)
-        partial = exc.output if isinstance(exc.output, str) else ""
-        process.communicate()
-        elapsed = time.monotonic() - started
-        return TargetResult(
-            target,
-            None,
-            partial,
-            elapsed,
-            (f"timed out after {timeout}s",),
-        )
-    finally:
-        if process.poll() is None:
-            _kill_group(process)
-            process.communicate()
-        registry.unregister(process)
+    ) as process:
+        if not registry.register(process):
+            end_now(process)
+            return TargetResult(target, None, "", time.monotonic() - started, ("cancelled",))
+        try:
+            output, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            end_now(process)
+            partial = exc.output if isinstance(exc.output, str) else ""
+            elapsed = time.monotonic() - started
+            return TargetResult(
+                target,
+                None,
+                partial,
+                elapsed,
+                (f"timed out after {timeout}s",),
+            )
+        finally:
+            registry.unregister(process)
 
+    returncode = process.returncode
     elapsed = time.monotonic() - started
     errors = tuple(log_errors(target.harnesses, output)) if returncode == 0 else ()
     return TargetResult(target, returncode, output, elapsed, errors)

@@ -456,7 +456,7 @@ class DeadlineTest(unittest.TestCase):
             )
             with (
                 mock.patch.object(mutants, "STOP_GRACE_SECONDS", 0.5),
-                mutants.start_process(["sh", "-c", script], start_new_session=True) as process,
+                mutants.running_process(["sh", "-c", script], start_new_session=True) as process,
             ):
                 while not pid_file.exists():
                     time.sleep(0.01)
@@ -472,11 +472,15 @@ class DeadlineTest(unittest.TestCase):
             root = Path(directory)
             sandbox = root / mutants.STRYKER_SANDBOXES / "sandbox-1"
             sandbox.mkdir(parents=True)
-            sleeper = mutants.start_process(["sleep", "60"], start_new_session=True)
+            (root / mutants.TYPESCRIPT).mkdir(exist_ok=True)
+            program = root / "bin/corepack"
+            program.parent.mkdir()
+            program.write_text("#!/bin/sh\nexec sleep 60\n")
+            program.chmod(0o755)
             with (
                 mock.patch.object(mutants, "ROOT", root),
                 mock.patch.object(mutants, "install_stryker"),
-                mock.patch.object(mutants, "start_process", return_value=sleeper),
+                mock.patch.dict(os.environ, PATH=f"{program.parent}:/usr/bin:/bin"),
             ):
                 self.assertIsNone(mutants.run_turbo_mutate(["demo"], [], time.monotonic()))
             self.assertFalse(sandbox.exists())
