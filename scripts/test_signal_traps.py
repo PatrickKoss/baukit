@@ -65,6 +65,12 @@ def starts(text: str) -> list[str]:
     return [thing for thing, call in STARTS.items() if re.search(call, code(text), re.MULTILINE)]
 
 
+def loses_its_cleanup(text: str) -> bool:
+    """Whether a signal trap that only exits belongs to a script that leaves something behind."""
+    own = BACKGROUND_SUBSHELL.sub("", text)
+    return bool(EXIT_ONLY_TRAP.search(own) and starts(EXIT_ONLY_TRAP.sub("", own)))
+
+
 def signals_without_a_trap(text: str) -> list[str]:
     """The stop signals that have no trap of their own ending the script with its status."""
     return [
@@ -151,9 +157,16 @@ class SignalTrapsTest(unittest.TestCase):
         found = {
             name
             for name, text in tracked(".sh", ".yaml", ".yml").items()
-            if EXIT_ONLY_TRAP.search(BACKGROUND_SUBSHELL.sub("", text))
+            if loses_its_cleanup(text)
         }
         self.assertEqual(found, set())
+
+    def test_the_guard_sees_a_signal_trap_that_only_exits_where_something_stays(self) -> None:
+        exits = "trap 'exit 130' INT\ntrap 'exit 143' TERM\n"
+        for line in ("trap clean_up EXIT", "work=$(mktemp -d)", "docker run -d postgres"):
+            with self.subTest(line):
+                self.assertTrue(loses_its_cleanup(f"{line}\n{exits}"))
+        self.assertFalse(loses_its_cleanup(f"{exits}docker run --rm k6\n"))
 
 
 if __name__ == "__main__":

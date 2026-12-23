@@ -2,12 +2,13 @@ import importlib.util
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
-from process_runner import run_process
+from process_runner import run_process, running_process
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/docker-retry.sh"
@@ -24,6 +25,14 @@ case "$1 $*" in
   "inspect "*) echo true ;;
 esac
 """
+HELD_UNTIL_RELEASED = """
+echo run >> "$CALLS"
+while [ -d "$1" ] && [ ! -e "$1/released" ]; do sleep 0.02; done
+touch "$1/ended"
+echo "$FAILURE_TEXT" >&2
+exit 125
+"""
+STARTED_WITHIN_SECONDS = 20
 BAD_GATEWAY = (
     "docker: Error response from daemon: failed to authorize: failed to fetch anonymous token: "
     "unexpected status from GET request to https://auth.docker.io/token?scope=repository: "
@@ -112,6 +121,22 @@ class DockerRetryTest(unittest.TestCase):
     def test_the_command_runs_three_times_at_most(self) -> None:
         result, calls = self.docker_run(5, BAD_GATEWAY)
         self.assertEqual((result.returncode, calls), (125, 3))
+
+    def test_a_stopped_script_waits_for_its_command_and_does_not_rerun_it(self) -> None:
+        with running_process(
+            ["bash", str(SCRIPT), "sh", "-c", HELD_UNTIL_RELEASED, "sh", str(self.root)],
+            env={**self.environment, "FAILURE_TEXT": BAD_GATEWAY},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as script:
+            ends = time.monotonic() + STARTED_WITHIN_SECONDS
+            while not self.calls.exists() and time.monotonic() < ends:
+                time.sleep(0.02)
+            script.terminate()
+            (self.root / "released").touch()
+            status = script.wait(STARTED_WITHIN_SECONDS)
+            self.assertTrue((self.root / "ended").exists())
+        self.assertEqual((status, self.calls.read_text()), (143, "run\n"))
 
     def test_the_shared_servers_survive_one_bad_answer_of_the_registry(self) -> None:
         for name, starter in STARTERS:
