@@ -10,10 +10,12 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 {% endif %}
 import { keepRoute } from './kept-route';
 import {
+  claimShownLink,
   consumeOpenedLink,
   dropLinkOfEndedSession,
   endOpenedLink,
   getOpenedLink,
+  showOpenedLink,
   subscribeOpenedLink,
   type OpenedLink,
 } from './opened-link';
@@ -130,7 +132,7 @@ function useNavigationDropsLink(
     before.current = { pathname, link };
     if (signedIn || onSignInScreen || pathname === START_ROUTE) return;
     if (link === null || !navigationIsSettled()) return;
-    if (link.route === pathname) consumeOpenedLink();
+    if (link.route === pathname) showOpenedLink();
     else if (isOlder || link.missed) endOpenedLink();
   }, [link, navigationIsSettled, onSignInScreen, pathname, signedIn]);
 }
@@ -144,6 +146,7 @@ export function useLinkForOneAccount(account: string | undefined): void {
   const lastAccount = useRef<string>(undefined);
   useEffect(() => {
     if (lastAccount.current !== undefined && lastAccount.current !== account) endOpenedLink();
+    if (account !== undefined) claimShownLink();
     lastAccount.current = account;
   }, [account]);
 }
