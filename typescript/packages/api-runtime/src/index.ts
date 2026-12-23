@@ -30,6 +30,7 @@ export {
 } from '@baukit/async';
 export {
   unverifiedTokenAccount,
+  withoutTokenCredential,
   type ClearSessionOptions,
   type ErasedProfile,
   type TokenAccount,
