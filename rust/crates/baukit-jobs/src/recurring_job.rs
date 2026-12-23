@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use crate::{
     EnqueueOutcome, FixedUtcInterval, FixedUtcIntervalError, FixedUtcSlot, Job, JobStatus,
-    JobStore, NewJob, StoreError,
+    JobStore, NewJob, StoreError, store::validate_slot_key_prefix,
 };
 
 const SLOT_FIELD: &str = "slot";
@@ -13,7 +13,8 @@ const SLOT_FIELD: &str = "slot";
 ///
 /// Each slot is one row with payload `{"slot": <slot start>}`, `run_after` at
 /// the slot start and the slot's [`FixedUtcSlot::identifier`] as idempotency
-/// key, so every replica can enqueue the same slot safely. The handler
+/// key, so every replica can enqueue the same slot safely.
+/// [`Self::with_key_prefix`] puts a prefix in front of that key. The handler
 /// enqueues [`Self::next_job`] when a slot succeeds. Register the job with
 /// [`WorkerRunner::with_recurring`](crate::WorkerRunner::with_recurring) so
 /// the runner enqueues the next slot when no later one is waiting.
@@ -22,6 +23,7 @@ pub struct RecurringJob {
     job_type: &'static str,
     interval: FixedUtcInterval,
     max_attempts: u32,
+    key_prefix: &'static str,
 }
 
 impl RecurringJob {
@@ -36,7 +38,25 @@ impl RecurringJob {
             job_type,
             interval,
             max_attempts,
+            key_prefix: "",
         }
+    }
+
+    /// Puts `prefix` in front of the slot identifier in every idempotency key.
+    ///
+    /// Use it when a type already has rows under such keys, for example
+    /// `"feed.refresh:"` for `feed.refresh:fixed-utc:1788526800`. Without it, the
+    /// first slots after the change get a second row and run twice.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] when the prefix is blank or longer than 477 characters.
+    pub fn with_key_prefix(self, prefix: &'static str) -> Result<Self, StoreError> {
+        validate_slot_key_prefix(prefix)?;
+        Ok(Self {
+            key_prefix: prefix,
+            ..self
+        })
     }
 
     /// Returns the static job type.
@@ -54,7 +74,7 @@ impl RecurringJob {
             self.max_attempts,
         )
         .run_after(slot.starts_at())
-        .idempotency_key(slot.identifier())
+        .idempotency_key(format!("{}{}", self.key_prefix, slot.identifier()))
     }
 
     /// Reads the slot a claimed row of this type runs.
@@ -151,4 +171,68 @@ pub enum RecurringJobError {
     /// The slot or the next slot is out of range.
     #[error(transparent)]
     Interval(#[from] FixedUtcIntervalError),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::{MemoryJobStore, recurring::LONGEST_SLOT_IDENTIFIER};
+
+    const PREFIX: &str = "feed.refresh:";
+
+    fn hourly() -> RecurringJob {
+        let interval = FixedUtcInterval::new(Duration::from_secs(3600)).expect("interval");
+        RecurringJob::new("feed.refresh", interval, 3)
+    }
+
+    fn noon() -> Timestamp {
+        "2026-03-01T12:00:00Z".parse().expect("time")
+    }
+
+    fn key(recurring: RecurringJob) -> Option<String> {
+        let slot = recurring.interval.slot_at(noon()).expect("slot");
+        recurring.job_for(slot).idempotency_key
+    }
+
+    #[test]
+    fn the_prefix_stands_in_front_of_the_slot_identifier() {
+        let prefixed = hourly().with_key_prefix(PREFIX).expect("valid prefix");
+
+        assert_eq!(key(hourly()).as_deref(), Some("fixed-utc:1772366400"));
+        assert_eq!(
+            key(prefixed).as_deref(),
+            Some("feed.refresh:fixed-utc:1772366400")
+        );
+    }
+
+    #[test]
+    fn a_prefix_leaves_room_for_every_slot_identifier() {
+        let earliest = format!("fixed-utc:{}", Timestamp::MIN.as_second());
+        assert_eq!(earliest.len(), LONGEST_SLOT_IDENTIFIER);
+
+        let longest: &'static str = "x".repeat(477).leak();
+        let too_long: &'static str = "x".repeat(478).leak();
+        assert!(hourly().with_key_prefix(longest).is_ok());
+        for refused in ["", " ", too_long] {
+            let result = hourly().with_key_prefix(refused);
+            assert!(matches!(result, Err(StoreError::InvalidInput(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slot_queued_by_hand_is_not_queued_again() {
+        let store = MemoryJobStore::new();
+        let by_hand = NewJob::new("feed.refresh", json!({ "slot": noon() }), 3)
+            .run_after(noon())
+            .idempotency_key(format!("{PREFIX}fixed-utc:{}", noon().as_second()));
+        let queued = store.enqueue(by_hand).await.expect("enqueue");
+
+        let recurring = hourly().with_key_prefix(PREFIX).expect("valid prefix");
+        let outcome = recurring.enqueue_initial(&store, noon()).await;
+
+        assert_eq!(outcome.expect("enqueue").job.id, queued.job.id);
+        assert_eq!(store.jobs().len(), 1);
+    }
 }

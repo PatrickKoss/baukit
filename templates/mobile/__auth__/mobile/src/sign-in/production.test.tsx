@@ -3,7 +3,11 @@ import { {% if not context.auth_clerk %}afterEach, beforeEach, {% endif %}descri
 import type { PropsWithChildren } from 'react';
 import { Text } from 'react-native';
 {% endif %}
-import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
+{% if context.auth_clerk %}import {
+  MockFetch,
+  unverifiedSignInSessionFromJwt,
+  withoutTokenCredential,
+} from '@baukit/api-runtime';{% else %}import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';{% endif %}
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -13,11 +17,12 @@ jest.mock('expo-constants', () => ({
     },
   },
 }));
-{% if context.auth_clerk %}jest.mock('../auth-storage', () => ({
+{% if context.auth_clerk %}const mockStorage = new Map<string, string>();
+jest.mock('../auth-storage', () => ({
   authStorage: {
-    get: () => Promise.resolve(null),
-    set: () => Promise.resolve(),
-    delete: () => Promise.resolve(),
+    get: (key: string) => Promise.resolve(mockStorage.get(key) ?? null),
+    set: (key: string, value: string) => Promise.resolve(void mockStorage.set(key, value)),
+    delete: (key: string) => Promise.resolve(void mockStorage.delete(key)),
   },
 }));{% else %}const mockSecureStore = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -34,10 +39,12 @@ jest.mock('expo-secure-store', () => ({
 
 function unsignedJwt(payload: unknown): string {
   const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature`;
+  return `header.${encoded.replace(/=+$/u, '')}.signature-of-the-token`;
 }
 
 {% if context.auth_clerk %}const mockSdk = {
+  loaded: true,
+  load: jest.fn<Promise<void>, []>(() => Promise.resolve()),
   getToken: jest.fn<Promise<string | null>, [unknown]>(),
   startHostedAuth: jest.fn<Promise<{ createdSessionId: string | null }>, []>(),
   signOut: jest.fn<Promise<void>, []>(() => Promise.resolve()),
@@ -49,8 +56,15 @@ jest.mock('@clerk/expo', () => ({
     mockSdk.providerProps.push(props);
     return props.children;
   },
-  useAuth: () => ({ isLoaded: true }),
+  getClerkInstance: () => ({
+    client: { id: mockSdk.loaded ? 'client_clerk' : undefined },
+    load: () => mockSdk.load(),
+  }),
+  useAuth: () => ({ isLoaded: mockSdk.loaded }),
   useClerk: () => ({
+    status: mockSdk.loaded ? 'ready' : 'error',
+    on: () => undefined,
+    off: () => undefined,
     user: { id: 'user_clerk' },
     session: { getToken: (options: unknown) => mockSdk.getToken(options) },
     client: { signedInSessions: [] },
@@ -61,9 +75,13 @@ jest.mock('@clerk/expo/hosted-auth', () => ({
   useHostedAuth: () => ({ startHostedAuth: () => mockSdk.startHostedAuth() }),
 }));
 
+import { createAccountSession } from '@baukit/auth-native/account';
+import { createAuthenticatedApiRuntime } from '../authenticated-api';
 import { signInAdapter } from './production';
 
 const clerkToken = unsignedJwt({
+  iss: 'https://clerk.example.test',
+  iat: Math.floor(Date.now() / 1000),
   sub: 'user_clerk',
   sid: 'sess_clerk',
   v: 2,
@@ -85,6 +103,45 @@ async function mountProvider(): Promise<void> {
 }
 
 describe('Clerk production sign-in adapter', () => {
+  it('starts signed in without network and sends no request until Clerk issued a new token', async () => {
+    const saved = withoutTokenCredential(clerkToken);
+    if (saved === undefined) throw new Error('Expected the claims of the token.');
+    mockStorage.set('clerk.pk_test_placeholder.session', saved);
+    mockSdk.loaded = false;
+    mockSdk.load.mockRejectedValue(new TypeError('Network request failed'));
+    await mountProvider();
+    const { client } = signInAdapter;
+
+    await expect(client.initialize()).resolves.toMatchObject({ subject: 'user_clerk' });
+    const api = new MockFetch().enqueueJson({ id: 'profile' });
+    const runtime = createAuthenticatedApiRuntime({
+      auth: client,
+      baseUrl: 'https://api.example.test',
+      environment: 'test',
+      fetch: api.fetch,
+      sessionSubject: () => undefined,
+    });
+    for (const path of ['/me', '/items', '/me/push-devices']) {
+      await expect(runtime.fetch(path)).rejects.toThrow('API credentials could not be renewed');
+    }
+    await expect(createAccountSession(client, 'user_clerk').accessToken()).rejects.toMatchObject({
+      code: 'refresh_failed',
+    });
+    expect(api.requests).toHaveLength(0);
+
+    mockSdk.loaded = true;
+    mockSdk.load.mockResolvedValue(undefined);
+    mockSdk.getToken.mockResolvedValue(clerkToken);
+    await waitFor(
+      () => {
+        expect(client.session()?.accessToken).toBe(clerkToken);
+      },
+      { timeout: 4_000 },
+    );
+    await expect(runtime.fetch('/me')).resolves.toHaveProperty('ok', true);
+    expect(api.request(0).headers.get('authorization')).toBe(`Bearer ${clerkToken}`);
+  });
+
   it('hands the publishable key to the Clerk SDK and maps its session token', async () => {
     mockSdk.getToken.mockResolvedValue(clerkToken);
     mockSdk.startHostedAuth.mockResolvedValue({ createdSessionId: 'sess_clerk' });
@@ -466,6 +523,7 @@ describe('WorkOS production session', () => {
     expect(mockOpenAuthSession).toHaveBeenCalledWith(
       `https://auth.example.invalid/user_management/sessions/logout?session_id=session_workos&return_to=${encodeURIComponent(`${PRODUCT_NAME}://oauth`)}`,
       `${PRODUCT_NAME}://oauth`,
+      { createTask: false },
     );
   });
 

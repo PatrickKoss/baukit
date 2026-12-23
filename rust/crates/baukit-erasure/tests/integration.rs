@@ -17,6 +17,7 @@ mod cancelled_job;
 mod cassette_erasure;
 mod configuration;
 mod credential_refresh;
+mod deferred_past_cap;
 mod fenced_writes;
 mod foreign_key;
 mod further_subjects;

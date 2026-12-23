@@ -191,8 +191,22 @@ completion together:
    lease is gone. Return `JobError::retryable` in that case.
 3. Commit, call `cancellation.mark_completed_in_transaction()`, then return `Ok(())`.
 
-`check_lease_held_in_transaction` checks the same condition without completing. Call it before
-an intermediate write in a long job.
+Two methods check the same condition without completing the job:
+
+- `check_lease_held_without_lock` fits the transaction above, also when it takes longer than one
+  lease. The runner renews the lease meanwhile, and step 2 decides whether the result is written.
+- `check_lease_held_in_transaction` locks the job's row until the transaction ends. Use it when a
+  result commits before the job completes. No other worker can claim the job before that commit. The
+  lock also holds up the renewal, so end the transaction well within one lease. The runner drops a
+  handler whose lease ends, and its open transaction rolls back.
+
+If the result commits in one transaction and the job completes in a later one, the job can run
+again although its result exists. That happens when the lease expires or the process dies between
+the two. The later completion then returns `false`. Look for an existing result at the start of the handler,
+or give the result a unique key. To rule the case out, move the completion into the result's
+transaction as in the steps above. The
+[crate README](../../rust/crates/baukit-jobs/README.md#lease-checks-before-intermediate-writes)
+has the code.
 
 ## Run the worker process
 
@@ -575,7 +589,7 @@ Each revert has one event its model rejects first:
 | Revert | Model | Event |
 |---|---|---|
 | `joblease-attempt` | JobLease | `Complete` |
-| `bff-inline-refresh` | BffSessionFamily | `IdpRefresh` |
+| `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |
 | `membership-no-epoch` | MembershipCache | `FinishRead` |

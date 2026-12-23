@@ -91,7 +91,7 @@ a request spent its time and where it failed.
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
-| Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
+| Background loop iteration | `loop iteration`, in a new trace each time | `baukit_runtime::supervised_loop` |
 
 `egress.request` carries `server.address`. It is the host only when the client's options list it, and
 `user-chosen` otherwise, so a trace never shows the host of a user's webhook. See
@@ -447,3 +447,6 @@ The relay drops every other attribute, checks the trace id, rejects bodies over 
 keeps at most 20 records per request. It writes one `tracing` error event per record, so reports
 reach the same log pipeline and can be searched by `trace_id`. The template mounts it in the per-IP
 rate limit bucket without authentication, because errors happen before sign-in too.
+
+The app stores ask about these reports. [Declare error reports](compliance.md#declare-error-reports)
+shows the entry in `data-inventory.toml`.

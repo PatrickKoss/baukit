@@ -72,8 +72,8 @@ function apiFixture() {
   const request = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>(
     (method, path) => Promise.resolve(respond(method, path)),
   );
-  const transport: SuiteTransport = { request };
-  return { client: new SuiteClient(transport), request };
+  const transport: SuiteTransport = { accountBound: true, request };
+  return { client: new SuiteClient(transport, () => true), request };
 }
 function sessionFixture(platform: 'web' | 'native' = 'native') {
   const api = apiFixture();
@@ -507,6 +507,7 @@ describe('connected apps and linked page', () => {
       const connected = new ConnectedApps(f.client, f.session);
       const navigation = createSuiteNavigationStore(() => 'notice');
       const linked = new SuiteLinkedMachine({
+        platform: 'native',
         originalUrl: f.callback,
         session: f.session,
         navigation,
@@ -561,6 +562,7 @@ describe('connected apps and linked page', () => {
     const refresh = vi.fn(() => Promise.resolve());
     const scrubHistory = vi.fn();
     const machine = new SuiteLinkedMachine({
+      platform: 'web',
       originalUrl: f.callback,
       session: f.session,
       navigation: createSuiteNavigationStore(() => 'notice'),
@@ -587,6 +589,7 @@ describe('connected apps and linked page', () => {
     });
     const navigation = createSuiteNavigationStore(() => 'notice');
     const machine = new SuiteLinkedMachine({
+      platform: 'web',
       originalUrl: f.callback,
       session: f.session,
       navigation,
@@ -602,25 +605,30 @@ describe('connected apps and linked page', () => {
       errorCode: null,
     });
   });
-  it('requires login before redeeming a return and retains its query', async () => {
-    const f = sessionFixture('web');
-    const machine = new SuiteLinkedMachine({
-      originalUrl: f.callback,
-      session: f.session,
-      navigation: createSuiteNavigationStore(() => 'notice'),
-      refresh: () => Promise.resolve(),
-      scrubHistory: () => undefined,
-    });
-    expect(await machine.restore(false, false)).toEqual({
-      type: 'login',
-      returnPath: '/suite/linked?state=nonce&request=request&code=code',
-    });
-    expect(f.request).not.toHaveBeenCalled();
-  });
+  it.each([
+    ['web', '/suite/linked'],
+    ['native', '/suite/linked?state=nonce&request=request&code=code'],
+  ] as const)(
+    'requires login before redeeming a return, and %s returns to %s',
+    async (platform, returnPath) => {
+      const f = sessionFixture(platform);
+      const machine = new SuiteLinkedMachine({
+        platform,
+        originalUrl: f.callback,
+        session: f.session,
+        navigation: createSuiteNavigationStore(() => 'notice'),
+        refresh: () => Promise.resolve(),
+        scrubHistory: () => undefined,
+      });
+      expect(await machine.restore(false, false)).toEqual({ type: 'login', returnPath });
+      expect(f.request).not.toHaveBeenCalled();
+    },
+  );
   it('returns coded failure through a one-shot notice', async () => {
     const f = sessionFixture();
     const navigation = createSuiteNavigationStore(() => 'notice');
     const machine = new SuiteLinkedMachine({
+      platform: 'native',
       originalUrl: f.callback,
       session: f.session,
       navigation,

@@ -152,7 +152,7 @@ export function runtimeFixture(
   return createSuiteRuntime({
     platform: 'web',
     origin: ORIGIN,
-    transport: { request: server.request },
+    transport: { accountBound: true, request: server.request },
     isCurrentIdentity: () => true,
     storage: memoryOAuthStorage(),
     randomUUID: () => {
@@ -168,4 +168,9 @@ export async function settle(): Promise<void> {
   await new Promise<void>((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+/** A request with the account whose token it carried. */
+export function sentRequest(subject: string | null, method: string, path: string): string {
+  return `${String(subject)} ${method} ${path.split('?')[0] ?? path}`;
 }

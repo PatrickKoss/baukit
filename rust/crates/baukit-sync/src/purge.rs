@@ -3,8 +3,8 @@
 //! [`purge_tombstone_batch`] deletes at most one batch of tombstones older than
 //! a caller cutoff and raises each affected owner's horizon in the caller's
 //! transaction. [`purge_tombstones`] drains a caller-ordered table list, one
-//! committed batch per transaction. [`guard_pull_cursor`] rejects a pull
-//! cursor below the owner's horizon with
+//! committed batch per transaction. [`crate::pull::open_pull_window`] rejects a
+//! pull cursor below the owner's horizon with
 //! [`PullCursorError::ResyncRequired`].
 //!
 //! # Locking
@@ -13,8 +13,8 @@
 //! `FOR UPDATE SKIP LOCKED`, then takes `FOR UPDATE SKIP LOCKED` on each
 //! affected owner's `sync_revisions` row. It never waits for a lock. An owner
 //! whose counter is locked by a writer, a pull, or another purge is skipped
-//! and picked up by a later batch. [`guard_pull_cursor`] takes `FOR KEY SHARE`
-//! on the same counter row, which does not block revision allocation but keeps
+//! and picked up by a later batch. [`crate::pull::open_pull_window`] takes
+//! `FOR KEY SHARE` on the same counter row, which does not block revision allocation but keeps
 //! a purge for that owner out until the pull transaction ends. A pull that
 //! reads its rows in that transaction therefore sees either every tombstone
 //! above its cursor or a horizon that rejects the cursor.
@@ -33,17 +33,24 @@ use sqlx::{PgPool, Postgres, Row as _, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::horizon::{FULL_RESYNC_CURSOR, PullCursorError, check_pull_cursor};
+use crate::horizon::PullCursorError;
 
 /// Caller-owned SQL that selects and deletes one syncable table's tombstones.
 ///
 /// `select` binds the cutoff as `$1` (`timestamptz`) and the batch limit as
 /// `$2` (`bigint`). It returns at most `$2` rows with the columns `id`
 /// (`uuid`), `owner_id` (`uuid`), and `revision` (`bigint`) for tombstones
-/// whose `deleted_at` is before `$1`, and it must lock them with
+/// that the server recorded before `$1`, and it must lock them with
 /// `FOR UPDATE SKIP LOCKED`. A parent table's selector must exclude rows that
 /// still have children, so that no cascade removes a tombstone the horizon did
 /// not count.
+///
+/// Compare `$1` with a time the server set when it got the deletion, never with
+/// one from the client. With the client's time, a deletion from a device that
+/// was offline longer than the retention is purged at once, and one from a
+/// device whose clock runs ahead stays. A product that shows the client's time
+/// keeps it in a second column.
+/// `baukit_test::check_purge_horizon_conformance` checks this.
 ///
 /// `delete` binds the selected ids as `$1` (`uuid[]`) and their owners as `$2`
 /// (`uuid[]`, same order) and deletes exactly those `(owner_id, id)` pairs. An
@@ -283,38 +290,6 @@ pub async fn purge_horizon(
         .bind(owner_id)
         .fetch_optional(&mut **transaction)
         .await
-}
-
-/// Rejects a pull cursor below the owner's purge horizon.
-///
-/// Deprecated in favour of [`crate::pull::open_pull_window`]: this guard
-/// returns no upper bound, so a multi-statement pull at READ COMMITTED and a
-/// revision-only cursor can both skip rows.
-///
-/// Call this in the pull's transaction before reading any row. It holds
-/// `FOR KEY SHARE` on the owner's counter row until that transaction ends, so
-/// no purge for the owner commits between this check and the row reads.
-///
-/// # Errors
-///
-/// Returns [`PullGuardError::Cursor`] for a negative or stale cursor and
-/// [`PullGuardError::Database`] for any database error.
-#[tracing::instrument(skip_all, err(level = "debug"))]
-pub async fn guard_pull_cursor(
-    transaction: &mut Transaction<'_, Postgres>,
-    owner_id: Uuid,
-    cursor: i64,
-) -> Result<(), PullGuardError> {
-    check_pull_cursor(cursor, FULL_RESYNC_CURSOR)?;
-    sqlx::query("SELECT 1 FROM sync_revisions WHERE owner_id = $1 FOR KEY SHARE")
-        .bind(owner_id)
-        .execute(&mut **transaction)
-        .await?;
-    let horizon = purge_horizon(transaction, owner_id)
-        .await?
-        .unwrap_or(FULL_RESYNC_CURSOR);
-    check_pull_cursor(cursor, horizon)?;
-    Ok(())
 }
 
 async fn drain_table(

@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `SuiteLinkedMachine` takes `platform`. On `web` its `login` state returns to `/suite/linked` without the
+  query, so the one-time code of a connection no longer reaches `sessionStorage` during a sign-in.
+- `SuiteClient` requires a second argument, `isCurrentIdentity`, that says whether its account is still
+  signed in. Every request of the client fails with `unauthenticated` once it answers `false`.
+- `SuiteTransport` requires `accountBound: true`, and `suiteFetchTransport` takes only a `fetch` that has it.
+  `createApiRuntime` and `createApiFetch` of `@baukit/api-runtime` return one when you pass `sessionSubject`.
+- `AuthorizeState` has the new type `ended`. `SuiteAuthorizeMachine` belongs to the account of its client.
+  When that account is gone, the machine is `ended`: it sends nothing more, reports no late error and no
+  redirect, and does not return the redirect of an earlier approval again. Before, such a page could show
+  `failed` with `unauthenticated`. Show neither an error nor anything of the old account.
+
+### Added
+
+- `SuiteAuthorizeMachine.end()`, for a page that closes or changes its account.
+- `SuiteClient.isCurrentIdentity()` and the type `SuiteIdentityCheck`.
+- An approval that the user did not click carries `automatic: true`. The server has to be on the same release.
+- `@baukit/suite-client/conformance` checks the authorize and the linked page of a product while another
+  account signs in.
+
+### Fixed
+
+- `useSuiteAuthorize` sends no approval after its page closed or another account signed in, also when the
+  preview was still loading. A sign-in in another tab counts too. The name of the account and the peer leave
+  the screen with the account.
+
+## 0.51.4
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/async@0.51.4
+  - @baukit/integrations-client@0.51.4
+  - @baukit/localization-core@0.51.4
+  - @baukit/type-guards@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

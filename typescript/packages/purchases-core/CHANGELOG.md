@@ -2,10 +2,19 @@
 
 ## Unreleased
 
+## 0.51.4
+
 ### Fixed
 
 - An answer without a plan from an older read no longer removes a plan that a later read or a purchase brought.
 - After an account change the next account can buy right away, also while a purchase of the one before still waits. Before, it got `busy`.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

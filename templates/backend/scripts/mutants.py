@@ -136,7 +136,7 @@ from mutants_progress import (
     update_survivors,
     write_json,
 )
-from process_runner import run_process, start_process
+from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import (
     URL_VARIABLE,
     SharedFixture,
@@ -489,9 +489,7 @@ def link_node_modules(tree: Path, wanted: set[str]) -> None:
 def interrupt(process: subprocess.Popen) -> None:
     """Make cargo-mutants stop its build or test and keep the outcomes it has written."""
     process.send_signal(signal.SIGINT)
-    try:
-        process.wait(STOP_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
+    if wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS) is None:
         process.kill()
 
 
@@ -500,8 +498,7 @@ def terminate_group(process: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
         try:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(STOP_GRACE_SECONDS)
+            wait_for_end(process, time.monotonic() + STOP_GRACE_SECONDS)
         finally:
             os.killpg(process.pid, signal.SIGKILL)
 
@@ -512,14 +509,10 @@ def wait_until(
     stop: Callable[[subprocess.Popen], None] = interrupt,
 ) -> int | None:
     """The exit status, or None after stopping the process at the deadline."""
-    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
-    try:
-        return process.wait(timeout)
-    except BaseException as error:
+    status = wait_for_end(process, deadline)
+    if status is None:
         stop(process)
-        if isinstance(error, subprocess.TimeoutExpired):
-            return None
-        raise
+    return status
 
 
 @dataclass
@@ -611,8 +604,9 @@ def run_without_mutant(
     copy_repository(tree)
     with (
         path.open("w") as log,
-        start_process(
+        running_process(
             command,
+            terminate_group,
             cwd=tree / WORKSPACE,
             env={**environment, **INSTA_ENVIRONMENT},
             stdout=log,
@@ -664,7 +658,7 @@ def cargo_mutants(
     environment |= shared
     try:
         with (
-            start_process(command, cwd=tree / WORKSPACE, env=environment) as process,
+            running_process(command, interrupt, cwd=tree / WORKSPACE, env=environment) as process,
             recorded_process(state, process.pid, output),
         ):
             status = wait_until(process, limits.mutants)

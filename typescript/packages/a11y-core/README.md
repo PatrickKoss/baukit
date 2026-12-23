@@ -2,14 +2,17 @@
 
 `@baukit/a11y-core` holds the accessibility behavior that web and React Native products share:
 overlay focus, inert background content, announcements, reduced motion, and keyboard movement
-through groups and forms. Products keep their components, copy, and visual design local.
+through groups and forms. For native apps it also keeps text fields and buttons above the open
+screen keyboard. Products keep their components, copy, and visual design local.
 
 The package imports React and React Native and nothing else. Both are peer dependencies, so the
 product's Expo SDK decides the versions, and React Native is optional.
 
-## Two entry points
+## Three entry points
 
-A React Native product imports the package root and gets everything. A plain React web app imports
+A React Native product imports the package root for everything except the keyboard view, which is in
+`@baukit/a11y-core/native`. That entry exports `KeyboardAwareView`, `keyboardAwareScrollProps` and
+`useKeyboardOpen`, and neither of the other entries imports it. A plain React web app imports
 `@baukit/a11y-core/web` and gets `announce`, `useFocusTrap`, `useInert`, `useAriaHiddenInert`,
 `useReducedMotion`, `useReducedMotionPreference`, `useRovingMenu`, `nextEnabledMenuIndex`,
 `useSingleFlight`, `createRouteFocusController`, and the `dom-boundary` helpers. Nothing reachable
@@ -45,6 +48,13 @@ everything outside `inertContainerRef` inert. On close it checks focus on the ne
 closing container unless that element is in an `inert`, `hidden`, or `aria-hidden="true"` subtree.
 Otherwise it restores the opener if the opener is still connected. Reopening before the task
 runs cancels the pending restore.
+
+While the overlay is open, focus that falls to the document body comes back to the container. This
+happens when a button disables itself during a request, when a new `key` replaces the focused
+element, or after a click on an empty area. An element that was disabled or `inert` gets focus back
+once it is available again, unless focus has moved on. With nested overlays only the one opened last
+does this, and focus on an element outside stays there. A container without a `tabindex` gets
+`tabindex="-1"` the first time it needs focus.
 
 Both `useFocusTrap` and `useOverlayA11y` accept two optional callbacks:
 
@@ -92,6 +102,73 @@ empty on web and while closed. Spread `containerProps` onto the overlay containe
 overlay. `useAriaHiddenInert` covers a separate problem: routers mark inactive web scenes
 `aria-hidden`, which leaves their descendants in the keyboard focus order. Mount it once at the
 app root. Put `ARIA_HIDDEN_INERT_OPT_OUT` on an element that must stay focusable anyway.
+
+## Fields and buttons above the keyboard
+
+An Android app that draws edge to edge keeps its window size when the keyboard opens. The keyboard
+then lies over the lower part of the page, and the page has nothing left to scroll. Put a
+`KeyboardAwareView` around the outermost `ScrollView` of each page with a text field, and spread
+`keyboardAwareScrollProps` onto that `ScrollView`:
+
+```tsx
+import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
+
+<KeyboardAwareView>
+  <ScrollView {...keyboardAwareScrollProps}>{fields}</ScrollView>
+</KeyboardAwareView>;
+```
+
+Each platform uses one of the two:
+
+- **Android.** `KeyboardAwareView` measures how much of itself the keyboard covers and adds that as
+  bottom padding, so the `ScrollView` ends at the keyboard. A tab bar below the view is not counted
+  twice. Where the window itself shrinks, nothing is covered and the padding is zero.
+- **iOS.** `KeyboardAwareView` is a plain view. `automaticallyAdjustKeyboardInsets` from the scroll
+  props insets the content. Do not add keyboard padding on iOS as well: the scroll view computes its
+  inset before the padding moves its lower edge, so the content would move up twice.
+
+`keyboardShouldPersistTaps: 'handled'` is also in the scroll props. Without it the first tap on a
+button only closes the keyboard.
+
+A `Modal` has a window of its own, so a `KeyboardAwareView` on the page behind it does not help.
+Give each modal with a text field its own.
+
+A dialog has to scroll, not only move up. On a short screen or with large text it is taller than the
+space above the keyboard. Make the backdrop the `ScrollView` and center the panel in it:
+
+```tsx
+<Modal transparent visible={visible}>
+  <KeyboardAwareView>
+    <ScrollView
+      {...keyboardAwareScrollProps}
+      contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+    >
+      <View style={styles.panel}>{fieldsAndButtons}</View>
+    </ScrollView>
+  </KeyboardAwareView>
+</Modal>
+```
+
+A dialog without a `ScrollView` stays covered on iOS, because the scroll view does the work there.
+
+The open keyboard covers the navigation bar or home indicator. A page that pads its content by the
+bottom safe area drops that padding with `useKeyboardOpen()`:
+
+```tsx
+const keyboardOpen = useKeyboardOpen();
+const paddingBottom = keyboardOpen ? 0 : insets.bottom;
+```
+
+`KeyboardAwareView` shrinks after the content has its new padding, and then scrolls its outermost
+`ScrollView` or list until the focused field is visible. Android does this by itself only for a field
+that was visible before the page shrank. Changed padding or a rotation can move the field further.
+
+While the keyboard covers a `KeyboardAwareView`, its padding replaces `paddingBottom` from `style`.
+Set `paddingBottom` there and not through `padding` or on a child if it should go away by itself.
+
+`KeyboardAwareView` moves the page after the keyboard has opened, not frame by frame with it. A
+product that needs the animation, a drag that closes the keyboard or a toolbar above it can use
+`react-native-keyboard-controller`, which adds a native module.
 
 ## Menus
 
@@ -232,6 +309,6 @@ lock is released even when the operation throws.
 
 ## Boundaries
 
-This package renders nothing and ships no components, styles, or copy. It does not decide which
+`KeyboardAwareView` is the only component in this package. It ships no visual styles and no copy. It does not decide which
 outcomes deserve an announcement, which motion is essential, or what an overlay looks like. Layout
 breakpoint arithmetic lives in `@baukit/ui-tokens`, not here.

@@ -2,10 +2,16 @@
 
 ## Unreleased
 
+## 0.51.4
+
 ### Fixed
 
 - The network response reaches the page also when the cache refuses to store it, for example because it is full. `onRevalidateError` gets the cache error.
 - An older response that arrives late no longer replaces a newer one in the cache.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
 
 ## 0.51.3
 

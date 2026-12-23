@@ -6,6 +6,7 @@ use crate::fixture;
 mod exports;
 mod identity;
 mod lent_transaction;
+mod long_operations;
 
 use jiff::Timestamp;
 use std::{

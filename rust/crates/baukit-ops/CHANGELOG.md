@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - A connection of a pool from `pool_options` that returns with a statement in flight, because a timeout or a disconnected client dropped the query, closes when the database does not answer within `statement_timeout` plus 5 seconds, 34 seconds by default and 605 in the generated worker. Before, the pool waited without a limit. sqlx sets no TCP keepalive, so a connection that the network dropped after the server had received the query kept its place until the process restarted. The options set `after_release` for this, and a callback of your own replaces it. A connection that the network drops after its last answer has no such limit, because sqlx's own ping before the return waits until TCP gives up. Neither has one whose statement is larger than the socket's send buffer.

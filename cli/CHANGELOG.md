@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `baukit generate dockerfile`: two checkouts that share a Cargo target cache no longer get each other's program. Cargo compares only file times, and `COPY` keeps them. The build now gives every file that differs from the last build in the cache a new time. The cache id ends in `-cargo-target` instead of `-target`.
+- `data-inventory.toml` takes `[reports.<name>]` for data an app sends that ends in no table, and the store purpose `diagnostics`. `baukit compliance render` writes each report into the iOS privacy manifest, the Play answers and the record of processing. `baukit check data-inventory` fails when an app uses the baukit telemetry client without an entry.
+- `baukit doctor` also compares the local API port in `mobile/src/api-base-url.ts` of a mobile app without sign-in. The address of the API moved there from `mobile/src/api.ts`.
+- `[auth] open_registration = true` in `baukit.toml` opens the registration of a new product with Keycloak: the realm allows it, and the sign-in screens of the web and mobile app offer "Create account". `baukit new` refuses it with Clerk or WorkOS.
+- The tools that `baukit` downloads start again when the connection drops, up to three times. Before, `curl` gave up at once on a dropped connection.
+
+## [0.51.4] - 2026-12-23
+
 - `baukit check data-inventory` accepts `ALTER DEFAULT PRIVILEGES` in a migration, as it does `GRANT` and `REVOKE`. A product can now give its API a database login without the rights of the owner.
 - The auth template adds `0027_identity_erasure_cancelled_job.sql`, so new platform products get `backend/migrations/0028_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `baukit doctor` compares the ports the API listens on in `compose.yaml` with the container ports published for them. It fails when `backend`, `api` or `trace-api` lacks the `__HTTP__PORT` or `__OPS__PORT` that unequal `host` and `container` values need.

@@ -113,11 +113,32 @@ class MarkdownLinkCheckTest(unittest.TestCase):
         self.assertIn("README.md:1 -> mobile/app/(tabs)/missing.tsx", completed.stderr)
         self.assertIn("README.md:2 -> docs/(route group)/missing.md", completed.stderr)
 
-    def test_ignores_untracked_markdown_and_unconfigured_roots(self) -> None:
+    def test_reports_a_new_file_before_git_add(self) -> None:
+        self.write("README.md", "# Product\n")
+        self.add_all()
+        self.write("docs/new.md", "[missing](absent.md)\n")
+
+        completed = self.run_check("README.md", "docs")
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("docs/new.md:1 -> absent.md", completed.stderr)
+
+    def test_skips_a_deleted_file_that_git_still_tracks(self) -> None:
+        self.write("README.md", "# Product\n")
+        self.write("docs/old.md", "# Old\n")
+        self.add_all()
+        (self.root / "docs/old.md").unlink()
+
+        completed = self.run_check("README.md", "docs")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_leaves_out_ignored_markdown_and_unconfigured_roots(self) -> None:
+        self.write(".gitignore", "docs/private.md\n")
         self.write("README.md", "[guide](docs/guide.md)\n")
         self.write("docs/guide.md", "# Guide\n")
         self.add_all()
-        self.write("docs/untracked.md", "[missing](absent.md)\n")
+        self.write("docs/private.md", "[missing](absent.md)\n")
         self.write("notes/tracked.md", "[missing](absent.md)\n")
         subprocess.run(["git", "-C", str(self.root), "add", "notes/tracked.md"], check=True)
 

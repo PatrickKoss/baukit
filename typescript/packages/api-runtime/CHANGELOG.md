@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects, before the first send or after the hook returned `'retry-once'`. The message of that error is `API credentials could not be renewed`, and `aborted` is `false` also when the sign-in service ran into a time limit. Before, a failure before the first send had the message of an API that cannot be reached, or passed on a `NetworkError` of the provider. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
+
+### Added
+
+- With `sessionSubject`, `createApiRuntime` and `createApiFetch` return an `AccountBoundFetch`, which has `accountBound: true`. Code that must never send a request with the token of another account can demand it by type. New types `AccountBoundApiRuntime` and `AccountBoundApiRuntimeOptions`.
+- `authorizationFailureReason(error, description)` and the type `AuthorizationFailureReason` from `@baukit/api-runtime/authorization-failure` say why an OIDC provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `@baukit/auth-web` and `@baukit/auth-native` set it as the `reason` of their `OidcError`.
+- `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
+
+## 0.51.4
+
 ### Fixed
 
 - `trackNetworkConnectivity` counts only `isConnected: false` as offline. Before, `isInternetReachable: false` did too, but on Android that value is false whenever the system cannot reach its own probe hosts, also while your server answers. An unknown state is not offline either. `onReconnect` still runs when `isInternetReachable` goes from false to true on an open connection, now at most once per 30 seconds. A return within that time is reported at its end. A missing value after `false` no longer counts as a return.
@@ -16,6 +28,13 @@
 
 - `context.refusedAccount` for `onProfileErased`, and `unverifiedTokenAccount(token)`.
 - The types `TokenAccount`, `ErasedProfile` and `ClearSessionOptions`. The auth packages and `@baukit/data-contracts` export the same types.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

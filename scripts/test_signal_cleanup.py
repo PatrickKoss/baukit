@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import json
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from fork_stops import needs_a_preloaded_library
 from signal_sandbox import (
     FAKE_WAITED_FOR,
+    PARALLEL_RUNS,
     Sandbox,
     Script,
+    Stop,
     assert_cleaned_up,
     assert_cleaned_up_at_each_fork,
     assert_names_of_its_own,
     deploy_tools,
     program,
+    run,
 )
 from test_rust_tests import FAKE_CARGO, PACKAGES, pinned_nextest
 
@@ -94,11 +98,11 @@ def keycloak_browser(sandbox: Sandbox) -> list[str]:
 product=.generated-fixture/keycloak-browser/keycloak-theme-fixture
 mkdir -p "$product/scripts"
 cat > "$product/scripts/test-keycloak-theme-patches.sh" <<'THEME'
-cat > "$KEYCLOAK_KEEP_26_8_2_INFO" <<INFO
-KEYCLOAK_26_8_2_URL=http://127.0.0.1:1
-KEYCLOAK_26_8_2_PROJECT=kept
-KEYCLOAK_26_8_2_IMAGE=keycloak
-KEYCLOAK_26_8_2_COMPOSE=$KEYCLOAK_KEEP_26_8_2_INFO.compose.yaml
+cat > "$KEYCLOAK_KEEP_26_8_4_INFO" <<INFO
+KEYCLOAK_26_8_4_URL=http://127.0.0.1:1
+KEYCLOAK_26_8_4_PROJECT=kept
+KEYCLOAK_26_8_4_IMAGE=keycloak
+KEYCLOAK_26_8_4_COMPOSE=$KEYCLOAK_KEEP_26_8_4_INFO.compose.yaml
 INFO
 docker compose -p kept up --wait
 THEME
@@ -214,6 +218,13 @@ class SignalCleanupTest(unittest.TestCase):
     @needs_a_preloaded_library
     def test_a_signal_right_after_any_fork_leaves_nothing(self) -> None:
         assert_cleaned_up_at_each_fork(self, SCRIPTS_THAT_WAIT)
+
+    def test_a_signal_before_the_traps_of_a_script_leaves_no_temporary_file(self) -> None:
+        traps = run(schemathesis).after_the_traps()
+        with ThreadPoolExecutor(PARALLEL_RUNS) as pool:
+            ends = list(pool.map(lambda at: run(schemathesis, Stop((at,))), range(1, traps)))
+        self.assertGreater(len(ends), 0)
+        self.assertEqual([end.left for end in ends if end.left], [])
 
     def test_a_container_or_project_name_has_a_random_part(self) -> None:
         assert_names_of_its_own(self, {name: SCRIPTS[name] for name in NAMES_OF_THEIR_OWN})

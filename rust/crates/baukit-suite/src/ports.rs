@@ -120,7 +120,9 @@ pub struct SuiteDeliveryRecord {
 pub struct SuiteCleanupOutcome {
     pub requests: u64,
     pub codes: u64,
+    /// Links deleted 30 days after they were revoked.
     pub revoked_links: u64,
+    /// Never-used links revoked in this pass. The peer gets a revoke for each.
     pub unused_links: u64,
     pub terminal_jobs: u64,
 }

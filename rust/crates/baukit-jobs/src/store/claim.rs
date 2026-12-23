@@ -19,13 +19,27 @@ use super::trace::lease_state_columns;
 const MAX_KEY_PROBES: usize = 4;
 const KEY_LOCK_NAMESPACE: &str = "baukit-jobs:concurrency:";
 
+/// The expired running rows with this condition that no transaction holds. A
+/// later claim ends the ones it skips.
+macro_rules! unlocked_expired {
+    ($condition:literal) => {
+        concat!(
+            " WHERE id = ANY(ARRAY(SELECT id FROM job_outbox WHERE status = 'running' AND locked_until <= $1 AND ",
+            $condition,
+            " FOR UPDATE SKIP LOCKED)) RETURNING "
+        )
+    };
+}
+
 const RECLAIM_CANCELLED_SQL: &str = concat!(
-    "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = GREATEST($1, created_at) WHERE status = 'running' AND locked_until <= $1 AND cancel_requested_at IS NOT NULL RETURNING ",
+    "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = GREATEST($1, created_at)",
+    unlocked_expired!("cancel_requested_at IS NOT NULL"),
     lease_state_columns!()
 );
 
 const FAIL_EXPIRED_FINAL_SQL: &str = concat!(
-    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'worker lease expired after final attempt'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at) WHERE status = 'running' AND locked_until <= $1 AND attempts >= max_attempts RETURNING ",
+    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'worker lease expired after final attempt'), failure_reason = 'attempts_exhausted', updated_at = GREATEST($1, created_at)",
+    unlocked_expired!("attempts >= max_attempts AND cancel_requested_at IS NULL"),
     lease_state_columns!()
 );
 

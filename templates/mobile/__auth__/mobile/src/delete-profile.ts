@@ -1,4 +1,3 @@
-import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
@@ -13,6 +12,7 @@ import { createAccountSession } from '@baukit/auth-native/account';
 import { eraseProductProfile } from '@baukit/data-contracts';
 
 import { apiCooldown } from './api';
+import { apiBaseUrl } from './api-base-url';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { authClient } from './auth';
 import { profileErasureMarker } from './erasure-marker';
@@ -69,10 +69,8 @@ function trackCooldown(fetch: FetchImplementation, origin: string): FetchImpleme
 /** Rejects when `subject` is no longer signed in, so the request never carries another account's token. */
 export async function createDeleteProfileClient(subject: string): Promise<ProfileErasureClient> {
   const token = await createAccountSession(authClient, subject).accessToken();
-  const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
-  const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
   const runtime = createApiRuntime({
-    baseUrl: typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl,
+    baseUrl: apiBaseUrl,
     environment: __DEV__ ? 'development' : 'production',
     tokenProvider: () => Promise.resolve(token ?? null),
     retry: false,

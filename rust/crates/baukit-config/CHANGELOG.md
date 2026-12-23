@@ -8,6 +8,8 @@ All notable changes to `baukit-config` are documented here.
   `rate_limit.redis_url` no longer lifts "must be set outside local". It allows only an address on this host.
   A process that relied on the default localhost address must set the URL.
 
+## [0.51.4] - 2026-12-23
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

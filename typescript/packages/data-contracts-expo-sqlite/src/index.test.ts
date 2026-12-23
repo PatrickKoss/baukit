@@ -193,6 +193,10 @@ class FakeSQLiteConnection {
     );
   }
 
+  public isInTransactionAsync(): Promise<boolean> {
+    return Promise.resolve(this.role === 'transaction');
+  }
+
   private apply(source: string, params: unknown[]): void {
     const namespace = params[0] as string;
     if (source.startsWith('INSERT INTO baukit_records')) {

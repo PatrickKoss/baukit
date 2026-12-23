@@ -183,6 +183,7 @@ const EXPECTED_MOBILE_FILES: &[&str] = &[
     "mobile/app/(tabs)/index.tsx",
     "mobile/scripts/generate-tokens.mjs",
     "mobile/src/action-button.tsx",
+    "mobile/src/app-preference-state.ts",
     "mobile/src/app-shell.tsx",
     "mobile/src/api.ts",
     "mobile/src/localization/catalogs.test.ts",

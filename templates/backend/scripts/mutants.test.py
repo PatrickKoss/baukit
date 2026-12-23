@@ -111,6 +111,12 @@ class SelectionPatchTest(unittest.TestCase):
 
 
 WAIT_SECONDS = 20
+CHILD = """
+import signal, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+print("ready", flush=True)
+time.sleep(60)
+"""
 
 
 class ClosesSlowly:
@@ -125,6 +131,103 @@ class ClosesSlowly:
         gives_up = time.monotonic() + WAIT_SECONDS
         while not self.removing.exists() and time.monotonic() < gives_up:
             time.sleep(0.01)
+
+
+class StopsWhenLocked:
+    """The lock of a process. A stop signal arrives right after it is taken for the first time."""
+
+    def __init__(self, lock: contextlib.AbstractContextManager) -> None:
+        self.lock = lock
+        self.arrived = False
+
+    def acquire(self, *arguments: object) -> bool:
+        taken = self.lock.acquire(*arguments)
+        if taken and not self.arrived:
+            self.arrived = True
+            os.kill(os.getpid(), signal.SIGTERM)
+        return taken
+
+    def release(self) -> None:
+        self.lock.release()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
+def kill(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
+
+
+class WaitTest(unittest.TestCase):
+    def test_a_stop_while_the_process_is_locked_ends_it_without_the_grace_time(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, mutants.raise_interrupt)
+        for stop, sent in (
+            (mutants.interrupt, signal.SIGINT),
+            (mutants.terminate_group, signal.SIGTERM),
+        ):
+            with self.subTest(stop=stop.__name__):
+                command = [sys.executable, "-c", CHILD]
+                options = {"stdout": subprocess.PIPE, "start_new_session": True}
+                with (
+                    self.assertRaises(KeyboardInterrupt),
+                    mutants.running_process(command, stop, **options) as process,
+                ):
+                    process.stdout.readline()
+                    process._waitpid_lock = StopsWhenLocked(process._waitpid_lock)
+                    mutants.wait_until(process, time.monotonic() + WAIT_SECONDS, stop)
+                self.assertEqual(process.returncode, -sent)
+
+    def test_a_stop_while_a_program_starts_ends_it(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, mutants.raise_interrupt)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tree" / mutants.WORKSPACE).mkdir(parents=True)
+            for name in ("cargo", "cargo-mutants"):
+                (root / name).write_text("#!/bin/sh\nexec sleep 60\n")
+                (root / name).chmod(0o755)
+
+            def run_mutants() -> None:
+                servers = mutants.SharedServers(None, [])
+                mutants.cargo_mutants(servers, root, root / "output", [])
+
+            def run_unmutated() -> None:
+                command = ["cargo-mutants"]
+                mutants.run_without_mutant(root / "tree", {}, root / "log", None, command)
+
+            with (
+                unittest.mock.patch.object(mutants, "copy_repository"),
+                unittest.mock.patch.object(mutants, "cargo_wrapper"),
+                unittest.mock.patch.object(mutants, "remove_leftover_containers"),
+                unittest.mock.patch.dict(os.environ, PATH=f"{root}:/usr/bin:/bin"),
+            ):
+                for run in (run_mutants, run_unmutated):
+                    with self.subTest(run.__name__):
+                        self.assert_a_stop_at_the_start_ends_the_child(run)
+
+    def assert_a_stop_at_the_start_ends_the_child(self, run: Callable[[], None]) -> None:
+        pids = []
+
+        class StoppedAtTheStart(subprocess.Popen):
+            def _execute_child(self, *arguments: object) -> None:
+                super()._execute_child(*arguments)
+                pids.append(self.pid)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        with (
+            unittest.mock.patch.object(subprocess, "Popen", StoppedAtTheStart),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run()
+        (pid,) = pids
+        self.addCleanup(kill, pid)
+        with self.assertRaises(ProcessLookupError, msg="the program runs on"):
+            os.kill(pid, 0)
 
 
 class SharedServerTest(unittest.TestCase):
@@ -210,6 +313,7 @@ def wait_on_the_clock(process, timeout=None):
     return process.returncode
 
 
+os.environ["FAKE_STEP"] = str(os.getpid())
 time.monotonic = clock.monotonic
 select.select = select_on_the_clock
 subprocess.Popen.wait = wait_on_the_clock
@@ -410,11 +514,27 @@ def record(call):
         calls.write(call + "\\n")
 
 
+clock = Path(os.environ["FAKE_CLOCK"])
+stops = []
+
+
 def stopped(*_):
     record("unmutated tests stopped")
     if not plan.get("unmutated_ignores_stop"):
         sys.exit(100)
-    Path(os.environ["FAKE_CLOCK"]).write_text("2000")
+    stops.append(True)
+
+
+def let_the_grace_period_end():
+    clock.write_text(str(int(clock.read_text()) + 1000))
+
+
+def step_runs():
+    try:
+        os.kill(int(os.environ["FAKE_STEP"]), 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 if plan.get("unmutated_hangs"):
@@ -422,11 +542,12 @@ if plan.get("unmutated_hangs"):
     if plan["unmutated_hangs"] == "in time":
         record("unmutated tests hang")
     else:
-        Path(os.environ["FAKE_CLOCK"]).write_text("1000")
-    parent = os.getppid()
-    while os.getppid() == parent:
+        clock.write_text("1000")
+    while step_runs():
         time.sleep(0.05)
-    record("unmutated tests orphaned")
+        if stops:
+            let_the_grace_period_end()
+    sys.exit("the step is gone")
 if plan.get("unmutated_build_fails"):
     sys.exit(101)
 unstable = plan.get("fail_on_the_fifth_run" if alone else "fail_next_to_others", [])

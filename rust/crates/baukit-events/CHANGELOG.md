@@ -4,6 +4,8 @@ All notable changes to `baukit-events` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - A decimal with 16 or 17 digits keeps its exact value when an event envelope is read from JSON. Before, a build without `baukit-test` could read it one step off.

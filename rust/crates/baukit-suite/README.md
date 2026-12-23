@@ -327,7 +327,13 @@ may both notify for the current profile being erased. Implement
 lock. The adapter takes the suite advisory lock first, so domain writes that
 use the outbox owner lock finish before cleanup.
 
-The cleanup deletes links older than 7 days that never delivered or received an event. A link
+An erasure does not wait for a peer. When a peer misses the revoke, its user still sees the link as active. The
+next event the peer sends gets a 401 and sets its link to `needs_attention`. A peer that only receives shows
+the link until its user disconnects it. A retry after the erasure would need the link secret, which the
+erasure deletes.
+
+The cleanup revokes links older than 7 days that never delivered or received an event, and tells the peer
+with the same `suite.links.revoke` job as a disconnect. It deletes a link 30 days after it was revoked. A link
 whose events the product withheld stays until 365 days after the last one, as far back as `replay` goes.
 
 Hourly cleanup outlives storage errors and panics. It logs them and increments `suite_cleanup_failures_total`.

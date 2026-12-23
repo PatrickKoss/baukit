@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import http.cookiejar
 import importlib.util
 import json
@@ -16,20 +17,23 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from http import HTTPStatus
 from pathlib import Path
 
 from fixture_ports import FixturePorts, fixture_ports
-from playwright_stack import container_user, stack_image_yaml
-from process_runner import run_process, start_process
+from playwright_stack import DOCKER_RETRY, container_user, stack_image_yaml
+from process_runner import end_now, run_process, running_process, wait_for_end
 from stop_signals import end_on_stop_signals, run_to_its_end
+
+STOP_TIMEOUT_SECONDS = 30
 
 
 def wait_ready(url: str, process: subprocess.Popen) -> None:
     deadline = time.monotonic() + 60
     last_error = "readiness returned a non-200 status"
     while time.monotonic() < deadline:
-        if process.poll() is not None:
+        if wait_for_end(process, time.monotonic()) is not None:
             raise RuntimeError(f"backend exited with {process.returncode}")
         try:
             with urllib.request.urlopen(url, timeout=2) as response:
@@ -156,27 +160,27 @@ def reconcile_scopes(fixture: Path, issuer: str, resource: str) -> None:
     )
 
 
-def start_backend(
+@contextlib.contextmanager
+def ready_backend(
     fixture: Path, environment: dict[str, str], output, ops_port: int
-) -> subprocess.Popen:
-    backend = start_process(
+) -> Iterator[None]:
+    with running_process(
         [str(fixture / "backend/target/debug/api")],
+        stop_backend,
         cwd=fixture,
         env=environment,
         stdout=output,
         stderr=subprocess.STDOUT,
-    )
-    wait_ready(f"http://localhost:{ops_port}/readyz", backend)
-    return backend
+    ) as backend:
+        wait_ready(f"http://localhost:{ops_port}/readyz", backend)
+        yield
+        stop_backend(backend)
 
 
 def stop_backend(backend: subprocess.Popen) -> None:
     backend.terminate()
-    try:
-        backend.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        backend.kill()
-        backend.wait()
+    if wait_for_end(backend, time.monotonic() + STOP_TIMEOUT_SECONDS) is None:
+        end_now(backend)
 
 
 def load_pkce(fixture: Path):
@@ -313,57 +317,52 @@ def run_backend(
     resource = f"{api_url}/mcp"
     issuer = f"http://{keycloak}/realms/{name}"
     item_name = "MCP smoke item"
-    backend = None
     with tempfile.TemporaryFile(mode="w+") as output:
         try:
             run_process(
                 [str(fixture / "backend/target/debug/migrate")], env=environment, check=True
             )
             environment.update(mcp_environment(prefix, issuer, internal_jwks, resource, ports.api))
-            backend = start_backend(fixture, environment, output, ports.ops)
-            pkce = load_pkce(fixture)
-            reconcile_scopes(fixture, issuer, resource)
-            token = pkce_login(
-                pkce,
-                issuer,
-                "http://localhost:18888/callback",
-                client_id=f"{name}-mcp",
-                scope="openid items:read",
-                resource=resource,
-            )
-            check_mcp_claims(token, issuer, resource)
-            web_token = pkce_login(
-                pkce,
-                issuer,
-                "http://localhost:5173/auth/callback",
-                client_id=f"{name}-web",
-                scope="openid profile email offline_access",
-            )
-            create_item(api_url, web_token, item_name)
+            with ready_backend(fixture, environment, output, ports.ops):
+                pkce = load_pkce(fixture)
+                reconcile_scopes(fixture, issuer, resource)
+                token = pkce_login(
+                    pkce,
+                    issuer,
+                    "http://localhost:18888/callback",
+                    client_id=f"{name}-mcp",
+                    scope="openid items:read",
+                    resource=resource,
+                )
+                check_mcp_claims(token, issuer, resource)
+                web_token = pkce_login(
+                    pkce,
+                    issuer,
+                    "http://localhost:5173/auth/callback",
+                    client_id=f"{name}-web",
+                    scope="openid profile email offline_access",
+                )
+                create_item(api_url, web_token, item_name)
             # The same valid backend token must fail when its client is absent from the allowlist.
-            stop_backend(backend)
             environment[f"{prefix}__AUTH__AUTHORIZED_PARTIES"] = json.dumps(
                 ["another-product-client"]
             )
-            backend = start_backend(fixture, environment, output, ports.ops)
-            check_rest_rejects(api_url, web_token)
-            print(
-                "REST: accepted the allowed web azp and rejected it outside the allowlist",
-                flush=True,
-            )
-            print(
-                f"OAuth: authorization code + PKCE S256, scope items:read, resource {resource}",
-                flush=True,
-            )
-            check_resource_metadata(api_url, resource, issuer)
-            run_connect_example(repository, resource, token, item_name)
+            with ready_backend(fixture, environment, output, ports.ops):
+                check_rest_rejects(api_url, web_token)
+                print(
+                    "REST: accepted the allowed web azp and rejected it outside the allowlist",
+                    flush=True,
+                )
+                print(
+                    f"OAuth: authorization code + PKCE S256, scope items:read, resource {resource}",
+                    flush=True,
+                )
+                check_resource_metadata(api_url, resource, issuer)
+                run_connect_example(repository, resource, token, item_name)
         except BaseException:
             output.seek(0)
             print(output.read())
             raise
-        finally:
-            if backend is not None:
-                stop_backend(backend)
 
 
 def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> None:
@@ -451,7 +450,17 @@ def run(fixture: Path, repository: Path, reuse_stack: Path | None = None) -> Non
         ]
         try:
             run_process(
-                [*compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"], check=True
+                [
+                    *DOCKER_RETRY,
+                    *compose,
+                    "up",
+                    "--detach",
+                    "--wait",
+                    "postgres",
+                    "keycloak",
+                    "redis",
+                ],
+                check=True,
             )
             run_process(
                 [

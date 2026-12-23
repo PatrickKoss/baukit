@@ -154,7 +154,8 @@ jest.mock('./sign-in-return', () => ({
   useLinkForOneAccount: jest.fn(),
   useSignInReturn: jest.fn(),
 }));
-jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
+{% if context.pwa and not context.web %}jest.mock('./web-sign-in-return', () => ({ useWebSignInReturn: jest.fn() }));
+{% endif %}jest.mock('@baukit/navigation/expo-router', () => ({ useWebHistorySnapshot: jest.fn() }));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(() => null, { Protected: () => null, Screen: () => null }),
 }));

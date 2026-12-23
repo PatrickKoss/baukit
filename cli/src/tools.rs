@@ -115,6 +115,7 @@ impl Fetch for CurlFetch {
                 "--location",
                 "--retry",
                 "3",
+                "--retry-all-errors",
                 "--output",
             ])
             .arg(destination)

@@ -6,6 +6,7 @@
 } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
 import { ignoreFailure } from '@baukit/async';
+import { OidcError } from '@baukit/auth-web';
 
 import { SignInStoppedError, type SignInClient } from './port';
 
@@ -17,10 +18,16 @@ export interface BrowserProviderClient {
   login(options?: SignInOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
+  opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
-  logout(options?: { readonly onSignedOut?: () => void }): Promise<boolean>;
+  /** The vendor SDKs take only `onSignedOut`. */
+  logout(options?: {
+    readonly onSignedOut?: () => void;
+    readonly endIdpSession?: 'always';
+    readonly thenLogin?: SignInOptions;
+  }): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
 
@@ -30,6 +37,11 @@ function expiredEvent(event: BrowserSessionEvent): SessionExpiredEvent | undefin
     return { ...event, reason };
   }
   return undefined;
+}
+
+function stoppedSignIn(cause: unknown): SignInStoppedError {
+  const isRefusal = cause instanceof OidcError && cause.code === 'authorization_failed';
+  return new SignInStoppedError({ cause }, isRefusal ? (cause.reason ?? 'other') : undefined);
 }
 
 /** The session the app sees, which follows the account the browser client holds. */
@@ -97,12 +109,14 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
   return {
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
+    opensRegistration: () =>
+      typeof window !== 'undefined' && provider().opensRegistration?.() === true,
     initialize: async () => {
       try {
         await provider().handleCallback();
       } catch (cause) {
         await ignoreFailure(accessToken(), 'the stopped sign-in is the failure to report');
-        throw new SignInStoppedError({ cause });
+        throw stoppedSignIn(cause);
       }
       await accessToken();
       return current();
@@ -142,6 +156,13 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
       } catch {
         return { providerLogout: 'failed' };
       }
+    },
+    signOutThenSignIn: async (options) => {
+      await provider().logout({
+        endIdpSession: 'always',
+        thenLogin: options,
+        onSignedOut: endSession,
+      });
     },
     clearSession: (options = {}) => {
       provider().clearSession(options);

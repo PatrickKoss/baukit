@@ -139,6 +139,8 @@ mod lent_transaction;
 #[cfg(feature = "trace-validation")]
 #[path = "support/link_trace.rs"]
 mod link_trace;
+#[path = "support/lost_link.rs"]
+mod lost_link;
 
 #[derive(Default)]
 struct Applier {
@@ -355,6 +357,7 @@ async fn exchange_link(
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: None,
+                automatic: false,
             },
             Timestamp::now(),
         )
@@ -737,6 +740,7 @@ async fn assert_account_hint_matching(service: &SuiteLinkService, u: &SuiteUser)
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: Some(hint_for("one|person")),
+                automatic: true,
             },
             Timestamp::now(),
         )
@@ -3815,6 +3819,7 @@ async fn assert_erasure_invalidates_pending_exchange(
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: None,
+                automatic: false,
             },
             Timestamp::now(),
         )
@@ -4107,9 +4112,9 @@ async fn two_cleanups_delivery_failure_and_erasure_do_not_invert_link_and_job_lo
     )
     .await?;
     let now = Timestamp::now();
-    sqlx::query("UPDATE suite_links SET created_at=$2 WHERE id=$1")
+    sqlx::query("UPDATE suite_links SET status='revoked',revoked_at=$2 WHERE id=$1")
         .bind(link.id)
-        .bind((now - SignedDuration::from_hours(24 * 8)).to_sqlx())
+        .bind((now - SignedDuration::from_hours(24 * 31)).to_sqlx())
         .execute(&db.pool)
         .await?;
     let job = PostgresJobStore::new(db.pool.clone())
@@ -4154,7 +4159,7 @@ async fn two_cleanups_delivery_failure_and_erasure_do_not_invert_link_and_job_lo
     ).await??;
     failure.commit().await?;
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), cleanup).await???;
-    assert_eq!(result.unused_links, 1);
+    assert_eq!(result.revoked_links, 1);
     tokio::time::timeout(std::time::Duration::from_secs(5), erasure).await???;
     let rows: (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM suite_links),(SELECT count(*) FROM job_outbox),
@@ -4435,6 +4440,7 @@ async fn issue_exchange_request(
                 state: verifier.clone(),
                 code_challenge: pkce_challenge(&verifier)?,
                 hint: None,
+                automatic: false,
             },
             now,
         )
@@ -4606,7 +4612,10 @@ async fn cleanup_does_not_wait_for_an_owner_without_cleanup_work() -> TestResult
     )
     .await??;
     assert_eq!(result.unused_links, 1);
-    assert!(context.store.find_link(expired.id).await?.is_none());
+    assert_eq!(
+        service.get(owner, expired.id).await?.status,
+        LinkStatus::Revoked
+    );
     assert_eq!(
         context
             .store

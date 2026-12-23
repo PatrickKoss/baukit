@@ -30,6 +30,7 @@ if [ "$2" = -p ] && [ "$KANI_COVERED" != none ]; then
   echo "Checking harness proofs::bounded..."
   echo " ** $KANI_COVERED of 1 cover properties satisfied"
   echo "VERIFICATION:- SUCCESSFUL"
+  exit "${KANI_STATUS:-0}"
 fi
 """
 
@@ -126,6 +127,12 @@ class StrictKaniStepTests(unittest.TestCase):
             result, _ = self.run_step(covered=covered)
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(f"shop-domain: bounded: {error}", result.stderr.replace("Kani ", ""))
+
+    def test_a_failing_kani_fails_the_step_and_shows_its_output(self):
+        self.write_crate("shop-domain", HARNESS)
+        result, _ = self.run_step(KANI_STATUS="101")
+        self.assertEqual(result.returncode, 101, result.stdout + result.stderr)
+        self.assertIn("Checking harness proofs::bounded", result.stdout)
 
     def test_products_pin_the_kani_version_baukit_uses(self):
         tools = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]

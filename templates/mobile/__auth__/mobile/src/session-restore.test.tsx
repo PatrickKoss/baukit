@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Text } from 'react-native';
-import { act, screen } from '@testing-library/react-native';
+import { Text, TextInput } from 'react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
@@ -19,8 +19,8 @@ function LinkedScreen(): ReactElement {
   return <Text>{`Linked with ${String(code)}`}</Text>;
 }
 
-async function openApp(initialUrl: string, os: 'native' | 'web' = 'native') {
-  if (os === 'native') redirectSystemPath({ path: initialUrl, initial: true });
+async function openApp(initialUrl: string) {
+  redirectSystemPath({ path: initialUrl, initial: true });
   let restore: (next: RestoredSession) => void = () => undefined;
   function Layout(): ReactElement {
     const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
@@ -79,11 +79,10 @@ it('keeps the query of a screen that needs no session while the session comes ba
 });
 
 it.each([
-  ['native', '/delete-profile', 'Delete profile screen'],
-  ['native', '/', 'Start screen'],
-  ['web', '/delete-profile', 'Start screen'],
-] as const)('%s: a later sign-in after a start with %s opens the %s', async (os, url, text) => {
-  const app = await openApp(url, os);
+  ['/delete-profile', 'Delete profile screen'],
+  ['/', 'Start screen'],
+])('a later sign-in after a start with %s opens the %s', async (url, text) => {
+  const app = await openApp(url);
   await app.restore({ signedIn: false, ready: true });
   await app.restore({ signedIn: true, ready: true });
   expect(await screen.findByText(text)).toBeOnTheScreen();
@@ -93,4 +92,64 @@ it('leaves a screen that opened together with the session', async () => {
   const app = await openApp('/');
   await app.restoreAndOpenProfile();
   expect(await screen.findByText('Profile screen')).toBeOnTheScreen();
+});
+
+async function openUnguardedNote(waitsForSession: boolean) {
+  const mounted = jest.fn();
+  let restore: () => void = () => undefined;
+  function NoteScreen(): ReactElement {
+    const { title } = useLocalSearchParams();
+    const [text, setText] = useState('');
+    useEffect(() => {
+      mounted();
+    }, []);
+    return (
+      <>
+        <Text>{`Note ${String(title)}`}</Text>
+        <TextInput
+          accessibilityLabel="Text"
+          accessibilityHint="Holds the note"
+          value={text}
+          onChangeText={setText}
+        />
+      </>
+    );
+  }
+  function Layout(): ReactElement {
+    const [signedIn, setSignedIn] = useState(false);
+    useEffect(() => {
+      restore = () => {
+        setSignedIn(true);
+      };
+    }, []);
+    useSignInReturn(signedIn, signedIn);
+    return waitsForSession && !signedIn ? <Text>Loading</Text> : <Stack />;
+  }
+  await renderRouter(
+    { _layout: Layout, index: () => <Text>Start screen</Text>, 'delete-profile': NoteScreen },
+    { initialUrl: '/delete-profile?title=one' },
+  );
+  return {
+    mounted,
+    restore: () =>
+      act(() => {
+        restore();
+      }),
+  };
+}
+
+it('keeps typed text and the query when the session comes back on an open screen', async () => {
+  const app = await openUnguardedNote(false);
+  await fireEvent.changeText(screen.getByLabelText('Text'), 'typed');
+  await app.restore();
+  expect(screen.getByLabelText('Text')).toHaveDisplayValue('typed');
+  expect(screen.getByText('Note one')).toBeOnTheScreen();
+  expect(app.mounted).toHaveBeenCalledTimes(1);
+});
+
+it('mounts the opened screen once behind a loading screen', async () => {
+  const app = await openUnguardedNote(true);
+  await app.restore();
+  expect(await screen.findByText('Note one')).toBeOnTheScreen();
+  expect(app.mounted).toHaveBeenCalledTimes(1);
 });

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `sign-in/port.ts` has the new method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de).
+- `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
+
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - When another account signs in during a running sign-out, its sign-out button works right away. Before, it stayed disabled until the old sign-out settled.

@@ -280,6 +280,8 @@ in `after`. For privacy, the order is:
    `0009_erasure_subject_keys.sql` (`POSTGRES_SUBJECT_KEYS_MIGRATION_SQL`).
    `0005_erasure_hash_keys.sql` (`POSTGRES_HASH_KEYS_MIGRATION_SQL`) references the
    tables of `baukit-credential-vault`'s `0001_baukit_data_keys.sql`, so that comes first.
+   The last `UPDATE` in `0007` marks pending operations without a pending or running job as failed. Leave it out if your
+   product creates the job later than the operation.
 3. `baukit-data-subject`, `0001_data_subject.sql` (`POSTGRES_MIGRATION_SQL`) and
    `0002_data_subject_exports.sql` (`POSTGRES_EXPORTS_MIGRATION_SQL`). `0001` adds a
    trigger to `job_outbox` and references `erasure_operations`. Apply both files even for an

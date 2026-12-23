@@ -1,9 +1,15 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, mergeConfig, type Plugin } from 'vite';
+import {
+  defineConfig,
+  mergeConfig,
+  type Plugin,
+  type UserConfigExport,
+  type UserConfigFnPromise,
+} from 'vite';
 
 import base from '../../vite.config.ts';
-import { EXPLORE_STUBS, findStub, MISSING_STUB_STATUS } from './stubs.ts';
+import { EXPLORE_STUBS, findStub, isApiCall, MISSING_STUB_STATUS } from './stubs.ts';
 
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 
@@ -15,8 +21,10 @@ const apiStubs: Plugin = {
     middlewares.use((request, response, next) => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
       const stub = findStub(url.href, EXPLORE_STUBS);
-      const isApiCall = request.headers['sec-fetch-dest'] === 'empty';
-      if (stub === undefined && (!isApiCall || existsSync(`${DIST}${url.pathname}`))) {
+      if (
+        stub === undefined &&
+        (!isApiCall(request.headers) || existsSync(`${DIST}${url.pathname}`))
+      ) {
         next();
         return;
       }
@@ -29,4 +37,12 @@ const apiStubs: Plugin = {
   },
 };
 
-export default mergeConfig(base, defineConfig({ plugins: [apiStubs] }));
+/** Adds the stubs to the build config of the app, which is an object or a function. */
+export function withApiStubs(app: UserConfigExport): UserConfigFnPromise {
+  return async (env) => {
+    const config = await (typeof app === 'function' ? app(env) : app);
+    return mergeConfig(config, { plugins: [apiStubs] });
+  };
+}
+
+export default defineConfig(withApiStubs(base));

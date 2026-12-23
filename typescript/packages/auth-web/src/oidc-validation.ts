@@ -3,35 +3,16 @@ import { isRecord } from '@baukit/type-guards';
 import { OidcError } from './oidc-errors.js';
 import { normalizeIssuer, requiredUrl } from './oidc-helpers.js';
 import type { OidcProviderMetadata } from './oidc-client.js';
+import { withAbort } from './session-turns.js';
 
-export interface LoginTransaction {
-  readonly state: string;
-  readonly verifier: string;
-}
+/** A provider that does not answer cannot keep the page in a sign-in. */
+const DISCOVERY_TIMEOUT_MS = 10_000;
 
 export interface RawProviderMetadata {
   readonly issuer: string;
   readonly authorization_endpoint: string;
   readonly token_endpoint: string;
   readonly end_session_endpoint?: string;
-}
-
-export function readTransaction(raw: string | null): LoginTransaction | undefined {
-  if (raw === null) {
-    return undefined;
-  }
-  try {
-    const value: unknown = JSON.parse(raw);
-    return isRecord(value) &&
-      typeof value['state'] === 'string' &&
-      value['state'].length > 0 &&
-      typeof value['verifier'] === 'string' &&
-      value['verifier'].length > 0
-      ? { state: value['state'], verifier: value['verifier'] }
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 export function isProviderMetadata(value: unknown): value is RawProviderMetadata {
@@ -57,13 +38,23 @@ export function isProviderMetadata(value: unknown): value is RawProviderMetadata
   }
 }
 
-export async function discoverProvider(
+export function discoverProvider(
   issuer: string,
   fetchImplementation: typeof globalThis.fetch,
 ): Promise<OidcProviderMetadata> {
+  return withAbort(DISCOVERY_TIMEOUT_MS, (signal) =>
+    readProvider(issuer, fetchImplementation, signal),
+  );
+}
+
+async function readProvider(
+  issuer: string,
+  fetchImplementation: typeof globalThis.fetch,
+  signal: AbortSignal,
+): Promise<OidcProviderMetadata> {
   let response: Response;
   try {
-    response = await fetchImplementation(`${issuer}/.well-known/openid-configuration`);
+    response = await fetchImplementation(`${issuer}/.well-known/openid-configuration`, { signal });
   } catch {
     throw new OidcError('discovery_failed');
   }
@@ -74,7 +65,7 @@ export async function discoverProvider(
   try {
     value = await response.json();
   } catch {
-    throw new OidcError('invalid_discovery_document');
+    throw new OidcError(signal.aborted ? 'discovery_failed' : 'invalid_discovery_document');
   }
   if (!isProviderMetadata(value)) {
     throw new OidcError('invalid_discovery_document');

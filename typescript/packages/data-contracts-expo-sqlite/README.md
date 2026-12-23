@@ -84,6 +84,33 @@ callback, because it holds the queue for every store on that file. Raw
 statements a product runs on the handle itself bypass the queue. Run them
 through `ExpoSqliteConnection` instead.
 
+## Ending a transaction
+
+`ExpoSqliteStore.withTransaction` and `ExpoSqliteConnection.transaction` end in
+the same order. When the callback settles, its context refuses new statements
+with `storage_closed`. The adapter then waits for the statements that still
+run, and only after that sends `COMMIT` or `ROLLBACK`.
+
+- When the callback rejects, for example because one statement of a
+  `Promise.all` failed, the caller gets that first error. The other statements
+  finish before the rollback, and nothing they wrote is stored.
+- When the callback resolves while a statement it did not await still runs, the
+  adapter waits for it. If that statement fails, the transaction rolls back and
+  rejects with its error.
+- A statement that fails before the callback resolves does not end the
+  transaction by itself, because the callback may have caught the error. Await
+  every call, so that no failure is lost.
+- Statements of one transaction run one at a time in call order, also when the
+  callback starts them together.
+- SQLite can roll a whole transaction back by itself, for example when the disk
+  is full, and would then store each later statement on its own. After a failed
+  statement the adapter asks the connection whether the transaction is still
+  open. If it is not, the statements that wait and all later ones reject with
+  `storage_closed`, and the transaction rejects with the error of the failed
+  statement, also when the callback caught it.
+- The adapter waits for statements, not for other work. A chain that starts its
+  next statement after the callback has settled gets `storage_closed`.
+
 The package's fast Vitest suite runs the shared contracts against a deterministic
 database fake and against `NodeSqliteDatabase` (see below). The
 [Expo device-conformance app](../../../examples/expo-device-conformance/README.md)
@@ -124,8 +151,9 @@ await connection.transaction(async (transaction) => {
   when `work` resolves, and rolls back when `work` or the commit rejects. The
   original error reaches the caller unchanged, and the result of `work` is
   returned.
-- The transaction context has the same statement methods. After the
-  transaction settles, its statements reject with `storage_closed`.
+- The transaction context has the same statement methods. After `work`
+  settles, its statements reject with `storage_closed`, as described under
+  [Ending a transaction](#ending-a-transaction).
 - The context's `transaction(work)` nests: it runs `SAVEPOINT` on the same
   handle without waiting on the queue, so it never deadlocks behind the
   transaction that holds the queue. It releases the savepoint when `work`
@@ -137,7 +165,11 @@ await connection.transaction(async (transaction) => {
 - Only the innermost open level accepts work. While a nested transaction is
   open, statements and `transaction()` on any enclosing context reject with a
   `TypeError`, so run sibling nested transactions one after another, not with
-  `Promise.all`.
+  `Promise.all`. A nested transaction starts after the statements that already
+  run on the enclosing level.
+- Await every nested transaction. If `work` resolves while one is open, the
+  enclosing transaction rolls back and rejects with a `TypeError`. The nested
+  one rejects with `storage_closed` at its next statement or at its end.
 - The connection runs `PRAGMA foreign_keys = ON` on the handle before its
   first statement. Because transactions run on that handle, foreign keys and
   `ON DELETE` actions stay enforced inside them. A step that must rebuild a
@@ -183,8 +215,8 @@ await storage.initialize();
 
 `NodeSqliteDatabase` implements `ExpoSqliteDatabase`, the part of an Expo
 `SQLiteDatabase` that this adapter calls: `databasePath`, `execAsync`,
-`runAsync`, `getFirstAsync`, `getAllAsync`, `withExclusiveTransactionAsync`, and
-`closeAsync`. A product driver typed against those methods accepts it without a
+`runAsync`, `getFirstAsync`, `getAllAsync`, `isInTransactionAsync`,
+`withExclusiveTransactionAsync`, and `closeAsync`. A product driver typed against those methods accepts it without a
 cast. With no argument it opens a new temporary file and deletes it on
 `closeAsync()`. With a path it opens that file and leaves it in place, so a test
 can close and reopen the same database. `:memory:` throws a `TypeError`, because

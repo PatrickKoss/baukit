@@ -166,7 +166,15 @@ export function useSuiteAuthorize(
   if (shown !== current) setShown(current);
   const flow = switching === undefined || switched ? current.flow : switching.flow;
 
-  useEffect(() => (restoring ? undefined : flow.start()), [flow, restoring]);
+  useEffect(() => {
+    if (!restoring) flow.start();
+  }, [flow, restoring]);
+  useEffect(
+    () => () => {
+      flow.stop();
+    },
+    [flow],
+  );
   const snapshot = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
 
   return {

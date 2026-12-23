@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import os
-import signal
 import subprocess
 import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from process_runner import run_process, start_process
+from process_runner import run_process
 from proof_headers import Mutant
 
 ERROR_LINES = 15
@@ -95,22 +94,17 @@ class ScratchCopy:
 def execute(
     command: list[str], directory: Path, environment: dict[str, str], timeout: int
 ) -> Output:
-    process = start_process(
-        command,
-        cwd=directory,
-        env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",
-        start_new_session=True,
-    )
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        ended = run_process(
+            command,
+            cwd=directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+            timeout=timeout,
+        )
     except subprocess.TimeoutExpired:
         return Output(None, "", "")
-    finally:
-        if process.returncode is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-    return Output(process.returncode, stdout, stderr)
+    return Output(ended.returncode, ended.stdout, ended.stderr)
