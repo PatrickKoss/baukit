@@ -283,7 +283,7 @@ webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
 mobile-lint mobile mobile-typecheck always -
-maestro-lint mobile mobile-lint selected -
+maestro-lint mobile - selected -
 native-lint mobile mobile-lint selected -
 expo-doctor mobile mobile-lint selected -
 mobile-unit mobile expo-doctor selected -
@@ -291,7 +291,7 @@ mobile-unit mobile expo-doctor selected -
 {% endif %}{% if not context.web %}mobile-service-worker mobile mobile-unit selected -
 {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
 {% endif %}ios-check mobile mobile-unit selected -
-android-build mobile ios-check selected -
+android-build mobile mobile-install{% if context.backend %},openapi{% endif %} selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
 {% endif %}STEPS
@@ -328,6 +328,8 @@ step_scripts_tests() {
     scripts/gate_keeper.test.py \
     scripts/gate_locks.test.py \
     scripts/gate_results.test.py \
+    scripts/gate_images.test.py \
+    scripts/gate_readers.test.py \
     scripts/gate_remote.test.py \
     scripts/gate_timing.test.py \
     scripts/gate_counts.test.py \
@@ -957,7 +959,7 @@ step_images() {
     if [ "$gate_mode" = affected ] || [ "$(git rev-parse "$base_revision^{commit}")" != "$(git rev-parse HEAD)" ]; then
       image_inputs=$(python3 scripts/backend-image-inputs.py --base "$base_revision")
       if [ -z "$image_inputs" ]; then
-        echo "quality gate: no change of backend/Dockerfile, backend/Cargo.lock or an included file since $base_revision"
+        echo "quality gate: no change of a file that can break the image build or its start since $base_revision"
         count checked 1 Dockerfiles against the base
         count skipped 1 image start, because no input changed
         return

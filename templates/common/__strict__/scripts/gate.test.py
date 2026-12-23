@@ -121,6 +121,46 @@ class MatcherTests(unittest.TestCase):
             names(gate.plan(steps, selection)), ["mobile-unit", "android-build", "android-e2e"]
         )
 
+    def test_a_replacing_glob_leaves_out_the_wider_ones(self):
+        affected = {
+            "mobile/**": ["mobile"],
+            "mobile/flows/**": ["android-e2e"],
+            "mobile/flows/screens*": ["mobile-unit"],
+        }
+        flow, screens = "mobile/flows/smoke.yaml", "mobile/flows/screens.yaml"
+        replaces = ("mobile/flows/**",)
+
+        def tokens(*paths, replaces=replaces, shared=SHARED):
+            selection = gate.select(list(paths), affected, shared, (), replaces)
+            return "full" if selection.full else selection.tokens
+
+        self.assertEqual(tokens(flow, replaces=()), {"mobile", "android-e2e"})
+        self.assertEqual(tokens(flow), {"android-e2e"})
+        self.assertEqual(tokens(screens), {"android-e2e", "mobile-unit"})
+        self.assertEqual(tokens(flow, "mobile/src/a.ts"), {"mobile", "android-e2e"})
+        self.assertEqual(tokens(flow, shared=["mobile/flows/smoke.yaml"]), "full")
+
+    def test_every_view_of_a_path_honors_the_replacing_globs(self):
+        settings = {
+            "quality": {
+                "affected": {"mobile/**": ["mobile"], "mobile/flows/**": ["android-e2e"]},
+                "affected_replaces": ["mobile/flows/**"],
+            }
+        }
+        flow = "mobile/flows/smoke.yaml"
+        inputs = gate.input_map(settings)
+        self.assertEqual(inputs.tokens_of(flow), {"android-e2e"})
+        self.assertTrue(inputs.names_every_reader(flow))
+        self.assertFalse(inputs.names_every_reader("mobile/src/a.ts"))
+        self.assertFalse(inputs.names_every_reader("unmapped"))
+        self.assertEqual(gate.tier_selection([flow], settings, "main").tokens, {"android-e2e"})
+
+    def test_a_replacing_glob_must_be_an_affected_glob(self):
+        settings = {"quality": {"affected": {"a/**": []}, "affected_replaces": ["a/**", "b/**"]}}
+        self.assertIn("b/**", gate.replacing_globs_error(settings))
+        settings["quality"]["affected"]["b/**"] = []
+        self.assertIsNone(gate.replacing_globs_error(settings))
+
     def test_shared_paths_run_the_full_gate(self):
         for path in (
             "backend/Cargo.lock",

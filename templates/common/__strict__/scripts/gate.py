@@ -46,6 +46,7 @@ from gate_compiler import (
 from gate_counts import allow_empty_error, read_counts, uncounted_steps
 from gate_disk import disk_error
 from gate_host import HostSampler
+from gate_images import image_reads
 from gate_keeper import DEVICE_OWNER_ENV, EMULATOR_HOST_ENV, MANUAL_STOP, Keeper, Teardown
 from gate_locks import (
     CAPACITY_ENV,
@@ -353,8 +354,18 @@ class PathSelection:
     full: bool = False
 
 
+def without_replaced(globs: tuple[str, ...], replaces: tuple[str, ...]) -> tuple[str, ...]:
+    """The globs without those that a narrower one in `replaces` replaces."""
+    replacing = [glob for glob in globs if glob in replaces]
+    return tuple(glob for glob in globs if not any(narrows(own, glob) for own in replacing))
+
+
 def select_path(
-    path: str, affected: Mapping[str, list[str]], shared: list[str], docs_only: tuple[str, ...]
+    path: str,
+    affected: Mapping[str, list[str]],
+    shared: list[str],
+    docs_only: tuple[str, ...],
+    replaces: tuple[str, ...] = (),
 ) -> PathSelection:
     """Decide what one changed path selects: a full gate, the tokens of its globs, or no tokens."""
     docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
@@ -373,7 +384,7 @@ def select_path(
         return PathSelection(f"{path} matches shared path {shared_glob}: full gate", full=True)
     if not globs:
         return PathSelection(f"{path} matches no quality.affected glob: full gate", full=True)
-    return PathSelection("", globs)
+    return PathSelection("", without_replaced(globs, replaces))
 
 
 def select(
@@ -381,13 +392,14 @@ def select(
     affected: dict[str, list[str]],
     shared: list[str],
     docs_only: tuple[str, ...] = (),
+    replaces: tuple[str, ...] = (),
 ) -> Selection:
     if not changed:
         return Selection(False, ["no changed files: fast checks only"])
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        chosen = select_path(path, affected, shared, docs_only)
+        chosen = select_path(path, affected, shared, docs_only, replaces)
         if chosen.full:
             return Selection(True, [chosen.reason])
         if not chosen.globs:
@@ -401,18 +413,24 @@ def select(
 
 
 def input_map(settings: dict) -> InputMap:
-    """The cache's view of `select_path`: a path's base tokens, or None for a full gate."""
+    """The cache's view of `select_path`: a path's base tokens, or None for a full gate, and the
+    paths whose tokens name every reader, because only replacing globs select them."""
     affected = settings.get("quality", {}).get("affected", {})
     shared = shared_paths(settings)
     docs_only = docs_only_paths(settings)
+    replaces = replacing_globs(settings)
 
     def tokens_of(path: str) -> frozenset[str] | None:
-        chosen = select_path(path, affected, shared, docs_only)
+        chosen = select_path(path, affected, shared, docs_only, replaces)
         if chosen.full:
             return None
         return frozenset(base_token(token) for glob in chosen.globs for token in affected[glob])
 
-    return InputMap(tokens_of)
+    def names_every_reader(path: str) -> bool:
+        globs = select_path(path, affected, shared, docs_only, replaces).globs
+        return bool(globs) and set(globs) <= set(replaces)
+
+    return InputMap(tokens_of, names_every_reader)
 
 
 def unknown_tokens(affected: dict[str, list[str]], steps: list[Step]) -> list[str]:
@@ -493,6 +511,7 @@ def tier_selection(changed: list[str] | None, settings: dict, base: str) -> Sele
         settings.get("quality", {}).get("affected", {}),
         shared_paths(settings),
         docs_only_paths(settings),
+        replacing_globs(settings),
     )
     if not changed:
         selection.reasons = [f"no changes since the merge base with {base}"]
@@ -917,6 +936,21 @@ def shared_paths(settings: dict) -> list[str]:
     paths.extend(openapi.get("consumers", []))
     paths.extend(quality.get("shared", []))
     return paths
+
+
+def replacing_globs(settings: dict) -> tuple[str, ...]:
+    """The `quality.affected` globs that replace the wider ones instead of adding to them."""
+    return tuple(settings.get("quality", {}).get("affected_replaces", []))
+
+
+def replacing_globs_error(settings: dict) -> str | None:
+    affected = settings.get("quality", {}).get("affected", {})
+    unknown = [glob for glob in replacing_globs(settings) if glob not in affected]
+    if not unknown:
+        return None
+    return "gate: quality.affected_replaces names globs that quality.affected lacks: " + ", ".join(
+        unknown
+    )
 
 
 def docs_only_paths(settings: dict) -> tuple[str, ...]:
@@ -2504,6 +2538,9 @@ def result_cache(
         environment,
         arguments.no_cache,
         emulator_steps=steps_with_emulators([item.step for item in planned], settings),
+        find_reads=functools.partial(
+            image_reads, settings=settings, script=arguments.script, matches=matches
+        ),
     )
     return open_cache(request, run_git)
 
@@ -2739,7 +2776,13 @@ def plan_run(arguments: argparse.Namespace, settings: dict, steps: list[Step]) -
         unknown = unknown_tokens(affected, steps)
         if unknown:
             return f"gate: quality.affected names unknown lanes or steps: {', '.join(unknown)}"
-        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
+        selection = select(
+            changed,
+            affected,
+            shared_paths(settings),
+            docs_only_paths(settings),
+            replacing_globs(settings),
+        )
     else:
         changed = []
         selection = Selection(True, [scope_reason(arguments)])
@@ -2778,6 +2821,7 @@ def validate_gate_settings(
     return (
         only_error(arguments, steps)
         or unknown_names_error(settings, light, steps)
+        or replacing_globs_error(settings)
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
