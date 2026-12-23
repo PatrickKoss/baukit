@@ -33,7 +33,7 @@ import {
 } from './retry.js';
 import { attemptSignal } from './timeout.js';
 import { refusedAccount } from './token-account.js';
-import { askForRecovery, notifyObserver } from './unauthorized.js';
+import { askForRecovery, notifyObserver, RenewalError } from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
 const SERVICE_UNAVAILABLE_STATUS = 503;
@@ -275,9 +275,12 @@ async function handleUnauthorized(
   const recovery = await askForRecovery(
     options.onUnauthorized,
     unauthorizedContext(context, state, failure, state.replaySource !== undefined),
+    requestId,
+    () => account.hasEnded(state.request.headers.get('authorization'), options.tokenProvider),
   );
   throwIfAborted(state.request.signal, requestId);
   account.requireSame(error);
+  if (recovery instanceof RenewalError) throw recovery;
   if (recovery !== 'retry-once' || state.replaySource === undefined) {
     throw error;
   }
@@ -397,6 +400,7 @@ async function handleFailure(
     cause instanceof ApiError ||
     cause instanceof HttpError ||
     cause instanceof ApiUnavailableError ||
+    cause instanceof RenewalError ||
     isAccountChangedError(cause)
   ) {
     throw cause;
