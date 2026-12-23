@@ -315,8 +315,10 @@ cleanup() {
   trap '' HUP INT TERM
   local status=$1 running
   mapfile -t running < <(jobs -p)
-  ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
-  wait 2>/dev/null || true
+  ((${#running[@]} == 0)) || {
+    kill "${running[@]}" 2>/dev/null || true
+    wait "${running[@]}" 2>/dev/null || true
+  }
   if [[ $cluster_created == true && $artifacts_collected == false ]] && { ((status != 0)) || [[ ${BAUKIT_E2E_ALWAYS_COLLECT:-0} == 1 ]]; }; then
     artifacts_collected=true
     collect_artifacts || printf 'WARNING: artifact collection failed\n' >&2
