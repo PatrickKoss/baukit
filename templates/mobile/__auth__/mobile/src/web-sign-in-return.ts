@@ -32,8 +32,8 @@ const signInReturn = createSignInReturn({
 
 /**
  * Keeps the route of `returnTo` across the page load that ends a sign-in in the browser. Of its query
- * it keeps the parameters that `SIGN_IN_QUERY` in `routes.ts` names, and it drops the fragment. Keep
- * secrets out of these parameters and out of the path of a linkable route.
+ * it keeps the parameters that `SIGN_IN_QUERY` in `routes.ts` names, and it drops the fragment. It
+ * keeps no route that `ROUTE_STORAGE` there leaves in memory.
  */
 export function rememberSignInReturn(returnTo: unknown): void {
   if (Platform.OS === 'web') signInReturn.remember(returnTo);
