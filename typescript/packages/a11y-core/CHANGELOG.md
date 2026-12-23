@@ -6,6 +6,15 @@
 
 - `@baukit/a11y-core/native` has `KeyboardAwareView`, `keyboardAwareScrollProps` and `useKeyboardOpen`. They keep text fields and buttons of native pages, modals and dialogs above the open keyboard and scroll to the focused field.
 
+### Fixed
+
+- `useFocusTrap` and `useOverlayA11y` bring focus back into the topmost open overlay when it falls to
+  the document body, for example because a save button disables itself during a request or a new
+  `key` replaces it. Before, Escape and Tab did nothing there. Focus returns to the same element once
+  it is enabled again. Until then the container holds it, and a container without a `tabindex` gets
+  `tabindex="-1"`.
+- `useRovingMenu` moves focus off a removed item before the overlay around it reacts.
+
 ## 0.51.4
 
 ### Patch Changes
