@@ -12,6 +12,7 @@
 
 ### Added
 
+- `subscribeAccountState(client, listener)` and the type `AccountState` give the session and the reason of its end as one state, which never holds both. A client needs `session`, `subscribe` and `subscribeSessionExpired`.
 - `@baukit/auth-native/server-profile` with `ServerProfileConfirmation`, `ServerProfileSession` and `forgetConfirmation`. It opens the last confirmed profile while the server cannot answer.
 - `new ClerkNativeClient({ storage, storageKey })` keeps the session for a start without network, and `loadFailed(cause)` reports a failed load of the SDK. Without the argument the client saves nothing.
 - `NativeOidcClient.signIn({ entry: 'register' })` opens the provider's registration form with `prompt=create`. `AuthorizationRequest.prompt` is `'login' | 'create'`, and the Expo browser flow sends it as given.

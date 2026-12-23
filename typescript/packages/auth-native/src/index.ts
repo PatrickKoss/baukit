@@ -29,6 +29,7 @@ export {
 export type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 export * from '@baukit/api-runtime/oidc-error';
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
+export { subscribeAccountState, type AccountState } from './account-state.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
 import { withinStartWait, withProviderDeadline } from './provider-deadline.js';

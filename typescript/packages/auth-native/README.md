@@ -42,7 +42,13 @@ const cancel = scheduleTokenRenewal({
 });
 ```
 
-`subscribeSessionExpired()` reports `refresh_rejected`, `refresh_unavailable`, or `profile_erased`. On a backend 401 with code `profile_erased`, call `clearSession({ reason: 'profile_erased' })`. It clears the local session and emits the reason once per call. Add `erased` with the profile and account of the refused request, and the event carries it to the code that erases local data. Plain `clearSession()` emits nothing. OIDC persists a force-login marker under `storageKeyPrefix`, so the next `signIn()` requests `prompt=login` even after a reload. A failed or cancelled login keeps the marker; a successful sign-in removes it. Fresh authentication gives the provider a new `auth_time` for profile re-onboarding.
+`subscribeSessionExpired()` reports `refresh_rejected`, `refresh_unavailable`, or `profile_erased`. On a backend 401 with code `profile_erased`, call `clearSession({ reason: 'profile_erased' })`. It clears the local session and emits the reason once per call. Add `erased` with the profile and account of the refused request, and the event carries it to the code that erases local data. The listener runs before the saved session is deleted, and it runs also when that deletion fails. Plain `clearSession()` emits nothing. OIDC persists a force-login marker under `storageKeyPrefix`, so the next `signIn()` requests `prompt=login` even after a reload. A failed or cancelled login keeps the marker; a successful sign-in removes it. Fresh authentication gives the provider a new `auth_time` for profile re-onboarding.
+
+`subscribeAccountState(client, listener)` joins `session()`, `subscribe()` and `subscribeSessionExpired()` of any sign-in client. The listener gets the whole `AccountState` at once and after every change: `{ session }`, `{ ended }` with the expiry event, or `{}`. A state never holds both, so an app that stores it cannot show "session expired" beside a session. The end stays until the next session. Clear it in the app when a sign-in starts.
+
+```ts
+const unsubscribe = subscribeAccountState(auth, setAccount);
+```
 
 `signOut()` deletes the local session before provider interaction. When secure storage fails, it rejects and the account stays signed in, because the stored refresh token would sign it in again after a restart. An account that signed in meanwhile stays instead. It then attempts the discovered end-session endpoint. A missing, cancelled, or failing provider logout persists a fail-safe flag so the next `signIn()` includes `prompt=login`; that flag is removed only after provider logout or a later successful sign-in. Corrupt secure-storage state, including sessions without `issuedAt`, is deleted and treated as signed out.
 
