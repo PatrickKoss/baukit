@@ -4,6 +4,7 @@
 
 - `data-inventory.toml` takes `[reports.<name>]` for data an app sends that ends in no table, and the store purpose `diagnostics`. `baukit compliance render` writes each report into the iOS privacy manifest, the Play answers and the record of processing. `baukit check data-inventory` fails when an app uses the baukit telemetry client without an entry.
 - `baukit doctor` also compares the local API port in `mobile/src/api-base-url.ts` of a mobile app without sign-in. The address of the API moved there from `mobile/src/api.ts`.
+- The tools that `baukit` downloads start again when the connection drops, up to three times. Before, `curl` gave up at once on a dropped connection.
 
 ## [0.51.4] - 2026-12-23
 
