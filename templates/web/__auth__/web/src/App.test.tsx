@@ -37,6 +37,7 @@ vi.mock('./auth', () => ({
     hasSession: mocks.hasSession,
     handleCallback: mocks.handleCallback,
     hasCallback: mocks.hasCallback,
+    opensRegistration: () => false,
     subscribeSessionExpired: mocks.subscribeSessionExpired,
     providerLabel: 'local Keycloak',
     session: mocks.session,

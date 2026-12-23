@@ -11,6 +11,7 @@ const english = {
   signOutUnconfirmed:
     'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
   finishingSignIn: 'Finishing sign-in…',
+  openingRegistration: 'Opening registration…',
   signInStopped: 'Sign-in did not finish. Sign in again.',
   createAccount: 'Create account',
   signInRefusal: {
@@ -54,6 +55,7 @@ const german = {
   signOutUnconfirmed:
     'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  openingRegistration: 'Registrierung wird geöffnet…',
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   createAccount: 'Konto erstellen',
   signInRefusal: {

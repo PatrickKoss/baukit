@@ -18,6 +18,7 @@ vi.mock('./auth', () => ({
     providerLabel: 'local Keycloak',
     hasSession: () => browser.signedIn,
     hasCallback: () => browser.answer !== undefined,
+    opensRegistration: () => false,
     handleCallback: () => {
       const { answer } = browser;
       if (answer === undefined) return Promise.resolve(false);

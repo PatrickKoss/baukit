@@ -14,6 +14,8 @@ export interface SignInPort {
   readonly hasSession: () => boolean;
   /** Whether `handleCallback` finishes a sign-in, which can take over a minute. Read it before that call. */
   readonly hasCallback: () => boolean;
+  /** Whether `handleCallback` opens the registration form instead. Only while `hasCallback` is true. */
+  readonly opensRegistration: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
   /** `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both. */
   readonly signIn: (options?: Pick<LoginOptions, 'entry'>) => Promise<void>;
