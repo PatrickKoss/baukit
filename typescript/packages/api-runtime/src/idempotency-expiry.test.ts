@@ -117,16 +117,20 @@ describe('a key that runs out while its write is in doubt', () => {
 });
 
 describe('a key that the server no longer answers for', () => {
-  it('goes to the caller after one send, and the next call starts a new write', async () => {
+  it('goes to the caller once, and the next send is a new write with a new key', async () => {
     const { openStore } = device();
     const keys = openStore();
-    const send = vi.fn((_key: string) => Promise.reject(serverRefusal()));
+    const send = vi
+      .fn<(key: string) => Promise<string>>()
+      .mockRejectedValueOnce(serverRefusal())
+      .mockResolvedValueOnce('created');
 
     await expect(sendIdempotentMutation(keys, intent, send)).rejects.toSatisfy(
       isIdempotencyKeyExpired,
     );
     expect(send.mock.calls).toEqual([['key-1']]);
-    await expect(keys.keyFor(intent)).resolves.toBe('key-2');
+    await expect(sendIdempotentMutation(keys, intent, send)).resolves.toBe('created');
+    expect(send.mock.calls).toEqual([['key-1'], ['key-2']]);
   });
 });
 
