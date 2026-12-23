@@ -1,5 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { ApiError, ApiUnavailableError, HttpError, NetworkError } from '@baukit/api-runtime';
+import {
+  ApiError,
+  ApiUnavailableError,
+  HttpError,
+  MockFetch,
+  NetworkError,
+} from '@baukit/api-runtime';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 let mockSessionToken: string | undefined;
@@ -20,6 +26,7 @@ jest.mock('./auth', () => ({
 
 import { currentUser, type CurrentUser } from './api';
 import { apiSessionSubject } from './api-session';
+import { createAuthenticatedApiRuntime } from './authenticated-api';
 import { useServerProfile } from './server-profile';
 
 const readProfile = jest.mocked(currentUser);
@@ -358,6 +365,37 @@ describe('with a profile that the server confirmed earlier', () => {
     const next = await start({ token: 'token', subject: 'account-a' });
     await advance(10_000);
     expect(next.result.current.profileId).toBeUndefined();
+  });
+
+  it('keeps it when the server answers 401 and the token cannot be renewed', async () => {
+    const server = new MockFetch();
+    const api = createAuthenticatedApiRuntime({
+      auth: {
+        accessToken: (options) =>
+          options?.forceRefresh === true
+            ? Promise.reject(new Error('the sign-in service answered 503'))
+            : Promise.resolve('token'),
+        clearSession: () => undefined,
+      },
+      baseUrl: 'https://api.example.test',
+      environment: 'test',
+      fetch: server.fetch,
+    });
+    readProfile.mockReset().mockImplementation(async () => {
+      server.enqueue(new Response(null, { status: 401 }));
+      await api.fetch('/me');
+      return anna;
+    });
+    const { result, unmount } = await start({ token: 'token', subject: 'account-a' });
+    await advance(10_000);
+    expect(server.requests.length).toBeGreaterThan(1);
+    expect(result.current.profileId).toBe('profile-a');
+    await unmount();
+
+    readProfile.mockReset().mockRejectedValue(offline);
+    const next = await start({ token: 'token', subject: 'account-a' });
+    await advance(0);
+    expect(next.result.current.profileId).toBe('profile-a');
   });
 
   it.each([

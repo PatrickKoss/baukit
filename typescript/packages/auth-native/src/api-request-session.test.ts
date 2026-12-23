@@ -39,17 +39,17 @@ function app({
   refresh = renewal,
   serve = () => new Response('{}'),
   bindTo = 'confirmed profile',
+  deleteSession = () => Promise.resolve(),
 }: {
-  readonly refresh?: () => Response;
+  readonly refresh?: () => Response | Promise<Response>;
   readonly serve?: (token: string | null) => Response;
   readonly bindTo?: SubjectSource;
+  readonly deleteSession?: () => Promise<void>;
 } = {}) {
   const stored = new Map([[SESSION_KEY, JSON.stringify(storedSession)]]);
   const clock = { now: 1_000 };
-  const identityFetch: FetchPort = (url) =>
-    Promise.resolve(
-      url.endsWith('/.well-known/openid-configuration') ? Response.json(discovery) : refresh(),
-    );
+  const identityFetch: FetchPort = async (url) =>
+    url.endsWith('/.well-known/openid-configuration') ? Response.json(discovery) : refresh();
   const client = new NativeOidcClient(
     {
       issuer: ISSUER,
@@ -63,7 +63,10 @@ function app({
       storage: {
         get: (key) => Promise.resolve(stored.get(key) ?? null),
         set: (key, value) => Promise.resolve(void stored.set(key, value)),
-        delete: (key) => Promise.resolve(void stored.delete(key)),
+        delete: async (key) => {
+          await deleteSession();
+          stored.delete(key);
+        },
       },
       browser: {
         authorize: () => Promise.reject(new Error('nobody signs in here')),
@@ -124,6 +127,35 @@ it('gives the caller the 401 when the refresh token is rejected', async () => {
 
   await expect(save()).rejects.toMatchObject({ name: 'HttpError', status: UNAUTHORIZED });
   expect(client.session()).toBeUndefined();
+  expect(sent).toEqual([bearer(1)]);
+});
+
+it('gives the caller the 401 when the ended session cannot be deleted from the device', async () => {
+  const { client, restore, save } = app({
+    refresh: rejection,
+    serve: refuseFirstToken,
+    deleteSession: () => Promise.reject(new Error('locked')),
+  });
+  await restore();
+
+  await expect(save()).rejects.toMatchObject({ name: 'HttpError', status: UNAUTHORIZED });
+  expect(client.session()).toBeUndefined();
+});
+
+it.each([
+  ['answers 503', () => new Response(null, { status: 503 }), 503],
+  ['answers 429', () => new Response(null, { status: 429 }), 429],
+  ['does not answer', () => Promise.reject(new TypeError('fetch failed')), undefined],
+])('gives the caller a network failure when the sign-in service %s', async (_, refresh, status) => {
+  const { client, restore, save, sent } = app({ refresh, serve: refuseFirstToken });
+  await restore();
+
+  await expect(save()).rejects.toMatchObject({
+    name: 'NetworkError',
+    aborted: false,
+    cause: { code: 'refresh_failed', retryable: true, status },
+  });
+  expect(client.session()?.subject).toBe('account-a');
   expect(sent).toEqual([bearer(1)]);
 });
 

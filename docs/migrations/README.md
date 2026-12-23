@@ -224,6 +224,17 @@ crates and packages your product uses.
 28. Strict products: copy `scripts/gate.py`, `scripts/gate_compiler.py`, their tests and `docs/quality-gate.md`. The
     gate stops with exit code 2 when the temporary folder of the sccache server is gone. Run
     `sccache --stop-server` when no other build uses the server.
+29. Web and mobile apps with sign-in, and every client that passes `onUnauthorized` to `createApiFetch`: when the token
+    renewal fails, the call now rejects with a `NetworkError` whose `cause` is the error of the hook. Before, it rejected
+    with the 401, as if the server had refused the session.
+    - Delete code of your own that remembered such a failure to tell it from a refusal.
+    - A hook of your own that throws to say that the session is over has to return `'handled'`. The caller then gets the
+      401 as before.
+    - Search for code that reads a 401 as a temporary failure because the renewal could have failed, and remove it. A 401
+      now means a refusal wherever the hook rejects on a failed renewal, as `NativeOidcClient` does.
+    - In `mobile/src/` copy `authenticated-api.test.ts` and `server-profile.test.tsx`, in `web/src/`
+      `authenticated-api.test.ts`. They prove that a failed renewal keeps the session, and on mobile also the saved
+      profile and the local data.
 
 ## Upgrading to 0.51.4
 

@@ -93,6 +93,20 @@ export class RequestAccount {
   }
 
   /**
+   * Whether the session of a refused request is gone, because nobody or another account is signed in. A
+   * token that cannot be read says nothing.
+   */
+  async hasEnded(
+    authorization: string | null,
+    tokenProvider: TokenProvider | undefined,
+  ): Promise<boolean> {
+    const token = await currentToken(tokenProvider);
+    if (token === undefined) return false;
+    if (token === null) return authorization !== null;
+    return this.#currentSubject !== undefined && this.#match(authorization, token) === 'other';
+  }
+
+  /**
    * Throws unless a replay with `token` belongs to the account of the refused request. Without a new
    * token both subjects must be set, otherwise the 401 stays.
    */
