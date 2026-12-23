@@ -361,6 +361,7 @@ esac
         "signal.signal(name, lambda *_: sys.exit(1)); "
         "os.killpg(int(sys.argv[1]), name); time.sleep(0.2)"
     )
+    WITH_KVM = "expo_android_can_use_kvm() { true; }\n"
     WITHOUT_KVM = "expo_android_can_use_kvm() { false; }\n"
     CONTAINER_RUNS = 'until compgen -G "$EVENTS.containers/*" >/dev/null; do sleep 0.02; done\n'
     KILLED_WITH_CLIENT = CONTAINER_RUNS + 'kill -KILL "$emulator_pid" $$\n'
@@ -393,7 +394,7 @@ esac
         self.events.unlink(missing_ok=True)
         driver = (
             'set -euo pipefail\nsource "$1"\nexpo_android_init "$2" dev.baukit.conformance\n'
-            f"trap {trap} EXIT\n{before}expo_android_boot\n{after}"
+            f"trap {trap} EXIT\n{self.WITH_KVM}{before}expo_android_boot\n{after}"
         )
         return run_process(
             [
