@@ -25,6 +25,8 @@ const device = vi.hoisted(() => ({
   keyboardTop: undefined as number | undefined,
   listeners: new Map<string, Set<() => void>>(),
   layout: undefined as (() => void) | undefined,
+  frames: new Map<number, () => void>(),
+  lastFrame: 0,
 }));
 
 function flatten(style: Style): CSSProperties {
@@ -72,9 +74,26 @@ function emit(name: string): void {
   });
 }
 
-function openKeyboard(top: number): void {
+function runFrame(): void {
+  const due = [...device.frames.values()];
+  device.frames.clear();
+  act(() => {
+    for (const run of due) run();
+  });
+}
+
+function settle(): void {
+  while (device.frames.size > 0) runFrame();
+}
+
+function reportKeyboard(top: number): void {
   device.keyboardTop = top;
   emit('keyboardDidShow');
+}
+
+function openKeyboard(top: number): void {
+  reportKeyboard(top);
+  settle();
 }
 
 function closeKeyboard(): void {
@@ -87,6 +106,7 @@ function layOut(y: number, bottom: number): void {
   act(() => {
     device.layout?.();
   });
+  settle();
 }
 
 function bottomPadding(): string {
@@ -101,9 +121,19 @@ beforeEach(() => {
   device.os = 'android';
   device.keyboardTop = undefined;
   device.frame = { y: 0, height: TAB_BAR_TOP };
+  device.frames.clear();
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
+    device.lastFrame += 1;
+    device.frames.set(device.lastFrame, run);
+    return device.lastFrame;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => device.frames.delete(frame));
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('KeyboardAwareView on Android', () => {
   it('pads only the part the keyboard covers, so a tab bar below is not counted', () => {
@@ -165,13 +195,45 @@ describe('KeyboardAwareView on Android', () => {
     expect(bottomPadding()).toBe(`${String(WINDOW_BOTTOM - KEYBOARD_TOP)}px`);
   });
 
-  it('stops listening on unmount', () => {
+  it('shrinks only in a frame after content that changed with the keyboard was mounted', () => {
+    function PageWithInset() {
+      return (
+        <KeyboardAwareView testID="page">{useKeyboardOpen() ? 'open' : 'closed'}</KeyboardAwareView>
+      );
+    }
+    render(<PageWithInset />);
+
+    reportKeyboard(KEYBOARD_TOP);
+    runFrame();
+
+    expect(screen.getByTestId('page').textContent).toBe('open');
+    expect(bottomPadding()).toBe('');
+
+    runFrame();
+
+    expect(bottomPadding()).toBe(`${String(TAB_BAR_TOP - KEYBOARD_TOP)}px`);
+  });
+
+  it.each([0, 1])('stays as it is when the keyboard closes again after %i frames', (frames) => {
+    render(<KeyboardAwareView testID="page" />);
+    reportKeyboard(KEYBOARD_TOP);
+    for (let frame = 0; frame < frames; frame += 1) runFrame();
+
+    closeKeyboard();
+
+    expect(device.frames.size).toBe(0);
+    expect(bottomPadding()).toBe('');
+  });
+
+  it('stops listening and measuring on unmount', () => {
     const view = render(<KeyboardAwareView testID="page" />);
     expect(openListeners()).toBeGreaterThan(0);
+    reportKeyboard(KEYBOARD_TOP);
 
     view.unmount();
 
     expect(openListeners()).toBe(0);
+    expect(device.frames.size).toBe(0);
   });
 });
 

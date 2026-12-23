@@ -20,27 +20,44 @@ export const keyboardAwareScrollProps = {
   keyboardShouldPersistTaps: 'handled',
 } as const satisfies ScrollViewProps;
 
+function afterPendingMounts(run: () => void): () => void {
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(run);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+  };
+}
+
 /**
  * Fills its parent and keeps its children above the keyboard on Android. The
  * bottom padding is the part of this view that the keyboard covers in the
  * window, so it is zero where the window itself shrinks. While the keyboard
  * covers the view, that padding replaces `paddingBottom` from `style`.
  *
+ * The view shrinks after content that changes with the keyboard, for example
+ * through `useKeyboardOpen`, is on the screen. Android scrolls to the focused
+ * field once, when the scroll view shrinks, and would miss a later move.
+ *
  * iOS and web get a plain view. On iOS, `keyboardAwareScrollProps` does the work.
  */
 export function KeyboardAwareView({ onLayout, style, ...props }: ViewProps): ReactElement {
   const viewRef = useRef<View>(null);
+  const cancelMeasureRef = useRef<() => void>(undefined);
   const [overlap, setOverlap] = useState(0);
 
   const updateOverlap = useCallback(() => {
     if (Platform.OS !== 'android') return;
+    cancelMeasureRef.current?.();
     if (!Keyboard.isVisible()) {
       setOverlap(0);
       return;
     }
-    viewRef.current?.measureInWindow((_x, y, _width, height) => {
-      const keyboard = Keyboard.metrics();
-      setOverlap(keyboard ? Math.max(0, y + height - keyboard.screenY) : 0);
+    cancelMeasureRef.current = afterPendingMounts(() => {
+      viewRef.current?.measureInWindow((_x, y, _width, height) => {
+        const keyboard = Keyboard.metrics();
+        setOverlap(keyboard ? Math.max(0, y + height - keyboard.screenY) : 0);
+      });
     });
   }, []);
 
@@ -50,6 +67,7 @@ export function KeyboardAwareView({ onLayout, style, ...props }: ViewProps): Rea
     return () => {
       shown.remove();
       hidden.remove();
+      cancelMeasureRef.current?.();
     };
   }, [updateOverlap]);
 
