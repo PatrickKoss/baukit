@@ -151,6 +151,8 @@ spec:
     initdb:
       database: app
       owner: app
+      postInitSQL:
+        - CREATE ROLE ${product//-/_}_app NOLOGIN
   ephemeralVolumesSizeLimit:
     shm: 64Mi
     temporaryData: 256Mi
