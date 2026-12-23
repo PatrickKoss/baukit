@@ -586,6 +586,8 @@ After the bump, run the steps that release branches often miss before you start 
       the tables.
     - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
       audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+    - With TimescaleDB, check `timescaledb_information.job_stats` for failed jobs. Its policies run as the owner of the
+      table, so a table that a migration gave to a `NOLOGIN` role keeps its old rows for ever.
     - A `pg_dump` of one database holds no roles. Create the role before you restore one.
 53. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
     could swap the record under an open form, and the form saved the draft of A into B.

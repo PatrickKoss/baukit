@@ -242,6 +242,16 @@ creates, so migrations follow three rules:
 - Before handing objects in `public` to `r`, run `GRANT CREATE ON SCHEMA public TO r`. A superuser skips
   that check, the owner does not.
 
+With TimescaleDB, don't hand a hypertable to a `NOLOGIN` role. Retention and other policies run as the owner of the
+table, and TimescaleDB starts no job for a role that cannot log in. `ALTER TABLE ... OWNER TO` reports nothing, the
+job fails later. Look for failed jobs after such a migration:
+
+```sql
+SELECT job_id, hypertable_name, last_run_status, total_failures
+FROM timescaledb_information.job_stats
+WHERE total_failures > 0;
+```
+
 ## Secrets
 
 `*.enc.yaml` files ship as plaintext placeholders. Put the tenant's age recipients into
