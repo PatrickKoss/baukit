@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Platform, type TextStyle, type ViewStyle } from 'react-native';
+import { PixelRatio, Platform, type TextStyle, type ViewStyle } from 'react-native';
 import {
   getNavigationBarLineHeight,
   NAVIGATION_BAR_DIMENSIONS,
@@ -84,13 +84,18 @@ function fontWeight(typography: NavigationTypography, selected: boolean): TextSt
   return typography.activeFontWeight ?? (systemFont ? '700' : weight);
 }
 
+function lineBox(lineHeight: number | undefined): TextStyle {
+  const enlargedOnAndroid = Platform.OS === 'android' && PixelRatio.getFontScale() > 1;
+  return enlargedOnAndroid ? { includeFontPadding: false } : { lineHeight };
+}
+
 export function textStyle(theme: NavigationTheme, selected = false, bar = false): TextStyle {
   const typography = theme.typography ?? {};
   return {
     fontFamily: fontFamily(typography, selected),
     fontSize: fontSize(typography, bar),
     fontWeight: fontWeight(typography, selected),
-    lineHeight: bar ? getNavigationBarLineHeight(barMetrics(theme)) : typography.lineHeight,
+    ...lineBox(bar ? getNavigationBarLineHeight(barMetrics(theme)) : typography.lineHeight),
     letterSpacing: typography.letterSpacing,
   };
 }

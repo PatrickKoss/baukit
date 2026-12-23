@@ -6,6 +6,7 @@
 - New: `createSignInReturn` keeps a route of the app in a storage of the browser until the sign-in ends, and checks it when it stores and when it reads.
 - `startScrollHistory` saves the position of the last scroll event when the page unloads. A page that reflows while it unloads, for example after a font swap, no longer saves a position a few pixels off, also in the middle of the page where scroll anchoring moved it.
 - The open entry of the native tabs keeps `fontWeight`, 400 by default, when a font family is set without `activeFontWeight`. Android no longer shows Roboto there for a family with a single file.
+- On Android with an enlarged font size, the labels of the bar, the rail, the menus and the section picker use the line height of their font instead of `lineHeight`. Android 14 and newer enlarge the letters more than a small `lineHeight`, which cut the lower part of g, j and p. At the normal font size, on iOS and on the web nothing changes.
 
 ## 0.51.4
 
