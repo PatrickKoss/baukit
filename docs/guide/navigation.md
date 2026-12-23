@@ -57,10 +57,9 @@ also leads back to that page.
 
 With sign-in, `mobile/index.ts` is the entry of the web build. It takes the provider's `code` and `state` out of the
 address before Expo Router loads, because the router keeps the address it finds and writes it back into the history.
-Import `expo-router/entry` last there.
-A Clerk production instance puts nothing into the address. A Clerk development instance adds `__clerk_db_jwt`, which
-Clerk's SDK has to read itself while it loads, so the router can write that parameter back. It belongs to the test
-users of that instance.
+Import `expo-router/entry` last there. A Clerk production instance puts nothing into the address. A Clerk development
+instance adds `__clerk_db_jwt`, which Clerk's SDK has to read itself while it loads, so the router can write that
+parameter back when Clerk answers within a few milliseconds. It belongs to the test users of that instance.
 
 Android keeps the link that first started the app and reports it again when it creates the activity anew after the
 process ended. The config plugin `mobile/plugins/with-fresh-start-link.cjs` changes `MainActivity` so that such a start

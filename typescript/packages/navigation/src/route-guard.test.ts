@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { createRouteGuard } from './index.js';
+import { createRouteGuard, type RouteGuardOptions } from './index.js';
 
 const parseRoute = createRouteGuard([
   '/',
@@ -146,7 +146,7 @@ describe('createRouteGuard with keepQuery', () => {
   });
 
   it('accepts names only for a listed route', () => {
-    // @ts-expect-error -- the route is not in the list
-    createRouteGuard(['/budgets'], { keepQuery: { '/budget': ['budgetId'] } });
+    type NamedRoute = keyof NonNullable<RouteGuardOptions<'/budgets'>['keepQuery']>;
+    expectTypeOf<NamedRoute>().toEqualTypeOf<'/budgets'>();
   });
 });
