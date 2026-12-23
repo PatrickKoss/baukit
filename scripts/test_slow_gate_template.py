@@ -32,7 +32,9 @@ class GateTemplateTests(unittest.TestCase):
         self.assertIn("OK", result.stderr)
 
     def test_every_gate_suite_runs_here(self):
-        suites = {path.name.removesuffix(".test.py") for path in STRICT_SCRIPTS.glob("gate*.test.py")}
+        suites = {
+            path.name.removesuffix(".test.py") for path in STRICT_SCRIPTS.glob("gate*.test.py")
+        }
         run_here = {
             name.removeprefix("test_template_").removesuffix("_suite_passes")
             for name in dir(self)
