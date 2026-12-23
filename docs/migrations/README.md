@@ -222,6 +222,13 @@ crates and packages your product uses.
     - In `mobile/src/` copy `authenticated-api.test.ts` and `server-profile.test.tsx`, in `web/src/`
       `authenticated-api.test.ts`. They prove that a failed renewal keeps the session, and on mobile also the saved
       profile and the local data.
+27. Web apps: copy the template-owned `properties.ts`, `dialogs.ts` and `dialogs.test.ts` from `web/e2e/explore/`, also when
+    you took `properties.ts` for 0.51.4. In `web/e2e/qa.config.ts` add the type `QaDialogException` and the
+    optional field `dialogsThatStayOpen` of `QaConfig` from a fresh render, or the type check of `web/e2e` fails. The
+    file is yours, so no check compares it.
+    - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
+      [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
+    - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
 
 ## Upgrading to 0.51.4
 
