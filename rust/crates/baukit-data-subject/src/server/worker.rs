@@ -83,7 +83,7 @@ where
         let jobs = PostgresJobStore::new(self.store.pool.clone());
         let mut transaction = self.store.pool.begin_with(BEGIN_LENT).await?;
         if !jobs
-            .check_lease_held_in_transaction(
+            .check_lease_held_without_lock(
                 &mut transaction,
                 cancellation.lease(),
                 self.store.config.erasure.clock().now(),

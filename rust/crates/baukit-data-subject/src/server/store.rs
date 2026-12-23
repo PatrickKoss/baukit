@@ -336,13 +336,14 @@ pub fn purges(pool: &PgPool) -> Purges {
         })
 }
 
-/// Takes the job locks before the operation locks, like execution does.
+/// Takes the operation locks before the job locks, like execution does: an execution holds its
+/// operation when it completes the job, so the other order could end in a deadlock.
 async fn purge_operations(
     connection: &mut PgConnection,
     now: Timestamp,
     batch_size: u32,
 ) -> Result<u64, sqlx::Error> {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM data_subject_operations WHERE purge_after < $1 AND status <> 'pending' ORDER BY purge_after, id LIMIT $2")
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM data_subject_operations WHERE purge_after < $1 AND status <> 'pending' ORDER BY purge_after, id LIMIT $2 FOR UPDATE SKIP LOCKED")
         .bind(now.to_sqlx()).bind(i64::from(batch_size)).fetch_all(&mut *connection).await?;
     let locked_jobs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM job_outbox WHERE job_type = ANY($1) AND idempotency_key = ANY($2) ORDER BY id FOR UPDATE")
         .bind(vec![ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]).bind(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
