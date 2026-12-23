@@ -129,6 +129,56 @@ fn mobile_client_and_redirect_path_default_to_the_template_names() -> anyhow::Re
     Ok(())
 }
 
+fn realm_and_screens(extra: &str) -> anyhow::Result<[String; 3]> {
+    let options = |directory: &Path| NewOptions {
+        components: Components::from([Component::Backend, Component::Mobile, Component::Web]),
+        ..strict_auth_options(directory, "open-app")
+    };
+    let seed = tempfile::tempdir()?;
+    let seeded = generate_new(&options(seed.path()))?;
+    let manifest = fs::read_to_string(seeded.join("baukit.toml"))?;
+    let product = tempfile::tempdir()?;
+    fs::write(
+        product.path().join("baukit.toml"),
+        format!("{manifest}\n{extra}"),
+    )?;
+    let root = generate_new(&NewOptions {
+        into_existing: true,
+        ..options(product.path())
+    })?;
+    Ok([
+        fs::read_to_string(root.join("keycloak/realm.json"))?,
+        fs::read_to_string(root.join("web/src/product.ts"))?,
+        fs::read_to_string(root.join("mobile/src/product.ts"))?,
+    ])
+}
+
+#[test]
+fn open_registration_reaches_the_realm_and_the_sign_in_screens() -> anyhow::Result<()> {
+    for (extra, expected) in [("[auth]\nopen_registration = true\n", true), ("", false)] {
+        let [realm, web, mobile] = realm_and_screens(extra)?;
+        assert!(realm.contains(&format!("\"registrationAllowed\": {expected}")));
+        let constant = format!("export const SIGN_IN = {{ openRegistration: {expected} }};");
+        assert!(web.contains(&constant), "{web}");
+        assert!(mobile.contains(&constant), "{mobile}");
+    }
+    Ok(())
+}
+
+#[test]
+fn open_registration_needs_a_keycloak_realm() {
+    let error =
+        render_mobile_with_manifest_edit("closed-app", "[auth]\nopen_registration = true\n")
+            .err()
+            .map(|error| error.to_string());
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|message| message.contains("auth.open_registration")),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn unsafe_mobile_client_or_redirect_path_is_rejected() {
     for (extra, field) in [

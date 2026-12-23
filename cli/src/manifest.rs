@@ -329,6 +329,9 @@ pub struct AuthManifest {
     /// Path of the mobile app's OIDC redirect URI after `<scheme>://`; defaults to `oauth`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mobile_redirect_path: Option<String>,
+    /// Lets people create an account in the Keycloak realm and offers it on the sign-in screens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_registration: bool,
 }
 
 pub const DEFAULT_LOGIN_THEME: &str = "baukit-accessible";
@@ -380,6 +383,17 @@ impl AuthManifest {
             "auth.mobile_redirect_path `{path}` must be `/`-separated segments that start with a letter or digit and hold only letters, digits, `.`, `_` and `-`, without a leading or trailing `/`"
         );
         Ok(path)
+    }
+
+    /// # Errors
+    ///
+    /// Fails when registration is open but the accounts are not in a Keycloak realm.
+    pub fn resolved_open_registration(&self, provider: Option<AuthProvider>) -> Result<bool> {
+        anyhow::ensure!(
+            !self.open_registration || provider == Some(AuthProvider::Oidc),
+            "auth.open_registration needs the `oidc` provider; Clerk and WorkOS open registration in their dashboards"
+        );
+        Ok(self.open_registration)
     }
 }
 
