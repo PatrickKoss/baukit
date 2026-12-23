@@ -26,6 +26,9 @@ interface PartitionRegistryOptions {
 
 /** The registry entries of one namespace. Every call rejects when the storage does not answer in time. */
 export class PartitionRegistry {
+  /** Erased profiles whose partition was selected or could not be marked, by profile ID. */
+  private readonly unmarked = new Map<string, ErasedProfile>();
+
   public constructor(private readonly options: PartitionRegistryOptions) {}
 
   public entries(): ReturnType<typeof listScopedPersistenceRegistryEntries> {
@@ -80,19 +83,32 @@ export class PartitionRegistry {
 
   /** Marks and returns the partitions of the account, except those that `isKept` names. */
   public async markAccountErased(
-    { account, profileId }: ErasedProfile,
+    erased: ErasedProfile,
     isKept: (subject: string) => boolean,
   ): Promise<readonly OpenScopedPersistenceContext[]> {
+    const { account, profileId } = erased;
     const owner = await ownerOfAccount(account, this.options);
     if (owner === undefined) return [];
+    if (profileId !== undefined) this.unmarked.set(profileId, erased);
     const refused = { owner, isProfileKnown: profileId !== undefined };
-    return limited(
+    const marked = await limited(
       recordOwnerErasure({
         ...this.options,
         refused,
         isKept: (subject) => isKept(subject) || (profileId !== undefined && subject !== profileId),
       }),
     );
+    if (profileId !== undefined && !isKept(profileId)) this.unmarked.delete(profileId);
+    return marked;
+  }
+
+  /** Marks and returns the partitions that `markAccountErased` had to leave and that are closed now. */
+  public async markClosed(
+    isKept: (subject: string) => boolean,
+  ): Promise<readonly OpenScopedPersistenceContext[]> {
+    const closed = [...this.unmarked].filter(([profileId]) => !isKept(profileId));
+    const marked = closed.map(([, erased]) => this.markAccountErased(erased, isKept));
+    return (await Promise.all(marked)).flat();
   }
 
   /** Forgets a partition whose data is deleted. Returns the error that kept the marker or the entry. */

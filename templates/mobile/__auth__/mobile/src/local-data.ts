@@ -26,6 +26,7 @@ import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { PRODUCT_NAME } from './product';
+import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { eraseSuiteConnection } from './suite-connection';
 
@@ -97,7 +98,7 @@ export function AuthenticatedLocalDataProvider({
   children,
   ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
-  const localData = useSessionPersistence(localDataLifecycle, session);
+  const localData = useSessionPersistence(localDataLifecycle, { ...session, otherErasures });
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;

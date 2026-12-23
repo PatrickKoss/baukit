@@ -1,6 +1,7 @@
 import { ignoreFailure } from '@baukit/async';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 
+import type { ErasedProfileReports } from './erased-profile-reports.js';
 import { PersistenceIdentityMismatchError } from './identity-error.js';
 import type {
   ClosableScopedPersistence,
@@ -29,6 +30,11 @@ export interface PersistenceSession {
    * Without it `profile_erased` erases the last confirmed profile, whoever was signed in.
    */
   readonly erased?: ErasedProfile | undefined;
+  /**
+   * Erases profiles that are reported while another account or nobody is signed in. The session stays as
+   * it is. Keep the same object between renders.
+   */
+  readonly otherErasures?: ErasedProfileReports | undefined;
 }
 
 export interface SessionPersistence<TPersistence extends ClosableScopedPersistence> {
@@ -82,7 +88,7 @@ function eraseNamedProfile(
 /** Opens, closes and erases the profile's partition as the session changes. */
 export function useSessionPersistence<TPersistence extends ClosableScopedPersistence>(
   lifecycle: ScopedPersistenceLifecycle<TPersistence>,
-  { profileId, sessionExpiredReason, account, erased }: PersistenceSession,
+  { profileId, sessionExpiredReason, account, erased, otherErasures }: PersistenceSession,
 ): SessionPersistence<TPersistence> {
   const subscribe = useCallback(
     (listener: () => void) => lifecycle.subscribe(listener),
@@ -105,6 +111,17 @@ export function useSessionPersistence<TPersistence extends ClosableScopedPersist
       'the lifecycle state shows the failure',
     );
   }, [lifecycle, selectedProfileId, sessionExpiredReason]);
+
+  useEffect(
+    () =>
+      otherErasures?.subscribe((other) => {
+        void ignoreFailure(
+          lifecycle.handleAccountErased(other),
+          'failedErasures lists it, and the next transition tries again',
+        );
+      }),
+    [lifecycle, otherErasures],
+  );
 
   const clear = useCallback(() => lifecycle.clear(), [lifecycle]);
   const erase = useCallback(

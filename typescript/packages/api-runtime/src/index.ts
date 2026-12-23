@@ -193,17 +193,24 @@ export interface AccountBoundApiRuntimeOptions extends CommonRuntimeOptions {
   readonly sessionSubject: () => string | undefined;
   readonly onUnauthorizedExhausted?: UnauthorizedExhaustedHandler;
   readonly onProfileErased?: ProfileErasedHandler;
+  /**
+   * Runs instead of `onProfileErased` when the erased profile may not be the current one, for example
+   * after another account signed in. Delete the local data that `subject` or `refusedAccount` names, and
+   * keep the session. With a renewed token it can still be the current profile. Without a name no hook runs.
+   */
+  readonly onOtherProfileErased?: ProfileErasedHandler;
 }
 
 interface UnboundRuntimeOptions extends CommonRuntimeOptions {
   readonly onUnauthorizedExhausted?: never;
   readonly onProfileErased?: never;
+  readonly onOtherProfileErased?: never;
 }
 
 /**
- * Options shared by the standalone fetch wrapper and generated clients. `onProfileErased` and
- * `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of one account would run them
- * for the account that signed in meanwhile, so creating the runtime throws.
+ * Options shared by the standalone fetch wrapper and generated clients. `onProfileErased`,
+ * `onOtherProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of
+ * one account would run them for the account that signed in meanwhile, so creating the runtime throws.
  */
 export type ApiRuntimeOptions = AccountBoundApiRuntimeOptions | UnboundRuntimeOptions;
 
@@ -250,7 +257,7 @@ export function createApiClient<Paths extends object>(
 export function createApiFetch(options: AccountBoundApiRuntimeOptions): AccountBoundFetch;
 export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation;
 export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation {
-  requireSubjectForEndingHooks(options);
+  requireSubjectForAccountHooks(options);
   const settings = fetchSettings(options, normalizeBaseUrl(options.baseUrl));
   const fetch: FetchImplementation = (input, init) => runFetch(settings, input, init);
   return options.sessionSubject === undefined
@@ -258,9 +265,13 @@ export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation 
     : Object.assign(fetch, { accountBound: true as const });
 }
 
-function requireSubjectForEndingHooks(options: ApiRuntimeOptions): void {
+function requireSubjectForAccountHooks(options: ApiRuntimeOptions): void {
   if (options.sessionSubject !== undefined) return;
-  for (const hook of ['onProfileErased', 'onUnauthorizedExhausted'] as const) {
+  for (const hook of [
+    'onProfileErased',
+    'onOtherProfileErased',
+    'onUnauthorizedExhausted',
+  ] as const) {
     if (options[hook] !== undefined) throw new Error(`${hook} requires sessionSubject`);
   }
 }

@@ -10,6 +10,7 @@ import { apiSessionSubject } from './api-session';
 import { apiBaseUrl } from './api-base-url';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { otherErasures } from './erased-profiles';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -34,6 +35,7 @@ const api = createAuthenticatedApiRuntime({
   baseUrl: apiBaseUrl,
   environment: import.meta.env.MODE,
   cooldown: apiCooldown,
+  onOtherProfileErased: otherErasures.report,
 });
 export const apiFetch: AccountBoundFetch = Object.assign(
   trackApiAvailability(api.fetch, apiAvailability),

@@ -26,6 +26,8 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly fetch?: FetchImplementation;
   readonly cooldown?: ApiRuntimeOptions['cooldown'];
   readonly onProfileErased?: () => void | Promise<void>;
+  /** Deletes the local data of a profile that may not be signed in. It must keep the session. */
+  readonly onOtherProfileErased?: (erased: ErasedProfile) => void | Promise<void>;
   /** Confirmed profile ID. A request never goes on for another one, see `account_changed`. */
   readonly sessionSubject: () => string | undefined;
   readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
@@ -52,6 +54,8 @@ export function createAuthenticatedApiRuntime(
       });
       await options.onProfileErased?.();
     },
+    onOtherProfileErased: ({ subject, refusedAccount }) =>
+      options.onOtherProfileErased?.({ profileId: subject, account: refusedAccount }),
     onUnauthorized: async ({ canRetry }) => {
       if (!canRetry) {
         return 'handled';
