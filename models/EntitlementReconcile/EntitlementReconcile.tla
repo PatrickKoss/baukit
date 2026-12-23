@@ -8,6 +8,7 @@
 \* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `(s.tier = "free" \/ cache.tier = "free")` -> `cache.tier = "free"`
 \* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `cache = None \/ (unchanged /\ cache.tier = "free")` -> `cache = None`
 \* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `Design # "unfenced" /\ erased` -> `FALSE` with EntitlementReconcile_erasure_fixed
+\* Mutant: models/EntitlementReconcile/EntitlementReconcile.tla: `!.fresh = FALSE` -> `!.fresh = @`
 \* Synced: 30662b0e333084e98c725152777a8fd836eace66
 (* The hub moves a subject's entitlement revision and sends one event per
    revision, which can arrive late, twice and out of order. It can also have no
@@ -15,7 +16,7 @@
    Reads look at the row, ask the hub and store the answer, with any delay
    between the three. An event does the same and stores inside its receipt
    transaction. An erasure deletes the row. See README.md for the mapping to baukit-suite. *)
-EXTENDS FiniteSets, Integers, Sequences
+EXTENDS Integers, Sequences
 
 CONSTANTS
     Requests,   \* concurrent reads, in any process
@@ -30,39 +31,38 @@ CONSTANTS
     Design      \* "current":  an event deletes the row
                 \* "revision": the revision orders every answer
                 \* "unfenced": a call stores its answer after an erasure
+                \* "content":  a call takes a row that looks like the one it saw for that row
                 \* "fixed":    answers that nobody can order leave a contested row,
                 \*             and no call creates a row after an erasure
 
-ASSUME Design \in {"current", "revision", "unfenced", "fixed"}
+ASSUME Design \in {"current", "revision", "unfenced", "content", "fixed"}
 ASSUME Erasure \in BOOLEAN
 
 Tiers == {"free", "paid"}
 None == [rev |-> 0, tier |-> "none", until |-> 0]
-Idle == [step |-> "idle", event |-> 0, seen |-> None, got |-> None, at |-> 0]
-Separation == 2 * Skew + 1
+Idle == [step |-> "idle", event |-> 0, seen |-> None, fresh |-> FALSE,
+         got |-> None, at |-> 0]
 Processes == Requests \cup Deliveries
 
 VARIABLES
     hub,        \* sequence of tiers; the revision is its length
     active,     \* FALSE while the hub has no entitlements for the subject
     moves,      \* changes of the hub so far
-    ended,      \* the tick of the last change to not active
     now,
     cache,      \* the row, None when there is none
-    call,       \* process -> its event, the row it saw, the answer it holds, and
-                \* the hub's moves at that answer
+    call,       \* process -> its event, the row it saw, whether nobody wrote that row since,
+                \* the answer it holds, and the hub's moves at that answer
     applied,    \* event revisions with a receipt
     rowAt,      \* the hub's moves at the answer in the row
     newest,     \* tier -> the most moves of an answer that reached the cache
     erased      \* TRUE after the product erased the subject
 
-vars == <<hub, active, moves, ended, now, cache, call, applied, rowAt, newest, erased>>
+vars == <<hub, active, moves, now, cache, call, applied, rowAt, newest, erased>>
 
 Init ==
     /\ hub \in {<<t>> : t \in Tiers}
     /\ active \in BOOLEAN
     /\ moves = 1
-    /\ ended = IF active THEN -Separation ELSE 0
     /\ now = 0
     /\ cache = None
     /\ call = [p \in Processes |-> Idle]
@@ -82,68 +82,65 @@ Clocks == {t \in (now - Skew)..(now + Skew) : t >= 0}
 Answer(clock, seen, r) ==
     IF active
     THEN [rev |-> Len(hub), tier |-> hub[Len(hub)], until |-> now + TicketLife]
-    ELSE LET expires == clock + FreeLife
-         IN [rev |-> Max(r, IF seen.tier = "paid" THEN seen.rev + 1 ELSE seen.rev),
-             tier |-> "free",
-             until |-> IF seen.tier = "free" /\ seen.until \in expires..(expires + FreeLife)
-                       THEN seen.until + 1 ELSE expires]
+    ELSE [rev |-> Max(r, IF seen.tier = "paid" THEN seen.rev + 1 ELSE seen.rev),
+          tier |-> "free", until |-> clock + FreeLife]
 
-\* A row that no call in flight has seen.
-Contested(rev) ==
-    LET taken == {call[p].seen : p \in Processes} \cup {cache}
-        until == CHOOSE u \in -(2 * Cardinality(Processes) + 2)..-1 :
-            /\ \A s \in taken : s.until # u
-            /\ \A v \in (u + 1)..-1 : \E s \in taken : s.until = v
-    IN [rev |-> rev, tier |-> "free", until |-> until]
+\* A row that is expired for every clock.
+Contested(rev) == [rev |-> rev, tier |-> "free", until |-> -1]
 
-\* The row after the answer `s` of a call that saw `seen`.
-Merge(s, seen) ==
-    LET unchanged == seen = cache
-        newer ==
+Unchanged(p) == IF Design = "content" THEN call[p].seen = cache ELSE call[p].fresh
+
+\* What the answer `s` of a call that saw `seen` writes. None leaves the row as it is.
+Merge(s, seen, unchanged) ==
+    LET newer ==
             \/ cache.rev < s.rev
             \/ cache.rev = s.rev /\ cache.until < s.until
         repeats == seen.tier = "free" /\ s.tier = "free" /\ s.rev = seen.rev
     IN  IF cache = None \/ (unchanged /\ cache.tier = "free") THEN s
-        ELSE IF Design = "revision" THEN (IF newer /\ ~repeats THEN s ELSE cache)
+        ELSE IF Design = "revision" THEN (IF newer /\ ~repeats THEN s ELSE None)
         ELSE IF newer /\ (unchanged \/ s.tier = cache.tier) THEN s
         ELSE IF ~unchanged /\ (s.tier = "free" \/ cache.tier = "free")
         THEN Contested(Max(cache.rev, s.rev))
-        ELSE cache
+        ELSE None
 
+\* The calls after the row was written or deleted.
+Overtaken ==
+    [p \in Processes |-> IF call[p] = Idle THEN Idle ELSE [call[p] EXCEPT !.fresh = FALSE]]
+
+Done(p) == [call EXCEPT ![p] = Idle]
+
+\* Ends the call of `p` with its answer in the cache.
 Write(p) ==
     LET got == call[p].got
-        row == Merge(got, call[p].seen)
+        merged == Merge(got, call[p].seen, Unchanged(p))
+        row == IF merged = None THEN cache ELSE merged
         refused == Design # "unfenced" /\ erased /\ cache = None
-    IN  IF refused THEN UNCHANGED <<cache, rowAt, newest>>
+    IN  IF refused THEN call' = Done(p) /\ UNCHANGED <<cache, rowAt, newest>>
         ELSE /\ cache' = row
+             /\ call' = IF merged = None THEN Done(p) ELSE [Overtaken EXCEPT ![p] = Idle]
              /\ rowAt' = IF row # got THEN rowAt
                          ELSE IF row = cache THEN Max(rowAt, call[p].at)
                          ELSE call[p].at
              /\ newest' = [newest EXCEPT ![got.tier] = Max(@, call[p].at)]
 
 HubChange(t) ==
-    /\ active
     /\ Len(hub) < MaxRev
     /\ moves < MaxMoves
     /\ hub' = Append(hub, t)
     /\ moves' = moves + 1
-    /\ UNCHANGED <<active, ended, now, cache, call, applied, rowAt, newest, erased>>
+    /\ UNCHANGED <<active, now, cache, call, applied, rowAt, newest, erased>>
 
 \* The hub stops or starts to have entitlements for the subject.
-Toggle ==
+Activity ==
     /\ moves < MaxMoves
     /\ active' = ~active
-    /\ ended' = IF active THEN now ELSE ended
     /\ moves' = moves + 1
     /\ UNCHANGED <<hub, now, cache, call, applied, rowAt, newest, erased>>
-
-\* The hub does not stop twice within the distance of two clocks: README.md, Limits.
-Activity == (active => now >= ended + Separation) /\ Toggle
 
 Tick ==
     /\ now < MaxTime
     /\ now' = now + 1
-    /\ UNCHANGED <<hub, active, moves, ended, cache, call, applied, rowAt, newest, erased>>
+    /\ UNCHANGED <<hub, active, moves, cache, call, applied, rowAt, newest, erased>>
 
 \* The answers that reached the cache before are gone with the row.
 Erase ==
@@ -153,7 +150,8 @@ Erase ==
     /\ cache' = None
     /\ rowAt' = 0
     /\ newest' = [t \in Tiers |-> 0]
-    /\ UNCHANGED <<hub, active, moves, ended, now, call, applied>>
+    /\ call' = Overtaken
+    /\ UNCHANGED <<hub, active, moves, now, applied>>
 
 \* A read that finds a live row answers from it.
 CachedRead(q) ==
@@ -161,14 +159,15 @@ CachedRead(q) ==
     /\ Live
     /\ UNCHANGED vars
 
-Unmoved == UNCHANGED <<hub, active, moves, ended, now, erased>>
+Unmoved == UNCHANGED <<hub, active, moves, now, erased>>
 Unstored == UNCHANGED <<cache, applied, rowAt, newest>>
 
 \* A call looks at the row. Reads of the account plan do so with a live row too.
 \* trace: not observed (Pull and Prepare log both halves of a pull as one line)
 Look(p, r) ==
     /\ call[p] = Idle
-    /\ call' = [call EXCEPT ![p] = [Idle EXCEPT !.step = "saw", !.event = r, !.seen = cache]]
+    /\ call' = [call EXCEPT ![p] = [Idle EXCEPT !.step = "saw", !.event = r,
+                                             !.seen = cache, !.fresh = TRUE]]
     /\ Unmoved /\ Unstored
 
 \* Then it gets the hub's answer.
@@ -183,7 +182,7 @@ Ask(p, clock) ==
 LookAndAsk(p, r, clock) ==
     /\ call[p] = Idle
     /\ call' = [call EXCEPT ![p] = [step |-> "got", event |-> r, seen |-> cache,
-                                    got |-> Answer(clock, cache, r), at |-> moves]]
+                                    fresh |-> TRUE, got |-> Answer(clock, cache, r), at |-> moves]]
     /\ Unmoved /\ Unstored
 
 Pull(q, clock) == ~Live /\ LookAndAsk(q, 0, clock)
@@ -191,7 +190,6 @@ Pull(q, clock) == ~Live /\ LookAndAsk(q, 0, clock)
 Store(q) ==
     /\ call[q].step = "got"
     /\ Write(q)
-    /\ call' = [call EXCEPT ![q] = Idle]
     /\ UNCHANGED applied
     /\ Unmoved
 
@@ -216,10 +214,10 @@ Apply(d, r) ==
     /\ r \in 1..Len(hub)
     /\ Design # "current" => call[d].step = "got" /\ r = call[d].event
     /\ applied' = applied \cup {r}
-    /\ IF r \in applied THEN UNCHANGED <<cache, rowAt, newest>>
-       ELSE IF Design = "current" THEN cache' = None /\ UNCHANGED <<rowAt, newest>>
+    /\ IF r \in applied THEN call' = Done(d) /\ UNCHANGED <<cache, rowAt, newest>>
+       ELSE IF Design = "current"
+       THEN cache' = None /\ call' = [Overtaken EXCEPT ![d] = Idle] /\ UNCHANGED <<rowAt, newest>>
        ELSE Write(d)
-    /\ call' = [call EXCEPT ![d] = Idle]
     /\ Unmoved
 
 \* An event that arrives again after its receipt changes nothing.
@@ -261,14 +259,15 @@ NoEndedPlan ==
 \* free life, after which a read asks the hub.
 NoHiddenPurchase ==
     Live /\ cache.tier = "free" /\ rowAt < newest["paid"] =>
-        cache.until <= now + 2 * FreeLife + Skew
+        cache.until <= now + Skew + FreeLife
 
 \* A paid answer to a call that saw the present row becomes the row, or finds
 \* the same plan there. Otherwise a person who bought a plan stays without it.
 PurchaseReachesRow ==
     \A p \in Processes :
-        call[p].step = "got" /\ call[p].got.tier = "paid" /\ call[p].seen = cache =>
-            LET row == Merge(call[p].got, cache)
+        call[p].step = "got" /\ call[p].got.tier = "paid" /\ call[p].fresh =>
+            LET merged == Merge(call[p].got, call[p].seen, TRUE)
+                row == IF merged = None THEN cache ELSE merged
             IN  row.tier = "paid" /\ row.rev = call[p].got.rev
 
 NoRowAfterErasure == erased => cache = None

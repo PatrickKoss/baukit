@@ -1,4 +1,4 @@
-use super::cache::{Origin, contested_valid_until};
+use super::cache::{CONTESTED_VALID_UNTIL, Origin};
 use super::inbox_trace::pre_read_outcome;
 use super::*;
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
@@ -189,6 +189,9 @@ fn receipt_outcome(previous: &[u8], body_hash: &[u8]) -> Result<ReceiptOutcome, 
 /// Inside [`baukit_erasure::with_write_fence`] a store passes the erasure fence, and it never
 /// waits for the subject lock. When the fence refuses the session or another write holds the lock,
 /// the store updates the row of the subject if there is one and creates none.
+///
+/// The version of a row is its `xmin`, the transaction that wrote it. Reading a system column needs
+/// `SELECT` on the whole table, so grant the login that, not single columns.
 #[derive(Clone)]
 pub struct PostgresEntitlementCache {
     pool: PgPool,
@@ -239,14 +242,13 @@ impl PostgresEntitlementCache {
     ) -> Result<(), PlatformError> {
         Self::write(Self::statements().0, origin, snapshot, connection).await
     }
-    /// The upsert and the update that follow `EntitlementSnapshot::merged`. `$8` to `$12` are the
-    /// row that the pull began with, `$13` says that there was a pull, `$14` that the snapshot is
-    /// free, and `$15` is the `valid_until` of a contested row.
+    /// The upsert and the update that follow `StoredEntitlement::merged`. `$8` is the version of
+    /// the row that the pull began with, `$9` says that there was a pull, `$10` that the
+    /// snapshot is free, and `$11` is the `valid_until` of a contested row.
     const fn statements() -> (&'static str, &'static str) {
         macro_rules! unchanged {
             () => {
-                "(cached.tier, cached.features, cached.revision, cached.valid_until, cached.grace_until) \
-                 IS NOT DISTINCT FROM ($8::text, $9::jsonb, $10::bigint, $11::bigint, $12::bigint)"
+                "(cached.xmin::text IS NOT DISTINCT FROM $8::text)"
             };
         }
         macro_rules! cached_free {
@@ -264,11 +266,11 @@ impl PostgresEntitlementCache {
                     ") \
                      OR ((cached.revision < $5 \
                           OR (cached.revision = $5 AND cached.valid_until < $6)) \
-                         AND (NOT $13 OR ",
+                         AND (NOT $9 OR ",
                     unchanged!(),
                     " OR ",
                     cached_free!(),
-                    " = $14)))"
+                    " = $10)))"
                 )
             };
         }
@@ -279,7 +281,7 @@ impl PostgresEntitlementCache {
                      SELECT $3::text, $4::jsonb, $5::bigint, $6::bigint, $7::bigint WHERE ",
                     replaces!(),
                     " UNION ALL \
-                     SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $15::bigint, NULL \
+                     SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $11::bigint, NULL \
                      WHERE NOT ",
                     replaces!(),
                     "), updated_at = now() WHERE ",
@@ -291,11 +293,11 @@ impl PostgresEntitlementCache {
                 concat!(
                     "(",
                     replaces!(),
-                    " OR ($13 AND NOT ",
+                    " OR ($9 AND NOT ",
                     unchanged!(),
                     " AND (",
                     cached_free!(),
-                    " OR $14)))"
+                    " OR $10)))"
                 )
             };
         }
@@ -323,27 +325,23 @@ impl PostgresEntitlementCache {
         connection: &mut PgConnection,
     ) -> Result<(), PlatformError> {
         snapshot.validate()?;
-        let seen = match origin {
-            Origin::Direct => None,
-            Origin::Pull(seen) => seen,
+        let (pulled, seen) = match origin {
+            Origin::Direct => (false, None),
+            Origin::Pull(seen) => (true, seen.map(RowVersion::token)),
         };
-        let revision = |revision| i64::try_from(revision).map_err(|_| PlatformError::Invalid);
+        let revision = i64::try_from(snapshot.revision).map_err(|_| PlatformError::Invalid)?;
         sqlx::query(statement)
             .bind(&snapshot.subject)
             .bind(&snapshot.product_id)
             .bind(&snapshot.tier)
             .bind(sqlx::types::Json(&snapshot.features))
-            .bind(revision(snapshot.revision)?)
+            .bind(revision)
             .bind(snapshot.valid_until)
             .bind(snapshot.grace_until)
-            .bind(seen.map(|seen| &seen.tier))
-            .bind(seen.map(|seen| sqlx::types::Json(&seen.features)))
-            .bind(seen.map(|seen| revision(seen.revision)).transpose()?)
-            .bind(seen.map(|seen| seen.valid_until))
-            .bind(seen.and_then(|seen| seen.grace_until))
-            .bind(matches!(origin, Origin::Pull(_)))
+            .bind(seen)
+            .bind(pulled)
             .bind(snapshot.is_free())
-            .bind(contested_valid_until())
+            .bind(CONTESTED_VALID_UNTIL)
             .execute(connection)
             .await
             .map_err(|error| storage(&error))?;
@@ -433,6 +431,12 @@ struct SnapshotRow {
     valid_until: i64,
     grace_until: Option<i64>,
 }
+#[derive(sqlx::FromRow)]
+struct VersionedRow {
+    #[sqlx(flatten)]
+    row: SnapshotRow,
+    version: String,
+}
 impl SnapshotRow {
     fn into_snapshot(self) -> Result<EntitlementSnapshot, PlatformError> {
         Ok(EntitlementSnapshot {
@@ -457,14 +461,20 @@ impl EntitlementCache for PostgresEntitlementCache {
             .bind(subject).bind(product_id).bind(now).fetch_optional(&self.pool).await.map_err(|error| storage(&error))?;
         row.map(SnapshotRow::into_snapshot).transpose()
     }
-    async fn retained(
+    async fn stored(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
-        let row: Option<SnapshotRow> = sqlx::query_as("SELECT subject,product_id,tier,features,revision,valid_until,grace_until FROM platform_entitlement_cache WHERE subject=$1 AND product_id=$2")
+    ) -> Result<Option<StoredEntitlement>, PlatformError> {
+        let row: Option<VersionedRow> = sqlx::query_as("SELECT subject,product_id,tier,features,revision,valid_until,grace_until,xmin::text AS version FROM platform_entitlement_cache WHERE subject=$1 AND product_id=$2")
             .bind(subject).bind(product_id).fetch_optional(&self.pool).await.map_err(|error| storage(&error))?;
-        row.map(SnapshotRow::into_snapshot).transpose()
+        row.map(|VersionedRow { row, version }| {
+            Ok(StoredEntitlement {
+                snapshot: row.into_snapshot()?,
+                version: RowVersion::from_token(version),
+            })
+        })
+        .transpose()
     }
     async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError> {
         let revision: Option<i64> = sqlx::query_scalar(
@@ -496,10 +506,10 @@ impl EntitlementCache for PostgresEntitlementCache {
     }
     async fn store_after(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
     ) -> Result<(), PlatformError> {
-        self.store_from(Origin::Pull(seen), snapshot).await
+        self.store_from(Origin::pull(seen), snapshot).await
     }
     async fn store_in_context(
         &self,
@@ -511,11 +521,11 @@ impl EntitlementCache for PostgresEntitlementCache {
     }
     async fn store_after_in_context(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
         context: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
-        self.store_from_in_context(Origin::Pull(seen), snapshot, context)
+        self.store_from_in_context(Origin::pull(seen), snapshot, context)
             .await
     }
 }

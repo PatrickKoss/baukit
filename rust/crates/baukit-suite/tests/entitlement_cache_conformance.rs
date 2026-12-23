@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use baukit_suite::platform::*;
 use baukit_test::{assert_entitlement_cache_conformance, check_entitlement_cache_conformance};
 
@@ -40,12 +38,12 @@ impl EntitlementCache for DefaultMethods {
     ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
         self.0.get(subject, product_id, now).await
     }
-    async fn retained(
+    async fn stored(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
-        self.0.retained(subject, product_id).await
+    ) -> Result<Option<StoredEntitlement>, PlatformError> {
+        self.0.stored(subject, product_id).await
     }
     async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError> {
         self.0.revision(subject, product_id).await
@@ -83,34 +81,32 @@ async fn a_cache_with_the_default_methods_fails_the_check() {
     );
 }
 
-/// Orders by revision, except that an answer replaces the free row its pull began with.
-#[derive(Default)]
-struct RevisionOrder(tokio::sync::Mutex<BTreeMap<(String, String), EntitlementSnapshot>>);
-impl EntitlementCache for RevisionOrder {
+/// Calls a row unchanged when `unchanged` says so about the row that the pull began with and the
+/// present one, and otherwise follows the memory cache. With `by_revision` the revision orders every
+/// answer to a pull that began with another row.
+struct Comparing {
+    rows: InMemoryEntitlementCache,
+    unchanged: fn(&StoredEntitlement, &StoredEntitlement) -> bool,
+    by_revision: bool,
+}
+impl EntitlementCache for Comparing {
     async fn get(
         &self,
         subject: &str,
         product_id: &str,
         now: i64,
     ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
-        let row = self.retained(subject, product_id).await?;
-        Ok(row.filter(|row| now < row.valid_until))
+        self.rows.get(subject, product_id, now).await
     }
-    async fn retained(
+    async fn stored(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
-        let rows = self.0.lock().await;
-        Ok(rows.get(&(subject.into(), product_id.into())).cloned())
+    ) -> Result<Option<StoredEntitlement>, PlatformError> {
+        self.rows.stored(subject, product_id).await
     }
     async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError> {
-        let row = self.retained(subject, product_id).await?;
-        Ok(row.map_or(0, |row| row.revision))
-    }
-    async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
-        self.0.lock().await.retain(|(owner, _), _| owner != subject);
-        Ok(())
+        self.rows.revision(subject, product_id).await
     }
     async fn require_revision(
         &self,
@@ -118,51 +114,37 @@ impl EntitlementCache for RevisionOrder {
         product_id: &str,
         revision: u64,
     ) -> Result<(), PlatformError> {
-        let expired = EntitlementSnapshot {
-            subject: subject.into(),
-            product_id: product_id.into(),
-            tier: "free".into(),
-            features: Vec::new(),
-            revision,
-            valid_until: 0,
-            grace_until: None,
-        };
-        let mut rows = self.0.lock().await;
-        let row = rows
-            .entry((subject.into(), product_id.into()))
-            .or_insert_with(|| expired.clone());
-        if row.revision < revision {
-            *row = expired;
-        }
-        Ok(())
+        self.rows
+            .require_revision(subject, product_id, revision)
+            .await
+    }
+    async fn forget(&self, subject: &str) -> Result<(), PlatformError> {
+        self.rows.forget(subject).await
     }
     async fn store(&self, snapshot: &EntitlementSnapshot) -> Result<(), PlatformError> {
-        self.store_after(None, snapshot).await
+        self.rows.store(snapshot).await
     }
     async fn store_after(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
     ) -> Result<(), PlatformError> {
-        let is_free = |row: &EntitlementSnapshot| row.tier == "free" && row.features.is_empty();
-        let seen = seen.filter(|seen| is_free(seen));
-        let repeats =
-            seen.is_some_and(|seen| is_free(snapshot) && seen.revision == snapshot.revision);
-        let mut rows = self.0.lock().await;
-        let key = (snapshot.subject.clone(), snapshot.product_id.clone());
-        if rows.get(&key).is_none_or(|stored| {
-            seen == Some(stored)
-                || !repeats
-                    && (stored.revision, stored.valid_until)
-                        < (snapshot.revision, snapshot.valid_until)
-        }) {
-            rows.insert(key, snapshot.clone());
+        let row = self
+            .rows
+            .stored(&snapshot.subject, &snapshot.product_id)
+            .await?;
+        let unchanged = seen
+            .zip(row.as_ref())
+            .is_some_and(|(seen, row)| (self.unchanged)(seen, row));
+        if self.by_revision && !unchanged {
+            return self.rows.store(snapshot).await;
         }
-        Ok(())
+        let seen = if unchanged { row.as_ref() } else { None };
+        self.rows.store_after(seen, snapshot).await
     }
     async fn store_after_in_context(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
         _: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
@@ -170,21 +152,50 @@ impl EntitlementCache for RevisionOrder {
     }
 }
 
+async fn failed_scenario(
+    unchanged: fn(&StoredEntitlement, &StoredEntitlement) -> bool,
+    by_revision: bool,
+) -> Option<&'static str> {
+    let cache = Comparing {
+        rows: InMemoryEntitlementCache::default(),
+        unchanged,
+        by_revision,
+    };
+    check_entitlement_cache_conformance(&cache, &mut EventContext::detached(), SUBJECT, PRODUCT)
+        .await
+        .err()
+        .map(|error| error.scenario)
+}
+
+#[tokio::test]
+async fn only_the_version_says_whether_a_row_is_unchanged() {
+    assert_eq!(
+        failed_scenario(|seen, row| seen.version == row.version, false).await,
+        None
+    );
+    assert_eq!(
+        failed_scenario(|seen, row| seen.snapshot == row.snapshot, false).await,
+        Some("late free answer after a purchase")
+    );
+    let by_content_except_contested = |seen: &StoredEntitlement, row: &StoredEntitlement| {
+        let contested = row.snapshot.valid_until < 0;
+        seen.version == row.version || !contested && seen.snapshot == row.snapshot
+    };
+    assert_eq!(
+        failed_scenario(by_content_except_contested, false).await,
+        Some("the row of the pull returns after a contested row")
+    );
+}
+
 #[tokio::test]
 async fn a_cache_that_only_orders_by_revision_fails_the_check() {
-    let error = check_entitlement_cache_conformance(
-        &RevisionOrder::default(),
-        &mut EventContext::detached(),
-        SUBJECT,
-        PRODUCT,
-    )
-    .await
-    .expect_err("a revision does not order a free answer");
-    assert_eq!(error.scenario, "late free answer after a purchase");
+    assert_eq!(
+        failed_scenario(|seen, row| seen.version == row.version, true).await,
+        Some("late free answer after a purchase")
+    );
 }
 
 /// Random pulls that began with any row the cache held before leave both caches with the same row.
-/// The rows of two contested caches differ only in their random `valid_until`.
 #[cfg(feature = "postgres")]
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
@@ -198,12 +209,7 @@ async fn memory_and_postgres_agree_on_the_order_of_pulls() -> TestResult {
     let pull = (0..4_u64, 1..4_i64, proptest::bool::ANY, 0..4_usize);
     let strategy = proptest::collection::vec(pull, 1..16);
     let mut runner = proptest::test_runner::TestRunner::deterministic();
-    let comparable = |row: Option<EntitlementSnapshot>| {
-        row.map(|row| EntitlementSnapshot {
-            valid_until: row.valid_until.max(-1),
-            ..row
-        })
-    };
+    let snapshot = |row: &Option<StoredEntitlement>| row.clone().map(|row| row.snapshot);
     let mut contested = 0;
     for case in 0..CASES {
         let subject = format!("{SUBJECT}-{case}");
@@ -228,11 +234,15 @@ async fn memory_and_postgres_agree_on_the_order_of_pulls() -> TestResult {
             memory.store_after(in_memory.as_ref(), &answer).await?;
             postgres.store_after(in_postgres.as_ref(), &answer).await?;
             let row = (
-                memory.retained(&subject, PRODUCT).await?,
-                postgres.retained(&subject, PRODUCT).await?,
+                memory.stored(&subject, PRODUCT).await?,
+                postgres.stored(&subject, PRODUCT).await?,
             );
-            assert_eq!(comparable(row.0.clone()), comparable(row.1.clone()));
-            contested += usize::from(row.0.as_ref().is_some_and(|row| row.valid_until < 0));
+            assert_eq!(snapshot(&row.0), snapshot(&row.1));
+            contested += usize::from(
+                row.0
+                    .as_ref()
+                    .is_some_and(|row| row.snapshot.valid_until < 0),
+            );
             rows.push(row);
         }
     }

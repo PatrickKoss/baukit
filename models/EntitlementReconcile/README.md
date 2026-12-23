@@ -14,11 +14,12 @@ subject while a pull is under way.
 | `active`, `Activity` | whether the hub has entitlements for the subject, or answers `NoEntitlements` |
 | `cache` | the row in `PostgresEntitlementCache` (`postgres.rs`) or `InMemoryEntitlementCache` (`memory.rs`) |
 | `CachedRead`, `Pull`, `Store` | `Entitlements::read`: answer from a live row, or pull and store |
-| `Look`, `Ask` | the two halves of a pull: `retained`, then the hub's answer. `HubAccountPlan::refresh` does both with a live row too |
+| `Look`, `Ask` | the two halves of a pull: `stored`, then the hub's answer. `HubAccountPlan::refresh` does both with a live row too |
 | `Answer` | `pull_checked` and `EntitlementSnapshot::no_entitlements` |
 | `Abandon` | the read stored nothing: the pull failed, or no row exists and the erasure fence refused one or its lock was taken |
-| `Merge` | `EntitlementSnapshot::merged`, and the statements in `postgres.rs` |
-| `Contested` | the row that two answers leave when nobody can order them: free, with a random negative `valid_until` |
+| `fresh` in `call` | whether the row still has the `RowVersion` that the pull began with |
+| `Merge` | `StoredEntitlement::merged`, and the statements in `postgres.rs` |
+| `Contested` | the row that two answers leave when nobody can order them: free, with the `valid_until` -1 |
 | `Erase` | the erasure fences the subject and calls `forget_in_transaction` |
 | `erased` in `Write` | `with_erasure_fence`: no row for an erased subject, from a read or from an event |
 | `Prepare` | `EntitlementEventHandler::prepare` pulls before the receipt transaction opens |
@@ -32,14 +33,17 @@ subject while a pull is under way.
 - `NoRevokedGrant`: a read does not answer "paid" from a row older than an applied event that took the
   tier away.
 - `NoEndedPlan`: a read does not answer "paid" from a row older than a free answer that reached the cache.
-- `NoHiddenPurchase`: a free row older than a paid answer that reached the cache lives no longer than two free
-  lives and the clock skew. Then a read asks the hub.
+- `NoHiddenPurchase`: a free row older than a paid answer that reached the cache lives no longer than one free
+  life and the clock skew. Then a read asks the hub.
 - `PurchaseReachesRow`: a paid answer to a call that saw the present row becomes the row, also when the free row
   has a higher revision.
 - `NoRowAfterErasure`: an erased subject has no row.
 
-`rowAt` and `newest` record when the hub gave an answer. When it repeats the answer in the row, the later one counts. The code does not have them, and no action reads
-them.
+`rowAt` and `newest` record when the hub gave an answer. When it repeats the answer in the row, the later one counts. The
+code does not have them, and no action reads them.
+
+The hub can change the tier while it has no entitlements for the subject. The two are separate states in the
+hub, so `HubChange` does not look at `active`.
 
 ## Configs
 
@@ -49,6 +53,7 @@ them.
 | `EntitlementReconcile_events_fixed.cfg` | pass. One read and two receivers |
 | `EntitlementReconcile_current.cfg` | violation: the event deletes the row instead of storing the entitlement |
 | `EntitlementReconcile_revision_current.cfg` | violation of `NoEndedPlan`: the revision orders every answer |
+| `EntitlementReconcile_content_current.cfg` | violation of `NoEndedPlan`: a call compares the content of the row, not its version |
 | `EntitlementReconcile_erasure_fixed.cfg` | pass. The product erases the subject |
 | `EntitlementReconcile_erasure_current.cfg` | violation of `NoRowAfterErasure`: a read stores without looking at the erasure |
 
@@ -62,14 +67,18 @@ account buys between the answers, looks the same to the cache. So neither wins. 
 and an answer to a pull that began with it is newer than both. No clock decides the order: a process's clock
 only sets how long a free answer lives.
 
+A row can get the same content again, for example when the hub says "no entitlements" twice in one second with a
+purchase between them. A pull that began with the first row and got "paid" would take the second one for its
+own and store over the newer free answer. So every write gives the row a new version, also a write that repeats
+the content, and a pull compares the version. After an erasure there is no row and no version. A pull that began
+without a row cannot see that one came and went. The erasure fence refuses its answer.
+
 ## Limits
 
 - One subject and one product. The gap between a change and its event is outside the model: until the event
   arrives, a live row may answer with the old tier.
 - The cache of the model has `with_erasure_fence`. A person who signs in again after an erasure is outside the
   model.
-- The hub does not stop twice within the distance of two clocks. A row "no entitlements" of the second time could
-  then equal one of the first time, and a pull that began with the first one would take it for its own.
 - An answer that never reaches the cache orders nothing, for example one that the erasure fence refuses.
 - A row that outlives the hub's `validUntil` inside the grace period is not modelled.
 
@@ -88,4 +97,6 @@ after the line for every other event. The hub's free answer has no `rev`. Nothin
 | `plan_returns_behind_free_row_rejected_at_69.ndjson` | rejected at the last `Store`. The same schedule, with a cache that keeps the free row because its revision is higher |
 | `erasure_during_pull.ndjson` | accepted |
 | `erasure_during_unfenced_read_rejected_at_9.ndjson` | rejected at the held read. The same schedule, with a read that stores without looking at the erasure |
+| `returning_row.ndjson` | accepted. The free row gets its content back before a held paid answer arrives |
+| `returning_row_compared_by_content_rejected_at_12.ndjson` | rejected at the held `Store`. The same schedule, with a cache that compares the content of the row |
 | `held_paid_answer_after_free_one_rejected_at_5.ndjson` | rejected at the second `Store`, which writes the paid answer over the newer free one |

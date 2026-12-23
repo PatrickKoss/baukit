@@ -41,7 +41,9 @@ expired row at that revision, so an older answer that arrives late is not stored
 Keep receipts for at least 30 days, then prune with
 `PostgresPlatformInbox::purge_received_before(cutoff, batch)`. The purge locks the rows it
 deletes, and PostgreSQL asks for the UPDATE right for that. A runtime role without it needs
-`GRANT UPDATE (received_at) ON platform_inbound_receipts`. Custom inboxes can
+`GRANT UPDATE (received_at) ON platform_inbound_receipts`. The cache reads the system column `xmin`
+of `platform_entitlement_cache`, which needs `SELECT` on the whole table, so do not grant that
+table by column. Custom inboxes can
 construct `EventContext::detached()` or `EventContext::with_postgres(connection)`
 and must call `PlatformEventHandler::prepare` before claiming a receipt. The
 receiver passes its clock through the additive `prepare_at(event, now)` hook;

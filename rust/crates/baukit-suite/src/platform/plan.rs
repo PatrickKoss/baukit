@@ -535,12 +535,12 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
     async fn free(
         &self,
         suite_subject: &str,
-        seen: Option<EntitlementSnapshot>,
+        seen: Option<StoredEntitlement>,
     ) -> Result<AccountEntitlement, PlanError> {
         let snapshot = EntitlementSnapshot::no_entitlements(
             suite_subject,
             &self.product_id,
-            seen.as_ref(),
+            seen.as_ref().map(|seen| &seen.snapshot),
             self.clock.now().as_second(),
         );
         self.cache
@@ -564,7 +564,7 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
     async fn refresh(&self, suite_subject: &str) -> Result<AccountEntitlement, PlanError> {
         let seen = self
             .cache
-            .retained(suite_subject, &self.product_id)
+            .stored(suite_subject, &self.product_id)
             .await
             .map_err(|_| PlanError::EntitlementsUnavailable)?;
         let claims = match self.source.claims(suite_subject, &self.product_id).await {

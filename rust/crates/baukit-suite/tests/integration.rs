@@ -40,6 +40,8 @@ mod platform_plan;
 mod platform_plan_organizations;
 #[cfg(feature = "hub-stand-in")]
 mod platform_receiver_rotation;
+#[cfg(all(feature = "platform", feature = "postgres"))]
+mod platform_returning_rows;
 #[cfg(feature = "platform")]
 mod platform_signatures;
 #[cfg(all(feature = "platform", feature = "postgres"))]

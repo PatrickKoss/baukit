@@ -311,9 +311,12 @@ impl<C: EntitlementCache, I: PlatformInbox> World<C, I> {
             valid_until,
             grace_until: Some(valid_until + 60),
         };
-        let (before, row) = (paid(4, START), paid(5, START + 600));
+        self.cache.store(&paid(4, START)).await?;
+        let before = self.cache.stored("suite|person", PRODUCT).await?;
+        let row = paid(5, START + 600);
         self.cache.store(&row).await?;
-        for seen in [None, Some(&before), Some(&row)] {
+        let current = self.cache.stored("suite|person", PRODUCT).await?;
+        for seen in [None, before.as_ref(), current.as_ref()] {
             for held in [row.clone(), paid(5, START + 300)] {
                 self.cache.store_after(seen, &held).await?;
                 let stored = self.cache.retained(&row.subject, PRODUCT).await?;
@@ -362,47 +365,101 @@ in_both_caches!(
     a_held_repeat_does_not_shorten_a_paid_row,
 );
 
-/// The statements of the release before `require_revision`, for a product that goes back to it.
+/// The statements of the release before `require_revision` and `RowVersion`, for a product that goes
+/// back to it or runs both during a deploy.
 mod previous_release {
     pub const GET: &str = "SELECT revision FROM platform_entitlement_cache WHERE subject=$1 AND product_id=$2 AND valid_until>$3";
-    pub const UPSERT: &str = "INSERT INTO platform_entitlement_cache(subject,product_id,tier,features,revision,valid_until,grace_until) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(subject,product_id) DO UPDATE SET tier=EXCLUDED.tier,features=EXCLUDED.features,revision=EXCLUDED.revision,valid_until=EXCLUDED.valid_until,grace_until=EXCLUDED.grace_until,updated_at=now() WHERE platform_entitlement_cache.revision < EXCLUDED.revision OR (platform_entitlement_cache.revision=EXCLUDED.revision AND platform_entitlement_cache.valid_until < EXCLUDED.valid_until)";
+    pub const UPSERT: &str = "INSERT INTO platform_entitlement_cache(subject,product_id,tier,features,revision,valid_until,grace_until) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(subject,product_id) DO UPDATE SET tier=EXCLUDED.tier,features=EXCLUDED.features,revision=EXCLUDED.revision,valid_until=EXCLUDED.valid_until,grace_until=EXCLUDED.grace_until,updated_at=now() WHERE (platform_entitlement_cache.tier='free' AND platform_entitlement_cache.features='[]'::jsonb AND platform_entitlement_cache.revision=$8 AND platform_entitlement_cache.valid_until=$9 AND platform_entitlement_cache.grace_until IS NOT DISTINCT FROM $10) OR (NOT $11 AND (platform_entitlement_cache.revision < EXCLUDED.revision OR (platform_entitlement_cache.revision=EXCLUDED.revision AND platform_entitlement_cache.valid_until < EXCLUDED.valid_until)))";
 }
 
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn the_previous_release_reads_the_row_of_an_event_as_expired() -> TestResult {
-    let database = baukit_test::start_postgres().await?;
-    let pool = PgPool::connect(database.connection_url()).await?;
-    sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    let subject = organization_cache_subject(STUDIO);
-    let product_id = organization_cache_product(PRODUCT);
-    PostgresEntitlementCache::new(pool.clone())
-        .require_revision(&subject, &product_id, 6)
-        .await?;
-    let served = async || {
-        sqlx::query_scalar::<_, i64>(previous_release::GET)
-            .bind(&subject)
-            .bind(&product_id)
+struct PreviousRelease {
+    pool: PgPool,
+    subject: String,
+    product_id: String,
+}
+impl PreviousRelease {
+    async fn served(&self) -> TestResult<Option<i64>> {
+        Ok(sqlx::query_scalar(previous_release::GET)
+            .bind(&self.subject)
+            .bind(&self.product_id)
             .bind(START)
-            .fetch_optional(&pool)
-            .await
-    };
-    let store = async |revision: i64| {
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+    async fn store_paid(&self, seen: Option<&EntitlementSnapshot>, revision: i64) -> TestResult {
         sqlx::query(previous_release::UPSERT)
-            .bind(&subject)
-            .bind(&product_id)
+            .bind(&self.subject)
+            .bind(&self.product_id)
             .bind("business")
             .bind(sqlx::types::Json([FEATURE]))
             .bind(revision)
             .bind(START + ORGANIZATION_CACHE_TTL_SECONDS)
             .bind(None::<i64>)
-            .execute(&pool)
-            .await
+            .bind(seen.map(|seen| i64::try_from(seen.revision)).transpose()?)
+            .bind(seen.map(|seen| seen.valid_until))
+            .bind(seen.and_then(|seen| seen.grace_until))
+            .bind(false)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_previous_release_reads_the_new_rows_as_expired() -> TestResult {
+    let database = baukit_test::start_postgres().await?;
+    let pool = PgPool::connect(database.connection_url()).await?;
+    sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
+    let cache = PostgresEntitlementCache::new(pool.clone());
+    let organization = PreviousRelease {
+        pool: pool.clone(),
+        subject: organization_cache_subject(STUDIO),
+        product_id: organization_cache_product(PRODUCT),
     };
-    assert_eq!(served().await?, None);
-    store(5).await?;
-    assert_eq!(served().await?, None);
-    store(6).await?;
-    assert_eq!(served().await?, Some(6));
+    cache
+        .require_revision(&organization.subject, &organization.product_id, 6)
+        .await?;
+    assert_eq!(organization.served().await?, None);
+    organization.store_paid(None, 5).await?;
+    assert_eq!(organization.served().await?, None);
+    organization.store_paid(None, 6).await?;
+    assert_eq!(organization.served().await?, Some(6));
+
+    let person = PreviousRelease {
+        pool,
+        subject: "suite|person".into(),
+        product_id: PRODUCT.into(),
+    };
+    let paid = EntitlementSnapshot {
+        subject: person.subject.clone(),
+        product_id: person.product_id.clone(),
+        tier: "business".into(),
+        features: vec![FEATURE.into()],
+        revision: 6,
+        valid_until: START + ORGANIZATION_CACHE_TTL_SECONDS,
+        grace_until: None,
+    };
+    let free = EntitlementSnapshot {
+        tier: "free".into(),
+        features: Vec::new(),
+        ..paid.clone()
+    };
+    cache.store_after(None, &paid).await?;
+    cache.store_after(None, &free).await?;
+    let contested = cache.stored(&person.subject, PRODUCT).await?;
+    assert!(
+        contested
+            .as_ref()
+            .is_some_and(|row| row.snapshot.valid_until < 0)
+    );
+    assert_eq!(person.served().await?, None);
+    let seen = contested.as_ref().map(|row| &row.snapshot);
+    person.store_paid(seen, 5).await?;
+    assert_eq!(person.served().await?, Some(5));
+
+    cache.store_after(contested.as_ref(), &paid).await?;
+    cache.store_after(contested.as_ref(), &free).await?;
+    assert_eq!(person.served().await?, None);
     Ok(())
 }

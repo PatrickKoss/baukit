@@ -566,6 +566,35 @@ async fn a_plan_that_returns_replaces_the_free_row() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The plan ends twice in one second, and both times the free row looks the same. An event holds the
+/// paid answer of the time between.
+#[tokio::test]
+async fn a_free_row_that_looks_the_same_again_is_another_row() -> Result<(), TestError> {
+    let mut world = World::new(
+        "entitlement_returning_row",
+        1,
+        InMemoryEntitlementCache::default(),
+        Arc::new(InMemoryPlatformInbox::default()),
+    )?;
+    world.read(0).await?;
+    world.activity().await;
+    world.deliver(1, 1).await?;
+    world.finish_delivery(1, false).await?;
+    let first = world.cache.retained(SUBJECT, PRODUCT).await?;
+    world.activity().await;
+    world.hub_change("paid").await;
+    world.deliver(0, 2).await?;
+    world.activity().await;
+    world.finish_read(0, false).await?;
+    world.finish_read(0, false).await?;
+    assert_eq!(world.cache.retained(SUBJECT, PRODUCT).await?, first);
+    world.finish_delivery(0, false).await?;
+    let stored = world.stored().await?;
+    world.sink.finish().await?;
+    assert_eq!(stored, (2, CONTESTED.into()));
+    Ok(())
+}
+
 /// Two reads and an event hold the hub's answer while the product erases the subject.
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]

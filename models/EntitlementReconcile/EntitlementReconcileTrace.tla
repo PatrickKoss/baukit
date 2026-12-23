@@ -44,7 +44,7 @@ IsHubChange ==
 
 IsActivity ==
     /\ IsEvent("Activity")
-    /\ Toggle
+    /\ Activity
     /\ Logged(logline.state, "active", active')
 
 IsErase ==

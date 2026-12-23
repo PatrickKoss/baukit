@@ -204,7 +204,7 @@ async fn a_worker_read_that_ends_after_the_erasure_stores_no_entitlement() -> Te
         world.event("before", 1, "pro").await?,
         ReceiptOutcome::Applied
     );
-    let seen = world.cache.retained(SUBJECT, PRODUCT).await?;
+    let seen = world.cache.stored(SUBJECT, PRODUCT).await?;
     let answer = world.hub.pull(SUBJECT, PRODUCT).await?;
     world.erase().await?;
     world.cache.store_after(seen.as_ref(), &answer).await?;
@@ -318,6 +318,13 @@ async fn a_late_read_of_the_erased_session_revokes_the_row_of_the_new_login() ->
 async fn held_answers_create_no_row_after_the_erasure_and_undo_no_later_one() -> TestResult {
     let world = World::new().await?;
     let held = world.hub.pull(SUBJECT, PRODUCT).await?;
+    let free = EntitlementSnapshot {
+        tier: "free".into(),
+        features: Vec::new(),
+        ..held.clone()
+    };
+    world.cache.store_after(None, &free).await?;
+    assert_eq!(world.stored().await?, Some((1, "free".to_owned())));
     world.erase().await?;
     let arrive = async || -> TestResult {
         world

@@ -194,29 +194,38 @@ buys after free answers stays without its plan until the hub's revision passes t
 one. Reads answer 503, and the receiver rejects `entitlements.changed`. And an account whose
 plan ended keeps it until the ticket expires, up to 7 days, when a paid answer that was
 under way arrives after the free one. Implement both methods when you implement the trait. A
-wrapper around another cache passes both calls on.
+wrapper around another cache passes both calls and `stored` on.
 
-Both take `seen`, the row that `retained` returned before the pull, and the new `snapshot`.
+Both take `seen`, the row that `stored` returned before the pull, and the new `snapshot`.
+`stored` returns the row with its `RowVersion`. Every write gives the row a new version, also a
+write that repeats the content, and so does an insert after a delete. Build one with
+`RowVersion::from_token`, for example from a counter or a random value in a column of your table.
+A version is only valid during one hub call, so don't keep it anywhere else.
 Call a row free when its tier is `free` and it has no features. Call the snapshot newer when
 its revision is higher, or equal with a later `valid_until`. The stored row is unchanged when
-it equals `seen` in every column. Write in one statement by these rules, in this order:
+it has the version of `seen`. Write in one statement by these rules, in this order:
 
 1. When there is no stored row, insert the snapshot.
-2. When the stored row is unchanged and free, write the snapshot at any revision.
+2. When the stored row is unchanged and free, write the snapshot at any revision, also when it
+   equals the row.
 3. When the snapshot is newer, and the stored row is unchanged or both are free or both are
    paid, write the snapshot.
 4. When the stored row is not unchanged, and it or the snapshot is free, write a contested
-   row: tier `free`, no features, the higher of the two revisions, no `grace_until`, and a
-   random negative `valid_until`.
+   row: tier `free`, no features, the higher of the two revisions, no `grace_until`, and the
+   `valid_until` -1.
 5. Otherwise change nothing.
 
 A free answer has no revision of its own. When it meets a paid answer in a row that the pull
 has not seen, the cache cannot tell a plan that ended from one that was just bought. The
 contested row is expired, so the next read asks the hub, and rule 2 lets that answer in. The
 order comes from rule 2 alone: a pull that began with the stored row is newer than the row.
-No rule compares the clocks of two processes. `valid_until` has to be random, because a pull
-that began with one contested row must not take a later one for it. `Entitlements` recognizes
-a contested row by its negative `valid_until`.
+No rule compares the clocks of two processes. `Entitlements` recognizes a contested row by its
+negative `valid_until`.
+
+Don't compare the content of the row instead of a version. A free row can get the same content
+again after a paid answer, for example when the hub says "no entitlements" twice in one second.
+A pull that began with the first row would take the second one for it, and its held paid answer
+would replace the newer free one.
 
 `store` and `store_in_context` don't say what the caller saw. They write a newer snapshot and
 never leave a contested row.
@@ -232,30 +241,34 @@ ON CONFLICT (subject, product_id) DO UPDATE
 SET (tier, features, revision, valid_until, grace_until) = (
       SELECT $3::text, $4::jsonb, $5::bigint, $6::bigint, $7::bigint WHERE replaces
       UNION ALL
-      SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $15::bigint, NULL
+      SELECT 'free', '[]'::jsonb, GREATEST(cached.revision, $5), $11::bigint, NULL
       WHERE NOT replaces),
     updated_at = now()
-WHERE replaces OR ($13 AND NOT unchanged AND (cached_free OR $14))
+WHERE replaces OR ($9 AND NOT unchanged AND (cached_free OR $10))
 
 cached_free: cached.tier = 'free' AND cached.features = '[]'::jsonb
-unchanged:   (cached.tier, cached.features, cached.revision, cached.valid_until, cached.grace_until)
-             IS NOT DISTINCT FROM ($8::text, $9::jsonb, $10::bigint, $11::bigint, $12::bigint)
+unchanged:   cached.xmin::text IS NOT DISTINCT FROM $8::text
 newer:       cached.revision < $5 OR (cached.revision = $5 AND cached.valid_until < $6)
 replaces:    (unchanged AND cached_free)
-             OR (newer AND (NOT $13 OR unchanged OR cached_free = $14))
+             OR (newer AND (NOT $9 OR unchanged OR cached_free = $10))
 ```
 
-`$8` to `$12` are the columns of `seen`, all `NULL` when `seen` is `None`. `$13` is true for
-`store_after` and false for `store`. `$14` is true when the snapshot is free. `$15` is the
-random negative number. Don't read the row and compare in Rust, because another replica can
+The version is `xmin`, the transaction that wrote the row, so the table needs no column for it.
+Reading `xmin` needs `SELECT` on the whole table. Grant the application login that, not single
+columns. `$8` is the version of `seen`, `NULL` when `seen` is `None`. `$9` is true for
+`store_after` and false for `store`. `$10` is true when the snapshot is free. `$11` is -1.
+Read the version outside the transaction that stores the answer, because two writes of one
+transaction have the same `xmin`. Don't read the row and compare in Rust, because another replica can
 write between the two steps. `store_after_in_context` runs the same statement on
 `context.postgres()`, so the row commits with the receipt, and calls `store_after` when the
 context has no connection.
 
 `check_entitlement_cache_conformance` in `baukit-test` (feature `platform-conformance`)
 runs both methods through a purchase after a free row with a higher revision, through free
-and paid answers that arrive late, and through pairs of answers that began without a row. A
-cache that lets the revision decide between a free and a paid answer fails it:
+and paid answers that arrive late, and through pairs of answers that began without a row. It also
+brings a row back to the same content while a pull is held. A cache that lets the revision
+decide between a free and a paid answer fails it, and so does one that compares the content of
+the row:
 
 ```rust,ignore
 let mut connection = pool.acquire().await?;

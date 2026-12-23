@@ -9,6 +9,8 @@ use std::{
 use tokio::sync::{Mutex, RwLock};
 
 const FREE_TIER: &str = "free";
+/// The `valid_until` of a contested row, before every clock.
+pub(crate) const CONTESTED_VALID_UNTIL: i64 = -1;
 /// How often a read asks the hub while other answers keep meeting its own in the cache. Then it
 /// returns the last answer without a row for it.
 const PULL_ATTEMPTS: usize = 3;
@@ -71,16 +73,13 @@ impl EntitlementSnapshot {
     }
     /// The free snapshot for a hub without entitlements for the subject, when the cache held
     /// `seen` before the hub was asked. It outranks a paid `seen` and keeps the revision of a free
-    /// one. The hub does not count these answers, so its own revision can be lower. It differs from
-    /// a free `seen` of the same second, so a pull that began before it no longer finds its row.
+    /// one. The hub does not count these answers, so its own revision can be lower.
     pub(crate) fn no_entitlements(
         subject: &str,
         product_id: &str,
         seen: Option<&Self>,
         now: i64,
     ) -> Self {
-        let valid_until = now.saturating_add(FREE_CACHE_TTL_SECONDS);
-        let same_second = valid_until..valid_until.saturating_add(FREE_CACHE_TTL_SECONDS);
         Self {
             subject: subject.into(),
             product_id: product_id.into(),
@@ -93,39 +92,70 @@ impl EntitlementSnapshot {
                     seen.revision.saturating_add(1)
                 }
             }),
-            valid_until: seen
-                .filter(|seen| seen.is_free() && same_second.contains(&seen.valid_until))
-                .map_or(valid_until, |seen| seen.valid_until.saturating_add(1)),
+            valid_until: now.saturating_add(FREE_CACHE_TTL_SECONDS),
             grace_until: None,
         }
-    }
-    /// The row after `answer`, a write of `origin`, met this row. `None` leaves it as it is.
-    fn merged(&self, answer: &Self, origin: Origin<'_>) -> Option<Self> {
-        let unchanged = matches!(origin, Origin::Pull(Some(seen)) if seen == self);
-        if unchanged && self.is_free() {
-            return Some(answer.clone());
-        }
-        let newer = self.revision < answer.revision
-            || self.revision == answer.revision && self.valid_until < answer.valid_until;
-        let comparable =
-            unchanged || origin == Origin::Direct || self.is_free() == answer.is_free();
-        if newer && comparable {
-            return Some(answer.clone());
-        }
-        let contested =
-            !unchanged && matches!(origin, Origin::Pull(_)) && (self.is_free() || answer.is_free());
-        contested.then(|| Self {
-            tier: FREE_TIER.into(),
-            features: Vec::new(),
-            revision: self.revision.max(answer.revision),
-            valid_until: contested_valid_until(),
-            grace_until: None,
-            ..self.clone()
-        })
     }
     /// Whether the row says that two answers met and nobody knows which one is newer.
     fn is_contested(&self) -> bool {
         self.valid_until < 0
+    }
+}
+/// Names one write of a row. Versions are equal or not, and have no order.
+///
+/// A version is only valid during one hub call, so never store it. When a restore or another
+/// maintenance step gives a row a new version, a held answer meets a changed row, and the next read
+/// asks the hub again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RowVersion(String);
+impl RowVersion {
+    /// The version with the name `token`. Every write of a row needs a token of its own, also when
+    /// the new snapshot equals the old one and when the row was deleted before. The content of the
+    /// row is no such token.
+    pub fn from_token(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+    /// The token, to bind it in the statement that compares and writes.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.0
+    }
+}
+/// A stored snapshot and the version of its row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredEntitlement {
+    pub snapshot: EntitlementSnapshot,
+    pub version: RowVersion,
+}
+impl StoredEntitlement {
+    /// The snapshot after `answer`, a write of `origin`, met this row. `None` leaves the row as it
+    /// is.
+    fn merged(
+        &self,
+        answer: &EntitlementSnapshot,
+        origin: Origin<'_>,
+    ) -> Option<EntitlementSnapshot> {
+        let row = &self.snapshot;
+        let unchanged = origin == Origin::Pull(Some(&self.version));
+        if unchanged && row.is_free() {
+            return Some(answer.clone());
+        }
+        let newer = row.revision < answer.revision
+            || row.revision == answer.revision && row.valid_until < answer.valid_until;
+        let comparable = unchanged || origin == Origin::Direct || row.is_free() == answer.is_free();
+        if newer && comparable {
+            return Some(answer.clone());
+        }
+        let contested =
+            !unchanged && origin != Origin::Direct && (row.is_free() || answer.is_free());
+        contested.then(|| EntitlementSnapshot {
+            tier: FREE_TIER.into(),
+            features: Vec::new(),
+            revision: row.revision.max(answer.revision),
+            valid_until: CONTESTED_VALID_UNTIL,
+            grace_until: None,
+            ..row.clone()
+        })
     }
 }
 /// What a cache knows about the snapshot it writes.
@@ -133,14 +163,13 @@ impl EntitlementSnapshot {
 pub(crate) enum Origin<'a> {
     /// The caller vouches for the order, so only the revision and `valid_until` count.
     Direct,
-    /// The answer to a pull that began when the cache held this row.
-    Pull(Option<&'a EntitlementSnapshot>),
+    /// The answer to a pull that began when the row had this version, `None` without a row.
+    Pull(Option<&'a RowVersion>),
 }
-/// A `valid_until` before every clock, different for each contested row, so that a pull that began
-/// at one contested row does not take a later one for it.
-pub(crate) fn contested_valid_until() -> i64 {
-    const RANDOM_BITS: u128 = (1 << 62) - 1;
-    i64::try_from(uuid::Uuid::new_v4().as_u128() & RANDOM_BITS).map_or(-1, |random| -1 - random)
+impl<'a> Origin<'a> {
+    pub(crate) fn pull(seen: Option<&'a StoredEntitlement>) -> Self {
+        Self::Pull(seen.map(|seen| &seen.version))
+    }
 }
 pub trait EntitlementCache: Send + Sync + 'static {
     /// Keep revision cursors even when a snapshot expires. Reads never return
@@ -157,7 +186,19 @@ pub trait EntitlementCache: Send + Sync + 'static {
         &self,
         subject: &str,
         product_id: &str,
-    ) -> impl Future<Output = Result<Option<EntitlementSnapshot>, PlatformError>> + Send;
+    ) -> impl Future<Output = Result<Option<EntitlementSnapshot>, PlatformError>> + Send {
+        async move {
+            let stored = self.stored(subject, product_id).await?;
+            Ok(stored.map(|stored| stored.snapshot))
+        }
+    }
+    /// [`Self::retained`] with the version of the row, for [`Self::store_after`]. Read both in one
+    /// step, and never in the transaction that stores the answer.
+    fn stored(
+        &self,
+        subject: &str,
+        product_id: &str,
+    ) -> impl Future<Output = Result<Option<StoredEntitlement>, PlatformError>> + Send;
     /// The retained revision cursor, including expired snapshots.
     fn revision(
         &self,
@@ -194,14 +235,17 @@ pub trait EntitlementCache: Send + Sync + 'static {
         async move { self.store(snapshot).await }
     }
     /// Store the answer to a pull that began when the cache held `seen`, the result of
-    /// [`Self::retained`]. A snapshot is free when its tier is `free` and it has no features.
+    /// [`Self::stored`]. A snapshot is free when its tier is `free` and it has no features.
     ///
-    /// - While the cache still holds exactly `seen` and `seen` is free, the answer replaces it at any
+    /// Only the version says whether the cache still holds `seen`. A row can look the same again
+    /// after other answers.
+    ///
+    /// - While the cache still holds `seen` and `seen` is free, the answer replaces it at any
     ///   revision. The revision of a free snapshot can be higher than the hub's.
     /// - When another row was stored since, the revision decides between two paid snapshots, and a
     ///   free answer that is newer by the rule of [`Self::store`] replaces a free row.
     /// - Any other answer that meets another row leaves a contested row: free, without features,
-    ///   at the higher of the two revisions, with a random negative `valid_until`. Free answers
+    ///   at the higher of the two revisions, with a negative `valid_until`. Free answers
     ///   have no revision of their own, so nobody knows which one is newer, and the next read asks
     ///   the hub again.
     /// - While the cache still holds a paid `seen`, the rule of [`Self::store`] applies.
@@ -211,7 +255,7 @@ pub trait EntitlementCache: Send + Sync + 'static {
     /// an ended plan can stay until its ticket expires.
     fn store_after(
         &self,
-        _seen: Option<&EntitlementSnapshot>,
+        _seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
     ) -> impl Future<Output = Result<(), PlatformError>> + Send {
         async move { self.store(snapshot).await }
@@ -219,7 +263,7 @@ pub trait EntitlementCache: Send + Sync + 'static {
     /// [`Self::store_after`] with the transaction rule of [`Self::store_in_context`].
     fn store_after_in_context(
         &self,
-        _seen: Option<&EntitlementSnapshot>,
+        _seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
         context: &mut EventContext<'_>,
     ) -> impl Future<Output = Result<(), PlatformError>> + Send {
@@ -229,7 +273,12 @@ pub trait EntitlementCache: Send + Sync + 'static {
 
 #[derive(Default)]
 pub struct InMemoryEntitlementCache {
-    entries: RwLock<BTreeMap<(String, String), EntitlementSnapshot>>,
+    entries: RwLock<Entries>,
+}
+#[derive(Default)]
+struct Entries {
+    rows: BTreeMap<(String, String), StoredEntitlement>,
+    writes: u64,
 }
 impl InMemoryEntitlementCache {
     async fn write(
@@ -240,12 +289,16 @@ impl InMemoryEntitlementCache {
         snapshot.validate()?;
         let mut entries = self.entries.write().await;
         let key = (snapshot.subject.clone(), snapshot.product_id.clone());
-        let row = match entries.get(&key) {
+        let row = match entries.rows.get(&key) {
             Some(stored) => stored.merged(snapshot, origin),
             None => Some(snapshot.clone()),
         };
-        if let Some(row) = row {
-            entries.insert(key, row);
+        if let Some(snapshot) = row {
+            entries.writes += 1;
+            let version = RowVersion::from_token(entries.writes.to_string());
+            entries
+                .rows
+                .insert(key, StoredEntitlement { snapshot, version });
         }
         Ok(())
     }
@@ -261,19 +314,22 @@ impl EntitlementCache for InMemoryEntitlementCache {
             .entries
             .read()
             .await
+            .rows
             .get(&(subject.into(), product_id.into()))
-            .filter(|s| now < s.valid_until)
+            .map(|row| &row.snapshot)
+            .filter(|snapshot| now < snapshot.valid_until)
             .cloned())
     }
-    async fn retained(
+    async fn stored(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
+    ) -> Result<Option<StoredEntitlement>, PlatformError> {
         Ok(self
             .entries
             .read()
             .await
+            .rows
             .get(&(subject.into(), product_id.into()))
             .cloned())
     }
@@ -282,8 +338,9 @@ impl EntitlementCache for InMemoryEntitlementCache {
             .entries
             .read()
             .await
+            .rows
             .get(&(subject.into(), product_id.into()))
-            .map_or(0, |s| s.revision))
+            .map_or(0, |row| row.snapshot.revision))
     }
     async fn require_revision(
         &self,
@@ -300,6 +357,7 @@ impl EntitlementCache for InMemoryEntitlementCache {
         self.entries
             .write()
             .await
+            .rows
             .retain(|(entry_subject, _), _| entry_subject != subject);
         Ok(())
     }
@@ -308,14 +366,14 @@ impl EntitlementCache for InMemoryEntitlementCache {
     }
     async fn store_after(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
     ) -> Result<(), PlatformError> {
-        self.write(snapshot, Origin::Pull(seen)).await
+        self.write(snapshot, Origin::pull(seen)).await
     }
     async fn store_after_in_context(
         &self,
-        seen: Option<&EntitlementSnapshot>,
+        seen: Option<&StoredEntitlement>,
         snapshot: &EntitlementSnapshot,
         _: &mut EventContext<'_>,
     ) -> Result<(), PlatformError> {
@@ -408,11 +466,7 @@ impl EntitlementCache for NoEntitlementBackend {
     ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
         match *self {}
     }
-    async fn retained(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
+    async fn stored(&self, _: &str, _: &str) -> Result<Option<StoredEntitlement>, PlatformError> {
         match *self {}
     }
     async fn revision(&self, _: &str, _: &str) -> Result<u64, PlatformError> {
@@ -563,12 +617,12 @@ impl<C: EntitlementCache, S: EntitlementSource, K: Clock> HubEntitlements<C, S, 
         for attempt in 1..=PULL_ATTEMPTS {
             let waited = self.clock.instant().saturating_duration_since(started);
             let now = now.saturating_add(i64::try_from(waited.as_secs()).unwrap_or(i64::MAX));
-            let seen = self.cache.retained(subject, product_id).await?;
+            let seen = self.cache.stored(subject, product_id).await?;
             let pulled = pull_checked(
                 self.source.as_ref(),
                 subject,
                 product_id,
-                seen.as_ref(),
+                seen.as_ref().map(|seen| &seen.snapshot),
                 0,
                 now,
             );
@@ -771,7 +825,7 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler>
 /// The snapshot [`EntitlementEventHandler`] pulled, applied in the receipt transaction.
 pub struct PreparedEntitlements<C> {
     cache: Arc<C>,
-    seen: Option<EntitlementSnapshot>,
+    seen: Option<StoredEntitlement>,
     snapshot: EntitlementSnapshot,
 }
 impl<C: EntitlementCache> PlatformEventHandler for PreparedEntitlements<C> {
@@ -807,13 +861,13 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> Platfor
             }
             let seen = self
                 .cache
-                .retained(&changed.suite_subject, &self.product_id)
+                .stored(&changed.suite_subject, &self.product_id)
                 .await?;
             let snapshot = pull_checked(
                 self.source.as_ref(),
                 &changed.suite_subject,
                 &self.product_id,
-                seen.as_ref(),
+                seen.as_ref().map(|seen| &seen.snapshot),
                 changed.revision,
                 now.as_second(),
             )
