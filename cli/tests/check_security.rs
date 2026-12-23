@@ -146,3 +146,28 @@ fn the_generated_dockerfile_runs_a_pre_build_step_with_its_cargo_settings() -> R
         "runs in `/workspace`, where Cargo does not read `backend/tool/.cargo/config.toml`",
     )
 }
+
+#[test]
+fn a_consent_table_after_the_grants_of_the_app_role_needs_its_own_revoke() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let (_, options) = snapshot_flavors(parent.path())
+        .find(|(name, _)| *name == "backend")
+        .context("no flavor backend")?;
+    let root = generate_new(&options)?;
+    let later = "backend/migrations/9001_consent.sql";
+    let consent = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/baukit-data-subject/migrations/0003_consent.sql"),
+    )?;
+    write(&root, later, &consent)?;
+    fails_once(
+        &root,
+        "9001_consent.sql: the login `snapshot_app_app` gets UPDATE on `consent_records`",
+    )?;
+    write(
+        &root,
+        later,
+        &format!("{consent}\nREVOKE UPDATE ON consent_records FROM snapshot_app_app;\n"),
+    )?;
+    passes(&root)
+}

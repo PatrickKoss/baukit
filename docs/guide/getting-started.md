@@ -46,9 +46,9 @@ From the product root:
 
 ```sh
 make setup        # writes .env files from the .env.example files
-make db-up        # starts PostgreSQL in Compose
-export NOTES__DATABASE__URL=postgres://app:app@localhost/notes
-make migrate      # applies backend/migrations
+make db-up        # starts PostgreSQL in Compose and creates the login notes_app
+export NOTES__DATABASE__URL=postgres://notes_app:app@localhost/notes
+make migrate      # applies backend/migrations as the owner of the tables
 make dev          # reconciles the Keycloak realm and starts Redis
 make run          # starts the API on 8080 and the ops listener on 9090
 ```

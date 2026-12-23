@@ -1,5 +1,5 @@
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -11,16 +11,20 @@ use axum::{
 use baukit_config::{DatabaseConfig, HttpConfig, LiveSecret, Secret};
 {% else %}use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 {% endif %}use baukit_ops::TrafficGate;
-use baukit_test::{PostgresMigrationOwner, PostgresTestContainer, PostgresTestOptions};
+use baukit_test::PostgresTestContainer;
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
 {% if context.auth_enabled %}use crate::support::{
+    database,
     erasure::erasure_api,
     ports::{self, InMemoryPorts},
     telemetry::{prometheus_handle, service_info},
 };
-{% else %}use crate::support::telemetry::{prometheus_handle, service_info};
+{% else %}use crate::support::{
+    database,
+    telemetry::{prometheus_handle, service_info},
+};
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::router;
@@ -53,19 +57,16 @@ impl ApiPorts for PostgresPorts {
 }
 {% endif %}
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     // Stops and restarts the server, so it cannot share one.
-    Ok(PostgresTestOptions::new()
+    Ok(database::options()?
         .with_own_container()
         .with_stable_host_port()
-        .with_migrations(migrations)
-        .with_migration_owner(PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
         .start()
         .await?)
 }
 
 fn database_config(postgres: &PostgresTestContainer) -> Result<DatabaseConfig, Box<dyn Error>> {
-    let url = postgres.owner_connection_url().ok_or("missing owner URL")?;
+    let url = database::app_url(postgres)?;
     Ok(DatabaseConfig {
         url: LiveSecret::fixed(Secret::new(url.to_owned())),
         min_connections: 0,

@@ -163,10 +163,11 @@ revert_suitelink_fresh_prepare() {
     && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs"
 }
 
-# Prints the scenario of a revert, its model, and the event that model rejects first.
+# Prints the scenario of a revert, its model, and the event that model rejects first. In f05 the resumed
+# process renews its lost lease or completes the job first, whichever is due.
 revert_target() {
   case $1 in
-    joblease-attempt) echo "f05 JobLease Complete" ;;
+    joblease-attempt) echo "f05 JobLease Extend|Complete" ;;
     bff-inline-refresh) echo "refresh-cancel BffSessionFamily BackOff" ;;
     erasure-any-not-found) echo "delete-during-sync ErasureSaga Inline" ;;
     erasure-lock-free-guard) echo "delete-during-sync ErasureSaga RequestGuarded" ;;
@@ -401,10 +402,10 @@ REVERT=${5:-}
 contains "$SCENARIOS" "$SCENARIO" || { echo "unknown scenario $SCENARIO (one of: $SCENARIOS)" >&2; exit 2; }
 [ -z "$REVERT" ] || contains "$REVERTS" "$REVERT" || { echo "unknown revert $REVERT (one of: $REVERTS)" >&2; exit 2; }
 REVERT_MODEL=
-REVERT_EVENT=
+REVERT_EVENTS=
 if [ -n "$REVERT" ]; then
   target=$(revert_target "$REVERT")
-  read -r revert_scenario REVERT_MODEL REVERT_EVENT <<<"$target"
+  read -r revert_scenario REVERT_MODEL REVERT_EVENTS <<<"$target"
   [ "$SCENARIO" = "$revert_scenario" ] \
     || { echo "revert $REVERT belongs to scenario $revert_scenario, not $SCENARIO" >&2; exit 2; }
 fi
@@ -1183,13 +1184,14 @@ suite_peer_build() {
 }
 
 suite_peer_services() {
-  local prefix database
+  local prefix database address
   prefix=$(printf '%s' "$APP-peer" | tr 'a-z-' 'A-Z_')
-  database="postgres://app:app@postgres:5432/${DATABASE}_peer"
+  address="postgres:5432/${DATABASE}_peer"
+  database="postgres://${DATABASE}_peer_app:app@$address"
   printf '  trace-net:\n    ports:\n      - 127.0.0.1:%s:%s\n' "$SUITE_PEER_PORT" "$SUITE_PEER_PORT"
   printf '  peer-migrate:\n    profiles: [peer]\n'
   suite_peer_build migrate
-  printf '    environment:\n      %s__DATABASE__URL: %s\n' "$prefix" "$database"
+  printf '    environment:\n      %s__DATABASE__URL: postgres://app:app@%s\n' "$prefix" "$address"
   printf '  peer-api:\n    profiles: [peer]\n    network_mode: service:trace-net\n    user: "%s"\n' "$BAUKIT_TRACE_USER"
   suite_peer_build api
   printf '    volumes:\n      - %s:/traces\n      - %s/config:/app/config:ro\n' "$TRACES" "$FIXTURE-peer"
@@ -1219,7 +1221,8 @@ suite_link_barrier() {
 
 scenario_suite_link() {
   local barrier locked='' status=0
-  compose exec -T postgres psql -U postgres -qc "CREATE DATABASE ${DATABASE}_peer OWNER app"
+  compose exec -T postgres psql -U postgres -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ${DATABASE}_peer_app LOGIN PASSWORD 'app'" \
+    -c "CREATE DATABASE ${DATABASE}_peer OWNER app"
   compose run --rm --no-deps -T peer-migrate
   compose up -d --no-deps --wait peer-api || { compose logs --no-color peer-api | tail -20 >&2; return 1; }
   ALPHA_TOKEN=$(sync_token)
@@ -1415,9 +1418,10 @@ verdict() {
   local model models refused expected='' unexpected closing events
   ! grep -rqs '"tab":"overflow"' "$TRACES/BffSessionFamily" \
     || finish_with "more than three session requests ran at once, and the trace has names for three" "$EXIT_SETUP"
-  [ -z "$REVERT" ] || expected="$REVERT_MODEL rejected $REVERT_EVENT"
+  [ -z "$REVERT" ] || expected="$REVERT_MODEL rejected $REVERT_EVENTS"
   refused=$(refused_traces)
-  unexpected=$(printf '%s\n' "$refused" | awk -v expected="$expected" 'NF && $2 != "unknown" && $0 != expected' | sort -u | paste -sd ';')
+  unexpected=$(printf '%s\n' "$refused" | awk -v model="$REVERT_MODEL" -v events="|$REVERT_EVENTS|" \
+    'NF && $2 != "unknown" && !($1 == model && $2 == "rejected" && index(events, "|" $3 "|"))' | sort -u | paste -sd ';')
   [ -z "$unexpected" ] || finish_with "collect rejected a trace${expected:+ other than \"$expected\"}: $unexpected" "$EXIT_REJECTED"
   if [ -n "$expected" ] && [ -n "$refused" ] && ! grep -q ' unknown ' <<<"$refused"; then
     [ -s "$FAULT" ] || finish_with "$expected, but the scenario stopped before its fault" "$EXIT_SCENARIO"

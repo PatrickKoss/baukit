@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import io
 import json
@@ -283,6 +284,43 @@ class ManifestTests(unittest.TestCase):
         ports = [port["port"] for port in docs["Service", url.hostname]["spec"]["ports"]]
         self.assertIn(url.port or HTTP_PORT, ports)
 
+    def database_secrets(self, *database):
+        values = run_script("values", "trace-x", "e2e-db", *database)
+        self.assertEqual(values.returncode, 0, values.stderr)
+        rendered = process_runner.run_process(
+            ["helm", "template", "trace-x", str(REPO / "deploy/chart/baukit-app"), "--values", "-"],
+            input=values.stdout,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        secrets = {}
+        for doc in yaml.safe_load_all(rendered):
+            if not doc or doc["kind"] not in {"Deployment", "Job"}:
+                continue
+            pod = doc["spec"]["template"]["spec"]
+            secrets[pod["containers"][0]["name"]] = [
+                source["secret"]["name"]
+                for volume in pod["volumes"]
+                for source in volume.get("projected", {}).get("sources", [])
+                if "secret" in source
+            ]
+        return secrets
+
+    def test_only_the_migrate_job_logs_in_as_the_owner_of_the_tables(self):
+        self.assertEqual(
+            self.database_secrets(),
+            {"api": ["e2e-db-login"], "worker": ["e2e-db-login"], "migrate": ["e2e-db-app"]},
+        )
+        self.assertEqual(
+            self.database_secrets("node_drain"),
+            {
+                "api": ["trace-x-db-url"],
+                "worker": ["trace-x-db-url"],
+                "migrate": ["trace-x-db-url-migrate"],
+            },
+        )
+
     def test_the_chart_values_export_traces_to_the_collector(self):
         values = run_script("values", "trace-x", "e2e-db")
         self.assertEqual(values.returncode, 0, values.stderr)
@@ -355,7 +393,6 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(values.returncode, 0, values.stderr)
         doc = yaml.safe_load(values.stdout)
         self.assertNotIn("backing", doc)
-        self.assertEqual(doc["config"]["existingSecretRefs"], [{"name": "trace-x-db-url"}])
         self.assertEqual(doc["api"]["image"]["pullPolicy"], "IfNotPresent")
         self.assertEqual(doc["worker"]["image"]["pullPolicy"], "IfNotPresent")
         self.assertEqual(doc["migration"]["image"]["pullPolicy"], "IfNotPresent")
@@ -373,6 +410,32 @@ class ScriptTests(unittest.TestCase):
         result = run_script("shared-database", "ns", "pg", "bad;DROP TABLE x")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("invalid database name", result.stderr)
+
+    def test_a_shared_database_gets_one_url_for_the_processes_and_one_for_the_owner(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        calls = tmp / "secrets"
+        owner = base64.b64encode(b"postgresql://app:s3@pg-rw.ns:5432/app").decode()
+        kubectl = tmp / "kubectl"
+        kubectl.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            f"  *'create secret'*) printf '%s %s\\n' \"$6\" \"$7\" >>{calls} ;;\n"
+            f"  *'get secret pg-app'*) printf {owner} ;;\n"
+            "esac\n"
+        )
+        kubectl.chmod(0o755)
+        env = clean_env(PATH=f"{tmp}:{os.environ['PATH']}")
+        result = run_script("shared-database", "ns", "pg", "drain", "x-db-url", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        variable = "--from-literal=TRACE_FIXTURE__DATABASE__URL"
+        self.assertEqual(
+            sorted(calls.read_text().splitlines()),
+            [
+                f"x-db-url {variable}=postgresql://trace_fixture_app:app@pg-rw.ns:5432/drain",
+                f"x-db-url-migrate {variable}=postgresql://app:s3@pg-rw.ns:5432/drain",
+            ],
+        )
 
     def test_push_pushes_all_three_fixture_images(self):
         tmp = Path(tempfile.mkdtemp())

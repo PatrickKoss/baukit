@@ -2,14 +2,13 @@ use baukit_core::{clock::Clock, rng::OsSecretRng};
 use std::{
     error::Error,
     num::{NonZeroU32, NonZeroUsize},
-    path::PathBuf,
     sync::Arc,
 };
 
 use baukit_sync::purge::purge_tombstones;
 use baukit_test::{SkewedClock, check_clock_skew};
 
-use crate::support::owner_scoping;
+use crate::support::{database, owner_scoping};
 
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
@@ -38,19 +37,6 @@ fn pull(after: SyncCursor, horizon_revision: Option<i64>) -> ItemPull {
     }
 }
 
-async fn start_pool() -> Result<(baukit_test::PostgresTestContainer, sqlx::PgPool), Box<dyn Error>>
-{
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
-    Ok((fixture, pool))
-}
-
 /// A pull below the purge horizon answers `resync_required`; a resync pass that carries
 /// `horizonRevision` pages through every row below it, one row per page.
 #[tokio::test]
@@ -64,7 +50,7 @@ async fn postgres_pull_pages_tombstones_and_guards_the_purge_horizon() -> Result
 async fn pull_pages_tombstones_and_guards_the_purge_horizon(
     clock: SkewedClock,
 ) -> Result<(), Box<dyn Error>> {
-    let (fixture, pool) = start_pool().await?;
+    let (fixture, pool) = database::start().await?;
     let repository = PostgresItemRepository::new(pool.clone());
     let service = ItemService::new(Arc::new(repository.clone()), clock, OsSecretRng);
     let kept = service.create(SYNC_OWNER, "kept".to_owned()).await?;
@@ -126,7 +112,7 @@ async fn postgres_adapter_crud() -> Result<(), Box<dyn Error>> {
 }
 
 async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
-    let (fixture, pool) = start_pool().await?;
+    let (fixture, pool) = database::start().await?;
     let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
     let service = ItemService::new(
         Arc::<PostgresItemRepository>::clone(&repository),
@@ -216,7 +202,7 @@ async fn updated_at_millis(pool: &sqlx::PgPool, id: uuid::Uuid) -> Result<i64, s
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
 async fn only_a_duplicate_item_id_is_a_conflict() -> Result<(), Box<dyn Error>> {
-    let (fixture, pool) = start_pool().await?;
+    let (fixture, pool) = database::start().await?;
     let repository = PostgresItemRepository::new(pool.clone());
     let item = Item {
         id: uuid::Uuid::from_u128(1),
