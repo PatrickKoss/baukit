@@ -161,6 +161,56 @@ async fn adapter_crud(clock: SkewedClock) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The server's clock can go back below the time a row already has. Clients that compare `updated_at`
+/// in milliseconds still have to see the next write as the newer one.
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
+async fn a_write_raises_a_future_updated_at() -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = start_pool().await?;
+    let repository = PostgresItemRepository::new(pool.clone());
+    let item = Item {
+        id: uuid::Uuid::from_u128(1),
+        owner_id: OWNER.to_owned(),
+        name: "first".to_owned(),
+    };
+    repository.create(item.clone()).await?;
+    sqlx::query("UPDATE items SET updated_at = now() + interval '1 day' WHERE id = $1")
+        .bind(item.id)
+        .execute(&pool)
+        .await?;
+    let future = updated_at_millis(&pool, item.id).await?;
+
+    let edited = repository
+        .update(Item {
+            name: "second".to_owned(),
+            ..item.clone()
+        })
+        .await?;
+    assert!(edited.is_some());
+    let after_update = updated_at_millis(&pool, item.id).await?;
+    assert!(after_update > future, "{after_update} <= {future}");
+
+    assert!(repository.delete(OWNER, item.id).await?);
+    let after_delete = updated_at_millis(&pool, item.id).await?;
+    assert!(
+        after_delete > after_update,
+        "{after_delete} <= {after_update}"
+    );
+
+    pool.close().await;
+    drop(fixture);
+    Ok(())
+}
+
+async fn updated_at_millis(pool: &sqlx::PgPool, id: uuid::Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT floor(extract(epoch FROM updated_at) * 1000)::bigint FROM items WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
 /// Only a second item with the same id is a conflict. The `CHECK` on a blank name also fails in the
 /// database, and no caller can settle that by choosing another id.
 #[tokio::test]
