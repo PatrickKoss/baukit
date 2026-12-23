@@ -536,6 +536,17 @@ After the bump, run the steps that release branches often miss before you start 
       of its own in your product, such as a large build inside `android-e2e`, set a higher value in
       `[quality.max_cores]`.
     - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
+55. Mobile apps: a Back button on a page that opens signed in and signed out needs a target for both states.
+    `useGoBack('/')` and `useGoUp('/')` do nothing while `Stack.Protected` hides `/`.
+    - Look at the page for an unknown address, legal pages, the page to which another service returns, and the page that
+      stays open after an account was deleted. Pass `signedIn ? '/' : '/sign-in'` there, also to a `router.replace`.
+    - A development build and tests now throw an error that names the hidden target. Jest counts as a development build,
+      so a test that presses Back on such a page can fail after the bump with `a route guard hides`. The app has the same
+      dead button. Pass the target for the state of the test, and expect that page. A test that renders the page in a
+      route tree of its own needs the target there too.
+    - The template has a page for an unknown address, `mobile/app/+not-found.tsx`. If you have one of your own, delete
+      the new file and `mobile/src/not-found.test.tsx`, or merge them. Take over `mobile/scripts/screens-flow.mjs`,
+      which leaves that page out of the Maestro flow.
 
 ## Upgrading to 0.51.4
 
