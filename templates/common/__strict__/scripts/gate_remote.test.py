@@ -1114,7 +1114,7 @@ class SettingsTests(unittest.TestCase):
             "KEYS_JSON",
             "OPENAI_APIKEY",
             "DB_PASSWORD",
-            "SENTRY_DSN",
+            "REPORTS_DSN",
             "DATABASE_URL",
             "AWS_CREDENTIALS",
             "PRIVATE_PEM",

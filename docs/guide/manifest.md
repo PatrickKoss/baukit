@@ -640,7 +640,7 @@ Validation, from `cli/src/dockerfile.rs`:
   `ADD --checksum`, checks the extracted binary and installs it as root with mode `0555`.
 - Variant names match `[a-z][a-z0-9-]*` and do not repeat. Each variant has at least one feature.
   `builder-<name>` builds every binary with those features into its own
-  `<app>-target-<name>` cache, and each binary gets a `<binary>-<name>` stage after the base stages.
+  `<app>-cargo-target-<name>` cache, and each binary gets a `<binary>-<name>` stage after the base stages.
 - `pre_build` arguments are literals. Use `["sh", "-c", "..."]` for shell syntax. Outputs needed
   at runtime must live outside `target/`, which is a cache mount.
 
@@ -649,8 +649,10 @@ The Rust, distroless and Debian slim bases are digest-pinned by baukit, not by t
 Dockerfile always sets `SQLX_OFFLINE=true`, so builds use the committed `.sqlx` metadata. It also
 takes `BACKEND_CONTEXT`, `BAUKIT_CONTEXT`, `BAUKIT_DESTINATION`, `LIMITS_FILE`, `GIT_COMMIT` and
 `CARGO_TARGET_CACHE_PREFIX`. `scripts/docker.sh` sets that last one to `<app>-<hash>`, where the
-hash is the first 12 hex digits of the SHA-256 of the checkout path, so two checkouts never share
-a Cargo target cache:
+hash is the first 12 hex digits of the SHA-256 of the checkout path, so two checkouts never wait for
+or rebuild each other's Cargo target cache. A plain `docker build` uses one cache for all checkouts. It
+still builds the right program, because the Dockerfile gives every file that changed since the last
+build in the cache a new time:
 
 ```sh
 sh scripts/docker.sh build --target api -f backend/Dockerfile \
