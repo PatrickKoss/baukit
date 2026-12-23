@@ -22,10 +22,12 @@ const PAGE = `<!doctype html><title>App</title><body data-state="busy">
 <button id="switch">Sign out and register</button>
 <script type="importmap">${JSON.stringify({
   imports: Object.fromEntries(
-    ['auth-web', 'async', 'type-guards', 'api-runtime'].map((name) => [
-      `@baukit/${name}`,
-      `/packages/${name}/dist/index.js`,
-    ]),
+    [
+      ['auth-web', 'auth-web/dist/index.js'],
+      ['async', 'async/dist/index.js'],
+      ['type-guards', 'type-guards/dist/index.js'],
+      ['api-runtime/authorization-failure', 'api-runtime/dist/authorization-failure.js'],
+    ].map(([name, file]) => [`@baukit/${name}`, `/packages/${file}`]),
   ),
 })}</script>
 <script type="module">

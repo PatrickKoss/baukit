@@ -1,4 +1,5 @@
-import type { AuthorizationFailureReason, ErasedProfile } from '@baukit/api-runtime';
+import type { ErasedProfile } from '@baukit/api-runtime';
+import type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 
 export type {
   ClearSessionOptions,

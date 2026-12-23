@@ -9,10 +9,6 @@ import { fetchSettings, runFetch } from './fetch.js';
 import type { TokenAccount } from './token-account.js';
 
 export {
-  authorizationFailureReason,
-  type AuthorizationFailureReason,
-} from './authorization-failure.js';
-export {
   unverifiedDisplayIdentityHintsFromJwt,
   type UnverifiedDisplayIdentityFallback,
   type UnverifiedDisplayIdentityHints,
