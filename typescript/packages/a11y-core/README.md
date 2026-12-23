@@ -46,6 +46,13 @@ closing container unless that element is in an `inert`, `hidden`, or `aria-hidde
 Otherwise it restores the opener if the opener is still connected. Reopening before the task
 runs cancels the pending restore.
 
+While the overlay is open, focus that falls to the document body comes back to the container. This
+happens when a button disables itself during a request, when a new `key` replaces the focused
+element, or after a click on an empty area. An element that was disabled or `inert` gets focus back
+once it is available again, unless focus has moved on. With nested overlays only the one opened last
+does this, and focus on an element outside stays there. A container without a `tabindex` gets
+`tabindex="-1"` the first time it needs focus.
+
 Both `useFocusTrap` and `useOverlayA11y` accept two optional callbacks:
 
 - `restoreFocus?: () => boolean` decides whether to restore the opener. It defaults to true.
