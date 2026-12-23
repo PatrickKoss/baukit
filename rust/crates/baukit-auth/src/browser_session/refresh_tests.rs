@@ -18,7 +18,7 @@ async fn stored_refresh_tokens(harness: &Harness) -> Result<Vec<String>, TestErr
     Ok(tokens)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dropped_refresh_request_still_stores_the_rotated_token() -> TestResult {
     let idp = FakeIdp {
         refresh_delay: Some(Duration::from_millis(50)),
@@ -465,7 +465,7 @@ async fn logout_ends_a_session_that_a_copied_cookie_took_over() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_logout_during_a_refresh_in_another_tab_ends_the_session() -> TestResult {
     for later_refreshes in 0..3 {
         let harness = harness(FakeIdp {
