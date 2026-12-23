@@ -1,73 +1,25 @@
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { text } from 'node:stream/consumers';
 
-import { chromium } from '@playwright/test';
+import { chromium, webkit } from '@playwright/test';
 
-const KEYCLOAK = required('BAUKIT_KEYCLOAK_URL');
-const MAILBOX = required('BAUKIT_MAILBOX_URL');
-const APP = 'http://localhost:4173/';
-const PACKAGES = new URL('../../', import.meta.url);
-const REALM = 'baukit-second-tab';
-const CLIENT_ID = 'baukit-second-tab';
+import {
+  APP,
+  assert,
+  CLIENT_ID,
+  closeBrowser,
+  form,
+  json,
+  KEYCLOAK,
+  MAILBOX,
+  openBrowser,
+  REALM,
+  REALM_URL,
+  STEP_TIMEOUT_MS,
+} from './second-tab-app.mjs';
+
 const PASSWORD = 'second-tab-password';
-const REALM_URL = `${KEYCLOAK}/realms/${REALM}`;
-const STEP_TIMEOUT_MS = 60_000;
-
-const PAGE = `<!doctype html><title>App</title><body data-state="busy">
-<button id="sign-in">Sign in</button><button id="register">Register</button>
-<button id="sign-out">Sign out</button><button id="leave">Leave the app only</button>
-<button id="switch">Sign out and register</button>
-<script type="importmap">${JSON.stringify({
-  imports: Object.fromEntries(
-    [
-      ['auth-web', 'auth-web/dist/index.js'],
-      ['async', 'async/dist/index.js'],
-      ['type-guards', 'type-guards/dist/index.js'],
-      ['api-runtime/authorization-failure', 'api-runtime/dist/authorization-failure.js'],
-    ].map(([name, file]) => [`@baukit/${name}`, `/packages/${file}`]),
-  ),
-})}</script>
-<script type="module">
-import { BrowserSessionClient } from '@baukit/auth-web';
-const client = new BrowserSessionClient({
-  issuer: ${JSON.stringify(REALM_URL)}, clientId: ${JSON.stringify(CLIENT_ID)},
-  redirectUri: ${JSON.stringify(APP)}, apiBaseUrl: ${JSON.stringify(APP)},
-});
-const show = (state) => { document.body.dataset.state = state; };
-const press = (id, action) => { document.getElementById(id).onclick = () => {
-  action().catch((cause) => { show('failed:' + (cause.code ?? cause.message)); });
-}; };
-press('sign-in', () => client.login());
-press('register', () => client.login({ entry: 'register' }));
-press('sign-out', () => client.logout());
-press('leave', async () => { await client.logout({ endIdpSession: false }); show('signed-out'); });
-press('switch', () => client.logout({ endIdpSession: 'always', thenLogin: { entry: 'register' } }));
-try {
-  show((await client.handleCallback()) || (await client.restore()) ? 'signed-in' : 'sign-in');
-} catch (cause) {
-  show((await client.restore()) ? 'signed-in' : 'refused:' + (cause.reason ?? cause.code));
-}
-</script>`;
-
-function required(name) {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is not set.`);
-  return value.replace(/\/$/u, '');
-}
-
-function assert(condition, message) {
-  if (!condition) throw new Error(message);
-}
-
-async function json(response, what) {
-  assert(response.ok, `${what} answered ${String(response.status)}.`);
-  return response.json();
-}
-
-const form = (values) => ({ method: 'POST', body: new URLSearchParams(values) });
+/** Long enough for the app to leave a page that it was about to leave. */
+const QUIET_MS = 2_000;
 
 async function administer(method, path, body) {
   const { access_token: token } = await json(
@@ -113,97 +65,6 @@ const createRealm = () =>
       },
     ],
   });
-
-/** The app, its packages and its `/auth/session` backend, which redeems the codes at Keycloak. */
-async function openBrowser(browser) {
-  const context = await browser.newContext();
-  context.setDefaultTimeout(STEP_TIMEOUT_MS);
-  const stack = { context, session: undefined, exchanges: 0, holdDocument: undefined };
-  stack.visits = [];
-  context.on('request', (request) => {
-    if (!request.isNavigationRequest()) return;
-    const tab = context.pages().indexOf(request.frame().page());
-    stack.visits.push(`tab ${String(tab)} ${request.method()} ${request.url()}`);
-  });
-  stack.server = createServer((request, response) => {
-    answer(stack, request).then(
-      ({ status = 200, type = 'application/json', body = '' }) => {
-        response.writeHead(status, { 'content-type': type }).end(body);
-      },
-      (cause) => {
-        response.writeHead(500).end(String(cause));
-      },
-    );
-  });
-  stack.server.listen(Number(new URL(APP).port), 'localhost');
-  await once(stack.server, 'listening');
-  return stack;
-}
-
-async function closeBrowser({ context, server }) {
-  await context.close();
-  server.closeAllConnections();
-  server.close();
-  await once(server, 'close');
-}
-
-async function answer(stack, request) {
-  const url = new URL(request.url, APP);
-  if (url.pathname.startsWith('/packages/')) {
-    const file = new URL(url.pathname.slice('/packages/'.length), PACKAGES);
-    return { type: 'text/javascript', body: await readFile(file) };
-  }
-  if (url.pathname.startsWith('/auth/session/')) {
-    const { status, json: value } = await answerSession(stack, url.pathname, request);
-    return { status, body: value === undefined ? '' : JSON.stringify(value) };
-  }
-  if (url.pathname !== '/') return { status: 404 };
-  await stack.holdDocument?.(url);
-  return { type: 'text/html', body: PAGE };
-}
-
-async function answerSession(stack, path, request) {
-  const redeem = async (values) => {
-    const response = await fetch(
-      `${REALM_URL}/protocol/openid-connect/token`,
-      form({ client_id: CLIENT_ID, ...values }),
-    );
-    if (!response.ok) return { status: 401, json: { code: 'unauthorized' } };
-    const tokens = await response.json();
-    const claims = JSON.parse(Buffer.from(tokens.id_token.split('.')[1], 'base64url').toString());
-    stack.session = { refresh: tokens.refresh_token, hint: tokens.id_token, subject: claims.sub };
-    return {
-      json: {
-        accessToken: tokens.access_token,
-        expiresAt: Date.now() + tokens.expires_in * 1000,
-        subject: claims.sub,
-      },
-    };
-  };
-  if (path.endsWith('/exchange')) {
-    stack.exchanges += 1;
-    const { code, codeVerifier, redirectUri } = JSON.parse(await text(request));
-    return redeem({
-      grant_type: 'authorization_code',
-      code,
-      code_verifier: codeVerifier,
-      redirect_uri: redirectUri,
-    });
-  }
-  if (path.endsWith('/refresh')) {
-    return stack.session === undefined
-      ? { status: 401, json: { code: 'unauthorized' } }
-      : redeem({ grant_type: 'refresh_token', refresh_token: stack.session.refresh });
-  }
-  const ended = stack.session;
-  stack.session = undefined;
-  if (ended === undefined) return { status: 204 };
-  const endSessionUrl = `${REALM_URL}/protocol/openid-connect/logout?${new URLSearchParams({
-    id_token_hint: ended.hint,
-    post_logout_redirect_uri: APP,
-  }).toString()}`;
-  return { json: { endSessionUrl } };
-}
 
 async function openApp(stack, address = APP) {
   const page = await stack.context.newPage();
@@ -416,6 +277,96 @@ async function mailTabAfterSignOut(stack) {
   await expectState(mail, 'signed-in');
 }
 
+/** Holds the request that comes before the registration form until `release` is called. */
+async function holdForm(stack, page) {
+  const { promise, resolve: release } = Promise.withResolvers();
+  let isHeld = false;
+  await page.route('**/.well-known/openid-configuration', async (route) => {
+    if (!isHeld && stack.visits.some((visit) => visit.includes('error=login_required'))) {
+      isHeld = true;
+      await promise;
+    }
+    await route.continue().catch((cause) => {
+      if (!page.isClosed()) process.stdout.write(`  A held request is over: ${cause.message}\n`);
+    });
+  });
+  return release;
+}
+
+const historyOf = (page) => page.evaluate('history.length');
+
+async function backFromTheForm(stack) {
+  const page = await openApp(stack);
+  await expectState(page, 'sign-in');
+  const entries = await historyOf(page);
+  const release = await holdForm(stack, page);
+  await page.locator('#register').dblclick();
+  await expectState(page, 'opening');
+  release();
+  await page.locator('#firstName').waitFor();
+  assert((await historyOf(page)) === entries + 1, 'The question left an entry in the history.');
+
+  await page.goBack();
+  await expectState(page, 'sign-in');
+  const visits = stack.visits.length;
+  await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+  await expectState(page, 'sign-in');
+  assert(stack.visits.length === visits, 'The sign-in screen left again on its own.');
+
+  await page.goForward();
+  await page.locator('#firstName').waitFor();
+  await page.goBack();
+  await expectState(page, 'sign-in');
+  await page.locator('#register').click();
+  await page.locator('#firstName').waitFor();
+}
+
+async function reloadBeforeTheForm(stack) {
+  const page = await openApp(stack);
+  await expectState(page, 'sign-in');
+  const release = await holdForm(stack, page);
+  await page.locator('#register').click();
+  await expectState(page, 'opening');
+  await page.reload();
+  await expectState(page, 'sign-in');
+  release();
+  await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+  await expectState(page, 'sign-in');
+  await page.locator('#register').click();
+  await page.locator('#firstName').waitFor();
+}
+
+/** An error page comes in place of the answer, and then the provider answers that it is busy. */
+async function questionFails(stack) {
+  const page = await openApp(stack);
+  await expectState(page, 'sign-in');
+  const isQuestion = ({ searchParams }) => searchParams.get('prompt') === 'none';
+  await page.route(isQuestion, (route) => route.fulfill({ status: 503, body: 'Down' }), {
+    times: 1,
+  });
+  await page.locator('#register').click();
+  await page.getByText('Down').waitFor();
+  await page.goBack();
+  await expectState(page, 'sign-in');
+
+  await page.route(
+    isQuestion,
+    (route) => {
+      const state = new URL(route.request().url()).searchParams.get('state');
+      const busy = `${APP}?${new URLSearchParams({ error: 'temporarily_unavailable', state })}`;
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<script>location.replace(${JSON.stringify(busy)})</script>`,
+      });
+    },
+    { times: 1 },
+  );
+  await page.locator('#register').click();
+  await expectState(page, 'refused:other');
+  await page.locator('#register').click();
+  await page.locator('#firstName').waitFor();
+}
+
 async function foreignLink(stack) {
   const page = await stack.context.newPage();
   const requests = [];
@@ -437,11 +388,16 @@ const SCENARIOS = {
   'a signed-in person creates another account': signedInPersonRegisters,
   'a refused person signs out and creates another account': refusedPersonStartsOver,
   'the mail tab signs in after an earlier sign-out': mailTabAfterSignOut,
+  'Back from the registration form': backFromTheForm,
+  'a reload before the registration form is there': reloadBeforeTheForm,
+  'the question before a registration fails': questionFails,
   'a foreign link': foreignLink,
 };
 
 await createRealm();
-const browser = await chromium.launch({ args: ['--disable-dev-shm-usage', '--disable-gpu'] });
+const browser = await (process.env.SECOND_TAB_BROWSER === 'webkit'
+  ? webkit.launch()
+  : chromium.launch({ args: ['--disable-dev-shm-usage', '--disable-gpu'] }));
 let failures = 0;
 try {
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
