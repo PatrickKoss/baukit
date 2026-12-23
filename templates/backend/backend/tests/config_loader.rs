@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
 ];
 {% if context.auth_enabled %}const REDIRECT_URIS: &str = r#"["https://app.example.com/", "https://app.example.com/callback"]"#;
 {% endif %}{% if context.mcp %}const HOSTS: &str = r#"["mcp.example.com", "localhost:8080"]"#;
+const OAUTH_CLIENTS: &str = r#"["client_mcp", "client_assistant"]"#;
 {% endif %}
 #[test]
 fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
@@ -68,6 +69,12 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
             vec!["mcp.example.com", "localhost:8080"]
         };
         assert_eq!(config.product.mcp.allowed_hosts, hosts);
+        let clients = if mode == "empty" {
+            Vec::new()
+        } else {
+            vec!["client_mcp", "client_assistant"]
+        };
+        assert_eq!(config.product.mcp.oauth_client_ids, clients);
 {% endif %}        return Ok(());
     }
 
@@ -143,7 +150,42 @@ fn every_command_checks_the_configuration_of_a_deployment() -> Result<(), Box<dy
     Ok(())
 }
 
-{% if context.mcp %}#[test]
+{% if context.mcp %}/// The key held one client before it became a list. Ignored, it would open the endpoint to every
+/// client that carries `mcp.required_scopes`.
+#[test]
+fn the_former_oauth_client_id_stops_every_command() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    for executable in COMMANDS {
+        let output = configured_command(executable, "populated")
+            .current_dir(directory.path())
+            .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "local")
+            .env(
+                format!("{ENV_PREFIX}__MCP__REQUIRED_SCOPES"),
+                r#"["items:read"]"#,
+            )
+            .env(format!("{ENV_PREFIX}__MCP__OAUTH_CLIENT_ID"), "client_mcp")
+            .run_bounded()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{executable}");
+        assert!(stderr.contains("`oauth_client_id`"), "{stderr}");
+        assert!(!stderr.contains("client_mcp"), "{stderr}");
+    }
+
+    let file = tempfile::Builder::new().suffix(".toml").tempfile()?;
+    std::fs::write(
+        file.path(),
+        "[mcp]\noauth_client_id = \"client_mcp\"\nrequired_scopes = [\"items:read\"]\n",
+    )?;
+    let error = config_loader(Environment::Local)?
+        .local_file(file.path())
+        .without_dotenv()
+        .load::<ProductConfig>()
+        .expect_err("the former key was accepted");
+    assert!(error.to_string().contains("`oauth_client_id`"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn shared_mcp_environment_reaches_database_setup_in_every_command() -> Result<(), Box<dyn Error>> {
     let directory = tempfile::tempdir()?;
     for executable in COMMANDS {
@@ -266,9 +308,14 @@ pub fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command 
             REDIRECT_URIS,
         );
     }
-{% endif %}{% if context.mcp %}    let hosts = if mode == "empty" { "[]" } else { HOSTS };
+{% endif %}{% if context.mcp %}    let (hosts, clients) = if mode == "empty" {
+        ("[]", "[]")
+    } else {
+        (HOSTS, OAUTH_CLIENTS)
+    };
     command
         .env(format!("{ENV_PREFIX}__MCP__ALLOWED_HOSTS"), hosts)
+        .env(format!("{ENV_PREFIX}__MCP__OAUTH_CLIENT_IDS"), clients)
         .env(format!("{ENV_PREFIX}__MCP__ALLOWED_ORIGINS"), origins);
 {% endif %}{% if context.platform %}    command.env(
         format!("{ENV_PREFIX}__PLATFORM__STANDALONE_DEFAULT__FEATURES"),

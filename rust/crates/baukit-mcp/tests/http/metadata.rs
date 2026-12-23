@@ -97,7 +97,7 @@ async fn supplied_provider_verifier_and_authorization_metadata_are_independent()
     settings.issuer = "https://configured-provider.example".into();
     let verifier = Arc::new(baukit_auth::ClerkOAuthVerifier::from_jwks_uri(
         server.issuer(),
-        "client_mcp",
+        ["client_mcp", "client_assistant"],
         server.jwks_url(),
     )?);
     let app = router(
@@ -125,11 +125,13 @@ async fn supplied_provider_verifier_and_authorization_metadata_are_independent()
     );
     let claims = server
         .claims("user_123", "client_mcp", Duration::from_secs(300))?
-        .claim("client_id", "client_mcp")
         .claim("scope", "identity:read account:read");
-    let (status, _, result) = send(&app, Some(&server.mint(&claims)?), call()).await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(result["result"]["structuredContent"]["subject"], "user_123");
+    for client in ["client_mcp", "client_assistant"] {
+        let token = server.mint(&claims.clone().claim("client_id", client))?;
+        let (status, _, result) = send(&app, Some(&token), call()).await?;
+        assert_eq!(status, StatusCode::OK, "{client}");
+        assert_eq!(result["result"]["structuredContent"]["subject"], "user_123");
+    }
     let (status, _, _) = send(
         &app,
         Some(&server.mint(&claims.claim("client_id", "another_client"))?),

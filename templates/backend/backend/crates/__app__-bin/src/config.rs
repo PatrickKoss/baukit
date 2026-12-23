@@ -18,6 +18,7 @@ pub fn config_loader(environment: Environment) -> Result<ConfigLoader, LoadError
 {% endif %}{% endif %}{% if context.mcp %}    let loader = loader
         .environment_collection("mcp.allowed_hosts")
         .environment_collection("mcp.allowed_origins")
+        .environment_collection("mcp.oauth_client_ids")
         .environment_collection("mcp.required_scopes");
 {% endif %}    Ok(loader)
 {% else %}    ConfigLoader::new(PRODUCT, environment)

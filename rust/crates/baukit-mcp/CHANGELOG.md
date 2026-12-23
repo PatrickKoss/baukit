@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `McpConfig::oauth_client_ids`, a list, replaces `oauth_client_id`. The old key fails the load, in the file and in the environment. `McpConfig::validate` refuses a blank entry.
+
 ## [0.51.4] - 2026-12-23
 
 ### Changed

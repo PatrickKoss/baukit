@@ -105,7 +105,8 @@ authorized parties there if it calls the API. Set the `REPLACE_ME` in `config.ov
 Frontend API URL of the production Clerk instance. The API refuses to start with the placeholder.
 {% if context.mcp %}
 Set the `REPLACE_ME` in `mcp.issuer` to the same URL. `config.overrides.MCP__REQUIRED_SCOPES` lists the scopes
-every MCP token must carry. To accept only one OAuth client, set `MCP__OAUTH_CLIENT_ID` there instead.
+every MCP token must carry. To accept only certain OAuth clients, set `MCP__OAUTH_CLIENT_IDS` there instead, a
+JSON array such as `'["client_a", "client_b"]'`. List only clients that are dedicated to this API's `/mcp`.
 {% endif %}{% elif context.auth_workos %}
 In the production AuthKit environment, add `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/` as a redirect URI and
 the web origin without the trailing slash to the CORS origins. Set the `REPLACE_ME` in

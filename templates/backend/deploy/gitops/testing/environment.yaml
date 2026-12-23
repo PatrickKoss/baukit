@@ -47,7 +47,7 @@ spec:
         AUTH__JWKS_URI: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}/protocol/openid-connect/certs
 {% if context.auth_workos %}        AUTH__CLIENT_ID: client_{{ context.app_crate }}_local
 {% else %}        AUTH__AUTHORIZED_PARTIES: '["{{ context.app_name }}-web"]'
-{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_IDS. Prefix the scope when products share the instance.
         MCP__REQUIRED_SCOPES: '["items:read"]'
 {% endif %}{% endif %}{% endif %}{% else %}    config:
       overrides:
@@ -56,7 +56,7 @@ spec:
       overrides:
         # Placeholder: the Frontend API URL of the testing Clerk instance. The API refuses REPLACE_ME.
         AUTH__ISSUER: REPLACE_ME
-{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_ID. Prefix the scope when products share the instance.
+{% if context.mcp %}        # The API refuses Clerk MCP without this or MCP__OAUTH_CLIENT_IDS. Prefix the scope when products share the instance.
         MCP__REQUIRED_SCOPES: '["items:read"]'
 {% endif %}{% elif context.auth_workos %}    config:
       overrides:

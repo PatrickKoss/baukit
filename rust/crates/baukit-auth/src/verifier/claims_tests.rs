@@ -30,8 +30,10 @@ fn config(profile: Profile) -> OidcConfig {
                 config
             }
         }
-        Profile::ClientBound => OidcConfig::client_bound(ISSUER, "cli").expect("client bound"),
-        Profile::ClerkOAuth => OidcConfig::client_bound(ISSUER, "cli")
+        Profile::ClientBound => {
+            OidcConfig::client_bound(ISSUER, ["cli", "assistant"]).expect("client bound")
+        }
+        Profile::ClerkOAuth => OidcConfig::client_bound(ISSUER, ["cli", "assistant"])
             .expect("client bound")
             .allowing_unchecked_audience(),
         Profile::ScopeBound => OidcConfig::scope_bound(ISSUER, ["read"]).expect("scope bound"),
@@ -91,7 +93,7 @@ fn expected(
         (Profile::Clerk { .. }, Value::String(_)) => "WrongAuthorizedParty",
         (Profile::Clerk { .. }, _) => "InvalidPrincipalContext",
         (Profile::ClientBound | Profile::ClerkOAuth, _) => match client_id {
-            Some(Value::String(id)) if id == "cli" => "Ok",
+            Some(Value::String(id)) if matches!(id.as_str(), "cli" | "assistant") => "Ok",
             None | Some(Value::String(_) | Value::Null) => "WrongClientId",
             _ => "InvalidPrincipalContext",
         },
@@ -132,6 +134,7 @@ fn party() -> impl Strategy<Value = Value> {
         Just(Value::Null),
         Just(json!("web")),
         Just(json!("cli")),
+        Just(json!("assistant")),
         Just(json!("https://app")),
         Just(json!("")),
         Just(json!(7)),

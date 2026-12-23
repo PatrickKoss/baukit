@@ -72,8 +72,8 @@ are JSON arrays in the environment.
 | `resource_url` | empty | The canonical public URL ending in `/mcp`, used as the token audience |
 | `issuer` | empty | The authorization server named in the metadata |
 | `jwks_uri` | unset | Fetch signing keys here instead of through discovery |
-| `oauth_client_id` | unset | Clerk only: pin tokens to one OAuth client |
-| `required_scopes` | empty | Clerk only: scopes every token must carry when no client is pinned |
+| `oauth_client_ids` | empty | Clerk only: accept tokens of these OAuth clients and no others |
+| `required_scopes` | empty | Clerk only: scopes every token must carry when `oauth_client_ids` is empty |
 | `introspection_client_id` | unset | Confidential client that introspects tokens at Keycloak |
 | `introspection_client_auth` | unset | How that client authenticates: `method` and its `client_secret` or `path` |
 | `allowed_hosts` | empty | Exact `Host` values to accept |
@@ -83,9 +83,10 @@ are JSON arrays in the environment.
 | `user_requests_per_minute` | `requests_per_minute` | Quota per product user after the `AuthenticationPolicy` resolves the principal, shared by all of that user's tokens and clients |
 
 `McpConfig::validate` rejects the configuration at startup when the resource URL, issuer or an
-origin is not HTTPS or loopback HTTP, when the resource path is not `/mcp`, when `allowed_hosts` is
-empty, when the body limit is zero or when either quota is zero. Use HTTPS outside loopback development and the shared Redis
-rate-limit store outside local development.
+origin is not HTTPS or loopback HTTP, when the resource path is not `/mcp`, when `oauth_client_ids`
+has a blank entry, when `allowed_hosts` is empty, when the body limit is zero or when either quota is
+zero. Use HTTPS outside loopback development and the shared Redis rate-limit store outside local
+development.
 
 `jwks_uri` helps when containers cannot reach the public issuer. It changes where keys come from,
 not the expected issuer or the authorization server in the metadata. In the generated Compose
@@ -223,16 +224,31 @@ Set `mcp.issuer` to the Clerk Frontend API URL, choose JWT access tokens in the 
 settings and require PKCE S256. Clerk does not document how to bind a token to a resource, so the
 generated `mcp_verifier` binds it another way:
 
-- With `mcp.oauth_client_id` set, `ClerkOAuthVerifier` checks signature, exact issuer, expiry, the
-  signed `client_id` and each tool's scope. Pre-register a public client for this resource only,
-  register `items:read` as a custom scope and grant it only to that client.
+- With clients in `mcp.oauth_client_ids`, `ClerkOAuthVerifier` checks signature, exact issuer, expiry
+  and that the signed `client_id` is in the list. Each tool still checks its scope. Pre-register a
+  public client for this resource only and register `items:read` as a custom scope. A service that
+  signs in with an OAuth client of its own gets a second entry:
+
+  ```toml
+  [mcp]
+  oauth_client_ids = ["client_for_mcp_users", "client_for_the_assistant"]
+  ```
+
 - Clients that register through Clerk's dynamic registration get a new `client_id` each time. Leave
-  `mcp.oauth_client_id` unset and set `mcp.required_scopes`. `ClerkMcpVerifier` then requires a
+  `mcp.oauth_client_ids` empty and set `mcp.required_scopes`. `ClerkMcpVerifier` then requires a
   nonempty signed `client_id` and every required scope. Give the scopes a product prefix, such as
   `my-product:items:read`, so a token for another product on the same Clerk instance cannot carry
   them.
 
-Startup fails when neither key is set. The generated `config/local.toml` sets
+Every listed client must belong to this MCP resource alone. The verifier does not check an audience in
+Clerk's OAuth tokens, so a token that a listed client got for another product opens this one too. Never
+list a client that serves several products. Register one client per product instead, and grant each
+only the scopes it needs.
+
+When both keys are set, the list decides. The verifier then does not check `mcp.required_scopes`, and
+the server only names them in its 401 challenge and metadata.
+
+Startup fails when neither key is set, and when the list has a blank entry. The generated `config/local.toml` sets
 `required_scopes = ["items:read"]` against the local Keycloak realm. See
 [Clerk MCP setup](https://clerk.com/docs/expressjs/guides/ai/mcp/build-mcp-server).
 

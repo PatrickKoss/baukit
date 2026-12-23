@@ -70,8 +70,10 @@ refuse a token that has one with `WrongAudience`. It was made for another
 service. When your Clerk or WorkOS JWT template writes `aud`, name the audience
 with `with_audiences`. The adapter then rejects a token whose `aud` is missing or
 names none of them. `ClerkOAuthVerifier` and `ClerkMcpVerifier` do not check
-`aud`, because Clerk can put the requested resource there. `with_profile_claims` copies named profile claims, described
-below.
+`aud`, because Clerk can put the requested resource there. `ClerkOAuthVerifier`
+takes the list of OAuth clients it accepts. List only clients that are dedicated
+to the one resource it protects. `with_profile_claims` copies named profile
+claims, described below.
 
 ```rust,no_run
 use baukit_auth::{

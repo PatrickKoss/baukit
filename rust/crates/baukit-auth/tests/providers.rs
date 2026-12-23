@@ -1,9 +1,10 @@
 #![cfg(test)]
 use baukit_auth::{
-    CLERK_SIGN_IN_TIME_CLAIM, ClerkVerifier, DynIdentityVerifier, IdentityVerifier,
-    VerificationError, WorkOsVerifier,
+    CLERK_SIGN_IN_TIME_CLAIM, ClerkOAuthVerifier, ClerkVerifier, DynIdentityVerifier,
+    IdentityVerifier, OidcConfigError, ProviderVerifierError, VerificationError, WorkOsVerifier,
 };
 use baukit_test::{JwtClaims, MockOidcServer};
+use serde_json::json;
 use std::{error::Error, time::Duration};
 
 #[tokio::test]
@@ -38,27 +39,37 @@ async fn provider_sessions_map_issuer_and_organization() -> Result<(), Box<dyn E
 }
 
 #[tokio::test]
-async fn clerk_oauth_requires_the_dedicated_client_and_rejects_session_tokens()
+async fn clerk_oauth_requires_a_listed_client_and_rejects_session_tokens()
 -> Result<(), Box<dyn Error>> {
     let server = MockOidcServer::start().await?;
-    let verifier = baukit_auth::ClerkOAuthVerifier::from_jwks_uri(
+    let verifier = ClerkOAuthVerifier::from_jwks_uri(
         server.issuer(),
-        "client_mcp",
+        ["client_mcp", "client_assistant"],
         server.jwks_url(),
     )?;
     let claims = server
         .claims("user_123", "client_mcp", Duration::from_secs(300))?
-        .claim("client_id", "client_mcp")
         .claim("scope", "items:read");
-    let principal = verifier.verify(&server.mint(&claims)?).await?;
-    assert_eq!(principal.client_id(), Some("client_mcp"));
-    assert!(principal.scopes().contains("items:read"));
-    assert!(matches!(
-        verifier
-            .verify(&server.mint(&claims.clone().claim("client_id", "client_another"))?)
-            .await,
-        Err(VerificationError::WrongClientId)
-    ));
+    for client in ["client_mcp", "client_assistant"] {
+        let token = server.mint(&claims.clone().claim("client_id", client))?;
+        let principal = verifier.verify(&token).await?;
+        assert_eq!(principal.client_id(), Some(client));
+        assert!(principal.scopes().contains("items:read"));
+    }
+    for refused in [json!("client_another"), json!(""), json!(null)] {
+        let token = server.mint(&claims.clone().claim("client_id", refused))?;
+        assert!(matches!(
+            verifier.verify(&token).await,
+            Err(VerificationError::WrongClientId)
+        ));
+    }
+    for malformed in [json!(7), json!(["client_mcp"])] {
+        let token = server.mint(&claims.clone().claim("client_id", malformed))?;
+        assert!(matches!(
+            verifier.verify(&token).await,
+            Err(VerificationError::InvalidPrincipalContext)
+        ));
+    }
     assert!(matches!(
         verifier
             .verify(
@@ -71,6 +82,7 @@ async fn clerk_oauth_requires_the_dedicated_client_and_rejects_session_tokens()
             .await,
         Err(VerificationError::WrongClientId)
     ));
+    let claims = claims.claim("client_id", "client_mcp");
     for invalid in [
         claims.clone().issuer("https://another.example"),
         claims.expires_at(0),
@@ -78,6 +90,27 @@ async fn clerk_oauth_requires_the_dedicated_client_and_rejects_session_tokens()
         assert!(verifier.verify(&server.mint(&invalid)?).await.is_err());
     }
     Ok(())
+}
+
+#[test]
+fn clerk_oauth_refuses_an_empty_client_list_and_a_blank_entry() {
+    let issuer = "https://clerk.example";
+    for clients in [vec![], vec![""], vec!["client_mcp", " "]] {
+        for result in [
+            ClerkOAuthVerifier::new(issuer, clients.clone()),
+            ClerkOAuthVerifier::from_jwks_uri(issuer, clients.clone(), "https://keys.example/jwks"),
+        ] {
+            assert!(
+                matches!(
+                    result,
+                    Err(ProviderVerifierError::Configuration(
+                        OidcConfigError::EmptyValue("client ID")
+                    ))
+                ),
+                "{clients:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -103,9 +136,9 @@ async fn provider_verifiers_preserve_the_exact_issuer_text() -> Result<(), Box<d
                 "client_app",
                 server.jwks_url(),
             )?),
-            Box::new(baukit_auth::ClerkOAuthVerifier::from_jwks_uri(
+            Box::new(ClerkOAuthVerifier::from_jwks_uri(
                 issuer,
-                "client_app",
+                ["client_app"],
                 server.jwks_url(),
             )?),
         ];
