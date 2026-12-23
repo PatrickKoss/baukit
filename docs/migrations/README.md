@@ -559,6 +559,21 @@ After the bump, run the steps that release branches often miss before you start 
 
       Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
       them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
+52. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
+    - Put these lines at the start of `[tools]`, in this order. If you pinned Node yourself, replace your line. When
+      `node` comes first, mise uses an older corepack that somebody installed into the Node folder. A `postinstall`
+      of `node` does not run again for a Node that is already installed.
+
+      ```toml
+      "npm:corepack" = "0.37.0"
+      node = "26.14.0"
+      ```
+
+    - Set `node-version: 26.14.0` in every workflow. `baukit generate dockerfile` already writes this version.
+    - Copy `scripts/rust-toolchain-pin.test.py` and run `python3 scripts/rust-toolchain-pin.test.py`. It names each
+      workflow, Dockerfile, `.nvmrc` and `.node-version` with another Node version, and each `package.json` whose
+      `engines` exclude it. Backends without an app copy only the script.
+    - Run `mise install`, then `mise exec -- node --version` and `mise exec -- corepack --version`.
 
 ## Upgrading to 0.51.4
 
