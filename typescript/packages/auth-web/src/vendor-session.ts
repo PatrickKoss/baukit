@@ -1,5 +1,6 @@
-import { withTimeLimit } from '@baukit/async';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { withTimeLimit } from '@baukit/async';
+import type { AccountHint } from './browser-session-support.js';
 import {
   sessionExpiredEvent,
   type ClearSessionOptions,
@@ -7,9 +8,15 @@ import {
   type SessionExpiredEvent,
   type SessionExpiredReason,
 } from './session-events.js';
+import { VendorAccount } from './vendor-account.js';
 
 /** For loading the SDK and again for its sign-out. An SDK has no limit of its own. */
 const VENDOR_TIMEOUT_MS = 10_000;
+
+/** For an answer about the session. The SDKs repeat a failed request for up to minutes. */
+export const VENDOR_ANSWER_MS = 15_000;
+
+export const refreshFailed = (): OidcError => new OidcError('refresh_failed', { retryable: true });
 
 export interface VendorSignOut {
   readonly load: () => Promise<unknown>;
@@ -28,7 +35,10 @@ interface RunningSignOut {
 
 /** The local side of a session that a vendor SDK owns and can move to another user on its own. */
 export class VendorSession {
-  /** The user of the SDK session. `undefined` while nobody is signed in or after a local clear. */
+  /**
+   * The user of the SDK session, and until the SDK reports one, the saved account. `undefined` while
+   * nobody is signed in or after a local clear.
+   */
   public user: string | undefined;
   public cleared = false;
   /** The last user the SDK reported. A local clear keeps it. */
@@ -38,6 +48,16 @@ export class VendorSession {
   private endingFor: number | undefined;
   private running: RunningSignOut | undefined;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
+
+  public constructor(private readonly saved: VendorAccount) {
+    this.user = saved.read()?.subject;
+    this.latest = this.user;
+  }
+
+  /** The account that signed in last and was not signed out, also while the SDK cannot confirm it. */
+  public account(): AccountHint | undefined {
+    return this.saved.read();
+  }
 
   /** Lets the SDK session count again after a local clear. */
   public reopen(user: string | undefined): void {
@@ -51,6 +71,7 @@ export class VendorSession {
     if (this.cleared || isOwnSignOut) return;
     const previous = this.user;
     this.take(user);
+    if (user === undefined) this.saved.forget();
     if (previous === undefined || previous === user) return;
     this.notify(user === undefined ? 'signed_out' : 'account_changed');
   }
@@ -63,6 +84,7 @@ export class VendorSession {
       this.running = undefined;
     }
     this.latest = user;
+    this.saved.save(user);
   }
 
   /**
@@ -118,6 +140,7 @@ export class VendorSession {
     }
     this.cleared = true;
     this.user = undefined;
+    this.saved.forget();
   }
 
   public expire(reason: SessionExpiredReason, erased?: ErasedProfile): void {
@@ -138,7 +161,19 @@ export class VendorSession {
 
 /** What the clients of all vendors do the same way with their local session. */
 export class VendorClient {
-  protected readonly local = new VendorSession();
+  protected readonly local: VendorSession;
+
+  public constructor(storagePrefix: string) {
+    this.local = new VendorSession(new VendorAccount(storagePrefix));
+  }
+
+  /**
+   * The account that signed in last in this browser and was not signed out. It stays readable while the
+   * vendor cannot be reached, and then nobody confirmed that its session still exists.
+   */
+  public account(): AccountHint | undefined {
+    return this.local.account();
+  }
 
   public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
     return this.local.subscribe(listener);

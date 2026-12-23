@@ -1,9 +1,14 @@
-import { retryableOnce } from '@baukit/async';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { retryableOnce, withTimeLimit } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
-import { OidcError } from '@baukit/api-runtime/oidc-error';
 import type { LogoutOptions } from './session-events.js';
-import { VendorClient } from './vendor-session.js';
+import { refreshFailed, VENDOR_ANSWER_MS, VendorClient } from './vendor-session.js';
+
+type AuthKit = Awaited<ReturnType<typeof createClient>>;
+
+const isRefusal = (cause: unknown) =>
+  cause instanceof LoginRequiredError || (cause instanceof RefreshError && !cause.isTransient);
 
 export interface WorkOsWebConfig {
   readonly clientId: string;
@@ -16,14 +21,14 @@ export interface WorkOsWebConfig {
  * `account_changed` when a refresh returns another user, as after a sign-in in another tab.
  */
 export class WorkOsWebClient extends VendorClient {
-  private sdk: Awaited<ReturnType<typeof createClient>> | undefined;
+  private sdk: AuthKit | undefined;
   private readonly loading = retryableOnce(() => this.createSdk());
 
   public constructor(private readonly config: WorkOsWebConfig) {
-    super();
+    super(`baukit-workos:${config.clientId}`);
   }
 
-  private async createSdk(): Promise<Awaited<ReturnType<typeof createClient>>> {
+  private async createSdk(): Promise<AuthKit> {
     this.sdk = await createClient(this.config.clientId, {
       redirectUri: this.config.redirectUri,
       ...(this.config.apiHostname === undefined ? {} : { apiHostname: this.config.apiHostname }),
@@ -49,40 +54,50 @@ export class WorkOsWebClient extends VendorClient {
     window.history.replaceState(null, '', withoutCallbackParameters(address));
   }
 
+  /** True also until WorkOS confirmed or refused the session of `account()`. */
   public hasSession(): boolean {
-    return !this.local.cleared && this.sdk?.getUser() != null;
+    return !this.local.cleared && (this.sdk?.getUser() != null || this.local.user !== undefined);
   }
 
+  /**
+   * Rejects with a retryable `refresh_failed` when WorkOS cannot be reached. Resolves `false` when nobody
+   * is signed in.
+   */
   public async handleCallback(): Promise<boolean> {
-    await this.loading();
+    await this.loaded();
+    if (this.isUnconfirmed()) await this.accessToken();
     return this.hasSession();
   }
 
+  /** Rejects with a retryable `authorization_failed` when the sign-in page cannot be opened. */
   public async login(): Promise<void> {
-    const sdk = await this.loading();
-    this.local.reopen(sdk.getUser()?.id);
-    await sdk.signIn();
+    try {
+      const sdk = await withTimeLimit(this.loading(), VENDOR_ANSWER_MS);
+      this.local.reopen(sdk.getUser()?.id);
+      await sdk.signIn();
+    } catch {
+      throw new OidcError('authorization_failed', { retryable: true });
+    }
   }
 
+  /**
+   * Rejects with a retryable `refresh_failed` and keeps the account when WorkOS gives no answer within
+   * 15 seconds. A session that WorkOS refuses ends with `refresh_rejected`.
+   */
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
-    const sdk = await this.loading();
+    const sdk = await this.loaded();
     if (!this.hasSession()) return undefined;
     const { user } = this.local;
     try {
-      const token = await sdk.getAccessToken(options);
+      const token = await withTimeLimit(sdk.getAccessToken(options), VENDOR_ANSWER_MS);
       return this.local.user === user ? token : undefined;
     } catch (cause) {
       if (this.local.user !== user) return undefined;
-      if (
-        cause instanceof LoginRequiredError ||
-        (cause instanceof RefreshError && !cause.isTransient)
-      ) {
-        this.local.expire('refresh_rejected');
-        return undefined;
-      }
-      throw new OidcError('refresh_failed', { retryable: true });
+      if (!isRefusal(cause)) throw refreshFailed();
+      this.local.expire('refresh_rejected');
+      return undefined;
     }
   }
 
@@ -93,15 +108,30 @@ export class WorkOsWebClient extends VendorClient {
    * result of that one.
    */
   public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
+    let isUnconfirmed = false;
     return this.local.signOut({
       load: this.loading,
       end: async () => {
+        isUnconfirmed = this.isUnconfirmed();
         await this.sdk?.signOut({ returnTo: this.config.redirectUri, navigate: false });
       },
-      ended: () => this.sdk?.getUser() === null,
+      ended: () => !isUnconfirmed && this.sdk?.getUser() === null,
       leave: async () => {
         await options.onSignedOut?.();
       },
     });
+  }
+
+  private async loaded(): Promise<AuthKit> {
+    try {
+      return await withTimeLimit(this.loading(), VENDOR_ANSWER_MS);
+    } catch {
+      throw refreshFailed();
+    }
+  }
+
+  /** AuthKit names no user when its first refresh got no answer, and keeps the session for a retry. */
+  private isUnconfirmed(): boolean {
+    return this.hasSession() && this.sdk?.getUser() == null;
   }
 }
