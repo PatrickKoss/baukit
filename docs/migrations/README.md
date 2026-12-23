@@ -474,6 +474,11 @@ so that the ports are yours.
     26.8.4, which fixes an account takeover and other security issues. If you run your own Keycloak, move it too and
     read its [upgrading guide](https://www.keycloak.org/docs/26.8.4/upgrading/) first. A realm with the client policy
     executor `secure-redirect-uris-enforcer` no longer treats `localhost` as a loopback address.
+    - `scripts/reconcile_keycloak.py` needs `manage-realm` when it changes the default client scopes of the realm.
+      `manage-clients` is no longer enough. The server administrator of `compose.yaml` has both.
+    - Keycloak now checks all protocol mappers of a client when it creates or updates the client. If the script fails
+      with a `400`, correct or remove the mapper that the message names.
+    - "Forgot password" sends one mail in 30 seconds to the same user. A test that asks for a second one waits in vain.
 33. Backends: copy the whole `trace-net` service. In `trace-api`, set the condition of `trace-net` under
     `depends_on` to `service_healthy`. With sign-in, `trace-net` now forwards to Keycloak with a small Java program
     in the Keycloak image. An own `KEYCLOAK_IMAGE` needs Java 21 or newer with its compiler, `sh`, `bash` and `cat`.
