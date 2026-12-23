@@ -210,14 +210,33 @@ describe('useAuth', () => {
 
   it('keeps a new session when the end of the last one is reported late', async () => {
     const { result } = await renderAuth();
+    const next = session({ subject: 'subject-456' });
+    client.session.mockReturnValue(next);
 
-    await act(() => sessionListener?.(session({ subject: 'subject-456' })));
+    await act(() => sessionListener?.(next));
     await act(() => {
       expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' });
     });
 
+    client.session.mockReturnValue(undefined);
     expect(result.current).toMatchObject({ subject: 'subject-456', sessionExpired: false });
     expect(result.current.announcement).toBeUndefined();
+  });
+
+  it('announces an end that comes while the app restores the session', async () => {
+    client.initialize.mockImplementation(() => {
+      sessionListener?.(undefined);
+      expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' });
+      return Promise.resolve(undefined);
+    });
+
+    const { result } = await renderAuth();
+
+    expect(result.current).toMatchObject({
+      sessionExpired: true,
+      sessionExpiredReason: 'refresh_rejected',
+    });
+    expect(result.current.announcement).toMatch(/expired/u);
   });
 
   it('keeps a transient renewal failure silent while the token is still valid', async () => {

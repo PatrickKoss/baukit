@@ -20,10 +20,11 @@ import {
   appearanceStateDecoration,
   safeAuthErrorMessage,
   scheduleTokenRenewal,
+  subscribeAccountState,
+  type AccountState,
   type AuthorizationFailureReason,
   type ErasedProfile,
   type OidcSession,
-  type SessionExpiredEvent,
   type SessionExpiredReason,
   type SignInOptions,
   type SignOutResult,
@@ -216,30 +217,13 @@ type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'signInStopped'> & {
 
 const EXPIRED_ANNOUNCEMENT = 'Your session expired. Sign in again to continue.';
 
-type AccountState =
-  | { readonly session: OidcSession; readonly ended?: never }
-  | { readonly session?: never; readonly ended?: SessionExpiredEvent };
-
-type AccountChange = (account: AccountState) => AccountState;
-
-function withSession(session: OidcSession | undefined): AccountChange {
-  if (session !== undefined) return () => ({ session });
-  return (account) => (account.session === undefined ? account : {});
-}
-
-function withEnd(ended: SessionExpiredEvent): AccountChange {
-  return (account) => (account.session === undefined ? { ended } : account);
-}
-
-const withoutEnd: AccountChange = (account) => (account.ended === undefined ? account : {});
-
 function onlyError({ error }: Notice): Notice {
   return error === undefined ? {} : { error };
 }
 
 interface ClientSessionState {
   readonly account: AccountState;
-  readonly setAccount: Dispatch<AccountChange>;
+  readonly forgetEnd: () => void;
   readonly ready: boolean;
   readonly finishingSignIn: boolean;
   readonly sessionUnavailable: boolean;
@@ -270,23 +254,18 @@ function useClientSession(): ClientSessionState {
     () => hasCallback && authClient.opensRegistration?.() === true,
   );
   const [notice, setNotice] = useState<Notice>({});
+  const forgetEnd = useCallback(() => {
+    setAccount(({ session }) => (session === undefined ? {} : { session }));
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    const unsubscribe = authClient.subscribe((nextSession) => {
-      if (active) {
-        setAccount(withSession(nextSession));
-      }
-    });
-    const unsubscribeExpired = authClient.subscribeSessionExpired((event) => {
-      if (active) {
-        setAccount(withEnd(event));
-        setNotice(onlyError);
-      }
+    const unsubscribe = subscribeAccountState(authClient, (state) => {
+      setAccount(state);
+      if (state.ended !== undefined) setNotice(onlyError);
     });
     const running = startSession(authClient, {
       onReady: (nextSession) => {
-        setAccount(withSession(nextSession));
+        if (nextSession !== undefined) setAccount({ session: nextSession });
         setReady(true);
       },
       onUnconfirmed: ({ cause }) => {
@@ -298,7 +277,7 @@ function useClientSession(): ClientSessionState {
         setReady(true);
       },
       onNextAccount: () => {
-        setAccount(withoutEnd);
+        setAccount({});
         setNotice({});
         setHasCallback(false);
         setUnconfirmed(false);
@@ -307,17 +286,15 @@ function useClientSession(): ClientSessionState {
     });
     start.current = running;
     return () => {
-      active = false;
       running.stop();
       unsubscribe();
-      unsubscribeExpired();
     };
   }, []);
 
   const isWaiting = !ready && !isUnconfirmed;
   return {
     account,
-    setAccount,
+    forgetEnd,
     ready,
     finishingSignIn: hasCallback && isWaiting,
     openingRegistration: opensRegistration && isWaiting,
@@ -362,13 +339,13 @@ async function signOutSubject(subject: string | undefined): Promise<SignOutOutco
 }
 
 function useAuthState(): ProductAuth {
-  const { account, setAccount, notice, setNotice, ...start } = useClientSession();
+  const { account, forgetEnd, notice, setNotice, ...start } = useClientSession();
   const { session, ended } = account;
   useTokenRenewal(session, setNotice);
 
   const startSignIn = useCallback(
     async (options: SignInOptions): Promise<SignInOutcome | undefined> => {
-      setAccount(withoutEnd);
+      forgetEnd();
       setNotice({});
       try {
         const result = await authClient.signIn(options);
@@ -380,7 +357,7 @@ function useAuthState(): ProductAuth {
         return undefined;
       }
     },
-    [setAccount, setNotice],
+    [forgetEnd, setNotice],
   );
   const signIn = useCallback(
     (appearance?: ThemePreference, entry?: SignInEntry) =>

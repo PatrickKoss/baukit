@@ -619,11 +619,15 @@ After the bump, run the steps that release branches often miss before you start 
 64. Mobile apps with sign-in: a new session no longer keeps the reason why the last one ended. Before, an app that showed
     "Your session expired" could get a session without its own sign-in button, for example from the QA link. It then
     waited on an empty page until a restart.
-    - `mobile/src/auth.ts`: keep the session and the event of its end in one state, `AccountState`, as in a fresh render.
-      Copy `withSession`, `withEnd`, `withoutEnd` and `onlyError`, and the places that call them. Remove
-      `sessionExpiredReason` and `erased` from your `Notice`, and derive them, `sessionExpired` and the announcement
-      from `ended`. Don't clear the reason in an effect, because the page then renders once with both.
-    - Copy `mobile/src/account-erasure.test.tsx`. With the old `auth.ts` its last four tests fail.
+    - `mobile/src/auth.ts`: keep the `AccountState` of `@baukit/auth-native` in one `useState`, and set it in the listener of
+      `subscribeAccountState(authClient, listener)`. That one call replaces `authClient.subscribe` and
+      `authClient.subscribeSessionExpired`.
+    - Remove your state for the session, `sessionExpiredReason` and `erased`, also where they are part of a `Notice`,
+      and the text "Your session expired" that you kept beside them. Read them from `session` and `ended`.
+    - Remove an effect or a listener that clears the reason when a session arrives. The page rendered once with both.
+    - When `initialize()` returns no session, leave the state as it is. The end can come during the start.
+    - When a sign-in starts, set the state to `{ session }` or `{}`. A `subscribeNextAccount` listener sets `{}`.
+    - Copy `mobile/src/account-erasure.test.tsx`. Its last four tests fail while an app keeps both.
     - With an Expo web build, copy `mobile/src/web-sign-in-return.ts` and `web-sign-in-link.test.tsx`, after `auth.ts`.
     - `subscribeSessionExpired()` of the OIDC, WorkOS and Clerk clients in `@baukit/auth-native` now calls the listener
       before the device has deleted the saved session. A listener that needs the deletion to be over must wait for
