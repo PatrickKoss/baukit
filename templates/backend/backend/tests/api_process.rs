@@ -1,21 +1,19 @@
-{% if not context.auth_enabled %}use std::{error::Error, path::PathBuf, time::Duration};
+{% if not context.auth_enabled %}use std::{error::Error, time::Duration};
 
 use baukit_config::ShutdownConfig;
 
-use crate::support::service_process::{ServiceProcess, config_env, free_loopback_address};
+use crate::support::{
+    database,
+    service_process::{ServiceProcess, config_env, free_loopback_address},
+};
 
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
 async fn api_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
+    let fixture = database::options()?.start().await?;
+    let database_url = database::app_url(&fixture)?;
     let http = free_loopback_address(&[])?;
     let ops = free_loopback_address(&[http])?;
     let workdir = tempfile::tempdir()?;

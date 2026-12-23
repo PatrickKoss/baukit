@@ -151,7 +151,7 @@ Every image needs `image.tag` or `image.digest`. The chart has no default tag an
 
 The chart renders `migration-job.yaml` as a Helm `pre-install,pre-upgrade` hook. `migration.enabled` defaults to `true`, and the Job runs `/app/migrate` from the migrate image. The API never migrates on startup.
 
-The Job connects as the database owner. That is the tenant role on shared Postgres, or `app` on a dedicated cluster. Neither is a superuser. A migration that creates roles needs `owner_create_role = true` under `[postgres]` in `baukit.toml`, and that needs dedicated Postgres in every environment. `baukit doctor` fails otherwise. The product's `deploy/gitops/README.md` lists the role rules that follow from PostgreSQL 16.
+The Job connects as the owner of the tables, `app` on a dedicated cluster. The API, the worker and the purges use the login `<app>_app`, which reads and writes rows and cannot change a table. On shared Postgres, `backing.postgres.shared.migration` names the login of the Job. Neither login is a superuser. A migration that creates roles needs `owner_create_role = true` under `[postgres]` in `baukit.toml`, and that needs dedicated Postgres in every environment. `baukit doctor` fails otherwise. The product's `deploy/gitops/README.md` lists the role rules that follow from PostgreSQL 16.
 
 Locking and expand, migrate, contract ordering stay the application's job. See [ADR 0026](../adr/0026-reference-sql-migrations.md).
 

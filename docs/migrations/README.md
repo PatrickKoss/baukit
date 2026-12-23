@@ -433,7 +433,8 @@ After the bump, run the steps that release branches often miss before you start 
     1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
        `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
        owner back at the next change of that object.
-    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login. It is
+       `backend/migrations/0031_app_role_grants.sql` of the render, under the next free number of the product.
     3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
        `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
        `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
@@ -536,7 +537,57 @@ After the bump, run the steps that release branches often miss before you start 
       of its own in your product, such as a large build inside `android-e2e`, set a higher value in
       `[quality.max_cores]`.
     - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
-51. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
+51. Products that sync data: check the statements that write `updated_at`, see the last point. With your own adapter
+    for `createSyncConformanceTests` you also get six new cases, and a failing one is a bug in your sync client. The
+    adapter interface is unchanged.
+    - Cases that start with `a refused`: apply the server's row from the push answer in the transaction that settles
+      the refused edit, unless a newer edit of the same row is pending. Do not require a newer revision or a newer
+      time than the local row has. If the answer carries no row, let the server return it.
+    - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
+      recorded refusals.
+    - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
+      each device, for example with the next change of the local schema. The pull then has to replace a row without
+      a pending edit also at the same revision.
+    - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
+      of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
+      The generated `items` statements, the erasure statement in `data-inventory.toml` and the examples in the guide
+      had `now()`, so check every table whose SQL started as a copy of them. This lists the places, also those that
+      write a bound value:
+
+      ```sh
+      git grep -nE 'updated_at *= *(now\(\)|CURRENT_TIMESTAMP|EXCLUDED\.|\$[0-9])' -- '*.rs' '*.sql' '*.toml'
+      ```
+
+      Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
+      them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
+52. Backends: the API, the worker and the purges use a database login that cannot change tables. Only the migrate
+    binary logs in as the owner. The login is `<product>_app`, with `_` for each `-` in the name. Create the role on a
+    server before you release the migration of the first point, because the migration stops without it.
+    - Copy `backend/migrations/0031_app_role_grants.sql` from the render under your next free number, and correct its
+      name in the comment of `postgres/initdb/20-app-role.sql`. Add a `REVOKE` for each append-only table of your own.
+    - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
+      `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
+      `mobile/scripts/qa/services.sh`. Change your own `.env` too.
+    - On every machine with an existing volume run `make db-up` before `make migrate`. Without it the migration stops
+      with `role <product>_app is missing`.
+    - In `migrate.rs` call `baukit_trace::database::create_events_table` behind the feature `trace-validation`. Add
+      the optional dependency `baukit-trace` and the feature lines to the `Cargo.toml` of the bin crate.
+    - Take over `backend/tests/support/database.rs`, `backend/tests/app_role.rs` and, with sign-in,
+      `backend/tests/signed_in_processes.rs`. Start test databases through `support::database`. Use `owner_pool` only
+      for setup that the product itself must not do. A test that then fails with `permission denied` shows a
+      statement that would fail in production too.
+    - Take over `scripts/backend-image-smoke.sh`, which uses both logins.
+    - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
+      `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
+      existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
+      Let that change arrive before the release with the migration.
+    - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
+      `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
+      the tables.
+    - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
+      audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+    - A `pg_dump` of one database holds no roles. Create the role before you restore one.
+53. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
     could swap the record under an open form, and the form saved the draft of A into B.
     - Mobile: list your pages with `git ls-files 'mobile/app/**' | grep '\['`. Each of them with a form, a selection
       or loaded data in its state has the fault in a section, in the tabs and in any nested navigator. On the root
@@ -555,7 +606,7 @@ After the bump, run the steps that release branches often miss before you start 
       database uses the id it started with.
     - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
       a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
-52. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
+54. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
     until all entries fit.
     - Remove a test or a Maestro step that scrolls the bar.
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by

@@ -3,14 +3,16 @@ use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 use baukit_audit::{
     AuditEvent, AuditLog, AuditMaintenanceJob, BROKEN_TENANTS_METRIC, LoginMethod,
     MAINTENANCE_JOB_TYPE, Outcome, PostgresAuditLog, RetentionPolicy, SubjectRef, TenantId,
-    VERIFICATIONS_METRIC,
+    VERIFICATIONS_METRIC, purges,
 };
+use baukit_core::maintenance::{PurgeError, Purges};
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use baukit_telemetry::metrics;
-use jiff::Timestamp;
+use baukit_test::{PostgresAppRole, PostgresTestOptions};
+use jiff::{SignedDuration, Timestamp};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use uuid::Uuid;
 
 const JOB_MIGRATIONS: [&str; 10] = [
@@ -180,5 +182,70 @@ async fn maintenance_slot_reports_a_broken_chain_without_failing_the_job()
     assert_eq!(metric(&samples, BROKEN_TENANTS_METRIC, None), Some(1.0));
     assert_eq!(jobs_in(&pool, "failed").await?, 0);
     assert_eq!(jobs_in(&pool, "pending").await?, 1, "next daily slot");
+    Ok(())
+}
+
+const APPENDS_ONLY: &str = "\
+    GRANT SELECT, INSERT ON baukit_audit_entries TO audit_writer; \
+    GRANT SELECT, INSERT, UPDATE ON baukit_audit_heads TO audit_writer; \
+    CREATE ROLE audit_retention LOGIN PASSWORD 'retention'; \
+    GRANT SELECT, DELETE, UPDATE (payload) ON baukit_audit_entries TO audit_retention; \
+    GRANT SELECT, UPDATE ON baukit_audit_heads TO audit_retention;";
+
+async fn purge_all(purges: &Purges, now: Timestamp) -> Result<u64, PurgeError> {
+    let mut deleted = 0;
+    for purge in purges.as_slice() {
+        loop {
+            let batch = purge.batch(now).await?;
+            deleted += batch.deleted;
+            if !batch.more {
+                break;
+            }
+        }
+    }
+    Ok(deleted)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_second_login_purges_entries_that_the_writer_cannot_delete() -> Result<(), Box<dyn Error>>
+{
+    let writer = PostgresAppRole::new("audit_writer", "writer")?.with_migration_grants_only();
+    let container = PostgresTestOptions::new()
+        .with_own_container()
+        .with_migrations(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"))
+        .with_app_role(writer)
+        .start()
+        .await?;
+    let owner = PgPool::connect(container.connection_url()).await?;
+    sqlx::raw_sql(APPENDS_ONLY).execute(&owner).await?;
+    let writer = PgPool::connect(container.app_connection_url().ok_or("no app role")?).await?;
+    let retention = PgPool::connect_with(
+        container
+            .connection_url()
+            .parse::<PgConnectOptions>()?
+            .username("audit_retention")
+            .password("retention"),
+    )
+    .await?;
+    let tenant = TenantId::new("tenant-a")?;
+    let log = PostgresAuditLog::new(writer);
+    let written = Timestamp::now();
+    for _ in 0..3 {
+        log.append(&tenant, &login(), written).await?;
+    }
+    let expired = written.checked_add(SignedDuration::from_hours(24 * 4000))?;
+
+    let refused = purge_all(&purges(log.clone(), RetentionPolicy::default()), expired).await;
+    assert!(refused.is_err(), "the writer purged {refused:?}");
+    assert_eq!(log.entries(&tenant, 0, 10).await?.len(), 3);
+
+    let purges = purges(PostgresAuditLog::new(retention), RetentionPolicy::default());
+    let deleted = purge_all(&purges, expired)
+        .await
+        .map_err(|error| error.to_string())?;
+    assert_eq!(deleted, 3);
+    assert_eq!(log.entries(&tenant, 0, 10).await?.len(), 0);
+    log.append(&tenant, &login(), expired).await?;
     Ok(())
 }

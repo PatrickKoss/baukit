@@ -2,13 +2,12 @@
 //! stream runs against both, and every output must match. A product store with an in-memory
 //! fake gets the same test: a `DifferentialSubject` per implementation and a command generator.
 
-use std::{collections::BTreeMap, error::Error, num::NonZeroUsize, path::PathBuf};
+use std::{collections::BTreeMap, error::Error, num::NonZeroUsize};
 
-use baukit_test::{
-    DifferentialConfig, DifferentialRng, DifferentialSubject, PostgresMigrationOwner,
-    PostgresTestContainer, assert_differential,
-};
+use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use uuid::Uuid;
+
+use crate::support::database;
 
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_domain::Item;
@@ -211,27 +210,16 @@ impl<R: ItemRepository> DifferentialSubject<Command> for Subject<R> {
     }
 }
 
-async fn start_postgres() -> Result<(PostgresTestContainer, sqlx::PgPool), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
-    Ok((fixture, pool))
-}
-
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL adapter verification"]
 async fn in_memory_items_match_postgres() -> Result<(), Box<dyn Error>> {
-    let (_fixture, pool) = start_postgres().await?;
+    let (fixture, pool) = database::start().await?;
+    let owner = database::owner_pool(&fixture).await?;
     assert_differential(
         DifferentialConfig::default(),
         || generate,
         async || {
-            sqlx::query(RESET).execute(&pool).await?;
+            sqlx::query(RESET).execute(&owner).await?;
             Ok::<_, sqlx::Error>(Subject::new(PostgresItemRepository::new(pool.clone())))
         },
         async || Ok::<_, sqlx::Error>(Subject::new(InMemoryItemRepository::new())),

@@ -1,5 +1,5 @@
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
-use std::{error::Error, future::Future, path::PathBuf, sync::Arc, time::Duration};
+use std::{error::Error, future::Future, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -23,6 +23,8 @@ use baukit_test::{
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
+
+use crate::support::database;
 
 use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
@@ -266,22 +268,10 @@ impl IdentityErasureAdapter for EndpointAdapter {
     }
 }
 
-async fn migrated_postgres() -> Result<(baukit_test::PostgresTestContainer, PgPool), TestError> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = PgPool::connect(owner_url).await?;
-    Ok((fixture, pool))
-}
-
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn endpoint_identity_erasure_conforms() -> Result<(), TestError> {
-    let (_fixture, pool) = migrated_postgres().await?;
+    let (_fixture, pool) = database::start().await?;
     let mut adapter = EndpointAdapter {
         store: PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?),
         pool,
@@ -451,7 +441,7 @@ async fn retained_identity_reonboards_with_a_new_profile_and_rejects_old_session
 
 async fn retaining_adapter()
 -> Result<(baukit_test::PostgresTestContainer, EndpointAdapter), TestError> {
-    let (fixture, pool) = migrated_postgres().await?;
+    let (fixture, pool) = database::start().await?;
     let store = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
     let issuer = MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;

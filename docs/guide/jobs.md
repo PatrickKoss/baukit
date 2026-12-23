@@ -490,7 +490,7 @@ and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./
 forwarding, because busybox `nc` needs `-e` for it, which starts a program per connection and which Falco
 reports as remote code execution. A JobLease event that changed a row goes into the
 `baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
-still leaves its line. The table exists only in trace builds, which create it on first use; no migration
+still leaves its line. The table exists only in trace builds, whose `migrate` binary creates it; no migration
 adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
 the events that changed no row. A web product with auth runs the same check after its Playwright stack
 specs: `E2E_TRACE_DIR` turns on the global teardown that runs `trace-export` and then
@@ -586,11 +586,12 @@ The exit status names the result, and the last line repeats it as `result=`:
 | 4 | collect rejected a trace | collect rejected any trace but the expected one |
 | 5 | not used | the scenario passed and collect accepted every trace |
 
-Each revert has one event its model rejects first:
+Each revert has the event its model rejects first. In `f05` the resumed process either renews its lost
+lease or completes the job first, whichever is due:
 
 | Revert | Model | Event |
 |---|---|---|
-| `joblease-attempt` | JobLease | `Complete` |
+| `joblease-attempt` | JobLease | `Extend` or `Complete` |
 | `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |
