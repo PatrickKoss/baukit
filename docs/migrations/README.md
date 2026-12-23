@@ -319,6 +319,27 @@ crates and packages your product uses.
     the context, call it from the callback itself and await each call. A call on the store in there does not join the
     transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
     from an event handler, a timer or after the callback ended rejects with `storage_closed`.
+37. Platform operators on k3s: from now on 80 and 443 answer only on the addresses in
+    `kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress}'`. A node without a Traefik pod
+    refuses, and so does a node with one on any other address, such as a private or VPN address while the status
+    lists the public one. Behind 1:1 NAT with the public address in `node-external-ip`, that is every request. Until now
+    these answered, but Traefik saw a pod address instead of the client.
+    1. Before the update, count the clients that use such an address with the access log commands in
+       [Client IP](../../deploy/platform/traefik/README.md#client-ip). Then call every address from your DNS records,
+       health checks and VPN with `curl --resolve <host>:443:<address> https://<host>/`, and compare the list with the
+       status.
+    2. Move clients to an address in the status, or change what is in it with `node-external-ip`. The same section says
+       how, and which two patches keep the old behavior if you need the `node-ip` address and another one together.
+    3. Update. The policy works at once.
+    4. Remove the node ports that the Service still has. Without this, a restarted ServiceLB pod can pass requests
+       with its own address for up to 2 seconds. A new cluster has no node ports, and you do not need this there:
+
+       ```sh
+       kubectl -n traefik patch svc traefik --type json \
+         -p '[{"op":"remove","path":"/spec/ports/0/nodePort"},{"op":"remove","path":"/spec/ports/1/nodePort"}]'
+       ```
+
+    5. Call every address from the first step again.
 38. Apps that link with other apps: roll the backend out before the web app. The new web app sends `automatic: true`
     with an approval the user did not click, and an older backend answers that with 422. Then, in the app:
     - Where you call `new SuiteClient(transport)`, pass a second argument that says whether the account of this client
