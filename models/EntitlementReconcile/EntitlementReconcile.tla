@@ -88,6 +88,11 @@ Answer(clock, seen, r) ==
 \* A row that is expired for every clock.
 Contested(rev) == [rev |-> rev, tier |-> "free", until |-> -1]
 
+\* What a call still needs of the row it saw, before and after the hub's answer. The rest would only
+\* add states.
+Seen(row) == IF Design = "content" THEN row ELSE [row EXCEPT !.until = 0]
+SeenAfter(row) == IF Design \in {"content", "revision"} THEN Seen(row) ELSE None
+
 Unchanged(p) == IF Design = "content" THEN call[p].seen = cache ELSE call[p].fresh
 
 \* What the answer `s` of a call that saw `seen` writes. None leaves the row as it is.
@@ -167,7 +172,7 @@ Unstored == UNCHANGED <<cache, applied, rowAt, newest>>
 Look(p, r) ==
     /\ call[p] = Idle
     /\ call' = [call EXCEPT ![p] = [Idle EXCEPT !.step = "saw", !.event = r,
-                                             !.seen = cache, !.fresh = TRUE]]
+                                             !.seen = Seen(cache), !.fresh = TRUE]]
     /\ Unmoved /\ Unstored
 
 \* Then it gets the hub's answer.
@@ -175,13 +180,14 @@ Look(p, r) ==
 Ask(p, clock) ==
     /\ call[p].step = "saw"
     /\ call' = [call EXCEPT ![p].step = "got", ![p].at = moves,
+                            ![p].seen = SeenAfter(@),
                             ![p].got = Answer(clock, call[p].seen, call[p].event)]
     /\ Unmoved /\ Unstored
 
 \* Look and Ask with nothing between them.
 LookAndAsk(p, r, clock) ==
     /\ call[p] = Idle
-    /\ call' = [call EXCEPT ![p] = [step |-> "got", event |-> r, seen |-> cache,
+    /\ call' = [call EXCEPT ![p] = [step |-> "got", event |-> r, seen |-> SeenAfter(cache),
                                     fresh |-> TRUE, got |-> Answer(clock, cache, r), at |-> moves]]
     /\ Unmoved /\ Unstored
 
