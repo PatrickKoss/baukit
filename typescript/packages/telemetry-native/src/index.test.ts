@@ -1,12 +1,17 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('react-native', () => ({ StyleSheet: { create: (styles: unknown) => styles } }));
+const { platform } = vi.hoisted(() => ({ platform: { OS: 'android' } }));
+vi.mock('react-native', () => ({
+  Platform: platform,
+  StyleSheet: { create: (styles: unknown) => styles },
+}));
 
 import {
   buildDebugAttributes,
   createTelemetryClient,
   installNativeErrorHandlers,
   type GlobalErrorHandler,
+  type RejectionTracker,
 } from './index.js';
 
 class FakeErrorUtils {
@@ -24,6 +29,32 @@ class FakeErrorUtils {
     this.handler = handler;
   }
 }
+
+type TrackerOptions = Parameters<RejectionTracker['enablePromiseRejectionTracker']>[0];
+
+class FakeHermes implements RejectionTracker {
+  options: TrackerOptions | undefined;
+
+  enablePromiseRejectionTracker(options: TrackerOptions): void {
+    this.options = options;
+  }
+}
+
+function fakeWindow(): EventTarget {
+  const target = new EventTarget();
+  vi.stubGlobal('window', target);
+  vi.stubGlobal('addEventListener', target.addEventListener.bind(target));
+  return target;
+}
+
+function windowEvent(type: string, fields: object): Event {
+  return Object.assign(new Event(type), fields);
+}
+
+afterEach(() => {
+  platform.OS = 'android';
+  vi.unstubAllGlobals();
+});
 
 describe('installNativeErrorHandlers', () => {
   it('reports the error and still calls the previous handler', () => {
@@ -55,6 +86,67 @@ describe('installNativeErrorHandlers', () => {
 
     expect(uninstall).toBeTypeOf('function');
     expect(captureError).not.toHaveBeenCalled();
+  });
+
+  it('reports a promise nobody caught in a release build until it is uninstalled', () => {
+    vi.stubGlobal('__DEV__', false);
+    const hermes = new FakeHermes();
+    const captureError = vi.fn(() => Promise.resolve());
+    const uninstall = installNativeErrorHandlers({ captureError }, undefined, hermes);
+    const error = new RangeError('rejected');
+
+    hermes.options?.onUnhandled(1, error);
+    hermes.options?.onHandled(1);
+    uninstall();
+    hermes.options?.onUnhandled(2, new Error('late'));
+
+    expect(hermes.options?.allRejections).toBe(true);
+    expect(captureError.mock.calls).toEqual([[error, { componentName: 'promise' }]]);
+  });
+
+  it("keeps React Native's own promise warning in a development build", () => {
+    vi.stubGlobal('__DEV__', true);
+    const hermes = new FakeHermes();
+
+    installNativeErrorHandlers({ captureError: vi.fn() }, undefined, hermes);
+
+    expect(hermes.options).toBeUndefined();
+  });
+
+  it('reports an error once in a web build whose ErrorUtils throws it again', () => {
+    platform.OS = 'web';
+    const target = fakeWindow();
+    const error = new TypeError('module failed');
+    const errorUtils = new FakeErrorUtils(() => {
+      target.dispatchEvent(windowEvent('error', { error }));
+    });
+    const captureError = vi.fn(() => Promise.resolve());
+    installNativeErrorHandlers({ captureError }, errorUtils);
+
+    errorUtils.handler(error, true);
+
+    expect(captureError.mock.calls).toEqual([[error]]);
+  });
+
+  it('reports a rejected promise in a web build until it is uninstalled', () => {
+    platform.OS = 'web';
+    const target = fakeWindow();
+    const captureError = vi.fn(() => Promise.resolve());
+    const uninstall = installNativeErrorHandlers({ captureError });
+    const reason = new Error('rejected');
+
+    target.dispatchEvent(windowEvent('unhandledrejection', { reason }));
+    uninstall();
+    target.dispatchEvent(windowEvent('unhandledrejection', { reason }));
+
+    expect(captureError.mock.calls).toEqual([[reason]]);
+  });
+
+  it('installs nothing while a web build renders on the server', () => {
+    platform.OS = 'web';
+    vi.stubGlobal('addEventListener', undefined);
+
+    expect(installNativeErrorHandlers({ captureError: vi.fn() })).toBeTypeOf('function');
   });
 
   it('re-exports the shared client and debug builder', async () => {
