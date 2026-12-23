@@ -1,4 +1,5 @@
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
+import { lineHeightStyle } from '@baukit/navigation/native';
 
 import type { AppTheme } from './theme';
 
@@ -6,6 +7,12 @@ type ProductScreenStyles = Record<'safeArea' | 'page' | 'card', ViewStyle> &
   Record<'eyebrow' | 'title' | 'subtitle' | 'sectionTitle' | 'error' | 'muted', TextStyle>;
 type TitledScreenStyles = Record<'screen' | 'page', ViewStyle> &
   Record<'title' | 'text', TextStyle>;
+
+const MUTED_LINE_HEIGHT = 21;
+
+export function mutedTextStyle(theme: AppTheme): TextStyle {
+  return { color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
+}
 
 /** The styles of a screen that opens with the product name, and of its cards. */
 export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
@@ -23,7 +30,7 @@ export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
     },
     sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
     error: { color: theme.color.error },
-    muted: { color: theme.color.muted, lineHeight: 21 },
+    muted: mutedTextStyle(theme),
   });
 }
 

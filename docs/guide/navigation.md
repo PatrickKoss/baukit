@@ -40,8 +40,8 @@ A page that needs a query parameter after the sign-in names it in `SIGN_IN_QUERY
 
 ```ts
 const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {
-  '/reports': ['reportId'],
-  '/items/[id]': ['tab'],
+  "/reports": ["reportId"],
+  "/items/[id]": ["tab"],
 };
 ```
 
@@ -71,11 +71,12 @@ two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(save
 A mobile app with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. A web app with sign-in has `parseSignInReturn` there, which also drops each query parameter that `SIGN_IN_QUERY` does not name. Otherwise, add `parseAppRoute` with the first notification or stored path:
 
 ```ts
-import { createRouteGuard } from '@baukit/navigation';
+import { createRouteGuard } from "@baukit/navigation";
 
-const LINKABLE_ROUTES = ['/'] as const satisfies readonly AppRoute[];
+const LINKABLE_ROUTES = ["/"] as const satisfies readonly AppRoute[];
 
-export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGuard(LINKABLE_ROUTES);
+export const parseAppRoute: (value: unknown) => AppRoute | null =
+  createRouteGuard(LINKABLE_ROUTES);
 ```
 
 If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotificationTaps` from `@baukit/notifications-expo`.
@@ -94,11 +95,11 @@ export default function ItemScreen() {
 
 Expo Router keeps the instance in these cases:
 
-| Route | Same instance, new id |
-| --- | --- |
-| Screen in the root stack | `setParams`, and `dismissTo` on the same screen |
-| Screen in a stack inside a tab or inside another stack | Also a link from the system |
-| Screen directly in the tabs | Every way to open it: push, navigate, replace and links |
+| Route                                                  | Same instance, new id                                   |
+| ------------------------------------------------------ | ------------------------------------------------------- |
+| Screen in the root stack                               | `setParams`, and `dismissTo` on the same screen         |
+| Screen in a stack inside a tab or inside another stack | Also a link from the system                             |
+| Screen directly in the tabs                            | Every way to open it: push, navigate, replace and links |
 
 In a web app with TanStack Router, set `defaultRemountDeps: ({ params }) => params` in `createRouter`. Each page then
 starts anew when a path parameter changes, and keeps its state when only a search value changes. Two cases need more.
@@ -238,6 +239,12 @@ file of the heavier face in `activeFontFamily`, or set `activeFontWeight` for a 
 that has that weight. This holds for every text of the app: next to a family that
 `expo-font` loaded from a single static file, Android draws a `fontWeight` of 600 or
 more and `fontStyle: 'italic'` in Roboto.
+
+Don't set a fixed `lineHeight` on a text in such a font. Android 14 and newer enlarge the letters
+more than the line, and some fonts then lose the lower part of g, j and p. Spread
+`lineHeightStyle(21)` from `@baukit/navigation/native` into the style instead. With an
+enlarged font size on Android the text then gets the line height of its font. Everywhere else
+the value stays.
 
 The package's browser suite checks Chromium and WebKit at 320, 1023 and 1024
 pixels and heights 568 and 720. Keep product checks for actual primary actions,

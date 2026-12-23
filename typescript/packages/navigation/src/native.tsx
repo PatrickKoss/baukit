@@ -478,6 +478,7 @@ export function AppNavigation<Route extends string>(props: AppNavigationProps<Ro
   );
 }
 
+export { lineHeightStyle } from './native-theme.js';
 export type { SectionPickerProps } from './native-section-picker.js';
 // A local binding keeps the export a plain property, so Jest can spy on it like before the split.
 export const SectionPicker: typeof Picker = Picker;

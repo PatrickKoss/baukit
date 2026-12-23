@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react';
+import { PixelRatio, Platform } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { AppearanceValues } from '@baukit/preferences-core';
 import { checkSettingsGroups, type SettingsApp } from '@baukit/preferences-core/settings';
@@ -72,6 +73,7 @@ beforeEach(async () => {
   save.mockResolvedValue(defaultAppPreferences);
 });
 afterEach(async () => {
+  jest.restoreAllMocks();
   await act(() => initializeI18n('en'));
 });
 
@@ -128,6 +130,13 @@ it('asks for usage analytics in the privacy group', async () => {
   const privacy = within(screen.getByTestId('settings-privacy'));
   await fireEvent.press(privacy.getByRole('button', { name: 'Deny' }));
   expect(setConsent).toHaveBeenCalledWith('denied');
+});
+
+it('keeps the analytics text whole on Android with an enlarged font size', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(1.5);
+  await render(<Settings account={{ loading: true }} />);
+  expect(screen.getByText('Loading your choice…')).toHaveStyle({ lineHeight: undefined });
 });
 
 it('shows no analytics choice while the choice of the account loads', async () => {
