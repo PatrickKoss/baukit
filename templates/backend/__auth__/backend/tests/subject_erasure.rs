@@ -13,7 +13,7 @@ use baukit_erasure::PostgresErasureStore;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::support::{browser_sessions, erasure};
+use crate::support::{browser_sessions, database, erasure};
 
 use {{ context.app_crate }}_bin::{audit_events, consent_store};
 use {{ context.app_crate }}_domain::Item;
@@ -41,8 +41,9 @@ async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(),
         .with_audit_events(audit_events(pool.clone())?);
     let product = PostgresProfileErasure::default();
 
+    let owner = database::owner_pool(&fixture.container).await?;
     let kept = assert_subject_erased(
-        &pool,
+        &owner,
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../data-inventory.toml"),
         SeededSubject {
             subject: SUBJECT,

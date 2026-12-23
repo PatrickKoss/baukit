@@ -1,5 +1,6 @@
 {% if context.auth_enabled %}pub mod browser_sessions;
-pub mod erasure;
+{% endif %}pub mod database;
+{% if context.auth_enabled %}pub mod erasure;
 {% endif %}pub mod failing;
 pub mod openapi_responses;
 {% if context.auth_enabled and context.platform %}pub mod organization_hub;

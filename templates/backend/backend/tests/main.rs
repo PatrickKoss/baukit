@@ -2,7 +2,8 @@
 
 mod adapter_vs_fake;
 {% if not context.auth_enabled %}mod api_process;
-{% endif %}{% if context.auth_enabled %}mod auth_conformance;
+{% endif %}mod app_role;
+{% if context.auth_enabled %}mod auth_conformance;
 mod browser_session_erasure;
 {% endif %}mod composed;
 mod config_loader;

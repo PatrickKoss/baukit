@@ -1,23 +1,16 @@
-{% if context.auth_enabled and not context.worker %}use std::{error::Error, path::PathBuf};
+{% if context.auth_enabled and not context.worker %}use std::error::Error;
 
 use baukit_audit::{
     AuditEvent, AuditLog as _, LoginMethod, Outcome, PostgresAuditLog, SubjectRef, TenantId,
 };
-use sqlx::PgPool;
 
 use crate::config_loader::{CommandOutput, RunBounded as _, configured_command};
+use crate::support::database;
 
 const ENV_PREFIX: &str = "{{ context.app_env }}";
 
 async fn purge_after(change: &'static str) -> Result<(CommandOutput, String), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = PgPool::connect(database_url).await?;
+    let (fixture, pool) = database::start().await?;
     let login = AuditEvent::Login {
         subject: SubjectRef::from_uuid(uuid::Uuid::new_v4()),
         method: LoginMethod::Oidc,
@@ -26,14 +19,19 @@ async fn purge_after(change: &'static str) -> Result<(CommandOutput, String), Bo
     PostgresAuditLog::new(pool.clone())
         .append(&TenantId::new("tenant-a")?, &login, jiff::Timestamp::now())
         .await?;
-    sqlx::raw_sql(change).execute(&pool).await?;
     pool.close().await;
+    let owner = database::owner_pool(&fixture).await?;
+    sqlx::raw_sql(change).execute(&owner).await?;
+    owner.close().await;
 
     let workdir = tempfile::tempdir()?;
     let output = configured_command(env!("CARGO_BIN_EXE_purge"), "populated")
         .current_dir(workdir.path())
         .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "local")
-        .env(format!("{ENV_PREFIX}__DATABASE__URL"), database_url)
+        .env(
+            format!("{ENV_PREFIX}__DATABASE__URL"),
+            database::app_url(&fixture)?,
+        )
         .run_bounded()?;
     let text = format!(
         "{}{}",
@@ -77,7 +75,7 @@ async fn the_purge_fails_and_names_a_broken_audit_chain() -> Result<(), Box<dyn 
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon; run explicitly for PostgreSQL verification"]
 async fn the_purge_fails_and_names_a_missing_right() -> Result<(), Box<dyn Error>> {
-    let (output, text) = purge_after("REVOKE DELETE ON job_outbox FROM CURRENT_USER").await?;
+    let (output, text) = purge_after("REVOKE DELETE ON job_outbox FROM {{ context.app_crate }}_app").await?;
 
     assert!(!output.status.success(), "{text}");
     assert!(
