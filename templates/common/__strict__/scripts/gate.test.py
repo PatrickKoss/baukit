@@ -1560,6 +1560,16 @@ def running(pid):
     return pid in gate_processes.live_parents()
 
 
+def use_an_extra_pid_every_second_time(attempt):
+    """Reach every remainder of a pid by 8, which orders a set of two pids.
+
+    On a quiet host each attempt takes the same number of pids. With four of them the attempts
+    alternate between two remainders for ever.
+    """
+    if attempt % 2 == 1:
+        subprocess.run(["true"], check=True)
+
+
 class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1596,7 +1606,8 @@ class ProcessTreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
             script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
-            for _ in range(MAX_PID_ORDER_ATTEMPTS):
+            for attempt in range(MAX_PID_ORDER_ATTEMPTS):
+                use_an_extra_pid_every_second_time(attempt)
                 shell = subprocess.Popen(["sh", "-c", script])
                 deadline = time.monotonic() + 10
                 child = None
