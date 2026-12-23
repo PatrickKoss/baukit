@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react';
+import { NavigationBar } from 'expo-navigation-bar';
 import { PixelRatio, Platform } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { AppearanceValues } from '@baukit/preferences-core';
@@ -134,6 +135,7 @@ it('asks for usage analytics in the privacy group', async () => {
 
 it('keeps the analytics text whole on Android with an enlarged font size', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(NavigationBar, 'setStyle').mockImplementation(() => undefined);
   jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(1.5);
   const account = { loading: true };
   await render(<Settings account={account} />);
