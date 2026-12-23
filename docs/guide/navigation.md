@@ -183,7 +183,7 @@ Four kinds of pages need this:
 - the page to which another service returns after the person connected it
 - the page that stays open after an account was deleted
 
-In a development build and in tests, `useGoBack` and `useGoUp` throw an error that names the hidden target. A production build does nothing, as before. The hooks do not choose another target, because only the app knows which one fits. They cannot see a guard inside a layout that has not opened yet, so give a test to each page of this kind that starts signed out.
+In a development build and in tests, `useGoBack` and `useGoUp` throw an error that names the hidden target when the press leaves the page open. They check it after the render that follows the press, so a press that also signs in or out can use the target it opens. A production build does nothing, as before. The hooks do not choose another target, because only the app knows which one fits. They cannot see a guard inside a layout that has not opened yet, so give a test to each page of this kind that starts signed out.
 
 ## Back in an Expo Router app
 

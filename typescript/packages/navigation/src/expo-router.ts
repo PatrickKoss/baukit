@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { Platform } from 'react-native';
 
 import { browserNavigation } from './back-or-replace.js';
-import { assertNotHidden, ignoresDismissTo } from './expo-pop-target.js';
+import { ignoresDismissTo, useHiddenTargetReport } from './expo-pop-target.js';
 
 export { pressSection, type SectionTabs } from './expo-section.js';
 export { fullTabHistory } from './expo-tab-history.js';
@@ -22,15 +22,16 @@ export { useWebHistorySnapshot } from './expo-web-history.js';
  */
 export function useGoBack(fallback: Href): () => void {
   const router = useRouter();
+  const reportHidden = useHiddenTargetReport('useGoBack');
   return useCallback(() => {
     const browser = Platform.OS === 'web' ? browserNavigation() : undefined;
     if (browser?.canGoBack?.() === true) browser.back();
     else if (router.canGoBack()) router.back();
     else {
-      assertNotHidden('useGoBack', fallback);
+      reportHidden(fallback);
       router.replace(fallback);
     }
-  }, [router, fallback]);
+  }, [router, fallback, reportHidden]);
 }
 
 /**
@@ -43,9 +44,10 @@ export function useGoBack(fallback: Href): () => void {
  */
 export function useGoUp(destination: Href): () => void {
   const router = useRouter();
+  const reportHidden = useHiddenTargetReport('useGoUp');
   return useCallback(() => {
-    assertNotHidden('useGoUp', destination);
+    reportHidden(destination);
     if (ignoresDismissTo(destination)) router.replace(destination);
     else router.dismissTo(destination);
-  }, [router, destination]);
+  }, [router, destination, reportHidden]);
 }

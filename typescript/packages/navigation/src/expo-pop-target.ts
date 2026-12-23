@@ -1,10 +1,16 @@
 import type { Href } from 'expo-router';
 import { findDivergentState } from 'expo-router/build/global-state/stateUtils.js';
 import { store } from 'expo-router/build/global-state/store.js';
+import { useCallback, useDeferredValue, useEffect, useState } from 'react';
 
 interface NavigatorState {
   readonly routeNames?: readonly string[];
-  readonly routes: readonly { readonly name: string; readonly state?: NavigatorState }[];
+  readonly index?: number;
+  readonly routes: readonly {
+    readonly key?: string;
+    readonly name: string;
+    readonly state?: NavigatorState;
+  }[];
 }
 
 /**
@@ -38,14 +44,41 @@ function isHidden(destination: Href): boolean {
   return false;
 }
 
+function openPage(): string | undefined {
+  if (store.linking === undefined || !store.navigationRef.isReady()) return undefined;
+  let navigator: NavigatorState | undefined = store.navigationRef.getRootState();
+  let key: string | undefined;
+  while (navigator !== undefined) {
+    const route: NavigatorState['routes'][number] | undefined =
+      navigator.routes[navigator.index ?? navigator.routes.length - 1];
+    key = route?.key;
+    navigator = route?.state;
+  }
+  return key;
+}
+
 /**
- * Fails in a development build when a route guard hides `destination`. Expo Router ignores the action
- * for such a screen without a message, so the button would only look dead.
+ * Returns a check for the destination of a press. The page fails in a development build when a route
+ * guard hides that destination. Expo Router ignores the action for such a screen without a message,
+ * so the button would only look dead. The navigators take over a changed guard in the effects of the
+ * render that follows the press, so the check belongs to the deferred render after it. A press that
+ * signs in has opened its destination by then. A press that opened another page is not dead.
  */
-export function assertNotHidden(hook: string, destination: Href): void {
-  if (process.env.NODE_ENV === 'production' || !isHidden(destination)) return;
-  throw new Error(
-    `${hook}: a route guard hides ${JSON.stringify(destination)} now, so the button does nothing. ` +
-      "Pass a destination that is open in this state, such as signedIn ? '/' : '/sign-in'.",
-  );
+export function useHiddenTargetReport(hook: string): (destination: Href) => void {
+  const [pressed, setPressed] = useState<{
+    readonly destination: Href;
+    readonly page: string | undefined;
+  }>();
+  const settled = useDeferredValue(pressed);
+  useEffect(() => {
+    if (settled === undefined || openPage() !== settled.page || !isHidden(settled.destination))
+      return;
+    throw new Error(
+      `${hook}: a route guard hides ${JSON.stringify(settled.destination)} now, so the button does nothing. ` +
+        "Pass a destination that is open in this state, such as signedIn ? '/' : '/sign-in'.",
+    );
+  }, [hook, settled]);
+  return useCallback((destination) => {
+    if (process.env.NODE_ENV !== 'production') setPressed({ destination, page: openPage() });
+  }, []);
 }
