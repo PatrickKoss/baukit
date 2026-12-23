@@ -377,6 +377,22 @@ crates and packages your product uses.
       token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
       can take it for a session.
     - The phone still opens the saved profile. Nothing changes there.
+41. Products with an `EntitlementCache` of their own, which `git grep -nE 'EntitlementCache for' -- backend` finds. This
+    step replaces step 21 of 0.51.4.
+    - Rename `retained` to `stored` and return the row with a `RowVersion`. Every write gives the row a new version, also
+      a write that repeats the content and an insert after a delete. On PostgreSQL select `xmin::text`.
+    - Implement `require_revision` in one atomic step. When the row is missing or has a lower revision, write a free row
+      at that revision with `valid_until` 0. Otherwise change nothing.
+    - Implement `store_after` and `store_after_in_context` by the
+      [rules in the receiver guide](../platform/platform-receiver.md#implement-store_after-in-your-own-cache). Compare the
+      version, not the content. A cache that wraps another one passes `stored` and both calls on.
+    - Enable the `platform-conformance` feature of `baukit-test` in your dev-dependencies and call
+      `check_entitlement_cache_conformance` with your cache in a database test.
+
+    An `AccountPlan` of your own takes the `revision` of the event as a new parameter of `evict_organization`. With the
+    caches and plans of baukit there is nothing to do and no migration to run. If you grant the database login rights
+    column by column, grant it `SELECT` on the whole table `platform_entitlement_cache`. While replicas of the older
+    release still run, a held answer can bring an ended plan back until it expires.
 
 ## Upgrading to 0.51.4
 

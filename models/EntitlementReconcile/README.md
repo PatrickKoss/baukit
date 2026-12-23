@@ -50,12 +50,17 @@ hub, so `HubChange` does not look at `active`.
 | Config | Expect |
 |---|---|
 | `EntitlementReconcile.cfg` | pass. Two reads and one receiver, clocks one tick apart |
-| `EntitlementReconcile_events_fixed.cfg` | pass. One read and two receivers |
+| `EntitlementReconcile_events_fixed.cfg` | pass. One read and two receivers, three revisions, one clock |
 | `EntitlementReconcile_current.cfg` | violation: the event deletes the row instead of storing the entitlement |
 | `EntitlementReconcile_revision_current.cfg` | violation of `NoEndedPlan`: the revision orders every answer |
 | `EntitlementReconcile_content_current.cfg` | violation of `NoEndedPlan`: a call compares the content of the row, not its version |
 | `EntitlementReconcile_erasure_fixed.cfg` | pass. The product erases the subject |
 | `EntitlementReconcile_erasure_current.cfg` | violation of `NoRowAfterErasure`: a read stores without looking at the erasure |
+
+The bounds are those of the failing configs: `_content_current` finds its violation with three changes of the hub, and
+no failing config needs two clocks. Larger bounds passed on 2026-12-23 with the same model. `EntitlementReconcile.cfg`
+with `MaxMoves = 4` has 19,997,034 distinct states, and `EntitlementReconcile_events_fixed.cfg` with `Skew = 1` has
+13,336,834. With two workers they took 7 and 5 minutes, so the gate does not run them.
 
 Deleting the row looks safe, because the next read pulls. A read that pulled before the change and stores
 after the event then finds no row to compare with, and its old answer becomes the row. The user keeps the
