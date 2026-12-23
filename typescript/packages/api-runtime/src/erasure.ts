@@ -133,7 +133,7 @@ export function createProfileErasureClient(
         if (cause instanceof ProfileErasureOperationFailedError) throw cause;
         if (isErasedFence(cause)) {
           receipt = { status: 'pending', operationId: null };
-        } else if (isKeyConflict(cause)) {
+        } else if (isKeyConflict(cause) || classifyMutationError(cause) === 'key-refused') {
           await keys.settle(intent, key, 'key-refused');
           throw cause;
         } else if (classifyMutationError(cause) === 'not-committed') {

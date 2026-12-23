@@ -77,6 +77,7 @@ describe('classifyMutationError', () => {
     expect(classifyMutationError(apiError(400, 'validation_failed'))).toBe('not-committed');
     expect(classifyMutationError(apiError(409, 'revision_conflict'))).toBe('not-committed');
     expect(classifyMutationError(apiError(409, 'idempotency_key_reused'))).toBe('key-refused');
+    expect(classifyMutationError(apiError(409, 'idempotency_key_expired'))).toBe('key-refused');
     expect(classifyMutationError(apiError(503, 'unavailable'))).toBe('possibly-committed');
     expect(classifyMutationError(new HttpError(new Response(null, { status: 502 }), null))).toBe(
       'possibly-committed',
@@ -119,17 +120,6 @@ describe('createIdempotencyKeyStore', () => {
 
     await keys.settle(intent, second, 'not-committed');
     await expect(keys.keyFor(intent)).resolves.toBe(second);
-  });
-
-  it('replaces a key after its time to live', async () => {
-    let now = 0;
-    const keys = store(() => now);
-    const first = await keys.keyFor(intent);
-
-    now = TTL_MS - 1;
-    await expect(keys.keyFor(intent)).resolves.toBe(first);
-    now = TTL_MS;
-    await expect(keys.keyFor(intent)).resolves.not.toBe(first);
   });
 
   it('reads keys back from caller storage after a restart', async () => {
@@ -377,13 +367,14 @@ describe('concurrent keyFor calls', () => {
     await expect(keys.keyFor(intent)).resolves.not.toBe(first);
   });
 
-  it('do not reuse a held key after its time to live', async () => {
+  it('report a held key that ran out, also when the storage lost it', async () => {
     let now = 0;
     const keys = store(() => now, droppingStorage());
 
     const first = await keys.keyFor(intent);
     now = TTL_MS;
 
+    await expect(keys.keyFor(intent)).rejects.toMatchObject({ code: 'idempotency_key_expired' });
     await expect(keys.keyFor(intent)).resolves.not.toBe(first);
   });
 
