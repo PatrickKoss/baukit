@@ -185,6 +185,33 @@ describe('useSuiteAuthorize', () => {
     expect(auth.signIn).toHaveBeenCalledTimes(2);
   });
 
+  it('asks for the next request that arrives while the account switches', async () => {
+    let query = AUTHORIZE_QUERY;
+    const auth = {
+      signIn: vi.fn((_returnPath: string) => Promise.resolve()),
+      signOut: () => {
+        signInAs(null);
+        return Promise.resolve();
+      },
+      displayName: () => Promise.resolve('Ada'),
+    };
+    const { mount, signInAs } = renderPage((signedIn, restoring) =>
+      useSuiteAuthorize({ query, restoring, signedIn, auth }),
+    );
+    signInAs('a');
+    const { result, rerender } = mount();
+    await settled();
+    await act(() => result.current.switchAccount());
+    rerender();
+    await settled();
+    expect(auth.signIn.mock.calls).toEqual([[AUTHORIZE_PATH]]);
+
+    query = 'client=alpha&state=next&code_challenge=challenge';
+    rerender();
+    await settled();
+    expect(auth.signIn.mock.calls.at(-1)).toEqual([`/suite/authorize?${query}`]);
+  });
+
   it('shows a failed account switch and starts over on retry', async () => {
     const { mount, auth, signInAs } = authorizePage();
     signInAs('a');

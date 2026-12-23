@@ -1,12 +1,14 @@
-use std::{error::Error, path::PathBuf};
+use std::error::Error;
 
 use baukit_erasure::ProductErasure as _;
 use jiff::{SignedDuration, Timestamp};
-use sqlx::PgPool;
 
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
-use crate::support::browser_sessions::{insert_data_key, insert_session};
+use crate::support::{
+    browser_sessions::{insert_data_key, insert_session},
+    database,
+};
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -15,16 +17,7 @@ const KEPT: &str = "kept-subject";
 #[ignore = "requires Docker PostgreSQL"]
 async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
 -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let container = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = container
-        .owner_connection_url()
-        .ok_or("missing owner URL")?;
-    let pool = PgPool::connect(owner_url).await?;
+    let (_container, pool) = database::start().await?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
     insert_data_key(&pool).await?;
     insert_session(&pool, ERASED, expires_at).await?;

@@ -60,11 +60,21 @@ spec:
     initdb:
       database: app
       owner: app
-{%- if context.postgres_owner_create_role %}
-      # `[postgres] owner_create_role`. Runs once at initdb; an existing cluster needs it run by hand.
+      # Runs once at initdb. The migrations grant to {{ context.app_crate }}_app and need it from the start.
       postInitApplicationSQL:
+        - CREATE ROLE {{ context.app_crate }}_app
+{%- if context.postgres_owner_create_role %}
+        # `[postgres] owner_create_role`. An existing cluster needs it run by hand.
         - ALTER ROLE app CREATEROLE
 {%- endif %}
+  managed:
+    roles:
+      # The login of every process except the migrate Job. It has only the rights the migrations grant.
+      - name: {{ context.app_crate }}_app
+        ensure: present
+        login: true
+        passwordSecret:
+          name: {{ context.app_name }}-postgres-login
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true

@@ -14,10 +14,13 @@ The development database uses PostgreSQL 18.7 Alpine. Its named volume mounts
 switching PostgreSQL major versions. New clusters keep data checksums enabled
 and use SCRAM password encryption.
 
-The API and `make migrate` connect as `app`, which owns the database and is not
-a superuser, like the owner of a CNPG cluster. `postgres/initdb/10-owner.sql`
-creates it when the volume is new; on a volume from an older template, run
-`docker compose down -v` once. Migrations follow the rules in
+`make migrate` connects as `app`, which owns the database and is not a
+superuser, like the owner of a CNPG cluster. Every other process connects as
+`{{ context.app_crate }}_app`, which reads and writes rows and cannot change a table.
+`postgres/initdb/10-owner.sql` creates `app` when the volume is new; on a volume
+without it, run `docker compose down -v` once. `make db-up` creates
+`{{ context.app_crate }}_app` when it is missing, also on an old volume. `make migrate`
+reads its URL from `MIGRATE_DATABASE_URL`. Migrations follow the rules in
 `deploy/gitops/README.md` under "Migrations and roles".
 
 ## Run locally
@@ -25,7 +28,7 @@ creates it when the volume is new; on a volume from an older template, run
 The unauthenticated API uses the in-memory repository when `{{ context.app_env }}__DATABASE__URL` is absent. To use PostgreSQL, configure the standard database section and run migrations explicitly:
 
 ```sh
-export {{ context.app_env }}__DATABASE__URL=postgres://app:app@localhost{% if context.port_offset > 0 %}:{{ context.postgres_host_port }}{% endif %}/{{ context.app_crate }}
+export {{ context.app_env }}__DATABASE__URL=postgres://{{ context.app_crate }}_app:app@localhost{% if context.port_offset > 0 %}:{{ context.postgres_host_port }}{% endif %}/{{ context.app_crate }}
 make migrate
 make run
 ```

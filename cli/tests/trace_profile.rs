@@ -186,7 +186,7 @@ fn trace_services_write_to_the_host_directory_as_the_chosen_user() -> Result<()>
         ops_ports.push(env_value(traced, "TRACE_HOST__OPS__PORT").map(str::to_owned));
         ensure!(
             env_value(traced, "TRACE_HOST__DATABASE__URL")
-                .is_some_and(|url| url.starts_with("postgres://app:app@postgres:5432/")),
+                .is_some_and(|url| url.starts_with("postgres://trace_host_app:app@postgres:5432/")),
             "{trace} does not reach the compose PostgreSQL"
         );
     }

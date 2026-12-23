@@ -1,7 +1,6 @@
 use std::{
     error::Error,
     net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -19,8 +18,9 @@ use baukit_credential_vault::managed::{
 use baukit_erasure::ERASURE_HASH_RING;
 use baukit_ops::keys_admin::{ADMIN_PRINCIPAL, KeyRotationRequests, ROTATE_KEYS_PATH};
 use baukit_ratelimit::QuotaError;
-use sqlx::PgPool;
 use tower::ServiceExt as _;
+
+use crate::support::database;
 
 use {{ context.app_crate }}_bin::{
     BROWSER_SESSION_RING, DataKeySettings, DataKeys, ROTATE_KEYS_REQUESTS_PER_PERIOD, audit_events,
@@ -168,16 +168,7 @@ async fn an_operators_request_is_recorded_before_it_reaches_the_ring() -> Result
 #[ignore = "requires Docker PostgreSQL"]
 async fn the_first_start_creates_audited_keys_and_a_rotation_can_be_requested_once()
 -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let container = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = container
-        .owner_connection_url()
-        .ok_or("missing owner URL")?;
-    let pool = PgPool::connect(owner_url).await?;
+    let (_container, pool) = database::start().await?;
     let settings = DataKeySettings::default();
     for _ in 0..2 {
         DataKeys::start(pool.clone(), &settings, Environment::Local).await?;

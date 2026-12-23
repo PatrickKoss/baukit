@@ -58,6 +58,7 @@ def render_template(path: Path) -> str:
     return (
         text.replace("{{ context.app_name }}", "demo")
         .replace("{{ context.app_env }}", "DEMO")
+        .replace("{{ context.app_crate }}", "demo")
         .replace("{% if context.postgres_owner_create_role %} CREATEROLE{% endif %}", "")
         .replace("{% raw %}", "")
         .replace("{% endraw %}", "")

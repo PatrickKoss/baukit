@@ -15,7 +15,7 @@ services:
       retries: 15
     volumes:
       - postgres-data:/var/lib/postgresql
-      # Runs only on an empty volume; `docker compose down -v` re-runs it.
+      # Runs only on an empty volume. `make db-up` runs 20-app-role.sql on every start.
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
 
 {% if context.auth_enabled %}  keycloak:
@@ -92,7 +92,7 @@ services:
     network_mode: service:trace-net
     env_file: *backend-env-file
     environment:
-      {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
+      {{ context.app_env }}__DATABASE__URL: postgres://{{ context.app_crate }}_app:app@postgres:5432/{{ context.app_crate }}
       {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
       {{ context.app_env }}__HTTP__BIND_ADDRESS: 0.0.0.0
       {{ context.app_env }}__HTTP__PORT: "{{ context.api_container_port }}"
@@ -232,10 +232,8 @@ services:
     env_file: &trace-env-file
       - path: .env
         required: false
-    environment: &trace-environment
+    environment:
       {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
-{% if context.auth_enabled %}      {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
-{% endif %}      BAUKIT_TRACE_DIR: /traces
     depends_on:
       postgres:
         condition: service_healthy
@@ -251,7 +249,10 @@ services:
     user: ${BAUKIT_TRACE_USER:-65532:65532}
     env_file: *trace-env-file
     environment:
-      <<: *trace-environment
+      <<: &trace-environment
+        {{ context.app_env }}__DATABASE__URL: postgres://{{ context.app_crate }}_app:app@postgres:5432/{{ context.app_crate }}
+{% if context.auth_enabled %}        {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
+{% endif %}        BAUKIT_TRACE_DIR: /traces
       # The shared network namespace shares one host name, which names each
       # trace file.
       HOSTNAME: trace-api
