@@ -51,6 +51,14 @@ const TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
 const ASYNC_PACKAGE: &str = "@baukit/async";
 const MOBILE_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-native";
 
+/// Storage of a started suite connection, which the account deletion of each client clears.
+/// `@baukit/suite-client` has the other two as peers.
+const SUITE_PACKAGES: [&str; 3] = [
+    "@baukit/integrations-client",
+    "@baukit/localization-core",
+    "@baukit/suite-client",
+];
+
 /// Lint presets every generated web and mobile client extends.
 const ESLINT_CONFIG_PACKAGE: &str = "@baukit/eslint-config";
 
@@ -87,6 +95,7 @@ impl BaukitPackages {
         web_packages.extend([WEB_TELEMETRY_PACKAGE, TYPE_GUARDS_PACKAGE, FLAGS_PACKAGE]);
         if web && auth_enabled {
             web_packages.push(ASYNC_PACKAGE);
+            web_packages.extend(SUITE_PACKAGES);
         }
         if pwa && web {
             web_packages.push("@baukit/pwa-web");
@@ -99,6 +108,13 @@ impl BaukitPackages {
                 TYPE_GUARDS_PACKAGE,
                 FLAGS_PACKAGE,
             ]);
+        }
+        if mobile && auth_enabled {
+            for package in SUITE_PACKAGES {
+                if !mobile_packages.contains(&package) {
+                    mobile_packages.push(package);
+                }
+            }
         }
         if pwa && mobile && !web {
             mobile_packages.push("@baukit/pwa-web");

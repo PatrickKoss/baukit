@@ -11,7 +11,13 @@
   ],
   "rules": { "cycles": "error" },
   "ignoreExportsUsedInFile": true,
-  "entry": ["src/main.tsx!", "vite.config.ts!", "csp/check-build.ts!", "scripts/*.mjs!"],
+  "entry": [
+    "src/main.tsx!",
+    "vite.config.ts!",
+    "csp/check-build.ts!",
+    "scripts/*.mjs!"{% if context.auth_enabled %},
+    "src/suite-connection.ts!"{% endif %}
+  ],
   "project": [
     "{src,csp}/**/*.{ts,tsx}!",
     "scripts/**/*.mjs!",
