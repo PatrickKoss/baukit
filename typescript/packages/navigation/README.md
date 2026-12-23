@@ -294,6 +294,17 @@ provides the same calculation without a hook. Its optional metrics are `spacing`
 `fontSize` and `lineHeight`. `NAVIGATION_DIMENSIONS.nativeBar` is the default native
 height; `bar` remains the 64-pixel DOM height.
 
+The compact bar fits its entries in this order: every entry is inside the bar, every
+label is complete, and the labels are as large as the text size of the system asks for.
+At a large text size the labels therefore grow only as far as all of them fit. They are
+never smaller than at the normal text size, and the longest ones end in an ellipsis if
+even that does not fit. A label has one line. All entries have the same width while
+their labels fit, and a long label gets more room otherwise. The bar measures each label
+in the style of the open section, so nothing moves when another section opens. Its height
+follows the text size of the system alone, so `useNavigationBarHeight` knows it without
+the labels. On the web the same holds when only the text is enlarged. Page zoom narrows
+the page instead, and the labels keep their size there.
+
 Keep route-heading focus in the product. Use
 `createRouteFocusController` from `@baukit/a11y-core/web` for DOM route changes,
 and the product's screen-transition adapter on native. Navigation does not know
@@ -321,8 +332,8 @@ and `letterSpacing`. Selected entries use `activeFontFamily` when set and `fontF
 otherwise. Set it when the font ships one file per weight, such as
 `IBMPlexSans_600SemiBold` from Expo Google Fonts, so Android renders a real
 semibold. Sizes and line height use React Native units. On Android
-with an enlarged font size, labels use the line height of their font and ignore
-`lineHeight`, because a small value would cut the lower part of g, j and p. Omitted fields
+with an enlarged font size, the labels of the rail and of the menus use the line height of
+their font and ignore `lineHeight`, because a small value would cut the lower part of g, j and p. Omitted fields
 keep the default sizes and weights. The selected entry has weight 700 in the system
 font. In a font family of the app it has `fontWeight`, or 400 without one, unless you
 set `activeFontWeight`. A family that `expo-font` loads from a single static file

@@ -555,6 +555,12 @@ After the bump, run the steps that release branches often miss before you start 
       database uses the id it started with.
     - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
       a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
+52. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
+    until all entries fit.
+    - Remove a test or a Maestro step that scrolls the bar.
+    - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
+      `var(--bk-navigation-label-scale, 1)`.
+    - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
 
 ## Upgrading to 0.51.4
 

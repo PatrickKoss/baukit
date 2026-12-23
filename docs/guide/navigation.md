@@ -318,7 +318,8 @@ starts open. Clicking a collapsed disclosure expands the rail and opens that
 group. Active leaves use a muted accent background, accent text and a bold
 label. The parent of an active child has accent text and icon without a fill.
 
-Compact bars keep icons above short labels. An inactive tab opens its root; an
+Compact bars keep icons above short labels. With a large text size of the system, the labels grow only as far as all
+entries fit into the bar, so short labels stay larger there. An inactive tab opens its root; an
 active tab rotates to the next child and wraps. `SectionPicker` presents every
 child for direct selection through a full-width section and current-page
 trigger. Keep profile last in both layouts. A profile accepts initials, an

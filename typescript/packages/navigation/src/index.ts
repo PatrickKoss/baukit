@@ -84,6 +84,7 @@ export const NAVIGATION_BAR_DIMENSIONS = {
   border: 1,
   targetBorder: 3,
   targetPadding: 8,
+  barTargetPadding: 2,
   labelFontSize: 11,
   labelLineHeight: 16,
   spacing: 8,
