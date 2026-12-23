@@ -1,13 +1,13 @@
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
+import { authorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
 
 import {
   AUTHORIZATION_STATE_ENTROPY_BYTES,
   decoratedAuthorizationState,
 } from './authorization-state.js';
 import { NativeOidcClient } from './index.js';
-import { oauthErrorCode } from './oidc-errors.js';
 import type {
   AuthorizationRequest,
   AuthorizationResult,
@@ -129,8 +129,12 @@ async function authorizeWithAuthSession(
     return { type: result.type };
   }
   if (result.type === 'error') {
-    const error = oauthErrorCode(result.params['error']);
-    return error === undefined ? { type: 'error' } : { type: 'error', error };
+    const { state: answered, error, error_description: description } = result.params;
+    return {
+      type: 'error',
+      reason:
+        answered === authRequest.state ? authorizationFailureReason(error, description) : 'other',
+    };
   }
   if (result.type !== 'success') {
     return { type: 'error' };

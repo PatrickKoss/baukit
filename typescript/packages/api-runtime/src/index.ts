@@ -196,7 +196,27 @@ export interface ApiRuntime extends ApiEnvironmentConfig {
   readonly fetch: FetchImplementation;
 }
 
+/** Options of a runtime that keeps each request to the account it started for. */
+export interface AccountBoundApiRuntimeOptions extends ApiRuntimeOptions {
+  readonly sessionSubject: () => string | undefined;
+}
+
+/**
+ * The fetch of a runtime with `sessionSubject`. It rejects with `account_changed` instead of sending a
+ * request with the token of another account. A wrapper around it is not one until it says so itself.
+ */
+export interface AccountBoundFetch extends FetchImplementation {
+  readonly accountBound: true;
+}
+
+/** A runtime with `sessionSubject`. */
+export interface AccountBoundApiRuntime extends ApiRuntime {
+  readonly fetch: AccountBoundFetch;
+}
+
 /** Creates the fetch runtime used by standalone callers and generated clients. */
+export function createApiRuntime(options: AccountBoundApiRuntimeOptions): AccountBoundApiRuntime;
+export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime;
 export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   return {
@@ -216,9 +236,14 @@ export function createApiClient<Paths extends object>(
 }
 
 /** Creates a standalone fetch wrapper with auth, request IDs, errors, and safe retries. */
+export function createApiFetch(options: AccountBoundApiRuntimeOptions): AccountBoundFetch;
+export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation;
 export function createApiFetch(options: ApiRuntimeOptions): FetchImplementation {
   const settings = fetchSettings(options, normalizeBaseUrl(options.baseUrl));
-  return (input, init) => runFetch(settings, input, init);
+  const fetch: FetchImplementation = (input, init) => runFetch(settings, input, init);
+  return options.sessionSubject === undefined
+    ? fetch
+    : Object.assign(fetch, { accountBound: true as const });
 }
 
 /** Expected request fields used by MockFetch assertions. */

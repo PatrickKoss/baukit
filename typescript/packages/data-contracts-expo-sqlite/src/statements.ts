@@ -32,10 +32,16 @@ export type SQLiteConnection = Pick<
   'execAsync' | 'getAllAsync' | 'getFirstAsync' | 'runAsync'
 >;
 
-/** Decides when a statement may be accepted and on which connection it runs. */
-export interface StatementScope {
-  assertAvailable(): void;
+export type SQLiteTransactionConnection = SQLiteConnection &
+  Pick<SQLiteDatabase, 'isInTransactionAsync'>;
+
+export interface StatementRunner {
   run<TResult>(statement: (connection: SQLiteConnection) => Promise<TResult>): Promise<TResult>;
+}
+
+/** Decides when a statement may be accepted and on which connection it runs. */
+export interface StatementScope extends StatementRunner {
+  assertAvailable(): void;
 }
 
 const CURSOR_PREFIX = 'sqlite1:';

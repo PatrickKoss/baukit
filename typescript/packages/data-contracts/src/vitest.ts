@@ -11,25 +11,21 @@ import {
   type Transaction,
   type TransactionalStorageStore,
 } from './contracts.js';
+import {
+  type ContractStoreFactory,
+  type ContractTestRecord,
+  RECORDS,
+} from './contract-records.vitest.js';
+import {
+  describeConcurrentWriteCases,
+  describeOutsideCallCases,
+} from './transaction-concurrency.vitest.js';
 
 export * from './import-envelope.vitest.js';
 export * from './differential.vitest.js';
 export * from './scoped-persistence.vitest.js';
 
-export type ContractStoreFactory<TStore> = () => Promise<TStore> | TStore;
-
-/** Canonical JSON-shaped record supplied to adapter contract suites. */
-export interface ContractTestRecord extends StoredRecord {
-  readonly label: string;
-  readonly payload: JsonValue;
-}
-
-const RECORDS = {
-  first: { id: 'b', label: 'second', payload: { position: 2 } },
-  before: { id: 'a', label: 'inserted before cursor', payload: null },
-  second: { id: 'c', label: 'third', payload: [3] },
-  third: { id: 'd', label: 'fourth', payload: true },
-} as const satisfies Record<string, ContractTestRecord>;
+export type { ContractStoreFactory, ContractTestRecord } from './contract-records.vitest.js';
 
 /** Registers the provider-neutral key/value contract in the current Vitest suite. */
 export function describeKeyValueContract(makeStore: ContractStoreFactory<KeyValueStore>): void {
@@ -227,62 +223,7 @@ export function describeTransactionalStorageContract(
     describeCompoundWriteCases(makeStore);
     describeTransactionFailureCases(makeStore);
     describeConcurrentWriteCases(makeStore);
-  });
-}
-
-function nextTask(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
-
-function describeConcurrentWriteCases(
-  makeStore: ContractStoreFactory<TransactionalStorageStore<ContractTestRecord>>,
-): void {
-  const records = [RECORDS.first, RECORDS.second, RECORDS.third];
-
-  it('commits writes that run at once', async () => {
-    const store = await makeStore();
-    await store.withTransaction((transaction) =>
-      Promise.all(records.map((record) => transaction.records.put(record))),
-    );
-    expect((await store.records.list()).items).toEqual(records);
-  });
-
-  it('stores nothing when one of several writes that run at once fails', async () => {
-    const store = await makeStore();
-    const failure = new Error('deliberate rollback');
-    await expect(
-      store.withTransaction((transaction) =>
-        Promise.all([
-          ...records.map((record) => transaction.records.put(record)),
-          Promise.reject(failure),
-        ]),
-      ),
-    ).rejects.toBe(failure);
-    await nextTask();
-    expect((await store.records.list()).items).toEqual([]);
-  });
-
-  it('commits a write the callback started but did not await', async () => {
-    const store = await makeStore();
-    await store.withTransaction((transaction) => {
-      void transaction.records.put(RECORDS.first);
-    });
-    await nextTask();
-    expect(await store.records.get(RECORDS.first.id)).toEqual(RECORDS.first);
-  });
-
-  it('refuses calls on a transaction context after its transaction has ended', async () => {
-    const store = await makeStore();
-    const retained = await store.withTransaction((transaction) => ({ transaction }));
-    await expect(retained.transaction.records.put(RECORDS.first)).rejects.toMatchObject({
-      code: 'storage_closed',
-    });
-    await expect(retained.transaction.withTransaction(() => undefined)).rejects.toMatchObject({
-      code: 'storage_closed',
-    });
-    expect(await store.records.get(RECORDS.first.id)).toBeUndefined();
+    describeOutsideCallCases(makeStore);
   });
 }
 

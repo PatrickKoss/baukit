@@ -37,6 +37,11 @@
       "import": "./dist/erasure.js",
       "default": "./dist/erasure.js"
     },
+    "./authorization-failure": {
+      "types": "./dist/authorization-failure.d.ts",
+      "import": "./dist/authorization-failure.js",
+      "default": "./dist/authorization-failure.js"
+    },
     "./backoff": {
       "types": "./dist/backoff.d.ts",
       "import": "./dist/backoff.js",

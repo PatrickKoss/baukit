@@ -11,6 +11,9 @@
   "exclude": ["dist"],
   "references": [
     {
+      "path": "../api-runtime"
+    },
+    {
       "path": "../async"
     },
     {

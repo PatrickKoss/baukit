@@ -19,8 +19,12 @@ export interface OpenedLink {
   readonly missed: boolean;
 }
 
-/** Android reports the last link again when it creates the activity anew, also to the next account. */
-interface LastLink {
+/**
+ * When Android creates the activity anew, it reports a used link again, also to the next account.
+ * This is the link that started the app, or the last one the running app received if the
+ * `MainActivity` calls `setIntent` for it. `none` says that no session has opened the link yet.
+ */
+interface UsedLink {
   readonly href: LinkHref;
   readonly session: 'none' | 'running' | 'ended';
 }
@@ -29,7 +33,8 @@ type Redirect = (path: string) => string;
 
 let openedLink: OpenedLink | null = null;
 let changes = 0;
-let lastLink: LastLink | null = null;
+let startLink: UsedLink | null = null;
+let laterLink: UsedLink | null = null;
 const listeners = new Set<() => void>();
 
 function setOpenedLink(next: OpenedLink | null): void {
@@ -60,11 +65,29 @@ function toOpenedLink(target: string, missed: boolean): OpenedLink | null {
   return { route, href: query === '' ? route : `${route}?${query}`, missed };
 }
 
+function usedLink(link: OpenedLink | null): UsedLink | null {
+  if (link === null) return null;
+  return [startLink, laterLink].find((used) => used?.href === link.href) ?? null;
+}
+
+function moveUsedLinks(from: UsedLink['session'], to: UsedLink['session']): void {
+  const move = (used: UsedLink | null) =>
+    used?.session === from ? { ...used, session: to } : used;
+  startLink = move(startLink);
+  laterLink = move(laterLink);
+}
+
+/** The link that the running app received while nobody was signed in, until a session opens it. */
+function waitingLaterLink(): OpenedLink | null {
+  return laterLink?.session === 'none' && laterLink.href === openedLink?.href ? openedLink : null;
+}
+
 function rememberStart(link: OpenedLink | null): void {
-  if (link === null || link.href !== lastLink?.href) {
-    lastLink = link === null ? null : { href: link.href, session: 'none' };
-  }
-  setOpenedLink(lastLink?.session === 'ended' ? null : link);
+  const used = usedLink(link);
+  if (waitingLaterLink() !== null && (link === null || used !== null)) return;
+  if (used === null) laterLink = null;
+  startLink = used ?? (link === null ? null : { href: link.href, session: 'none' });
+  setOpenedLink(used?.session === 'ended' ? null : link);
 }
 
 async function rememberLateLink(redirect: Redirect): Promise<void> {
@@ -82,7 +105,7 @@ async function rememberLateLink(redirect: Redirect): Promise<void> {
 export function rememberStartLink(path: string, target: string, redirect: Redirect): void {
   if (Platform.OS === 'web') return;
   if (Platform.OS === 'android' && linkPath(path) === START_ROUTE) {
-    setOpenedLink(null);
+    setOpenedLink(waitingLaterLink());
     void ignoreFailure(rememberLateLink(redirect), 'without a link the start screen stays');
   } else {
     rememberStart(toOpenedLink(target, false));
@@ -94,7 +117,9 @@ export function rememberLaterLink(target: string): void {
   if (Platform.OS === 'web') return;
   const link = toOpenedLink(target, false);
   if (link === null) return;
-  lastLink = { href: link.href, session: 'none' };
+  laterLink = { href: link.href, session: 'none' };
+  if (startLink?.session === 'none') startLink = { ...startLink, session: 'ended' };
+  if (startLink?.href === link.href) startLink = laterLink;
   setOpenedLink(link);
 }
 
@@ -104,7 +129,7 @@ export function getOpenedLink(): OpenedLink | null {
 
 /** Drops the link, because the app has opened it or something newer. */
 export function consumeOpenedLink(): void {
-  if (openedLink !== null && lastLink !== null) lastLink = { ...lastLink, session: 'running' };
+  if (openedLink !== null) moveUsedLinks('none', 'running');
   setOpenedLink(null);
 }
 
@@ -116,9 +141,8 @@ export function endOpenedLink(): void {
 
 /** Drops a link that a session opened before it ended while no screen was there to notice. */
 export function dropLinkOfEndedSession(): void {
-  if (lastLink?.session !== 'running') return;
-  lastLink = { ...lastLink, session: 'ended' };
-  if (openedLink !== null) setOpenedLink(null);
+  moveUsedLinks('running', 'ended');
+  if (usedLink(openedLink)?.session === 'ended') setOpenedLink(null);
 }
 
 export function subscribeOpenedLink(listener: () => void): () => void {

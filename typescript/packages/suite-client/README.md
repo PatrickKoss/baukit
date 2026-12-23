@@ -13,6 +13,19 @@ paths with the product API base. Decode Baukit errors into an `Error` with a str
 `code`, such as `ApiError` from `@baukit/api-runtime`. Successful replay and delete
 requests have empty bodies.
 
+`SuiteClient` belongs to one account. Its second argument says whether that account is still
+signed in. The client asks before and after each request and fails with `unauthenticated` when
+it is not. Between that check and the send, only the transport knows whose token it takes. So
+the `fetch` of the transport must come from `@baukit/api-runtime` with `sessionSubject` set. It
+rejects a request whose account changed while the token was read. Another `fetch` sends such a
+request with the token of the new account.
+
+The types demand this. `suiteFetchTransport` takes only a `fetch` with `accountBound: true`, which
+`createApiRuntime` and `createApiFetch` return when you pass `sessionSubject`. A wrapper around that
+`fetch` loses the mark. Add it again when the wrapper passes every call on to the same `fetch`:
+`Object.assign(wrapper, { accountBound: api.fetch.accountBound })`. A `SuiteTransport` of your own
+sets `accountBound: true` itself and then has to keep that promise.
+
 Construct one `SuiteSession` per signed-in session and share it between the native
 auth session and redirect handler. Supply `OAuthSessionCoordinator` storage, clock,
 nonce, web redirect and native session adapters from `@baukit/integrations-client`.
@@ -24,7 +37,7 @@ the return endpoint, nonce and ten-minute expiry before completing the server re
 import { SuiteClient, ConnectedApps } from '@baukit/suite-client';
 
 // Product adapters supply transport and the configured session instance.
-const client = new SuiteClient(transport);
+const client = new SuiteClient(transport, () => currentSubject() === subject);
 const connectedApps = new ConnectedApps(client, session);
 await connectedApps.load();
 const result = await connectedApps.connect('beta');
@@ -51,8 +64,8 @@ notice by request id. The session redeems the code once even if both paths fire.
 account. The [suite guide](../../../docs/guide/suite-and-platform.md#the-client-side) has
 one example for web and one for Expo.
 
-- `transport` is your authenticated transport. `suiteFetchTransport({ fetch, basePath })`
-  builds one from a `fetch` that adds the token.
+- `transport` is your authenticated transport. Build it with `suiteFetchTransport({ fetch, basePath })`
+  from the `fetch` of an `@baukit/api-runtime` runtime that has `sessionSubject`.
 - `isCurrentIdentity` says whether the account of this runtime is still signed in. The
   runtime asks before and after each request and fails with `unauthenticated` when it is not.
 - `storage` comes from `createSuiteOAuthStorage(port, { product, subject })`. The port has
@@ -118,7 +131,13 @@ date picker.
 Use `parseSuiteAuthorizeQuery` before constructing `SuiteAuthorizeMachine`.
 Its states cover login, consent, auto-approval, account hint mismatch, denial,
 framed-page refusal and native consent that must open the web page. Render those
-states in the product UI. `switchSuiteAccount` logs out before starting login. The `logout` you pass must sign out
+states in the product UI. Build one machine per account and call `end()` when the page closes or
+the account changes. The machine then sends nothing, drops late answers and errors, and stays
+`ended`. It ends by itself when its client finds that the account is gone. In the `ended` state
+show no error, and take the peer and the account name off the screen. A tab that did not notice
+the other sign-in can offer a reload there. An approval that the user did not
+click carries `automatic: true`, and the server refuses it with `suite_link_account_mismatch`
+when the hint does not name the signed-in account. `switchSuiteAccount` logs out before starting login. The `logout` you pass must sign out
 without leaving the page and make the next login force re-authentication. With
 `@baukit/auth-web` pass `() => client.logout({ endIdpSession: false }).then(() => undefined)`;
 the default `logout()` navigates to the IdP and cancels or loses the login that follows.
@@ -139,6 +158,38 @@ HTTPS is required unless the product explicitly enables loopback HTTP.
 Register `suiteMessages` with `@baukit/localization-core`. Products replace
 `{product}` and render labels for their own event types. Message key and interpolation
 parity is checked across `en`, `de` and `es`.
+
+## Test your pages with an account change
+
+`@baukit/suite-client/conformance` exports `createSuiteAccountConformanceTests(adapter)`. It
+returns plain async cases without a test runner. They open your authorize and linked page as one
+account and sign in another one while the preview loads, while the question is open, while the
+approval runs and while the code is redeemed. They fail when a request carries the token of
+the second account, when its browser is redirected, when it sees the name of the first one, when it
+is not asked itself, or when a late refusal of the first approval changes its page.
+
+```ts
+import { createSuiteAccountConformanceTests } from '@baukit/suite-client/conformance';
+
+describe('suite pages when the account changes', () => {
+  for (const { name, run } of createSuiteAccountConformanceTests(adapter)) it(name, run);
+});
+```
+
+`adapter.origin` is the origin of your return URLs. `adapter.open(scenario)` mounts your page at
+`scenario.path`, signed in as `scenario.account`, with your own client and session. Give
+`scenario.fetch` to your client as its network, and store `scenario.inFlight` where your product
+keeps a started connection of that account. The kit knows the account of a request from
+`Authorization: Bearer <account.token>`. A product with a cookie session adds that header in its
+fake network, from the account that is signed in when the request leaves. The page that `open`
+returns has:
+
+- `signIn(account)`, which changes the account the way your product does it
+- `approve()`, which presses the button and does not wait for the answer
+- `settle()`, which waits for rendering and pending work
+- `text()`, the text a user can read. The consent has to name `account.displayName`
+- `navigations()`, every address the page left for
+- `close()`
 
 ## Hosted authorize URLs
 

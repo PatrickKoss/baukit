@@ -22,11 +22,12 @@ import {
   CREATE_ADAPTER_TABLES,
   KeyValueStatements,
   RecordStatements,
-  type SQLiteConnection,
+  type SQLiteTransactionConnection,
   SchemaMetadataStatements,
   type StatementScope,
   write,
 } from './statements.js';
+import { TransactionConnection } from './transaction-connection.js';
 import { TransactionScope } from './transaction-scope.js';
 
 export type { ExpoSqliteDatabase } from './queued-database.js';
@@ -70,8 +71,8 @@ class ExpoSqliteTransaction<T extends StoredRecord> implements ReentrantStorageT
   public readonly schemaMetadata: SchemaMetadataStatements;
   private readonly scope: TransactionScope;
 
-  public constructor(connection: SQLiteConnection, namespace: string) {
-    this.scope = new TransactionScope(connection);
+  public constructor(connection: SQLiteTransactionConnection, namespace: string) {
+    this.scope = new TransactionScope(new TransactionConnection(connection));
     this.keyValues = new KeyValueStatements(this.scope, namespace);
     this.records = new RecordStatements<T>(this.scope, namespace);
     this.schemaMetadata = new SchemaMetadataStatements(this.scope, namespace);

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Runs the generated Keycloak login theme and the device sign-in of @baukit/auth-node in Chromium
-# against real Keycloak containers. Needs Docker. Both browsers run through loopback_relay.py, because
-# Chromium aborts requests with ERR_NETWORK_CHANGED when another lane or gate creates or removes a
-# Docker network.
+# Runs the generated Keycloak login theme, the device sign-in of @baukit/auth-node and the sign-ins
+# of @baukit/auth-web that span two tabs in Chromium against real Keycloak containers. Needs Docker.
+# The browsers run through loopback_relay.py, because Chromium aborts requests with
+# ERR_NETWORK_CHANGED when another lane or gate creates or removes a Docker network.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/own-session.sh
@@ -21,7 +21,7 @@ if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
 fi
 if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
     corepack pnpm --dir typescript install --frozen-lockfile
-    corepack pnpm --dir typescript exec turbo run build --filter @baukit/auth-node
+    corepack pnpm --dir typescript exec turbo run build --filter @baukit/auth-node --filter @baukit/auth-web
 fi
 
 chromium_present() {
@@ -115,8 +115,14 @@ BAUKIT_KEYCLOAK_ADMIN_PASSWORD=admin \
     python3 scripts/loopback_relay.py --port "${KEYCLOAK_26_8_4_URL##*:}" -- \
     node "$auth_node/scripts/keycloak-conformance.mjs"
 
+second_tab_log=$workspace/second-tab.log
+bash scripts/keycloak-second-tab.sh | tee "$second_tab_log"
+
 scenarios=$(grep -c '^PASS .*' "$log")
 if [[ -n "${BAUKIT_GATE_COUNTS:-}" ]]; then
-    echo "checked $scenarios login theme scenarios" >>"$BAUKIT_GATE_COUNTS"
-    echo "checked 1 device sign-in" >>"$BAUKIT_GATE_COUNTS"
+    {
+        echo "checked $scenarios login theme scenarios"
+        echo "checked $(grep -c '^PASS .*' "$second_tab_log") sign-ins over two tabs"
+        echo "checked 1 device sign-in"
+    } >>"$BAUKIT_GATE_COUNTS"
 fi

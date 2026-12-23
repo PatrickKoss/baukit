@@ -56,14 +56,6 @@ export function decoratedAuthorizationState(
   return [...decoration, nonce].join('.');
 }
 
-export function authorizationPrompt(
-  entry: LoginEntry | undefined,
-  freshLoginRequired: boolean,
-): 'login' | 'create' | undefined {
-  if (entry === 'register') return 'create';
-  return freshLoginRequired ? 'login' : undefined;
-}
-
 function appearanceColorSegments(appearance: AppearanceState): readonly string[] {
   const { primaryColor, secondaryColor } = appearance;
   if (primaryColor === undefined && secondaryColor === undefined) return [];

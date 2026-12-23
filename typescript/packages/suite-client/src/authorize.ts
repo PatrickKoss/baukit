@@ -1,18 +1,30 @@
-import { isNonEmptyString } from '@baukit/type-guards';
-import type { SuiteClient } from './api.js';
-import type { SuiteErrorDetails, AuthorizationInput, AuthorizationPreview } from './api.js';
+import { ignoreFailure } from '@baukit/async';
+import { hasErrorCode, isNonEmptyString } from '@baukit/type-guards';
+import {
+  SuiteFlowError,
+  type AuthorizationApproval,
+  type AuthorizationInput,
+  type AuthorizationPreview,
+  type SuiteClient,
+  type SuiteErrorDetails,
+} from './api.js';
 import { suiteFailure } from './failure.js';
 export type AuthorizeState =
   | { readonly type: 'loading' | 'login' | 'framed' | 'web_required' | 'invalid' | 'submitting' }
   | { readonly type: 'consent' | 'hint_mismatch'; readonly preview: AuthorizationPreview }
   | { readonly type: 'redirect'; readonly url: string }
-  | { readonly type: 'failed'; readonly code: string; readonly details?: SuiteErrorDetails };
+  | { readonly type: 'failed'; readonly code: string; readonly details?: SuiteErrorDetails }
+  /** The page closed or its account is gone. Show neither an error nor anything of that account. */
+  | { readonly type: 'ended' };
 export interface AuthorizeEnvironment {
   readonly web: boolean;
   readonly framed: boolean;
   readonly signedIn: boolean;
 }
-/** Products render this state and supply their own login and account-switch UI. */
+/**
+ * Products render this state and supply their own login and account-switch UI. A machine belongs to
+ * the account of its client. It ends when it finds out that this account is gone.
+ */
 export class SuiteAuthorizeMachine {
   #state: AuthorizeState = { type: 'loading' };
   #preview: AuthorizationPreview | undefined;
@@ -25,52 +37,40 @@ export class SuiteAuthorizeMachine {
   public get state(): AuthorizeState {
     return this.#state;
   }
+  /**
+   * Call it when the page closes or another account signs in. The machine then sends nothing, drops
+   * late answers and stays `ended`.
+   */
+  public end(): void {
+    this.#preview = undefined;
+    this.set({ type: 'ended' });
+  }
   public async load(): Promise<AuthorizeState> {
-    if (this.#started) return this.#state;
+    if (this.#started || this.hasEnded()) return this.#state;
     this.#started = true;
     if (this.environment.framed) return this.set({ type: 'framed' });
     if (!this.environment.web) return this.set({ type: 'web_required' });
     if (!this.input.client || !this.input.state || !this.input.codeChallenge)
       return this.set({ type: 'invalid' });
     if (!this.environment.signedIn) return this.set({ type: 'login' });
-    try {
-      this.#preview = await this.client.preview(
-        this.input.client,
-        this.input.hint,
-        this.input.hintDomain,
-      );
-      if (this.#preview.hintMismatch)
-        return this.set({ type: 'hint_mismatch', preview: this.#preview });
-      if (this.#preview.autoApprove) return await this.approve();
-      return this.set({ type: 'consent', preview: this.#preview });
-    } catch (error) {
-      return this.fail(error);
-    }
+    const state = await this.settle(async () => {
+      const { client, hint, hintDomain } = this.input;
+      const preview = await this.client.preview(client, hint, hintDomain);
+      return { type: preview.hintMismatch ? 'hint_mismatch' : 'consent', preview };
+    });
+    if (!('preview' in state)) return state;
+    this.#preview = state.preview;
+    return state.type === 'consent' && state.preview.autoApprove
+      ? this.authorize({ automatic: true })
+      : state;
   }
   public async approve(): Promise<AuthorizeState> {
-    if (
-      this.environment.framed ||
-      !this.environment.web ||
-      !this.environment.signedIn ||
-      this.#preview === undefined ||
-      this.#preview.hintMismatch ||
-      this.#state.type === 'submitting' ||
-      this.#state.type === 'redirect'
-    )
-      return this.#state;
-    this.set({ type: 'submitting' });
-    try {
-      const { client, state, codeChallenge, hint } = this.input;
-      const result = await this.client.authorize({
-        client,
-        state,
-        codeChallenge,
-        ...(hint === undefined ? {} : { hint }),
-      });
-      return this.set({ type: 'redirect', url: result.redirectUrl });
-    } catch (error) {
-      return this.fail(error);
-    }
+    const state = this.#state;
+    if (state.type !== 'redirect') return this.authorize({});
+    return this.settle(async () => {
+      if (await this.client.isCurrentIdentity()) return state;
+      throw new SuiteFlowError('unauthenticated');
+    });
   }
   public async deny(): Promise<AuthorizeState> {
     if (
@@ -79,15 +79,51 @@ export class SuiteAuthorizeMachine {
     )
       return this.#state;
     this.set({ type: 'submitting' });
+    return this.settle(async () => {
+      const { client, state } = this.input;
+      return { type: 'redirect', url: (await this.client.deny({ client, state })).redirectUrl };
+    });
+  }
+  private async authorize(
+    approval: Pick<AuthorizationApproval, 'automatic'>,
+  ): Promise<AuthorizeState> {
+    if (
+      this.#preview === undefined ||
+      this.#preview.hintMismatch ||
+      this.#state.type === 'submitting'
+    )
+      return this.#state;
+    this.set({ type: 'submitting' });
+    return this.settle(async () => {
+      const { client, state, codeChallenge, hint } = this.input;
+      const { redirectUrl } = await this.client.authorize({
+        client,
+        state,
+        codeChallenge,
+        ...(hint === undefined ? {} : { hint }),
+        ...approval,
+      });
+      return { type: 'redirect', url: redirectUrl };
+    });
+  }
+  private async settle(operation: () => Promise<AuthorizeState>): Promise<AuthorizeState> {
     try {
-      const result = await this.client.deny({ client: this.input.client, state: this.input.state });
-      return this.set({ type: 'redirect', url: result.redirectUrl });
+      const next = await operation();
+      return this.hasEnded() ? this.#state : this.set(next);
     } catch (error) {
-      return this.fail(error);
+      if (!hasErrorCode(error, 'profile_erased') && (await this.accountIsGone())) this.end();
+      return this.hasEnded() ? this.#state : this.set({ type: 'failed', ...suiteFailure(error) });
     }
   }
-  private fail(error: unknown): AuthorizeState {
-    return this.set({ type: 'failed', ...suiteFailure(error) });
+  private hasEnded(): boolean {
+    return this.#state.type === 'ended';
+  }
+  private async accountIsGone(): Promise<boolean> {
+    const current = await ignoreFailure(
+      this.client.isCurrentIdentity(),
+      'the state shows the error of the request, and the next request asks again',
+    );
+    return current === false;
   }
   private set(state: AuthorizeState): AuthorizeState {
     this.#state = state;

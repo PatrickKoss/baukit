@@ -3,8 +3,7 @@ import Constants from 'expo-constants';
 {% endif %}
 const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
 const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
-{% if context.pwa and not context.web %}const buildBaseUrl =
-  typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
+{% if context.pwa and not context.web %}const buildBaseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
 /**
  * The API of this build. Development falls back to the local API, and a web export to its own origin.

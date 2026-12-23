@@ -926,6 +926,9 @@ importers:
         specifier: 1.9.7
         version: 1.9.7
     devDependencies:
+      '@baukit/api-runtime':
+        specifier: workspace:*
+        version: link:../api-runtime
       '@baukit/auth-native':
         specifier: workspace:*
         version: link:../auth-native

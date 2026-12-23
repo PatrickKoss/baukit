@@ -2,7 +2,11 @@ import { StorageError } from '@baukit/data-contracts';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { queueForFile } from './operation-queue.js';
-import type { SQLiteConnection, StatementScope } from './statements.js';
+import type {
+  SQLiteConnection,
+  SQLiteTransactionConnection,
+  StatementScope,
+} from './statements.js';
 
 export type SQLiteFileConnection = SQLiteConnection & Pick<SQLiteDatabase, 'databasePath'>;
 
@@ -10,10 +14,10 @@ export type SQLiteFileConnection = SQLiteConnection & Pick<SQLiteDatabase, 'data
  * The part of an Expo `SQLiteDatabase` this adapter calls. `NodeSqliteDatabase` from the
  * `./testing` entry point implements it for Node unit tests.
  */
-export interface ExpoSqliteDatabase extends SQLiteFileConnection {
+export interface ExpoSqliteDatabase extends SQLiteFileConnection, SQLiteTransactionConnection {
   closeAsync(): Promise<void>;
   withExclusiveTransactionAsync(
-    task: (transaction: SQLiteConnection) => Promise<void>,
+    task: (transaction: SQLiteTransactionConnection) => Promise<void>,
   ): Promise<void>;
 }
 

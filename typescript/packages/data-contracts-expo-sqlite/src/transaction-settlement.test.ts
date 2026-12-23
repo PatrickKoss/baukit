@@ -14,6 +14,8 @@ import {
 import { NodeSqliteDatabase } from './testing.js';
 
 const CREATE_EVENTS = 'CREATE TABLE events (label TEXT NOT NULL)';
+const FULL_DISK_PAGES = 10;
+const TOO_LARGE_BYTES = 200_000;
 const INSERT_EVENT = 'INSERT INTO events (label) VALUES (?)';
 
 interface Hold {
@@ -26,6 +28,7 @@ class Script {
   public readonly events: string[] = [];
   private readonly holds = new Map<string, Hold>();
   private readonly failures = new Map<string, Error>();
+  private readonly fullDisks = new Map<string, Error>();
 
   public constructor(private readonly latency: () => Promise<void> = () => Promise.resolve()) {}
 
@@ -42,6 +45,17 @@ class Script {
     const failure = new Error(`${call} failed`);
     this.failures.set(call, failure);
     return failure;
+  }
+
+  /** The call fails because the disk is full, and SQLite has rolled the transaction back itself. */
+  public fillDisk(call: string): Error {
+    const failure = new Error('database or disk is full');
+    this.fullDisks.set(call, failure);
+    return failure;
+  }
+
+  public fullDisk(call: string): Error | undefined {
+    return this.fullDisks.get(call);
   }
 
   public releaseAll(): void {
@@ -80,10 +94,15 @@ class ScriptedDatabase extends NodeSqliteDatabase implements ExpoSqliteDatabase 
     ...params: SQLiteVariadicBindParams
   ): Promise<SQLiteRunResult>;
   public override runAsync(source: string, ...params: unknown[]): Promise<SQLiteRunResult> {
-    const label = source === INSERT_EVENT ? params[0] : params[1];
-    return this.script.record(String(label), () =>
-      super.runAsync(source, ...(params as SQLiteVariadicBindParams)),
-    );
+    const label = String(source === INSERT_EVENT ? params[0] : params[1]);
+    return this.script.record(label, async () => {
+      const fullDisk = this.script.fullDisk(label);
+      if (fullDisk !== undefined) {
+        await super.execAsync('ROLLBACK');
+        throw fullDisk;
+      }
+      return super.runAsync(source, ...(params as SQLiteVariadicBindParams));
+    });
   }
 
   public override async withExclusiveTransactionAsync(
@@ -203,7 +222,7 @@ describe.each(ADAPTERS)('$name transaction end', ({ begin, closes, open }) => {
     release();
     await done;
 
-    expect(script.events).toEqual([begin, 'a', 'c', 'b', 'COMMIT', ...closes]);
+    expect(script.events).toEqual([begin, 'a', 'b', 'c', 'COMMIT', ...closes]);
     await expect(stored()).resolves.toEqual(['a', 'b', 'c']);
   });
 
@@ -279,6 +298,80 @@ describe.each(ADAPTERS)('$name transaction end', ({ begin, closes, open }) => {
 
     await expect(stored()).resolves.toEqual([]);
     expect(script.events).toEqual([begin, 'a', 'b', 'ROLLBACK', ...closes]);
+  });
+});
+
+describe.each(ADAPTERS)('$name transaction that SQLite rolled back itself', ({ open }) => {
+  it('stores nothing from the statements that run at once with the failed one', async () => {
+    const { script, stored, transaction } = await open();
+    const failure = script.fillDisk('b');
+
+    await expect(transaction((write) => Promise.all(['a', 'b', 'c', 'd'].map(write)))).rejects.toBe(
+      failure,
+    );
+
+    await expect(stored()).resolves.toEqual([]);
+  });
+
+  it('refuses later statements and rejects with the failure the callback caught', async () => {
+    const { script, stored, transaction } = await open();
+    const failure = script.fillDisk('b');
+
+    await expect(
+      transaction(async (write) => {
+        await write('a');
+        await expect(write('b')).rejects.toBe(failure);
+        await expect(write('c')).rejects.toMatchObject({ code: 'storage_closed' });
+      }),
+    ).rejects.toBe(failure);
+
+    await expect(stored()).resolves.toEqual([]);
+  });
+
+  it('keeps going after a failed statement that left the transaction open', async () => {
+    const { script, stored, transaction } = await open();
+    const failure = script.fail('b');
+
+    await transaction(async (write) => {
+      await write('a');
+      await expect(write('b')).rejects.toBe(failure);
+      await write('c');
+    });
+
+    await expect(stored()).resolves.toEqual(['a', 'c']);
+  });
+});
+
+describe('ExpoSqliteConnection transaction on a full disk', () => {
+  it('stores nothing from the statements after the one that did not fit', async () => {
+    const { connection, stored } = await openConnection();
+    await connection.exec(`PRAGMA max_page_count = ${String(FULL_DISK_PAGES)}`);
+    const tooLarge = 'x'.repeat(TOO_LARGE_BYTES);
+
+    await expect(
+      connection.transaction((transaction) =>
+        Promise.all(['a', tooLarge, 'c'].map((label) => insert(transaction, label))),
+      ),
+    ).rejects.toThrow('full');
+
+    await expect(stored()).resolves.toEqual([]);
+  });
+});
+
+describe('ExpoSqliteConnection nested transaction that SQLite rolled back', () => {
+  it('refuses the enclosing transaction too', async () => {
+    const { connection, script, stored } = await openConnection();
+    const failure = script.fillDisk('b');
+
+    await expect(
+      connection.transaction(async (transaction) => {
+        await insert(transaction, 'a');
+        await expect(transaction.transaction((inner) => insert(inner, 'b'))).rejects.toBe(failure);
+        await expect(insert(transaction, 'c')).rejects.toMatchObject({ code: 'storage_closed' });
+      }),
+    ).rejects.toBe(failure);
+
+    await expect(stored()).resolves.toEqual([]);
   });
 });
 
