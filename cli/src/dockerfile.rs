@@ -427,12 +427,15 @@ struct BuilderStage {
 fn builder_stages(image: &BackendImage) -> Vec<BuilderStage> {
     let mut builders = vec![BuilderStage {
         name: "builder".to_owned(),
-        target_cache_id: "${CARGO_TARGET_CACHE_PREFIX}-target".to_owned(),
+        target_cache_id: "${CARGO_TARGET_CACHE_PREFIX}-cargo-target".to_owned(),
         features: Vec::new(),
     }];
     builders.extend(image.variants.iter().map(|variant| BuilderStage {
         name: format!("builder-{}", variant.name),
-        target_cache_id: format!("${{CARGO_TARGET_CACHE_PREFIX}}-target-{}", variant.name),
+        target_cache_id: format!(
+            "${{CARGO_TARGET_CACHE_PREFIX}}-cargo-target-{}",
+            variant.name
+        ),
         features: variant.features.clone(),
     }));
     builders
@@ -646,5 +649,7 @@ pub(crate) use web::{
 };
 pub use web::{WebImage, WebManifest, render_web_image};
 
+#[cfg(test)]
+mod shared_cache_tests;
 #[cfg(test)]
 mod tests;

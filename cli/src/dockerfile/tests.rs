@@ -35,6 +35,14 @@ fn assert_image_pin(output: &str, key: &str, image: &str) {
 }
 
 const TRACE_ARG: &str = "# 1 builds the trace-validation feature for local trace runs; the binary then\n# refuses staging and production, and `baukit check` fails a release that sets it.\nARG BAUKIT_TRACE_VALIDATION=0\n";
+const CHANGED_SOURCES: &str = r#"    touch target/.built-sources \
+    && find /workspace ${BAUKIT_DESTINATION} /limits.json \
+        -path /workspace/target -prune -o -type f -exec sha256sum {} + > /tmp/found \
+    && LC_ALL=C sort -u /tmp/found > /tmp/sources \
+    && LC_ALL=C comm -13 target/.built-sources /tmp/sources > /tmp/changed \
+    && cut -c 67- /tmp/changed | xargs -r -d '\n' touch \
+    && rm target/.built-sources \
+    && "#;
 const TRACE_FEATURE: &str = "    $(if [ \"$BAUKIT_TRACE_VALIDATION\" = 1 ]; then echo --features trace-validation; fi) \\\n";
 #[test]
 fn defaults_and_worker_follow_capabilities() -> Result<()> {
@@ -44,7 +52,7 @@ fn defaults_and_worker_follow_capabilities() -> Result<()> {
     assert!(output.ends_with("ENTRYPOINT [\"/app/migrate\"]\n"));
     assert!(output.contains("ARG CARGO_BUILD_JOBS\n"));
     assert!(output.contains("ARG CARGO_TARGET_CACHE_PREFIX=test-product\n"));
-    assert!(output.contains("id=${CARGO_TARGET_CACHE_PREFIX}-target,"));
+    assert!(output.contains("id=${CARGO_TARGET_CACHE_PREFIX}-cargo-target,"));
     assert!(output.contains("id=test-product-cargo-registry,"));
     assert!(!output.contains("ENV CARGO_BUILD_JOBS"));
     assert!(output.contains("SQLX_OFFLINE=true"));
@@ -201,7 +209,7 @@ features = ["stack-fixtures", "dep/feature_1-2+3.4"]
     assert_eq!(
             variant,
             base.replace(" AS builder\n", " AS builder-smoke\n")
-                .replace("id=${CARGO_TARGET_CACHE_PREFIX}-target,", "id=${CARGO_TARGET_CACHE_PREFIX}-target-smoke,")
+                .replace("id=${CARGO_TARGET_CACHE_PREFIX}-cargo-target,", "id=${CARGO_TARGET_CACHE_PREFIX}-cargo-target-smoke,")
                 .replace(
                     "--bin api --bin migrate --bin worker ",
                     "--bin api --bin migrate --bin worker --features stack-fixtures,dep/feature_1-2+3.4 "
@@ -210,7 +218,7 @@ features = ["stack-fixtures", "dep/feature_1-2+3.4"]
     assert!(!base.replace(TRACE_FEATURE, "").contains("--features"));
     assert!(variant.contains(TRACE_FEATURE));
     assert!(variant.contains("'true' \\\n    && cargo build --locked --release -p custom-bin"));
-    assert_eq!(output.matches("&& cp ").count(), 2);
+    assert_eq!(output.matches("&& cp target/release/").count(), 2);
     assert_eq!(output.matches("id=test-product-cargo-registry,").count(), 2);
     assert_eq!(
         output
@@ -218,8 +226,8 @@ features = ["stack-fixtures", "dep/feature_1-2+3.4"]
             .count(),
         2
     );
-    assert!(base.contains("id=${CARGO_TARGET_CACHE_PREFIX}-target,"));
-    assert!(variant.contains("id=${CARGO_TARGET_CACHE_PREFIX}-target-smoke,"));
+    assert!(base.contains("id=${CARGO_TARGET_CACHE_PREFIX}-cargo-target,"));
+    assert!(variant.contains("id=${CARGO_TARGET_CACHE_PREFIX}-cargo-target-smoke,"));
     assert_eq!(output.matches("cargo build ").count(), 2);
     assert!(!output.contains("PACKAGES_RUNTIME_IMAGE"));
     for binary in ["api", "migrate", "worker"] {
@@ -328,9 +336,15 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
     let previous = output
             .replace(TRACE_ARG, "")
             .replace(TRACE_FEATURE, "")
+            .replace(CHANGED_SOURCES, "    ")
+            .replace("    && cp /tmp/sources target/.built-sources \\\n", "")
+            .replace(
+                " Cargo compares only file\n# times, so every file that differs from the last build in this cache gets a new one. Without that,\n# a second checkout with older files would get the program of the first.\n",
+                "\n",
+            )
             .replace("LABEL dev.baukit.version=\"0.10.8\"\n", "")
             .replace("ARG CARGO_TARGET_CACHE_PREFIX=test-product\n", "")
-            .replace("${CARGO_TARGET_CACHE_PREFIX}-target", "test-product-target")
+            .replace("${CARGO_TARGET_CACHE_PREFIX}-cargo-target", "test-product-target")
             .replace(
                 "    --mount=type=cache,id=test-product-cargo-git,target=/usr/local/cargo/git,sharing=locked \\\n",
                 "",
