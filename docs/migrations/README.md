@@ -278,6 +278,16 @@ crates and packages your product uses.
     - If your realm asks people to confirm their e-mail address, the link in the mail may open a new tab. That tab
       now shows the sign-in screen when it has no session, and the first tab signs in on its own. Delete code of
       your own that waits for the other tab or that reads the text of `authorization_failed`.
+35. Sign-in with Keycloak: copy `accessibility.js` in `keycloak/themes/baukit-accessible/login/resources/js/` and
+    `theme.properties` in `keycloak/themes/baukit-accessible/login/`, also in every other place that holds a copy of
+    the theme. From `scripts/`, copy `test-keycloak-theme-patches.sh`, `keycloak-theme.browser.mjs` and
+    `tests/keycloak_accessibility.test.mjs`. If your own theme styles the message under an empty field through
+    `[data-baukit-client-error]`, delete those rules: the message now has the classes of Keycloak's errors. In your
+    stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a focus ring of 3 px with an
+    offset of 3 px cuts through the text. If your theme draws such a ring outside the fields, also add
+    `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a rule of
+    your own that adds the gap above "Try another way", and your changed copy of `test-keycloak-theme-patches.sh` if a
+    second service with a fixed host port was its reason.
 
 ## Upgrading to 0.51.4
 
