@@ -135,7 +135,8 @@ it('asks for usage analytics in the privacy group', async () => {
 it('keeps the analytics text whole on Android with an enlarged font size', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(1.5);
-  await render(<Settings account={{ loading: true }} />);
+  const account = { loading: true };
+  await render(<Settings account={account} />);
   expect(screen.getByText('Loading your choice…')).toHaveStyle({ lineHeight: undefined });
 });
 
