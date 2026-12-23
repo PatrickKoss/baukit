@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { BrowserSessionClient, REFRESH_TIMEOUT_MS } from './browser-session-client.js';
+import { BrowserSessionClient } from './index.js';
+import { REFRESH_TIMEOUT_MS } from './session-backend.js';
 import { OidcError } from './oidc-errors.js';
 import { problem, requestUrl } from './test-support/browser-session.js';
 import {

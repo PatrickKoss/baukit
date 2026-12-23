@@ -103,13 +103,16 @@ The routes live under `/auth/session`:
 - `POST /auth/session/exchange` redeems the code.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
+  A request that arrived before the newer cookie was used, and was held up in the backend, gets `503` instead.
   Until then the responses may have been lost, so for 5 minutes the old cookie still refreshes. An
   access token served to the old cookie reports an expiry inside those 5 minutes, so an open tab
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
   sign in again.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
   when it has one. Every cookie of the session ends it, also one that a newer cookie replaced. If that
-  old cookie could not refresh any more, the answer is `204` without the URL.
+  old cookie could not refresh any more, the answer is `204` without the URL. The browser client
+  signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
+  says so.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 
@@ -179,6 +182,62 @@ sign in many times from one address pass.
 Erasure and cleanup are wired too. `PostgresProfileErasure` deletes the subject's session rows, and
 the daily [maintenance run](jobs.md#one-run-for-every-purge) deletes ended sessions and old API tokens.
 
+### Sessions during a database outage
+
+The IdP accepts each refresh token once, so a new one that the API cannot store costs the user the
+session. The API therefore reserves the session in PostgreSQL before it calls the IdP, keeps the new
+token in memory when the commit fails, and tries for 5 minutes to store it. Requests of the session
+answer `503` meanwhile and keep the cookie. A commit that hangs answers after 7.5 seconds.
+
+Another instance may only use the old token when the first one is gone. It takes over once the owner
+left 7 requests of the session in a row unanswered while the database took their writes. So when a process
+dies during its IdP call or while it waits to store a token, the session answers `503` to 7 more requests.
+The generated web app leaves the retry to the user, who has to try 7 times. A client that asks every 15
+seconds by itself waits about 105 seconds.
+
+Users still sign in again in these cases:
+
+- The process dies after the IdP answered and before the token is stored. On a normal stop the generated
+  API waits for the tokens within its drain budget, at the same time as for its background tasks. Your own
+  binary does it with `state.pending_rotations().stored()`.
+- The database is away for more than 5 minutes after the refresh, or goes away more than twice while a
+  request of the session waits.
+- One instance alone cannot reach the database while others can. They take it for dead. The same happens
+  to an instance whose round trip to the database takes 500 milliseconds or more. Above 100, an instance
+  whose connections the database closed stands one outage and not two.
+- Its pool has a single connection, or product queries keep the owner waiting for a connection for more
+  than about 8 seconds, or more than the pool's `acquire_timeout` if that is shorter (5 seconds by
+  default). The owner needs one to answer, and after `acquire_timeout` it queues again at the back.
+- Three connections go silent in the middle of an answer within 15 minutes. The instance then borrows no
+  connection for its answers until 15 minutes after the first of them, unless PostgreSQL answers on one
+  earlier.
+- The network between the API and PostgreSQL drops several idle connections without a reset, and the pool
+  hands them out one after the other. The owner needs a second for each.
+- A failover to an asynchronous replica loses the reservation or the stored token.
+
+When the network drops connections in the middle of a transaction, or while they wait for the session's
+lock, the session is blocked for at most 30 seconds. With an IdP request timeout above 22 seconds it is that
+timeout plus 8 seconds. PostgreSQL ends the transactions then, also when your pool sets no
+`idle_in_transaction_session_timeout` and no `lock_timeout`. Requests of the session wait meanwhile or get
+`503`, and the user stays signed in. A request whose waits add up to more than `http.request_timeout` gets
+`504 request_timeout` instead. The connection of a session's
+transaction leaves the pool at most 30 seconds after the request sent its last statement on it. The
+connection of any other query leaves a pool of `baukit_ops` within `statement_timeout` plus 5 seconds after
+the request ended, 34 seconds by default. In the generated worker it is 605 seconds, because its
+`statement_timeout` is the job timeout. A pool that you build by hand has no such limit. In every
+pool, a connection that the network drops right after its last answer can keep its place for about 15
+minutes. An erasure inside your own transaction, like the one in
+`PostgresProfileErasure`, keeps your pool's settings. When it runs into your `lock_timeout`, the whole
+transaction fails and deletes nothing, and the caller has to send the request again.
+
+Give the pool of the API at least 2 connections. While tokens wait, the owner answers once a second. From 5
+connections on it keeps one of them for that, unless `with_max_concurrent_refreshes` leaves none to spare. In
+a smaller pool it borrows one, and a query of your product waits for a connection for a second at most. With a
+single connection it waits for as long as a refresh takes, with its call to the IdP.
+
+When a commit hangs without an end, a process with a pool of 10 leaves at most 18 more server connections
+behind, so size `max_connections` of PostgreSQL for that.
+
 ### Chart values
 
 The `baukit-app` chart turns the settings into environment variables. Its defaults, from
@@ -229,6 +288,10 @@ Call `handleCallback()` after the IdP redirect, `restore()` on load, and `getAcc
 each API call. Only a 401 from refresh signs the browser out. Network errors, 429 and 5xx reject
 with a retryable error and keep the account hint, so an offline reload still opens the right local
 data. Session calls are the only requests sent with `credentials: 'include'`.
+
+A sign-in can wait up to 45 seconds for another tab and then up to 20 for the backend. The generated app reads
+`hasCallback()` and shows "Finishing sign-in" meanwhile. When a reload stops it, the next page load says that the
+sign-in did not finish.
 
 When another tab signs in as another account, the client ends the old account's session in this tab and
 emits `onSessionExpired` with the reason `account_changed`. `getAccessToken()` resolves `undefined` for a

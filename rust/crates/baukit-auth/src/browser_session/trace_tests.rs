@@ -385,7 +385,7 @@ impl Browser3 {
 }
 
 /// The grace lapse paths, one per seed. Seed 1: a response is lost and the
-/// old cookie comes back after the grace window, so `rotate_unused_head`
+/// old cookie comes back after the grace window, so the service
 /// recovers the head. Seed 2: it comes back after `LOST_RESPONSE_CAP`, so the
 /// family is revoked. Seed 3: the response of the recovery is lost too, the old
 /// cookie gets a grace replay and then recovers the next head. With `BAUKIT_TRACE_DIR` set, each seed writes
@@ -495,6 +495,74 @@ async fn bff_session_end_trace_matches_the_model() -> TestResult {
     browser.inner.clock.advance(SignedDuration::from_mins(6));
     browser.logout(&browser.predecessor).await?;
     browser.assert_families(0, StatusCode::UNAUTHORIZED).await
+}
+
+/// Commits that fail after the IdP rotated. Seed 1: two tabs refresh with one cookie, and the
+/// first one's commit fails once. Seed 2: a recovery does the same. Seed 3: no commit works while
+/// the browser waits, and it logs out before a later one. With `BAUKIT_TRACE_DIR` set, each seed
+/// writes `BffSessionFamily/bff_session_failed_commit-<seed>.ndjson`.
+#[tokio::test(start_paused = true)]
+async fn bff_session_failed_commit_trace_matches_the_model() -> TestResult {
+    for seed in 1..=3 {
+        let run = TraceRun::new("bff_session_failed_commit", seed)?;
+        let trace = SessionTrace::from_sink(SelectedTraceSink::from_env(run));
+        let browser = Browser3::new(seed, trace.clone()).await?;
+        let refresh = || refreshed_with(&browser.app, &browser.jar);
+        if seed == 2 {
+            refresh().await?;
+            browser.clock.advance(SignedDuration::from_secs(30));
+        }
+        let failures = if seed == 3 { 3 } else { 1 };
+        let failing = &browser.store.failing_commits;
+        failing.store(failures, Ordering::SeqCst);
+        if seed == 3 {
+            assert_eq!(refresh().await?.status, StatusCode::SERVICE_UNAVAILABLE);
+            let logout = request("logout", Some(&browser.jar), None)?;
+            send(&browser.app, logout).await?;
+        } else {
+            let (first, second) = tokio::join!(refresh(), refresh());
+            assert_eq!(first?.status, StatusCode::OK);
+            assert_eq!(second?.status, StatusCode::OK);
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
+/// The first commit after the IdP rotated fails twice, a second tab waits meanwhile, and the browser
+/// uses the new cookie before that tab looks again. Seed 1 rotates the head and seed 2 recovers one.
+/// With `BAUKIT_TRACE_DIR` set, each seed writes
+/// `BffSessionFamily/bff_session_second_look-<seed>.ndjson`.
+#[tokio::test(start_paused = true)]
+async fn bff_session_second_look_trace_matches_the_model() -> TestResult {
+    for seed in 1..=2 {
+        let run = TraceRun::new("bff_session_second_look", seed)?;
+        let trace = SessionTrace::from_sink(SelectedTraceSink::from_env(run));
+        let browser = Browser3::new(seed, trace.clone()).await?;
+        let refresh = async |cookie: &str| refreshed_with(&browser.app, cookie).await;
+        if seed == 2 {
+            refresh(&browser.jar).await?;
+            browser.clock.advance(SignedDuration::from_secs(30));
+        }
+        browser.store.failing_commits.store(2, Ordering::SeqCst);
+        let uses_the_new_cookie = async {
+            let rotated = refresh(&browser.jar).await?;
+            let newer = cookie_pair(&rotated.set_cookie.ok_or("the first tab rotates")?)?;
+            browser.clock.advance(SignedDuration::from_secs(1));
+            refresh(&newer).await
+        };
+        let waits = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            refresh(&browser.jar).await
+        };
+        let (newest, waited) = tokio::join!(uses_the_new_cookie, waits);
+        assert_eq!(waited?.status, StatusCode::SERVICE_UNAVAILABLE);
+        let newest = cookie_pair(&newest?.set_cookie.ok_or("the new cookie rotates")?)?;
+        assert_eq!(refresh(&newest).await?.status, StatusCode::OK);
+        trace.finish().await?;
+    }
+    Ok(())
 }
 
 /// A browser whose family rotated once.

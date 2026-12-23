@@ -8,6 +8,9 @@ export const englishSettings = {
   choiceHint: 'The app saves your choice at once',
   saveFailed: 'Could not save your choice. Try again.',
   signedInAs: 'Signed in as {{subject}}',
+  signingOut: 'Signing out…',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -35,6 +38,9 @@ export const germanSettings = {
   choiceHint: 'Die App speichert deine Auswahl sofort',
   saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
   signedInAs: 'Angemeldet als {{subject}}',
+  signingOut: 'Du wirst abgemeldet…',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',

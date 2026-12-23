@@ -1,4 +1,8 @@
-use baukit_core::clock::{Clock, SystemClock};
+use crate::lent::warn_of;
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    savepoint::{BEGIN_LENT, Savepoint, lend_transaction, require_lent_transaction},
+};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
@@ -9,7 +13,7 @@ use baukit_erasure::{ErasureState, IdentityAccountDeleter};
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, NewJob, PostgresJobStore};
 use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
 use serde::Deserialize;
-use sqlx::{Acquire, PgConnection, Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
@@ -77,7 +81,7 @@ where
         check_count: u32,
     ) -> Result<(), DataSubjectError> {
         let jobs = PostgresJobStore::new(self.store.pool.clone());
-        let mut transaction = self.store.pool.begin().await?;
+        let mut transaction = self.store.pool.begin_with(BEGIN_LENT).await?;
         if !jobs
             .check_lease_held_in_transaction(
                 &mut transaction,
@@ -178,6 +182,9 @@ where
                     .await?;
             }
             let report = self.product.erase(transaction, subject).await?;
+            require_lent_transaction(transaction)
+                .await
+                .inspect_err(warn_of("DataSubjectProduct::erase"))?;
             operation.categories.extend(report.categories);
             operation.restrictions.extend(report.restrictions);
         }
@@ -275,7 +282,7 @@ where
     async fn export_result(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
-        mut operation: OperationResource,
+        operation: OperationResource,
         subjects: Vec<LocalSubject>,
     ) -> Result<(), DataSubjectError> {
         let product = self
@@ -284,32 +291,53 @@ where
             .export_product
             .as_ref()
             .ok_or(DataSubjectError::Configuration)?;
-        let mut execution = transaction.begin().await?;
+        let operation_id = operation.operation_id;
+        let mut savepoint = Savepoint::open(transaction).await?;
+        let written = self
+            .write_export(
+                savepoint.connection(),
+                product.as_ref(),
+                operation,
+                &subjects,
+            )
+            .await;
+        match savepoint.close(written, DataSubjectError::from).await {
+            Err(DataSubjectError::ExportRecordTooLarge) => {
+                store_worker::fail_operation(
+                    transaction,
+                    operation_id,
+                    codes::EXPORT_RECORD_TOO_LARGE,
+                )
+                .await?;
+                Ok(())
+            }
+            written => written,
+        }
+    }
+
+    async fn write_export(
+        &self,
+        connection: &mut PgConnection,
+        product: &X,
+        mut operation: OperationResource,
+        subjects: &[LocalSubject],
+    ) -> Result<(), DataSubjectError> {
+        lend_transaction(connection).await?;
         let mut categories = BTreeMap::new();
-        for subject in &subjects {
-            for category in product.export(&mut execution, subject).await? {
+        for subject in subjects {
+            let exported = product.export(connection, subject).await?;
+            require_lent_transaction(connection)
+                .await
+                .inspect_err(warn_of("DataSubjectExportProduct::export"))?;
+            for category in exported {
                 categories
                     .entry(category.name)
                     .or_insert_with(Vec::new)
                     .extend(category.records);
             }
         }
-        let split =
-            super::export::split(categories, self.store.config.limits.max_export_part_bytes);
-        let (categories, parts) = match split {
-            Ok(result) => result,
-            Err(DataSubjectError::ExportRecordTooLarge) => {
-                execution.rollback().await?;
-                store_worker::fail_operation(
-                    transaction,
-                    operation.operation_id,
-                    codes::EXPORT_RECORD_TOO_LARGE,
-                )
-                .await?;
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
+        let (categories, parts) =
+            super::export::split(categories, self.store.config.limits.max_export_part_bytes)?;
         operation.categories = categories;
         operation.status = result_status(subjects.is_empty(), &operation);
         operation.parts = parts.iter().map(|part| part.metadata.clone()).collect();
@@ -327,15 +355,12 @@ where
                 bytes: i64::try_from(part.metadata.bytes).map_err(|_| DataSubjectError::Result)?,
                 expires_at,
             };
-            store_worker::insert_export_part(&mut execution, row).await?;
+            store_worker::insert_export_part(connection, row).await?;
         }
-        let exported_at = completed_at;
         let operation_id = operation.operation_id;
-        self.sign_result(&mut execution, operation).await?;
-        self.record_exports(&mut execution, &subjects, operation_id, exported_at)
-            .await?;
-        execution.commit().await?;
-        Ok(())
+        self.sign_result(connection, operation).await?;
+        self.record_exports(connection, subjects, operation_id, completed_at)
+            .await
     }
 
     /// One `data_exported` entry per exported subject, named by its authentication subject when it
@@ -361,6 +386,9 @@ where
                 .record_in(connection, action, at)
                 .await
                 .map_err(|_| DataSubjectError::Database)?;
+            require_lent_transaction(connection)
+                .await
+                .inspect_err(warn_of("TransactionalAuditEvents::record_in"))?;
         }
         Ok(())
     }

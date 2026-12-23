@@ -55,6 +55,8 @@ mod data_subject;
 mod data_subject_conformance;
 mod dependency_readiness;
 mod differential;
+#[cfg(feature = "platform-conformance")]
+mod entitlement_cache_conformance;
 mod erasure;
 mod fault;
 #[cfg(test)]
@@ -84,6 +86,7 @@ mod postgres_database;
 mod pull_conformance;
 mod purge_horizon;
 mod redis;
+mod refusing_port;
 pub mod replay;
 mod replay_safe_mutation;
 #[cfg(feature = "observability")]
@@ -95,6 +98,7 @@ mod security_probe;
 #[cfg(feature = "test-support")]
 mod seeded_secret_rng;
 mod sim_clock;
+mod stable_ports;
 #[cfg(feature = "sqlx-postgres")]
 mod subject_erasure;
 mod toxiproxy;
@@ -157,6 +161,11 @@ pub use dependency_readiness::{
 pub use differential::{
     DifferentialConfig, DifferentialError, DifferentialRng, DifferentialSubject, DivergentStep,
     assert_differential, check_differential,
+};
+#[cfg(feature = "platform-conformance")]
+pub use entitlement_cache_conformance::{
+    EntitlementCacheConformanceError, assert_entitlement_cache_conformance,
+    check_entitlement_cache_conformance,
 };
 pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
@@ -251,6 +260,7 @@ pub use redis::{
     RedisTestOptions, SHARED_REDIS_URL_VAR, start_redis, start_redis_sentinel,
     start_redis_with_stable_port,
 };
+pub use refusing_port::RefusingPort;
 pub use replay_safe_mutation::{
     CommitCheckpoint, InjectedRollback, ReplayConformanceError, ReplayConformanceInputs,
     ReplayOperation, ReplayOutcome, ReplayRequest, ReplaySafeMutationAdapter, ReplaySnapshot,
@@ -270,6 +280,7 @@ pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 #[cfg(feature = "test-support")]
 pub use seeded_secret_rng::SeededSecretRng;
 pub use sim_clock::SimClock;
+pub use stable_ports::start_with_stable_ports;
 #[cfg(feature = "sqlx-postgres")]
 pub use subject_erasure::{
     KeptSubjectRows, SeededSubject, SubjectErasureError, SubjectRows, assert_subject_erased,

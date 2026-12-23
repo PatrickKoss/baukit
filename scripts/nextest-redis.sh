@@ -1,7 +1,7 @@
 #!/bin/sh
-# Sourced by scripts/rust-tests.sh to run Rust tests under cargo-nextest against one shared Redis
-# server. The caller sets the traps: an EXIT trap that calls remove_shared_redis, and INT and TERM
-# traps that exit, so the server goes on success, failure and interrupt.
+# Sourced by scripts/rust-tests.sh, after own-session.sh, to run Rust tests under cargo-nextest
+# against one shared Redis server. The caller calls remove_shared_redis in its EXIT trap and in its
+# HUP, INT and TERM traps, so the server goes on success, failure and interrupt.
 
 shared_redis_image="redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"
 shared_redis_ready_attempts=60
@@ -52,5 +52,5 @@ start_shared_redis() {
 }
 
 remove_shared_redis() {
-  [ -z "$shared_redis_container" ] || docker rm --force --volumes "$shared_redis_container" >/dev/null 2>&1 || true
+  [ -z "$shared_redis_container" ] || in_own_session docker rm --force --volumes "$shared_redis_container" >/dev/null 2>&1 || true
 }

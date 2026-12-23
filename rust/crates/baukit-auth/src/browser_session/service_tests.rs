@@ -10,11 +10,11 @@ use std::{
 use baukit_credential_vault::managed::{ManagedKeys, MemoryKeyRingStore, RowWriteError};
 use jiff::SignedDuration;
 use tracing_subscriber::layer::SubscriberExt as _;
-use zeroize::Zeroizing;
 
 use super::super::{
     idp::{IdpError, TokenSet},
     ring_tests::memory_keys,
+    store::{AnswerShare, Backend, Claim, TimedRow},
 };
 use super::*;
 
@@ -76,11 +76,32 @@ impl SessionTransaction for StubTx {
         Ok(self.locked.clone())
     }
 
+    async fn lock_timed(&mut self, _id: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
+        Ok(None)
+    }
+
+    async fn read_timed(&mut self, _: Uuid) -> Result<Option<TimedRow>, sqlx::Error> {
+        Ok(None)
+    }
+
+    async fn signed_in_since(
+        &mut self,
+        _subject: &str,
+        _family_id: Uuid,
+        _since: Timestamp,
+    ) -> Result<bool, sqlx::Error> {
+        Ok(false)
+    }
+
+    async fn delete(&mut self, _subject: &str, _id: Uuid) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+
     async fn mark_rotated(&mut self, _id: Uuid, _successor: Uuid) -> Result<(), sqlx::Error> {
         Ok(())
     }
 
-    async fn mark_presented(&mut self, _id: Uuid, _now: Timestamp) -> Result<(), sqlx::Error> {
+    async fn mark_presented(&mut self, _id: Uuid) -> Result<(), sqlx::Error> {
         Ok(())
     }
 
@@ -114,6 +135,28 @@ impl SessionStore for StubStore {
     type Keys = MemoryKeyRingStore;
     type Transaction = StubTx;
 
+    type Answers = ();
+
+    fn answers(&self, _: AnswerShare) {}
+
+    async fn answer(
+        &self,
+        (): &mut (),
+        _: &[Claim],
+        _: &[Claim],
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        Ok(Vec::new())
+    }
+
+    async fn begin_bounded(
+        &self,
+        access: &SessionAccess,
+        _: Backend,
+        _: Duration,
+    ) -> Result<Self::Transaction, sqlx::Error> {
+        self.begin(access).await
+    }
+
     fn keys(&self) -> &ManagedKeys<Self::Keys> {
         &self.keys
     }
@@ -122,10 +165,17 @@ impl SessionStore for StubStore {
         4
     }
 
-    async fn begin(&self) -> Result<Self::Transaction, sqlx::Error> {
+    async fn begin(&self, _: &SessionAccess) -> Result<Self::Transaction, sqlx::Error> {
         Ok(StubTx {
             locked: self.locked.clone(),
         })
+    }
+
+    async fn try_begin(
+        &self,
+        access: &SessionAccess,
+    ) -> Result<Option<Self::Transaction>, sqlx::Error> {
+        self.begin(access).await.map(Some)
     }
 }
 
@@ -178,6 +228,7 @@ async fn stub_service(
         redirect_uris: BTreeSet::from(["http://localhost:5173/callback".to_owned()]),
         idle_timeout: Duration::from_secs(600),
         absolute_timeout: Duration::from_secs(3_600),
+        idp_timeout: Duration::from_secs(10),
     };
     let (_, keys) = memory_keys().await.expect("keys");
     let store = StubStore { keys, locked };
@@ -186,36 +237,8 @@ async fn stub_service(
         store,
         StubIdp,
         FixedClock(now),
-        RefreshLimit::new(None, 4).expect("limit"),
+        ConnectionLimits::new(None, 4).expect("limit"),
     )
-}
-
-#[tokio::test(start_paused = true)]
-async fn retry_rotation_stops_when_row_was_either_rotated_or_revoked() {
-    let now = Timestamp::from_second(1_800_000_000).expect("timestamp");
-    let tokens = TokenSet {
-        access_token: Zeroizing::new("a".to_owned()),
-        refresh_token: Some(Zeroizing::new("r".to_owned())),
-        id_token: None,
-        expires_in: Duration::from_secs(300),
-        refresh_expires_in: None,
-    };
-
-    let mut rotated = sample_row(now);
-    rotated.rotated_to = Some(Uuid::now_v7());
-    let service = stub_service(Some(rotated.clone()), now).await;
-    assert!(matches!(
-        service.retry_rotation(&rotated, "r", &tokens, now).await,
-        Err(SessionError::SessionExpired)
-    ));
-
-    let mut revoked = sample_row(now);
-    revoked.revoked_at = Some(now);
-    let service = stub_service(Some(revoked.clone()), now).await;
-    assert!(matches!(
-        service.retry_rotation(&revoked, "r", &tokens, now).await,
-        Err(SessionError::SessionExpired)
-    ));
 }
 
 struct WarnCounter(Arc<AtomicUsize>);

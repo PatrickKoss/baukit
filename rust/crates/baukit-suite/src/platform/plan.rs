@@ -8,7 +8,6 @@ use super::*;
 
 /// Seconds a client waits before retrying a `503` plan or credit read.
 pub const PLAN_RETRY_AFTER_SECONDS: u64 = 5;
-const FREE_TIER: &str = "free";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -531,53 +530,19 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
 impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: Clock>
     HubAccountPlan<C, V, R, G, K>
 {
-    /// A free answer supersedes a cached paid snapshot, so it takes the next
-    /// revision. A cached free snapshot keeps its revision, so repeated free
-    /// answers do not outrun the hub's own revision.
-    async fn free_revision(&self, suite_subject: &str) -> Result<u64, PlanError> {
-        let unavailable = |_| PlanError::EntitlementsUnavailable;
-        let revision = self
-            .cache
-            .revision(suite_subject, &self.product_id)
-            .await
-            .map_err(unavailable)?;
-        let cached = self
-            .cache
-            .get(
-                suite_subject,
-                &self.product_id,
-                self.clock.now().as_second(),
-            )
-            .await
-            .map_err(unavailable)?;
-        let already_free = cached.is_some_and(|snapshot| {
-            snapshot.revision == revision
-                && snapshot.tier == FREE_TIER
-                && snapshot.features.is_empty()
-        });
-        Ok(if already_free {
-            revision
-        } else {
-            revision.saturating_add(1)
-        })
-    }
-    async fn free(&self, suite_subject: &str) -> Result<AccountEntitlement, PlanError> {
-        let revision = self.free_revision(suite_subject).await?;
-        let snapshot = EntitlementSnapshot {
-            subject: suite_subject.into(),
-            product_id: self.product_id.clone(),
-            tier: FREE_TIER.into(),
-            features: Vec::new(),
-            revision,
-            valid_until: self
-                .clock
-                .now()
-                .as_second()
-                .saturating_add(FREE_CACHE_TTL_SECONDS),
-            grace_until: None,
-        };
+    async fn free(
+        &self,
+        suite_subject: &str,
+        seen: Option<EntitlementSnapshot>,
+    ) -> Result<AccountEntitlement, PlanError> {
+        let snapshot = EntitlementSnapshot::no_entitlements(
+            suite_subject,
+            &self.product_id,
+            seen.as_ref(),
+            self.clock.now().as_second(),
+        );
         self.cache
-            .store(&snapshot)
+            .store_after(seen.as_ref(), &snapshot)
             .await
             .map_err(|_| PlanError::EntitlementsUnavailable)?;
         Ok(entitlement(
@@ -595,15 +560,22 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
         PlanMode::Hub
     }
     async fn refresh(&self, suite_subject: &str) -> Result<AccountEntitlement, PlanError> {
+        let seen = self
+            .cache
+            .retained(suite_subject, &self.product_id)
+            .await
+            .map_err(|_| PlanError::EntitlementsUnavailable)?;
         let claims = match self.source.claims(suite_subject, &self.product_id).await {
             Ok(claims) => claims,
-            Err(EntitlementSourceError::NoEntitlements) => return self.free(suite_subject).await,
+            Err(EntitlementSourceError::NoEntitlements) => {
+                return self.free(suite_subject, seen).await;
+            }
             Err(_) => return Err(PlanError::EntitlementsUnavailable),
         };
         let billing = claims.billing.clone();
         let snapshot = EntitlementSnapshot::from(claims);
         self.cache
-            .store(&snapshot)
+            .store_after(seen.as_ref(), &snapshot)
             .await
             .map_err(|_| PlanError::EntitlementsUnavailable)?;
         Ok(entitlement(

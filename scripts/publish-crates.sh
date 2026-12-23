@@ -67,7 +67,19 @@ require_verified_package() {
 }
 
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -f "$log"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 for crate in "${ORDER[@]}"; do
   if already_published "$crate"; then

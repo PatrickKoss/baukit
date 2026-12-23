@@ -13,6 +13,7 @@ export const germanCatalog = {
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
     itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    accountChanged: 'Dein Konto hat gewechselt. Lade das erneut.',
     retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:

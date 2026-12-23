@@ -20,6 +20,7 @@ const CAP: NonZeroU32 = NonZeroU32::new(2).expect("two is not zero");
 const OWNERS: usize = 3;
 const TOKENS: usize = 4;
 const SECRETS: usize = 2;
+const MAX_TICKETS: usize = 40;
 
 fn at(minutes: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + SignedDuration::from_hours(500_000) + SignedDuration::from_mins(minutes)
@@ -404,6 +405,15 @@ fn pending(owner_id: Uuid, index: usize) -> PendingReceipt {
     }
 }
 
+async fn register_ticket_devices(pool: &PgPool, owner_id: Uuid) -> Result<(), TestError> {
+    let registry =
+        PostgresDeviceRegistry::new(pool.clone()).with_devices_per_owner(NonZeroU32::MAX);
+    for index in 0..MAX_TICKETS {
+        registry.register(registration(owner_id, index, 0)).await?;
+    }
+    Ok(())
+}
+
 async fn drain(
     store: PostgresPendingReceiptStore,
     batch: NonZeroU32,
@@ -462,6 +472,7 @@ fn concurrent_pollers_take_every_ticket_once() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
     let _context = runtime.enter();
     let (container, pool, owners) = runtime.block_on(fixture())?;
+    runtime.block_on(register_ticket_devices(&pool, owners[0]))?;
     runtime.block_on(take_next_to_an_open_take(
         container.connection_url(),
         owners[0],
@@ -475,7 +486,7 @@ fn concurrent_pollers_take_every_ticket_once() -> Result<(), TestError> {
         TestRng::deterministic_rng(RngAlgorithm::ChaCha),
     );
     runner.run(
-        &(1_usize..40, 2_usize..8, 1_u32..5),
+        &(1_usize..MAX_TICKETS, 2_usize..8, 1_u32..5),
         |(tickets, pollers, batch)| {
             runtime.block_on(async {
                 let fail = |error: &dyn std::fmt::Display| TestCaseError::fail(error.to_string());

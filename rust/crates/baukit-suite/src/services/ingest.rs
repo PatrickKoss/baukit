@@ -6,7 +6,7 @@ use sha2::{Digest as _, Sha256};
 use tracing::Instrument as _;
 
 use super::*;
-use crate::adapters::postgres::SuiteTransaction;
+use crate::adapters::postgres::{SuiteTransaction, lend, take_back};
 
 #[derive(Clone, Debug)]
 pub struct SignedHeaders {
@@ -310,7 +310,9 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         let mut tx = self.context.store.begin_transaction().await?;
         self.context.store.lock_ingest_user(&mut tx, owner).await?;
         if let Some(applier) = &self.applier {
+            lend(&mut tx).await?;
             applier.lock_owner(&mut tx, owner).await?;
+            take_back(&mut tx, "SuiteEventApplier::lock_owner").await?;
         }
         let link = self
             .context
@@ -342,12 +344,13 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         tx: &mut SuiteTransaction,
         event: SuiteApplyEvent<'_>,
     ) -> Result<AppliedOutcome, SuiteServiceError> {
-        let outcome = self
+        let applier = self
             .applier
             .as_ref()
-            .ok_or(SuiteServiceError::Unavailable)?
-            .apply(tx, event)
-            .await?;
+            .ok_or(SuiteServiceError::Unavailable)?;
+        lend(tx).await?;
+        let outcome = applier.apply(tx, event).await?;
+        take_back(tx, "SuiteEventApplier::apply").await?;
         if event.replay
             && (outcome.outcome == AppliedOutcomeStatus::Granted
                 || outcome.ledger_entry_id.is_some())

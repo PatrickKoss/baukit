@@ -1,5 +1,6 @@
-"""A stopped migrations step removes its PostgreSQL container."""
+"""The migrations step guards released files, and a stopped one removes its PostgreSQL container."""
 
+import importlib.util
 import os
 import signal
 import sys
@@ -8,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from process_runner import start_process
+from process_runner import run_process, start_process
 
 SCRIPT = Path(__file__).resolve().parent / "check-migrations.py"
 WAIT_SECONDS = 20
@@ -17,8 +18,79 @@ echo "$*" >> "$DOCKER_STATE/calls"
 case $1 in
   run) echo id; [ ! -f "$DOCKER_STATE/run-hangs" ] || sleep 60 ;;
   exec) sleep 60 ;;
+  rm)
+    [ ! -f "$DOCKER_STATE/second-stop" ] || kill -TERM 0
+    echo "removed $3" >> "$DOCKER_STATE/calls" ;;
 esac
 """
+RELEASED = "rust/crates/baukit-jobs/migrations/0001_baukit_jobs.sql"
+SPEC = importlib.util.spec_from_file_location("check_migrations", SCRIPT)
+check_migrations = importlib.util.module_from_spec(SPEC)
+sys.modules["check_migrations"] = check_migrations
+SPEC.loader.exec_module(check_migrations)
+
+
+class ReleasedFilesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.released = self.root / RELEASED
+        self.released.parent.mkdir(parents=True)
+        self.released.write_text("CREATE TABLE jobs ();\n")
+        self.git("init", "-q")
+        self.commit()
+
+    def git(self, *args: str) -> None:
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+        run_process(["git", *identity, *args], cwd=self.root, check=True)
+
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "change")
+
+    def release(self) -> None:
+        self.git("tag", "v0.9.0")
+        self.commit()
+        self.git("tag", "v0.10.0")
+        self.commit()
+
+    def errors(self) -> list[str]:
+        return check_migrations.released_file_errors(self.root)
+
+    def test_a_new_file_passes(self) -> None:
+        self.release()
+        self.released.with_name("0002_new.sql").write_text("CREATE TABLE new ();\n")
+        self.commit()
+        self.assertEqual(self.errors(), [])
+
+    def test_a_changed_file_fails(self) -> None:
+        self.release()
+        self.released.write_text("-- a new comment\nCREATE TABLE jobs ();\n")
+        for _ in ("uncommitted", "committed"):
+            [error] = self.errors()
+            self.assertIn(RELEASED, error)
+            self.assertIn("v0.10.0", error)
+            self.commit()
+
+    def test_a_renamed_or_deleted_file_fails(self) -> None:
+        self.release()
+        self.released.rename(self.released.with_name("0002_renamed.sql"))
+        self.commit()
+        [error] = self.errors()
+        self.assertIn(RELEASED, error)
+
+    def test_a_clone_without_release_tags_fails(self) -> None:
+        [error] = self.errors()
+        self.assertIn("fetch-depth: 0", error)
+
+    def test_a_release_commit_is_compared_with_the_release_before_it(self) -> None:
+        self.release()
+        self.released.unlink()
+        self.commit()
+        self.git("tag", "v0.11.0")
+        [error] = self.errors()
+        self.assertIn("v0.10.0", error)
 
 
 class StoppedStepTest(unittest.TestCase):
@@ -34,7 +106,7 @@ class StoppedStepTest(unittest.TestCase):
         path = self.state / "calls"
         return path.read_text().splitlines() if path.exists() else []
 
-    def stop_during(self, call: str) -> None:
+    def stop_during(self, call: str, stop: int = signal.SIGTERM) -> None:
         environment = {
             **os.environ,
             "PATH": f"{self.state}{os.pathsep}{os.environ['PATH']}",
@@ -42,18 +114,28 @@ class StoppedStepTest(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         command = [sys.executable, str(SCRIPT), "double-apply"]
-        with start_process(command, env=environment) as process:
+        with start_process(command, env=environment, start_new_session=True) as process:
             gives_up = time.monotonic() + WAIT_SECONDS
             while not any(line.startswith(call) for line in self.calls()):
                 self.assertLess(time.monotonic(), gives_up, f"docker {call} was not called")
                 time.sleep(0.05)
-            process.send_signal(signal.SIGTERM)
-            self.assertEqual(process.wait(WAIT_SECONDS), 128 + signal.SIGTERM)
+            process.send_signal(stop)
+            self.assertEqual(process.wait(WAIT_SECONDS), 128 + stop)
         started = self.calls()[0].split()
         name = started[started.index("--name") + 1]
-        self.assertEqual(self.calls()[-1], f"rm -f {name}")
+        self.assertEqual(self.calls()[-1], f"removed {name}")
 
     def test_a_stop_while_the_server_runs_removes_it(self) -> None:
+        self.stop_during("exec")
+
+    def test_a_hangup_or_interrupt_removes_the_server(self) -> None:
+        for stop in (signal.SIGHUP, signal.SIGINT):
+            with self.subTest(stop):
+                (self.state / "calls").unlink(missing_ok=True)
+                self.stop_during("exec", stop)
+
+    def test_a_second_stop_does_not_cut_off_the_removal(self) -> None:
+        (self.state / "second-stop").touch()
         self.stop_during("exec")
 
     def test_a_stop_while_the_server_starts_removes_it(self) -> None:

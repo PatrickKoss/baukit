@@ -4,6 +4,19 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Added
+
+- `savepoint::Savepoint`, with the feature `sqlx-postgres`: a savepoint that cannot end the transaction around it. When the savepoint of `Transaction::begin` in sqlx 0.9.1 fails or its future is dropped, sqlx also rolls back the caller's transaction, and later writes commit one by one.
+- `savepoint::lend_transaction`, `take_back_transaction`, `require_lent_transaction` and `BEGIN_LENT`, with the same feature. They mark a transaction before other code gets it and return an error when that code hid a database error or ended the transaction, also with `COMMIT` or `ROLLBACK` as SQL text. Without the check, PostgreSQL rolls back and sqlx 0.9.1 reports a successful commit. What the other code committed stays stored.
+- `savepoint::require_open_transaction` checks a transaction that nobody marked. It does not notice `COMMIT` or `ROLLBACK` as SQL text.
+
+### Fixed
+
+- After `take_back_transaction`, `require_lent_transaction` or `require_open_transaction` reported an ended transaction, the connection goes back to the pool without an open transaction, also when the other code began one as SQL text that sqlx does not count. The caller drops its transaction after such an error and writes nothing more on it.
+- A decimal in JSON keeps its exact value when it is read. The crate turns on `float_roundtrip` of `serde_json`, and Cargo gives the feature to every crate of the same build, so a product needs no change of its own. Before, a shipped binary read about one in ten decimals with 16 or 17 digits one step off, for example `1.9841579999999999` as `1.984158`. Tests did not show it, because `baukit-test` turns the feature on. Values that were stored before stay as they are.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

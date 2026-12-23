@@ -123,7 +123,7 @@ let dialogsAtEscape = Infinity;
 /** Leaving the page, or a click on Cancel, would hide that the page itself never recovers. */
 function mustWait(): boolean {
   const dialogs = openDialogs.current.length;
-  if (lastAction.current === 'escape') dialogsAtEscape = dialogsBefore;
+  if (lastAction.current === 'escape') dialogsAtEscape = dialogsBefore || Infinity;
   if (lastAction.current === 'other') dialogsAtEscape = Infinity;
   dialogsBefore = dialogs;
   return blank.current || loadingTexts.current.length > 0 || dialogs >= dialogsAtEscape;

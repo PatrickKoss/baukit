@@ -75,8 +75,7 @@ spec:
                 kubectl -n "$ns" exec redis-0 -c redis -- \
                   sh -c 'umask 077; printf "%s\n" "$2" >"/tmp/e2e-$1"' sh "$file" "$(cat "$dir/$file")"
               done
-              master=$(kubectl -n "$ns" exec redis-0 -c sentinel -- \
-                redis-cli -s /tmp/sentinel.sock --raw SENTINEL get-master-addr-by-name mymaster | head -n 1)
+              master=$(./sentinel-master.sh "$ns" redis-0)
               tls() {
                 kubectl -n "$ns" exec redis-0 -c redis -- \
                   redis-cli -t 5 --raw --no-auth-warning --tls --cacert /tls/ca.crt -h "$master" "$@" 2>&1 || true
@@ -148,10 +147,6 @@ spec:
               snapshot() {
                 kubectl -n "$ns" get pods,events -o json >"$dir/$1.json"
               }
-              master() {
-                kubectl -n "$ns" exec redis-0 -c sentinel -- \
-                  redis-cli -s /tmp/sentinel.sock --raw SENTINEL get-master-addr-by-name mymaster | head -n 1
-              }
               client_connections() {
                 for pod in $pods; do
                   kubectl -n "$ns" exec "$pod" -c redis -- redis-cli -s /tmp/redis.sock --raw --no-auth-warning \
@@ -161,7 +156,7 @@ spec:
 
               started=$(date +%s)
               snapshot before
-              first_master=$(master)
+              first_master=$(./sentinel-master.sh "$ns" redis-0)
               first_client=$(client_serial)
               for pod in $pods; do
                 for port in 6379 26379; do
@@ -214,7 +209,7 @@ spec:
                 { echo 'FAIL: the client certificate was not renewed' >&2; exit 1; }
               snapshot after
               python3 ../../container_restarts.py "$dir/before.json" "$dir/after.json"
-              last_master=$(master)
+              last_master=$(./sentinel-master.sh "$ns" redis-0)
               [ "$first_master" = "$last_master" ] ||
                 { printf 'FAIL: a failover from %s to %s\n' "$first_master" "$last_master" >&2; exit 1; }
               echo 'PASS: no container crashed and no failover'

@@ -80,19 +80,21 @@ e2e-mobile-live: e2e-android-live
 
 e2e-android:
 	@set -eu; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-android-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; python3 -c 'import os, signal, sys; os.setsid(); [signal.signal(name, signal.SIG_DFL) for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)]; os.execvp(sys.argv[1], sys.argv[1:])' $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		trap 'cleanup "$$?"' EXIT; \
+		trap 'cleanup 129' HUP; \
+		trap 'cleanup 130' INT; \
+		trap 'cleanup 143' TERM; \
 		$(MAKE) --no-print-directory qa-android; \
 		$(MAKE) --no-print-directory e2e-android-live
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		trap 'cleanup "$$?"' EXIT; \
+		trap 'cleanup 129' HUP; \
+		trap 'cleanup 130' INT; \
+		trap 'cleanup 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 

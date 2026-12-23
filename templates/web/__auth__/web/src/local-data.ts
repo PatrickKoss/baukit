@@ -1,14 +1,17 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
+import { ignoreFailure } from '@baukit/async';
 import {
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
-import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
-import type { SessionExpiredReason } from '@baukit/auth-web';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
-import { setApiSessionSubject } from './api-session';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -24,12 +27,14 @@ interface CachePartition {
 }
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
-export type AuthenticatedLocalData = SessionPersistence<CachePartition>;
+export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
 
 /** Retain is the generated default; add Dexie opening inside `open` when persistence is added. */
 export function useAuthenticatedLocalData(
-  profileId: string | undefined,
-  sessionExpiredReason: SessionExpiredReason | undefined,
+  session: PersistenceSession,
   queryClient: QueryClient,
 ): AuthenticatedLocalData {
   const lifecycle = useMemo(
@@ -50,9 +55,13 @@ export function useAuthenticatedLocalData(
       }),
     [queryClient],
   );
-  const apiSubject = sessionExpiredReason === undefined ? profileId : undefined;
-  useEffect(() => {
-    setApiSessionSubject(apiSubject);
-  }, [apiSubject]);
-  return useSessionPersistence(lifecycle, { profileId, sessionExpiredReason });
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      lifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, lifecycle, profileId]);
+  return { ...useSessionPersistence(lifecycle, session), retry };
 }

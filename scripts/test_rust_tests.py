@@ -39,6 +39,7 @@ case "$1" in
       8080/tcp) echo "127.0.0.1:${FAKE_KEYCLOAK_PORT:-58080}" ;;
       *) echo 127.0.0.1:55432 ;;
     esac ;;
+  inspect) echo "${FAKE_CONTAINER_RUNNING:-true}" ;;
 esac
 """
 
@@ -324,7 +325,10 @@ class RustTestsScriptTests(unittest.TestCase):
             with self.subTest(script=script):
                 if self.log.exists():
                     self.log.unlink()
-                caller = f"set -eu; . {script}; trap {remover} EXIT; {starter} caller {name}"
+                caller = (
+                    f"set -eu; . scripts/own-session.sh; . {script}; "
+                    f"trap {remover} EXIT; {starter} caller {name}"
+                )
                 result = run_process(
                     ["sh", "-c", caller],
                     cwd=ROOT,
@@ -369,7 +373,8 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertIsNotNone(real_curl)
         (self.bin_directory / "curl").unlink()
         caller = (
-            "set -eu; . scripts/nextest-keycloak.sh; trap remove_shared_keycloak EXIT; "
+            "set -eu; . scripts/own-session.sh; . scripts/nextest-keycloak.sh; "
+            "trap remove_shared_keycloak EXIT; "
             "shared_keycloak_ready_attempts=5; start_shared_keycloak caller test-kc; "
             'printf "%s %s %s\\n" "$BAUKIT_TEST_KEYCLOAK_URL" '
             '"$BAUKIT_TEST_KEYCLOAK_ADMIN_USERNAME" "$BAUKIT_TEST_KEYCLOAK_ADMIN_PASSWORD"'
@@ -385,6 +390,24 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), f"http://127.0.0.1:{port} admin baukit-test-admin")
         self.assertGreaterEqual(attempts["count"], ready_on_attempt)
         self.assertEqual(self.logged()[-1], "rm --force --volumes test-kc")
+
+    def test_a_shared_keycloak_that_exits_is_given_up_at_once(self):
+        caller = ". scripts/nextest-keycloak.sh; start_shared_keycloak caller test-kc"
+        result = run_process(
+            ["sh", "-c", caller],
+            cwd=ROOT,
+            env={
+                **self.environment,
+                "FAKE_CURL_STATUS": "7",
+                "FAKE_CONTAINER_RUNNING": "false",
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("never became ready, running=false", result.stderr)
+        self.assertEqual(sum(line.startswith("curl ") for line in self.logged()), 1)
 
     def test_a_different_nextest_version_is_refused_before_docker(self):
         result = self.run_script(FAKE_NEXTEST_VERSION="0.0.1")

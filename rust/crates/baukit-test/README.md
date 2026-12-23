@@ -67,6 +67,9 @@ opted into:
 
 - `check_job_store_conformance` (feature `job-conformance`): a `JobStore` claims in order, honors
   idempotency keys, expires leases, retries, cancels, heartbeats and enforces per-key limits.
+- `check_entitlement_cache_conformance` (feature `platform-conformance`): an `EntitlementCache` lets a
+  hub answer replace the free row its pull began with at any revision, and no late answer replaces
+  a newer row.
 
 ## Fakes held equal to the adapters
 
@@ -364,8 +367,9 @@ let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
 
 `start_postgres` runs PostgreSQL 18.6 Alpine. It, `start_redis`, and `start_redis_sentinel` bind random
 host ports and hand back a container that lives until the value drops, so tests run in parallel
-without fighting over ports. The Sentinel fixture builds a real master/replica/sentinel topology on
-its own network, which is the only way to test failover behavior honestly.
+without fighting over ports. The Sentinel fixture builds a real master/replica/sentinel topology in
+one network namespace and publishes every node on the host port it listens on. Sentinel announces
+`127.0.0.1` addresses, so the test host reaches each node also under rootless Docker.
 
 ### Leaked containers
 
@@ -496,7 +500,8 @@ a helper thread and ignores failures.
 `PostgresTestDatabases` does the same against a server the test does not start, such as a
 `DATABASE_URL` in CI. Pass it a URL for a role that can create databases and roles. Every database
 it creates is dropped when its `PostgresTestDatabase` drops, so a shared server does not collect
-test databases.
+test databases. Inside a Tokio runtime the guard starts the drop and the runtime waits for it at its
+shutdown. Await `drop_database()` when the test itself needs the database gone.
 
 ```rust,no_run
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
@@ -537,7 +542,15 @@ waits until `pg_isready` or `redis-cli ping` passes. `pause` freezes the server,
 get no answer until `resume`. Docker gives a restarted container a new random port, so start the
 fixture with `PostgresTestOptions::with_stable_host_port` or `start_redis_with_stable_port` when the
 test restarts it. `start` fails with `FaultError::PortChanged` otherwise.
+`start_with_stable_ports` does this for any container request. When the Docker daemon refuses a port
+as taken, it removes that container and starts another on other ports. Stable ports come from
+20000-29999, so keep the ephemeral port range of a rootless daemon's network namespace outside it.
+A port stays reserved until the test process exits, also while its container is stopped.
 `RedisSentinelTestContainer::master_fault` does the same for the Sentinel master.
+
+For a dependency that is down from the start, take a `RefusingPort`. It refuses connections and keeps its
+port until you drop it, and `listen` brings the dependency up on the same port. A port from a listener that
+you bound and dropped can go to a server in another test, which then answers.
 
 ```rust,no_run
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {

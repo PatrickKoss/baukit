@@ -1,5 +1,9 @@
+use crate::lent::warn_of;
 use baukit_audit::{AuditAction, TransactionalAuditEvents};
-use baukit_core::clock::Clock;
+use baukit_core::{
+    clock::Clock,
+    savepoint::{lend_transaction, take_back_transaction},
+};
 use baukit_jobs::{NewJob, PostgresJobStore};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -61,9 +65,13 @@ where
             request_id: outcome.operation_id,
             by_subject: false,
         };
+        lend_transaction(transaction).await?;
         self.audit_events()
             .record_in(transaction, action, store.clock().now())
             .await?;
+        take_back_transaction(transaction)
+            .await
+            .inspect_err(warn_of("TransactionalAuditEvents::record_in"))?;
         let IdentityRetention::Delete {
             provider_id,
             max_attempts,

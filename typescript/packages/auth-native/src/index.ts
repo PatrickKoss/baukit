@@ -3,6 +3,7 @@ import { OidcError } from './oidc-errors.js';
 import {
   assertAuthorizationSucceeded,
   discoverProvider,
+  endSessionUrl,
   fetchSubject,
   normalizeConfig,
   refreshWindowMs,
@@ -30,6 +31,7 @@ export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.
 
 import { withProviderDeadline } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
+import { sessionExpiredEvent } from './session-expired-event.js';
 import type {
   NativeOidcConfig,
   OidcProviderMetadata,
@@ -39,6 +41,7 @@ import type {
   SignOutResult,
   SessionExpiredReason,
   ClearSessionOptions,
+  ErasedProfile,
   SessionExpiredEvent,
   AuthorizationResult,
   NativeOidcEnvironment,
@@ -53,6 +56,8 @@ export type {
   SignOutResult,
   SessionExpiredReason,
   ClearSessionOptions,
+  ErasedProfile,
+  SessionAccount,
   SessionExpiredEvent,
   SecureStoragePort,
   AuthorizationRequest,
@@ -169,12 +174,16 @@ export class NativeOidcClient {
     const subject = await (this.environment.protocol?.subject(tokens.access_token) ??
       fetchSubject(metadata.userInfoEndpoint, tokens.access_token, this.environment.fetch));
     const session = makeSession(tokens, subject);
+    this.refreshPromise = undefined;
     await this.writeSession(session);
     await this.deleteForceLoginBestEffort();
     return { status: 'success', subject };
   }
 
-  /** Returns a current token, refreshing once when needed. */
+  /**
+   * Returns a current token, refreshing once when needed. Resolves to `undefined` when the session
+   * that was active at the call ended before the refresh did.
+   */
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
@@ -230,12 +239,18 @@ export class NativeOidcClient {
     );
   }
 
-  /** Clears local state first, then makes a best-effort provider logout attempt. */
+  /** Clears local state, then tries the provider logout. Rejects and stays signed in when storage fails. */
   public async signOut(): Promise<SignOutResult> {
     await this.initialize();
     const session = this.currentSession;
-    const idToken = session?.idToken;
-    await this.clearSession();
+    const clearing = this.clearSession();
+    const changes = this.sessionChanges;
+    try {
+      await clearing;
+    } catch (error) {
+      if (this.sessionChanges === changes) this.setCurrentSession(session);
+      throw error;
+    }
     await this.setForceLogin();
 
     if (session !== undefined && this.environment.protocol?.logout !== undefined) {
@@ -261,15 +276,9 @@ export class NativeOidcClient {
       return { providerLogout: 'unavailable' };
     }
 
-    const endpoint = new URL(metadata.endSessionEndpoint);
-    endpoint.searchParams.set('client_id', this.config.clientId);
-    endpoint.searchParams.set('post_logout_redirect_uri', this.config.postLogoutRedirectUri);
-    if (idToken !== undefined) {
-      endpoint.searchParams.set('id_token_hint', idToken);
-    }
     try {
       const completed = await this.environment.browser.endSession({
-        url: endpoint.toString(),
+        url: endSessionUrl(metadata.endSessionEndpoint, this.config, session?.idToken),
         redirectUri: this.config.postLogoutRedirectUri,
       });
       if (!completed) {
@@ -285,9 +294,10 @@ export class NativeOidcClient {
   /** Clears local authentication state without contacting the provider. */
   public async clearSession(options: ClearSessionOptions = {}): Promise<void> {
     if (options.reason !== undefined) {
-      await this.expireSession(options.reason);
+      await this.expireSession(options.reason, options.erased);
       return;
     }
+    this.refreshPromise = undefined;
     this.setCurrentSession(undefined);
     try {
       await this.storage.delete(this.sessionStorageKey);
@@ -354,17 +364,13 @@ export class NativeOidcClient {
       );
     } catch (cause) {
       if (isTerminalRefreshError(cause)) {
-        if (this.currentSession !== previous) {
-          return this.currentSession?.accessToken;
-        }
+        if (this.currentSession !== previous) return undefined;
         await this.expireSession('refresh_rejected');
         return undefined;
       }
       throw transientRefreshError(cause);
     }
-    if (this.currentSession?.refreshToken !== refreshToken) {
-      return this.currentSession?.accessToken;
-    }
+    if (this.currentSession !== previous) return undefined;
     const session = makeSession(tokens, previous.subject, previous);
     await this.writeSession(session);
     return session.accessToken;
@@ -474,10 +480,11 @@ export class NativeOidcClient {
     }
   }
 
-  private async expireSession(reason: SessionExpiredReason): Promise<void> {
+  private async expireSession(reason: SessionExpiredReason, erased?: ErasedProfile): Promise<void> {
     await this.clearSession();
     if (reason === 'profile_erased') await this.setForceLogin();
-    const event: SessionExpiredEvent = { type: 'session-expired', reason };
+    else if (this.currentSession !== undefined) return;
+    const event = sessionExpiredEvent(reason, erased);
     for (const listener of this.sessionExpiredListeners) {
       try {
         listener(event);

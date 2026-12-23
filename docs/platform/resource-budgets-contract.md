@@ -37,7 +37,7 @@ For accepted-change accounting, reserve the submitted amount with
 `AmountBudget::consume` before processing, then call `AmountBudget::release`
 with the rejected amount. Release affects only the subject's current window,
 floors consumed units at zero, and does not carry unused capacity into a later
-window.
+window. A release for a consume that the store did not confirm returns nothing.
 
 ## 2. Use the production measurements
 

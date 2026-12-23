@@ -4,15 +4,41 @@ import {
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
 
-import { apiSessionSubject, setApiSessionSubject } from './api-session';
+let mockSession: { readonly accessToken: string } | undefined;
+jest.mock('./auth', () => ({ authClient: { session: () => mockSession } }));
+
+import { apiSessionSubject, confirmApiSession } from './api-session';
+
+function confirm(profileId: string) {
+  mockSession = { accessToken: 'token' };
+  confirmApiSession({ accessToken: 'token', profileId });
+}
 
 afterEach(() => {
-  setApiSessionSubject(undefined);
+  mockSession = undefined;
+});
+
+describe('the profile of the API session', () => {
+  it.each([
+    ['another account signs in', { accessToken: 'token-of-another-account' }],
+    ['the session ends', undefined],
+  ])('is unset in the tick in which %s', (_change, next) => {
+    confirm('profile-a');
+    expect(apiSessionSubject()).toBe('profile-a');
+    mockSession = next;
+    expect(apiSessionSubject()).toBeUndefined();
+  });
+
+  it('ignores a confirmation for a token the session no longer has', () => {
+    mockSession = { accessToken: 'token-of-another-account' };
+    confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
+    expect(apiSessionSubject()).toBeUndefined();
+  });
 });
 
 describe('sync adoption token fence', () => {
   it('refuses adoption when the API session belongs to another profile', async () => {
-    setApiSessionSubject('profile-b');
+    confirm('profile-b');
     const adopt = jest.fn();
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
@@ -26,7 +52,7 @@ describe('sync adoption token fence', () => {
   });
 
   it('adopts when the API session matches the partition', async () => {
-    setApiSessionSubject('profile-a');
+    confirm('profile-a');
     await expect(
       recheckServerSubjectBeforeSyncAdoption({
         partitionSubject: 'profile-a',

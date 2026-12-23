@@ -85,6 +85,15 @@ def repository(workspace: Path) -> Path:
     return Path(run_process(command, capture_output=True, text=True, check=True).stdout.strip())
 
 
+def write_newer_than_last_build(path: Path, content: bytes) -> None:
+    """Cargo rebuilds only for a source newer than its last build, and a cached build can end in the
+    same tick of the clock that stamps files. The system clock is finer than that tick.
+    """
+    path.write_bytes(content)
+    now = time.time_ns()
+    os.utime(path, ns=(now, now))
+
+
 class ScratchCopy:
     """A copy of the repository whose files return to their snapshot before each run."""
 
@@ -106,14 +115,13 @@ class ScratchCopy:
             if path.is_file() and path.read_bytes() == content:
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
+            write_newer_than_last_build(path, content)
 
     def apply(self, mutant: Mutant, offset: int) -> None:
         path = self.workspace / mutant.file
         text = path.read_text(encoding="utf-8")
-        path.write_text(
-            text[:offset] + mutant.new + text[offset + len(mutant.old) :], encoding="utf-8"
-        )
+        mutated = text[:offset] + mutant.new + text[offset + len(mutant.old) :]
+        write_newer_than_last_build(path, mutated.encode())
 
 
 def package_directory(path: Path) -> Path:

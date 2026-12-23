@@ -1,3 +1,11 @@
+import type { ErasedProfile } from '@baukit/api-runtime';
+
+export type {
+  ClearSessionOptions,
+  ErasedProfile,
+  TokenAccount as SessionAccount,
+} from '@baukit/api-runtime';
+
 export interface NativeOidcConfig {
   readonly issuer: string;
   readonly clientId: string;
@@ -52,13 +60,11 @@ export type SignOutResult =
 
 export type SessionExpiredReason = 'refresh_rejected' | 'refresh_unavailable' | 'profile_erased';
 
-export interface ClearSessionOptions {
-  readonly reason?: 'profile_erased';
-}
-
 export interface SessionExpiredEvent {
   readonly type: 'session-expired';
   readonly reason: SessionExpiredReason;
+  /** What `clearSession` got. Only with the reason `profile_erased`. */
+  readonly erased?: ErasedProfile;
 }
 
 export interface SecureStoragePort {

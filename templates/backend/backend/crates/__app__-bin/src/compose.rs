@@ -3,7 +3,9 @@ use std::error::Error;
 {% endif %}{% if context.auth_enabled %}use std::time::Duration;
 {% endif %}
 use axum::{Router, http::Method};
-{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
+{% if context.auth_enabled %}use baukit_auth::{
+    AuthState, IdentityVerifier, ProviderVerifier, browser_session::PendingRotations,
+};
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 {% if context.auth_enabled %}use baukit_http::{
@@ -93,7 +95,9 @@ pub struct ComposedApi {
     pub router: Router,
     /// Every route a late router serves, as `(method, path)`.
     pub late_routes: Vec<(Method, &'static str)>,
-}
+{% if context.auth_enabled %}    /// Refreshes whose new token is not stored yet. The binary waits for them on shutdown.
+    pub pending_rotations: Option<PendingRotations>,
+{% endif %}}
 {% if context.auth_enabled %}
 /// Builds the public API with every layer the binary serves.
 ///
@@ -113,31 +117,25 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
                 .await?
         }
     };
-    let store = deps
-        .rate_limit_store
-        .clone()
-        .or_else(|| redis.clone().map(SharedRateLimitStore::new));
-    let limits = store
-        .filter(|_| rate_limit_options.is_enabled())
-        .map(|store| RateLimits {
-            store,
-            options: rate_limit_options.clone(),
-        });
+    let limits = rate_limits(deps, &rate_limit_options, redis.as_ref());
     let mut http = public_http_options(config)?;
     let mut late = Vec::new();
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
         (Method::POST, CLIENT_TELEMETRY_ROUTE),
     ];
+    let mut pending_rotations = None;
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
         let sessions = session_router(config, deps, &http, &rate_limit_options, redis).await?;
-        if let Some(router) = sessions {
+        if let Some((router, pending)) = sessions {
             late.push(router);
+            pending_rotations = Some(pending);
             late_routes.extend(BROWSER_SESSION_ROUTES.map(|path| (Method::POST, path)));
         }
     }
-{% if context.platform %}    let platform = crate::platform::compose(deps.pool.clone(), &config.product)?;
+{% if context.platform %}    let erasures = deps.api_state.erasure.service.store().clone();
+    let platform = crate::platform::compose(deps.pool.clone(), &config.product, erasures)?;
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
@@ -183,6 +181,25 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     Ok(ComposedApi {
         router: finalize_with_options(api, http),
         late_routes,
+        pending_rotations,
+    })
+}
+
+fn rate_limits<P: ApiPorts, V>(
+    deps: &ApiDependencies<P, V>,
+    options: &RateLimitOptions,
+    redis: Option<&RedisRateLimitStore>,
+) -> Option<RateLimits> {
+    if !options.is_enabled() {
+        return None;
+    }
+    let store = deps
+        .rate_limit_store
+        .clone()
+        .or_else(|| redis.cloned().map(SharedRateLimitStore::new))?;
+    Some(RateLimits {
+        store,
+        options: options.clone(),
     })
 }
 
@@ -192,7 +209,7 @@ async fn session_router<P: ApiPorts, V: IdentityVerifier>(
     http: &HttpOptions,
     rate_limit: &RateLimitOptions,
     rate_limit_store: Option<RedisRateLimitStore>,
-) -> Result<Option<Router>, Box<dyn Error>> {
+) -> Result<Option<(Router, PendingRotations)>, Box<dyn Error>> {
     let dependencies = BrowserSessionDependencies {
         issuer: &config.product.auth.issuer,
         http,

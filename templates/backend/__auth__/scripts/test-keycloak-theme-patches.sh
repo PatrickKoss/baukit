@@ -14,6 +14,14 @@ compose_for() {
     -f compose.yaml -f "$theme_compose" -p "$compose_project" "$@"
 }
 
+# Outside the process group of the script, because the docker client stops at a signal such as the
+# next Ctrl-C even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+compose_down() (
+  spawn_pgrp env KEYCLOAK_IMAGE="$2" docker compose \
+    -f compose.yaml -f "$theme_compose" -p "$1" down --volumes --remove-orphans
+)
+
 spawn_pgrp() {
   exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
 }
@@ -31,6 +39,13 @@ if theme is None or theme["RW"]:
 '
 }
 
+run_browser() {
+  if [ -n "${KEYCLOAK_BROWSER_RUNNER:-}" ]; then
+    set -- "$KEYCLOAK_BROWSER_RUNNER" --port "${KEYCLOAK_BASE_URL##*:}" -- "$@"
+  fi
+  "$@"
+}
+
 run_suite_for() {
   suite_version=$1
   suite_project=$2
@@ -39,11 +54,11 @@ run_suite_for() {
   verify_mount_readonly "$suite_project" "$suite_image"
   keycloak_binding=$(compose_for "$suite_project" "$suite_image" port keycloak 8080)
   printf '%s\n' "$keycloak_binding" > "$suite_binding_file"
-  KEYCLOAK_BASE_URL="http://$keycloak_binding" \
-  KEYCLOAK_REALM="{{ context.app_name }}" \
-  KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web" \
-  KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}" \
-  node scripts/keycloak-theme.browser.mjs
+  export KEYCLOAK_BASE_URL="http://$keycloak_binding"
+  export KEYCLOAK_REALM="{{ context.app_name }}"
+  export KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web"
+  export KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}"
+  run_browser node scripts/keycloak-theme.browser.mjs
   printf 'PASS Keycloak %s browser suite\n' "$suite_version"
 }
 
@@ -69,24 +84,26 @@ services:
       - "127.0.0.1::8080"
 YAML
 
-project_26_7_5="{{ context.app_name }}-keycloak-theme-$$-26-7-5"
-project_26_8_2="{{ context.app_name }}-keycloak-theme-$$-26-8-2"
+run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+project_26_7_5="{{ context.app_name }}-keycloak-theme-$run_id-26-7-5"
+project_26_8_4="{{ context.app_name }}-keycloak-theme-$run_id-26-8-4"
 image_26_7_5="quay.io/keycloak/keycloak:26.7.5"
-image_26_8_2="quay.io/keycloak/keycloak:26.8.2"
+image_26_8_4="quay.io/keycloak/keycloak:26.8.4"
 active_versions=""
 child_pids=""
+ended_pid=""
 
 down_version() {
   case "$1" in
     26.7.5)
-      if ! compose_for "$project_26_7_5" "$image_26_7_5" down --volumes --remove-orphans >/dev/null; then
+      if ! compose_down "$project_26_7_5" "$image_26_7_5" >/dev/null; then
         echo "Keycloak theme test: the compose project $project_26_7_5 was not removed" >&2
         return 1
       fi
       ;;
-    26.8.2)
-      if ! compose_for "$project_26_8_2" "$image_26_8_2" down --volumes --remove-orphans >/dev/null; then
-        echo "Keycloak theme test: the compose project $project_26_8_2 was not removed" >&2
+    26.8.4)
+      if ! compose_down "$project_26_8_4" "$image_26_8_4" >/dev/null; then
+        echo "Keycloak theme test: the compose project $project_26_8_4 was not removed" >&2
         return 1
       fi
       ;;
@@ -95,6 +112,7 @@ down_version() {
 
 cleanup() {
   cleanup_status=0
+  [ "${!:-}" = "$ended_pid" ] || child_pids="$child_pids $!"
   for pid in $child_pids; do
     kill -TERM "-$pid" 2>/dev/null || true
     kill -TERM "$pid" 2>/dev/null || true
@@ -132,28 +150,31 @@ cleanup() {
 }
 
 finish() {
-  status=$?
-  trap - EXIT INT TERM
+  trap '' HUP INT TERM
+  status=$1
   if ! cleanup; then
     [ "$status" -ne 0 ] || status=1
   fi
   rm -f "$theme_compose"
   rm -rf "$work_dir"
+  trap - EXIT
   exit "$status"
 }
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'finish "$?"' EXIT
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
-active_versions="26.7.5 26.8.2"
+active_versions="26.7.5 26.8.4"
 
 spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_7_5" \
   up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
-spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_2" docker compose \
-  -f compose.yaml -f "$theme_compose" -p "$project_26_8_2" \
-  up -d --wait keycloak >"$work_dir/up-26-8-2.log" 2>&1 &
+child_pids=$pid_up_7
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_4" docker compose \
+  -f compose.yaml -f "$theme_compose" -p "$project_26_8_4" \
+  up -d --wait keycloak >"$work_dir/up-26-8-4.log" 2>&1 &
 pid_up_8=$!
 child_pids="$pid_up_7 $pid_up_8"
 
@@ -163,12 +184,13 @@ wait "$pid_up_7" || status_7=$?
 status_8=0
 wait "$pid_up_8" || status_8=$?
 child_pids=""
+ended_pid=$!
 if [ "$status_7" -ne 0 ]; then
   cat "$work_dir/up-26-7-5.log" >&2
   up_status=$status_7
 fi
 if [ "$status_8" -ne 0 ]; then
-  cat "$work_dir/up-26-8-2.log" >&2
+  cat "$work_dir/up-26-8-4.log" >&2
   [ "$up_status" -ne 0 ] || up_status=$status_8
 fi
 if [ "$up_status" -ne 0 ]; then
@@ -177,7 +199,8 @@ fi
 
 spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.7.5" "$project_26_7_5" "$image_26_7_5" "$work_dir/binding-26-7-5" >"$work_dir/suite-26-7-5.log" 2>&1 &
 pid_suite_7=$!
-spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.8.2" "$project_26_8_2" "$image_26_8_2" "$work_dir/binding-26-8-2" >"$work_dir/suite-26-8-2.log" 2>&1 &
+child_pids=$pid_suite_7
+spawn_pgrp sh "$0" --run-suite "$theme_compose" "26.8.4" "$project_26_8_4" "$image_26_8_4" "$work_dir/binding-26-8-4" >"$work_dir/suite-26-8-4.log" 2>&1 &
 pid_suite_8=$!
 child_pids="$pid_suite_7 $pid_suite_8"
 
@@ -187,9 +210,10 @@ wait "$pid_suite_7" || status_7=$?
 status_8=0
 wait "$pid_suite_8" || status_8=$?
 child_pids=""
+ended_pid=$!
 
 cat "$work_dir/suite-26-7-5.log"
-cat "$work_dir/suite-26-8-2.log"
+cat "$work_dir/suite-26-8-4.log"
 if [ "$status_7" -ne 0 ]; then
   suite_status=$status_7
 fi
@@ -200,19 +224,19 @@ if [ "$suite_status" -ne 0 ]; then
   exit "$suite_status"
 fi
 
-if [ -n "${KEYCLOAK_KEEP_26_8_2_INFO:-}" ]; then
-  active_versions="26.8.2"
+if [ -n "${KEYCLOAK_KEEP_26_8_4_INFO:-}" ]; then
+  active_versions="26.8.4"
   if ! down_version 26.7.5; then
     exit 1
   fi
-  kept_compose="${KEYCLOAK_KEEP_26_8_2_INFO}.compose.yaml"
+  kept_compose="${KEYCLOAK_KEEP_26_8_4_INFO}.compose.yaml"
   cp "$theme_compose" "$kept_compose"
-  binding_8=$(cat "$work_dir/binding-26-8-2")
-  cat > "$KEYCLOAK_KEEP_26_8_2_INFO" <<EOF
-KEYCLOAK_26_8_2_URL=http://$binding_8
-KEYCLOAK_26_8_2_PROJECT=$project_26_8_2
-KEYCLOAK_26_8_2_IMAGE=$image_26_8_2
-KEYCLOAK_26_8_2_COMPOSE=$kept_compose
+  binding_8=$(cat "$work_dir/binding-26-8-4")
+  cat > "$KEYCLOAK_KEEP_26_8_4_INFO" <<EOF
+KEYCLOAK_26_8_4_URL=http://$binding_8
+KEYCLOAK_26_8_4_PROJECT=$project_26_8_4
+KEYCLOAK_26_8_4_IMAGE=$image_26_8_4
+KEYCLOAK_26_8_4_COMPOSE=$kept_compose
 EOF
   active_versions=""
 fi

@@ -36,16 +36,8 @@ spec:
                 }
               done
         - script:
-            content: |
-              set -eu
-              tries=60
-              until kubectl get clusterpolicyreports.wgpolicyk8s.io -o json | jq -e '
-                any(.items[]; .scope.kind == "ClusterRole" and
-                  any(.results[]?; .policy == "restrict-rbac-escalation"))' >/dev/null; do
-                tries=$((tries - 1))
-                [ "$tries" -gt 0 ] || { echo "no background report on any ClusterRole"; exit 1; }
-                sleep 2
-              done
+            timeout: 10m
+            content: bash ./background-report.sh restrict-rbac-escalation
     - name: no-heap-profile-table
       try:
         - script:
@@ -78,6 +70,17 @@ spec:
             content: |
               set -eu
               failed=0
+              # kubectl replace reads the live object for its resourceVersion; the kubelet rewrites a
+              # Pod's status between that read and the write, which the server answers with Conflict.
+              send() {
+                tries=5
+                until output=$(kubectl "$verb" "$@" --dry-run=server 2>&1); do
+                  case $output in *"(Conflict)"*) ;; *) return 1 ;; esac
+                  tries=$((tries - 1))
+                  [ "$tries" -gt 0 ] || return 1
+                  sleep 1
+                done
+              }
               for dir in cases/*/; do
                 policy=$(basename "$dir")
                 if [ -f "$dir/setup.yaml" ]; then
@@ -100,7 +103,7 @@ spec:
                   done
                 fi
                 for manifest in "$dir"deny*.yaml; do
-                  if output=$(kubectl "$verb" "$@" --dry-run=server -f "$manifest" 2>&1); then
+                  if send "$@" -f "$manifest"; then
                     echo "$manifest: violating manifest was admitted"
                     failed=1
                   else
@@ -112,7 +115,7 @@ spec:
                   fi
                 done
                 for manifest in "$dir"admit*.yaml; do
-                  if ! output=$(kubectl "$verb" "$@" --dry-run=server -f "$manifest" 2>&1); then
+                  if ! send "$@" -f "$manifest"; then
                     echo "$manifest: compliant manifest was rejected: $output"
                     failed=1
                   fi

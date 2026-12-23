@@ -10,6 +10,7 @@ from unittest import mock
 
 import proof_kani
 from process_runner import run_process
+from proof_headers import Mutant
 from test_verification_scripts import load
 
 proof_mutants = load("proof-mutants")
@@ -103,6 +104,21 @@ class ProofMutantsTest(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertIn(expected, output)
                 self.assertNotIn("caught", output)
+
+    def test_a_file_changed_right_after_a_build_is_newer_than_the_build(self) -> None:
+        self.write("rust/src/lib.rs", "left")
+        copy = proof_mutants.ScratchCopy(self.root / "rust", self.root / "work")
+        source = copy.workspace / "src/lib.rs"
+        build = self.root / "build"
+        copy.restore()
+        for _ in range(100):
+            for change in (
+                lambda: copy.apply(Mutant("src/lib.rs", "left", "right"), 0),
+                copy.restore,
+            ):
+                build.write_text("")
+                change()
+                self.assertGreater(source.stat().st_mtime_ns, build.stat().st_mtime_ns)
 
     def test_a_rejected_trace_fails_the_proof(self) -> None:
         status, output = self.run_kernel("cost < left", TRACE)

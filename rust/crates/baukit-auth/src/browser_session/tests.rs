@@ -3,7 +3,7 @@ use std::{
     error::Error,
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -23,7 +23,7 @@ use baukit_egress::EgressError;
 use baukit_http::HttpOptions;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex, Semaphore};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -35,16 +35,16 @@ use super::{
     BrowserSessionConfigError, BrowserSessionRateLimit, BrowserSessionRateLimiter,
     BrowserSessionRateLimits, BrowserSessionState, RateLimitOutcome, RateLimitSubject,
     config::{is_same_site, parse_origin},
+    connection_limits::ConnectionLimits,
     cookie::CookieSettings,
     crypto::{
         self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SealedTokens, SessionCredential,
     },
     idp::{IdTokenVerifier, IdentityProvider, IdpError, TokenSet},
-    refresh_limit::RefreshLimit,
     ring_tests::{memory_keys, opened},
     router,
     service::Clock,
-    store::{SessionRow, SessionStore, SessionTransaction},
+    store::{SessionAccess, SessionRow, SessionStore, SessionTransaction},
 };
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -58,166 +58,6 @@ const ACCESS_LIFETIME: Duration = Duration::from_secs(300);
 
 /// The default `database.max_connections` of `baukit-config`.
 const CONNECTIONS: u32 = 10;
-
-struct MemoryStore {
-    rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
-    failing_commits: Arc<AtomicUsize>,
-    connections: Arc<Semaphore>,
-    ring: MemoryKeyRingStore,
-    keys: ManagedKeys<MemoryKeyRingStore>,
-}
-
-fn connection_pool() -> Arc<Semaphore> {
-    Arc::new(Semaphore::new(CONNECTIONS as usize))
-}
-
-impl MemoryStore {
-    async fn new() -> Result<Self, TestError> {
-        let (ring, keys) = memory_keys().await?;
-        Ok(Self {
-            rows: Arc::default(),
-            failing_commits: Arc::default(),
-            connections: connection_pool(),
-            ring,
-            keys,
-        })
-    }
-
-    async fn snapshot(&self) -> BTreeMap<Uuid, SessionRow> {
-        self.rows.lock().await.clone()
-    }
-}
-
-struct MemoryTransaction {
-    guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
-    working: BTreeMap<Uuid, SessionRow>,
-    failing_commits: Arc<AtomicUsize>,
-    data_keys: Vec<i32>,
-    _connection: OwnedSemaphorePermit,
-}
-
-impl SessionStore for MemoryStore {
-    type Keys = MemoryKeyRingStore;
-    type Transaction = MemoryTransaction;
-
-    fn keys(&self) -> &ManagedKeys<MemoryKeyRingStore> {
-        &self.keys
-    }
-
-    fn connections(&self) -> u32 {
-        CONNECTIONS
-    }
-
-    async fn begin(&self) -> Result<MemoryTransaction, sqlx::Error> {
-        let connection = Arc::clone(&self.connections)
-            .acquire_owned()
-            .await
-            .map_err(|_| sqlx::Error::PoolClosed)?;
-        let guard = Arc::clone(&self.rows).lock_owned().await;
-        let stored = self.ring.keys(self.keys.ring());
-        let working = guard.clone();
-        Ok(MemoryTransaction {
-            guard,
-            working,
-            failing_commits: Arc::clone(&self.failing_commits),
-            data_keys: stored.iter().map(|key| key.version).collect(),
-            _connection: connection,
-        })
-    }
-}
-
-fn clear_tokens(row: &mut SessionRow) {
-    row.tokens = None;
-    row.grace_expires_at = None;
-    row.grace_until = None;
-}
-
-impl SessionTransaction for MemoryTransaction {
-    fn lock(
-        &mut self,
-        id: Uuid,
-    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
-        std::future::ready(Ok(self.working.get(&id).cloned()))
-    }
-
-    fn insert(
-        &mut self,
-        row: &SessionRow,
-    ) -> impl Future<Output = Result<(), RowWriteError>> + Send {
-        let version = row.tokens.as_ref().map(|tokens| tokens.key_version);
-        if version.is_some_and(|version| !self.data_keys.contains(&version)) {
-            return std::future::ready(Err(RowWriteError::KeyGone));
-        }
-        self.working.insert(row.id, row.clone());
-        std::future::ready(Ok(()))
-    }
-
-    fn mark_rotated(
-        &mut self,
-        id: Uuid,
-        successor: Uuid,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        if let Some(row) = self.working.get_mut(&id) {
-            row.rotated_to = Some(successor);
-            clear_tokens(row);
-        }
-        std::future::ready(Ok(()))
-    }
-
-    fn mark_presented(
-        &mut self,
-        id: Uuid,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        if let Some(row) = self.working.get_mut(&id) {
-            row.last_used_at = now.max(row.created_at + SignedDuration::from_micros(1));
-        }
-        std::future::ready(Ok(()))
-    }
-
-    fn revoke_family(
-        &mut self,
-        family_id: Uuid,
-        now: Timestamp,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        for row in self.working.values_mut() {
-            if row.family_id == family_id && row.revoked_at.is_none() {
-                row.revoked_at = Some(now);
-                clear_tokens(row);
-            }
-        }
-        std::future::ready(Ok(()))
-    }
-
-    fn delete_family(
-        &mut self,
-        family_id: Uuid,
-    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        self.working.retain(|_, row| row.family_id != family_id);
-        std::future::ready(Ok(()))
-    }
-
-    fn family_head(
-        &mut self,
-        family_id: Uuid,
-    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
-        let head = self
-            .working
-            .values()
-            .filter(|row| row.family_id == family_id && row.rotated_to.is_none())
-            .max_by_key(|row| row.created_at)
-            .cloned();
-        std::future::ready(Ok(head))
-    }
-
-    fn commit(mut self) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
-        if take_one(&self.failing_commits) {
-            return std::future::ready(Err(sqlx::Error::PoolTimedOut));
-        }
-        *self.guard = std::mem::take(&mut self.working);
-        std::future::ready(Ok(()))
-    }
-}
 
 #[derive(Default)]
 pub(super) struct FakeIdp {
@@ -234,6 +74,8 @@ pub(super) struct FakeIdp {
 
 const UNREACHABLE_KEY_SET: &str = "unreachable key set";
 const UNPUBLISHED_KEY: &str = "unpublished key";
+/// Before a subject that the fake takes over without a signature.
+const UNSIGNED_ID_TOKEN: &str = "id:";
 
 impl FakeIdp {
     fn tokens(&self, serial: usize) -> TokenSet {
@@ -310,14 +152,16 @@ impl IdentityProvider for FakeIdp {
     }
 
     async fn subject(&self, id_token: &str) -> Result<String, IdpError> {
-        if let Some(verifier) = &self.id_tokens {
+        if let Some(verifier) = &self.id_tokens
+            && !id_token.starts_with(UNSIGNED_ID_TOKEN)
+        {
             return verifier.subject(id_token).await;
         }
         match id_token {
             UNREACHABLE_KEY_SET => Err(IdpError::KeysUnavailable(VerificationError::JwksTimeout)),
             UNPUBLISHED_KEY => Err(IdpError::InvalidIdToken(VerificationError::UnknownKeyId)),
             _ => id_token
-                .strip_prefix("id:")
+                .strip_prefix(UNSIGNED_ID_TOKEN)
                 .map(str::to_owned)
                 .ok_or(IdpError::InvalidResponse("bad id token")),
         }
@@ -335,6 +179,8 @@ pub(super) struct FakeClock {
     start: Timestamp,
     origin: std::time::Instant,
     now: StdMutex<Timestamp>,
+    /// Whether the monotonic time also passes on its own, as on the database of the test.
+    ticks: bool,
 }
 
 impl FakeClock {
@@ -347,6 +193,7 @@ impl FakeClock {
             start,
             origin: baukit_core::clock::SystemClock.instant(),
             now: StdMutex::new(start),
+            ticks: false,
         }
     }
 
@@ -365,7 +212,12 @@ impl Clock for FakeClock {
     fn instant(&self) -> std::time::Instant {
         let elapsed = std::time::Duration::try_from(self.now().duration_since(self.start))
             .unwrap_or_default();
-        self.origin + elapsed
+        let ticked = if self.ticks {
+            self.origin.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        self.origin + elapsed + ticked
     }
 }
 
@@ -1203,6 +1055,67 @@ fn id_token_verifier(server: &baukit_test::MockOidcServer) -> Result<IdTokenVeri
     )?)
 }
 
+/// Serves one JWKS answer and counts the requests.
+async fn serve_jwks(
+    status: StatusCode,
+    body: String,
+) -> Result<(String, Arc<AtomicUsize>), TestError> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/jwks", listener.local_addr()?);
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&requests);
+    let app = Router::new().fallback(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::future::ready((status, body))
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Ok((url, requests))
+}
+
+#[tokio::test]
+async fn refresh_keeps_every_session_while_the_key_set_is_broken() -> TestResult {
+    const KEY_ID: &str = "without-a-modulus";
+    const OVERSIZED: usize = 4 * 1024 * 1024;
+    let server = baukit_test::MockOidcServer::start().await?;
+    let claims = server.claims(SUBJECT, CLIENT_ID, ID_TOKEN_LIFETIME)?;
+    let broken_key = serde_json::json!({"keys": [{"kty": "RSA", "kid": KEY_ID}]});
+    for (status, body) in [
+        (StatusCode::NOT_FOUND, String::new()),
+        (StatusCode::OK, "{}".to_owned()),
+        (StatusCode::OK, broken_key.to_string()),
+        (StatusCode::OK, " ".repeat(OVERSIZED)),
+    ] {
+        let case = format!("{status} {}, {} bytes", body.trim(), body.len());
+        let (jwks_url, requests) = serve_jwks(status, body).await?;
+        let verifier = IdTokenVerifier::new(
+            server.issuer(),
+            CLIENT_ID,
+            &jwks_url,
+            Duration::from_secs(5),
+        )?;
+        let harness = harness(FakeIdp {
+            id_tokens: Some(verifier),
+            refresh_id_token: Some(server.mint_with_key_id(&claims, KEY_ID)?),
+            ..FakeIdp::default()
+        })
+        .await?;
+        let sessions = [signed_in(&harness).await?, signed_in(&harness).await?];
+        for (caller, session) in ["first", "later"].into_iter().zip(sessions) {
+            let answer = refreshed(&harness, &session).await?;
+            assert_eq!(answer.status, StatusCode::OK, "{caller} caller, {case}");
+            let cookie = cookie_pair(&answer.set_cookie.ok_or("no rotated cookie")?)?;
+            let logout = send(&harness.app, request("logout", Some(&cookie), None)?).await?;
+            assert_eq!(
+                json(logout).await?["endSessionUrl"],
+                format!("https://idp.example/logout?hint={UNSIGNED_ID_TOKEN}{SUBJECT}"),
+                "{caller} caller, {case}"
+            );
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 1, "{case}");
+    }
+    Ok(())
+}
+
 async fn exchange_with_id_token(
     server: &baukit_test::MockOidcServer,
     id_token: String,
@@ -1306,6 +1219,9 @@ fn forge_signature(token: &str) -> Result<String, TestError> {
     ))
 }
 
+#[path = "erasure_tests.rs"]
+mod erasure;
+
 #[path = "refresh_tests.rs"]
 mod refresh;
 
@@ -1341,6 +1257,13 @@ async fn exchange_records_one_login_per_issued_session() -> TestResult {
     );
     Ok(())
 }
+
+#[path = "memory_store_tests.rs"]
+mod memory_store;
+use memory_store::MemoryStore;
+
+#[path = "pending_rotation_tests.rs"]
+mod pending_rotation;
 
 #[cfg(feature = "trace-validation")]
 #[path = "trace_tests.rs"]

@@ -1875,21 +1875,21 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.51.3"
-baukit-config = "0.51.3"
-baukit-egress = "0.51.3"
-baukit-flags = "0.51.3"
-baukit-http = "0.51.3"
-baukit-openapi = "0.51.3"
-baukit-ops = "0.51.3"
-baukit-ratelimit = "0.51.3"
-baukit-runtime = "0.51.3"
-baukit-sim = "0.51.3"
-baukit-sync = "0.51.3"
-baukit-telemetry = "0.51.3"
-baukit-test = "0.51.3"
-baukit-trace = "0.51.3"
-baukit-jobs = "0.51.3"
+baukit-core = "0.51.4"
+baukit-config = "0.51.4"
+baukit-egress = "0.51.4"
+baukit-flags = "0.51.4"
+baukit-http = "0.51.4"
+baukit-openapi = "0.51.4"
+baukit-ops = "0.51.4"
+baukit-ratelimit = "0.51.4"
+baukit-runtime = "0.51.4"
+baukit-sim = "0.51.4"
+baukit-sync = "0.51.4"
+baukit-telemetry = "0.51.4"
+baukit-test = "0.51.4"
+baukit-trace = "0.51.4"
+baukit-jobs = "0.51.4"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2009,7 +2009,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2018,13 +2018,13 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/migrate"]
 
 FROM ${RUNTIME_IMAGE} AS worker
 WORKDIR /app
 COPY --from=builder /out/worker /app/worker
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 ENTRYPOINT ["/app/worker"]
 
 === 918 backend/clippy.toml
@@ -2964,7 +2964,7 @@ impl JobHandler for DemoJobHandler {
     }
 }
 
-=== 711 backend/deny.toml
+=== 747 backend/deny.toml
 [advisories]
 ignore = [
   { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained with no patched release; reached only through testcontainers 0.28.0, used by baukit-test as test support; remove when testcontainers ships testcontainers-rs#1006" },
@@ -2976,6 +2976,7 @@ private = { ignore = true }
 unused-allowed-license = "allow"
 allow = [
   "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "BSL-1.0",
@@ -3299,7 +3300,7 @@ SET statement_timeout = '1min';
 
 CREATE SEQUENCE IF NOT EXISTS baukit_trace_seq;
 
-=== 1677 backend/tests/api_process.rs
+=== 1687 backend/tests/api_process.rs
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
@@ -3318,8 +3319,8 @@ async fn api_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<(), B
     )
     .await?;
     let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let http = free_loopback_address()?;
-    let ops = free_loopback_address()?;
+    let http = free_loopback_address(&[])?;
+    let ops = free_loopback_address(&[http])?;
     let workdir = tempfile::tempdir()?;
     let env = [
         (config_env("DATABASE__URL"), database_url.to_owned()),
@@ -4183,7 +4184,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 2764 backend/tests/support/outbound_job.rs
+=== 2900 backend/tests/support/outbound_job.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_egress::{AddressPolicy, EgressOptions, EgressRequest, GuardedClient};
@@ -4221,6 +4222,10 @@ impl<H: JobHandler> OutboundJob<H> {
 impl<H: JobHandler> JobHandler for OutboundJob<H> {
     fn job_types(&self) -> &'static [&'static str] {
         self.inner.job_types()
+    }
+
+    fn finishes_despite_cancellation(&self, job_type: &str) -> bool {
+        self.inner.finishes_despite_cancellation(job_type)
     }
 
     async fn handle(
@@ -4424,7 +4429,7 @@ fn a_drain_shorter_than_the_release_reserve_is_rejected() {
     assert!(worker_drain_budget(worker.release_reserve, &worker).is_err());
 }
 
-=== 1533 backend/tests/worker_process.rs
+=== 1536 backend/tests/worker_process.rs
 use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_config::ShutdownConfig;
@@ -4443,7 +4448,7 @@ async fn worker_binary_starts_with_defaults_and_drains_on_sigterm() -> Result<()
     )
     .await?;
     let database_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let ops = free_loopback_address()?;
+    let ops = free_loopback_address(&[])?;
     let workdir = tempfile::tempdir()?;
     let env = [
         (config_env("DATABASE__URL"), database_url.to_owned()),
@@ -4499,7 +4504,7 @@ runbooks = "docs/runbooks"
 
 === 776 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -4523,7 +4528,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4577,7 +4582,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.51.3
+    tag: v0.51.4
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5118,11 +5123,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5571,7 +5576,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6071,7 +6076,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 2199 scripts/check-release.sh
+=== 2455 scripts/check-release.sh
 #!/usr/bin/env bash
 # Asks the registry for every image digest a deploy/gitops overlay pins, and fails when one is
 # missing or a product image was built with another Baukit version than the chart of the overlay.
@@ -6082,7 +6087,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.51.3
+version=v0.51.4
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -6100,7 +6105,19 @@ if [[ -z ${BAUKIT_ROOT:-} ]]; then
   if [[ ! -d $BAUKIT_ROOT ]]; then
     mkdir -p "$cache/checkouts"
     staging=$(mktemp -d "$BAUKIT_ROOT.tmp.XXXXXX")
-    trap 'rm -rf "$staging"' EXIT
+    clean_up() {
+      trap '' HUP INT TERM
+      rm -rf "$staging"
+    }
+    clean_up_and_exit() {
+      clean_up
+      trap - EXIT
+      exit "$1"
+    }
+    trap clean_up EXIT
+    trap 'clean_up_and_exit 129' HUP
+    trap 'clean_up_and_exit 130' INT
+    trap 'clean_up_and_exit 143' TERM
     git clone --quiet --branch "$version" --depth 1 https://github.com/PatrickKoss/baukit.git "$staging/checkout"
     require_commit "$staging/checkout" "$published" "the Baukit tag $version"
     python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$staging/checkout" "$BAUKIT_ROOT" 2>/dev/null ||
@@ -6457,7 +6474,7 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
-=== 1193 scripts/openapi-client.sh
+=== 1158 scripts/openapi-client.sh
 #!/bin/sh
 set -eu
 
@@ -6489,7 +6506,7 @@ if [ -z "$consumers" ]; then
   exit 1
 fi
 
-pnpm_package=pnpm@12.9.1
+pnpm_package=pnpm@12.30.1
 for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then
@@ -6500,10 +6517,8 @@ for output in $consumers; do
     echo "OpenAPI client generation requires current Node.js LTS with corepack or npx." >&2
     exit 1
   fi
-  marked=$(mktemp)
-  { echo '/** @generated */'; cat "$output"; } >"$marked"
-  cat "$marked" >"$output"
-  rm "$marked"
+  client=$(cat "$output")
+  printf '%s\n' '/** @generated */' "$client" >"$output"
 done
 
 === 328 scripts/openapi.sh
@@ -6831,7 +6846,7 @@ class StartProcessTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2701 scripts/promote.sh
+=== 2911 scripts/promote.sh
 #!/usr/bin/env bash
 # Copies the signed testing pins to deploy/gitops/production after verifying every signature and,
 # with scripts/check-release.sh, every digest the production overlay pins.
@@ -6855,7 +6870,19 @@ production_file=deploy/gitops/production/release.yaml
 source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
-trap gitops_cleanup_key EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  gitops_cleanup_key
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker)
@@ -6994,7 +7021,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3099 scripts/release.sh
+=== 3308 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
@@ -7019,7 +7046,20 @@ source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
 attestations=$(mktemp -d)
-trap 'gitops_cleanup_key; rm -rf "$attestations"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  gitops_cleanup_key
+  rm -rf "$attestations"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 required=(git python3)
 [[ $dry_run == true ]] || required+=(cargo cosign docker trivy)

@@ -26,6 +26,7 @@ export const englishCatalog = {
     crashedDetail: 'The app hit an unexpected error. Try again to reload this screen.',
     retry: 'Try again',
     profileFailed: 'Could not load your account. You are still signed in.',
+    accountChanged: 'Your account changed. Load this again.',
     accountMismatch: 'The server answered for another account. Sign out and sign in again.',
   },
 } as const;

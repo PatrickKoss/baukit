@@ -62,11 +62,11 @@ expo_ios_init() {
   : > "$artifacts/result.txt"
   simulator_udid=""
   simulator_booted=0
-  metro_pid=""
   built_app_path=""
-  trap expo_ios_cleanup EXIT
-  trap 'exit 143' TERM
-  trap 'exit 130' INT
+  trap 'expo_ios_cleanup "$?"' EXIT
+  trap 'expo_ios_cleanup 129' HUP
+  trap 'expo_ios_cleanup 130' INT
+  trap 'expo_ios_cleanup 143' TERM
 }
 
 expo_ios_require_maestro() {
@@ -84,8 +84,9 @@ expo_ios_check_crashes() {
 }
 
 expo_ios_cleanup() {
-  local status=$?
-  trap - EXIT
+  trap '' HUP INT TERM
+  local status=$1 metro_pid
+  metro_pid=$(jobs -p)
   if [[ -n "$metro_pid" ]]; then
     kill -- "-$metro_pid" 2>/dev/null || true
     wait "$metro_pid" 2>/dev/null || true
@@ -100,6 +101,7 @@ expo_ios_cleanup() {
     xcrun simctl shutdown "$simulator_udid" >/dev/null 2>&1 || true
     xcrun simctl delete "$simulator_udid" >/dev/null 2>&1 || true
   fi
+  trap - EXIT
   exit "$status"
 }
 
@@ -341,7 +343,6 @@ expo_ios_start_metro() {
   fi
   set -m
   CI=1 corepack pnpm --dir "$example_dir" exec expo start --dev-client --port "$METRO_PORT" >"$artifacts/metro.log" 2>&1 &
-  metro_pid=$!
   set +m
   expo_await_metro
   expo_ios_build_bundle

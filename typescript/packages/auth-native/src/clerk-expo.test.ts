@@ -8,7 +8,8 @@ import type { SecureStoragePort } from './index.js';
 const sdk = vi.hoisted(() => ({
   provider: vi.fn<(props: ProviderProps) => void>(),
   loaded: true,
-  user: { id: 'user_123' },
+  active: true,
+  remaining: [] as unknown[],
   getToken: vi.fn<() => Promise<string | null>>(),
   signOut: vi.fn<() => Promise<void>>(),
   hosted: vi.fn<() => Promise<{ createdSessionId: string | null }>>(),
@@ -19,7 +20,22 @@ vi.mock('@clerk/expo', () => ({
     return props.children;
   },
   useAuth: () => ({ isLoaded: sdk.loaded }),
-  useClerk: () => ({ user: sdk.user, session: { getToken: sdk.getToken }, signOut: sdk.signOut }),
+  useClerk: () => ({
+    get user() {
+      return sdk.active ? { id: 'user_123' } : undefined;
+    },
+    get session() {
+      return sdk.active ? { user: { id: 'user_123' }, getToken: sdk.getToken } : undefined;
+    },
+    get client() {
+      return { signedInSessions: sdk.remaining };
+    },
+    /** Drops its own reference before it asks the server, as the SDK does. */
+    signOut: () => {
+      sdk.active = false;
+      return sdk.signOut();
+    },
+  }),
 }));
 vi.mock('@clerk/expo/hosted-auth', () => ({
   useHostedAuth: () => ({ startHostedAuth: sdk.hosted }),
@@ -77,4 +93,78 @@ it('binds hosted Clerk auth only after loading and delegates the SDK cache to se
   sdk.signOut.mockResolvedValue();
   await port.signOut();
   expect(sdk.signOut).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['answers an error', () => sdk.signOut.mockRejectedValueOnce(new Error('503'))],
+  ['is unreachable and the SDK hides it', () => sdk.remaining.push('session_123')],
+])('keeps the account signed in when Clerk %s', async (_what, fail) => {
+  sdk.loaded = true;
+  sdk.active = true;
+  sdk.remaining = [];
+  sdk.signOut.mockResolvedValue();
+  const payload = btoa(JSON.stringify({ sub: 'user_123', exp: 4_000_000_000 }));
+  sdk.getToken.mockResolvedValue(`header.${payload}.signature`);
+  const { client, Provider } = createClerkExpoClient('pk_test', {
+    get: () => Promise.resolve(null),
+    set: () => Promise.resolve(),
+    delete: () => Promise.resolve(),
+  });
+  render(createElement(Provider, {}, 'content'));
+  await client.initialize();
+  fail();
+
+  expect(await client.signOut()).toEqual({ providerLogout: 'failed' });
+  await client.accessToken({ forceRefresh: true });
+  expect(client.session()?.subject).toBe('user_123');
+
+  sdk.remaining = [];
+  expect(await client.signOut()).toEqual({ providerLogout: 'completed' });
+  expect(await client.accessToken()).toBeUndefined();
+  expect(client.session()).toBeUndefined();
+});
+
+it('keeps the next account signed in when its sign-out fails after a late answer to the one before', async () => {
+  sdk.loaded = true;
+  sdk.active = true;
+  sdk.remaining = [];
+  const payload = btoa(JSON.stringify({ sub: 'user_123', exp: 4_000_000_000 }));
+  sdk.getToken.mockResolvedValue(`header.${payload}.signature`);
+  const { client, Provider } = createClerkExpoClient('pk_test', {
+    get: () => Promise.resolve(null),
+    set: () => Promise.resolve(),
+    delete: () => Promise.resolve(),
+  });
+  render(createElement(Provider, {}, 'content'));
+  await client.initialize();
+  let answerFirst: () => void = () => undefined;
+  sdk.signOut.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answerFirst = resolve;
+      }),
+  );
+  const first = client.signOut();
+  await client.clearSession();
+  sdk.hosted.mockImplementationOnce(() => {
+    sdk.active = true;
+    return Promise.resolve({ createdSessionId: 'session_456' });
+  });
+  await client.signIn();
+  let refuseSecond: (cause: Error) => void = () => undefined;
+  sdk.signOut.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuseSecond = reject;
+      }),
+  );
+  const second = client.signOut();
+  await Promise.resolve();
+  answerFirst();
+  await first;
+  refuseSecond(new Error('503'));
+
+  await expect(second).resolves.toEqual({ providerLogout: 'failed' });
+  await client.accessToken({ forceRefresh: true });
+  expect(client.session()?.subject).toBe('user_123');
 });

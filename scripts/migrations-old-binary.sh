@@ -9,6 +9,8 @@ set -eu
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 
 tests=$(python3 -c '
 import tomllib
@@ -32,16 +34,36 @@ scratch=$(mktemp -d)
 worktree=$scratch/release
 fifo=$scratch/stdin
 mkfifo "$fifo"
-cleanup() {
-  exec 3>&- 2>/dev/null || true
-  git worktree remove --force "$worktree" 2>/dev/null || true
+# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and the child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+stop_file=$scratch/stop
+clean_up() {
+  trap '' HUP INT TERM
+  echo stopping >"$stop_file" || true
+  if [ -n "${!:-}" ]; then
+    kill "$!" 2>/dev/null || true
+    wait "$!" 2>/dev/null || true
+  fi
+  in_own_session git worktree remove --force "$worktree" 2>/dev/null || true
   rm -rf "$scratch"
 }
-trap cleanup EXIT INT TERM
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
-python3 scripts/check-migrations.py serve <"$fifo" >"$scratch/url" &
-exec 3>"$fifo"
+exec 3<>"$fifo"
+(
+  [ ! -e "$stop_file" ] || exit 143
+  exec python3 scripts/check-migrations.py serve
+) <"$fifo" >"$scratch/url" 3>&- &
 while [ ! -s "$scratch/url" ]; do
   kill -0 "$!" 2>/dev/null || { echo "migrations-old-binary: migrating HEAD failed" >&2; exit 1; }
   sleep 1

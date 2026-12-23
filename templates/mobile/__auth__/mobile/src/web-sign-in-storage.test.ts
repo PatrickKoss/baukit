@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import * as SecureStore from 'expo-secure-store';
+{% if context.pwa and not context.web %}import { appearanceStateDecoration } from '@baukit/auth-native';
+{% endif %}import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import type { SignInClient } from './sign-in/port';
@@ -225,6 +226,19 @@ describe('web build sign-in', () => {
     expect(browser.caches).toEqual([]);
     expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
     expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { mode: 'light', state: /^ap1\.l\.[\da-f]{64}$/u },
+    { mode: 'dark', state: /^ap1\.d\.[\da-f]{64}$/u },
+    { mode: 'system', state: /^ap1\.s\.[\da-f]{64}$/u },
+  ] as const)('opens the sign-in page in the $mode mode of the app', async ({ mode, state }) => {
+    const browser = installBrowser();
+
+    await webClient().signIn({ stateDecoration: appearanceStateDecoration({ mode }) });
+
+    const authorization = new URL(browser.navigations[0] ?? '');
+    expect(authorization.searchParams.get('state')).toMatch(state);
   });
 {% if not context.auth_oidc %}
   it('hands production web builds to the {{ "Clerk" if context.auth_clerk else "WorkOS" }} browser SDK instead of a token cache', async () => {

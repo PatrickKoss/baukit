@@ -64,7 +64,7 @@ A `state` that carries the signed user id is open to login CSRF. An attacker sta
 Here is what the code does, checked against `rust/crates/baukit-integrations/src/oauth_state/`:
 
 1. `start(StartOAuthFlow { user, provider, redirect, pkce })` creates three random 256-bit tokens. They are the `state`, a `BrowserBinding` and, with `Pkce::S256`, a PKCE verifier.
-2. The store keeps the SHA-256 hash of the state and of the binding, never the raw values. The user id, provider, redirect and verifier sit in the same row. The row expires after `DEFAULT_OAUTH_STATE_TTL`, which is 600 seconds. `with_ttl` changes it.
+2. The store keeps the SHA-256 hash of the state and of the binding, never the raw values. The user id, provider, redirect and verifier sit in the same row. The row expires after `DEFAULT_OAUTH_STATE_TTL`, which is 600 seconds. `with_ttl` changes it. The row can outlive an erased account until then, see [Tables that need a foreign key](privacy.md#tables-that-need-a-foreign-key).
 3. Your start route sends the binding to the browser in the `__Host-baukit-oauth` cookie. `binding_set_cookie` builds it with `Max-Age` set to the TTL, `Path=/`, `Secure`, `HttpOnly` and `SameSite=Lax`. Lax is required because the provider's redirect back to you is a top-level cross-site navigation.
 4. On the callback, `binding_from_headers` reads the cookie and `complete(&state, &binding)` deletes the row by state hash. The PostgreSQL store does that delete and writes a used marker in one statement, so exactly one concurrent callback wins.
 5. Only after the delete does `complete` check expiry and then compare the binding hash in constant time. A wrong cookie returns `BrowserMismatch` and the state is gone. A retry with the right cookie then gets `AlreadyUsed`.

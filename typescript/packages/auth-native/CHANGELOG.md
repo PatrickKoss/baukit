@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.51.4
+
+### Fixed
+
+- A call for a token never gets the token of a session that began later.
+- The native Clerk `signOut()` ends the session at Clerk first and signs out this device only when that worked. Otherwise it answers `providerLogout: 'failed'` and `session()` still returns the account.
+- `NativeOidcClient.signOut()` rejects and stays signed in when secure storage cannot delete the session.
+- When another account signs in before Clerk answers a native `signOut()`, that account stays signed in.
+- When another account signs in while secure storage still deletes the old session, a failed delete no longer brings the old account back, and the new account gets no `session-expired` event of the old one. `profile_erased` is still reported, because local data has to go.
+
+### Changed
+
+- Tests that mock the Expo `useClerk` need `client` on the mock.
+- The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

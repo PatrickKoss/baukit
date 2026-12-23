@@ -1,0 +1,7 @@
+{% if context.backend %}/backend/target/
+{% endif %}/.env
+/.quality-gate/
+__pycache__/
+{% if context.backend %}/.traces/
+{% endif %}/.tools/{% if context.backend %}
+/.mutants/{% endif %}

@@ -2,11 +2,15 @@
 # Proves that a new Traefik pod waits for the NetworkPolicy sync before it serves.
 #
 #   sync-gate.sh run       block the sync target, roll Traefik under load, check the gate, unblock
-#   sync-gate.sh restore   put the policy and the Flux Kustomization back after a failed run
+#   sync-gate.sh restore   put the policy back after a failed run and let Flux apply it again
 #
 # The policy that admits Traefik at the sync target is set to admit nothing, as if kube-router had
 # not yet added the new pod's IP. The new pod must stay unstarted while the old pod serves every
 # request, and the rollout must finish once the policy admits Traefik again.
+#
+# The patch that empties the policy also tells Flux to skip it. Suspending the Kustomization is not
+# enough: a reconcile that already runs still applies the old ingress.
+# https://fluxcd.io/flux/components/kustomize/kustomizations/#controlling-the-apply-behavior-of-resources
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -39,18 +43,17 @@ container_field() {
   kubectl -n traefik get pod "$1" -o jsonpath="{.status.containerStatuses[0].$2}" 2>/dev/null || true
 }
 
-flux_label() {
-  kubectl -n traefik get networkpolicy "$policy" -o jsonpath="{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/$1}"
+patch_policy() {
+  kubectl -n traefik patch networkpolicy "$policy" --type=merge \
+    -p "{\"metadata\":{\"annotations\":{\"kustomize.toolkit.fluxcd.io/reconcile\":$1}},\"spec\":{\"ingress\":$2}}" >/dev/null
 }
 
-set_suspend() {
-  kubectl -n "$2" patch kustomizations.kustomize.toolkit.fluxcd.io "$1" --type=merge \
-    -p "{\"spec\":{\"suspend\":$3}}" >/dev/null
+block_target() {
+  patch_policy '"disabled"' '[]'
 }
 
-set_ingress() {
-  kubectl -n traefik patch networkpolicy "$policy" --type=json \
-    -p "[{\"op\":\"replace\",\"path\":\"/spec/ingress\",\"value\":$1}]" >/dev/null
+unblock_target() {
+  patch_policy null "$1"
 }
 
 old_pod_reaches_target() {
@@ -104,10 +107,7 @@ wait_old_gone() {
 }
 
 run() {
-  local ks ks_ns ingress annotation original old new
-  ks=$(flux_label name)
-  ks_ns=$(flux_label namespace)
-  [ -n "$ks" ] && [ -n "$ks_ns" ] || { echo "$policy carries no Flux Kustomization labels" >&2; exit 1; }
+  local ingress annotation original old new
   ingress=$(kubectl -n traefik get networkpolicy "$policy" -o jsonpath='{.spec.ingress}')
   annotation='kubectl\.kubernetes\.io/restartedAt'
   original=$(kubectl -n traefik get deployment traefik \
@@ -115,20 +115,17 @@ run() {
   kubectl -n traefik rollout status deployment/traefik --timeout="$rollout_timeout"
   old=$(traefik_pods)
   [ -n "$old" ] || { echo "no Traefik pod before the rollout" >&2; exit 1; }
-  kubectl -n "$NAMESPACE" create configmap "$state" --from-literal=kustomization="$ks" \
-    --from-literal=kustomizationNamespace="$ks_ns" --from-literal=ingress="$ingress" \
+  kubectl -n "$NAMESPACE" create configmap "$state" --from-literal=ingress="$ingress" \
     --from-literal=restartedAt="$original"
-  set_suspend "$ks" "$ks_ns" true
-  set_ingress '[]'
+  block_target
   wait_until_blocked "${old%% *}"
   bash "$script_dir/edge-load.sh" start sync-gate echo-disruption.localhost "$load_seconds"
   kubectl -n traefik rollout restart deployment/traefik
   new=$(new_pod_of "$old")
   say "new Traefik pod $new created"
   hold_while_blocked "$new" "$old"
-  set_ingress "$ingress"
-  set_suspend "$ks" "$ks_ns" false
-  say "the sync target admits Traefik again, Flux resumed"
+  unblock_target "$ingress"
+  say "the sync target admits Traefik again, Flux applies its policy again"
   kubectl -n traefik rollout status deployment/traefik --timeout="$rollout_timeout"
   say "rollout complete, waiting for $old to exit"
   wait_old_gone "$old"
@@ -139,8 +136,7 @@ run() {
 restore() {
   local data original
   data=$(kubectl -n "$NAMESPACE" get configmap "$state" -o json 2>/dev/null) || exit 0
-  set_ingress "$(jq -r '.data.ingress' <<<"$data")"
-  set_suspend "$(jq -r '.data.kustomization' <<<"$data")" "$(jq -r '.data.kustomizationNamespace' <<<"$data")" false
+  unblock_target "$(jq -r '.data.ingress' <<<"$data")"
   if ! kubectl -n "$NAMESPACE" get configmap traefik-original >/dev/null 2>&1; then
     original=$(jq -r '.data.restartedAt' <<<"$data")
     if [ -z "$original" ]; then

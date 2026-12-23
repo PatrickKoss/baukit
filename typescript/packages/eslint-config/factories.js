@@ -46,7 +46,7 @@ const runtimeGlobals = [
 const WEB_TOKEN_FILES = ['src/tokens.css', 'src/styles.css'];
 const MOBILE_TOKEN_FILES = ['src/tokens.ts', 'src/theme.ts', 'src/theme/tokens.ts'];
 
-/** Build output and generated code. The audit fails on a tracked file here without `@generated`. */
+/** Build output and generated code. The audit fails on a file here without `@generated`, unless Git ignores it. */
 const generatedOutput = GENERATED_DIRECTORIES.map((directory) => `**/${directory}/**`);
 
 function ignored(root) {

@@ -1,5 +1,6 @@
 import { type ReactElement, useCallback, useEffect } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { useAsyncData } from '@baukit/async/react';
 import {
   isPersistenceIdentityMismatchError,
@@ -8,6 +9,7 @@ import {
 import { CodedError, hasErrorCode } from '@baukit/type-guards';
 import { useTranslation } from 'react-i18next';
 
+import { ActionButton } from '../../src/action-button';
 import { loadAnalytics } from '../../src/analytics';
 import { useAnalyticsConsent } from '../../src/app-shell';
 import { apiSessionSubject } from '../../src/api-session';
@@ -38,7 +40,8 @@ interface AuthenticatedData {
 
 const NO_ITEMS: readonly Item[] = [];
 
-function loadErrorMessage(cause: unknown): string {
+function loadErrorMessage(cause: unknown, accountChanged: string): string {
+  if (isAccountChangedError(cause)) return accountChanged;
   if (isPersistenceIdentityMismatchError(cause)) {
     return 'The server account does not match this local data partition.';
   }
@@ -84,14 +87,38 @@ function useAuthenticatedItems(
     },
     [blockIdentityMismatch, partition],
   );
+  const { t } = useTranslation('status');
   const { state, latest } = useAsyncData(partition === undefined ? undefined : load);
 
   return {
     items: latest?.items ?? NO_ITEMS,
     user: latest?.user,
-    error: state.status === 'failed' ? loadErrorMessage(state.error) : undefined,
+    error:
+      state.status === 'failed' ? loadErrorMessage(state.error, t('accountChanged')) : undefined,
     loading: state.status === 'running',
   };
+}
+
+function LocalDataBlocked({
+  localData: { state, retry },
+  styles,
+}: {
+  readonly localData: LocalData;
+  readonly styles: Styles;
+}): ReactElement | null {
+  const { t } = useTranslation('status');
+  if (state.status !== 'blocked') return null;
+  const canRetry = state.reason === 'initialization-failed';
+  return (
+    <>
+      <Text accessibilityLiveRegion="assertive" style={styles.error}>
+        {canRetry
+          ? 'Could not open your local data.'
+          : 'Local data is blocked. Sign in again or contact support before continuing.'}
+      </Text>
+      {canRetry ? <ActionButton label={t('retry')} onPress={retry} secondary /> : null}
+    </>
+  );
 }
 
 function IdentityCard({
@@ -108,11 +135,7 @@ function IdentityCard({
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>Identity</Text>
       {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
-      {localData.state.status === 'blocked' ? (
-        <Text accessibilityLiveRegion="assertive" style={styles.error}>
-          Local data is blocked. Sign in again or contact support before continuing.
-        </Text>
-      ) : null}
+      <LocalDataBlocked localData={localData} styles={styles} />
       {auth.announcement === undefined ? null : (
         <Text accessibilityLiveRegion="polite" style={styles.muted}>
           {auth.announcement}

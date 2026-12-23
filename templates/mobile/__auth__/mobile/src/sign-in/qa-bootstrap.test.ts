@@ -206,4 +206,42 @@ describe('QA session bootstrap', () => {
     expect(wrapped.session()).toBeUndefined();
     unsubscribe();
   });
+
+  it.each(['signOut', 'clearSession'] as const)(
+    'keeps the account that signed in while %s was running',
+    async (end) => {
+      let finish: () => void = () => undefined;
+      const running = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const wrapped = decorateSignInClient(
+        {
+          ...stubClient(),
+          signOut: () => running.then(() => ({ providerLogout: 'completed' as const })),
+          clearSession: () => running,
+        },
+        {
+          storage: memoryStorage(),
+          storageKeyPrefix: 'app.local-oidc',
+          scheme: 'app',
+          enabled: true,
+          now: () => 5_000,
+        },
+      );
+      const observed: (string | undefined)[] = [];
+      wrapped.subscribe((next) => observed.push(next?.subject));
+      const ending = wrapped[end]();
+      mockUrlListeners[0]?.({
+        url: `app://${QA_SESSION_BOOTSTRAP_PATH}#access_token=${validToken}`,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      finish();
+      await ending;
+
+      expect(wrapped.session()?.subject).toBe('qa-user-1');
+      expect(observed.at(-1)).toBe('qa-user-1');
+    },
+  );
 });

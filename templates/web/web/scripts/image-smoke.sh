@@ -11,23 +11,39 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 web="$root/${1:-web}"
 dockerfile="$root/${2:-${1:-web}/Dockerfile}"
 spec="$root/${3:-${1:-web}/nginx}/runtime-values.conf"
-tag="baukit-web-smoke:$$"
+run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+tag="baukit-web-smoke:$run_id"
 api_url=https://api.smoke.example.test/v1
 api_origin=https://api.smoke.example.test
 posthog_host=https://posthog.smoke.example.test
 work=$(mktemp -d)
 : >"$work/containers"
 
+# A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
+# at a signal even when its parent ignores it, see
+# https://pkg.go.dev/os/signal#hdr-Default_behavior_of_signals_in_Go_programs
+in_own_session() {
+    python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 cleanup() {
-    while read -r container; do
-        docker rm -f "$container" >/dev/null 2>&1 || true
-    done <"$work/containers"
-    docker image rm -f "$tag" >/dev/null 2>&1 || true
+    trap '' HUP INT TERM
+    if [ -f "$work/containers" ]; then
+        while read -r container; do
+            in_own_session docker rm -f "$container" >/dev/null 2>&1 || true
+        done <"$work/containers"
+    fi
+    in_own_session docker image rm -f "$tag" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
+cleanup_and_exit() {
+    cleanup
+    trap - EXIT
+    exit "$1"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'cleanup_and_exit 129' HUP
+trap 'cleanup_and_exit 130' INT
+trap 'cleanup_and_exit 143' TERM
 
 fail() {
     printf 'image smoke: %s\n' "$1" >&2
@@ -87,9 +103,10 @@ start_env() {
 start() {
     start_env "${1:-}" >"$work/env"
     shift $(($# > 0 ? 1 : 0))
-    container=$(docker run -d --read-only --tmpfs /tmp --tmpfs /var/cache/nginx --user 101 \
-        --cap-drop ALL --env-file "$work/env" "$@" -p 127.0.0.1::8080 "$tag")
+    container="baukit-web-smoke-$run_id-$(wc -l <"$work/containers" | tr -d ' ')"
     printf '%s\n' "$container" >>"$work/containers"
+    docker run -d --name "$container" --read-only --tmpfs /tmp --tmpfs /var/cache/nginx --user 101 \
+        --cap-drop ALL --env-file "$work/env" "$@" -p 127.0.0.1::8080 "$tag" >/dev/null
     printf '%s' "$container"
 }
 
@@ -141,7 +158,7 @@ wait_ready() {
     attempt=0
     until curl -sf "$base/healthz" >/dev/null 2>&1; do
         attempt=$((attempt + 1))
-        if [ "$attempt" -ge 100 ] || [ -z "$(docker ps -q --filter "id=$container")" ]; then
+        if [ "$attempt" -ge 100 ] || [ -z "$(docker ps -q --filter "name=^$container\$")" ]; then
             docker logs "$container" >&2
             fail "the image did not answer /healthz"
         fi

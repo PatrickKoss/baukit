@@ -44,11 +44,22 @@ pub trait JobHandler: Send + Sync + 'static {
     /// be derived from payload data or runtime configuration.
     fn job_types(&self) -> &'static [&'static str];
 
+    /// Whether an attempt of `job_type` runs to its end after a cancellation request.
+    ///
+    /// By default the runner drops the attempt. Return `true` for work that cannot be undone, so
+    /// that an effect which happened during the request is still recorded, for example with
+    /// [`crate::PostgresJobStore::complete_lease_despite_cancellation_in_transaction`]. A handler
+    /// that wraps another forwards this method.
+    fn finishes_despite_cancellation(&self, job_type: &str) -> bool {
+        let _ = job_type;
+        false
+    }
+
     /// Handles one claimed job.
     ///
     /// The future is dropped on timeout or durable cancellation before the runner
-    /// records the outcome. Long-running integrations can observe `cancellation`
-    /// to stop their own child work.
+    /// records the outcome, unless [`Self::finishes_despite_cancellation`] keeps it running.
+    /// Long-running integrations can observe `cancellation` to stop their own child work.
     fn handle<'a>(
         &'a self,
         job: &'a ClaimedJob,

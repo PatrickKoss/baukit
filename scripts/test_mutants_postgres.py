@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 
 from process_runner import run_process, start_process
@@ -23,6 +25,7 @@ COPIED = (
     "process_runner.py",
     "shared-postgres.sh",
     "nextest-postgres.sh",
+    "own-session.sh",
     "step_count.py",
     "rust-test-features.py",
 )
@@ -35,9 +38,46 @@ from pathlib import Path
 
 gate_scripts = Path(sys.argv[1])
 sys.path[:0] = [str(gate_scripts), str(gate_scripts.parents[1] / "scripts")]
-import gate
+import gate_processes
 
-gate.end_process_trees([int(sys.argv[2])], 15)
+gate_processes.end_process_trees([int(sys.argv[2])], 15)
+"""
+ON_A_TEST_CLOCK = """
+import os, runpy, select, subprocess, sys, time
+from pathlib import Path
+from threading import local
+
+POLL_SECONDS = 0.05
+AFTER_EVERY_BUDGET = 1e6
+
+
+class Clock(local):
+    "Stands still until a fake ends the budget. A wait starts at the time its thread read last."
+
+    last_read = 0.0
+
+    def monotonic(self):
+        self.last_read = AFTER_EVERY_BUDGET if budget_end.exists() else 0.0
+        return self.last_read
+
+
+clock = Clock()
+budget_end = Path(os.environ["FAKE_STATE"], "budget-end")
+real_select = select.select
+
+
+def select_on_the_clock(readers, writers, errors, timeout=None):
+    ends = None if timeout is None else clock.last_read + timeout
+    while not (ready := real_select(readers, [], [], POLL_SECONDS)[0]):
+        if ends is not None and clock.monotonic() >= ends:
+            break
+    return ready, [], []
+
+
+time.monotonic = clock.monotonic
+select.select = select_on_the_clock
+sys.path.insert(0, "scripts")
+runpy.run_path("scripts/mutants.py", run_name="__main__")
 """
 FAKE_DOCKER = f"""#!/bin/sh
 cd "$FAKE_STATE"
@@ -47,8 +87,13 @@ case $1 in
     if [ -f start-fails ]; then exit 1; fi
     while [ "$1" != --name ]; do shift; done
     touch "server-$2"
+    echo "$2" >> names
     echo id ;;
-  exec) [ ! -f never-ready ] ;;
+  exec)
+    if [ -f never-ready ]; then
+      touch budget-end
+      exit 1
+    fi ;;
   port) echo 127.0.0.1:{PORT} ;;
   ps) if [ -f leftovers.json ]; then echo ids; fi ;;
   inspect) cat leftovers.json ;;
@@ -59,10 +104,19 @@ case $1 in
     rm -f "server-$container" ;;
 esac
 """
+SIGNAL_AT = """#!/bin/sh
+cd "$FAKE_STATE"
+echo command >> commands
+number=$(wc -l < commands)
+for at in $STOP_AT; do
+  if [ "$number" -eq "$at" ]; then kill -TERM "$PPID"; exit; fi
+done
+"""
 FAKE_CARGO = """#!INTERPRETER
-import json, os, re, sys, time
+import json, os, re, signal, sys, time
 from pathlib import Path
 
+status = 0
 SECONDS = {"store": 1, "api": 3}
 arguments = sys.argv[1:]
 state = Path(os.environ["FAKE_STATE"])
@@ -76,6 +130,49 @@ if arguments[0] == "metadata":
 if "--list" in arguments:
     print(json.dumps(listed))
     sys.exit(0)
+if arguments[0] == "nextest":
+    # The unmutated tests: `fails-without-a-mutant` names those that fail alone, `failing-turn`
+    # the run they fail in, and `fails-next-to-others` those that fail in the run of every test.
+    # Like nextest, only the last run sets the exit status.
+    def words(name):
+        return (state / name).read_text().split() if (state / name).exists() else []
+
+    alone = "--stress-count" in arguments
+    turns = int(arguments[arguments.index("--stress-count") + 1]) if alone else 1
+    named = re.findall(r"binary_id\\(=(\\S+)\\) & test\\(=(\\S+)\\)", " ".join(arguments))
+    if alone:
+        staged = state / f"staged-{os.getpid()}"
+        staged.write_text(json.dumps(named))
+        staged.replace(state / f"named-{os.getpid()}")
+    with (state / "unmutated").open("a") as runs:
+        url = os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL")
+        tests = [test for _, test in named] if alone else "all"
+        runs.write(json.dumps({"tests": tests, "url": url, "runs": turns}) + "\\n")
+    if (state / "unmutated-hangs").exists():
+        time.sleep(600)
+    if (state / "unmutated-ignores-the-stop").exists():
+        signal.signal(signal.SIGTERM, lambda *_: (state / "was-stopped").touch())
+        (state / "ignores-the-stop").write_text(str(os.getpid()))
+        while True:
+            time.sleep(600)
+    if (state / "unmutated-builds").exists():
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.system('echo $$ > "$FAKE_STATE/compiler"; trap "" INT; exec sleep 600')
+    if (state / "unmutated-build-fails").exists():
+        sys.exit(101)
+    unstable = words("fails-without-a-mutant" if alone else "fails-next-to-others")
+    calls = [] if alone else [json.loads(call.read_text()) for call in state.glob("named-*")]
+    tests_run = named if alone else sorted({tuple(test) for call in calls for test in call})
+    failing_turn = int((words("failing-turn") or [turns])[0]) if alone else 1
+    for turn in range(1, turns + 1):
+        for binary, test in tests_run:
+            word = "FAIL" if test in unstable and turn == failing_turn else "PASS"
+            print(f"{word:>12} [   0.010s] [{turn}/{turns}] (1/1) {binary} {test}")
+            if word == "FAIL" and turn == turns:
+                status = 100
+    for seconds in words("seconds-of-the-runs"):
+        print(f"     Summary [   {seconds}s] {turns}/{turns} stress run iterations: {turns} passed")
+    sys.exit(status)
 own, _, for_tests = " ".join(arguments).partition(" -- ")
 package = arguments[arguments.index("--package") + 1] if "--package" in own else None
 if package is None and "--workspace" not in for_tests:
@@ -97,7 +194,16 @@ if "--jobserver-tasks" in arguments:
 (state / "jobserver-tasks").write_text(tasks)
 with (state / "runs").open("a") as runs:
     runs.write(json.dumps(run) + "\\n")
-if (state / "hangs").exists() or (package is None and (state / "hangs-workspace").exists()):
+Path(os.environ["CARGO_TARGET_DIR"], "debug").mkdir(parents=True, exist_ok=True)
+checkout = Path.cwd().parents[5]
+builds = {path.parts[-4] for path in checkout.glob("*/target/mutants/shard-*")}
+builds |= {path.parts[-3] for path in checkout.glob("*/target/debug")}
+with (state / "builds").open("a") as found:
+    found.write(" ".join(sorted(builds)) + "\\n")
+uses_up_the_budget = (state / f"uses-up-the-budget-{package or 'workspace'}").exists()
+if uses_up_the_budget:
+    (state / "budget-end").touch()
+if uses_up_the_budget or (state / "hangs").exists():
     parent = os.getppid()
     while os.getppid() == parent:
         time.sleep(0.1)
@@ -120,14 +226,53 @@ with (state / "tested").open("a") as tested:
     tested.writelines(f"{mutant['name']}\\n" for mutant in selected)
 output = Path(arguments[arguments.index("--output") + 1], "mutants.out")
 output.mkdir(parents=True)
-outcomes = [{"scenario": "Baseline", "summary": "Success"}]
+
+
+def caught_by(mutant):
+    path = state / "caught-by.json"
+    named = json.loads(path.read_text()) if path.exists() else {}
+    return named.get(mutant["name"], [f"catches_{mutant['package']}"])
+
+
+def log_of(number, mutant):
+    failed = "".join(
+        f"{'FAIL':>12} [   0.010s] (1/9) {mutant['package']} {test}\\n"
+        for test in caught_by(mutant)
+    )
+    if (state / "settings-hide-the-tests").exists():
+        failed = failed if os.environ.get("NEXTEST_STATUS_LEVEL") == "pass" else ""
+    disk = (state / "disk-full").read_text() if (state / "disk-full").exists() else ""
+    (output / f"{number}.log").write_text(failed + disk)
+    return f"{number}.log"
+
+
+tests = ["cargo", "nextest", "run"]
+exits = json.loads((state / "exits.json").read_text()) if (state / "exits.json").exists() else {}
+
+
+def exit_of(mutant):
+    builds = summary.get(mutant["name"]) != "Unviable"
+    return exits.get(mutant["name"], 100 if builds and caught_by(mutant) else 101)
+
+
+passed = "        PASS [   0.010s] (1/1) store ok\\n"
+without_tests = (state / "baseline-runs-no-test").exists()
+(output / "baseline.log").write_text("" if without_tests else passed)
+outcomes = [{"scenario": "Baseline", "summary": "Success", "log_path": "baseline.log"}]
 outcomes += [
     {
         "scenario": {"Mutant": mutant},
         "summary": summary.get(mutant["name"], "CaughtMutant"),
-        "phase_results": [{"duration": SECONDS[mutant["package"]]}],
+        "log_path": log_of(number, mutant),
+        "phase_results": [
+            {
+                "duration": SECONDS[mutant["package"]],
+                "process_status": {"Failure": exit_of(mutant)},
+                "argv": tests,
+            }
+        ],
     }
-    for mutant in selected
+    for number, mutant in enumerate(selected)
 ]
 (output / "outcomes.json").write_text(json.dumps({"outcomes": outcomes}))
 """
@@ -143,9 +288,15 @@ def mutant(package: str, number: int = 1) -> dict:
 
 
 class MutationRun(unittest.TestCase):
-    """A small repository, and fakes of cargo and docker that record what they were asked."""
+    """A small repository, and fakes of cargo and docker that record what they were asked.
+
+    A shell starts a background job with SIGINT ignored, and every child inherits that. The steps
+    here must be interruptible, whichever way the tests were started.
+    """
 
     def setUp(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name) / "repository"
@@ -156,13 +307,16 @@ class MutationRun(unittest.TestCase):
         )
         for name in COPIED:
             shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
-        module = "templates/backend/scripts/shared_postgres.py"
-        self.write(module, (SCRIPTS.parent / module).read_text())
+        for name in ("caught_mutants.py", "shared_postgres.py"):
+            module = f"templates/backend/scripts/{name}"
+            self.write(module, (SCRIPTS.parent / module).read_text())
         self.write(".gitignore", "target/\n.ci-gate/\n__pycache__/\n")
         self.write("cli/Cargo.toml", "[workspace]\n")
         for package in ("store", "api"):
             self.write(f"rust/src/{package}.rs", "fn f() {}\n")
         self.list_mutants(rust=[mutant("store"), mutant("api")])
+        self.on_a_test_clock = Path(directory.name) / "on_a_test_clock.py"
+        self.on_a_test_clock.write_text(ON_A_TEST_CLOCK)
         programs = Path(directory.name) / "bin"
         programs.mkdir()
         for name, text in (
@@ -189,16 +343,24 @@ class MutationRun(unittest.TestCase):
     def list_mutants(self, rust: list[dict]) -> None:
         (self.state / "mutants.json").write_text(json.dumps({"rust": rust, "cli": []}))
 
-    def start(self, *arguments: str, **options) -> subprocess.Popen:
-        return start_process(
-            [sys.executable, "scripts/mutants.py", *arguments],
+    @contextlib.contextmanager
+    def start(self, *arguments: str, **options) -> Iterator[subprocess.Popen]:
+        """The running step. A check that fails kills it, so the exit does not wait for its end."""
+        (self.state / "budget-end").unlink(missing_ok=True)
+        with start_process(
+            [sys.executable, str(self.on_a_test_clock), *arguments],
             cwd=self.root,
             env=self.environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             **options,
-        )
+        ) as process:
+            try:
+                yield process
+            except BaseException:
+                process.kill()
+                raise
 
     def step(self, *arguments: str) -> tuple[int, str]:
         with self.start(*(arguments or ("rust-diff", "--base", "HEAD"))) as process:
@@ -208,6 +370,9 @@ class MutationRun(unittest.TestCase):
     def runs(self) -> list[dict]:
         path = self.state / "runs"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def use_up_the_budget_in(self, package: str) -> None:
+        (self.state / f"uses-up-the-budget-{package}").touch()
 
     def docker_calls(self) -> list[str]:
         path = self.state / "docker-calls"
@@ -221,6 +386,43 @@ class MutationRun(unittest.TestCase):
 
     def servers(self) -> list[Path]:
         return list(self.state.glob("server-*"))
+
+
+class ServerHolderTest(MutationRun):
+    """The shell traces each command it runs, and the trace prompt sends the signals.
+
+    So every signal arrives at a known command, on a loaded host too.
+    """
+
+    def stop_at(self, *commands: int) -> tuple[int, int]:
+        """The commands traced and the servers left, with SIGTERM at the named commands."""
+        for path in self.state.iterdir():
+            path.unlink()
+        environment = {
+            **self.environment,
+            "PS4": "$(signal_at)",
+            "STOP_AT": " ".join(map(str, commands)),
+        }
+        run_process(
+            ["sh", "-x", "scripts/shared-postgres.sh", "one"],
+            cwd=self.root,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=WAIT_SECONDS,
+        )
+        return len((self.state / "commands").read_text().split()), len(self.servers())
+
+    def test_a_signal_at_any_command_leaves_no_server(self) -> None:
+        program = Path(self.environment["PATH"].split(os.pathsep)[0], "signal_at")
+        program.write_text(SIGNAL_AT)
+        program.chmod(0o755)
+        count, _ = self.stop_at()
+        self.assertIn("rm one", self.docker_calls())
+        for first in range(1, count + 1):
+            for second in range(first, first + 4):
+                with self.subTest(first=first, second=second):
+                    self.assertEqual(self.stop_at(first, second)[1], 0)
 
 
 class SharedServerTest(MutationRun):
@@ -252,6 +454,14 @@ class SharedServerTest(MutationRun):
         self.assertEqual(status, 0, output)
         self.assertIn("tested 2 in", output)
         self.assert_one_server_for_every_package()
+
+    def test_two_runs_never_share_the_name_of_a_server(self) -> None:
+        for _ in range(2):
+            self.step()
+        names = (self.state / "names").read_text().split()
+        for name in names:
+            self.assertRegex(name, r"-\d+-[0-9a-f]{8}$")
+        self.assertEqual(len({name.rpartition("-")[2] for name in names}), len(names))
 
     def test_the_diff_without_a_budget_shares_one_server_and_removes_it(self) -> None:
         status, output = self.step("rust-diff", "--base", "HEAD", "--no-budget")
@@ -294,9 +504,7 @@ class SharedServerTest(MutationRun):
 
     def test_the_server_start_counts_against_the_budget(self) -> None:
         (self.state / "never-ready").touch()
-        started = time.monotonic()
         status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
-        self.assertLess(time.monotonic() - started, WAIT_SECONDS)
         self.assertEqual((status, self.runs()), (0, []), output)
         self.assertIn("PostgreSQL server was not ready in time", output)
         self.assertIn("0 mutants tested, build not finished after", output.splitlines()[-1])
@@ -309,7 +517,7 @@ class SharedServerTest(MutationRun):
         self.assertIn("the shared PostgreSQL server did not start", output)
 
     def test_the_budget_stop_removes_the_server(self) -> None:
-        (self.state / "hangs").touch()
+        self.use_up_the_budget_in("store")
         self.step("rust-diff", "--base", "HEAD", "--budget", "3")
         self.assertEqual(len(self.runs()), 1)
         self.assertEqual(self.servers(), [])

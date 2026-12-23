@@ -4,6 +4,7 @@ import {
   reportIgnoredFailures,
   retryableOnce,
   runInBackground,
+  withTimeLimit,
   type IgnoredFailureClient,
 } from './index.js';
 
@@ -117,5 +118,30 @@ describe('retryableOnce', () => {
     await expect(stale).rejects.toBe(failure);
     await expect(once()).resolves.toBe('new');
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('withTimeLimit', () => {
+  it('settles as the work does', async () => {
+    await expect(withTimeLimit(Promise.resolve('value'), 1000)).resolves.toBe('value');
+    await expect(withTimeLimit(Promise.reject(failure), 1000)).rejects.toBe(failure);
+  });
+
+  it('rejects once the time passed and drops a late failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const work = new Promise<void>((_resolve, reject) => {
+        setTimeout(() => {
+          reject(failure);
+        }, 2000);
+      });
+      const limited = expect(withTimeLimit(work, 1000)).rejects.toThrow('did not finish');
+      await vi.advanceTimersByTimeAsync(1000);
+      await limited;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

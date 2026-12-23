@@ -1,0 +1,37 @@
+// Asks Google's mirror of Maven Central before Maven Central, which answers shared runner
+// addresses with 429 Too Many Requests. An artifact the mirror lacks still comes from Maven Central,
+// except plugin markers and Gradle's toolchain plugins. Those come from the plugin portal, which
+// Gradle does not ask after a 429 from Maven Central.
+// https://storage-download.googleapis.com/maven-central/index.html
+def mirror = System.getenv('BAUKIT_MAVEN_CENTRAL_MIRROR')
+  ?: 'https://maven-central.storage-download.googleapis.com/maven2/'
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+def mirrorName = 'MavenCentralMirror'
+
+def mirrorCentral = { RepositoryHandler repositories ->
+  repositories.whenObjectAdded { repository ->
+    if (!(repository instanceof MavenArtifactRepository)) return
+    if (!(repository.url.host in centralHosts) || repositories.findByName(mirrorName)) return
+    def added = repositories.maven {
+      name = mirrorName
+      url = mirror
+    }
+    repository.content {
+      excludeModuleByRegex('.*', '.*\\.gradle\\.plugin')
+      excludeGroup('org.gradle.toolchains')
+    }
+    repositories.remove(added)
+    repositories.add(repositories.indexOf(repository), added)
+  }
+}
+
+beforeSettings { settings ->
+  mirrorCentral(settings.pluginManagement.repositories)
+  mirrorCentral(settings.buildscript.repositories)
+  mirrorCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+beforeProject { project ->
+  mirrorCentral(project.buildscript.repositories)
+  mirrorCentral(project.repositories)
+}

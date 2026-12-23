@@ -18,12 +18,26 @@ flux_lockdown_expected_args=(
   "helm-controller --no-cross-namespace-refs=true"
 )
 
+flux_lockdown_render_clean_up() {
+  trap '' HUP INT TERM
+  rm -rf -- "$work"
+}
+flux_lockdown_render_clean_up_and_exit() {
+  flux_lockdown_render_clean_up
+  trap - EXIT
+  exit "$1"
+}
+
 # Usage: flux_lockdown_render <platform-dir> <flux-version>. Prints the patched install manifests.
-flux_lockdown_render() {
+flux_lockdown_render() (
   local platform_dir=$1
   local version=$2
   local work
   work=$(mktemp -d)
+  trap flux_lockdown_render_clean_up EXIT
+  trap 'flux_lockdown_render_clean_up_and_exit 129' HUP
+  trap 'flux_lockdown_render_clean_up_and_exit 130' INT
+  trap 'flux_lockdown_render_clean_up_and_exit 143' TERM
   flux install --version="$version" --components="$flux_lockdown_components" \
     --network-policy=false --export >"$work/gotk-components.yaml"
   cp -R "$platform_dir/components/flux-lockdown" "$work/flux-lockdown"
@@ -35,11 +49,8 @@ resources:
 components:
   - flux-lockdown
 YAML
-  local status=0
-  kustomize build "$work" || status=$?
-  rm -rf -- "$work"
-  return "$status"
-}
+  kustomize build "$work"
+)
 
 # Usage: flux_lockdown_wait. Waits for every installed controller to roll out.
 flux_lockdown_wait() {

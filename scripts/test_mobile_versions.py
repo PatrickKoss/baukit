@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+OLDEST_VERSIONS_EXCLUDED_FROM_EXPO_PINS = {"react-native-screens": (4, 28, 0)}
 
 
 def load_template_package(base: Path) -> dict:
@@ -40,7 +41,7 @@ class MobileReactVersionsTest(unittest.TestCase):
             ROOT / "templates/common/.github/workflows/ci.yml",
             ROOT / "templates/common/.github/workflows/native.yml",
         ]
-        for path, expected_count in zip(workflows, (8, 2, 1, 1), strict=True):
+        for path, expected_count in zip(workflows, (9, 2, 1, 1), strict=True):
             with self.subTest(workflow=path):
                 pins = re.findall(r'java-version: "([^"\n]+)"', path.read_text())
                 self.assertEqual(pins, ["25.0.4+101.0.LTS"] * expected_count)
@@ -70,7 +71,13 @@ class MobileReactVersionsTest(unittest.TestCase):
                     self.assertEqual(
                         package["dependencies"][name], published["bundledNativeModules"][name]
                     )
-                self.assertEqual(package["expo"]["install"]["exclude"], [])
+                self.assertEqual(
+                    package["expo"]["install"]["exclude"],
+                    list(OLDEST_VERSIONS_EXCLUDED_FROM_EXPO_PINS),
+                )
+                for name, oldest in OLDEST_VERSIONS_EXCLUDED_FROM_EXPO_PINS.items():
+                    pinned = tuple(map(int, package["dependencies"][name].split(".")))
+                    self.assertGreaterEqual(pinned, oldest, name)
                 jest_major = package["devDependencies"]["jest"].split(".")[0]
                 self.assertEqual(
                     package["devDependencies"]["@types/jest"].split(".")[0], jest_major

@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import { unverifiedTokenAccount } from '@baukit/api-runtime';
+import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
@@ -9,9 +10,10 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
+import { useAccountGuard } from '../src/next-account';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
-import { useSignInReturn } from '../src/sign-in-return';
+import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
@@ -30,6 +32,14 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error, retry } = useServerProfile(auth.accessToken, auth.subject);
   const signedIn = auth.accessToken !== undefined;
+  const showsScreens = useAccountGuard(auth.subject) && signedIn;
+  useLinkForOneAccount(showsScreens);
+  const persistence = {
+    profileId: profile?.id,
+    account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
+    sessionExpiredReason: auth.sessionExpiredReason,
+    erased: auth.erased,
+  };
   const accountConsent = useAccountConsent(
     signedIn || !auth.ready,
     profile?.id,
@@ -42,10 +52,9 @@ function AuthGate() {
       telemetry={telemetry}
     >
       <AppNavigator
-        signedIn={signedIn}
+        signedIn={showsScreens}
         authReady={auth.ready}
-        sessionExpiredReason={auth.sessionExpiredReason}
-        profileId={profile?.id}
+        persistence={persistence}
         profileError={error}
         onRetryProfile={retry}
       />
@@ -56,15 +65,13 @@ function AuthGate() {
 function AppNavigator({
   signedIn,
   authReady,
-  sessionExpiredReason,
-  profileId,
+  persistence,
   profileError,
   onRetryProfile,
 }: {
   readonly signedIn: boolean;
   readonly authReady: boolean;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-  readonly profileId: string | undefined;
+  readonly persistence: PersistenceSession;
   readonly profileError: Error | undefined;
   readonly onRetryProfile: () => void;
 }) {
@@ -77,10 +84,7 @@ function AppNavigator({
     headerTintColor: theme.color.text,
   };
   return (
-    <AuthenticatedLocalDataProvider
-      sessionExpiredReason={sessionExpiredReason}
-      profileId={profileId}
-    >
+    <AuthenticatedLocalDataProvider {...persistence}>
       {profileError === undefined ? null : (
         <ProfileFailure error={profileError} onRetry={onRetryProfile} />
       )}

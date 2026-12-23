@@ -63,7 +63,7 @@ the rest.
 | Check | Command | Catches |
 |---|---|---|
 | Order | `scripts/check-migrations.py order` | a crate missing from the list, or listed before a crate it needs |
-| Lint | `scripts/check-migrations.py lint` | squawk findings in any file not in `[shipped]`: missing lock timeout, non-concurrent index, validated constraint, unsafe column change |
+| Lint | `scripts/check-migrations.py lint` | a migration of the last release that changed or was deleted, and squawk findings in any file not in `[shipped]`: missing lock timeout, non-concurrent index, validated constraint, unsafe column change |
 | Double apply | `scripts/check-migrations.py double-apply` | a new file that fails on its second run, or a second run that changes the schema |
 | Old binary | `scripts/migrations-old-binary.sh` | the previous release's store tests failing against HEAD's schema |
 

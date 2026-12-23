@@ -1,10 +1,14 @@
+import os
 import re
 import shutil
+import signal
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
@@ -23,7 +27,7 @@ COUNT_STUBS = 'count() { :; }\ncounted() { "$@"; }\n'
 
 
 def gate_function(name):
-    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", GATE.read_text(), re.M | re.S)
+    match = re.search(rf"^{name}\(\) [{{(]\n.*?^[)}}]\n", GATE.read_text(), re.M | re.S)
     assert match, f"{name} is missing from the strict gate"
     return match.group(0)
 
@@ -281,39 +285,165 @@ class CachedBaukitCheckoutTests(unittest.TestCase):
 RUN_BAUKIT_CLI_SCRIPT = (
     "baukit_root=/cache/baukit\n"
     + gate_function("run_baukit_cli").replace("{{ context.template_version }}", "1.2.3")
-    + "run_baukit_cli doctor"
+    + 'run_baukit_cli "$@"'
 )
+# Builds a CLI that prints the CLI_NAME of its build, its arguments and its environment. BUILD_GATE
+# holds a build open until the test removes that file.
+FAKE_CARGO = """#!/bin/sh
+[ -z "${CARGO_FAILS:-}" ] || { echo "error: broken" >&2; exit 101; }
+printf '%s\\n' "$*" >> "$CARGO_LOG"
+while [ $# -gt 0 ]; do
+  [ "$1" != --target-dir ] || target=$2
+  shift
+done
+mkdir -p "$target/debug"
+binary=$target/debug/baukit
+while [ -n "${BUILD_GATE:-}" ] && [ -e "$BUILD_GATE" ]; do sleep 0.02; done
+cat > "$binary" <<CLI
+#!/bin/sh
+echo cli $CLI_NAME
+printf '%s\\\\n' "\\$@"
+env
+echo processes \\$\\$ \\$PPID
+\\${CLI_RUNS:-}
+exit "\\${CLI_STATUS:-0}"
+CLI
+chmod +x "$binary"
+echo '{"reason":"compiler-artifact","executable":null}'
+printf '{"reason":"compiler-artifact","executable":"%s"}\\n' "$binary"
+"""
 
 
 class RunBaukitCliTests(unittest.TestCase):
-    def target_dir(self, extra_env=None):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            (bin_dir / "cargo").write_text('#!/bin/sh\nprintf "%s\\n" "$CARGO_TARGET_DIR"\n')
-            (bin_dir / "cargo").chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(root / "home")}
-            if extra_env:
-                env.update(extra_env)
-            result = run_process(
-                ["sh", "-c", RUN_BAUKIT_CLI_SCRIPT],
-                capture_output=True,
-                text=True,
-                check=False,
-                cwd=root,
-                env=env,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout.strip(), str(root.resolve())
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / "bin").mkdir()
+        (self.root / "bin/cargo").write_text(FAKE_CARGO)
+        (self.root / "bin/cargo").chmod(0o755)
+        (self.root / "scripts").mkdir()
+        shutil.copy(GATE.parent / "baukit_cli.py", self.root / "scripts")
+        shutil.copy(PROCESS_RUNNER, self.root / "scripts")
+        self.cargo_log = self.root / "cargo.log"
+
+    def options(self, name="own", **extra_env):
+        return {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "cwd": self.root,
+            "env": {
+                "PATH": f"{self.root / 'bin'}:/usr/bin:/bin",
+                "HOME": str(self.root / "home"),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "CARGO_LOG": str(self.cargo_log),
+                "CLI_NAME": name,
+                **extra_env,
+            },
+        }
+
+    def command(self, *arguments):
+        return ["sh", "-c", RUN_BAUKIT_CLI_SCRIPT, "gate", *arguments]
+
+    def run_cli(self, *arguments, **extra_env):
+        result = run_process(self.command(*arguments), **self.options(**extra_env))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
 
     def test_the_build_lands_in_the_shared_versioned_cache_directory(self):
-        target, root = self.target_dir()
-        self.assertEqual(target, f"{root}/home/.cache/baukit/cli-target/v1.2.3")
+        self.run_cli("doctor")
+        target = self.root / "home/.cache/baukit/cli-target/v1.2.3"
+        self.assertIn(f"--target-dir {target} ", self.cargo_log.read_text())
 
-    def test_xdg_cache_home_moves_the_cli_target_directory(self):
-        target, _ = self.target_dir({"XDG_CACHE_HOME": "/xdg-cache"})
-        self.assertEqual(target, "/xdg-cache/baukit/cli-target/v1.2.3")
+    def test_the_variables_move_the_cli_target_directory(self):
+        xdg, own = self.root / "xdg", self.root / "own"
+        self.run_cli("doctor", XDG_CACHE_HOME=str(xdg))
+        self.assertTrue((xdg / "baukit/cli-target/v1.2.3/debug/baukit").exists())
+        self.run_cli("doctor", XDG_CACHE_HOME=str(xdg), BAUKIT_CLI_TARGET_DIR=str(own))
+        self.assertTrue((own / "debug/baukit").exists())
+
+    def test_the_cli_gets_the_arguments_and_the_target_directory_of_the_caller(self):
+        output = self.run_cli("models", "verify", "two words")
+        self.assertEqual(output[:4], ["cli own", "models", "verify", "two words"])
+        self.assertFalse([line for line in output if line.startswith("CARGO_TARGET_DIR=")])
+        output = self.run_cli("models", CARGO_TARGET_DIR="/caller/target")
+        self.assertIn("CARGO_TARGET_DIR=/caller/target", output)
+
+    def test_the_status_of_the_cli_is_the_status_of_the_call(self):
+        result = run_process(self.command("check"), **self.options(CLI_STATUS="7"))
+        self.assertEqual(result.returncode, 7)
+
+    def test_a_failed_build_starts_nothing_and_keeps_the_status_of_cargo(self):
+        self.run_cli("doctor")
+        result = run_process(self.command("doctor"), **self.options(CARGO_FAILS="1"))
+        self.assertEqual(result.returncode, 101)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("error: broken", result.stderr)
+
+    def test_a_gate_builds_only_after_the_gate_before_it_started_its_binary(self):
+        gates = {name: self.root / f"building-{name}" for name in ("first", "second")}
+        for gate in gates.values():
+            gate.touch()
+
+        def start(name):
+            options = self.options(name, BUILD_GATE=str(gates[name]))
+            return start_process(self.command("doctor"), **options)
+
+        def finish(name, process):
+            gates[name].unlink()
+            return process.communicate(timeout=30)[0].splitlines()[0]
+
+        with start("first") as first:
+            while not self.cargo_log.exists():
+                time.sleep(0.02)
+            with start("second") as second:
+                self.assertIn(
+                    f"waiting for {self.root}/home/.cache/baukit/cli-target/v1.2.3/baukit-cli.lock",
+                    second.stderr.readline(),
+                )
+                self.assertEqual(len(self.cargo_log.read_text().splitlines()), 1)
+                self.assertEqual(finish("first", first), "cli first")
+                self.assertEqual(finish("second", second), "cli second")
+
+    def finish_or_kill(self, process):
+        try:
+            return process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+
+    def test_the_cli_replaces_the_process_the_gate_started(self):
+        script = RUN_BAUKIT_CLI_SCRIPT + "\nexit $?"
+        with start_process(
+            ["sh", "-c", script, "gate", "dev"],
+            **self.options(CLI_RUNS="exec sleep 60"),
+            start_new_session=True,
+        ) as gate:
+            line = gate.stdout.readline()
+            while not line.startswith("processes "):
+                line = gate.stdout.readline()
+            cli, parent = map(int, line.split()[1:])
+            os.kill(cli, signal.SIGTERM)
+            self.finish_or_kill(gate)
+        self.assertEqual(parent, gate.pid)
+        self.assertEqual(gate.returncode, 128 + signal.SIGTERM)
+
+    def test_a_running_cli_holds_no_lock(self):
+        nested = self.root / "nested.sh"
+        nested.write_text(
+            f"unset CLI_RUNS\nCLI_NAME=inner\nset -- doctor\n{RUN_BAUKIT_CLI_SCRIPT}\n"
+        )
+        with start_process(
+            self.command("check"),
+            **self.options("outer", CLI_RUNS=f"sh {nested}"),
+            start_new_session=True,
+        ) as gate:
+            output, errors = self.finish_or_kill(gate)
+        self.assertEqual(gate.returncode, 0, errors)
+        started = [line for line in output.splitlines() if line.startswith("cli ")]
+        self.assertEqual(started, ["cli outer", "cli inner"])
+        self.assertEqual(errors, "")
 
 
 OPENAPI_STEP_SCRIPT = (

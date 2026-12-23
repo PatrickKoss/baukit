@@ -31,8 +31,19 @@ fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
         .output()?)
 }
 
+fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
+    steps
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|fields| fields.first() == Some(&name))
+        .filter_map(|fields| fields.get(2).copied())
+        .flat_map(|after| after.split(','))
+        .any(|step| step == earlier || (step != "-" && runs_after(steps, step, earlier)))
+}
+
 #[test]
-fn every_listed_gate_step_has_a_handler() -> anyhow::Result<()> {
+fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() -> anyhow::Result<()>
+{
     let flavors: [(&[Component], Option<AuthProvider>); 3] = [
         (
             &[
@@ -70,7 +81,30 @@ fn every_listed_gate_step_has_a_handler() -> anyhow::Result<()> {
             );
         }
         assert!(steps.lines().any(|line| line.starts_with("android-boot ")));
+        for line in steps.lines().filter(|line| line.contains(" mobile ")) {
+            let name = line.split_whitespace().next().unwrap_or_default();
+            assert!(
+                name == "mobile-install" || runs_after(&steps, name, "mobile-install"),
+                "{components:?} {auth:?}: {name} can run before mobile-install"
+            );
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn a_products_own_mobile_install_runs_under_the_native_build_lock() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Mobile], None))?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "step_mobile_install() {\n  if flock -n mobile/.qa/native-build.lock true; then\n    \
+         echo unlocked\n  else\n    echo locked\n  fi\n  count checked 1 install\n}\n",
+    )?;
+    let install = gate(&root, &["--step", "mobile-install"])?;
+    assert_eq!(install.status.code(), Some(0), "{install:?}");
+    let output = String::from_utf8(install.stdout)?;
+    assert!(output.lines().any(|line| line == "locked"), "{output}");
     Ok(())
 }
 
@@ -181,9 +215,11 @@ const FAKE_MUTANTS_CARGO: &str = r#"#!/bin/sh
 [ "$*" != "mutants --version" ] || exit 0
 echo "tests with $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$DOCKER_CALLS"
 while [ "$1" != --output ]; do shift; done
-mkdir -p "$2/mutants.out"
-echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "CaughtMutant"}]}' \
-  > "$2/mutants.out/outcomes.json"
+mkdir -p "$2/mutants.out/log"
+echo 'error: mismatched types' > "$2/mutants.out/log/a.log"
+echo '{"outcomes": [{"scenario": {"Mutant": {"name": "a"}}, "summary": "Unviable",
+  "log_path": "log/a.log", "phase_results": [{"phase": "Build", "argv": ["true"],
+  "process_status": {"Failure": 101}}]}]}' > "$2/mutants.out/outcomes.json"
 "#;
 
 #[test]
@@ -222,5 +258,55 @@ fn the_strict_mutation_run_shares_one_postgres_server_and_removes_it() -> anyhow
         std::fs::read_to_string(calls)?,
         "run\ntests with postgres://postgres:postgres@127.0.0.1:54321/postgres\nremoved\n"
     );
+    Ok(())
+}
+
+const SIGNAL_AT: &str = r#"#!/bin/sh
+echo command >> "$COMMANDS"
+[ "$(wc -l < "$COMMANDS")" -ne "$STOP_AT" ] || kill -TERM "$PPID"
+"#;
+
+/// The shell traces each command it runs, and the trace prompt sends the signal, so each signal
+/// arrives at a known command.
+#[test]
+fn a_signal_at_any_command_leaves_no_test_server() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &[Component::Backend], None))?;
+    let tools = parent.path().join("tools");
+    std::fs::create_dir(&tools)?;
+    for (name, body) in [("docker", FAKE_MUTANTS_DOCKER), ("signal_at", SIGNAL_AT)] {
+        std::fs::write(tools.join(name), body)?;
+        std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755))?;
+    }
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH")?);
+    let docker_calls_with_a_signal_at = |stop_at: usize| -> anyhow::Result<(String, usize)> {
+        let run = tempfile::tempdir()?;
+        let (calls, commands) = (run.path().join("calls"), run.path().join("commands"));
+        std::fs::write(&calls, "")?;
+        Command::new("sh")
+            .args(["-x", "scripts/quality-gate.sh", "--test-postgres"])
+            .current_dir(&root)
+            .stdin(std::process::Stdio::null())
+            .env("PATH", &path)
+            .env("PS4", "$(signal_at)")
+            .env("DOCKER_CALLS", &calls)
+            .env("COMMANDS", &commands)
+            .env("STOP_AT", stop_at.to_string())
+            .output()?;
+        let traced = std::fs::read_to_string(commands)?.lines().count();
+        Ok((std::fs::read_to_string(calls)?, traced))
+    };
+
+    let (calls, commands) = docker_calls_with_a_signal_at(0)?;
+    assert_eq!(calls, "run\nremoved\n");
+    for stop_at in 1..=commands {
+        let (calls, _) = docker_calls_with_a_signal_at(stop_at)?;
+        assert!(
+            calls.is_empty() || calls.ends_with("removed\n"),
+            "SIGTERM at command {stop_at} of {commands}: {calls:?}"
+        );
+    }
     Ok(())
 }

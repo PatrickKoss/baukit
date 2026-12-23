@@ -4,7 +4,7 @@
 \* Guards: typescript/packages/sync-client/src/conformance-convergence-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
-\* Synced: c16513ae68bb5e7d306c016a7186bebdc481e550
+\* Synced: 137528825912265d7f7d27b931a7bdbc9a9701d1
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
@@ -140,14 +140,15 @@ Fetch(complete) ==
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
                    refused, answers, cursor, floor>>
 
-\* One transaction merges the page and stores its cursor.
+\* One transaction merges the page and stores its cursor. The same page can come
+\* again, also after an edit and its accepted push.
 ApplyPage(skip) ==
     /\ page # NoPage
     /\ local' = IF Design = "unguarded_page" /\ outbox = {} /\ page.row.time > 0
                 THEN page.row
                 ELSE Merge(local, page.row, outbox # {}, skip)
     /\ cursor' = page.rev
-    /\ page' = NoPage
+    /\ page' \in {page, NoPage}
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced,
                    refused, answers, floor>>
 

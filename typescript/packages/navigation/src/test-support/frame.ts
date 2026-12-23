@@ -16,7 +16,13 @@ function visible(frame: AppFrame, selector: string): readonly Element[] {
   return [...frame.window.document.querySelectorAll(selector)].filter(isVisible);
 }
 
+/**
+ * Opens an app in a frame of its own. All frames share the history of the page, and a removed frame can
+ * leave entries ahead. WebKit then forgets the `history.state` of the first entry of the next frame, so
+ * each frame starts behind an entry of its own.
+ */
 export function openFrame(url: string): AppFrame {
+  window.history.pushState(null, '');
   const element = document.createElement('iframe');
   element.src = url;
   document.body.append(element);
@@ -36,20 +42,49 @@ export async function loadOtherSite(frame: AppFrame): Promise<void> {
 export const heading = (frame: AppFrame): string | null | undefined =>
   visible(frame, 'h1, [role="heading"]').at(-1)?.textContent;
 
+// WebKit throws a SecurityError on the 101st history update of a page within 10 seconds, and the
+// test files that run one after another share a page:
+// https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/History.cpp
+const HISTORY_WINDOW_MS = 10_000;
+const HISTORY_BUDGET = 70;
+
+const isTimes = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((time) => typeof time === 'number');
+
+function historyUpdates(): readonly number[] {
+  const ledger: unknown =
+    window.top === null ? undefined : Reflect.get(window.top, 'historyUpdates');
+  return isTimes(ledger) ? ledger : [];
+}
+
+async function keepHistoryBudget(): Promise<void> {
+  const recent = historyUpdates().filter((time) => Date.now() - time < HISTORY_WINDOW_MS);
+  const excess = recent.length - HISTORY_BUDGET;
+  const freedAt = recent[excess - 1];
+  if (excess <= 0 || freedAt === undefined) return;
+  await new Promise((resolve) => setTimeout(resolve, freedAt + HISTORY_WINDOW_MS - Date.now()));
+}
+
 export async function expectScreen(frame: AppFrame, name: string, path: string): Promise<void> {
   await expect
     .poll(() => [heading(frame), frame.window.location.pathname], { timeout: 5000 })
     .toEqual([name, path]);
+  await keepHistoryBudget();
 }
 
 /**
  * Waits for the first screen and for the router to write its state to the entry. A press before that
- * reaches the router before its effects ran, and it then replaces the entry instead of adding one.
+ * reaches the router before its effects ran, and it then replaces the entry instead of adding one. The
+ * router misses a browser Back that early. An entry the user returns to has a state from before, so
+ * only a write of this page load counts.
  */
 export async function expectStarted(frame: AppFrame, name: string, path: string): Promise<void> {
   await expectScreen(frame, name, path);
   await expect
-    .poll(() => [frame.window.document.readyState, frame.window.history.state !== null])
+    .poll(() => [
+      frame.window.document.readyState,
+      Reflect.get(frame.window, 'hasWrittenHistory') === true,
+    ])
     .toEqual(['complete', true]);
   await new Promise((resolve) => frame.window.requestAnimationFrame(resolve));
 }

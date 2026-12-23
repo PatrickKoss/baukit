@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io, time::Duration};
 
-use baukit_core::clock::Timestamp;
+use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction, pool::PoolConnection};
+use tokio::time::timeout;
 
 use super::{
     DeleteOutcome, KeyRingStep, KeyRingStore, KeyState, ManagedKeyError, ManagedKeys, PassTime,
@@ -13,7 +14,7 @@ const LOAD_SQL: &str = "SELECT version, state, wrapped_key, state_changed_at FRO
 const REQUEST_SQL: &str = "UPDATE baukit_key_rings SET rotation_requested = true WHERE ring = $1";
 const PREPARED_SQL: &str =
     "SELECT EXISTS (SELECT FROM baukit_data_keys WHERE ring = $1 AND state = 'prepared')";
-const BEGIN_SQL: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
+const BEGIN_SQL: &str = "BEGIN ISOLATION LEVEL READ COMMITTED; SAVEPOINT baukit_lent";
 const LIMITS_SQL: [&str; 3] = [
     "SET LOCAL lock_timeout = '10s'",
     "SET LOCAL statement_timeout = '30s'",
@@ -33,6 +34,23 @@ const REWRAP_SQL: &str =
 const ROOT_KEY_SINCE_SQL: &str = "UPDATE baukit_key_rings SET root_key_since = $2 WHERE ring = $1";
 const DELETE_SQL: &str =
     "DELETE FROM baukit_data_keys WHERE ring = $1 AND version = $2 AND state = 'retiring'";
+
+/// How long a read of the keys waits for its answer. The network may have dropped the connection.
+const LOAD_LIMIT: Duration = Duration::from_secs(5);
+
+/// A connection that closes when its read ends without an answer, also by a limit of the caller.
+struct Reading {
+    connection: PoolConnection<Postgres>,
+    answered: bool,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.connection.close_on_drop();
+        }
+    }
+}
 
 type KeyColumns = (i32, String, Vec<u8>, SqlTimestamp);
 type RingColumns = (bool, SqlTimestamp);
@@ -128,8 +146,15 @@ impl KeyRingStore for PostgresKeyRingStore {
     type Step = PostgresKeyRingStep;
 
     async fn load(&self, ring: &RingName) -> Result<Vec<StoredKey>, ManagedKeyError> {
-        let mut connection = self.pool.acquire().await?;
-        load(&mut connection, ring).await
+        let mut reading = Reading {
+            connection: self.pool.acquire().await?,
+            answered: false,
+        };
+        let keys = timeout(LOAD_LIMIT, load(&mut reading.connection, ring))
+            .await
+            .map_err(|_| sqlx::Error::from(io::Error::from(io::ErrorKind::TimedOut)))?;
+        reading.answered = true;
+        keys
     }
 
     async fn request_rotation(
@@ -319,7 +344,17 @@ impl KeyRingStep for PostgresKeyRingStep {
         }
     }
 
-    async fn commit(self) -> Result<(), ManagedKeyError> {
+    async fn require_open(&mut self, hook: &'static str) -> Result<(), ManagedKeyError> {
+        Ok(require_lent_transaction(&mut self.transaction)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(hook, %error, "a hook left a transaction that cannot commit");
+            })?)
+    }
+
+    async fn commit(mut self) -> Result<(), ManagedKeyError> {
+        self.require_open("KeyChangeLog::record or SealedRows::reseal")
+            .await?;
         Ok(self.transaction.commit().await?)
     }
 }

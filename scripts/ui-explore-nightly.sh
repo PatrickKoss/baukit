@@ -42,23 +42,37 @@ generate_product public-fixture --web
 generate_product sign-in-fixture --backend --web --auth oidc
 corepack pnpm --dir "$fixture_parent/public-fixture/web" exec playwright install chromium
 
-pid_public=
-pid_sign_in=
-cleanup_explorers() {
-    [[ -z "$pid_public" ]] || kill "$pid_public" 2>/dev/null || true
-    [[ -z "$pid_sign_in" ]] || kill "$pid_sign_in" 2>/dev/null || true
+clean_up() {
+    trap '' HUP INT TERM
+    local running pid
+    mapfile -t running < <(jobs -p)
+    for pid in "${running[@]}"; do
+        kill -- "-$pid" 2>/dev/null || true
+    done
+    for pid in "${running[@]}"; do
+        wait "$pid" 2>/dev/null || true
+    done
 }
-trap cleanup_explorers INT TERM
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
+set -m
 explore_product public-fixture 4173 &
 pid_public=$!
 explore_product sign-in-fixture 4174 &
 pid_sign_in=$!
+set +m
 
 failed=()
 wait "$pid_public" || failed+=(public-fixture)
 wait "$pid_sign_in" || failed+=(sign-in-fixture)
-trap - INT TERM
 if ((${#failed[@]})); then
     echo "ui-explore-nightly: failed in ${failed[*]}; the traces are in $reports" >&2
     exit 1

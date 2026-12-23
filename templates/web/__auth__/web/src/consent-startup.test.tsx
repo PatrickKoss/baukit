@@ -18,9 +18,11 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./auth', () => ({
   authClient: {
+    hasCallback: () => false,
     handleCallback: mocks.handleCallback,
     hasSession: mocks.hasSession,
     session: () => Promise.resolve(undefined),
+    accessToken: () => Promise.resolve(undefined),
     subscribeSessionExpired: () => () => undefined,
   },
 }));

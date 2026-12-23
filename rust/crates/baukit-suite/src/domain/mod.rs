@@ -918,17 +918,21 @@ impl DeliveryAction {
 }
 
 /// The action that ends a delivery before the peer call, if any. A disabled link
-/// whose probe is due proceeds; the caller claims the probe first.
+/// whose probe is due or abandoned proceeds; the caller claims the probe first. While the
+/// result of another probe is open, the delivery waits for it.
 pub fn delivery_preflight(link: Option<&SuiteLink>, now: Timestamp) -> Option<DeliveryAction> {
     match link {
         None => Some(DeliveryAction::LinkMissing),
         Some(link) if link.status == LinkStatus::Revoked => Some(DeliveryAction::LinkRevoked),
-        Some(link) if link.probe_due(now) => None,
+        Some(link) if link.probe_claimable(now) => None,
         Some(link)
             if link.delivery_health == DeliveryHealth::Disabled
                 || link.consecutive_failures >= SUITE_CIRCUIT_FAILURES =>
         {
-            Some(DeliveryAction::Disabled)
+            Some(match link.probe_result_wait(now) {
+                Some(after) => DeliveryAction::Deferred { after },
+                None => DeliveryAction::Disabled,
+            })
         }
         Some(_) => None,
     }

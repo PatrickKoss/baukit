@@ -1,4 +1,6 @@
+import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -18,7 +20,7 @@ touch "$DESCRIPTORS"
 SLEEPING_EMULATOR = """
 echo '{}' >> "$EVENTS"
 echo "$$" > "$EMULATOR_PID"
-exec sleep 60
+while [[ -e "$EMULATOR_PID" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
 """
 
 EXIT_AFTER_FIRST_PROBE = """
@@ -89,10 +91,56 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         pid = int(pid_file.read_text())
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and self.process_running(pid):
+        while time.monotonic() < deadline and test_android_qa.process_running(pid):
             time.sleep(0.1)
-        self.assertFalse(self.process_running(pid))
+        self.assertFalse(test_android_qa.process_running(pid))
         self.assertEqual(list(self.state.glob("android-emulator-*.pid")), [])
+
+    def test_the_emulator_starts_behind_the_adb_relay(self):
+        self.prepare_start()
+        (self.scripts / "android-emulator.sh").write_text('echo "$1" > "$RELAYED"\nexec "$@"\n')
+        relayed = self.root / "relayed"
+        result = self.run_script("android-env.sh", "boot", RELAYED=str(relayed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(relayed.read_text().strip(), str(self.sdk / "emulator/emulator"))
+
+    def long_lived_emulator(self, avd):
+        emulator = test_android_qa.start_sleeper(self, "-avd", avd)
+        (self.state / "android-emulator-5556.pid").write_text(f"{emulator.pid}\n")
+        return emulator
+
+    def test_stop_ends_an_emulator_that_adb_lost(self):
+        for failure, attached in (("", False), ("avd", True), ("kill", True)):
+            with self.subTest(failure=failure, attached=attached):
+                self.owned()
+                emulator = self.long_lived_emulator("test-qa")
+                if not attached:
+                    self.attached.unlink()
+                stop = self.run_script(
+                    "android-env.sh",
+                    "stop",
+                    FAILURE=failure,
+                    GONE="emulator-5556",
+                    BAUKIT_QA_STOP_TIMEOUT_SECONDS="5",
+                )
+                self.assertEqual(emulator.poll(), -signal.SIGTERM, stop.stdout + stop.stderr)
+
+    def test_stop_leaves_a_process_that_reused_the_pid_alone(self):
+        self.owned()
+        self.attached.unlink()
+        other = self.long_lived_emulator("other-product")
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        self.assertIsNone(other.poll())
+
+    def test_an_occupied_port_stops_the_start_before_the_emulator_launches(self):
+        self.prepare_start()
+        test_android_qa.listen_on(self.root / "proc", 5557)
+        start = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_PORT="5556")
+        self.assertEqual(start.returncode, 1, start.stderr)
+        self.assertIn("127.0.0.1:5557, the adb port of emulator-5556", start.stderr)
+        self.assertIn("BAUKIT_QA_ANDROID_PORT", start.stderr)
+        self.assertNotIn("SwiftShader", self.events.read_text())
+        self.assertNotIn("configuration", self.events.read_text())
 
     def test_a_successful_boot_leaves_the_emulator_running(self):
         self.prepare_start()
@@ -103,14 +151,7 @@ class AndroidQaLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         pid = int(pid_file.read_text())
         self.addCleanup(os.kill, pid, 9)
-        self.assertTrue(self.process_running(pid))
-
-    @staticmethod
-    def process_running(pid):
-        state = run_process(
-            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
-        ).stdout.strip()
-        return bool(state) and not state.startswith("Z")
+        self.assertTrue(test_android_qa.process_running(pid))
 
     def test_boot_wait_fails_early_when_the_emulator_process_is_gone(self):
         self.prepare_start()
@@ -202,7 +243,7 @@ class AndroidQaLifecycleTests(unittest.TestCase):
             " --host localhost --port 5559 --driver-host-port 7003 test --platform android ",
             runs[2],
         )
-        self.assertTrue((self.mobile / "maestro-debug/shard-1/maestro-output.log").exists())
+        self.assertTrue((self.mobile / "maestro-debug/shard-1/maestro-output-c.log").exists())
 
     def test_flows_hook_receives_the_device_count(self):
         self.flows("a.yaml", "b.yaml", "c.yaml")
@@ -320,6 +361,19 @@ class AndroidQaLifecycleTests(unittest.TestCase):
 
         invalid = self.run_script("android-env.sh", "start", BAUKIT_QA_APK_VARIANT="staging")
         self.assertEqual(invalid.returncode, 2)
+
+    def test_an_app_with_the_dev_client_installs_its_release_apk(self):
+        self.prepare_start()
+        manifest = {"devDependencies": {"expo-dev-client": "1.0.0"}}
+        (self.mobile / "package.json").write_text(json.dumps(manifest))
+        release_apk = self.mobile / "android/app/build/outputs/apk/release/app-release.apk"
+        release_apk.parent.mkdir(parents=True)
+        release_apk.touch()
+
+        result = self.run_script("android-env.sh", "start")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"install -r {release_apk}", self.events.read_text())
 
 
 if __name__ == "__main__":

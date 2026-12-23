@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+## 0.51.4
+
+### Fixed
+
+- `BrowserSessionClient` no longer reports a sign-in when the session ended before the callback was done.
+- A call for a token never gets the token of a session that began later.
+- `logout()` of `BrowserSessionClient` ends the backend session first and signs out this tab and the others only when that worked. It repeats a 429 or 5xx twice and waits as long as `Retry-After` says, up to 5 seconds. When the session did not end, it rejects with `logout_failed` and the account stays signed in, in this tab, in the other tabs and after a reload. Before, the app looked signed out while the session went on. `ClerkWebClient` and `WorkOsWebClient` follow the same order. AuthKit for WorkOS does not report a failed logout request, so there the session at WorkOS can go on while this device is signed out.
+- A second `logout()` during a running one gets its result, and only the first `onSignedOut` runs. With WorkOS the second call rejected although the account was signed out.
+- A sign-in waits for a logout or a refresh of another tab, for 45 seconds at most. Before, the late answer to the old logout deleted the cookie of the new session, and the new account was signed out at its next refresh.
+- `logout()` sends no further attempt after its 45 seconds, also when the device slept in between. Before, a tab that woke up later could end the session of a person who had signed in again.
+- `logout()` rejects with `logout_failed` when another tab only called `clearSession()` and the backend never confirmed the end. Before, it resolved `false` and ran `onSignedOut` while the session could go on. The tabs have no token then, and a later `logout()` tries again.
+- With Clerk and WorkOS, an account that signs in during the sign-out of another one stays signed in, gets `account_changed`, and can sign out on its own. Before, its `logout()` got the result of the old one.
+- When another account signs in before the logout is done, also between two attempts, `logout()` resolves `false` and that account stays signed in. `onSignedOut` does not run then, because the listeners already got `account_changed`. Do not sign the app out after `logout()` returns, only in `onSignedOut`.
+- A refresh in one tab no longer brings back a session that another tab ended in the meantime with `clearSession()`, an expiry or `profile_erased`. When the account hint is gone after the answer, the tab follows the message of the other tab. If no message comes within 2 seconds, it signs out with the reason `signed_out`. Before, the account came back in every tab, also after an erasure.
+- `clearSession()` stops a sign-in of the same tab that still waits for another tab. `handleCallback()` then resolves `false`.
+- A sign-in that a reload stopped is reported once. The next `handleCallback()` rejects with `token_exchange_failed`. Before, the page showed the account from before without a word. Show an error, and keep that account.
+- `logout()` called inside its own `onSignedOut` resolves `false`. Before, it waited for itself forever. This also holds for the Clerk and WorkOS web clients. When the same person signed in again in another tab meanwhile, `BrowserSessionClient.logout()` ends that new session.
+- With Clerk and WorkOS, `logout()` during the `onSignedOut` of an earlier logout works for somebody who signed in since. Before, it resolved `false` and that session went on.
+- With Clerk and WorkOS, an account that signs in after `clearSession()` or an expiry stays signed in when the answer to an older logout arrives. A WorkOS token call that is refused late no longer ends the session of the next account.
+- A counter in `localStorage` that is negative, larger than the other tabs can have written or too large to count on starts again.
+
+### Changed
+
+- The code exchange of `handleCallback()` lasts 20 seconds at most and then rejects with `token_exchange_failed`.
+- `localStorage` has the new key `<storageKeyPrefix>:session-ended`, a counter without account data. So is the new key `<storageKeyPrefix>:session-sign-in`.
+- `sessionStorage` has the new key `<storageKeyPrefix>:unfinished-sign-in` while the backend has not answered a sign-in. Its value is a flag, not the code or the verifier.
+- One logout attempt lasts 20 seconds at most. `BrowserSessionClient.logout()` settles within 45 seconds, which includes the wait for another tab that refreshes or signs out, but not your `onSignedOut`. The Clerk and WorkOS web clients wait 10 seconds for the SDK to load and 10 for its sign-out. Show that the sign-out is running and disable the button until `logout()` settles.
+- Product code that clears `localStorage` signs each tab out at its next refresh, because the account hint is gone. The backend session stays. Call `logout()` to end it.
+- Tests that mock the Clerk web SDK need `addListener`, `navigate` and `client: { signedInSessions: [] }` on the mock.
+- The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+
+### Added
+
+- `hasCallback()` on `BrowserSessionClient` and `OidcClient` tells whether the page came back from the provider and `handleCallback()` has yet to finish the sign-in. Read it before `handleCallback()`, which removes the parameters from the address, and show "Finishing sign-in" until that call settles. It can take 65 seconds when another tab holds the session.
+- `logout({ onSignedOut })`. It runs after the session ended and before the page leaves. Close local data and mark the app signed out there, not before `logout()`. A product that keeps the old order looks signed out after a failed logout and is signed in again on reload. Show an error when `logout()` rejects. The changelog of the generated web and mobile apps lists the files to copy.
+- `ClerkWebClient` and `WorkOsWebClient` emit `account_changed`, and Clerk also `signed_out`. Handle `account_changed` by closing the old account's data and loading the profile again, not as a sign-out.
+- `clearSession({ reason: 'profile_erased', erased })`. The event carries `erased`. In `onProfileErased` pass `erased: { profileId: context.subject, account: context.refusedAccount }`, and after an account deletion in the app `erased: { profileId }`. Without `erased`, other tabs now get `signed_out` instead of `profile_erased` and keep their local data.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

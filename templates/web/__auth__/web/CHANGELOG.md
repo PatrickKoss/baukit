@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## [0.51.4] - 2026-12-23
+
+### Fixed
+
+- When another account signs in during a running sign-out, its sign-out button works right away. Before, it stayed disabled until the old sign-out settled.
+- While a sign-in finishes, the app shows a status text instead of the account from before or the sign-in button. It loads no account meanwhile.
+- A sign-in that a reload stopped shows "Sign-in did not finish. Sign in again." The account from before stays signed in.
+- When another tab cleared the session during a sign-out that failed, the text says that the server did not confirm the sign-out. Before, it said "You are still signed in." next to the sign-in button.
+- A failed sign-out is forgotten when the session ends later in another way, for example in another tab. Before, the app still said that the server did not confirm the sign-out.
+- When the local account data cannot be opened, a retry button opens it again.
+- The Keycloak sign-in page opens in the light or dark mode of the app. Before, it followed the device. Copy `web/src/sign-in/provider-client.ts` and the new `web/src/sign-in/appearance.test.ts`.
+
+### Changed
+
+- Requests are bound to the confirmed profile and unbound in the tick in which the session changes. New text `status.accountChanged` (en, de).
+- A failed sign-out shows an error and keeps the account, its data and its preferences.
+- The status text of a sign-in or sign-out appears in a region that is always on the page, because some screen readers skip a region that appears with its text. `styles.css` takes the margin from an empty region.
+- A running sign-out shows a status text and disables the button and the menu entry. Two clicks in the same moment send one sign-out. New text `signingOut` (en, de) in `settings/copy.ts`.
+- New texts `signOutFailed`, `signOutUnconfirmed`, `finishingSignIn` and `signInStopped` (en, de) in `settings/copy.ts`.
+- `SignInClient` in `sign-in/port.ts` needs `hasCallback()`. Tests that mock `./auth` need `hasCallback: () => false`.
+- These files belong together. Take them from a fresh render and merge your own changes back into the screens and the text files.
+  - Web, in `web/src/`: `App.tsx`, `app-panels.tsx`, `api-session.ts`, `auth-session.ts`, `authenticated-api.ts`, `delete-profile.ts`, `identity-panel.tsx`, `local-data.ts`, `profile-menu.ts`, `settings/copy.ts`, `styles.css`, `localization/en.ts`, `localization/de.ts`, `sign-in/port.ts`, `sign-in/provider-client.ts`.
+  - Web tests, in `web/src/`: `App.test.tsx`, `accessibility.test.tsx`, `account-erasure.test.tsx`, `api-session.test.ts`, `api.test.ts`, `app-panels.test.tsx`, `authenticated-api.test.ts`, `consent-startup.test.tsx`, `local-data.test.tsx`, `profile-menu.test.ts`, with Clerk also `sign-in/production.test.ts`.
+- Products with a backend: `e2e/faults/refresh-cancel.spec.ts` reloads until no refresh answers `503`, because the backend now reserves a session while it refreshes. The old spec reloaded once and could fail. Copy it.
+- `docs/local-data-retention.md` says whose data is deleted after `profile_erased`. Copy it.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

@@ -136,6 +136,9 @@ export function deleteProfile(options: {
       if (failures.length > 0) throw new AggregateError(failures, 'Local profile erasure failed.');
     },
     signOut: () =>
-      createAccountSession(authClient, options.subject).clearSession({ reason: 'profile_erased' }),
+      createAccountSession(authClient, options.subject).clearSession({
+        reason: 'profile_erased',
+        ...(options.profileId === undefined ? {} : { erased: { profileId: options.profileId } }),
+      }),
   });
 }

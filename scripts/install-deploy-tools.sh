@@ -68,7 +68,19 @@ sha256_of() {
 
 platform=${BAUKIT_TOOLS_PLATFORM:-$(detect_platform)}
 work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf -- "$work_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 plan=$(python3 - "$manifest" "$platform" "$only" "$work_dir" <<'PY'
 import hashlib
@@ -127,7 +139,10 @@ install_pip() {
 install_download() {
   local name=$1 url=$2 expected=$3 member=$4
   local download=$work_dir/$name.download actual
-  curl --fail --silent --show-error --location --retry 3 --output "$download" "$url"
+  if ! curl --fail --silent --show-error --location --retry 3 --output "$download" "$url"; then
+    printf 'ERROR: cannot download %s from %s\n' "$name" "$url" >&2
+    exit 1
+  fi
   actual=$(sha256_of "$download")
   if [[ "$actual" != "$expected" ]]; then
     printf 'ERROR: checksum mismatch for %s from %s\n  expected %s\n  actual   %s\n' \

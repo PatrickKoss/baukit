@@ -128,6 +128,11 @@ pub struct SuiteCleanupOutcome {
 // One transaction crosses link replacement, inbox, applier and outbox operations.
 #[cfg(feature = "postgres")]
 pub trait SuiteLinkStore: Send + Sync + 'static {
+    /// Opens the transaction for one change. The PostgreSQL adapter opens it with
+    /// [`baukit_erasure::begin_fenced_write`]: inside a request scope it answers
+    /// [`SuiteStoreError::NotFound`] for an erased profile, and it waits for every other fenced
+    /// write of that request. So call the suite services before or after a fenced write of your
+    /// own, not while one is open.
     fn begin_transaction(
         &self,
     ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;
@@ -267,6 +272,8 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         link_id: Uuid,
         now: Timestamp,
     ) -> impl Future<Output = Result<SuiteLink, SuiteStoreError>> + Send;
+    /// Stores the link state of [`crate::domain::after_delivery`]. For a deferred probe, `now` is the
+    /// time of its claim, and the probe is due again.
     fn record_delivery(
         &self,
         owner_id: Uuid,
@@ -274,8 +281,9 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
         action: DeliveryAction,
         now: Timestamp,
     ) -> impl Future<Output = Result<DeliveryState, SuiteStoreError>> + Send;
-    /// Claims the due probe of a disabled link before the peer call. Returns
-    /// `false` when no probe is due or another worker claimed it.
+    /// Claims the probe of a disabled link before the peer call, when it is due or when the last
+    /// claim has had no result for [`crate::domain::SUITE_PROBE_RESULT_WAIT`]. Returns `false`
+    /// otherwise, for example when another worker claimed it.
     fn claim_probe(
         &self,
         owner_id: Uuid,

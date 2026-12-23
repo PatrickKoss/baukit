@@ -1,7 +1,10 @@
 import contextlib
+import fcntl
 import importlib.util
 import io
+import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -17,7 +20,8 @@ SCRIPTS = Path(__file__).resolve().parent
 AUTH_ENABLED: bool = "{{ context.auth_enabled }}".lower() == "true"
 AUTH_OIDC: bool = "{{ context.auth_oidc }}".lower() == "true"
 HAS_BACKEND: bool = "{{ context.backend }}".lower() == "true"
-DEVICE_BROKER_PREFIXES = ("BAUKIT_QA_DEVICE_", "PRUEFSTAND_")
+CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
+CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
 BROKER = "https://pruefstand.invalid"
 LEASE_DEADLINE_SECONDS = 30
 POLL_INTERVAL_SECONDS = 0.05
@@ -28,7 +32,7 @@ trap 'echo "lease got SIGTERM" >> "$EVENTS"; exit 143' TERM
 echo "ANDROID_SERIAL=10.0.0.1:5555 LEASE_ID=lease-1 EXPIRES_AT=2026-11-24T12:00:00Z"
 echo "$$" > "$LEASE_CLIENT_PID.tmp"
 mv "$LEASE_CLIENT_PID.tmp" "$LEASE_CLIENT_PID"
-while :; do sleep 0.1; done
+while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done
 """
 
 
@@ -36,7 +40,7 @@ def caller_environment() -> dict[str, str]:
     return {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(DEVICE_BROKER_PREFIXES)
+        if not name.startswith(CALLER_SETTING_PREFIXES) and name not in CALLER_SETTINGS
     }
 
 
@@ -79,6 +83,7 @@ class AndroidScriptsTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.scripts = self.root / "mobile/scripts/qa"
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("local.sh"))
+        (self.scripts / "android-emulator.sh").write_text('exec "$@"\n')
         (self.scripts / "local.sh").write_text("# shellcheck shell=bash\n")
         shutil.copyfile(SCRIPTS.parent / "android-java.sh", self.scripts.parent / "android-java.sh")
         self.sdk = self.root / "sdk"
@@ -86,6 +91,7 @@ class AndroidScriptsTest(unittest.TestCase):
         self.events = self.root / "events"
         self.environment = {
             **caller_environment(),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
             "ANDROID_AVD_HOME": str(self.avds),
@@ -96,21 +102,8 @@ class AndroidScriptsTest(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "EVENTS": str(self.events),
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
+            "BAUKIT_QA_DEVICE_OWNER_PID": str(os.getpid()),
         }
-        for name in (
-            "BAUKIT_QA_AVD_CONFIG",
-            "BAUKIT_QA_GRADLE_WORKERS",
-            "BAUKIT_QA_NATIVE_JOBS",
-            "BAUKIT_GATE_EMULATOR_CORES_GRANTED",
-            "BAUKIT_QA_APK_VARIANT",
-            "BAUKIT_ANDROID_ARCH",
-            "BAUKIT_FORCE_PREBUILD",
-            "BAUKIT_QA_GRADLE_BUILD_CACHE",
-            "BAUKIT_NO_CCACHE",
-            "CCACHE_DIR",
-            "CCACHE_BASEDIR",
-        ):
-            self.environment.pop(name, None)
         self.environment["BAUKIT_QA_PROC_ROOT"] = str(write_proc(self.root / "proc", "0.00 1/100"))
         node_dir = self.root / "node-bin"
         self.executable(node_dir / "node", 'printf "node %s\\n" "$*" >> "$EVENTS"\n')
@@ -161,12 +154,20 @@ esac
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_device_broker_settings_of_the_caller_do_not_reach_the_scripts(self) -> None:
+    def test_settings_of_the_caller_do_not_reach_the_scripts(self) -> None:
         leaked = {
             "BAUKIT_QA_DEVICE_BROKER": BROKER,
             "BAUKIT_QA_DEVICE_PORT_FORWARD": "k3d-lab",
             "PRUEFSTAND_URL": BROKER,
             "PRUEFSTAND_TOKEN": "test-token",
+            "BAUKIT_QA_ANDROID_EMULATORS": "1",
+            "BAUKIT_GATE_EMULATOR_CORES_GRANTED": "2",
+            "BAUKIT_GATE_STEP": "scripts-tests",
+            "BAUKIT_FORCE_PREBUILD": "1",
+            "APP_VARIANT": "preview",
+            "EXPO_PUBLIC_API_URL": BROKER,
+            "CCACHE_DIR": "/nonexistent",
+            "pnpm_config_verify_deps_before_run": "error",
         }
         with patch.dict(os.environ, leaked):
             self.setUp()
@@ -469,7 +470,7 @@ touch "$apk"
                 "node scripts/check-data-protection.mjs android",
                 f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
                 f"--init-script {self.scripts}/build-cache.init.gradle "
-                "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+                "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
                 "-XX:ActiveProcessorCount=2 -Pkotlin.compiler.execution.strategy=in-process "
                 "--max-workers 2 -PreactNativeDevServerIp=127.0.0.1 "
                 "-PreactNativeArchitectures=x86_64 assembleRelease",
@@ -517,7 +518,9 @@ touch "$apk"
             "    *) shift ;;\n"
             "  esac\n"
             "done\n"
-            'mkdir -p "$derived/Build/Products/${config}-iphonesimulator/App.app"\n',
+            'app="$derived/Build/Products/${config}-iphonesimulator/App.app"\n'
+            'mkdir -p "$app"\n'
+            'touch "$app/main.jsbundle"\n',
         )
         self.executable(bin_dir / "corepack", "exit 0\n")
         self.environment["PATH"] = str(bin_dir) + os.pathsep + self.environment["PATH"]
@@ -565,7 +568,7 @@ touch "$apk"
         common = (
             f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
             f"--init-script {self.scripts}/build-cache.init.gradle "
-            "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC "
+            "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC "
             "-XX:ActiveProcessorCount=3 -Pkotlin.compiler.execution.strategy=in-process "
             "--max-workers 3 -PreactNativeDevServerIp=127.0.0.1"
         )
@@ -751,6 +754,31 @@ touch "$apk"
             self.events.read_text(),
         )
 
+    def test_an_app_with_the_dev_client_builds_a_release_apk_for_the_emulator(self) -> None:
+        self.fake_build_tools()
+        self.environment.pop("BAUKIT_QA_ANDROID_ARCHITECTURE", None)
+        for field in ("dependencies", "devDependencies"):
+            with self.subTest(field=field):
+                self.events.unlink(missing_ok=True)
+                self.write_package_json({field: {"expo-dev-client": "1.0.0"}})
+                self.run_script("build-android.sh")
+                self.assertIn(
+                    "-PreactNativeArchitectures=x86_64 assembleRelease", self.events.read_text()
+                )
+
+        for variant, built in (
+            ("debug", "=x86_64 assembleDebug"),
+            ("release", "=arm64-v8a assembleRelease"),
+        ):
+            with self.subTest(variant=variant):
+                self.events.unlink()
+                self.environment["BAUKIT_QA_APK_VARIANT"] = variant
+                self.run_script("build-android.sh")
+                self.assertIn(built, self.events.read_text())
+
+    def write_package_json(self, manifest: dict[str, dict[str, str]]) -> None:
+        (self.root / "mobile/package.json").write_text(json.dumps(manifest))
+
     def test_build_cache_init_excludes_local_checkout_paths_and_wires_ccache(self) -> None:
         init_script = (self.scripts / "build-cache.init.gradle").read_text()
         self.assertNotIn("remote?.enabled", init_script)
@@ -814,6 +842,91 @@ done
         gradle = next(event for event in events if event.startswith("gradle"))
         self.assertIn("-PreactNativeDevServerPort=8099", gradle)
         self.assertTrue(gradle.endswith("api=http://localhost:8280"))
+
+    def test_a_build_inside_a_gate_step_never_installs(self) -> None:
+        self.fake_build_tools()
+        self.environment["BAUKIT_GATE_STEP"] = "android-build"
+        self.run_script("build-android.sh")
+        events = self.events.read_text()
+        self.assertNotIn(" install ", events)
+        self.assertIn("assembleDebug", events)
+
+    def test_a_build_inside_a_gate_step_fails_without_the_install_step(self) -> None:
+        self.fake_build_tools()
+        self.executable(
+            self.root / "bin/corepack",
+            """
+printf 'corepack %s\n' "$*" >> "$EVENTS"
+[[ "$*" != *" exec "* || "$pnpm_config_verify_deps_before_run" != error ]]
+""",
+        )
+        self.environment["BAUKIT_GATE_STEP"] = "android-build"
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gate step android-build does not install", result.stderr)
+        self.assertIn("--step mobile-install", result.stderr)
+        self.assertEqual(self.events.read_text().count("corepack "), 1)
+        self.assertNotIn("gradle ", self.events.read_text())
+
+    def test_a_build_inside_a_gate_step_names_a_deleted_package(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        self.fake_build_tools()
+        mobile = self.root / "mobile"
+        self.executable(
+            self.root / "bin/corepack",
+            f"""
+printf 'corepack %s\n' "$*" >> "$EVENTS"
+[[ "$4 $5" == "exec node" ]] || exit 0
+shift 5
+cd {shlex.quote(str(mobile))} && exec {shlex.quote(node)} "$@"
+""",
+        )
+        (mobile / "package.json").write_text(
+            '{"dependencies": {"kept": "1"}, "devDependencies": {"@scope/deleted": "1"}}'
+        )
+        kept = mobile / "node_modules/kept"
+        kept.mkdir(parents=True)
+        (kept / "package.json").write_text("{}")
+        self.environment["BAUKIT_GATE_STEP"] = "android-build"
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("mobile/node_modules lacks @scope/deleted.", result.stderr)
+
+    def test_an_install_waits_until_another_build_of_the_checkout_ends(self) -> None:
+        self.fake_build_tools()
+        lock = self.root / "mobile/.qa/native-build.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        output = self.root / "build.log"
+        with lock.open("a") as other_build, output.open("w") as log:
+            fcntl.flock(other_build, fcntl.LOCK_EX)
+            build = subprocess.Popen(
+                ["bash", str(self.scripts / "build-android.sh")],
+                env=self.environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            self.addCleanup(build.wait)
+            self.addCleanup(build.kill)
+            await_condition(lambda: "waiting for" in output.read_text(), "the build did not wait")
+            events = self.events.read_text() if self.events.exists() else ""
+            self.assertNotIn("corepack", events)
+        self.assertEqual(build.wait(LEASE_DEADLINE_SECONDS), 0, output.read_text())
+        self.assertIn("install --frozen-lockfile", self.events.read_text())
 
     def test_build_runs_from_the_mobile_directory_and_exports_the_local_issuer(self) -> None:
         self.fake_build_tools()
@@ -880,6 +993,7 @@ touch "$apk"
         events = self.events.read_text().splitlines()
         bundle = next(event for event in events if event.startswith("expo export:embed"))
         self.assertIn("--entry-file node_modules/expo-router/entry.js", bundle)
+        self.assertIn("--dev false --minify false", bundle)
         self.assertIn(
             f"--bundle-output {self.root}/mobile/android/app/src/main/assets/index.android.bundle",
             bundle,
@@ -1118,10 +1232,12 @@ if [[ "$*" == devices ]]; then printf 'List of devices attached\n'; fi
 if [[ "$*" == *'getprop sys.boot_completed' && -f "$EMULATOR_ARGS" ]]; then echo 1; fi
 if [[ "$*" == *'pidof com.android.systemui' ]]; then echo 321; fi
 if [[ "$*" == *'dumpsys window displays' ]]; then echo '  mCurrentFocus=Window{1 u0 launcher}'; fi
+if [[ "$*" == *'.keyguard.KeyguardService' ]]; then echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=321'; fi
 if [[ "$*" == *'cat /proc/stat' ]]; then printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n'; fi
 if [[ "$*" == *'emu avd snapshot save '* ]]; then
   avd=test-qa; [[ "$2" == emulator-5556 ]] || avd=test-qa-1
   mkdir -p "$ANDROID_AVD_HOME/$avd.avd/snapshots/${@: -1}"
+  echo OK
 fi
 if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 10.0.2.16 uid 0'; fi
 """,
@@ -1197,6 +1313,11 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         self.assertIn("starting 2 emulators because qa_maestro_shards needs one per shard", output)
         self.assertEqual(self.launched_avds(emulator_args), ["test-qa", "test-qa-1"])
 
+    def saved_snapshot(self) -> str:
+        saves = re.findall(r"emu avd snapshot save (baukit-clean-\w+)", self.events.read_text())
+        self.assertEqual(len(saves), 1)
+        return saves[0]
+
     def test_android_setup_is_idempotent_and_prepares_oidc_browser(self) -> None:
         emulator_args = self.booting_fixture()
         for headless, wifi in (("0", "1"), ("1", "1"), ("1", "0")):
@@ -1210,7 +1331,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                     marker.unlink()
             self.run_script("android-env.sh")
             features = "-Vulkan,-WiFiPacketStream" if wifi == "1" else "-Vulkan"
-            snapshot = self.snapshot_name(features=features)
+            snapshot = self.saved_snapshot()
             expected_args = [
                 "-avd",
                 "test-qa",
@@ -1220,11 +1341,11 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                 "-no-audio",
                 "-no-boot-anim",
                 "-no-metrics",
+                "-skip-adb-auth",
                 "-camera-back",
                 "none",
                 "-camera-front",
                 "none",
-                "-skip-adb-auth",
                 "-memory",
                 "2048",
                 "-cores",
@@ -1233,11 +1354,12 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
                 "swiftshader_indirect",
                 "-feature",
                 features,
-                "-no-snapshot-load",
+                "-accel",
+                "off",
             ]
-            window = [*(["-no-window"] if headless == "1" else []), "-accel", "off"]
-            seeded = [*expected_args[4:-1], "-snapshot", snapshot, *window]
-            expected_args.extend(window)
+            window = ["-no-window"] if headless == "1" else []
+            seeded = [*expected_args[4:], "-snapshot", snapshot, *window]
+            expected_args.extend(["-no-snapshot-load", *window])
             *launches, rest = emulator_args.read_text().split("--\n")
             self.assertEqual(rest, "")
             self.assertEqual(
@@ -1319,6 +1441,54 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
             r"--device udid-1 --driver-host-port \d+ test --platform ios --env",
         )
         self.assertIn("--exclude-tags kompass .maestro/one.yaml", self.events.read_text())
+
+    def shard_values_of_flows(self, devices: list[str], local_hooks: str = "") -> dict[str, str]:
+        """The BAUKIT_QA_SHARD_ID and BAUKIT_QA_SHARD_INDEX each flow gets, by flow file."""
+        self.prepare_maestro_run(devices, local_hooks)
+        (self.root / "mobile/.maestro/two.yaml").write_text("appId: x\n")
+        self.executable(
+            self.root / "bin/maestro",
+            r"""
+values=""
+for argument in "$@"; do
+  case "$argument" in
+    BAUKIT_QA_SHARD_ID=* | BAUKIT_QA_SHARD_INDEX=*) values+="${argument#BAUKIT_QA_SHARD_} " ;;
+  esac
+done
+printf '%s %s\n' "${*: -1}" "$values" >> "$EVENTS"
+""",
+        )
+        result = self.run_maestro_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = self.events.read_text().splitlines()
+        return {flow: values.strip() for flow, _, values in (line.partition(" ") for line in lines)}
+
+    def test_round_robin_shards_tell_their_flows_which_shard_they_are(self) -> None:
+        self.assertEqual(
+            self.shard_values_of_flows(["emulator-5556", "emulator-5558"]),
+            {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=2 INDEX=1"},
+        )
+
+    def test_an_unsharded_run_is_shard_one(self) -> None:
+        self.assertEqual(
+            self.shard_values_of_flows(["emulator-5556"]),
+            {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=1 INDEX=0"},
+        )
+
+    def test_declared_shards_and_hooked_flows_tell_their_flows_which_shard_they_are(self) -> None:
+        devices = ["emulator-5556", "emulator-5558"]
+        for hooks in (
+            "qa_maestro_shards=(.maestro/one.yaml .maestro/two.yaml)\n",
+            'qa_maestro_flows() { flows=(one two); echo ".maestro/${flows[$1]}.yaml"; }\n',
+        ):
+            with self.subTest(hooks=hooks):
+                self.assertEqual(
+                    self.shard_values_of_flows(devices, hooks),
+                    {".maestro/one.yaml": "ID=1 INDEX=0", ".maestro/two.yaml": "ID=2 INDEX=1"},
+                )
+                shutil.rmtree(self.root / "mobile/.maestro")
+                shutil.rmtree(self.root / "mobile/.qa")
+                self.events.unlink()
 
     def prepare_maestro_run(self, devices: list[str], local_hooks: str = "") -> None:
         self.executable(
@@ -1574,8 +1744,9 @@ if [[ "$*" == devices ]]; then printf 'List of devices attached\n'; fi
 if [[ "$*" == *'getprop sys.boot_completed' && -f "$EMULATOR_ARGS" ]]; then echo 1; fi
 if [[ "$*" == *'pidof com.android.systemui' ]]; then echo 321; fi
 if [[ "$*" == *'dumpsys window displays' ]]; then echo '  mCurrentFocus=Window{1 u0 launcher}'; fi
+if [[ "$*" == *'.keyguard.KeyguardService' ]]; then echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=321'; fi
 if [[ "$*" == *'cat /proc/stat' ]]; then printf 'cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0 0 0\n'; fi
-if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/test-qa.avd/snapshots/${@: -1}"; fi
+if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/test-qa.avd/snapshots/${@: -1}"; echo OK; fi
 """,
         )
         self.executable(
@@ -1606,30 +1777,6 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         self.assertIn("install -r", result.stderr)
         self.assertLess(time.monotonic() - started, 30)
 
-    def snapshot_name(
-        self,
-        gpu: str = "swiftshader_indirect",
-        schema: str = "2",
-        features: str = "",
-    ) -> str:
-        result = subprocess.run(
-            [
-                "python3",
-                str(self.scripts / "android-adb.py"),
-                "--snapshot-name",
-                str(self.avds / "test-qa.avd/config.ini"),
-                str(self.sdk),
-                gpu,
-                features,
-                schema,
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=15,
-        )
-        return result.stdout.strip()
-
     def test_android_setup_keeps_ownership_when_device_probe_fails(self) -> None:
         self.executable(self.sdk / "emulator/emulator", 'echo emulator >> "$EVENTS"\n')
         self.executable(self.scripts / "services.sh", 'echo services >> "$EVENTS"\n')
@@ -1642,9 +1789,22 @@ if [[ "$*" == *'emu avd snapshot save '* ]]; then mkdir -p "$ANDROID_AVD_HOME/te
         apk = self.root / "mobile/android/app/build/outputs/apk/debug/app-debug.apk"
         apk.parent.mkdir(parents=True)
         apk.touch()
-        for probe, expected_status in (("exit 7", 7), ("exec sleep 60", 124)):
+        for probe in ("exit 7", "exec sleep 60"):
             with self.subTest(probe=probe):
-                owned.touch()
+                emulator = subprocess.Popen(
+                    [
+                        "sh",
+                        "-c",
+                        'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done',
+                        "sh",
+                        "-avd",
+                        "test-qa",
+                    ],
+                    env=self.environment,
+                )
+                self.addCleanup(emulator.wait)
+                self.addCleanup(emulator.kill)
+                (state / "android-emulator-5556.pid").write_text(f"{emulator.pid}\n")
                 self.events.unlink(missing_ok=True)
                 self.executable(
                     self.sdk / "platform-tools/adb",
@@ -1658,13 +1818,18 @@ if [[ "$*" == *'getprop sys.boot_completed' ]]; then echo 1; fi
                 )
                 result = subprocess.run(
                     ["bash", str(self.scripts / "android-env.sh")],
-                    env={**self.environment, "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "0.2"},
+                    env={
+                        **self.environment,
+                        "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "0.2",
+                        "BAUKIT_QA_STOP_TIMEOUT_SECONDS": "0.5",
+                    },
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=5,
+                    timeout=15,
                 )
-                self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ownership state was kept", result.stderr)
                 self.assertEqual(self.events.read_text().splitlines(), ["services"])
                 self.assertTrue(owned.exists())
                 self.assertTrue(serial.exists())
@@ -1862,6 +2027,29 @@ class SeedCloneTest(unittest.TestCase):
             (Path(proc) / "42/environ").unlink()
             self.assertTrue(self.android_adb.avd_running(self.base, Path(proc)))
             (Path(proc) / "42/cmdline").unlink()
+            self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
+
+    def test_a_process_without_an_avd_home_uses_the_default_one(self) -> None:
+        default = Path("/home/dev/.android/avd/test-qa.avd")
+        with tempfile.TemporaryDirectory() as proc:
+            process = Path(proc) / "42"
+            process.mkdir()
+            (process / "cmdline").write_bytes(b"qemu\0-avd\0test-qa\0")
+            (process / "environ").write_bytes(b"HOME=/home/dev\0")
+            self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
+            self.assertTrue(self.android_adb.avd_running(default, Path(proc)))
+            for moved in (b"ANDROID_EMULATOR_HOME", b"ANDROID_SDK_HOME", b"ANDROID_USER_HOME"):
+                with self.subTest(moved=moved):
+                    (process / "environ").write_bytes(b"HOME=/home/dev\0" + moved + b"=/moved\0")
+                    self.assertTrue(self.android_adb.avd_running(self.base, Path(proc)))
+
+    def test_a_foreign_process_that_starts_a_program_does_not_run_the_avd(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as proc,
+            patch.object(self.android_adb, "process_avd_home", side_effect=[None, "/elsewhere"]),
+        ):
+            (Path(proc) / "42").mkdir()
+            (Path(proc) / "42/cmdline").write_bytes(b"qemu\0-avd\0test-qa\0")
             self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
 
 

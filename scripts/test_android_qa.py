@@ -1,10 +1,12 @@
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -15,7 +17,19 @@ HANG_WATCHDOG_SECONDS = 120
 FIRST_TEST_CONSOLE_PORT = 5600
 LAST_EMULATOR_CONSOLE_PORT = 5682
 PORTS_PER_EMULATOR = 2
-DEVICE_BROKER_PREFIXES = ("BAUKIT_QA_DEVICE_", "PRUEFSTAND_")
+CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
+CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
+
+REFUSED_SNAPSHOT = """
+echo "WARNING      | Failed to load snapshot '$snapshot'"
+echo "USER_INFO    | The emulator is starting from scratch. Reason: different AVD configuration"
+"""
+RUN_UNTIL_KILLED = """
+while [[ "$1" != -port ]]; do shift; done
+touch "$EVENTS.alive-$2"
+while [[ -e "$EVENTS.alive-$2" ]] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done
+"""
+HANG = 'while kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done'
 
 
 def port_in_use(port: int) -> bool:
@@ -24,6 +38,17 @@ def port_in_use(port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+def alive(pid: int) -> bool:
+    return Path(f"/proc/{pid}").exists()
+
+
+def listen_on(proc: Path, *ports: int) -> None:
+    """Lists listeners on 127.0.0.1:`ports` in a fake /proc."""
+    (proc / "net").mkdir()
+    rows = "".join(f"   0: 0100007F:{port:04X} 00000000:0000 0A\n" for port in ports)
+    (proc / "net/tcp").write_text(f"  sl  local_address rem_address   st\n{rows}")
 
 
 def free_console_ports(count: int, start: int = FIRST_TEST_CONSOLE_PORT) -> int:
@@ -80,6 +105,59 @@ def render(
     return source
 
 
+def process_running(pid):
+    state = run_process(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def end_process(pid):
+    os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + HANG_WATCHDOG_SECONDS
+    while process_running(pid):
+        assert time.monotonic() < deadline, f"process {pid} does not end"
+        time.sleep(0.01)
+
+
+def until_the_runner_ends():
+    """A program that sleeps while the process that starts it runs the tests."""
+    return f"import os, time\nwhile os.getppid() == {os.getpid()}: time.sleep(0.1)"
+
+
+def await_command_line(process):
+    """Popen returns while the exec still runs, and until its end /proc shows no arguments."""
+    command_line = Path(f"/proc/{process.pid}/cmdline")
+    deadline = time.monotonic() + 10
+    while not command_line.read_bytes() and time.monotonic() < deadline:
+        time.sleep(0.001)
+    return process
+
+
+def start_sleeper(test, *arguments, **options):
+    """A process that runs its own code by now: Python does not start in a deleted directory."""
+    program = f"print('up', flush=True)\n{until_the_runner_ends()}"
+    command = [sys.executable, "-c", program, *arguments]
+    process = start_process(command, stdout=subprocess.PIPE, text=True, **options)
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    with process.stdout as output:
+        test.assertEqual(output.readline(), "up\n")
+    return process
+
+
+def fake_emulator(test, avd, port):
+    """A process with the command line of an emulator, until the fake adb gets `emu kill`."""
+    alive = Path(f"{test.events}.alive-{port}")
+    alive.touch()
+    loop = 'while [ -e "$0" ] && kill -0 "$TEST_RUNNER_PID"; do sleep 0.05; done'
+    command = ["sh", "-c", loop, str(alive), "-avd", avd, "-port", str(port), "-x"]
+    emulator = start_process(command, env=test.environment)
+    test.addCleanup(emulator.wait)
+    test.addCleanup(emulator.kill)
+    return await_command_line(emulator)
+
+
 class AndroidQaTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -93,7 +171,10 @@ class AndroidQaTests(unittest.TestCase):
             "android-broker.sh",
             "services.sh",
             "android-adb.py",
+            "android-host-lock.py",
+            "android-session.py",
             "android-app-log.py",
+            "default-build-variant.py",
             "ios-app-crashes.py",
             "maestro-tags.py",
             "maestro-waits.py",
@@ -102,6 +183,7 @@ class AndroidQaTests(unittest.TestCase):
             (self.scripts / name).write_text(
                 render((TEMPLATES / "scripts/qa" / name).read_text(), True)
             )
+        (self.scripts / "android-emulator.sh").write_text('exec "$@"\n')
         self.state = self.mobile / ".qa"
         self.state.mkdir()
         self.sdk = self.root / "sdk"
@@ -113,17 +195,19 @@ class AndroidQaTests(unittest.TestCase):
             **{
                 name: value
                 for name, value in os.environ.items()
-                if not name.startswith(DEVICE_BROKER_PREFIXES)
+                if not name.startswith(CALLER_SETTING_PREFIXES) and name not in CALLER_SETTINGS
             },
             "PATH": f"{self.tools}:{os.environ['PATH']}",
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
             "ANDROID_AVD_HOME": str(self.root / "avd"),
             "EVENTS": str(self.events),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "ATTACHED": str(self.attached),
             "FOREIGN": str(self.root / "foreign"),
             "QA_STATE": str(self.state),
             "FAILURE": "",
+            "BAUKIT_QA_DEVICE_OWNER_PID": str(os.getpid()),
             "BAUKIT_QA_ADB_TIMEOUT_SECONDS": "10",
             "BAUKIT_QA_STOP_TIMEOUT_SECONDS": "0.5",
             "BAUKIT_QA_SKIP_BUILD": "1",
@@ -136,8 +220,6 @@ class AndroidQaTests(unittest.TestCase):
         }
         (self.root / "proc").mkdir()
         (self.root / "proc/loadavg").write_text("0.00 0.00 0.00 1/100 1\n")
-        self.environment.pop("BAUKIT_QA_RENDERER_THREADS", None)
-        self.environment.pop("BAUKIT_QA_APK_VARIANT", None)
         base_avd = self.root / "avd/test-qa.avd"
         base_avd.mkdir(parents=True)
         (base_avd / "config.ini").write_text("hw.device.name=pixel_6\nhw.ramSize=4096\n")
@@ -164,13 +246,15 @@ case "$*" in
     if [[ "$FAILURE" == foreign ]]; then echo other-product; else echo test-qa; fi ;;
   *'emu kill')
     [[ "$FAILURE" != kill ]] || exit 9
+    rm -f "$EVENTS.alive-${2#emulator-}"
     if [[ "$FAILURE" != disconnect ]]; then rm -f "$ATTACHED"; fi ;;
   *'shell am start '*)
     [[ "$FAILURE" != launch ]] || { echo 'Error: Activity class does not exist.'; exit 17; }
     [[ "$FAILURE" != launch-soft ]] || echo 'Error: Activity class does not exist.' ;;
   *' install -r '*) [[ "$FAILURE" != install ]] ||
     { echo 'Failure [INSTALL_FAILED_OLDER_SDK]'; exit 18; } ;;
-  *'getprop sys.boot_completed') if grep -q '^{' "$EVENTS"; then echo 1; fi ;;
+  *'getprop sys.boot_completed')
+    if [[ "$FAILURE" != not-booted ]] && grep -q '^{' "$EVENTS"; then echo 1; fi ;;
   *'logcat -v threadtime')
     if [[ -n "${DEVICE_LOG:-}" ]]; then cat "$DEVICE_LOG"
     else echo '01-01 10:00:00.000 690 730 I ActivityManager: Start proc 1:dev.baukit.test/u0a1'
@@ -186,6 +270,9 @@ case "$*" in
     if [[ -f "$ATTACHED" ]]; then echo device; else exit 1; fi ;;
   *'pidof com.android.systemui') echo 321 ;;
   *'shell pidof '*) echo 9999 ;;
+  *'dumpsys activity service com.android.systemui/.keyguard.KeyguardService')
+    [[ "$FAILURE" == systemui-stuck ]] ||
+      echo 'SERVICE com.android.systemui/.keyguard.KeyguardService 1 pid=321' ;;
   *'dumpsys window displays')
     focus='Window{1 u0 com.android.launcher3/.Launcher}'
     anr='Window{8dbc30a u0 Application Not Responding: com.android.systemui}'
@@ -206,8 +293,10 @@ case "$*" in
     fi ;;
   *'cmd wifi status') echo 'Wifi is enabled'; echo 'Wifi is not connected' ;;
   *'emu avd snapshot save '*)
+    [[ "$FAILURE" != snapshot-save ]] || { echo 'KO: Device does not support snapshots'; exit 0; }
     avd="$(cat "$EVENTS.avd-${2#emulator-}" 2>/dev/null || echo test-qa)"
-    mkdir -p "$ANDROID_AVD_HOME/$avd.avd/snapshots/${@: -1}" ;;
+    mkdir -p "$ANDROID_AVD_HOME/$avd.avd/snapshots/${@: -1}"
+    echo OK ;;
 esac
 exit 0
 """,
@@ -230,7 +319,8 @@ with Path(os.environ['EVENTS']).open('a') as output:
     threads = os.environ['LP_NUM_THREADS']
     output.write(json.dumps({'configuration': configuration, 'threads': threads}) + '\\n')
 RENDERER
-""",
+"""
+            + RUN_UNTIL_KILLED,
         )
 
     def executable(self, path, body):
@@ -242,11 +332,14 @@ RENDERER
         (self.state / "android-owned").touch()
         (self.state / "android-serial").write_text("emulator-5556\n")
         self.attached.touch()
+        self.emulator = fake_emulator(self, "test-qa", 5556)
+        (self.state / "android-emulator-5556.pid").write_text(f"{self.emulator.pid}\n")
 
     def run_script(self, name, action, **environment):
         return run_process(
             ["bash", str(self.scripts / name), action],
             env={**self.environment, **environment},
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=HANG_WATCHDOG_SECONDS,
@@ -256,9 +349,9 @@ RENDERER
     def test_failed_cleanup_retains_ownership_and_reports_failure(self):
         for failure, code in (
             ("devices", 7),
-            ("avd", 8),
-            ("foreign", 1),
-            ("kill", 9),
+            ("avd", 124),
+            ("foreign", 124),
+            ("kill", 124),
             ("disconnect", 124),
             ("compose", 10),
         ):
@@ -275,7 +368,7 @@ RENDERER
                     "disposable services stopped", result.stdout if failure == "compose" else ""
                 )
                 self.assertIn("down --volumes", self.events.read_text())
-                if failure in ("devices", "avd", "foreign"):
+                if failure in ("avd", "foreign"):
                     self.assertNotIn("emu kill", self.events.read_text())
 
     def test_missing_sdk_preserves_ownership(self):
@@ -288,6 +381,8 @@ RENDERER
     def test_stale_ownership_is_cleared_without_killing_a_device(self):
         self.owned()
         self.attached.unlink()
+        self.emulator.kill()
+        self.emulator.wait()
         result = self.run_script("android-env.sh", "stop")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.state / "android-owned").exists())
@@ -417,7 +512,7 @@ RENDERER
                 self.executable(
                     self.sdk / "emulator/emulator",
                     '{ flock 9; printf \'{"args": "%s"}\\n\' "$*" >> "$EVENTS"; } '
-                    '9>"$EVENTS.lock"\n',
+                    '9>"$EVENTS.lock"\n' + RUN_UNTIL_KILLED,
                 )
                 result = self.run_script("android-env.sh", "start")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -441,24 +536,14 @@ RENDERER
     def test_snapshot_settles_clears_logcat_and_replaces_stale_or_unfinished_snapshots(self):
         self.prepare_start()
         avd = self.root / "avd/test-qa.avd"
-        (avd / "snapshots/baukit-clean").mkdir(parents=True)
+        self.assertEqual(self.run_script("android-env.sh", "start").returncode, 0)
+        self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+        ready = next(avd.glob("*.ready"))
+        ready.unlink()
+        name = ready.stem
+        self.events.unlink()
+        (avd / "snapshots/baukit-clean").mkdir()
         (avd / "baukit-clean-000000000000.ready").touch()
-        name = run_process(
-            [
-                sys.executable,
-                str(self.scripts / "android-adb.py"),
-                "--snapshot-name",
-                str(avd / "config.ini"),
-                str(self.sdk),
-                "swiftshader_indirect",
-                "-Vulkan",
-                "2",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        (avd / "snapshots" / name).mkdir()
         (avd / "snapshots" / name / "partial").touch()
         result = self.run_script("android-env.sh", "start")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -482,6 +567,13 @@ RENDERER
         )
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
 
+    def test_a_refused_snapshot_save_fails_the_start_and_leaves_no_ready_mark(self):
+        self.prepare_start()
+        start = self.run_script("android-env.sh", "start", FAILURE="snapshot-save")
+        self.assertNotEqual(start.returncode, 0, start.stdout)
+        self.assertIn("KO: Device does not support snapshots", start.stderr)
+        self.assertEqual(list((self.root / "avd").glob("*/*.ready")), [])
+
     def crashing_emulator(self, crashes):
         self.executable(
             self.sdk / "emulator/emulator",
@@ -498,19 +590,168 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.crashing_emulator(1)
         result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
         self.assertEqual(result.returncode, 0, result.stderr)
-        relaunch = "emulator for emulator-5556 exited before boot; relaunching it once"
+        relaunch = "relaunching emulator-5556 once"
         self.assertIn(relaunch, result.stderr)
         self.assertEqual(Path(f"{self.events}.launches").read_text().strip(), "2")
         self.assertEqual((self.state / "android-serial").read_text(), "emulator-5556\n")
         self.assertIn("segfault 0", (self.state / "android-emulator.log.crashed").read_text())
+        self.assertIn("emulator-5556 exited with status 139 (SIGSEGV)", result.stderr)
+        self.assertIn("\nsegfault 0\n", result.stderr)
         self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+
+    def test_a_snapshot_that_the_emulator_refuses_is_replaced(self):
+        self.prepare_start()
+        self.executable(
+            self.sdk / "emulator/emulator",
+            f"""
+echo "$*" >> "$EVENTS.launches"
+if [[ " $* " == *" -snapshot "* && -e "$EVENTS.refuse" ]]; then
+  while [[ "$1" != -snapshot ]]; do shift; done
+  snapshot="$2"
+{REFUSED_SNAPSHOT}
+fi
+echo '{{}}' >> "$EVENTS"
+"""
+            + RUN_UNTIL_KILLED,
+        )
+        launches = Path(f"{self.events}.launches")
+
+        def start():
+            launches.unlink(missing_ok=True)
+            self.events.unlink(missing_ok=True)
+            result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = self.events.read_text().count("snapshot save")
+            self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+            return (
+                [" -snapshot " in line for line in launches.read_text().splitlines()],
+                saved,
+                result,
+            )
+
+        launched, saved, first = start()
+        self.assertEqual((launched, saved), ([False], 1))
+        self.assertIn("qa: booting cold, because there is no snapshot baukit-clean-", first.stdout)
+        Path(f"{self.events}.refuse").touch()
+        launched, saved, refused = start()
+        self.assertEqual((launched, saved), ([True], 1))
+        self.assertIn("(different AVD configuration) and booted from scratch", refused.stderr)
+        Path(f"{self.events}.refuse").unlink()
+        self.assertEqual(start()[:2], ([True], 0))
+
+    def test_a_system_ui_that_never_answers_fails_the_start(self):
+        self.prepare_start()
+        result = self.run_script(
+            "android-env.sh",
+            "start",
+            FAILURE="systemui-stuck",
+            BAUKIT_QA_ANDROID_EMULATORS="1",
+            BAUKIT_QA_IDLE_TIMEOUT_SECONDS="2",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the system UI of emulator-5556 was not ready after 2 s", result.stderr)
+
+    def test_more_shards_than_emulators_stop_the_start_before_the_boot(self):
+        self.prepare_start()
+        hooks = self.scripts / "local.sh"
+        hooks.write_text("qa_maestro_shards=(a.yaml b.yaml c.yaml)\n")
+        for environment in (
+            {"BAUKIT_QA_ANDROID_EMULATORS": "2"},
+            {
+                "BAUKIT_QA_ANDROID_EMULATORS": "3",
+                "BAUKIT_GATE_STEP": "android-boot",
+                "BAUKIT_GATE_EMULATOR_CORES_GRANTED": "4",
+            },
+        ):
+            with self.subTest(environment):
+                result = self.run_script("android-env.sh", "start", **environment)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "declares 3 Maestro shards, but only 2 Android emulators would start",
+                    result.stderr,
+                )
+                self.assertIn("BAUKIT_QA_ANDROID_EMULATORS=3", result.stderr)
+                self.assertIn("qa_maestro_flows hook", result.stderr)
+                self.assertNotIn(
+                    "emulator", self.events.read_text() if self.events.exists() else ""
+                )
+
+    def test_a_snapshot_that_kills_the_emulator_is_replaced(self):
+        self.prepare_start()
+        self.executable(
+            self.sdk / "emulator/emulator",
+            """
+echo "$*" >> "$EVENTS.launches"
+[[ " $* " != *" -snapshot "* || ! -e "$EVENTS.broken" ]] || exit 134
+printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
+"""
+            + RUN_UNTIL_KILLED,
+        )
+        launches = Path(f"{self.events}.launches")
+
+        def start():
+            launches.unlink(missing_ok=True)
+            self.events.unlink(missing_ok=True)
+            result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.run_script("android-env.sh", "stop").returncode, 0)
+            return [" -snapshot " in line for line in launches.read_text().splitlines()]
+
+        self.assertEqual(start(), [False])
+        self.assertEqual(start(), [True])
+        Path(f"{self.events}.broken").touch()
+        self.assertEqual(start(), [True, False])
+        Path(f"{self.events}.broken").unlink()
+        self.assertEqual(start(), [True])
+
+    def test_a_snapshot_emulator_that_dies_after_the_boot_loses_its_snapshot(self):
+        self.prepare_start()
+        self.executable(
+            self.sdk / "emulator/emulator",
+            """
+echo "$*" >> "$EVENTS.launches"
+printf '{"args": "%s"}\\n' "$*" >> "$EVENTS"
+"""
+            + RUN_UNTIL_KILLED,
+        )
+        launches = Path(f"{self.events}.launches")
+        starts_explained = []
+
+        def run(dies):
+            launches.unlink(missing_ok=True)
+            result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if dies:
+                pid = int((self.state / "android-emulator-5556.pid").read_text())
+                end_process(pid)
+            stop = self.run_script("android-env.sh", "stop")
+            self.assertEqual(stop.returncode, 0, stop.stderr)
+            self.assertEqual("ended by itself" in stop.stderr, dies)
+            starts_explained.append("because the emulator with snapshot" in result.stdout)
+            return " -snapshot " in launches.read_text()
+
+        self.assertFalse(run(dies=False))
+        self.assertTrue(run(dies=False))
+        self.assertTrue(run(dies=True))
+        self.assertFalse(run(dies=False))
+        self.assertEqual(starts_explained, [False, False, False, True])
+
+    def test_an_occupied_console_port_stops_the_start_before_the_emulator_launches(self):
+        self.prepare_start()
+        self.crashing_emulator(0)
+        listen_on(self.root / "proc", 5556)
+        result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("127.0.0.1:5556, the console port of emulator-5556", result.stderr)
+        self.assertIn("BAUKIT_QA_ANDROID_PORT", result.stderr)
+        self.assertFalse(Path(f"{self.events}.launches").exists())
 
     def test_an_emulator_that_exits_twice_before_boot_fails_the_start(self):
         self.prepare_start()
         self.crashing_emulator(2)
         result = self.run_script("android-env.sh", "start", BAUKIT_QA_ANDROID_EMULATORS="1")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stderr.count("relaunching it once"), 1)
+        self.assertEqual(result.stderr.count("relaunching emulator-5556 once"), 1)
         self.assertIn("Android emulator emulator-5556 did not boot", result.stderr)
         self.assertEqual(Path(f"{self.events}.launches").read_text().strip(), "2")
 
@@ -518,7 +759,7 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.prepare_start()
         self.executable(
             self.sdk / "emulator/emulator",
-            'echo launch >> "$EVENTS.launches"\nexec sleep 30\n',
+            'echo launch >> "$EVENTS.launches"\n' + HANG,
         )
         result = self.run_script(
             "android-env.sh",
@@ -643,31 +884,31 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         runs = sorted(
             event for event in self.events.read_text().splitlines() if event.startswith("maestro")
         )
-        self.assertEqual(len(runs), 2)
-        self.assertTrue(
-            runs[0].startswith(
-                "maestro --host localhost --port 5557 "
-                "--driver-host-port 7002 test --platform android "
-            ),
-            runs[0],
+        first = "maestro --host localhost --port 5557 --driver-host-port 7002 test "
+        second = "maestro --host localhost --port 5559 --driver-host-port 7003 test "
+        self.assertEqual(
+            [(run.partition("test ")[0] + "test ", run.rpartition(" ")[2]) for run in runs],
+            [
+                (first, ".maestro/a-first.yaml"),
+                (first, ".maestro/c-third.yaml"),
+                (second, ".maestro/b-second.yaml"),
+            ],
         )
-        self.assertTrue(runs[0].endswith(".maestro/a-first.yaml .maestro/c-third.yaml"), runs[0])
-        self.assertTrue(
-            runs[1].startswith(
-                "maestro --host localhost --port 5559 "
-                "--driver-host-port 7003 test --platform android "
-            ),
-            runs[1],
-        )
-        self.assertTrue(runs[1].endswith(".maestro/b-second.yaml"), runs[1])
         self.assertNotIn("--shard-split", "\n".join(runs))
         events = self.events.read_text()
         for serial in ("emulator-5556", "emulator-5558"):
             self.assertIn(f"adb -s {serial} shell dumpsys activity lastanr", events)
 
+    def test_a_failed_flow_of_a_sharded_run_does_not_stop_the_others(self):
+        result = self.sharded(
+            'echo "maestro ${*: -1}" >> "$EVENTS"\n[[ "${*: -1}" != *a-first.yaml ]] || exit 7\n'
+        )
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertIn("maestro .maestro/c-third.yaml", self.maestro_runs())
+
     def test_sharded_run_stops_when_an_emulator_dies(self):
         result = self.sharded(
-            'rm -f "$ATTACHED"\nsleep 5\necho finished >> "$EVENTS"\n',
+            'rm -f "$ATTACHED"\n' + HANG + '\necho finished >> "$EVENTS"\n',
             BAUKIT_QA_DETACH_GRACE_SECONDS="1",
         )
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -683,7 +924,7 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         result = self.sharded(
             'probes() { grep -c " get-state$" "$EVENTS" || true; }\n'
             'rm -f "$ATTACHED"\nbefore=$(probes)\n'
-            "until (( $(probes) >= before + 2 )); do sleep 0.05; done\n"
+            'until (( $(probes) >= before + 2 )); do kill -0 "$TEST_RUNNER_PID"; sleep 0.05; done\n'
             'touch "$ATTACHED"\nsleep 0.5\necho finished >> "$EVENTS"\n',
             BAUKIT_QA_DETACH_GRACE_SECONDS="30",
         )
@@ -782,7 +1023,7 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         result = self.sharded('echo "maestro $*" >> "$EVENTS"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("waiting for emulator-5700", result.stderr)
-        self.assertEqual(len(self.maestro_runs()), 2)
+        self.assertEqual(len(self.maestro_runs()), 3)
 
     def test_a_not_connected_failure_reports_the_transports_adb_lists(self):
         self.flows("a-first.yaml")
@@ -842,7 +1083,7 @@ echo "maestro ${{*: -1}}" >> "$EVENTS"
 debug="${{*: -2:1}}"
 [[ "${{*: -1}}" == .maestro/a-first.yaml ]] || exit 0
 echo "Launch app" && touch "$debug/screenshot-1.png"
-sleep 60 &
+{HANG} &
 echo $! > {child}
 wait
 """)
@@ -853,7 +1094,7 @@ wait
         self.assertIn("Launch app", result.stdout)
         debug = self.mobile / "maestro-debug"
         self.assertTrue((debug / "screenshot-1.png").exists())
-        self.assertIn("Launch app", (debug / "maestro-output.log").read_text())
+        self.assertIn("Launch app", (debug / "maestro-output-a-first.log").read_text())
         runs = [
             event for event in self.events.read_text().splitlines() if event.startswith("maestro")
         ]
@@ -891,9 +1132,9 @@ echo finished >> "$EVENTS"
         flows.mkdir()
         for name in ("a-first.yaml", "b-second.yaml"):
             (flows / name).write_text("appId: test\n")
-        result = self.run_watched("sleep 60\n")
+        result = self.run_watched(HANG)
         self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
-        self.assertIn("qa: shard-0 made no progress for 1 s", result.stderr)
+        self.assertIn("qa: a-first.yaml made no progress for 1 s", result.stderr)
 
     def flow_tree(self, tree):
         for name, body in tree.items():
@@ -912,7 +1153,7 @@ echo finished >> "$EVENTS"
         result = self.run_script("run-maestro.sh", "android")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "qa: extendedWaitUntil in .maestro/b-perf.yaml:7 may wait 600 s, so shard-1"
+            "qa: extendedWaitUntil in .maestro/b-perf.yaml:7 may wait 600 s, so b-perf.yaml"
             " gets a 660 s stall window instead of 300 s",
             result.stderr,
         )
@@ -1056,7 +1297,10 @@ echo finished >> "$EVENTS"
             self.tools / "make",
             r"""
 case "$*" in
-  *qa-android-down*) exit "${DOWN_STATUS:-0}" ;;
+  *qa-android-down*)
+    python3 -c 'import signal, sys; sys.exit(signal.getsignal(15) == signal.SIG_IGN)' || exit 5
+    exit "${DOWN_STATUS:-0}"
+    ;;
   *e2e-android-live*) exit "${FLOW_STATUS:-0}" ;;
 esac
 """,

@@ -878,16 +878,23 @@ async fn store_failures_during_lookup_or_touch_never_fall_through() {
             .with_target(false)
             .with_writer(move || writer.clone())
             .finish();
-        let error = verifier
-            .verify(&issued.secret)
-            .with_subscriber(subscriber)
-            .await
-            .expect_err("store unavailable");
-        assert!(matches!(error, VerificationError::Unavailable));
-        assert!(!format!("{error:?}: {error}").contains(&issued.secret));
+        let flood = async {
+            for _ in 0..20 {
+                let error = verifier
+                    .verify(&issued.secret)
+                    .await
+                    .expect_err("store unavailable");
+                assert!(matches!(error, VerificationError::Unavailable));
+                assert!(!format!("{error:?}: {error}").contains(&issued.secret));
+            }
+        };
+        flood.with_subscriber(subscriber).await;
         assert!(fallback.seen.lock().expect("seen lock").is_empty());
         let logs = String::from_utf8(output.lock().expect("capture lock").clone()).expect("logs");
-        assert!(logs.contains("ERROR API token store verification failed"));
+        let lines = logs
+            .matches("ERROR API token store verification failed")
+            .count();
+        assert_eq!(lines, 1, "{logs}");
         assert!(logs.contains("store_error_kind=\"internal\""));
         assert!(!logs.contains(&issued.secret));
         assert!(!logs.contains("database failure with private material"));

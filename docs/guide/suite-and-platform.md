@@ -94,7 +94,7 @@ The inbox stores a receipt per event to drop duplicates. Keep receipts for at le
 cargo run --manifest-path backend/Cargo.toml -p my-product-bin --bin purge
 ```
 
-When a user is erased, call `PostgresEntitlementCache::forget_in_transaction(subject, connection)` in the erasure transaction. With `--auth oidc` the generated `PostgresProfileErasure` does it for you. A late `entitlements.changed` can recreate the row, so filter events for unknown subjects before `EntitlementEventHandler` prepares them. A filter inside `PlatformEvents::handle` runs too late, because entitlement events bypass that handler. The [privacy guide](privacy.md) covers erasure.
+When a user is erased, call `PostgresEntitlementCache::forget_in_transaction(subject, connection)` in the erasure transaction. With `--auth oidc` the generated `PostgresProfileErasure` does it for you. Build the cache with `with_erasure_fence(erasures)`, as the generated `platform::compose` does. A late `entitlements.changed` for an erased subject then creates no row and counts as handled. The cache compares the event's suite subject, so return it from `ProductErasure::further_subjects` when it differs from the login subject. The [privacy guide](privacy.md) covers erasure.
 
 ## Verify tickets on the client
 

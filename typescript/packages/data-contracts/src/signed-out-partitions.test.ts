@@ -64,6 +64,20 @@ async function registered({ registry }: Device): Promise<readonly string[]> {
   return entries.map(({ subject }) => subject);
 }
 
+/** A phone whose registry stops taking changes once `failure` is set. */
+function phoneWithLateRegistry() {
+  const store = new InMemoryScopedPersistenceRegistryStore();
+  const late: { failure?: () => Promise<never> } = {};
+  const phone = device(
+    {},
+    {
+      read: () => store.read(),
+      write: (serialized) => late.failure?.() ?? store.write(serialized),
+    },
+  );
+  return { phone, late };
+}
+
 describe('listSignedOutPartitions', () => {
   it('reports unsent changes and unreadable partitions, without the active one', async () => {
     const phone = device();
@@ -157,6 +171,65 @@ describe('deleteSignedOutPartition', () => {
     expect(await beforeSignOut).toEqual({ status: 'active' });
     await signOut;
     expect(phone.erased).toEqual([]);
+  });
+});
+
+describe('a partition whose registry entry could not be removed', () => {
+  it('is deleted, says so and can be deleted again', async () => {
+    const { phone, late } = phoneWithLateRegistry();
+    await signInInTurn(phone, 'account-a', 'account-b');
+    const readOnly = new Error('read-only storage');
+    late.failure = () => Promise.reject(readOnly);
+
+    expect(await phone.lifecycle.deleteSignedOutPartition('account-a')).toEqual({
+      status: 'deleted',
+      entryError: readOnly,
+    });
+    expect(phone.erased).toEqual(['account-a']);
+    expect(await registered(phone)).toEqual(['account-a', 'account-b']);
+
+    delete late.failure;
+    expect(await phone.lifecycle.deleteSignedOutPartition('account-a')).toEqual({
+      status: 'deleted',
+    });
+    expect(await registered(phone)).toEqual(['account-b']);
+  });
+
+  it('is deleted when the registry never answers', async () => {
+    const { phone, late } = phoneWithLateRegistry();
+    await signInInTurn(phone, 'account-a', 'account-b');
+    late.failure = () => new Promise<never>(() => undefined);
+    vi.useFakeTimers();
+    try {
+      const result = phone.lifecycle.deleteSignedOutPartition('account-a');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await result).toEqual({
+        status: 'deleted',
+        entryError: expect.any(Error) as Error,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still rejects when the data itself could not be deleted', async () => {
+    const busy = new Error('busy');
+    const phone = device({ erase: () => Promise.reject(busy) });
+    await signInInTurn(phone, 'account-a', 'account-b');
+
+    await expect(phone.lifecycle.deleteSignedOutPartition('account-a')).rejects.toBe(busy);
+  });
+
+  it('is among the deleted ones of a purge', async () => {
+    const { phone, late } = phoneWithLateRegistry();
+    await signInInTurn(phone, 'account-a', 'account-b');
+    const readOnly = new Error('read-only storage');
+    late.failure = () => Promise.reject(readOnly);
+
+    const result = await phone.lifecycle.purgeSignedOutPartitions({ unusedForMs: 0 });
+
+    expect(result.deleted).toMatchObject([{ subject: 'account-a', entryError: readOnly }]);
+    expect(result.kept).toEqual([]);
   });
 });
 

@@ -4,6 +4,24 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Fixed
+
+- The Keycloak fixture runs Keycloak 26.8.4.
+- `assert_job_store_conformance` checks that `record_failure` refuses a retryable failure of a job with a cancellation request. A `JobStore` of your own that puts such a job back to pending now fails it.
+- The Redis Sentinel fixture publishes every node on the host and announces it on `127.0.0.1`, so it works with a rootless Docker daemon.
+- Fixtures with stable host ports, among them Redis Sentinel, take other ports when the Docker daemon refuses one as already in use. A rootless daemon can hold a port that looks free on the host.
+- `reserve_host_port` keeps its port reserved until the test process exits. While a test had stopped its container, another test on the same host could get the same port, and the restart failed with "port is already allocated".
+- Dropping a `PostgresTestDatabase` inside a Tokio runtime no longer blocks the runtime's thread. A background task that was still logging in to PostgreSQL could not finish, `DROP DATABASE` waited for it, and every test on the same server stalled for up to 30 s. The database is now gone when the runtime has shut down. Await `drop_database()` to have it gone earlier.
+- A `PostgresTestDatabase` that cannot drop its database logs an error.
+- The Keycloak fixture waits 300 s instead of 180 s for the server, which starts slowly on a busy host.
+
+### Added
+
+- `check_entitlement_cache_conformance` (feature `platform-conformance`) checks which hub answer wins in an `EntitlementCache`.
+- `start_with_stable_ports` starts a container on host ports that the Docker daemon accepted.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

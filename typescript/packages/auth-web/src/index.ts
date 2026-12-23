@@ -1,9 +1,4 @@
-export {
-  BROWSER_SESSION_HEADER,
-  BROWSER_SESSION_PATH,
-  BrowserSessionClient,
-  type BrowserSessionClientConfig,
-} from './browser-session-client.js';
+export { BrowserSessionClient, type BrowserSessionClientConfig } from './browser-session-client.js';
 export type {
   AccountHint,
   BrowserSessionEnvironment,
@@ -28,9 +23,12 @@ export {
 } from './oidc-client.js';
 export { OidcError, safeAuthErrorMessage, type OidcErrorCode } from './oidc-errors.js';
 export { buildAuthorizationUrl, normalizeIssuer } from './oidc-helpers.js';
+export { BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH } from './session-backend.js';
 export type {
   ClearSessionOptions,
+  ErasedProfile,
   LogoutOptions,
+  SessionAccount,
   SessionExpiredEvent,
   SessionExpiredListener,
   SessionExpiredReason,

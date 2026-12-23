@@ -37,6 +37,10 @@ impl<H: JobHandler> JobHandler for OutboundJob<H> {
         self.inner.job_types()
     }
 
+    fn finishes_despite_cancellation(&self, job_type: &str) -> bool {
+        self.inner.finishes_despite_cancellation(job_type)
+    }
+
     async fn handle(
         &self,
         job: &ClaimedJob,

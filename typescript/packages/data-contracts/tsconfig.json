@@ -10,6 +10,9 @@
   "exclude": ["dist", "src/**/*.test.ts", "src/**/*.test.tsx"],
   "references": [
     {
+      "path": "../api-runtime"
+    },
+    {
       "path": "../async"
     }
   ]

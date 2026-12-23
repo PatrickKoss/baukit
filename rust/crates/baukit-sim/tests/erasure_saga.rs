@@ -1,15 +1,16 @@
 //! ErasureSaga simulation on the production code: `ErasureService` and `IdentityDeletionHandler`
 //! on `MemoryErasureStore` and `MemoryJobStore`, with time from `SimClock`. Two erase requests, a
 //! user who logs in and writes, three identity workers and an operator who requeues a failed
-//! identity job take steps in a seeded order. They
+//! identity job or cancels an active one take steps in a seeded order. They
 //! crash at every stop, requests replay used keys and race each other, the identity provider
 //! fails, and the clock jumps past leases and timeouts.
 //!
 //! [`Scope::Model`] keeps to steps `models/ErasureSaga/ErasureSaga.tla` has, and its traces are
-//! checked against the model. [`Scope::Beyond`] adds what the model has no step for: a second
-//! erasure after the account is onboarded again, a crash between a permanent rejection and the
-//! job's failure, answers lost after the provider deleted the account, deferred attempts, and a worker
-//! that does not notice its lost lease. `support/erasure_saga/ledger.rs` holds the invariants.
+//! checked against the model. [`Scope::Beyond`] adds what the model has no step for, or what would
+//! change the golden seeds: a cancelled identity job, a second erasure after the account is onboarded again, a crash between a
+//! permanent rejection and the job's failure, answers lost after the provider deleted the account,
+//! deferred attempts, and a worker that does not notice its lost lease.
+//! `support/erasure_saga/ledger.rs` holds the invariants.
 
 use crate::erasure_saga_support as support;
 
@@ -62,6 +63,7 @@ const UNNOTICED_PERCENT: u64 = 40;
 const UNSETTLED_PERCENT: u64 = 40;
 const LOST_ANSWER_PERCENT: u64 = 50;
 const REQUEUE_PERCENT: u64 = 50;
+const CANCEL_PERCENT: u64 = 20;
 const FOLLOW_UP_PERCENT: u64 = 50;
 const DEFAULT_SEEDS: u64 = 200;
 
@@ -562,7 +564,10 @@ impl ErasureSagaSim {
         context: &mut SimContext,
     ) -> Result<(), Violation> {
         let now = context.clock().now();
-        let owned = self.jobs().owns_lease(&attempt.lease, now);
+        let owned = self
+            .jobs()
+            .owns_lease_despite_cancellation(&attempt.lease, now);
+        let cancelled = owned && !self.jobs().owns_lease(&attempt.lease, now);
         if self.beyond(UNNOTICED_PERCENT, context) {
             if !owned {
                 self.reached(Reached::UnnoticedLeaseLoss);
@@ -596,6 +601,9 @@ impl ErasureSagaSim {
                     format!("the handler succeeded on {reply:?}, lease owned: {owned}")
                 })?;
                 self.reached(Reached::WorkerCompleted);
+                if cancelled {
+                    self.reached(Reached::CompletedDespiteCancellation);
+                }
             }
             Err(error) => {
                 if owned && deleted && was_failed {
@@ -631,10 +639,11 @@ impl ErasureSagaSim {
                 .ok()
                 .and_then(|delay| now.checked_add(delay).ok())
                 .ok_or_else(|| Violation::new("the deferral overflows the clock"))?;
-            jobs.release(lease, run_after, ReleaseReason::Deferred, now)
+            let released = jobs
+                .release(lease, run_after, ReleaseReason::Deferred, now)
                 .await
                 .map_err(|error| failed("release", &error))?;
-            return Ok(());
+            return support::cancel_if_refused(jobs, lease, released, now).await;
         }
         let retryable = error.is_retryable();
         let disposition = jobs
@@ -644,12 +653,15 @@ impl ErasureSagaSim {
         if retryable && disposition == Some(baukit_jobs::FailureDisposition::Failed) {
             self.reached(Reached::AttemptsExhausted);
         }
-        Ok(())
+        support::cancel_if_refused(jobs, lease, disposition, now).await
     }
 
     /// An operator requeues the failed identity job. Half the time the cause is repaired and the
     /// operator follows the job to its end.
     async fn operator_step(&mut self, context: &mut SimContext) -> Result<(), Violation> {
+        if self.scope == Scope::Beyond && context.chance(CANCEL_PERCENT) {
+            return self.cancel(context.clock().now()).await;
+        }
         let failed_job = self
             .ledger
             .latest()
@@ -685,6 +697,33 @@ impl ErasureSagaSim {
         context.record(&record)?;
         if !alone && context.chance(FOLLOW_UP_PERCENT) {
             return self.follow_requeue(context).await;
+        }
+        Ok(())
+    }
+
+    /// Cancels the job of the latest operation. The checks after the step expect a failed operation
+    /// for a job that was pending, and never a pending operation without a job to finish it.
+    async fn cancel(&self, now: Timestamp) -> Result<(), Violation> {
+        let Some(job) = self
+            .ledger
+            .latest()
+            .and_then(|operation| self.job(operation))
+        else {
+            return Ok(());
+        };
+        let accepted = self
+            .jobs()
+            .request_cancellation(job.id, now)
+            .await
+            .map_err(|error| failed("cancel", &error))?;
+        let active = matches!(job.status, JobStatus::Pending | JobStatus::Running);
+        ensure(accepted == active, || {
+            format!("cancelling a {:?} job returned {accepted}", job.status)
+        })?;
+        match job.status {
+            JobStatus::Pending => self.reached(Reached::CancelledPending),
+            JobStatus::Running => self.reached(Reached::CancelledRunning),
+            JobStatus::Succeeded | JobStatus::Failed | JobStatus::Cancelled => {}
         }
         Ok(())
     }
@@ -731,7 +770,6 @@ impl ErasureSagaSim {
             };
             let state = self.state(operation).await?;
             let job = self.job(operation).map(|job| job.status);
-            let job_exists = job.is_some();
             let (failed, job_failed) = (
                 state == ErasureState::Failed,
                 job == Some(JobStatus::Failed),
@@ -741,7 +779,7 @@ impl ErasureSagaSim {
                 format!("operation {index} is {state:?} while its job is {job:?}")
             })?;
             self.ledger
-                .observe(index, state, self.account_exists, job_exists)?;
+                .observe(index, state, self.account_exists, job)?;
         }
         Ok(())
     }

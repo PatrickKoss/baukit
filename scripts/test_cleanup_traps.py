@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from process_runner import run_process, start_process
 
@@ -27,6 +28,16 @@ FAKE_DOCKER = f"""#!/bin/sh
 case "$*" in
   *" down "*) exit {CLEANUP_FAILED} ;;
   *" up "* | *" exec "*) exit {COMMAND_FAILED} ;;
+esac
+"""
+THEME_DOCKER = """#!/bin/sh
+case "$1" in
+  inspect) printf '[{"Mounts":[{"Destination":"/opt/keycloak/themes","RW":false}]}]\\n' ;;
+  compose)
+    case "$*" in
+      *" port "*) printf '127.0.0.1:32001\\n' ;;
+    esac
+    ;;
 esac
 """
 FAKE_CARGO = f"""#!/bin/sh
@@ -75,19 +86,7 @@ class CleanupTrapTest(unittest.TestCase):
 
     def test_the_keycloak_theme_test_runs_in_a_background_process_group_with_a_tty(self) -> None:
         copy = shutil.copy(THEME_TEST, self.root / "scripts")
-        self.program(
-            self.programs / "docker",
-            """#!/bin/sh
-case "$1" in
-  inspect) printf '[{"Mounts":[{"Destination":"/opt/keycloak/themes","RW":false}]}]\\n' ;;
-  compose)
-    case "$*" in
-      *" port "*) printf '127.0.0.1:32001\\n' ;;
-    esac
-    ;;
-esac
-""",
-        )
+        self.program(self.programs / "docker", THEME_DOCKER)
         self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
         master_fd, slave_fd = pty.openpty()
         self.addCleanup(os.close, master_fd)
@@ -134,8 +133,26 @@ raise SystemExit(proc.returncode)
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("PASS Keycloak 26.7.5 browser suite", run.stdout)
-        self.assertIn("PASS Keycloak 26.8.2 browser suite", run.stdout)
+        self.assertIn("PASS Keycloak 26.8.4 browser suite", run.stdout)
         self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
+
+    def test_the_keycloak_theme_test_starts_its_browser_through_the_named_runner(self) -> None:
+        self.program(self.programs / "docker", THEME_DOCKER)
+        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
+        runner = self.programs / "runner"
+        calls = self.root / "calls"
+        self.program(runner, f'#!/bin/sh\necho "$KEYCLOAK_BASE_URL $*" >> "{calls}"\n')
+        with mock.patch.dict(os.environ, KEYCLOAK_BROWSER_RUNNER=""):
+            self.assertEqual(self.run_script("sh", THEME_TEST).returncode, 0)
+        self.assertFalse(calls.exists())
+        with mock.patch.dict(os.environ, KEYCLOAK_BROWSER_RUNNER=str(runner)):
+            run = self.run_script("sh", THEME_TEST)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        browser = "--port 32001 -- node scripts/keycloak-theme.browser.mjs"
+        self.assertEqual(
+            calls.read_text().splitlines(),
+            [f"http://127.0.0.1:32001 {browser}"] * KEYCLOAK_VERSION_COUNT,
+        )
 
     def test_the_keycloak_theme_test_kills_child_process_groups_on_sigterm(self) -> None:
         copy = shutil.copy(THEME_TEST, self.root / "scripts")
@@ -200,6 +217,7 @@ esac
 
     def test_the_contract_fuzz_run_reports_the_first_failure_and_the_stack_it_left(self) -> None:
         self.program(self.root / "cli/target/debug/baukit", "#!/bin/sh\n")
+        shutil.copy(ROOT / "scripts/own-session.sh", self.root / "scripts")
         run = self.run_script("sh", FUZZ)
         self.assertEqual(run.returncode, COMMAND_FAILED, run.stderr)
         self.assertIn("was not removed", run.stderr)

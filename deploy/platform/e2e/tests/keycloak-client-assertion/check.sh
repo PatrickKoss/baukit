@@ -9,20 +9,31 @@ suite_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 issuer=http://keycloak.keycloak.svc.cluster.local:8080/realms/e2e
 port_forward_seconds=30
 work=$(mktemp -d)
-forwards=()
 
-cleanup() {
-  local pid
-  for pid in "${forwards[@]}"; do kill "$pid" 2>/dev/null || true; done
+clean_up() {
+  trap '' HUP INT TERM
+  local running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || {
+    kill "${running[@]}" 2>/dev/null || true
+    wait "${running[@]}" 2>/dev/null || true
+  }
   rm -rf -- "$work"
 }
-trap cleanup EXIT
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 # Usage: forward NAMESPACE TARGET PORT. Sets $forwarded_url.
 forward() {
-  local log=$work/forward-${#forwards[@]}.log port='' deadline
+  local log=$work/forward-$3.log port='' deadline
   kubectl -n "$1" port-forward "$2" ":$3" >"$log" 2>&1 &
-  forwards+=("$!")
   deadline=$((SECONDS + port_forward_seconds))
   until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -n 1) && [[ -n $port ]]; do
     if ((SECONDS >= deadline)); then

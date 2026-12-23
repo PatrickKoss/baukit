@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import re
@@ -50,7 +51,7 @@ printf 'corepack %s\n' "$*" >> "$EVENTS"
 case "$*" in
   *"expo prebuild"*) mkdir -p "$3/ios/Conformance.xcworkspace" ;;
   *"expo start"*)
-    sleep 600 &
+    while kill -0 "$TEST_RUNNER_PID"; do sleep 0.1; done &
     echo "$!" > "$STATE/metro"
     wait
     ;;
@@ -183,6 +184,7 @@ class ExpoIosTestCase(unittest.TestCase):
             "HOME": str(self.root),
             "EVENTS": str(self.events),
             "STATE": str(self.state),
+            "TEST_RUNNER_PID": str(os.getpid()),
             "BAUKIT_IOS_RESULT_SECONDS": "2",
         }
 
@@ -753,6 +755,8 @@ class TemplateBuildIosTest(unittest.TestCase):
         self.events = self.root / "events"
         self.events.touch()
         self.render_script()
+        for name in ("default-build-variant.py", "build-dependencies.sh", "android-host-lock.py"):
+            shutil.copy(TEMPLATES / "scripts/qa" / name, self.scripts)
         self.tool("uname", '[[ "$1" == -m ]] && echo arm64 || echo Darwin')
         self.tool("corepack", "exit 0")
         self.tool("node", 'printf "node %s\\n" "$*" >> "$EVENTS"')
@@ -788,7 +792,15 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
-mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
+app="$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
+mkdir -p "$app"
+if [[ -n "${SKIP_BUILD_PHASE:-}" ]]; then exit 0; fi
+[[ "$config" != Debug ]] || SKIP_BUNDLING=1
+if [[ -f "$PWD/ios/.xcode.env.updates" ]]; then . "$PWD/ios/.xcode.env.updates"; fi
+if [[ -n "${SKIP_BUNDLING:-}" ]]; then exit 0; fi
+if [[ "$config" == Debug && -z "${FORCE_BUNDLING:-}" ]]; then exit 0; fi
+printf 'bundle %s\n' "${EXTRA_PACKAGER_ARGS:-}" >> "$EVENTS"
+touch "$app/main.jsbundle"
 """,
         )
         expo_bin = self.mobile / "node_modules/.bin/expo"
@@ -863,6 +875,32 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
             f"{self.mobile}/ios-build/Build/Products/Debug-iphonesimulator/SampleApp.app",
         )
 
+    def test_debug_app_embeds_a_production_bundle(self) -> None:
+        for attempt in ("fresh prebuild", "reused prebuild"):
+            with self.subTest(attempt):
+                self.events.write_text("", encoding="utf-8")
+                result = self.run_build(BAUKIT_NO_CCACHE="1")
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                events = self.events.read_text(encoding="utf-8")
+                self.assertIn("bundle --dev false --minify false\n", events)
+
+    def test_release_after_debug_leaves_the_bundle_arguments_to_react_native(self) -> None:
+        self.assertEqual(self.run_build(BAUKIT_NO_CCACHE="1").returncode, 0)
+        self.events.write_text("", encoding="utf-8")
+
+        result = self.run_build(BAUKIT_QA_IOS_CONFIGURATION="Release", BAUKIT_NO_CCACHE="1")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("bundle \n", self.events.read_text(encoding="utf-8"))
+
+    def test_build_without_an_embedded_bundle_fails(self) -> None:
+        result = self.run_build(BAUKIT_NO_CCACHE="1", SKIP_BUILD_PHASE="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("main.jsbundle", result.stderr)
+        self.assertFalse((self.mobile / ".qa/ios-app").exists())
+
     def test_release_override_builds_release_without_force_bundling(self) -> None:
         result = self.run_build(BAUKIT_QA_IOS_CONFIGURATION="Release", BAUKIT_NO_CCACHE="1")
 
@@ -883,6 +921,25 @@ mkdir -p "$derived/Build/Products/${config}-iphonesimulator/SampleApp.app"
             app_path,
             f"{self.mobile}/ios-build/Build/Products/Release-iphonesimulator/SampleApp.app",
         )
+
+    def built_configuration(self, **extra: str) -> str:
+        result = self.run_build(BAUKIT_NO_CCACHE="1", **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        app = Path((self.mobile / ".qa/ios-app").read_text(encoding="utf-8").strip())
+        self.assertTrue((app / "main.jsbundle").is_file())
+        return app.parent.name.removesuffix("-iphonesimulator")
+
+    def test_an_app_with_expo_dev_client_builds_release_unless_told_otherwise(self) -> None:
+        manifest = self.mobile / "package.json"
+        for field in ("dependencies", "devDependencies"):
+            with self.subTest(field=field):
+                manifest.write_text(
+                    json.dumps({field: {"expo-dev-client": "57.0.0"}}), encoding="utf-8"
+                )
+                self.assertEqual(self.built_configuration(), "Release")
+        self.assertEqual(self.built_configuration(BAUKIT_QA_IOS_CONFIGURATION="Debug"), "Debug")
+        manifest.write_text('{"dependencies": {"expo": "57.0.0"}}', encoding="utf-8")
+        self.assertEqual(self.built_configuration(), "Debug")
 
     def test_invalid_configuration_fails_with_exit_2(self) -> None:
         result = self.run_build(BAUKIT_QA_IOS_CONFIGURATION="Staging")

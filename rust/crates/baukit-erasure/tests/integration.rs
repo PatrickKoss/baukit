@@ -13,8 +13,10 @@ mod adapter_vs_fake;
 #[cfg(feature = "api-providers")]
 mod api_providers;
 mod audit;
+mod cancelled_job;
 mod cassette_erasure;
 mod configuration;
+mod credential_refresh;
 mod fenced_writes;
 mod further_subjects;
 mod key_rotation;
@@ -22,8 +24,10 @@ mod key_rotation;
 mod keycloak;
 #[cfg(feature = "keycloak")]
 mod keycloak_http;
+mod lent_transaction;
 mod metrics_registration;
 mod operator_requeue;
 mod postgres;
 mod postgres_inline_timeout;
 mod postgres_protocol_events;
+mod write_scopes;

@@ -11,6 +11,7 @@ Promise helpers for web, React Native and Node. The main entry has no dependenci
 | `ignoreFailure(promise, reason)` | `promise.catch(() => undefined)`                                           |
 | `retryableOnce(load)`            | `this.loading ??= load()`, which returns a failed load to every later call |
 | `createCallQueue()`              | a `previous.then(next)` chain, which stops at the first failed call        |
+| `withTimeLimit(work, ms)`        | a `Promise.race` that leaves its timer running                             |
 
 ```ts
 import { ignoreFailure, retryableOnce, runInBackground } from '@baukit/async';
@@ -31,6 +32,9 @@ forgets the current load, for example after a sign-out.
 `createCallQueue()` returns a function that runs each call after all earlier ones have settled, and
 resolves or rejects with that call's own result.
 
+`withTimeLimit` rejects when the time passes. It does not cancel the work and drops its late result, so
+the work can still take effect. Pass an `AbortSignal` to work that can stop.
+
 `ignoreFailure` resolves to the value, or to `undefined` after a failure. It drops the failure
 unless you pass your telemetry client once at startup:
 
@@ -43,6 +47,20 @@ reportIgnoredFailures(telemetry);
 `telemetry` is the client from `@baukit/telemetry-web` or `@baukit/telemetry-native`. Reports go out
 only during a debug session, with `reason` as the component name. They count towards
 `maxReportsPerMinute`. Write `reason` as a fixed text without user data.
+
+## Device network state
+
+`trackNetworkConnectivity(Network, onReconnect)` follows `expo-network`, because `navigator.onLine` is
+undefined on React Native. `@baukit/api-runtime` exports it too, and `@baukit/sync-client/expo` uses it.
+
+- `isOffline()` is true only while the device reports `isConnected: false`. An unknown state, also
+  before the first answer, is not offline.
+- `isInternetReachable` says nothing about your own server. On Android it is false whenever the system
+  cannot reach its own probe hosts, for example on a network that blocks them or a local network without
+  internet. Never use it to stop or delay a request, or to tell the user that the device is offline.
+- `onReconnect` runs when the connection comes back, and when internet access comes back on an open
+  connection, for example after the login page of a hotel network. The second case runs it at most once
+  per 30 seconds. A return within that time is reported at its end if internet access is still there.
 
 ## React
 

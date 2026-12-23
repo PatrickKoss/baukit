@@ -175,6 +175,8 @@ pub struct ProtectedResourceMetadata {
     pub resource: String,
     pub authorization_servers: Vec<String>,
     pub bearer_methods_supported: Vec<String>,
+    /// Left out of the document when empty, as RFC 9728 section 3.2 requires.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
 }
 

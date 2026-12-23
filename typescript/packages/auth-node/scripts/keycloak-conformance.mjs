@@ -12,7 +12,7 @@ import { DeviceFlowClient } from '../dist/index.js';
 import { keycloakStack, signInWithKeycloak } from '../dist/keycloak-testing.js';
 
 const KEYCLOAK_IMAGE =
-  'quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0';
+  'quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17';
 const REALM = 'baukit-auth-node-conformance';
 const CLIENT_ID = 'baukit-auth-node-conformance';
 const USERNAME = 'conformance-user';
@@ -35,7 +35,7 @@ const externalBaseUrl = process.env['BAUKIT_KEYCLOAK_URL']?.trim().replace(/\/$/
 const adminUsername = process.env['BAUKIT_KEYCLOAK_ADMIN'] ?? 'admin';
 const adminPassword = process.env['BAUKIT_KEYCLOAK_ADMIN_PASSWORD'] ?? 'admin';
 const ownsContainer = externalBaseUrl === undefined || externalBaseUrl === '';
-const containerName = `baukit-auth-node-keycloak-${String(process.pid)}`;
+const containerName = `baukit-auth-node-keycloak-${String(process.pid)}-${randomBytes(4).toString('hex')}`;
 const temporaryDirectory = await mkdtemp(join(tmpdir(), 'baukit-auth-node-keycloak-'));
 let browser;
 let activeBaseUrl;

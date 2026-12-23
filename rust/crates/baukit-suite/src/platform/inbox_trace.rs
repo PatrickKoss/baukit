@@ -17,8 +17,11 @@
 //! The model's worker `w` is the delivery attempt: the receiver copies
 //! `x-suite-delivery-id` into the event, and a request without one gets a
 //! fresh id. A request killed with its process leaves its worker in flight,
-//! which the model allows. A trace write that fails is logged and drops the
-//! rest of that request's lines; it never fails the request.
+//! which the model allows. A trace write that fails drops the rest of that
+//! request's lines and never fails the request. When the step it describes took
+//! place, `baukit_trace::report_lost_events` says so. A step whose transaction
+//! is broken did not take place, so its missing line is only logged. So is a
+//! missing `Cancel`, which leaves its worker in flight too.
 
 /// The SuiteInbox trace output of one inbox. [`super::PostgresPlatformInbox::new`]
 /// reads it from the environment; [`super::PostgresPlatformInbox::with_trace`]
@@ -138,8 +141,12 @@ pub(crate) mod imp {
 pub(crate) mod imp {
     use std::sync::Arc;
 
-    use baukit_trace::{SelectedTraceSink, TraceRecord, TraceRun, database::DatabaseTrace};
-    use sqlx::{Acquire as _, PgConnection, PgPool};
+    use baukit_core::savepoint::{Savepoint, require_open_transaction};
+    use baukit_trace::{
+        SelectedTraceSink, TraceError, TraceRecord, TraceRun, database::DatabaseTrace,
+        report_lost_events,
+    };
+    use sqlx::{PgConnection, PgPool};
     use tracing::Instrument as _;
 
     use super::super::{PlatformError, PlatformEvent};
@@ -180,11 +187,10 @@ pub(crate) mod imp {
         /// trace is off or its table cannot be created.
         pub(crate) async fn request(&self, pool: &PgPool, event: &PlatformEvent) -> Request {
             let Some(trace) = self.0.as_ref() else {
-                return Request::untraced();
+                return Request::untraced(None);
             };
             if let Err(error) = trace.prepare(pool).await {
-                tracing::warn!(%error, message = "suite inbox trace table unavailable");
-                return Request::untraced();
+                return Request::untraced(Some(error));
             }
             let worker = event
                 .trace_delivery()
@@ -194,11 +200,12 @@ pub(crate) mod imp {
                 pool: Some(pool.clone()),
                 worker,
                 in_flight: true,
+                unprepared: None,
             }
         }
 
         /// Takes the inbox lock exclusively for a purge. `false` when the lock
-        /// failed and the purge must not log lines.
+        /// failed, which ends the purge transaction, so nothing is purged.
         pub(crate) async fn lock_exclusive(&self, conn: &mut PgConnection) -> bool {
             if self.0.is_none() {
                 return true;
@@ -219,7 +226,7 @@ pub(crate) mod imp {
             };
             let record = TraceRecord::new(MODEL, "inbox", "Purge").arg("e", event_id);
             if let Err(error) = record_in_savepoint(trace, conn, &record).await {
-                tracing::warn!(%error, message = "suite inbox purge line lost");
+                report_lost_step(conn, "Purge", &error).await;
             }
         }
     }
@@ -231,15 +238,18 @@ pub(crate) mod imp {
         pool: Option<PgPool>,
         worker: String,
         in_flight: bool,
+        /// Why the trace table could not be created.
+        unprepared: Option<TraceError>,
     }
 
     impl Request {
-        fn untraced() -> Self {
+        const fn untraced(unprepared: Option<TraceError>) -> Self {
             Self {
                 trace: None,
                 pool: None,
                 worker: String::new(),
                 in_flight: false,
+                unprepared,
             }
         }
 
@@ -249,10 +259,15 @@ pub(crate) mod imp {
 
         /// Stops logging this request after a lost line, so the trace keeps
         /// what was written and the worker stays in flight.
-        fn lose(&mut self, error: impl std::fmt::Display) {
-            tracing::warn!(%error, worker = %self.worker, message = "suite inbox trace line lost");
+        fn stop(&mut self) {
             self.trace = None;
             self.in_flight = false;
+        }
+
+        /// The receipt read succeeded without its line.
+        fn lost_pre_read(&mut self, error: impl std::fmt::Display) {
+            report_lost_events(format_args!("SuiteInbox PreRead: {error}"));
+            self.stop();
         }
 
         fn record(&self, event: &str) -> TraceRecord {
@@ -269,10 +284,14 @@ pub(crate) mod imp {
             body_hash: &[u8],
         ) -> Result<Option<Vec<u8>>, sqlx::Error> {
             let Some(trace) = self.trace.clone() else {
-                return sqlx::query_scalar(sql)
+                let previous = sqlx::query_scalar(sql)
                     .bind(event_id)
                     .fetch_optional(pool)
-                    .await;
+                    .await?;
+                if let Some(error) = self.unprepared.take() {
+                    self.lost_pre_read(error);
+                }
+                return Ok(previous);
             };
             let mut tx = pool.begin().await?;
             sqlx::query(SHARED_LOCK_SQL).execute(&mut *tx).await?;
@@ -283,12 +302,12 @@ pub(crate) mod imp {
             let outcome = pre_read_outcome(previous.as_deref(), body_hash);
             let record = self.record("PreRead").state("outcome", outcome);
             if let Err(error) = trace.record_next(&mut tx, &record).await {
-                self.lose(error);
+                self.lost_pre_read(error);
                 return Ok(previous);
             }
             self.in_flight = false;
             if let Err(error) = tx.commit().await {
-                self.lose(error);
+                self.lost_pre_read(error);
                 return Ok(previous);
             }
             self.in_flight = outcome == "prepared";
@@ -296,13 +315,15 @@ pub(crate) mod imp {
         }
 
         /// Takes the inbox lock exclusively at the start of the receipt
-        /// transaction.
+        /// transaction. A failure ends that transaction, so no receipt lacks its
+        /// line, and the worker stays in flight.
         pub(crate) async fn lock(&mut self, conn: &mut PgConnection) {
             if self.trace.is_none() {
                 return;
             }
             if let Err(error) = sqlx::query(EXCLUSIVE_LOCK_SQL).execute(conn).await {
-                self.lose(error);
+                tracing::warn!(%error, worker = %self.worker, message = "suite inbox trace lock failed");
+                self.stop();
             }
         }
 
@@ -316,7 +337,8 @@ pub(crate) mod imp {
             self.in_flight = false;
             let record = self.record("Commit").state("outcome", outcome);
             if let Err(error) = record_in_savepoint(&trace, conn, &record).await {
-                self.lose(error);
+                report_lost_step(conn, "Commit", &error).await;
+                self.stop();
             }
         }
     }
@@ -330,7 +352,7 @@ pub(crate) mod imp {
                 return;
             };
             let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-                tracing::warn!(worker = %self.worker, message = "suite inbox cancel line lost");
+                tracing::warn!(worker = %self.worker, message = "suite inbox request ended with its process");
                 return;
             };
             let record = self.record("Cancel");
@@ -341,11 +363,21 @@ pub(crate) mod imp {
                         Err(error) => Err(error.into()),
                     };
                     if let Err(error) = result {
-                        tracing::warn!(%error, message = "suite inbox cancel line lost");
+                        tracing::warn!(%error, message = "suite inbox cancel was not logged");
                     }
                 }
                 .in_current_span(),
             );
+        }
+    }
+
+    /// `event` has no line. It is lost when the transaction can still commit the step.
+    async fn report_lost_step(conn: &mut PgConnection, event: &str, error: &TraceError) {
+        match require_open_transaction(conn).await {
+            Ok(()) => report_lost_events(format_args!("SuiteInbox {event}: {error}")),
+            Err(_) => {
+                tracing::warn!(%error, event, message = "suite inbox step failed with its line");
+            }
         }
     }
 
@@ -355,10 +387,139 @@ pub(crate) mod imp {
         trace: &DatabaseTrace,
         conn: &mut PgConnection,
         record: &TraceRecord,
-    ) -> Result<(), baukit_trace::TraceError> {
-        let mut savepoint = conn.begin().await?;
-        trace.record_next(&mut savepoint, record).await?;
-        savepoint.commit().await?;
-        Ok(())
+    ) -> Result<(), TraceError> {
+        let mut savepoint = Savepoint::open(conn).await?;
+        let recorded = trace.record_next(savepoint.connection(), record).await;
+        savepoint.close(recorded, Into::into).await
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use baukit_test::PostgresTestOptions;
+        use baukit_trace::{SelectedTraceSink, TraceRun};
+        use sqlx::PgPool;
+
+        use super::{Request, Tracer};
+        use crate::lost_events_output::{in_child, reported_by};
+
+        /// The transaction stays usable without `baukit_trace_events`, so both steps can commit.
+        #[tokio::test]
+        #[ignore = "requires Docker PostgreSQL"]
+        async fn a_step_that_can_commit_without_its_line_is_reported()
+        -> Result<(), Box<dyn std::error::Error>> {
+            if !in_child() {
+                let reported = reported_by(
+                    module_path!(),
+                    "a_step_that_can_commit_without_its_line_is_reported",
+                )?;
+                let events: Vec<_> = reported
+                    .iter()
+                    .filter_map(|reason| reason.split(':').next())
+                    .collect();
+                assert_eq!(
+                    events,
+                    [
+                        "SuiteInbox Purge",
+                        "SuiteInbox Commit",
+                        "SuiteInbox PreRead"
+                    ],
+                    "{reported:?}"
+                );
+                return Ok(());
+            }
+            let database = PostgresTestOptions::new().start().await?;
+            let pool = PgPool::connect(database.connection_url()).await?;
+            let tracer = tracer()?;
+            for broken in [true, false] {
+                let mut transaction = pool.begin().await?;
+                if broken {
+                    let failed = sqlx::query("SELECT 1 / 0").execute(&mut *transaction).await;
+                    assert!(failed.is_err());
+                }
+                tracer.purged(&mut transaction, "e1").await;
+                request(&tracer)
+                    .committing(&mut transaction, "applied")
+                    .await;
+            }
+            let mut unprepared = Request::untraced(Some(sqlx::Error::PoolTimedOut.into()));
+            for sql in ["SELECT nothing", "SELECT NULL::bytea WHERE $1 = ''"] {
+                let read = unprepared.pre_read(&pool, sql, "e1", b"").await;
+                assert_eq!(read.is_ok(), sql.contains("bytea"));
+            }
+            Ok(())
+        }
+
+        /// The model lets a cancelled worker stay in flight, so a closed pool loses nothing.
+        #[tokio::test]
+        async fn a_cancel_without_its_line_is_no_loss() -> Result<(), Box<dyn std::error::Error>> {
+            if !in_child() {
+                let reported = reported_by(module_path!(), "a_cancel_without_its_line_is_no_loss")?;
+                assert_eq!(reported, Vec::<String>::new());
+                return Ok(());
+            }
+            let pool = PgPool::connect_lazy("postgres://localhost/unused")?;
+            pool.close().await;
+            let mut cancelled = request(&tracer()?);
+            cancelled.pool = Some(pool);
+            drop(cancelled);
+            tokio::task::yield_now().await;
+            Ok(())
+        }
+
+        fn tracer() -> Result<Tracer, baukit_trace::TraceError> {
+            let dir = std::env::temp_dir();
+            let run = TraceRun::new("inbox", 0)?;
+            Ok(Tracer::from_sink(SelectedTraceSink::from_dir(
+                Some(dir.as_os_str()),
+                run,
+            )))
+        }
+
+        fn request(tracer: &Tracer) -> Request {
+            Request {
+                trace: tracer.0.clone(),
+                pool: None,
+                worker: "w1".to_owned(),
+                in_flight: true,
+                unprepared: None,
+            }
+        }
+
+        #[tokio::test]
+        #[ignore = "requires Docker PostgreSQL"]
+        async fn a_lost_line_leaves_the_transaction_to_its_owner()
+        -> Result<(), Box<dyn std::error::Error>> {
+            let database = PostgresTestOptions::new().start().await?;
+            let pool = PgPool::connect(database.connection_url()).await?;
+            sqlx::raw_sql("CREATE TABLE receipts (event_id text)")
+                .execute(&pool)
+                .await?;
+            let tracer = tracer()?;
+            assert!(tracer.active());
+
+            for purge in [true, false] {
+                let mut transaction = pool.begin().await?;
+                let failed = sqlx::query("SELECT 1 / 0").execute(&mut *transaction).await;
+                assert!(failed.is_err());
+                if purge {
+                    tracer.purged(&mut transaction, "e1").await;
+                    tracer.purged(&mut transaction, "e2").await;
+                } else {
+                    request(&tracer)
+                        .committing(&mut transaction, "applied")
+                        .await;
+                }
+                let later = sqlx::query("INSERT INTO receipts VALUES ('late')")
+                    .execute(&mut *transaction)
+                    .await;
+                assert!(later.is_err(), "purge={purge}");
+                transaction.rollback().await?;
+            }
+            let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM receipts")
+                .fetch_one(&pool)
+                .await?;
+            assert_eq!(stored, 0);
+            Ok(())
+        }
     }
 }

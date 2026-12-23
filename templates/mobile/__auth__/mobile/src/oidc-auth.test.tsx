@@ -52,6 +52,7 @@ jest.mock('@baukit/auth-native/expo', () => {
 }));
 {% endif %}
 import { authClient, AuthProvider, useAuth } from './auth';
+import { SignInStoppedError } from './sign-in/port';
 {% if context.auth_oidc %}import { authStorage } from './auth-storage';
 {% endif %}
 const client = jest.mocked(authClient);
@@ -293,6 +294,148 @@ describe('useAuth', () => {
     expect(completed).toEqual({ providerLogout: 'completed' });
     expect(failed).toBeUndefined();
     expect(result.current.error).toBe('OIDC login failed.');
+  });
+
+  it('tells a failed provider logout apart from an account that is still signed in', async () => {
+    client.signOut.mockResolvedValue({ providerLogout: 'failed' });
+    const { result } = await renderAuth();
+
+    client.session.mockReturnValue(undefined);
+    const locallyEnded = await act(() => result.current.signOut());
+    client.session.mockReturnValue(session());
+    const stillSignedIn = await act(() => result.current.signOut());
+
+    expect(locallyEnded).toEqual({ providerLogout: 'failed' });
+    expect(stillSignedIn).toBeUndefined();
+  });
+
+  it('tells that it finishes a sign-in until the client is ready', async () => {
+    let finish: (next: OidcSession) => void = () => undefined;
+    client.initialize.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const hasCallback = jest.fn(() => true);
+    Object.assign(authClient, { hasCallback });
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    expect(result.current).toMatchObject({ ready: false, finishingSignIn: true });
+
+    await act(() => {
+      finish(session());
+    });
+    expect(result.current).toMatchObject({ ready: true, finishingSignIn: false });
+    hasCallback.mockReturnValue(false);
+  });
+
+  it('keeps the account from before when a sign-in stopped, until the next step', async () => {
+    const restore = () => {
+      sessionListener?.(session());
+      return Promise.reject(new SignInStoppedError());
+    };
+    client.initialize.mockImplementation(restore);
+    client.signIn.mockResolvedValue({ status: 'cancelled', reason: 'cancel' });
+
+    const { result } = await renderAuth();
+    expect(result.current).toMatchObject({ subject: 'subject-123', signInStopped: true });
+    expect(result.current.error).toBeUndefined();
+
+    await act(() => result.current.signIn());
+    expect(result.current.signInStopped).not.toBe(true);
+  });
+
+  it.each([
+    [
+      'the session expires',
+      () => expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' }),
+    ],
+    ['another account signs in', () => sessionListener?.(session({ subject: 'subject-456' }))],
+  ])('forgets that a sign-in stopped when %s', async (_when, happen) => {
+    client.initialize.mockImplementation(() => {
+      sessionListener?.(session());
+      return Promise.reject(new SignInStoppedError());
+    });
+    const { result } = await renderAuth();
+    expect(result.current.signInStopped).toBe(true);
+
+    await act(() => {
+      happen();
+    });
+
+    expect(result.current.signInStopped).not.toBe(true);
+  });
+
+  it('shows a single running sign-out and an account that signed in meanwhile', async () => {
+    client.initialize.mockResolvedValue(session());
+    client.session.mockReturnValue(session());
+    const { result } = await renderAuth();
+    let answer: (value: { providerLogout: 'unavailable' }) => void = () => undefined;
+    client.signOut.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    client.signOut.mockClear();
+    let signOut: ReturnType<typeof result.current.signOut> = Promise.resolve(undefined);
+    let second = signOut;
+
+    await act(() => {
+      signOut = result.current.signOut();
+      second = result.current.signOut();
+    });
+    await expect(second).resolves.toBeUndefined();
+    expect(client.signOut).toHaveBeenCalledTimes(1);
+    expect(result.current.signingOut).toBe(true);
+    client.session.mockReturnValue(session({ subject: 'subject-456' }));
+    await act(() => {
+      answer({ providerLogout: 'unavailable' });
+    });
+
+    await expect(signOut).resolves.toEqual({
+      providerLogout: 'unavailable',
+      anotherSignedIn: true,
+    });
+    expect(result.current.signingOut).toBe(false);
+  });
+
+  it('lets the next account sign out while the sign-out of the one before still runs', async () => {
+    client.initialize.mockResolvedValue(session());
+    client.session.mockReturnValue(session());
+    const { result } = await renderAuth();
+    const answers: ((value: { providerLogout: 'completed' }) => void)[] = [];
+    client.signOut.mockReset();
+    client.signOut.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    await act(() => {
+      void result.current.signOut();
+    });
+    expect(result.current.signingOut).toBe(true);
+
+    const next = session({ subject: 'subject-456' });
+    client.session.mockReturnValue(next);
+    await act(() => {
+      sessionListener?.(next);
+    });
+    expect(result.current.signingOut).toBe(false);
+
+    await act(() => {
+      void result.current.signOut();
+    });
+    expect(client.signOut).toHaveBeenCalledTimes(2);
+    await act(() => {
+      answers[0]?.({ providerLogout: 'completed' });
+    });
+    expect(result.current.signingOut).toBe(true);
+    client.session.mockReturnValue(undefined);
+    await act(() => {
+      answers[1]?.({ providerLogout: 'completed' });
+    });
+    expect(result.current.signingOut).toBe(false);
   });
 
   it('keeps an account that signed in while the old one was signing out', async () => {

@@ -4,6 +4,12 @@ All notable changes to `baukit-sim` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Changed
+
+- A second model in one `SimTrace` is `TextFault::Differs`. The error no longer holds the model's name.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

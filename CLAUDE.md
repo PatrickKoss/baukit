@@ -65,7 +65,7 @@ selects only fuzz while an unmapped script still runs the full gate. A file matc
 docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc, prettier,
 version coherence, Helm packaging) off that list.
 The gate has two tiers. The default full tier, run before a merge, leaves out the
-`[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, platform-e2e-nodes, native-android,
+`[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, platform-e2e-nodes, trace-e2e, native-android,
 expo-device, platform-images (the trivy scan), kani, verus and fuzz. It runs
 one of them only when a path changed since the merge base with `origin/main` selects it through
 `[quality.affected]`, when a change forces the full gate, or when there is no merge base. So a
@@ -110,6 +110,7 @@ change:
 | Release tier | `sh scripts/ci-gate.sh --tier release` (before a tag; adds the release-only steps a full run skipped) |
 | Platform e2e | `make platform-e2e` (after touching deploy/platform, deploy/chart or deploy/observability*; CI runs it when a changed path matches a `scripts/ci-gate.toml` shared path; needs Docker, with `BAUKIT_HEAVY_SLOT_DIR` set, leases a `docker-heavy` slot there, then takes a flock lock under `$XDG_CACHE_HOME/baukit`) |
 | Platform e2e on three nodes | `make platform-e2e-nodes` (after touching NetworkPolicies, admission webhooks or PostgreSQL failover; same needs as `make platform-e2e`, with its own cluster name and lock) |
+| Trace scenarios and their reverts | `mise exec -- sh scripts/ci-gate.sh --step trace-e2e` (after touching `scripts/trace-e2e.sh`, the models, the web e2e templates or the code they trace in baukit-jobs, -auth, -suite, -erasure or -sync; needs Docker; `BAUKIT_TRACE_E2E_LANE=web`, `platform` or `suite-link` runs one lane) |
 | Dexie real-browser conformance | `make ts-browser-test` |
 | Keycloak theme and device sign-in in a browser | `mise exec -- sh scripts/ci-gate.sh --step keycloak-browser` (after touching the Keycloak theme, its scripts or `auth-node`; needs Docker) |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
@@ -180,7 +181,8 @@ flavors run their tests with cargo-nextest and every ignored test, against one P
 per fixture-gate run (named after `BAUKIT_FIXTURE_BUILD_NAME`), removed on exit or interrupt. The auth flavor
 adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
 Keycloak token. It also builds its backend images and starts the API image until `/readyz` answers,
-in a branch of its own beside the other checks. `make mcp-fixture-gate` runs only that flavor.
+in a branch of its own beside the other checks. With those images `scripts/backend-profile-smoke.py` starts the
+`backend` profile of `compose.yaml` with its defaults and deletes an account. `make mcp-fixture-gate` runs only that flavor.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.

@@ -2,7 +2,7 @@
     error::Error,
     fmt,
     io::{BufRead as _, BufReader},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex},
@@ -16,8 +16,16 @@ const ENV_PREFIX: &str = "{{ context.app_env }}";
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
-pub fn free_loopback_address() -> std::io::Result<SocketAddr> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()
+/// A loopback address that is free now and not in `taken`. Its port is outside the range that the
+/// kernel gives to other tests' listeners and connections, so it stays free until the binary binds it.
+pub fn free_loopback_address(taken: &[SocketAddr]) -> std::io::Result<SocketAddr> {
+    loop {
+        let port = baukit_test::reserve_host_port()?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        if !taken.contains(&address) {
+            return Ok(address);
+        }
+    }
 }
 
 /// Sets `{PREFIX}__{key}` the way a deployment sets a config value.

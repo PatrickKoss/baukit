@@ -48,7 +48,6 @@ scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
 rust-tests rust rust-clippy selected -
-assertion-coverage rust rust-tests selected -
 rust-check rust rust-tests selected -
 suite-features rust rust-check selected -
 rust-msrv rust suite-features selected -
@@ -58,7 +57,7 @@ cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
-baukit-check cli cli-check selected -
+baukit-check cli cli-clippy always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
 fixture-ts-packages ts ts-install selected fixtures,native-android
@@ -90,6 +89,7 @@ vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 platform-e2e-nodes platform-e2e-nodes - selected -
+trace-e2e trace-e2e fixture-ts-packages,fixture-cli selected -
 release-diff release-diff - selected -
 STEPS
 }
@@ -142,8 +142,9 @@ step_cli_fmt() {
 }
 step_cargo_deny() {
   cargo deny --manifest-path rust/Cargo.toml --config rust/deny.toml check
+  cargo deny --manifest-path rust/fuzz/Cargo.toml --config rust/deny.toml check
   cargo deny --manifest-path cli/Cargo.toml --config cli/deny.toml check
-  count checked 2 workspaces
+  count checked 3 workspaces
 }
 step_workflow_lint() {
   actionlint
@@ -242,6 +243,22 @@ step_platform_e2e_nodes() {
   ./deploy/platform/e2e/run.sh --three-nodes
   count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e-nodes}/chainsaw-report.xml"
 }
+# The lanes run side by side, so the packages and the CLI they share are built once before them.
+step_trace_e2e() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  typescript_built fixture-ts-packages
+  cli_built fixture-cli
+  if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
+    corepack pnpm --dir typescript install --frozen-lockfile
+    scripts/build-fixture-ts-packages.sh
+  fi
+  if [ "${BAUKIT_CLI_BUILT:-0}" != 1 ]; then
+    cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+  fi
+  counted env BAUKIT_TYPESCRIPT_BUILT=1 BAUKIT_CLI="$repository_root/cli/target/debug/baukit" \
+    python3 scripts/trace_e2e_suite.py --work .generated-fixture/trace-e2e --out .ci-gate/trace-e2e \
+    ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
+}
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
   counted scripts/platform-images.sh
@@ -257,6 +274,7 @@ step_media_grants() {
   count junit "$node_report"
 }
 step_scripts_tests() {
+  python3 scripts/list-proofs.py --check
   counted python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
 }
 step_scripts_slow_tests() {
@@ -273,24 +291,15 @@ step_rust_clippy() {
 step_rust_tests() {
   set --
   if [ "$gate_mode" = affected ]; then
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
+    for package in ${BAUKIT_GATE_RUST_PACKAGES:-all}; do
+      [ "$package" = all ] || set -- "$@" --package "$package"
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
   rm -rf "$assertion_output"
   mkdir -p "$assertion_output"
   counted env BAUKIT_ASSERT_OUTPUT="$assertion_output" BAUKIT_GATE_WORKERS="$workers" scripts/rust-tests.sh "$@"
-}
-
-# Reads the JSONL files rust-tests left in $assertion_output; it runs no tests.
-step_assertion_coverage() {
-  set --
-  if [ "$gate_mode" = affected ]; then
-    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
-      set -- "$@" --package "$package"
-    done
-  fi
+  [ "$1" != --workspace ] || set --
   counted python3 scripts/assertion-coverage.py "$assertion_output" "$@"
 }
 
@@ -326,7 +335,7 @@ kani_setup() {
 }
 step_kani() {
   python3 scripts/list-proofs.py --check
-  if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
+  if [ "$gate_mode" = affected ] && [ "${BAUKIT_GATE_RUST_PACKAGES:-all}" != all ]; then
     pkg_file=$(mktemp)
     printf '%s\n' "$BAUKIT_GATE_RUST_PACKAGES" | tr ' \t' '\n' >"$pkg_file"
     set --
@@ -442,7 +451,7 @@ step_models_inductive() {
 # TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
 # models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with up
 # to 4 TLC worker JVMs capped at -Xmx1g each.
-trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace"
+trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -487,18 +496,21 @@ step_model_traces() {
     --target-dir rust/target/model-traces --features "$features" "$@" \
     --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter" --profile model-traces
   count junit rust/target/nextest/model-traces/junit.xml
-  # C-02 in data-contracts and the account switch test in auth-native write ClientAccountSwitch traces, and
-  # the conformance kit in sync-client writes ClientSync traces, all through @baukit/trace-validation. They
-  # run against the built packages.
+  # C-02 in data-contracts and the account switch tests in auth-native and api-runtime write
+  # ClientAccountSwitch traces, and the conformance kit in sync-client writes ClientSync traces, all
+  # through @baukit/trace-validation. They run against the built packages.
   corepack pnpm --dir typescript install --frozen-lockfile
   (cd typescript && corepack pnpm exec turbo run build --concurrency=2 \
     --filter '@baukit/data-contracts^...' --filter '@baukit/auth-native^...' \
+    --filter '@baukit/api-runtime^...' \
     --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \
+    vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
+  BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/api-runtime exec \
     vitest run --config ../../vitest.config.ts src/account-switch.property.test.ts
   trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
   [ "$trace_check_jobs" -le 4 ] || trace_check_jobs=4
@@ -752,7 +764,7 @@ case "${1:-}" in
     done
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
-      --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"
+      --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" "$@"
     ;;
   *)
     usage

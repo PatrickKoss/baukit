@@ -2,21 +2,15 @@
 
 import { QueryClient } from '@tanstack/react-query';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
-import type { SessionExpiredReason } from '@baukit/auth-web';
+import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAuthenticatedLocalData } from './local-data';
 
-interface HookProps {
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-}
-
-function renderLocalData(initialProps: HookProps, queryClient = new QueryClient()) {
+function renderLocalData(initialProps: PersistenceSession, queryClient = new QueryClient()) {
   return renderHook(
-    ({ profileId, sessionExpiredReason }: HookProps) =>
-      useAuthenticatedLocalData(profileId, sessionExpiredReason, queryClient),
+    (session: PersistenceSession) => useAuthenticatedLocalData(session, queryClient),
     { initialProps },
   );
 }
@@ -154,6 +148,27 @@ describe('useAuthenticatedLocalData', () => {
       expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
     },
   );
+
+  it('keeps the partition of the account before when the next one is erased', async () => {
+    const { result, rerender } = renderLocalData({
+      profileId: 'account-before',
+      sessionExpiredReason: undefined,
+    });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
+    rerender({ profileId: undefined, sessionExpiredReason: undefined });
+
+    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased', erased: {} });
+
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('signed-out');
+    });
+    const registry = Object.keys(localStorage).find((key) =>
+      key.endsWith(':local-data-registry:v1'),
+    );
+    expect(localStorage.getItem(registry ?? '')).toContain('account-before');
+  });
 
   it('keeps expiry cleanup stable when profile confirmation clears, then opens a fresh profile', async () => {
     const queryClient = new QueryClient();

@@ -75,6 +75,22 @@ printf 'hw.gpu.mode=auto\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
             for line in gradle_lines:
                 self.assertIn("-PreactNativeDevServerIp=127.0.0.1", line)
 
+    def test_every_in_process_kotlin_build_gives_the_gradle_jvm_the_same_memory(self) -> None:
+        scripts = {
+            path: (ROOT / path).read_text()
+            for path in (
+                "templates/mobile/mobile/scripts/qa/build-android.sh",
+                "templates/common/.github/workflows/native.yml",
+                "scripts/expo-android-conformance.sh",
+            )
+        }
+        for path, script in scripts.items():
+            with self.subTest(path=path):
+                builds = script.count("-Pkotlin.compiler.execution.strategy=in-process")
+                memory = "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m "
+                self.assertGreater(builds, 0)
+                self.assertEqual(script.count(memory), builds)
+
     def test_strict_gate_debug_build_sets_the_loopback_gradle_property(self) -> None:
         script = (ROOT / "templates/mobile/mobile/scripts/qa/build-android.sh").read_text()
         definition = script[script.index("gradle=(") : script.index(")", script.index("gradle=("))]

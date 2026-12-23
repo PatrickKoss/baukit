@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-use axum::Router;
 use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, Environment, SecretReloader};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
@@ -21,6 +20,7 @@ use sqlx::PgPool;
 use tokio::net::TcpListener;
 
 use snapshot_app_bin::ApiDependencies;
+use snapshot_app_bin::ComposedApi;
 use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
 use snapshot_app_bin::compose_api;
@@ -28,6 +28,7 @@ use snapshot_app_bin::config_loader;
 use snapshot_app_bin::connect_database;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
+use snapshot_app_bin::platform::spawn_erasure_reports;
 use snapshot_app_bin::spawn_secret_reload;
 use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
@@ -77,7 +78,7 @@ async fn run(
     let mut tasks = TaskSupervisor::new(shutdown.clone());
     spawn_secret_reload(&mut tasks, secrets, &shutdown);
     let backend = Backend::connect(&config, &mut tasks, &shutdown).await?;
-    let api = compose_api(&config, &backend.api)?.router;
+    let api = compose_api(&config, &backend.api)?;
     serve(
         &config,
         tasks,
@@ -150,18 +151,15 @@ async fn serve(
     service_info: &ServiceInfo,
     telemetry: Arc<Telemetry>,
     backend: Backend,
-    api: Router,
+    api: ComposedApi,
 ) -> Result<(), Box<dyn Error>> {
     let traffic_gate = TrafficGate::new();
     shutdown.on_drain({
         let traffic_gate = traffic_gate.clone();
         move || traffic_gate.stop_accepting()
     });
-    let erasure_reports = snapshot_app_bin::platform::spawn_erasure_reports(
-        backend.api.pool.clone(),
-        &config.product,
-        shutdown.clone(),
-    )?;
+    let erasure_reports =
+        spawn_erasure_reports(backend.api.pool.clone(), &config.product, shutdown.clone())?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -175,19 +173,11 @@ async fn serve(
         config.ops.admin_token.as_ref(),
     )?;
     drop(readiness);
-    let api_listener =
-        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
-    let operations_listener =
-        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
-    tracing::info!(
-        message = "service started",
-        api_address = %api_listener.local_addr()?,
-        operations_address = %operations_listener.local_addr()?,
-    );
+    let (api_listener, operations_listener) = bind_listeners(config).await?;
     let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,
-        api,
+        api.router,
         operations_listener,
         operations,
         shutdown.clone(),
@@ -211,6 +201,21 @@ async fn serve(
         .await???;
     result?;
     Ok(())
+}
+
+async fn bind_listeners(
+    config: &BaukitConfig<ProductConfig>,
+) -> Result<(TcpListener, TcpListener), std::io::Error> {
+    let api_listener =
+        TcpListener::bind(SocketAddr::new(config.http.bind_address, config.http.port)).await?;
+    let operations_listener =
+        TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
+    tracing::info!(
+        message = "service started",
+        api_address = %api_listener.local_addr()?,
+        operations_address = %operations_listener.local_addr()?,
+    );
+    Ok((api_listener, operations_listener))
 }
 ===== src/compose.rs =====
 use std::error::Error;

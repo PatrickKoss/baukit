@@ -83,8 +83,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0027_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 26;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0028_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 27;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",
@@ -120,6 +120,7 @@ const EXPECTED_COMMON_FILES: &[&str] = &[
 
 const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/quality-gate.sh",
+    "scripts/baukit_cli.py",
     "scripts/gate.py",
     "scripts/gate.test.py",
     "scripts/gate_admission.py",
@@ -130,10 +131,13 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate_counts.test.py",
     "scripts/gate_host.py",
     "scripts/gate_host.test.py",
+    "scripts/gate_keeper.py",
+    "scripts/gate_keeper.test.py",
     "scripts/gate_locks.py",
     "scripts/gate_locks.test.py",
     "scripts/gate_main_branch.py",
     "scripts/gate_main_branch.test.py",
+    "scripts/gate_processes.py",
     "scripts/gate_remote.py",
     "scripts/gate_remote.test.py",
     "scripts/gate_remote_host.py",

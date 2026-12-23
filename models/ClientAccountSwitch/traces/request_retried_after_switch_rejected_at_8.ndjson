@@ -1,0 +1,8 @@
+{"v":1,"model":"ClientAccountSwitch","seq":1,"clock":1,"node":"tab1","event":"SignedIn","args":{"subject":"account-a"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":2,"clock":2,"node":"tab1","event":"SubjectShown","args":{"subject":"account-a"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":3,"clock":3,"node":"tab1","event":"RequestStarted","args":{"request":"r1","subject":"account-a"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":4,"clock":4,"node":"tab1","event":"RequestSent","args":{"request":"r1","token":"account-a"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":5,"clock":5,"node":"tab1","event":"RequestUnavailable","args":{"request":"r1"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":6,"clock":6,"node":"tab1","event":"SignedIn","args":{"subject":"account-b"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":7,"clock":7,"node":"tab1","event":"SubjectShown","args":{"subject":"account-b"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":8,"clock":8,"node":"tab1","event":"RequestSent","args":{"request":"r1","token":"account-a"},"state":{}}

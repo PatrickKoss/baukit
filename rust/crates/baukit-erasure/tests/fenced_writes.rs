@@ -552,7 +552,7 @@ fn classify(result: Result<(), ErasureError>) -> Result<Expected, ErasureError> 
 }
 
 /// P-14: erase, preflight and guarded writes against a replay, conflict and fence model.
-/// Guards: baukit_erasure::postgres::PostgresErasureStore::guard
+/// Guards: baukit_erasure::postgres::PostgresErasureStore::refuse_fenced
 /// Mutant: crates/baukit-erasure/src/postgres/mod.rs: `if fenced` -> `if fenced && authenticated_at.is_none()`
 #[test]
 #[ignore = "requires Docker PostgreSQL"]

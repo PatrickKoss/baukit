@@ -18,6 +18,7 @@ use crate::secret::constant_time_eq;
 const SECRET_BYTES: usize = 32;
 const ENCODED_SECRET_LENGTH: usize = 43;
 const AAD_DOMAIN: &[u8] = b"baukit-auth/browser-session/v1";
+const RESERVATION_DOMAIN: &[u8] = b"baukit-auth/browser-session/reservation/v1";
 
 pub(crate) const REFRESH_TOKEN_FIELD: &str = "refresh_token";
 pub(crate) const ID_TOKEN_FIELD: &str = "id_token";
@@ -79,11 +80,23 @@ pub(crate) fn aad_scope(row_id: Uuid, subject: &str) -> Uuid {
     context.update(row_id.as_bytes());
     context.update(subject.as_bytes());
     let digest = context.finish();
-    let mut scope = [0_u8; 16];
-    for (target, source) in scope.iter_mut().zip(digest.as_ref()) {
+    leading_uuid(&digest)
+}
+
+/// The id of the row that reserves the rotation of `head`.
+pub(crate) fn reservation_id(head: Uuid) -> Uuid {
+    let mut context = digest::Context::new(&digest::SHA256);
+    context.update(RESERVATION_DOMAIN);
+    context.update(head.as_bytes());
+    leading_uuid(&context.finish())
+}
+
+fn leading_uuid(digest: &digest::Digest) -> Uuid {
+    let mut bytes = [0_u8; 16];
+    for (target, source) in bytes.iter_mut().zip(digest.as_ref()) {
         *target = *source;
     }
-    Uuid::from_bytes(scope)
+    Uuid::from_bytes(bytes)
 }
 
 /// The tokens of one row before they are sealed.

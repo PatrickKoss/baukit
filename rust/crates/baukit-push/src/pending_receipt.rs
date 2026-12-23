@@ -44,7 +44,9 @@ pub struct PendingReceipt {
 pub trait PendingReceiptStore: Send + Sync + 'static {
     /// Records tickets first due at `due_at`; returns how many were new.
     ///
-    /// A ticket that is already recorded is left unchanged.
+    /// A ticket that is already recorded is left unchanged. A ticket whose owner no
+    /// longer has the device token registered is skipped, so a send that ends after
+    /// the owner's erasure leaves nothing behind.
     fn record(
         &self,
         receipts: Vec<PendingReceipt>,

@@ -4,6 +4,19 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Fixed
+
+- `PostgresKeyRingStore` waits at most 5 seconds for the answer to a read of the keys and then closes the connection. Before, a connection that the network dropped could keep its place in the pool until the process restarted, and every other read of the ring waited for it. The steps of a rotation have no such limit yet.
+- A rotation pass stops right after a `KeyChangeLog` or `SealedRows::count_by_version` that ended the step, also with `COMMIT` or `ROLLBACK` as SQL text. Before, it could log a change that did not happen, or delete a data key without the lock of the ring. A custom `KeyRingStep` whose transaction can end early overrides the new method `KeyRingStep::require_open(hook)`, where `hook: &'static str` names the product call for a log. A key change that the product committed itself stays, and the next pass goes on from it.
+- A rotation pass fails when the `KeyChangeLog` or `SealedRows` of the product returned `Ok` after a failed database statement. Before, PostgreSQL rolled the step back unnoticed, so a hidden error in the log made the pass repeat the same key change forever, and one in `reseal` made it count rows that it had not resealed.
+
+### Added
+
+- `PostgresCredentialVault::store_in` stores in the caller's transaction, and `erase_owner_credentials` belongs in the product erasure. A refresh job stores through `PostgresErasureStore::begin_guarded_write` with the time taken before it loaded the credential. It never calls `load` or `store` while that transaction is open, because both take a second connection.
+- The docs of the migration constant show the owner foreign key with `ON DELETE CASCADE` that a product adds in its own migration.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

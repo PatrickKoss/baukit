@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
@@ -44,7 +44,7 @@ function ItemsPanel({
       ) : null}
       {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
       <ItemsFailure error={items.error} onRetry={items.refetch} />
-      {!session.authenticated ? (
+      {!session.authenticated && !session.finishingSignIn ? (
         <p className="muted">Sign in to open your local data partition.</p>
       ) : null}
       {partition !== undefined && items.data?.length === 0 ? (
@@ -55,6 +55,23 @@ function ItemsPanel({
   );
 }
 
+function statusText(
+  copy: { readonly signingOut: string; readonly finishingSignIn: string },
+  session: AuthSession,
+): string {
+  if (session.signingOut) return copy.signingOut;
+  return session.finishingSignIn ? copy.finishingSignIn : '';
+}
+
+/** Some screen readers skip the text that a live region already has when it appears. */
+function StatusRegion({ text }: { readonly text: string }): ReactElement {
+  const region = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    region.current?.replaceChildren(text);
+  }, [text]);
+  return <p ref={region} className="muted" role="status" />;
+}
+
 function AccountNavigation({
   session,
   onLocationChange,
@@ -62,11 +79,12 @@ function AccountNavigation({
   readonly session: AuthSession;
   readonly onLocationChange: () => void;
 }): ReactElement {
+  const copy = settingsCopy[useLanguage()];
   return (
-    <NavigationShell
-      onLocationChange={onLocationChange}
-      profile={profileMenu(settingsCopy[useLanguage()].menu, session)}
-    />
+    <>
+      <NavigationShell onLocationChange={onLocationChange} profile={profileMenu(copy, session)} />
+      <StatusRegion text={statusText(copy, session)} />
+    </>
   );
 }
 
@@ -118,7 +136,9 @@ export function App(): ReactElement {
       <AccountNavigation session={session} onLocationChange={refreshSearch} />
       <p className="eyebrow">BAUKIT WEB</p>
       <h1>{PRODUCT_NAME}</h1>
-      {session.authenticated ? null : <p className="lede">Sign in to open your account.</p>}
+      {session.authenticated || session.finishingSignIn ? null : (
+        <p className="lede">Sign in to open your account.</p>
+      )}
 
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute

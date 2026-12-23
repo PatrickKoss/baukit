@@ -5,9 +5,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 cd "$root/mobile"
 qa_build_env() { :; }
-qa_install_dependencies() {
-  corepack pnpm --dir "$root/mobile" install --frozen-lockfile
-}
+# shellcheck source=build-dependencies.sh
+source "$root/mobile/scripts/qa/build-dependencies.sh"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
 {% endif %}local_hooks="$root/mobile/scripts/qa/local.sh"
@@ -28,7 +27,10 @@ ccache_enabled() {
 
 [[ "$(uname -s)" == Darwin ]] || { echo "qa: iOS builds require macOS and Xcode" >&2; exit 1; }
 
-configuration="${BAUKIT_QA_IOS_CONFIGURATION:-Debug}"
+default_configuration=Debug
+default_variant="$(python3 "$root/mobile/scripts/qa/default-build-variant.py" "$root/mobile/package.json")"
+[[ "$default_variant" != release ]] || default_configuration=Release
+configuration="${BAUKIT_QA_IOS_CONFIGURATION:-$default_configuration}"
 case "$configuration" in
   Debug|Release) ;;
   *)
@@ -172,6 +174,7 @@ print(digest.hexdigest())
 PYHASH
 }
 
+take_native_build_lock
 qa_install_dependencies
 corepack pnpm --dir "$root/mobile" run tokens
 prebuild_hash="$(compute_prebuild_hash)"
@@ -206,9 +209,15 @@ fi
 [[ -n "$scheme" ]] || scheme="$(xcodebuild -workspace "$workspace" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')"
 [[ -n "$scheme" ]] || { echo "qa: Xcode workspace has no build scheme" >&2; exit 1; }
 
+bundle_overrides="$root/mobile/ios/.xcode.env.updates"
 if [[ "$configuration" == Debug ]]; then
   export FORCE_BUNDLING=1
   xcode_extra_args+=("FORCE_BUNDLING=1")
+  # Expo's build phase sets SKIP_BUNDLING in Debug and reads this file to undo it:
+  # https://github.com/expo/expo/blob/sdk-57/templates/expo-template-bare-minimum/ios/HelloWorld.xcodeproj/project.pbxproj
+  printf '%s\n' 'unset SKIP_BUNDLING' 'export EXTRA_PACKAGER_ARGS="--dev false --minify false"' > "$bundle_overrides"
+else
+  rm -f "$bundle_overrides"
 fi
 
 NODE_ENV=production xcodebuild \
@@ -230,5 +239,6 @@ fi
 
 app="$(find "$derived_data/Build/Products/${configuration}-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
 [[ -n "$app" ]] || { echo "qa: iOS build did not produce a Simulator app" >&2; exit 1; }
+[[ -f "$app/main.jsbundle" ]] || { echo "qa: $app has no main.jsbundle, so it cannot start without Metro" >&2; exit 1; }
 printf '%s\n' "$app" > "$state_dir/ios-app"
 echo "qa: built $app"

@@ -7,11 +7,12 @@ import {
 const REGISTRY_VERSION = 1;
 const MAX_REGISTRY_UPDATE_ATTEMPTS = 8;
 
-interface RegistryEntry {
+export interface RegistryEntry {
   readonly subject: string;
   readonly storeName: string;
-  readonly lastUsedAt?: unknown;
-  readonly erasing?: unknown;
+  lastUsedAt?: unknown;
+  erasing?: unknown;
+  owner?: unknown;
 }
 
 interface RegistryNamespace {
@@ -168,10 +169,30 @@ export function findNamespace(
   return registry.namespaces.find((candidate) => candidate.namespace === namespace);
 }
 
-export function findRegistryEntry(
+function findRegistryEntry(
   registry: PersistenceRegistry,
   namespace: string,
   subject: string,
 ): RegistryEntry | undefined {
   return findNamespace(registry, namespace)?.subjects.find((entry) => entry.subject === subject);
+}
+
+interface RegistryEntryKey {
+  readonly namespace: string;
+  readonly subject: string;
+  readonly registry: ScopedPersistenceRegistryStore;
+}
+
+/** Changes the entry of one account. Never adds an account. */
+export function updateRegistryEntry(
+  { namespace, subject, registry }: RegistryEntryKey,
+  change: (entry: RegistryEntry) => void,
+): Promise<void> {
+  return withRegistryLock(registry, () =>
+    updateRegistry(registry, (document) => {
+      const entry = findRegistryEntry(document, namespace, subject);
+      if (entry !== undefined) change(entry);
+      return { result: undefined, changed: entry !== undefined };
+    }),
+  );
 }

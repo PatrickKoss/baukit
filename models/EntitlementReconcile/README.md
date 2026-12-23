@@ -11,7 +11,7 @@ and a pull can be slower than an event.
 | `hub` | the hub's entitlement and its revision |
 | `cache` | the row in `PostgresEntitlementCache` (`postgres.rs`) or `InMemoryEntitlementCache` (`memory.rs`) |
 | `CachedRead`, `Pull`, `Store` | `Entitlements::read`: answer from a live row, or pull and put |
-| `Abandon` | the pull failed and the read stored nothing |
+| `Abandon` | the read stored nothing: the pull failed, or no row exists and the erasure fence refused one or its lock was taken |
 | `Upsert` | the condition of the upsert: a newer revision, or the same revision with a longer life |
 | `Prepare` | `EntitlementEventHandler::prepare` pulls before the receipt transaction opens |
 | `Apply` | `PlatformInbox::receive` writes the receipt and the row in one transaction |
@@ -39,6 +39,8 @@ tier until the row expires. Storing the newer entitlement leaves a revision that
 
 - One subject and one product. The gap between a change and its event is outside the model: until the event
   arrives, a live row may answer with the old tier.
+- `PostgresEntitlementCache::with_erasure_fence` lets an event of an erased subject create no row. The
+  model has no erasure.
 - A row that outlives the hub's `validUntil` inside the grace period is not modelled.
 
 ## Trace validation

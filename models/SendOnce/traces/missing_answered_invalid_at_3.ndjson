@@ -1,3 +1,3 @@
-{"v":1,"model":"SendOnce","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"worker":"w1"},"state":{"held":true,"won":true}}
+{"v":1,"model":"SendOnce","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"guarded":true,"worker":"w1"},"state":{"held":true,"won":true}}
 {"v":1,"model":"SendOnce","seq":2,"clock":2,"node":"w1","event":"SendRefused","args":{"worker":"w1"},"state":{"accepted":0}}
 {"v":1,"model":"SendOnce","seq":3,"clock":3,"node":"w1","event":"Release","args":{"worker":"w1"},"state":{"held":false}}

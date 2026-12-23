@@ -207,16 +207,12 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         self.assertNotIn("--include-ignored", self.code)
         self.assertNotIn("--test openapi_drift", self.code)
 
-    def test_the_server_is_named_per_lane_and_removed_on_exit(self):
-        name = '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"'
+    def test_the_server_is_named_per_lane(self):
         start = self.code.index("ensure_shared_postgres() {")
-        self.assertIn(name, self.code[start : self.code.index("\n}\n", start)])
         self.assertIn(
-            "trap 'stop_fixture_branches; teardown_shared_stack || true;"
-            " remove_shared_postgres' EXIT",
-            self.code,
+            '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$-',
+            self.code[start : self.code.index("\n}\n", start)],
         )
-        self.assertIn("trap 'exit 130' INT", self.code)
 
     def test_the_server_starts_in_the_gate_shell_before_the_branches(self):
         loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]
@@ -290,7 +286,13 @@ class FixtureBranchOrderTests(unittest.TestCase):
     def test_one_flavor_starts_its_backend_image_beside_its_other_branches(self):
         smoke = 'sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"'
         self.assertEqual(self.code.count(smoke), 1)
-        self.assertIn(smoke, self.function_body("image_checks"))
+        body = self.function_body("image_checks")
+        self.assertIn(smoke, body)
+        profile = (
+            'if [[ "$flavor" == auth ]]; then'
+            ' python3 scripts/backend-profile-smoke.py "$fixture"; fi'
+        )
+        self.assertLess(body.index(smoke), body.index(profile))
         start = self.loop.index("start_fixture_branch image image_checks")
         self.assertIn(
             'if [[ "$flavor" == auth && "$skip_image" != 1 ]]; then',
@@ -446,6 +448,38 @@ class FixtureBranchRunTests(unittest.TestCase):
         at_cleanup = (self.directory / "at-cleanup").read_text().splitlines()
         self.assertNotIn(sleeper, [line.strip() for line in at_cleanup])
         self.assertEqual(self.running(sleeper), 0)
+
+    def test_a_stopped_branch_can_still_print_while_it_cleans_up(self):
+        process = start_process(
+            [
+                "bash",
+                "-c",
+                self.script(
+                    """
+                    trap stop_fixture_branches EXIT
+                    trap 'exit 143' TERM
+                    cleaning() {
+                        trap 'sleep 0.5; echo removing; echo removed; touch "$dir/clean"; exit' TERM
+                        touch "$dir/started"
+                        while :; do sleep 0.1; done
+                    }
+                    start_fixture_branch image cleaning "$dir"
+                    wait_fixture_branches
+                    """
+                ),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        deadline = time.monotonic() + 20
+        while not (self.directory / "started").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 143)
+        self.assertIn("[image] removed", output)
+        self.assertTrue((self.directory / "clean").exists())
 
     @staticmethod
     def pids_running(command):

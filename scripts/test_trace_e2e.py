@@ -1,11 +1,18 @@
+import fcntl
 import json
 import os
+import re
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/trace-e2e.sh"
@@ -13,8 +20,11 @@ JOBS = Path("crates/baukit-jobs/src")
 PLAN = Path("crates/baukit-suite/src/platform/plan_organization.rs")
 LINK = Path("crates/baukit-suite/src/services/link.rs")
 SUITE_STORE = Path("crates/baukit-suite/src/adapters/postgres/mod.rs")
-SESSION = Path("crates/baukit-auth/src/browser_session/service.rs")
+SESSION = Path("crates/baukit-auth/src/browser_session/service/rotation.rs")
 JOBS_FILES = (JOBS / "store.rs", JOBS / "store/lease.rs")
+KERNEL = Path("crates/baukit-erasure/src/kernel.rs")
+SCOPED_WRITES = Path("crates/baukit-erasure/src/postgres/scoped.rs")
+RUNNER = JOBS / "runner/attempt.rs"
 
 
 def scrubbed_env() -> dict[str, str]:
@@ -49,7 +59,9 @@ FAKE_COREPACK = """#!/bin/sh
 echo "corepack $*" >>"$FAKE_LOG"
 """
 COMPOSE_CONFIG = (
-    '{"services":{"trace-api":{"environment":{"TVG__HTTP__PORT":"8180","TVG__OPS__PORT":"9190"}},'
+    '{"services":{"trace-api":{"network_mode":"service:trace-net",'
+    '"environment":{"TVG__HTTP__PORT":"8000","TVG__OPS__PORT":"9000"}},'
+    '"trace-net":{"ports":[{"target":8000,"published":"8180"},{"target":9000,"published":"9190"}]},'
     '"keycloak":{"ports":[{"target":8080,"published":"8181"}]}}}'
 )
 ANSWER_CONFIG = f"""case "$*" in *" config --format json"*) echo '{COMPOSE_CONFIG}' ;; esac
@@ -99,9 +111,11 @@ class FakeTools:
 
     def env(self, **extra: str) -> dict[str, str]:
         env = scrubbed_env()
+        env.pop("CARGO_BUILD_JOBS", None)
         env.update(
             PATH=f"{self.bin}:{env['PATH']}",
             FAKE_LOG=str(self.log),
+            XDG_CACHE_HOME=str(self.root / "cache"),
             TRACE_E2E_CLI_TARGET=str(self.cli_target),
             RUSTC_WRAPPER="kache",
             **extra,
@@ -116,7 +130,16 @@ class TraceE2eRevertTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rust = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.rust)
-        for relative in (*JOBS_FILES, SESSION, PLAN, LINK, SUITE_STORE):
+        for relative in (
+            *JOBS_FILES,
+            RUNNER,
+            SESSION,
+            PLAN,
+            LINK,
+            SUITE_STORE,
+            KERNEL,
+            SCOPED_WRITES,
+        ):
             target = self.rust / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "rust" / relative, target)
@@ -129,6 +152,9 @@ class TraceE2eRevertTest(unittest.TestCase):
             reverted = (self.rust / relative).read_text()
             self.assertIn("attempts = $", original)
             self.assertNotIn("attempts = $", reverted)
+        deadline = "timeout_at(expires_at, renewal)"
+        self.assertIn(deadline, (ROOT / "rust" / RUNNER).read_text())
+        self.assertNotIn(deadline, (self.rust / RUNNER).read_text())
         self.assertEqual((self.rust / SESSION).read_text(), (ROOT / "rust" / SESSION).read_text())
 
     def test_bff_revert_awaits_the_refresh_inline(self) -> None:
@@ -136,12 +162,11 @@ class TraceE2eRevertTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         reverted = (self.rust / SESSION).read_text()
         self.assertIn(
-            "tokio::spawn(refresh.in_current_span())",
+            "tokio::spawn(refresh.instrument(Span::none()));",
             (ROOT / "rust" / SESSION).read_text(),
         )
-        self.assertNotIn("service.refresh_detached(&credential)", reverted)
         self.assertNotIn("tokio::spawn(refresh", reverted)
-        self.assertIn("self.refresh_detached(credential).await", reverted)
+        self.assertIn("refresh.instrument(Span::none()).await;", reverted)
 
     def test_membership_revert_ignores_the_eviction_epoch(self) -> None:
         check = "if members.epoch(&key) != started {"
@@ -161,6 +186,30 @@ class TraceE2eRevertTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertNotIn(stored, (self.rust / LINK).read_text())
         self.assertNotIn(guard, (self.rust / SUITE_STORE).read_text())
+
+    def test_erasure_reverts_trust_a_bare_404_and_drop_the_subject_lock_of_a_request(self) -> None:
+        for revert, source, fixed in (
+            ("erasure-any-not-found", KERNEL, "if status == NOT_FOUND && body_says_missing {\n"),
+            ("erasure-lock-free-guard", SCOPED_WRITES, "advisory_xact_lock"),
+        ):
+            with self.subTest(revert=revert):
+                code, output = run("revert", revert, str(self.rust))
+                self.assertEqual(code, 0, output)
+                original = (ROOT / "rust" / source).read_text()
+                self.assertLess(
+                    (self.rust / source).read_text().count(fixed), original.count(fixed)
+                )
+
+    def test_a_revert_fails_when_one_of_its_places_moved(self) -> None:
+        for revert, place in (
+            ("joblease-attempt", JOBS_FILES[1]),
+            ("suitelink-fresh-prepare", SUITE_STORE),
+        ):
+            with self.subTest(revert=revert):
+                (self.rust / place).write_text("fn moved() {}\n")
+                code, output = run("revert", revert, str(self.rust))
+                self.assertEqual(code, 2, output)
+                self.assertIn("did not apply", output)
 
     def test_revert_fails_when_the_fixed_code_moved(self) -> None:
         (self.rust / SESSION).write_text("fn refresh() {}\n")
@@ -194,9 +243,20 @@ class TraceE2eFixtureTest(unittest.TestCase):
                 f"baukit new tvx --backend --worker --web --auth oidc --dir {self.parent} "
                 f"--baukit-path {ROOT / 'rust'}",
                 f"corepack pnpm --dir {web} install --frozen-lockfile",
+                f"corepack pnpm --dir {web} build",
                 f"corepack pnpm --dir {web} exec playwright install chromium",
             ],
         )
+
+    def test_a_port_offset_reaches_every_generated_product(self) -> None:
+        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", TRACE_E2E_PORT_OFFSET="1500")
+        for command in ("fixture", "platform-fixture", "backend-fixture"):
+            code, output = run(command, str(self.parent), f"tvx-{command}", env=env)
+            self.assertEqual(code, 0, output)
+        products = [call for call in self.tools.calls() if call.startswith("baukit new ")]
+        self.assertEqual(len(products), 3, products)
+        for call in products:
+            self.assertIn(" --port-offset 1500 ", call)
 
     def test_fixture_leaves_the_shared_cli_build_alone(self) -> None:
         env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_BUILD_FAILS="1")
@@ -255,23 +315,62 @@ class TraceE2eImageCacheTest(unittest.TestCase):
         self.fixture.mkdir()
         write_compose(self.fixture)
 
-    def cache_prefixes(self, *revert: str) -> list[str]:
+    def override_values(self, key: str, scenario: str, *revert: str) -> set[str]:
         out = self.tools.root / f"out-{'-'.join(revert) or 'fixed'}"
-        env = self.tools.env(TRACE_E2E_PROJECT="tvx-e2e")
-        code, output = run("run", str(self.fixture), str(out), "stack", *revert, env=env)
+        env = self.tools.env()
+        code, output = run("run", str(self.fixture), str(out), scenario, *revert, env=env)
         self.assertEqual(code, 2, output)
-        override = (out / "compose.override.yaml").read_text()
-        return [
-            line.split(":", 1)[1].strip()
-            for line in override.splitlines()
-            if "CARGO_TARGET_CACHE_PREFIX" in line
-        ]
+        lines = (line.strip() for line in (out / "compose.override.yaml").read_text().splitlines())
+        return {line.split(":", 1)[1].strip() for line in lines if line.startswith(f"{key}:")}
 
-    def test_each_variant_builds_in_its_own_target_cache(self) -> None:
-        self.assertEqual(self.cache_prefixes(), ["tvx-e2e-fixed"] * 4)
+    def test_variants_share_the_cache_and_build_baukit_from_their_own_paths(self) -> None:
+        backend = self.fixture / "backend"
+        backend.mkdir()
+        manifest = f'baukit-jobs = {{ path = "{ROOT}/rust/crates/baukit-jobs" }}\n'
+        (backend / "Cargo.toml").write_text(manifest)
+        for revert, context in (
+            ((), "backend"),
+            (("joblease-attempt",), "backend-joblease-attempt"),
+        ):
+            with self.subTest(revert=revert):
+                self.assertEqual(
+                    self.override_values("CARGO_TARGET_CACHE_PREFIX", "f05", *revert),
+                    {"trace-e2e-tvx"},
+                )
+                self.assertEqual(self.override_values("BACKEND_CONTEXT", "f05", *revert), {context})
+        self.assertEqual((backend / "Cargo.toml").read_text(), manifest)
+        reverted = (self.fixture / "backend-joblease-attempt/Cargo.toml").read_text()
+        self.assertIn(f"{ROOT}/rust-joblease-attempt/crates/baukit-jobs", reverted)
         self.assertEqual(
-            self.cache_prefixes("bff-inline-refresh"), ["tvx-e2e-bff-inline-refresh"] * 4
+            self.override_values("BAUKIT_DESTINATION", "f05", "joblease-attempt"),
+            {f"{ROOT}/rust-joblease-attempt"},
         )
+
+
+class TraceE2eProjectTest(unittest.TestCase):
+    def test_two_products_of_one_name_get_two_compose_projects(self) -> None:
+        tools = FakeTools(self)
+        tools.replace(
+            "docker", FAKE_DOCKER + 'echo "$COMPOSE_PROJECT_NAME" >>"$FAKE_LOG.project"\n'
+        )
+        for checkout in ("first", "second", "first"):
+            fixture = tools.root / checkout / "tvx"
+            fixture.mkdir(parents=True, exist_ok=True)
+            write_compose(fixture)
+            run("run", str(fixture), str(tools.root / f"out-{checkout}"), "f05", env=tools.env())
+        projects = (tools.root / "calls.log.project").read_text().split()
+        self.assertEqual(len(set(filter(None, projects))), 2, projects)
+
+    def test_the_peer_of_a_linked_product_moves_with_its_port_offset(self) -> None:
+        tools = FakeTools(self)
+        fixture = tools.root / "tvx"
+        fixture.mkdir()
+        (tools.root / "tvx-peer").mkdir()
+        write_compose(fixture)
+        run("run", str(fixture), str(tools.root / "out"), "suite-link", env=tools.env())
+        override = (tools.root / "out/compose.override.yaml").read_text()
+        self.assertIn("http://localhost:8198", override)
+        self.assertNotIn(":8098", override)
 
 
 class TraceE2eUsageTest(unittest.TestCase):
@@ -285,6 +384,18 @@ class TraceE2eUsageTest(unittest.TestCase):
             code, output = run("run", fixture, out, "meteor")
         self.assertEqual(code, 2)
         self.assertIn("unknown scenario meteor", output)
+
+    def test_a_revert_of_another_scenario_is_a_usage_error(self) -> None:
+        with tempfile.TemporaryDirectory() as fixture, tempfile.TemporaryDirectory() as out:
+            code, output = run("run", fixture, out, "sync", "joblease-attempt")
+        self.assertEqual(code, 2)
+        self.assertIn("revert joblease-attempt belongs to scenario f05", output)
+
+    def test_a_browser_scenario_without_a_built_web_app_is_a_setup_error(self) -> None:
+        with tempfile.TemporaryDirectory() as fixture, tempfile.TemporaryDirectory() as out:
+            code, output = run("run", fixture, out, "refresh-cancel", "bff-inline-refresh")
+        self.assertEqual(code, 2)
+        self.assertIn("web/dist is missing", output)
 
 
 class TraceE2ePlatformTest(unittest.TestCase):
@@ -310,10 +421,10 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertEqual(len(self.tools.calls()), 1)
 
-    def override(self, scenario: str) -> str:
+    def override(self, scenario: str, services: tuple[str, ...] = TRACED) -> str:
         fixture = self.tools.root / "tvp-app"
         fixture.mkdir(exist_ok=True)
-        write_compose(fixture)
+        write_compose(fixture, services)
         out = self.tools.root / f"out-{scenario}"
         env = self.tools.env(TRACE_E2E_PROJECT="tvp-e2e")
         code, output = run("run", str(fixture), str(out), scenario, env=env)
@@ -334,7 +445,21 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertIn("TVP_APP__PLATFORM_HUB__API_URL: http://localhost:8097", api)
         self.assertIn("TVP_APP__PLATFORM_HUB__IDENTITY_DOMAIN:", api)
         self.assertIn("HUB_LISTEN: 127.0.0.1:8097", hub)
+        self.assertIn("HUB_API_URL: http://localhost:8000\n", hub)
         self.assertIn("network_mode: service:trace-net", hub)
+
+    def test_the_api_of_a_linked_product_gets_its_peer_in_every_scenario(self) -> None:
+        self.assertNotIn("SUITE_LINK_SETTINGS", self.override("two-workers"))
+        (self.tools.root / "tvp-app-peer").mkdir()
+        api = self.override("f05").split("  trace-api:")[1].split("  trace-worker-1:")[0]
+        self.assertIn("SUITE_LINK_SETTINGS:", api)
+
+    def test_the_linked_products_reach_each_other_on_the_ports_inside_their_network(self) -> None:
+        (self.tools.root / "tvp-app-peer").mkdir()
+        override = self.override("suite-link", ("keycloak", *TRACED))
+        peer = override.split("  peer-api:")[1]
+        self.assertIn('"alpha": {"api_url": "http://localhost:8000"', peer)
+        self.assertIn("- 127.0.0.1:8198:8198\n", override)
 
     def test_other_scenarios_keep_the_api_standalone(self) -> None:
         self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
@@ -342,6 +467,20 @@ class TraceE2ePlatformTest(unittest.TestCase):
     def test_postgres_takes_a_free_loopback_port_instead_of_the_fixture_port(self) -> None:
         postgres = self.override("two-workers").split("  postgres:")[1]
         self.assertIn("ports: !override\n      - 127.0.0.1::5432\n", postgres)
+
+    def test_no_scenario_defines_a_service_twice(self) -> None:
+        (self.tools.root / "tvp-app-peer").mkdir()
+        built_web = self.tools.root / "tvp-app/web/dist"
+        built_web.mkdir(parents=True)
+        (built_web / "index.html").touch()
+        listed = re.search(r'^SCENARIOS="([^"]+)"', SCRIPT.read_text(), re.M)
+        assert listed is not None
+        for scenario in listed[1].split():
+            with self.subTest(scenario):
+                override = self.override(scenario, ("keycloak", *TRACED))
+                services = re.findall(r"^  (\S+):$", override, re.M)
+                self.assertEqual("keycloak" in services, scenario == "suite-link")
+                self.assertEqual(len(services), len(set(services)), services)
 
 
 class TraceE2eImagesTest(unittest.TestCase):
@@ -401,6 +540,24 @@ class TraceE2eImagesTest(unittest.TestCase):
             self.assertNotIn("cache-from", spec)
             self.assertNotIn("cache-to", spec)
 
+    def test_a_stopped_image_build_removes_its_bake_file(self) -> None:
+        fixture = self.tools.root / "tvb"
+        fixture.mkdir()
+        bake_files = self.tools.root / "bake-files"
+        bake_files.mkdir()
+        self.tools.replace("rsync", "#!/bin/sh\n")
+        self.tools.replace("docker", "#!/bin/sh\nexec /bin/sleep 60\n")
+        env = self.tools.env(TMPDIR=str(bake_files))
+        for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.signal(signum, signal.SIG_DFL))
+            with self.subTest(signal=signum):
+                command = ["bash", str(SCRIPT), "images", str(fixture), "repo/x", "local"]
+                with start_process(command, env=env, start_new_session=True) as process:
+                    wait_for(lambda: list(bake_files.iterdir()))
+                    os.killpg(process.pid, signum)
+                    self.assertEqual(process.wait(timeout=30), 128 + signum)
+                self.assertEqual(list(bake_files.iterdir()), [])
+
     def test_images_shares_one_buildkit_cache_scope_across_targets(self) -> None:
         _, gha_bake = self.run_bake(
             BAUKIT_BUILDKIT_CACHE_FROM="type=gha,scope=platform-e2e",
@@ -455,24 +612,150 @@ GATE_CURL = """#!/bin/sh
 echo "curl $*" >>"$FAKE_LOG"
 case " $* " in
   *"/sync/items"*)
+    if [ -z "${FAKE_LOST_PULLS:-}" ]; then
+      mkdir -p "$BAUKIT_TRACE_HOST_DIR/SyncPull"
+      echo '{"model":"SyncPull","event":"Finish"}' >>"$BAUKIT_TRACE_HOST_DIR/SyncPull/api-0.ndjson"
+    fi
     echo '{"changes":[],"nextRevision":4,"nextId":"","horizonRevision":4,"more":false}'
     ;;
   *) echo '{"id":"7c0a7ad8-57b7-4b0a-9d0e-0d8f9b0f2f11"}' ;;
 esac
 """
+# Plays Compose and PostgreSQL. The purge of f05 moves on when its workers pause and resume.
+# FAKE_FAILS names the calls that exit 9, by their number.
 GATE_DOCKER = (
     """#!/bin/sh
 echo "docker $*" >>"$FAKE_LOG"
+case " ${FAKE_FAILS:-} " in *" $(grep -c '^docker ' "$FAKE_LOG") "*) exit 9 ;; esac
 """
     + ANSWER_CONFIG
     + """
-case "$*" in *"count(*)"*) echo 0 ;; esac
+purge=$FAKE_LOG.purge
+case "$*" in
+  *to_regclass*) echo t ;;
+  *"string_agg(DISTINCT"*) echo "w1 w2" ;;
+  *"count(*) FROM baukit_trace_events"*) echo 3 ;;
+  *"count(*)"*) echo 0 ;;
+  *"RETURNING id"*)
+    [ -z "${FAKE_NO_FAULT:-}" ] || exit 0
+    echo job-1
+    echo running attempt 1 >"$purge"
+    ;;
+  *"SELECT status"*) cat "$purge" ;;
+  *" unpause trace-worker-1") echo job-1 >"$purge.lost" ;;
+  *" unpause trace-worker-2")
+    state=running
+    [ ! -e "$purge.lost" ] || state=succeeded
+    echo "$state attempt 2" >"$purge"
+    ;;
+  *" logs "*trace-worker-1) [ ! -e "$purge.lost" ] || echo "worker lost the job lease job-1" ;;
+  *" logs "*trace-idp-delay)
+    [ -z "${FAKE_NO_FAULT:-}" ] || exit 0
+    echo "upstream answered 200 to a refresh grant"
+    echo "releasing the held refresh answer"
+    ;;
+  *" --profile peer logs "*) printf '%s\n' "${FAKE_SERVICE_LOG:-}" ;;
+  *" up -d --wait "*) [ -z "${FAKE_UP_FAILS:-}" ] || exit 1 ;;
+  *" run --rm trace-export")
+    write_events() {
+      for event in $2; do printf '{"model":"%s","event":"%s"}\n' "$1" "$event"; done
+    }
+    cd "$BAUKIT_TRACE_HOST_DIR"
+    write_events JobLease "${FAKE_JOB_EVENTS:-Claim Claim Complete}" >database.ndjson
+    mkdir -p BffSessionFamily
+    write_events BffSessionFamily "CommitStore Begin Replay" >BffSessionFamily/replay.ndjson
+    exit "${FAKE_EXPORT_STATUS:-0}"
+    ;;
+esac
 """
 )
+# Plays the browser run of `stack`, which signs out, erases an account and pulls twice.
+# As in the API, the requests of several tests at once run out of the model's tabs.
+STACK_PYTHON = f"""#!/bin/sh
+case "$1" in */loopback_relay.py) ;; *) exec {sys.executable} "$@" ;; esac
+write_events() {{
+  mkdir -p "$BAUKIT_TRACE_HOST_DIR/$1"
+  for event in $2; do
+    printf '{{"model":"%s","event":"%s"}}\\n' "$1" "$event"
+  done >>"$BAUKIT_TRACE_HOST_DIR/$1/api-0.ndjson"
+}}
+case "$*" in
+  *"--workers 1"*) write_events BffSessionFamily "CommitStore Logout" ;;
+  *) write_events BffSessionFamily "Overflow" ;;
+esac
+if [ -n "${{FAKE_FOURTH_REQUEST:-}}" ]; then
+  echo '{{"model":"BffSessionFamily","event":"Logout","args":{{"tab":"overflow"}}}}' \
+    >>"$BAUKIT_TRACE_HOST_DIR/BffSessionFamily/api-0.ndjson"
+fi
+write_events SyncPull "Finish Erase Finish"
+write_events ErasureSaga "EraseCommit Inline"
+"""
+# Answers the session routes of the API. As in the API, a first exchange sets the cookie and writes
+# no line, and only a refresh with that cookie writes CommitStore.
+STACK_PKCE_HELPER = """import email.message, io, json, os
+import urllib.error, urllib.request, urllib.response
+from http.cookiejar import DefaultCookiePolicy
+from pathlib import Path
+
+class LocalDevelopmentCookiePolicy(DefaultCookiePolicy):
+    def return_ok_secure(self, cookie, request): return True
+class CallbackRedirectHandler(urllib.request.BaseHandler):
+    handler_order = 100
+    def __init__(self, redirect): pass
+    def http_open(self, request):
+        headers = email.message.Message()
+        route = request.full_url.rpartition("/auth/session/")[2]
+        sent = {name.lower(): value for name, value in request.header_items()}
+        assert sent["x-baukit-session"] == "1", sent
+        assert sent["origin"] == "http://localhost:5173", sent
+        if route == "exchange":
+            body = json.loads(request.data)
+            assert body == {"code": "c", "codeVerifier": "v", "redirectUri": "r"}, body
+            headers["Set-Cookie"] = "__Host-session=s1; Path=/; Secure; HttpOnly; SameSite=Lax"
+        elif route != "refresh" or sent.get("cookie") != "__Host-session=s1":
+            raise urllib.error.HTTPError(request.full_url, 401, "session expired", headers, None)
+        elif "FAKE_LOST_COMMIT" not in os.environ:
+            trace = Path(os.environ["BAUKIT_TRACE_HOST_DIR"], "BffSessionFamily/api-0.ndjson")
+            with trace.open("a") as lines:
+                lines.write('{"model":"BffSessionFamily","event":"CommitStore"}\\n')
+        response = urllib.response.addinfourl(
+            io.BytesIO(b'{"accessToken": "token"}'), headers, request.full_url, 200)
+        response.msg = "OK"
+        return response
+class LoginRequest:
+    def __init__(self, **fields): self.fields = fields
+def discover(client, issuer): return {}
+def open_json(client, request): return {"access_token": "keycloak"}
+def login(client, metadata, request):
+    grant = b"code=c&code_verifier=v&redirect_uri=r"
+    return open_json(client, urllib.request.Request("http://keycloak/token", grant))["access_token"]
+"""
 GATE_BAUKIT = """#!/bin/sh
 printf '%s\\n' "$FAKE_COLLECT"
 exit "$FAKE_COLLECT_STATUS"
 """
+
+
+SIGNALLED_DOWN = """import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+os.killpg(os.getpgid(os.getppid()), signal.SIGTERM)
+time.sleep(0.2)
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write("removed\\n")
+"""
+
+
+def refused(model: str, verdict: str, event: str) -> str:
+    failed = f"FAIL  out/{model}/part-0.ndjson: expected accepted, got {verdict}"
+    return f'{failed}\nline 2: {{"event":"{event}"}}\nevent: {event}'
+
+
+def wait_for(condition: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 30
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        time.sleep(0.05)
 
 
 class TraceE2eFixtureGateTest(unittest.TestCase):
@@ -481,18 +764,29 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         self.tools.replace("docker", GATE_DOCKER)
         self.tools.replace("curl", GATE_CURL)
         self.tools.replace("rsync", "#!/bin/sh\n")
+        self.tools.replace("sleep", "#!/bin/sh\n")
         self.tools.replace("baukit", GATE_BAUKIT)
         self.fixture = self.tools.root / "tvg"
         self.fixture.mkdir()
 
-    def gate(self, services: tuple[str, ...], collected: str, status: int = 0) -> tuple[int, str]:
+    def gate(
+        self, services: tuple[str, ...], collected: str, status: int = 0, **extra: str
+    ) -> tuple[int, str]:
+        return self.scenario(services, collected, status, "fixture-gate", **extra)
+
+    def scenario(
+        self, services: tuple[str, ...], collected: str, status: int, *scenario: str, **extra: str
+    ) -> tuple[int, str]:
         write_compose(self.fixture, services)
+        for state in self.tools.root.glob("calls.log*"):
+            state.unlink()
         env = self.tools.env(
             BAUKIT_BIN=str(self.tools.bin / "baukit"),
             FAKE_COLLECT=collected,
             FAKE_COLLECT_STATUS=str(status),
+            **extra,
         )
-        return run("run", str(self.fixture), str(self.tools.root / "out"), "fixture-gate", env=env)
+        return run("run", str(self.fixture), str(self.tools.root / "out"), *scenario, env=env)
 
     def test_a_backend_without_workers_needs_only_syncpull(self) -> None:
         code, output = self.gate(TRACED[:2], "ok out/SyncPull/part-0.ndjson")
@@ -511,7 +805,7 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
 
     def test_a_backend_with_workers_needs_joblease_too(self) -> None:
         code, output = self.gate(TRACED, "ok out/SyncPull/part-0.ndjson")
-        self.assertEqual(code, 1, output)
+        self.assertEqual(code, 3, output)
         self.assertIn("collect accepted no JobLease trace", output)
         accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
         code, output = self.gate(TRACED, accepted)
@@ -519,12 +813,257 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
 
     def test_a_rejected_trace_fails_and_prints_the_first_unmatched_line(self) -> None:
         rejected = (
-            "ok out/JobLease/part-0.ndjson\nFAIL out/SyncPull/part-0.ndjson\n"
+            "ok out/JobLease/part-0.ndjson\n"
+            "FAIL  out/SyncPull/part-0.ndjson: expected accepted, got rejected at line 3\n"
             'line 3: {"event":"Write"}'
         )
         code, output = self.gate(TRACED, rejected, status=1)
-        self.assertEqual(code, 1, output)
+        self.assertEqual(code, 4, output)
         self.assertIn('line 3: {"event":"Write"}', output)
+
+    def test_a_collect_without_a_verdict_is_a_setup_error(self) -> None:
+        for collected in (
+            "trace-check.sh failed without a verdict",
+            "FAIL  out/JobLease/part-0.ndjson: expected accepted, got timeout after 60s",
+        ):
+            with self.subTest(collected=collected):
+                self.assertEqual(self.gate(TRACED, collected, status=1)[0], 2)
+
+    def test_a_scenario_whose_fault_never_happened_fails_with_good_traces(self) -> None:
+        code, output = self.scenario(
+            TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05", FAKE_NO_FAULT="1"
+        )
+        self.assertEqual(code, 1, output)
+        self.assertIn("result=the scenario failed", output)
+
+    def revert_f05(self, collected: str, status: int, **extra: str) -> tuple[int, str]:
+        backend = self.fixture / "backend"
+        backend.mkdir(exist_ok=True)
+        (backend / "Cargo.toml").write_text(f'path = "{ROOT}/rust/crates/baukit-jobs"\n')
+        (self.tools.bin / "rsync").unlink(missing_ok=True)
+        return self.scenario(TRACED, collected, status, "f05", "joblease-attempt", **extra)
+
+    def test_a_revert_passes_only_when_its_model_rejects_the_event_of_its_design(self) -> None:
+        own = refused("JobLease", "rejected at line 2", "Complete")
+        for collected, expected in (
+            (own, 0),
+            (f"{own}\n{own}", 0),
+            (refused("JobLease", "rejected at line 2", "Claim"), 4),
+            (refused("JobLease", "invalid at line 2: unknown event", "Complete"), 4),
+            (refused("SyncPull", "rejected at line 2", "Complete"), 4),
+            (own + "\n" + refused("SyncPull", "rejected at line 2", "Write"), 4),
+            ("FAIL  out/JobLease/part-0.ndjson: expected accepted, got timeout after 60s", 2),
+            (own + "\nFAIL  out/JobLease/z.ndjson: expected accepted, got timeout after 60s", 2),
+        ):
+            with self.subTest(collected=collected):
+                code, output = self.revert_f05(collected, 1)
+                self.assertEqual(code, expected, output)
+
+    def test_the_guide_lists_the_event_of_every_revert(self) -> None:
+        targets = re.findall(
+            r'^    ([a-z-]+)\) echo "[a-z0-9-]+ (\w+) (\w+)" ;;$', SCRIPT.read_text(), re.M
+        )
+        guide = (ROOT / "docs/guide/jobs.md").read_text()
+        reverts = re.search(r'^REVERTS="([^"]+)"', SCRIPT.read_text(), re.M)[1].split()
+        self.assertEqual(sorted(name for name, _, _ in targets), sorted(reverts))
+        for name, model, event in targets:
+            self.assertIn(f"| `{name}` | {model} | `{event}` |", guide)
+
+    def test_a_revert_is_not_caught_when_the_scenario_stopped_before_its_fault(self) -> None:
+        own = refused("JobLease", "rejected at line 2", "Complete")
+        code, output = self.revert_f05(own, 1, FAKE_NO_FAULT="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("stopped before its fault", output)
+
+    def test_a_scenario_that_fails_after_its_fault_still_catches_a_revert(self) -> None:
+        own = refused("JobLease", "rejected at line 2", "Complete")
+        self.assertEqual(self.revert_f05(own, 1)[0], 0)
+        stop = self.call_number(" stop trace-worker-1 ")
+        code, output = self.revert_f05(own, 1, FAKE_FAILS=stop)
+        self.assertEqual(code, 0, output)
+        self.assertIn("scenario_exit=9", output)
+
+    def call_number(self, text: str) -> str:
+        calls = [call for call in self.tools.calls() if call.startswith("docker ")]
+        return str(1 + next(number for number, call in enumerate(calls) if text in call))
+
+    def test_a_cut_trace_export_is_a_setup_error(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        for extra in (
+            {"FAKE_JOB_EVENTS": "Claim Complete", "FAKE_EXPORT_STATUS": "9"},
+            {"FAKE_EXPORT_STATUS": "9"},
+            {"FAKE_JOB_EVENTS": "Claim Complete"},
+            {"FAKE_JOB_EVENTS": "Claim Claim Claim Complete"},
+        ):
+            with self.subTest(extra=extra):
+                code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", **extra)
+                self.assertEqual(code, 2, output)
+                self.assertIn("result=the trace export failed or is incomplete", output)
+
+    def test_a_trace_without_its_closing_event_is_not_accepted(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        self.assertEqual(self.scenario(TRACED, accepted, 0, "f05")[0], 0)
+        code, output = self.scenario(
+            TRACED, accepted, 0, "f05", FAKE_JOB_EVENTS="Claim Complete Claim"
+        )
+        self.assertEqual(code, 3, output)
+        self.assertIn("result=no JobLease trace holds Claim Claim Complete", output)
+        code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", FAKE_LOST_PULLS="1")
+        self.assertEqual(code, 3, output)
+        self.assertRegex(output, r"result=no SyncPull trace holds Finish( Finish)* in this order")
+
+    def test_the_browser_scenario_ends_with_a_line_of_every_lossy_trace(self) -> None:
+        self.tools.replace("python3", STACK_PYTHON)
+        (self.fixture / "scripts").mkdir()
+        (self.fixture / "scripts/pkce-login.py").write_text(STACK_PKCE_HELPER)
+        (self.fixture / "web/dist").mkdir(parents=True)
+        (self.fixture / "web/dist/index.html").touch()
+        models = ("JobLease", "BffSessionFamily", "SyncPull")
+        accepted = "\n".join(f"ok out/{model}/part-0.ndjson" for model in models)
+        services = ("keycloak", *TRACED)
+        code, output = self.scenario(services, accepted, 0, "stack")
+        self.assertEqual(code, 0, output)
+        rejected = (
+            "FAIL out/BffSessionFamily/part-0.ndjson: expected accepted, got rejected at line 4\n"
+            "event: Logout"
+        )
+        code, output = self.scenario(services, rejected, 1, "stack", FAKE_FOURTH_REQUEST="1")
+        self.assertEqual(code, 2, output)
+        self.assertIn("result=more than three session requests ran at once", output)
+        code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_PULLS="1")
+        self.assertEqual(code, 3, output)
+        self.assertIn("no SyncPull trace holds Finish Finish Finish in this order", output)
+        code, output = self.scenario(services, accepted, 0, "stack", FAKE_LOST_COMMIT="1")
+        self.assertEqual(code, 3, output)
+        lost = "no BffSessionFamily trace holds CommitStore CommitStore in this order"
+        self.assertIn(lost, output)
+
+    def test_a_process_that_reports_lost_events_is_a_setup_error(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        text = re.search(r'^TRACE_LOST="([^"]+)"$', SCRIPT.read_text(), re.M)[1]
+        sink = (ROOT / "rust/crates/baukit-trace/src/sink.rs").read_text()
+        self.assertIn(f'TRACE_LOST_MESSAGE: &str = "{text}";', sink)
+        line = f"trace-api-1  | {text}: trace file /traces/SyncPull/api-0.ndjson: no space left"
+        code, output = self.gate(TRACED, accepted, FAKE_SERVICE_LOG=line)
+        self.assertEqual(code, 2, output)
+        self.assertIn(line, output)
+        self.assertIn("result=a traced process lost trace events", output)
+
+    def test_no_failed_command_ends_in_an_accepted_run(self) -> None:
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        # A poll asks again after an error, and the cleanup after the result changes nothing.
+        polls = (
+            "SELECT status",
+            " logs --no-color trace-worker-1",
+            "count(*) FROM job_outbox",
+            "SELECT line FROM",
+            "label=dev.baukit.trace-e2e.product",
+        )
+        for scenario in ("fixture-gate", "two-workers", "f05"):
+            code, output = self.scenario(TRACED, accepted, 0, scenario)
+            self.assertEqual(code, 0, output)
+            calls = [call for call in self.tools.calls() if call.startswith("docker ")]
+            last = max(number for number, call in enumerate(calls) if " down " in call)
+            for number, call in enumerate(calls[:last], start=1):
+                if any(poll in call for poll in polls):
+                    continue
+                with self.subTest(scenario=scenario, call=call):
+                    code, output = self.scenario(
+                        TRACED, accepted, 0, scenario, FAKE_FAILS=str(number)
+                    )
+                    self.assertIn(code, (1, 2), output)
+
+    def project_lock_is_free(self) -> bool:
+        (lock,) = (self.tools.root / "cache/baukit/trace-e2e-projects").iterdir()
+        with open(lock, "rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return True
+
+    def terminated_run(self) -> None:
+        self.tools.replace("sleep", '#!/bin/sh\necho $$ >"$FAKE_LOG.pid"\nexec /bin/sleep 60\n')
+        write_compose(self.fixture)
+        env = self.tools.env(BAUKIT_BIN=str(self.tools.bin / "baukit"))
+        command = [
+            "bash",
+            str(SCRIPT),
+            "run",
+            str(self.fixture),
+            str(self.tools.root / "out"),
+            "f05",
+        ]
+        pid_file = self.tools.root / "calls.log.pid"
+        with start_process(
+            command, env=env, stdout=subprocess.PIPE, text=True, start_new_session=True
+        ) as process:
+            wait_for(lambda: pid_file.exists() and pid_file.read_text().strip())
+            self.assertFalse(self.project_lock_is_free())
+            process.terminate()
+            output, _ = process.communicate(timeout=30)
+        self.assertTrue(self.project_lock_is_free())
+        self.assertEqual(process.returncode, -signal.SIGTERM, output)
+        self.assertNotIn("result=", output)
+        self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())
+
+    def test_a_terminated_run_ends_its_commands_and_removes_its_project(self) -> None:
+        self.terminated_run()
+        calls = [call for call in self.tools.calls() if call.startswith("docker compose ")]
+        self.assertIn(" down ", calls[-1])
+
+    def test_a_second_signal_does_not_cut_off_the_cleanup(self) -> None:
+        down = self.tools.root / "down.py"
+        down.write_text(SIGNALLED_DOWN)
+        cleanup = (
+            f'[ ! -e "$FAKE_LOG.pid" ] || case "$*" in *" down "*) exec python3 {down} ;; esac\n'
+        )
+        self.tools.replace("docker", GATE_DOCKER.replace("#!/bin/sh\n", f"#!/bin/sh\n{cleanup}", 1))
+        self.terminated_run()
+        self.assertIn("removed", self.tools.calls())
+
+    def test_a_barrier_that_nobody_reads_ends_the_scenario(self) -> None:
+        self.tools.replace("mkfifo", '#!/bin/sh\nexec /usr/bin/mkfifo -m 200 "$1"\n')
+        dist = self.fixture / "web/dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").touch()
+        code, output = self.scenario(TRACED, "", 0, "delete-during-sync")
+        self.assertEqual(code, 1, output)
+
+    def test_a_revert_that_goes_unnoticed_differs_from_one_without_a_trace(self) -> None:
+        backend = self.fixture / "backend"
+        backend.mkdir()
+        (backend / "Cargo.toml").write_text(f'path = "{ROOT}/rust/crates/baukit-auth"\n')
+        dist = self.fixture / "web/dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").touch()
+        (self.tools.bin / "rsync").unlink()
+        for model, expected in (("BffSessionFamily", 5), ("JobLease", 3)):
+            with self.subTest(model=model):
+                collected = f"ok out/{model}/part-0.ndjson"
+                code, output = self.scenario(
+                    TRACED, collected, 0, "refresh-cancel", "bff-inline-refresh"
+                )
+                self.assertEqual(code, expected, output)
+
+    def test_a_failed_scenario_keeps_the_service_logs_and_the_browser_report(self) -> None:
+        report = self.fixture / "web/test-results/spec"
+        report.mkdir(parents=True)
+        (report / "trace.zip").touch()
+        self.scenario(TRACED, "ok out/JobLease/part-0.ndjson", 0, "f05", FAKE_NO_FAULT="1")
+        kept = list(self.tools.root.glob("**/test-results/spec/trace.zip"))
+        self.assertEqual(len(kept), 2, kept)
+        self.assertEqual(len(list(self.tools.root.glob("**/services.log"))), 1)
+
+    def test_services_that_do_not_start_leave_their_logs_and_no_older_report(self) -> None:
+        old = self.tools.root / "out/test-results"
+        old.mkdir(parents=True)
+        code, output = self.gate(
+            TRACED, "", FAKE_UP_FAILS="1", FAKE_SERVICE_LOG="keycloak-1 | still starting"
+        )
+        self.assertEqual(code, 2, output)
+        self.assertIn("still starting", (self.tools.root / "out/services.log").read_text())
+        self.assertFalse(old.exists())
 
 
 if __name__ == "__main__":

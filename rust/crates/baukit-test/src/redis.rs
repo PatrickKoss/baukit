@@ -1,12 +1,10 @@
-use std::{
-    fmt, process,
-    time::{Duration, SystemTime},
-};
+use std::{fmt, net::Ipv4Addr, time::Duration};
 
-use crate::fault::{FaultError, RedisFault, reserve_host_port};
-use crate::{InspectContainer as _, StartContainer as _};
+use crate::fault::{FaultError, RedisFault};
+use crate::{InspectContainer as _, StartContainer as _, start_with_stable_ports};
 use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt as _,
+    ContainerAsync, ContainerRequest, GenericImage, ImageExt as _,
+    bollard::models::HostConfig,
     core::{ExecCommand, IntoContainerPort as _, WaitFor},
 };
 
@@ -27,8 +25,8 @@ pub const SHARED_REDIS_URL_VAR: &str = "BAUKIT_TEST_REDIS_URL";
 pub const REDIS_IMAGE_TAG: &str =
     "8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2";
 
-/// Port that Redis Sentinel listens on inside its container.
-const REDIS_SENTINEL_PORT: u16 = 26379;
+/// Address of every node of the Sentinel topology, inside its containers and on the host.
+const SENTINEL_NODE_IP: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// Master name used by the disposable Sentinel topology.
 const REDIS_SENTINEL_MASTER_NAME: &str = "mymaster";
@@ -42,9 +40,8 @@ const SENTINEL_READY_TIMEOUT: Duration = Duration::from_secs(90);
 /// Delay between Sentinel readiness polls.
 const SENTINEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-fn redis_image() -> GenericImage {
+fn redis_server_image() -> GenericImage {
     GenericImage::new("redis", REDIS_IMAGE_TAG)
-        .with_exposed_port(REDIS_PORT.tcp())
         .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
 }
 
@@ -161,8 +158,8 @@ impl RedisTestOptions {
     /// # Errors
     ///
     /// Returns [`RedisTestError::Container`] when Docker cannot start the image or
-    /// report its host and port, [`RedisTestError::Io`] when a stable host port cannot
-    /// be reserved, [`RedisTestError::InvalidConnectionUrl`] when [`SHARED_REDIS_URL_VAR`]
+    /// report its host and port, or accepts no stable host port,
+    /// [`RedisTestError::InvalidConnectionUrl`] when [`SHARED_REDIS_URL_VAR`]
     /// cannot be parsed as a `redis://` URL, and [`RedisTestError::SharedServer`] when
     /// the shared server is unreachable or out of free database slots.
     pub async fn start(self) -> Result<RedisTestContainer, RedisTestError> {
@@ -171,12 +168,7 @@ impl RedisTestOptions {
         {
             return Self::start_shared(&server_url).await;
         }
-        let host_port = if self.stable_host_port {
-            Some(reserve_host_port()?)
-        } else {
-            None
-        };
-        start_redis_on(host_port).await
+        start_redis_container(self.stable_host_port).await
     }
 
     const fn may_share(&self) -> bool {
@@ -200,16 +192,27 @@ fn non_empty_var(name: &str) -> Option<String> {
 
 /// A disposable Redis master, replica, and Sentinel topology.
 ///
-/// The three containers share a Testcontainers-managed bridge network. Sentinel
-/// monitors and announces the nodes by their bridge addresses, which are directly
-/// routable from the local Linux Docker host; only Sentinel itself needs a mapped
-/// host port. Keep this handle alive while the topology is in use. Stopping the
+/// The three nodes share the network namespace of a fourth container, which publishes
+/// each node on the host port it listens on. Sentinel announces the nodes on
+/// `127.0.0.1`, an address that leads to them from the containers and from the host, so the
+/// fixture also works with a rootless Docker daemon, whose bridge addresses the host cannot
+/// reach. Keep this handle alive while the topology is in use. Stopping the
 /// master with [`Self::stop_master`] lets Sentinel promote the replica.
 pub struct RedisSentinelTestContainer {
     connection_url: String,
+    ports: SentinelPorts,
     sentinel: ContainerAsync<GenericImage>,
     replica: ContainerAsync<GenericImage>,
     master: ContainerAsync<GenericImage>,
+    _network: ContainerAsync<GenericImage>,
+}
+
+/// The port of each node, the same in the shared network namespace and on the host.
+#[derive(Clone, Copy, Debug)]
+struct SentinelPorts {
+    master: u16,
+    replica: u16,
+    sentinel: u16,
 }
 
 impl RedisSentinelTestContainer {
@@ -240,7 +243,7 @@ impl RedisSentinelTestContainer {
     /// answers, which is how a partitioned master looks to Sentinel and to clients.
     #[must_use]
     pub fn master_fault(&self) -> RedisFault<'_> {
-        RedisFault::new(&self.master, REDIS_PORT, None)
+        RedisFault::new(&self.master, self.ports.master, None)
     }
 
     /// Requests promotion without waiting for automatic failure detection.
@@ -261,7 +264,7 @@ impl RedisSentinelTestContainer {
                 "redis-cli",
                 "-e",
                 "-p",
-                &REDIS_SENTINEL_PORT.to_string(),
+                &self.ports.sentinel.to_string(),
                 "sentinel",
                 "failover",
                 REDIS_SENTINEL_MASTER_NAME,
@@ -407,7 +410,7 @@ impl RedisSentinelTestContainer {
             .exec(ExecCommand::new([
                 "redis-cli",
                 "-p",
-                &REDIS_SENTINEL_PORT.to_string(),
+                &self.ports.sentinel.to_string(),
                 "info",
                 "sentinel",
             ]))
@@ -434,7 +437,7 @@ impl RedisSentinelTestContainer {
             .exec(ExecCommand::new([
                 "redis-cli",
                 "-p",
-                &REDIS_SENTINEL_PORT.to_string(),
+                &self.ports.sentinel.to_string(),
                 "sentinel",
                 command,
                 REDIS_SENTINEL_MASTER_NAME,
@@ -541,8 +544,7 @@ pub async fn start_redis() -> Result<RedisTestContainer, RedisTestError> {
 ///
 /// # Errors
 ///
-/// Returns [`RedisTestError::Io`] when no host port can be reserved, otherwise fails like
-/// [`start_redis`].
+/// Fails like [`start_redis`].
 pub async fn start_redis_with_stable_port() -> Result<RedisTestContainer, RedisTestError> {
     RedisTestOptions::new()
         .with_stable_host_port()
@@ -550,15 +552,25 @@ pub async fn start_redis_with_stable_port() -> Result<RedisTestContainer, RedisT
         .await
 }
 
-async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, RedisTestError> {
-    let request = redis_image()
+fn redis_server_request() -> ContainerRequest<GenericImage> {
+    redis_server_image()
+        .with_exposed_port(REDIS_PORT.tcp())
         .with_tag(REDIS_IMAGE_TAG)
-        .with_labels(crate::container_labels());
-    let request = match host_port {
-        Some(host_port) => request.with_mapped_port(host_port, REDIS_PORT.tcp()),
-        None => request,
+        .with_labels(crate::container_labels())
+}
+
+async fn start_redis_container(
+    stable_host_port: bool,
+) -> Result<RedisTestContainer, RedisTestError> {
+    let container = if stable_host_port {
+        let ([_], container) = start_with_stable_ports(|[port]| {
+            redis_server_request().with_mapped_port(port, REDIS_PORT.tcp())
+        })
+        .await?;
+        container
+    } else {
+        redis_server_request().start_container().await?
     };
-    let container = request.start_container().await?;
     let host = container.inspect_host().await?;
     let port = container.inspect_host_port_ipv4(REDIS_PORT).await?;
     let connection_url = format!("redis://{host}:{port}/");
@@ -575,92 +587,123 @@ async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, Re
 /// The fixture uses Redis `8.12.2-alpine` for one master, one replica, and one
 /// quorum-one Sentinel named `mymaster`. Its failure-detection interval and
 /// explicit failover trigger are intended for failover tests, not production
-/// configuration. The local Docker
-/// host must be able to route Testcontainers bridge addresses because those are
-/// the node addresses Sentinel returns during master discovery.
+/// configuration. Sentinel returns `127.0.0.1` addresses during master discovery, so the
+/// Docker daemon must publish ports on the host that runs the test.
 ///
 /// # Errors
 ///
-/// Returns [`RedisTestError::Container`] when Docker cannot start a node or report
-/// its address, and [`RedisTestError::Topology`] when Sentinel does not see a
+/// Returns [`RedisTestError::Container`] when Docker cannot start a node or accepts no host
+/// ports, and
+/// [`RedisTestError::Topology`] when Sentinel does not see a
 /// healthy master with its replica before the readiness timeout.
 pub async fn start_redis_sentinel() -> Result<RedisSentinelTestContainer, RedisTestError> {
-    let suffix = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let network = format!("baukit-redis-sentinel-{}-{suffix}", process::id());
+    let ([master, replica, sentinel], network) = start_with_stable_ports(|ports: [u16; 3]| {
+        ports.iter().fold(
+            GenericImage::new("redis", REDIS_IMAGE_TAG)
+                .with_cmd(["sleep", "infinity"])
+                .with_labels(crate::container_labels()),
+            |request, port| request.with_mapped_port(*port, port.tcp()),
+        )
+    })
+    .await?;
+    let ports = SentinelPorts {
+        master,
+        replica,
+        sentinel,
+    };
 
-    let master = redis_image()
+    let master = redis_server_image()
         .with_tag(REDIS_IMAGE_TAG)
-        .with_cmd([
-            "redis-server",
-            "--save",
-            "",
-            "--appendonly",
-            "no",
-            "--protected-mode",
-            "no",
-        ])
-        .with_network(&network)
+        .with_cmd(data_node_command(ports.master))
         .with_labels(crate::container_labels())
+        .with_host_config_modifier(join_network_of(&network))
         .start_container()
         .await?;
-    let master_ip = master.get_bridge_ip_address().await?;
 
-    let replica = redis_image()
+    let replica = redis_server_image()
         .with_tag(REDIS_IMAGE_TAG)
         .with_ready_conditions(vec![WaitFor::message_on_either_std(
             "MASTER <-> REPLICA sync: Finished with success",
         )])
-        .with_cmd([
-            "redis-server".to_owned(),
-            "--save".to_owned(),
-            String::new(),
-            "--appendonly".to_owned(),
-            "no".to_owned(),
-            "--protected-mode".to_owned(),
-            "no".to_owned(),
+        .with_cmd(data_node_command(ports.replica).into_iter().chain([
             "--replicaof".to_owned(),
-            master_ip.to_string(),
-            REDIS_PORT.to_string(),
-        ])
-        .with_network(&network)
+            SENTINEL_NODE_IP.to_string(),
+            ports.master.to_string(),
+        ]))
         .with_labels(crate::container_labels())
+        .with_host_config_modifier(join_network_of(&network))
         .start_container()
         .await?;
 
-    let sentinel_configuration = format!(
-        "port {REDIS_SENTINEL_PORT}\n\
-         bind 0.0.0.0\n\
-         protected-mode no\n\
-         dir /tmp\n\
-         sentinel monitor {REDIS_SENTINEL_MASTER_NAME} {master_ip} {REDIS_PORT} 1\n\
-         sentinel down-after-milliseconds {REDIS_SENTINEL_MASTER_NAME} 5000\n\
-         sentinel failover-timeout {REDIS_SENTINEL_MASTER_NAME} 60000\n\
-         sentinel parallel-syncs {REDIS_SENTINEL_MASTER_NAME} 1\n"
-    );
     let sentinel = GenericImage::new("redis", REDIS_IMAGE_TAG)
-        .with_exposed_port(REDIS_SENTINEL_PORT.tcp())
         .with_wait_for(WaitFor::message_on_either_std("Running mode=sentinel"))
-        .with_copy_to(SENTINEL_CONFIG_PATH, sentinel_configuration.into_bytes())
+        .with_copy_to(
+            SENTINEL_CONFIG_PATH,
+            sentinel_configuration(ports).into_bytes(),
+        )
         .with_cmd(["redis-sentinel", SENTINEL_CONFIG_PATH])
-        .with_network(&network)
         .with_labels(crate::container_labels())
+        .with_host_config_modifier(join_network_of(&network))
         .start_container()
         .await?;
-    let host = sentinel.inspect_host().await?;
-    let port = sentinel.inspect_host_port_ipv4(REDIS_SENTINEL_PORT).await?;
-    let connection_url = format!("redis+sentinel://{host}:{port}/{REDIS_SENTINEL_MASTER_NAME}");
+    let connection_url = format!(
+        "redis+sentinel://{SENTINEL_NODE_IP}:{}/{REDIS_SENTINEL_MASTER_NAME}",
+        ports.sentinel
+    );
 
     let fixture = RedisSentinelTestContainer {
         connection_url,
+        ports,
         sentinel,
         replica,
         master,
+        _network: network,
     };
     fixture.wait_until_ready().await?;
     Ok(fixture)
+}
+
+/// `with_network` cannot name a container, because it creates a network under that name:
+/// <https://github.com/testcontainers/testcontainers-rs/blob/0.28.0/testcontainers/src/runners/async_runner.rs>.
+fn join_network_of(
+    container: &ContainerAsync<GenericImage>,
+) -> impl Fn(&mut HostConfig) + Send + Sync + 'static {
+    let network_mode = format!("container:{}", container.id());
+    move |host_config| {
+        host_config.network_mode = Some(network_mode.clone());
+        host_config.publish_all_ports = None;
+    }
+}
+
+fn data_node_command(port: u16) -> Vec<String> {
+    let port = port.to_string();
+    [
+        "redis-server",
+        "--port",
+        &port,
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--protected-mode",
+        "no",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn sentinel_configuration(ports: SentinelPorts) -> String {
+    format!(
+        "port {}\n\
+         bind 0.0.0.0\n\
+         protected-mode no\n\
+         dir /tmp\n\
+         sentinel monitor {REDIS_SENTINEL_MASTER_NAME} {SENTINEL_NODE_IP} {} 1\n\
+         sentinel down-after-milliseconds {REDIS_SENTINEL_MASTER_NAME} 5000\n\
+         sentinel failover-timeout {REDIS_SENTINEL_MASTER_NAME} 60000\n\
+         sentinel parallel-syncs {REDIS_SENTINEL_MASTER_NAME} 1\n",
+        ports.sentinel, ports.master
+    )
 }
 
 #[cfg(test)]
@@ -733,6 +776,7 @@ mod tests {
     async fn starts_redis_sentinel_topology() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = start_redis_sentinel().await?;
         assert!(fixture.connection_url().starts_with("redis+sentinel://"));
+        tokio::net::TcpStream::connect(fixture.master_address().await?).await?;
         assert!(fixture.master_container().is_running().await?);
         assert!(fixture.replica_container().is_running().await?);
         assert!(fixture.sentinel_container().is_running().await?);

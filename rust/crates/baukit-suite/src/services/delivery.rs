@@ -1,6 +1,7 @@
 use baukit_events::EventEnvelope;
 
 use super::*;
+use crate::adapters::postgres::{lend, take_back};
 
 pub struct SuiteDeliveryService<P: SuitePorts> {
     context: Arc<SuiteContext<P>>,
@@ -38,20 +39,26 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             return Ok(action);
         }
         let link = link.ok_or(SuiteStoreError::NotFound)?;
-        if link.probe_due(now)
+        let peer = self.context.active_peer(&link.peer_app)?;
+        let secret = self.context.link_secret(&link).await?;
+        let envelope = with_current_traceparent(job.envelope);
+        let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
+        let is_probe = link.probe_claimable(now);
+        if is_probe
             && !self
                 .context
                 .store
                 .claim_probe(link.user_id, link.id, now)
                 .await?
         {
-            delivery_metric(DeliveryAction::Disabled);
-            return Ok(DeliveryAction::Disabled);
+            let current = self.context.store.find_link(job.link_id).await?;
+            let action =
+                delivery_preflight(current.as_ref(), now).unwrap_or(DeliveryAction::Deferred {
+                    after: SUITE_PROBE_RESULT_WAIT,
+                });
+            delivery_metric(action);
+            return Ok(action);
         }
-        let peer = self.context.active_peer(&link.peer_app)?;
-        let secret = self.context.link_secret(&link).await?;
-        let envelope = with_current_traceparent(job.envelope);
-        let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
         let response = self
             .context
             .peer
@@ -70,6 +77,12 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             .await;
         let action = peer_action(&response);
         if let DeliveryAction::Deferred { .. } = action {
+            if is_probe {
+                self.context
+                    .store
+                    .record_delivery(link.user_id, link.id, action, now)
+                    .await?;
+            }
             delivery_metric(action);
             return Ok(action);
         }
@@ -184,11 +197,13 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
         }
         let mut tx = self.context.store.begin_transaction().await?;
         self.context.store.lock_ingest_user(&mut tx, owner).await?;
+        lend(&mut tx).await?;
         let events = self
             .context
             .replay
             .replay_since(&mut tx, owner, since)
             .await?;
+        take_back(&mut tx, "SuiteReplaySource::replay_since").await?;
         let count = self
             .context
             .outbox

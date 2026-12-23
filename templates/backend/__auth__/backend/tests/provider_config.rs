@@ -7,7 +7,7 @@ use std::{error::Error, time::Duration};
 
 use {{ context.app_crate }}_bin::AuthProvider;
 use {{ context.app_crate }}_bin::ProductConfig;
-use {{ context.app_crate }}_bin::auth_verifier;
+use {{ context.app_crate }}_bin::{auth_verifier, identity_deleter};
 
 const STARTUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 {% if context.mcp %}use {{ context.app_crate }}_bin::mcp_verifier;
@@ -38,6 +38,35 @@ fn every_client_auth_method_is_configurable() -> Result<(), Box<dyn Error>> {
         assert_eq!(auth.browser_session.client_auth.method(), method);
         let admin = auth.identity_admin_client_auth.map(|auth| auth.method());
         assert_eq!(admin, Some(method));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_identity_admin_url_names_its_setting() -> Result<(), Box<dyn Error>> {
+    for provider in ["oidc", "clerk", "workos"] {
+        let file = tempfile::Builder::new().suffix(".toml").tempfile()?;
+        std::fs::write(
+            file.path(),
+            format!(
+                "[auth]\nprovider = {provider:?}\nissuer = \"https://id.example\"\naudience = \"api\"\nclient_id = \"client_app\"\nidentity_admin_base_url = \"http://keycloak:8080\"\nidentity_admin_client_secret = \"admin-secret\"\n"
+            ),
+        )?;
+        let auth = ConfigLoader::new("identity-admin-test", Environment::Local)?
+            .local_file(file.path())
+            .without_dotenv()
+            .load::<ProductConfig>()?
+            .product
+            .auth;
+        let refused = identity_deleter(&auth, Environment::Local)
+            .err()
+            .ok_or("plain HTTP on a remote host was accepted")?
+            .to_string();
+        assert!(
+            refused.contains("auth.identity_admin_base_url must be an HTTPS URL"),
+            "{provider}: {refused}"
+        );
+        assert!(!refused.contains("admin-secret"), "{refused}");
     }
     Ok(())
 }

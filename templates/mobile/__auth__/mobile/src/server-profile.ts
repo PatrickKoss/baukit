@@ -9,6 +9,7 @@ import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 import { currentUser, type CurrentUser } from './api';
+import { confirmApiSession } from './api-session';
 
 const TEMPORARY_STATUSES = new Set([429, 502, 503, 504]);
 /** Half of the wait is fixed and half is random, so the waits grow from 1 s to 30 s. */
@@ -57,11 +58,12 @@ export function useServerProfile(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const accept = (profile: CurrentUser) => {
       if (!active) return;
-      setState(
-        profile.subject === subject
-          ? { accessToken, subject, profile }
-          : { accessToken, subject, error: new PersistenceIdentityMismatchError() },
-      );
+      if (profile.subject !== subject) {
+        setState({ accessToken, subject, error: new PersistenceIdentityMismatchError() });
+        return;
+      }
+      confirmApiSession({ accessToken, profileId: profile.id });
+      setState({ accessToken, subject, profile });
     };
     const reject = (cause: unknown) => {
       if (!active) return;

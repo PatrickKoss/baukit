@@ -47,7 +47,9 @@ The `migrations` gate step runs three commands.
 - `python3 scripts/check-migrations.py lint`. Before linting, it rejects a crate
   listed twice, a crate with migrations that `rust/migrations.toml` does not
   list, a listed crate without migrations, a crate listed before one it names in
-  `after`, and a `[shipped]` entry whose file is missing. It then runs squawk for
+  `after`, and a `[shipped]` entry whose file is missing. It compares every
+  migration with the newest release tag below HEAD and fails when one changed or
+  was deleted, or when the clone has no such tag. It then runs squawk for
   PostgreSQL 18 over every file not in `[shipped]`, with
   `--assume-in-transaction` unless the file starts with `-- no-transaction`.
 - `python3 scripts/check-migrations.py double-apply`. It applies every file in
@@ -58,9 +60,6 @@ The `migrations` gate step runs three commands.
   against HEAD's schema. `[old_binary] tests` is empty today, so this check
   passes without running anything. Expand and contract has no machine check
   until that list has entries.
-
-Nothing checks that an edited shipped file keeps its checksum. Comparing each
-`[shipped]` file's hash against the previous release tag would.
 
 ## Consequences
 

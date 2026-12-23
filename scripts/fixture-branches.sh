@@ -2,8 +2,8 @@
 # Sourced by generated-fixture-gate.sh, which runs a flavor's backend, web and mobile checks as
 # parallel branches. Each branch prints its lines live, prefixed with `[branch]`, and keeps them
 # in <dir>/<branch>.log. A failing command prints the branch, the command and its call sites.
-# wait_fixture_branches waits for every branch and fails when one failed. The caller's EXIT trap
-# calls stop_fixture_branches, so INT and TERM end every branch before the caller cleans up.
+# wait_fixture_branches waits for every branch and fails when one failed. The caller's traps
+# call stop_fixture_branches, so a stop signal ends every branch before the caller cleans up.
 
 declare -A fixture_branch_name_of=()
 declare -A fixture_branch_started_at=()
@@ -74,16 +74,20 @@ fixture_running_pids() {
     done
 }
 
-# Sends TERM to every process of the running branches, waits until they ended, and sends KILL to
-# what still runs after fixture_branch_stop_polls polls of 0.1 s.
+# Sends TERM to every process of the running branches except the sed that prefixes their lines,
+# waits until they ended, and sends KILL to what still runs after fixture_branch_stop_polls polls
+# of 0.1 s. The sed ends at end of file, so the cleanup of a branch can still write its output.
 fixture_branch_stop_polls=100
 stop_fixture_branches() {
-    local pid poll tree=() running=()
+    local pid poll tree=() stopped=() running=()
     ((${#fixture_branch_name_of[@]})) || return 0
     for pid in "${!fixture_branch_name_of[@]}"; do
         mapfile -t -O "${#tree[@]}" tree < <(fixture_process_tree "$pid")
+        mapfile -t -O "${#stopped[@]}" stopped < <(
+            fixture_process_tree "$pid" | grep -vxF -f <(pgrep -P "$pid" -x sed)
+        )
     done
-    kill -TERM "${tree[@]}" 2>/dev/null || true
+    kill -TERM "${stopped[@]}" 2>/dev/null || true
     wait "${!fixture_branch_name_of[@]}" 2>/dev/null || true
     for ((poll = 0; poll < fixture_branch_stop_polls; poll++)); do
         mapfile -t running < <(fixture_running_pids "${tree[@]}")
@@ -115,7 +119,8 @@ install_fixture_node_modules() {
     seed_dir="$seed_root/$key"
     lock_file="$seed_root/$key.lock"
     mkdir -p "$seed_root"
-    status_file=$(mktemp)
+    status_file=$client_dir/.node-modules-seeded
+    rm -f "$status_file"
     (
         flock 9
         if [[ -f "$seed_dir/.ready" && -d "$seed_dir/node_modules" ]]; then

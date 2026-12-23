@@ -42,8 +42,8 @@ too. [Simulation](simulation.md) shows how to write one and replay a failing see
 
 With `BAUKIT_ASSERT_OUTPUT=<dir>` set, every test process appends its outcomes to
 `<dir>/assertions-<pid>.jsonl`. `scripts/assertion-coverage.py <dir>` then fails on a `sometimes!`
-or `reachable!` under `rust/crates/*/src` that never held. baukit's `assertion-coverage` gate step
-runs it after `rust-tests`.
+or `reachable!` under `rust/crates/*/src` that never held. baukit's `rust-tests` gate step
+runs it after the tests.
 
 ## In production
 

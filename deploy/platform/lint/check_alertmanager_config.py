@@ -8,7 +8,8 @@ and each overlay Secret) must route Watchdog first to a receiver whose name ends
 because BaukitAlertmanagerNotDelivering counts its deliveries, and give it an integration. It must
 send nothing else to a receiver without one (a route that matches exactly one alertname used only
 as an inhibit rule source, such as InfoInhibitor, excepted), carry the critical-over-warning and
-InfoInhibitor inhibit rules, and cap every webhook with max_alerts.
+InfoInhibitor inhibit rules, cap every webhook with max_alerts, and group Falco alerts by the
+labels that hold their namespace.
 A receiver URL on a cluster Service must name a Service that the same overlay renders, so a local
 route never points at a missing host.
 Every namespace that holds a Kustomization, HelmRelease, GitRepository, OCIRepository or
@@ -44,6 +45,7 @@ FLUX_KINDS = ("Kustomization", "HelmRelease", "GitRepository", "OCIRepository", 
 FLUX_ALERT_API = "notification.toolkit.fluxcd.io/"
 TENANT_ALERT_SEVERITIES = ("error", "info")
 HEARTBEAT_SUFFIX = "heartbeat"
+FALCO_NAMESPACE_LABELS = ("k8s_ns_name", "ka_target_namespace")
 RECEIVER_NAME_FEATURE = "receiver-name-in-metrics"
 WATCHDOG = ("alertname", "=", "Watchdog")
 MATCHER = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*"?(.*?)"?\s*$')
@@ -206,12 +208,29 @@ def webhook_problems(config: dict, source: str) -> list[str]:
     return problems
 
 
+def falco_group_problems(config: dict, source: str) -> list[str]:
+    root = config.get("route") or {}
+    problems = []
+    for index, route in enumerate(root.get("routes") or []):
+        if not selects(route_matchers(route), "component", "falco"):
+            continue
+        group_by = route.get("group_by") or root.get("group_by") or []
+        missing = [label for label in FALCO_NAMESPACE_LABELS if label not in group_by]
+        if missing and "..." not in group_by:
+            problems.append(
+                f"{source}: route.routes[{index}] groups Falco alerts without "
+                f"{' and '.join(missing)}, so max_alerts can drop alerts of other namespaces"
+            )
+    return problems
+
+
 def config_problems(config: dict, source: str) -> list[str]:
     try:
         return (
             route_problems(config, source)
             + inhibit_problems(config, source)
             + webhook_problems(config, source)
+            + falco_group_problems(config, source)
         )
     except ValueError as error:
         return [f"{source}: {error}"]

@@ -6,6 +6,8 @@ import type { NavigationProfile } from '@baukit/navigation';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { SignInPort } from './sign-in/port';
+
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   listItems: vi.fn(() => Promise.resolve([])),
@@ -14,11 +16,14 @@ const mocks = vi.hoisted(() => ({
   identify: vi.fn(),
   subscribeSessionExpired: vi.fn(),
   session: vi.fn(),
+  accessToken: vi.fn(() => Promise.resolve(undefined)),
   clearSession: vi.fn(),
   deleteProfile: vi.fn(),
+  handleCallback: vi.fn<() => Promise<boolean>>(),
+  hasCallback: vi.fn(() => false),
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
-  signOut: vi.fn(() => Promise.resolve()),
+  signOut: vi.fn<SignInPort['signOut']>(),
   navigation: vi.fn<(profile: NavigationProfile<string>) => void>(),
 }));
 vi.mock('./api', () => ({
@@ -30,10 +35,12 @@ vi.mock('./api', () => ({
 vi.mock('./auth', () => ({
   authClient: {
     hasSession: mocks.hasSession,
-    handleCallback: () => Promise.resolve(false),
+    handleCallback: mocks.handleCallback,
+    hasCallback: mocks.hasCallback,
     subscribeSessionExpired: mocks.subscribeSessionExpired,
     providerLabel: 'local Keycloak',
     session: mocks.session,
+    accessToken: mocks.accessToken,
     clearSession: mocks.clearSession,
     signIn: mocks.signIn,
     signOut: mocks.signOut,
@@ -62,6 +69,7 @@ vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
 
 import { App } from './App';
 import { apiSessionSubject } from './api-session';
+import { profileErasureMarker } from './erasure-marker';
 
 let expired: ((event: SessionExpiredEvent) => void) | undefined;
 beforeEach(() => {
@@ -71,6 +79,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.session.mockResolvedValue(undefined);
   mocks.apiFetch.mockRejectedValue(new Error('offline'));
+  mocks.signOut.mockImplementation(async (options) => {
+    await options?.onSignedOut?.();
+    return true;
+  });
+  mocks.handleCallback.mockResolvedValue(false);
+  mocks.hasCallback.mockReturnValue(false);
   mocks.hasSession.mockReturnValue(true);
   mocks.subscribeSessionExpired.mockImplementation(
     (listener: (event: SessionExpiredEvent) => void) => {
@@ -127,6 +141,23 @@ it('passes the expiry reason through and erases the active profile', async () =>
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
 });
 
+it('keeps the data of the account before when the next account turns out to be erased', async () => {
+  await renderProfile('alice-profile');
+  mocks.currentUser.mockRejectedValue(new Error('profile_erased'));
+
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+    await flush();
+  });
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'profile_erased', erased: {} });
+    await flush();
+  });
+
+  const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
+  expect(localStorage.getItem(registry ?? '')).toContain('alice-profile');
+});
+
 it('closes the old account and loads the new one when another tab signs in as someone else', async () => {
   const { queryClient } = await renderProfile('alice-profile');
   queryClient.setQueryData(['private'], 'content of alice');
@@ -144,6 +175,275 @@ it('closes the old account and loads the new one when another tab signs in as so
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
   expect(apiSessionSubject()).toBe('bob-profile');
   expect(mocks.clearSession).not.toHaveBeenCalled();
+});
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+async function flush() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function renderApp() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+}
+
+it('binds no request to a profile that arrives after its session ended', async () => {
+  const alice = deferred<{ id: string; subject: string }>();
+  const bob = deferred<{ id: string; subject: string }>();
+  mocks.currentUser.mockReturnValueOnce(alice.promise).mockReturnValue(bob.promise);
+  renderApp();
+
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+    alice.resolve({ id: 'alice-profile', subject: 'alice' });
+    await flush();
+  });
+  expect(apiSessionSubject()).toBeUndefined();
+
+  bob.resolve({ id: 'bob-profile', subject: 'bob' });
+  await screen.findByText(/Signed in as bob/u);
+  expect(apiSessionSubject()).toBe('bob-profile');
+});
+
+it('loads the account that a sign-in on this page brings', async () => {
+  const alice = deferred<{ id: string; subject: string }>();
+  const callback = deferred<boolean>();
+  mocks.handleCallback.mockReturnValue(callback.promise);
+  mocks.currentUser
+    .mockReturnValueOnce(alice.promise)
+    .mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+  renderApp();
+
+  await act(async () => {
+    callback.resolve(true);
+    await flush();
+    alice.resolve({ id: 'alice-profile', subject: 'alice' });
+    await flush();
+  });
+
+  await screen.findByText(/Signed in as bob/u);
+  expect(apiSessionSubject()).toBe('bob-profile');
+});
+
+it.each([true, false])(
+  'shows that it finishes the sign-in, with an account from before: %s',
+  async (hasSession) => {
+    const callback = deferred<boolean>();
+    mocks.hasSession.mockReturnValue(hasSession);
+    mocks.hasCallback.mockReturnValue(true);
+    mocks.handleCallback.mockReturnValue(callback.promise);
+    mocks.currentUser.mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+    renderApp();
+
+    expect(screen.getByText('Finishing sign-in…').getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Signed in as/u)).toBeNull();
+    expect(screen.queryByText(/^Sign in/u)).toBeNull();
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+
+    callback.resolve(true);
+    await screen.findByText(/Signed in as bob/u);
+    expect(screen.queryByText('Finishing sign-in…')).toBeNull();
+  },
+);
+
+it.each([
+  [true, /Signed in as same-oidc-subject/u],
+  [false, 'Sign in with local Keycloak'],
+])('says that a sign-in stopped, with an account from before: %s', async (hasSession, shown) => {
+  mocks.hasSession.mockReturnValue(hasSession);
+  mocks.handleCallback.mockRejectedValue(new OidcError('token_exchange_failed'));
+  mocks.currentUser.mockResolvedValue({ id: 'alice-profile', subject: 'same-oidc-subject' });
+  renderApp();
+
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Sign-in did not finish. Sign in again.',
+  );
+  expect(await screen.findByText(shown)).toBeTruthy();
+});
+
+function pressSignOut(clicks = 1): Promise<void> {
+  const signOut = mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
+  return act(async () => {
+    for (let click = 0; click < clicks; click += 1) {
+      if (signOut !== undefined && 'onSelect' in signOut) signOut.onSelect();
+    }
+    await flush();
+  });
+}
+
+it('unbinds the requests before the page leaves at sign-out', async () => {
+  await renderProfile('alice-profile');
+  expect(apiSessionSubject()).toBe('alice-profile');
+  const bound: (string | undefined)[] = [];
+  mocks.signOut.mockImplementation(async (options) => {
+    bound.push(apiSessionSubject());
+    await options?.onSignedOut?.();
+    bound.push(apiSessionSubject());
+    return true;
+  });
+
+  await pressSignOut();
+
+  expect(bound).toEqual(['alice-profile', undefined]);
+  expect(screen.queryByText(/Signed in as/u)).toBeNull();
+});
+
+it('shows a running sign-out and offers no second one', async () => {
+  await renderProfile('alice-profile');
+  const server = deferred<undefined>();
+  mocks.signOut.mockImplementation(async (options) => {
+    await server.promise;
+    await options?.onSignedOut?.();
+    return true;
+  });
+  const entry = () => mocks.navigation.mock.lastCall?.[0].menu?.find(({ id }) => id === 'sign-out');
+
+  mocks.signOut.mockClear();
+  await pressSignOut(2);
+  expect(mocks.signOut).toHaveBeenCalledOnce();
+  expect(screen.getByText('Signing out…').getAttribute('role')).toBe('status');
+  expect(entry()).toMatchObject({ label: 'Signing out…', disabled: true });
+  expect(screen.getByText(/Signed in as/u)).toBeTruthy();
+
+  await act(async () => {
+    server.resolve(undefined);
+    await flush();
+  });
+  expect(screen.queryByText('Signing out…')).toBeNull();
+  expect(screen.queryByText(/Signed in as/u)).toBeNull();
+});
+
+it('lets the next account sign out while the sign-out of the one before still runs', async () => {
+  await renderProfile('alice-profile');
+  const alice = deferred<boolean>();
+  mocks.signOut.mockClear();
+  mocks.signOut.mockReturnValueOnce(alice.promise);
+  await pressSignOut();
+  mocks.currentUser.mockResolvedValue({ id: 'bob-profile', subject: 'bob' });
+  act(() => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+  });
+  await screen.findByText(/Signed in as bob/u);
+  expect(screen.queryByText('Signing out…')).toBeNull();
+
+  const bob = deferred<boolean>();
+  mocks.signOut.mockReturnValueOnce(bob.promise);
+  await pressSignOut();
+  expect(mocks.signOut).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    alice.resolve(false);
+    await flush();
+  });
+
+  expect(screen.getByText('Signing out…')).toBeTruthy();
+  expect(screen.getByText(/Signed in as bob/u)).toBeTruthy();
+  await act(async () => {
+    bob.resolve(true);
+    await flush();
+  });
+  expect(screen.queryByText('Signing out…')).toBeNull();
+});
+
+it('stays signed in when the server does not end the session', async () => {
+  const { unmount } = await renderProfile('alice-profile');
+  mocks.signOut.mockRejectedValueOnce(new OidcError('logout_failed', { retryable: true }));
+
+  await pressSignOut();
+
+  expect(screen.getByText('Could not sign out. You are still signed in.')).toBeTruthy();
+  expect(screen.getByText(/Signed in as same-oidc-subject/u)).toBeTruthy();
+  expect(apiSessionSubject()).toBe('alice-profile');
+
+  mocks.signOut.mockClear().mockRejectedValueOnce(new Error('offline'));
+  await pressSignOut();
+  expect(mocks.signOut).toHaveBeenCalledOnce();
+  expect(screen.getByText('Could not sign out. You are still signed in.')).toBeTruthy();
+
+  unmount();
+  mocks.identify.mockClear();
+  await renderProfile('alice-profile');
+  expect(screen.getByText(/Signed in as same-oidc-subject/u)).toBeTruthy();
+
+  await pressSignOut();
+  expect(screen.queryByText(/Signed in as/u)).toBeNull();
+});
+
+it('does not claim an account that another tab cleared during the failed sign-out', async () => {
+  await renderProfile('alice-profile');
+  const server = deferred<undefined>();
+  mocks.signOut.mockImplementationOnce(async () => {
+    await server.promise;
+    throw new OidcError('logout_failed', { retryable: true });
+  });
+  await pressSignOut();
+  await act(async () => {
+    expired?.({ type: 'session-expired', reason: 'signed_out' });
+    server.resolve(undefined);
+    await flush();
+  });
+
+  expect(screen.queryByText(/You are still signed in/u)).toBeNull();
+  expect(screen.getByText(/the server did not confirm it/u)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in with local Keycloak' }));
+  await act(flush);
+  expect(screen.queryByText(/the server did not confirm it/u)).toBeNull();
+});
+
+it.each(['signed_out', 'refresh_rejected', 'profile_erased'] as const)(
+  'forgets a failed sign-out when the session ends later with %s',
+  async (reason) => {
+    await renderProfile('alice-profile');
+    mocks.signOut.mockRejectedValueOnce(new OidcError('logout_failed', { retryable: true }));
+    await pressSignOut();
+    expect(screen.getByText(/You are still signed in/u)).toBeTruthy();
+
+    await act(async () => {
+      expired?.({ type: 'session-expired', reason });
+      await flush();
+    });
+
+    expect(screen.queryByText(/Signed in as/u)).toBeNull();
+    expect(screen.queryByText(/the server did not confirm it/u)).toBeNull();
+    expect(screen.queryByText(/You are still signed in/u)).toBeNull();
+  },
+);
+
+it('announces its status in a region that is on the page before the text', async () => {
+  await renderProfile('alice-profile');
+  const server = deferred<boolean>();
+  mocks.signOut.mockReturnValueOnce(server.promise);
+  const region = screen.getAllByRole('status').find((element) => element.textContent === '');
+
+  await pressSignOut();
+
+  expect(region?.textContent).toBe('Signing out…');
+  await act(async () => {
+    server.resolve(true);
+    await flush();
+  });
+});
+
+it('opens the local data again on request after it could not be opened', async () => {
+  const read = vi.spyOn(profileErasureMarker, 'isMarked').mockRejectedValue(new Error('locked'));
+  mocks.currentUser.mockResolvedValue({ id: 'alice-profile', subject: 'alice' });
+  renderApp();
+  await screen.findByText('Could not open your local account data.');
+
+  read.mockRestore();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  await screen.findByText(/Local data: ready/u);
+  expect(screen.queryByText('Could not open your local account data.')).toBeNull();
 });
 
 it('keeps the account and offers a retry when the session is temporarily unreachable', async () => {
@@ -308,7 +608,7 @@ it('shows a failed sign out on the settings page', async () => {
     mocks.navigation.mock.lastCall?.[0].menu?.at(-1)?.onSelect?.();
   });
 
-  expect(await screen.findByText('Could not close local account data.')).toBeTruthy();
+  expect(await screen.findByText('Could not sign out. You are still signed in.')).toBeTruthy();
 });
 
 it('tells the user when the server has not confirmed the analytics choice', async () => {

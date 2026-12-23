@@ -142,44 +142,58 @@ cargo +nightly metadata --locked --format-version 1 >/dev/null
 cargo +nightly fuzz build --target "$host"
 
 state=$(mktemp -d)
-own_scratch=''
-if [ -n "${BAUKIT_FUZZ_CORPUS_DIR:-}" ]; then
-  scratch=$BAUKIT_FUZZ_CORPUS_DIR
-else
-  scratch=$(mktemp -d)
-  own_scratch=$scratch
-fi
+# dash drops a signal that reaches a new child before it reset its traps, so a stop writes this file
+# first and each child looks for it, see
+# https://git.kernel.org/pub/scm/utils/dash/dash.git/tree/src/trap.c?h=v0.5.12#n94
+stop_file=$state/stop
+scratch=${BAUKIT_FUZZ_CORPUS_DIR:-$state/corpus}
 
 worker_pids=''
-child_pid=''
-cleanup() {
-  if [ -n "$child_pid" ]; then
-    kill "$child_pid" 2>/dev/null || true
-    wait "$child_pid" 2>/dev/null || true
-    child_pid=''
-  fi
-  if [ -n "$worker_pids" ]; then
-    for pid in $worker_pids; do
-      kill "$pid" 2>/dev/null || true
-    done
-    for pid in $worker_pids; do
-      wait "$pid" 2>/dev/null || true
-    done
-    worker_pids=''
-  fi
-  rm -rf "$state"
-  [ -z "$own_scratch" ] || rm -rf "$own_scratch"
+ended_pid=''
+write_stop_file() {
+  echo stopping >"$stop_file" || true
 }
-trap 'cleanup' EXIT
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
+exit_if_stopping() {
+  [ ! -e "$stop_file" ] || exit 143
+}
+stop_last_child() {
+  if [ "${!:-}" != "$ended_pid" ]; then
+    kill "$!" 2>/dev/null || true
+    wait "$!" 2>/dev/null || true
+    ended_pid=$!
+  fi
+}
+cleanup() {
+  trap '' HUP INT TERM
+  write_stop_file
+  for pid in $worker_pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  stop_last_child
+  for pid in $worker_pids; do
+    wait "$pid" 2>/dev/null || true
+  done
+  worker_pids=''
+  rm -rf "$state"
+}
+cleanup_and_exit() {
+  cleanup
+  trap - EXIT
+  exit "$1"
+}
+trap cleanup EXIT
+trap 'cleanup_and_exit 129' HUP
+trap 'cleanup_and_exit 130' INT
+trap 'cleanup_and_exit 143' TERM
 
 run_cargo_fuzz() {
   status=0
-  cargo +nightly fuzz run "$@" &
-  child_pid=$!
-  wait "$child_pid" || status=$?
-  child_pid=''
+  (
+    exit_if_stopping
+    exec cargo +nightly fuzz run "$@"
+  ) &
+  wait "$!" || status=$?
+  ended_pid=$!
   return "$status"
 }
 
@@ -237,8 +251,9 @@ run_one_target() {
 
 run_worker() {
   trap - EXIT
-  child_pid=''
-  trap 'if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; wait "$child_pid" 2>/dev/null || true; fi; exit 143' INT TERM
+  ended_pid=${!:-}
+  trap 'trap "" HUP INT TERM; write_stop_file; stop_last_child; exit 143' HUP INT TERM
+  exit_if_stopping
   for name in $targets; do
     # uutils mkdir before 0.11 (Ubuntu 26.04) can return 0 on a concurrent EEXIST;
     # noclobber uses O_EXCL directly in the shell
@@ -269,6 +284,7 @@ else
   for pid in $worker_pids; do
     wait "$pid" || true
   done
+  ended_pid=$!
   worker_pids=''
 fi
 

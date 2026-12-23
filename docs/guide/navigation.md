@@ -24,6 +24,20 @@ A route change closes an open overlay. `AccessibleDialog` in the template listen
 
 Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing.
 
+Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the user is signed in, and nothing reports it.
+
+The native app keeps a link that arrives while nobody is signed in and opens it after the next sign-in, once. It
+drops the link when a session ends, and when the user goes to a screen that needs no session, such as an invitation.
+The link stays in memory only. When Android ends the process during the sign-in, the user signs in again and lands on
+the start screen.
+
+Android keeps the link that first started the app and reports it again when it creates the activity anew after the
+process ended. The config plugin `mobile/plugins/with-fresh-start-link.cjs` changes `MainActivity` so that such a start
+opens the start screen, and a link tapped at that moment still opens. The prebuild stops when it finds a `MainActivity`
+that it cannot change. If you keep your own `mobile/android` directory or another plugin writes `onNewIntent`, add the
+two methods from the plugin to your `MainActivity`, call `dropUsedStartLink(savedInstanceState)` right before
+`super.onCreate`, and remove the plugin from `app.config.ts`.
+
 A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
 
 ```ts
@@ -61,20 +75,21 @@ The fallback is the screen's semantic parent. A detail screen falls back to its 
 
 In an Expo Router app, call `useGoBack(fallback)` from `@baukit/navigation/expo-router`. It returns the action for the back control and works on Android, iOS and the web, also after a reload. `baukit/no-bare-router-back` reports a `router.back()` without a fallback.
 
-A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` from the same module instead. It always arrives at that destination. When a screen below in the stack shows it, the button pops back to it, so that screen keeps its state, as Android and iOS do. Otherwise it replaces the current screen with the destination. It never follows browser history, which can lead elsewhere: a section that reopens on its last detail screen has the screen the user came from behind it, not the list. Keep `useGoBack` for a control labelled only "Back".
+A button whose label names its destination, such as "Back to items", calls `useGoUp(destination)` from the same module instead. It always arrives at that destination. When a screen below in the stack shows it, the button pops back to it, so that screen keeps its state, as Android and iOS do. Otherwise it replaces the current screen with the destination, also on a screen that is a tab itself because its folder has no `Stack` layout, and when the destination is in another tab. `router.dismissTo` does nothing in both cases and logs no message, so do not call it directly. A destination inside another section opens above the screen where the user left that section. `useGoUp` never follows browser history, which can lead elsewhere: a section that reopens on its last detail screen has the screen the user came from behind it, not the list. Keep `useGoBack` for a control labelled only "Back".
 
 ## Back in an Expo Router app
 
-Back shows the screens in the order the user saw them. These settings from the mobile template do that:
+Back shows the screens in the order the user saw them, with one limit. As in plain Expo Router, a `router.replace` out of a section also drops the screens that the section's `Stack` still holds from that order. These settings from the mobile template do that:
 
 - `Tabs` sets `backBehavior="fullHistory"`. Without it, Back on any tab opens the first tab. `baukit/tabs-back-behavior` requires the prop. Set it to another value when a section has a fixed parent.
-- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. Use it only with `fullHistory`.
+- `Tabs` sets `UNSTABLE_router={fullTabHistory}` from `@baukit/navigation/expo-router`. Expo Router removes the wrong entry from the tab history on `router.replace` between tabs. With `fullTabHistory` the new screen takes the place of the open one. Back between tabs skips an entry with the same screen and parameters as the open one. When only such entries are left, `router.canGoBack()` returns false. A section opened with other parameters, such as `/library?filter=open`, gets an entry of its own, and Back restores the parameters of the entry before. A nested `Stack` handles Back before the tabs do, so a screen pushed twice there shows twice. Use `fullTabHistory` only with `fullHistory`.
 - The root layout calls `useWebHistorySnapshot()`. Expo Router saves the first page of a visit before its screens exist, so browser Back built that page again without the text the user had typed. The hook saves it again once the screens are there.
 - The tab bar calls `pressSection(tabs, name)` for another section. That section opens on the screen the user left. `tabs` is the argument of `tabBar`, and `name` is the route below the tab layout. The template uses the route name as the `id` of each navigation item.
 - The layout of a nested `Stack` exports `unstable_settings = { initialRouteName }`. Back from a deep link into the section then shows its first screen.
+- The route guard in the root layout drops the signed-in screens when the account changes, also when the earlier account never signed out. `Stack.Protected` with a guard that only asks for a session keeps them open for the next account, with their parameters. `useAccountGuard` in the mobile template closes the guard for one render.
 - A route with a parameter belongs into a `Stack`, not into `Tabs` with `href: null`. A tab exists once, so the second item replaces the first one, and Back skips it. `baukit/no-hidden-parameter-tab` reports it.
 
-The hook reads a module inside Expo Router. `expo-router.browser.test.tsx` in the package runs it against a real route tree in Chromium and WebKit. The peer range accepts only the Expo Router minor version that the test covers.
+`useWebHistorySnapshot`, `useGoUp` and `fullTabHistory` read modules inside Expo Router. Tests in the package run them against a real route tree, on the web in Chromium and WebKit, and compare random walks through the tabs on native with the screens the user saw. The peer range accepts only the Expo Router minor version that the test covers.
 
 ## Scroll position
 

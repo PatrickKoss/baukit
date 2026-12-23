@@ -1,7 +1,9 @@
 """The Playwright image for compose services that run a Python script of this repository.
 
 Playwright's images ship without Python since 1.66.0, so the service builds a local image that
-adds the distribution's python3 on top of the pinned Playwright image.
+copies Python from its pinned image into the pinned Playwright image. The build asks no package
+archive, whose index can name packages the archive no longer has. The Python image needs a
+distribution with a glibc no newer than the one of the Playwright image.
 """
 
 from __future__ import annotations
@@ -14,7 +16,11 @@ PLAYWRIGHT_IMAGE = (
     "mcr.microsoft.com/playwright:v1.66.0-noble"
     "@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
 )
-STACK_IMAGE = "localhost/baukit-playwright-python:v1.66.0-34fd38488e43"
+PYTHON_IMAGE = (
+    "docker.io/library/python:3.15.3-slim-bookworm"
+    "@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017"
+)
+STACK_IMAGE = "localhost/baukit-playwright-python:v1.66.0-34fd38488e43-3.15.3-d774b04182cb"
 
 
 def stack_image_yaml(indent: str = "    ") -> str:
@@ -25,9 +31,8 @@ def stack_image_yaml(indent: str = "    ") -> str:
         "build:",
         "  dockerfile_inline: |",
         f"    FROM {PLAYWRIGHT_IMAGE}",
-        "    RUN apt-get update \\",
-        "      && apt-get install --yes --no-install-recommends python3 \\",
-        "      && rm -rf /var/lib/apt/lists/*",
+        f"    COPY --from={PYTHON_IMAGE} /usr/local /usr/local",
+        "    RUN ldconfig",
     ]
     return "".join(f"{indent}{line}\n" for line in lines)
 

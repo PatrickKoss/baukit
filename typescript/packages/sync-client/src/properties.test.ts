@@ -8,6 +8,7 @@ import {
   type HybridLogicalClockState,
 } from './hlc.js';
 import { rankPushBatch } from './push-batch.js';
+import { SyncScheduler, type SyncSchedulerEnvironment } from './scheduler.js';
 import { validatePullPage } from './transport.js';
 
 const MAX_PENDING = 12;
@@ -106,4 +107,69 @@ describe('C-06 properties', () => {
       ),
     );
   });
+});
+
+const EDITS = 4;
+const MICROTASKS = 8;
+
+const FOREGROUND: SyncSchedulerEnvironment = {
+  isActive: () => true,
+  subscribeActive: () => () => undefined,
+  subscribeOnline: () => () => undefined,
+  setInterval: () => ({}),
+  clearInterval: () => undefined,
+};
+
+async function microtasks(count: number): Promise<void> {
+  for (let index = 0; index < count; index += 1) await Promise.resolve();
+}
+
+describe('SyncScheduler follow-ups', () => {
+  const request = fc.record({
+    after: fc.integer({ min: 0, max: MICROTASKS }),
+    joins: fc.boolean(),
+  });
+
+  it.each([true, false])(
+    'send every edit, whenever it is requested, when the run succeeds: %s',
+    async (succeeds) => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.integer({ min: 0, max: MICROTASKS }),
+          fc.array(request, { minLength: 1, maxLength: EDITS }),
+          async (runLength, requests) => {
+            let edited = 0;
+            let sent = 0;
+            let running = 0;
+            const scheduler = new SyncScheduler(
+              async () => {
+                running += 1;
+                expect(running).toBe(1);
+                const seen = edited;
+                await microtasks(runLength);
+                running -= 1;
+                sent = seen;
+                if (!succeeds) throw new Error('offline');
+              },
+              FOREGROUND,
+              { retry: false },
+            );
+            void scheduler.trigger();
+            for (const { after, joins } of requests) {
+              await microtasks(after);
+              edited += 1;
+              if (joins) void scheduler.trigger();
+              const promise = scheduler.requestFollowUp();
+              const seen = edited;
+              void promise.then(() => {
+                expect(sent).toBeGreaterThanOrEqual(seen);
+              });
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(sent).toBe(edited);
+          },
+        ),
+      );
+    },
+  );
 });

@@ -2,9 +2,16 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { ApiError, ApiUnavailableError, HttpError, NetworkError } from '@baukit/api-runtime';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
+let mockSessionToken: string | undefined;
 jest.mock('./api', () => ({ currentUser: jest.fn() }));
+jest.mock('./auth', () => ({
+  authClient: {
+    session: () => (mockSessionToken === undefined ? undefined : { accessToken: mockSessionToken }),
+  },
+}));
 
 import { currentUser, type CurrentUser } from './api';
+import { apiSessionSubject } from './api-session';
 import { useServerProfile } from './server-profile';
 
 const readProfile = jest.mocked(currentUser);
@@ -41,12 +48,27 @@ it('waits for /me and returns a new profile ID for the same auth subject', async
   });
 });
 
+it('binds API requests to the confirmed profile until the session changes', async () => {
+  mockSessionToken = 'token-a';
+  readProfile.mockResolvedValueOnce({ id: 'profile-a', subject: 'account-a' });
+  const { result } = await renderHook(() => useServerProfile('token-a', 'account-a'));
+  await waitFor(() => {
+    expect(result.current.profile?.id).toBe('profile-a');
+  });
+  expect(apiSessionSubject()).toBe('profile-a');
+
+  mockSessionToken = 'token-b';
+  expect(apiSessionSubject()).toBeUndefined();
+});
+
 it('blocks a server response for a different auth subject', async () => {
+  mockSessionToken = 'token';
   readProfile.mockResolvedValueOnce({ id: 'other-profile', subject: 'other-subject' });
   const { result } = await renderHook(() => useServerProfile('token', 'expected-subject'));
   await waitFor(() => {
     expect(result.current.error).toBeInstanceOf(PersistenceIdentityMismatchError);
   });
+  expect(apiSessionSubject()).toBeUndefined();
   expect(result.current.profile).toBeUndefined();
 });
 

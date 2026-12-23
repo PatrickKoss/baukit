@@ -1,10 +1,14 @@
+mod owner_erasure;
+
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use std::num::NonZeroU32;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use sqlx::{PgConnection, PgExecutor, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
+
+use owner_erasure::ErasureDatabase;
 
 use crate::{
     ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DeviceInstallSecret,
@@ -228,26 +232,35 @@ impl DeviceRegistry for PostgresDeviceRegistry {
 
 /// Deletes every device of one owner and returns how many rows went.
 ///
+/// Call it with [`erase_owner_delivery_claims`] and [`erase_owner_pending_receipts`] in one
+/// `READ COMMITTED` transaction, in any order. The first call waits for a registration, claim or
+/// ticket that is being stored, so the calls delete that row too. In separate transactions, call
+/// this one first.
+///
+/// A ticket recorded later finds no device and is skipped. A later claim is refused by the foreign
+/// key to the owner, or by [`PostgresDeliveryClaimStore::with_device_check`].
+///
+/// Delete the owner row after these calls, not before. A claim, ticket or registration that is
+/// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
+/// would end one of the two with a deadlock error.
+///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`. sqlx does not see a
+/// transaction opened with a plain `BEGIN` statement, and this call would commit it.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_owner_push_devices<'e, E>(
-    executor: E,
-    owner_id: Uuid,
-) -> Result<u64, sqlx::Error>
+pub async fn erase_owner_push_devices<D>(database: D, owner_id: Uuid) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    D: ErasureDatabase,
 {
-    let deleted = sqlx::query("DELETE FROM push_devices WHERE owner_id = $1")
-        .bind(owner_id)
-        .execute(executor)
-        .await?
-        .rows_affected();
-    Ok(deleted)
+    database
+        .erase_rows("DELETE FROM push_devices WHERE owner_id = $1", owner_id)
+        .await
 }
 
 /// PostgreSQL [`DeliveryClaimStore`] over the table in
@@ -255,16 +268,36 @@ where
 ///
 /// A claim is one `INSERT ... ON CONFLICT DO NOTHING` on the primary key
 /// `(owner_id, local_date, kind)`, so exactly one concurrent claimer wins.
+///
+/// A worker may still claim for an owner whose account was erased in the meantime. A foreign key
+/// from `owner_id` to the owner table refuses that row, and `claim` answers `None`. A product
+/// without that key turns on [`Self::with_device_check`].
 #[derive(Clone, Debug)]
 pub struct PostgresDeliveryClaimStore {
     pool: PgPool,
+    needs_device: bool,
 }
 
 impl PostgresDeliveryClaimStore {
-    /// Creates a claim store on the pool.
+    /// Creates a claim store on the pool. Every owner may claim.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            needs_device: false,
+        }
+    }
+
+    /// Lets only owners with a row in `push_devices` claim, so a claim after the owner's erasure
+    /// stores nothing. Everybody else gets `None`.
+    ///
+    /// Turn it on when `push_delivery_claims` has no foreign key to the owner. Leave it off when
+    /// some recipients are not in `push_devices`, such as users with only a web push
+    /// subscription: they would never win a claim.
+    #[must_use]
+    pub const fn with_device_check(mut self) -> Self {
+        self.needs_device = true;
+        self
     }
 
     async fn insert_claim(
@@ -273,9 +306,23 @@ impl PostgresDeliveryClaimStore {
         claimed_at: Timestamp,
     ) -> Result<Option<ClaimToken>, PushStoreError> {
         let token = ClaimToken::new();
+        let inserted =
+            unless_owner_is_gone(self.insert_claim_row(&claim, claimed_at, token).await)?;
+        Ok((inserted == 1).then_some(token))
+    }
+
+    async fn insert_claim_row(
+        &self,
+        claim: &DeliveryClaim,
+        claimed_at: Timestamp,
+        token: ClaimToken,
+    ) -> Result<u64, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        lock_owner(&mut transaction, claim.owner_id).await?;
         let inserted = sqlx::query(
             "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at, claim_id)
-             VALUES ($1, $2, $3, $4, $5)
+             SELECT $1, $2, $3, $4, $5
+             WHERE NOT $6 OR EXISTS (SELECT 1 FROM push_devices WHERE owner_id = $1)
              ON CONFLICT (owner_id, local_date, kind) DO NOTHING",
         )
         .bind(claim.owner_id)
@@ -283,11 +330,12 @@ impl PostgresDeliveryClaimStore {
         .bind(claim.kind.as_str())
         .bind(claimed_at.to_sqlx())
         .bind(token.as_uuid())
-        .execute(&self.pool)
-        .await
-        .map_err(PushStoreError::internal)?
+        .bind(self.needs_device)
+        .execute(&mut *transaction)
+        .await?
         .rows_affected();
-        Ok((inserted == 1).then_some(token))
+        transaction.commit().await?;
+        Ok(inserted)
     }
 
     async fn delete_claim(
@@ -345,22 +393,32 @@ impl DeliveryClaimStore for PostgresDeliveryClaimStore {
 
 /// Deletes every delivery claim of one owner and returns how many rows went.
 ///
+/// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction. The first call
+/// waits for a claim that is being stored, so this one deletes it too.
+///
+/// A claim that starts after the erasure is refused by the foreign key to the owner, or by
+/// [`PostgresDeliveryClaimStore::with_device_check`]. Without both, its row stays.
+///
+/// Delete the owner row after these calls, not before. A claim, ticket or registration that is
+/// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
+/// would end one of the two with a deadlock error.
+///
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`. sqlx does not see a
+/// transaction opened with a plain `BEGIN` statement, and this call would commit it.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_owner_delivery_claims<'e, E>(
-    executor: E,
-    owner_id: Uuid,
-) -> Result<u64, sqlx::Error>
+pub async fn erase_owner_delivery_claims<D>(database: D, owner_id: Uuid) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    D: ErasureDatabase,
 {
-    let deleted = sqlx::query("DELETE FROM push_delivery_claims WHERE owner_id = $1")
-        .bind(owner_id)
-        .execute(executor)
-        .await?
-        .rows_affected();
-    Ok(deleted)
+    database
+        .erase_rows(
+            "DELETE FROM push_delivery_claims WHERE owner_id = $1",
+            owner_id,
+        )
+        .await
 }
 
 /// Deletes one batch of claims for local dates before `before`.
@@ -434,6 +492,12 @@ pub fn purges(pool: &PgPool) -> Purges {
 /// PostgreSQL [`PendingReceiptStore`] over the table in
 /// [`POSTGRES_PUSH_PENDING_RECEIPTS_MIGRATION_SQL`](crate::POSTGRES_PUSH_PENDING_RECEIPTS_MIGRATION_SQL).
 ///
+/// `record` stores a ticket only while its owner has the token in `push_devices`,
+/// so a send that ends after the owner's erasure stores nothing. It commits the tickets of
+/// each owner in a transaction of their own. When it fails halfway, the tickets of earlier
+/// owners stay recorded. Repeat the call with the same receipts: recorded tickets are left
+/// unchanged and not counted again.
+///
 /// `take_due` moves the rows it returns to the retry instant in the same
 /// statement and skips rows another poller has locked, so concurrent pollers
 /// take disjoint batches.
@@ -454,26 +518,38 @@ impl PostgresPendingReceiptStore {
         receipts: Vec<PendingReceipt>,
         due_at: Timestamp,
     ) -> Result<u64, PushStoreError> {
-        if receipts.is_empty() {
-            return Ok(0);
+        let mut by_owner: BTreeMap<Uuid, Vec<PendingReceipt>> = BTreeMap::new();
+        for receipt in receipts {
+            by_owner.entry(receipt.owner_id).or_default().push(receipt);
         }
+        let mut recorded = 0;
+        for (owner_id, receipts) in by_owner {
+            recorded +=
+                unless_owner_is_gone(self.insert_receipts_of(owner_id, &receipts, due_at).await)?;
+        }
+        Ok(recorded)
+    }
+
+    async fn insert_receipts_of(
+        &self,
+        owner_id: Uuid,
+        receipts: &[PendingReceipt],
+        due_at: Timestamp,
+    ) -> Result<u64, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        lock_owner(&mut transaction, owner_id).await?;
         let inserted = sqlx::query(
             "INSERT INTO push_pending_receipts (ticket_id, owner_id, token, sent_at, due_at)
-             SELECT ticket_id, owner_id, token, sent_at, $5
-             FROM UNNEST($1::text[], $2::uuid[], $3::text[], $4::timestamptz[])
-                 AS t(ticket_id, owner_id, token, sent_at)
+             SELECT t.ticket_id, d.owner_id, d.token, t.sent_at, $5
+             FROM UNNEST($2::text[], $3::text[], $4::timestamptz[]) AS t(ticket_id, token, sent_at)
+             JOIN push_devices d ON d.owner_id = $1 AND d.token = t.token
              ON CONFLICT (ticket_id) DO NOTHING",
         )
+        .bind(owner_id)
         .bind(
             receipts
                 .iter()
                 .map(|receipt| receipt.ticket.as_str())
-                .collect::<Vec<_>>(),
-        )
-        .bind(
-            receipts
-                .iter()
-                .map(|receipt| receipt.owner_id)
                 .collect::<Vec<_>>(),
         )
         .bind(
@@ -489,10 +565,10 @@ impl PostgresPendingReceiptStore {
                 .collect::<Vec<_>>(),
         )
         .bind(due_at.to_sqlx())
-        .execute(&self.pool)
-        .await
-        .map_err(PushStoreError::internal)?
+        .execute(&mut *transaction)
+        .await?
         .rows_affected();
+        transaction.commit().await?;
         Ok(inserted)
     }
 
@@ -603,26 +679,36 @@ impl PendingReceiptStore for PostgresPendingReceiptStore {
 
 /// Deletes every pending ticket of one owner and returns how many rows went.
 ///
+/// Call it with [`erase_owner_push_devices`] in one `READ COMMITTED` transaction, so that a
+/// running send cannot store another one.
+///
+/// Delete the owner row after these calls, not before. A claim, ticket or registration that is
+/// being stored holds the lock they wait for and waits for the owner row itself, so PostgreSQL
+/// would end one of the two with a deadlock error.
+///
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
 ///
+/// Pass `&PgPool`, or `&mut PgConnection` such as `&mut *transaction`. sqlx does not see a
+/// transaction opened with a plain `BEGIN` statement, and this call would commit it.
+///
 /// # Errors
 ///
 /// Returns any database error unchanged.
-pub async fn erase_owner_pending_receipts<'e, E>(
-    executor: E,
+pub async fn erase_owner_pending_receipts<D>(
+    database: D,
     owner_id: Uuid,
 ) -> Result<u64, sqlx::Error>
 where
-    E: PgExecutor<'e>,
+    D: ErasureDatabase,
 {
-    let deleted = sqlx::query("DELETE FROM push_pending_receipts WHERE owner_id = $1")
-        .bind(owner_id)
-        .execute(executor)
-        .await?
-        .rows_affected();
-    Ok(deleted)
+    database
+        .erase_rows(
+            "DELETE FROM push_pending_receipts WHERE owner_id = $1",
+            owner_id,
+        )
+        .await
 }
 
 async fn lock_owner(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
@@ -632,6 +718,14 @@ async fn lock_owner(connection: &mut PgConnection, owner_id: Uuid) -> Result<(),
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// A foreign key to the owner refuses a row whose owner was erased while it was written.
+fn unless_owner_is_gone(stored: Result<u64, sqlx::Error>) -> Result<u64, PushStoreError> {
+    match stored {
+        Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => Ok(0),
+        stored => stored.map_err(PushStoreError::internal),
+    }
 }
 
 async fn delete_owned<'e, E>(

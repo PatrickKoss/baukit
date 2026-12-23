@@ -22,6 +22,7 @@ use crate::{ApiToken, ClerkVerifier, OidcConfig, SigningAlgorithm, WorkOsVerifie
 mod claims;
 mod error;
 mod jwks;
+mod shared_error;
 
 pub use error::VerificationError;
 
@@ -534,8 +535,7 @@ pub enum MultiIssuerError {
 
 struct VerifierInner {
     config: OidcConfig,
-    source: KeySource,
-    jwks: JwksCache,
+    jwks: JwksCache<KeySource>,
 }
 
 impl OidcVerifier {
@@ -573,9 +573,11 @@ impl OidcVerifier {
             serde_json::from_str(jwks).map_err(VerificationError::InvalidJwksDocument)?;
         Ok(Self {
             inner: Arc::new(VerifierInner {
-                jwks: JwksCache::new(JwksPolicy::from_config(&config)),
+                jwks: JwksCache::new(
+                    KeySource::Static(Arc::new(set)),
+                    JwksPolicy::from_config(&config),
+                ),
                 config,
-                source: KeySource::Static(Arc::new(set)),
             }),
         })
     }
@@ -668,9 +670,11 @@ impl OidcVerifier {
     fn with_http_keys(config: OidcConfig, client: GuardedClient, jwks_uri: Url) -> Self {
         Self {
             inner: Arc::new(VerifierInner {
-                jwks: JwksCache::new(JwksPolicy::from_config(&config)),
+                jwks: JwksCache::new(
+                    KeySource::Http(Arc::new(HttpKeySource { client, jwks_uri })),
+                    JwksPolicy::from_config(&config),
+                ),
                 config,
-                source: KeySource::Http(Arc::new(HttpKeySource { client, jwks_uri })),
             }),
         }
     }
@@ -688,9 +692,11 @@ impl OidcVerifier {
     pub(crate) fn with_config(&self, config: OidcConfig) -> Self {
         Self {
             inner: Arc::new(VerifierInner {
-                jwks: JwksCache::new(JwksPolicy::from_config(&config)),
+                jwks: JwksCache::new(
+                    self.inner.jwks.source().clone(),
+                    JwksPolicy::from_config(&config),
+                ),
                 config,
-                source: self.inner.source.clone(),
             }),
         }
     }
@@ -817,16 +823,19 @@ impl OidcVerifier {
     }
 
     async fn key_for(&self, key_id: &str) -> Result<Jwk, VerificationError> {
-        self.inner
-            .jwks
-            .key_for(&self.inner.source, key_id, self.inner.jwks.now())
-            .await
+        if let KeySource::Static(set) = self.inner.jwks.source() {
+            return set
+                .find(key_id)
+                .cloned()
+                .ok_or(VerificationError::UnknownKeyId);
+        }
+        self.inner.jwks.key_for(key_id).await
     }
 
     #[cfg(test)]
     async fn fetch_jwks(&self) -> Result<JwkSet, VerificationError> {
         use jwks::FetchKeys as _;
-        self.inner.source.fetch().await
+        self.inner.jwks.source().fetch().await
     }
 }
 
@@ -851,7 +860,7 @@ impl std::fmt::Debug for OidcVerifier {
         formatter
             .debug_struct("OidcVerifier")
             .field("issuer", &self.inner.config.issuer.as_str())
-            .field("jwks_source", &self.inner.source)
+            .field("jwks_source", self.inner.jwks.source())
             .finish_non_exhaustive()
     }
 }

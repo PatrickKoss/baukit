@@ -157,6 +157,7 @@ pub struct McpServices<T, R = NoResources, P = NoPrompts> {
     pub(crate) server_info: crate::Implementation,
     pub(crate) instructions: Option<String>,
     pub(crate) success_text_prefix: Option<String>,
+    pub(crate) initial_scopes: Option<BTreeSet<String>>,
     pub(crate) resources: Option<R>,
     pub(crate) prompts: Option<P>,
 }
@@ -168,6 +169,7 @@ impl<T> McpServices<T> {
             server_info: crate::Implementation::new("baukit-mcp", env!("CARGO_PKG_VERSION")),
             instructions: None,
             success_text_prefix: None,
+            initial_scopes: None,
             resources: None,
             prompts: None,
         }
@@ -197,6 +199,24 @@ impl<T, R, P> McpServices<T, R, P> {
         self
     }
 
+    /// Replaces the scopes that the 401 challenge and `scopes_supported` name, which clients
+    /// request at first contact.
+    ///
+    /// By default these are the scopes of read-only tools, resources and prompts, or every scope
+    /// when the server offers only tools that write. A 403 for one tool, resource or prompt names
+    /// its own scopes, listed here or not. [`router`](crate::router) refuses a scope that no
+    /// registered tool, resource or prompt requires. An empty list names no scope.
+    /// [`McpConfig::required_scopes`](crate::McpConfig::required_scopes) are always named too,
+    /// because a token without them is rejected.
+    #[must_use]
+    pub fn with_initial_scopes(
+        mut self,
+        scopes: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.initial_scopes = Some(scopes.into_iter().map(Into::into).collect());
+        self
+    }
+
     #[must_use]
     pub fn with_resources<N: ResourceService>(self, resources: N) -> McpServices<T, N, P> {
         McpServices {
@@ -204,6 +224,7 @@ impl<T, R, P> McpServices<T, R, P> {
             server_info: self.server_info,
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
+            initial_scopes: self.initial_scopes,
             resources: Some(resources),
             prompts: self.prompts,
         }
@@ -216,6 +237,7 @@ impl<T, R, P> McpServices<T, R, P> {
             server_info: self.server_info,
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
+            initial_scopes: self.initial_scopes,
             resources: self.resources,
             prompts: Some(prompts),
         }
@@ -228,6 +250,7 @@ impl<T, R, P> McpServices<T, R, P> {
             server_info: self.server_info,
             instructions: self.instructions,
             success_text_prefix: self.success_text_prefix,
+            initial_scopes: self.initial_scopes,
             resources: self.resources,
             prompts: self.prompts,
         }

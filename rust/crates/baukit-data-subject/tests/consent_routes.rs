@@ -18,6 +18,7 @@ use baukit_data_subject::consent::{
     consent_routes_with_clock, record_global_privacy_control,
     record_global_privacy_control_with_clock,
 };
+use baukit_erasure::ErasureError;
 use baukit_test::SimClock;
 use jiff::Timestamp;
 use memory::{MemoryConsentStore, TestResult, policy};
@@ -349,6 +350,23 @@ async fn middleware_fails_closed_when_the_store_fails() -> TestResult {
     assert_eq!(body["error"]["code"], "unavailable");
     let (status, _) = send(&app, "GET", "/ping", Some("alice"), None, None).await?;
     assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_erased_profile_gets_the_answer_of_the_fence() -> TestResult {
+    let store = MemoryConsentStore::default();
+    store.fail_with(|| Box::new(ErasureError::ProfileErased));
+    let app = app(&store)?;
+    let decision = json!({"decision": "granted", "policyVersion": "2026-12"});
+    for (method, path, gpc, body) in [
+        ("GET", "/ping", Some("1"), None),
+        ("PUT", "/me/consents/analytics", None, Some(decision)),
+    ] {
+        let (status, body) = send(&app, method, path, Some("alice"), gpc, body).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"]["code"], "profile_erased");
+    }
     Ok(())
 }
 

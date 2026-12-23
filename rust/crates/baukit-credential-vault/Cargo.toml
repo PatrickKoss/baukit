@@ -20,6 +20,7 @@ default = []
 # Data keys in PostgreSQL, wrapped by a root key, and the loop that rotates them.
 managed-keys = [
     "dep:baukit-core",
+    "baukit-core/sqlx-postgres",
     "dep:baukit-runtime",
     "dep:baukit-telemetry",
     "dep:baukit-trace",
@@ -51,7 +52,7 @@ zeroize.workspace = true
 [dev-dependencies]
 baukit-core = { path = "../baukit-core" }
 baukit-runtime = { path = "../baukit-runtime" }
-baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+baukit-test = { path = "../baukit-test", features = ["observability", "sqlx-postgres"] }
 jiff.workspace = true
 jiff-sqlx.workspace = true
 metrics-util.workspace = true

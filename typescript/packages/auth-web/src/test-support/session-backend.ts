@@ -29,7 +29,15 @@ export interface Backend {
   readonly calls: { readonly url: string; readonly init: RequestInit | undefined }[];
   exchange: () => Response;
   refresh: () => Response | Promise<Response>;
-  logout: () => Response;
+  logout: () => Response | Promise<Response>;
+}
+
+function aborted(signal: AbortSignal | null | undefined): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => {
+      reject(new DOMException('aborted', 'AbortError'));
+    });
+  });
 }
 
 export function backend(browserNow: () => number, lifetimeMs = LIFETIME_MS): Backend {
@@ -61,7 +69,7 @@ export function backend(browserNow: () => number, lifetimeMs = LIFETIME_MS): Bac
         return Promise.resolve(state.refresh());
       }
       if (url === `${API}/auth/session/logout`) {
-        return Promise.resolve(state.logout());
+        return Promise.race([state.logout(), aborted(init?.signal)]);
       }
       return Promise.resolve(new Response('{}', { status: 200 }));
     },
@@ -82,15 +90,24 @@ export function setup(lifetimeMs = LIFETIME_MS): {
   return { browser, server, now };
 }
 
-export async function signIn(
+/** Logs in and comes back from the identity provider with a code. */
+export async function returnFromLogin(
   tab: Tab,
   client = new BrowserSessionClient(CONFIG, tab.environment),
 ): Promise<BrowserSessionClient> {
   await client.login();
   const state = required(new URL(required(tab.navigations.at(-1))).searchParams.get('state'));
   tab.setCurrentUrl(`https://app.example.test/?code=one-time-code&state=${state}`);
-  await expect(client.handleCallback()).resolves.toBe(true);
   return client;
+}
+
+export async function signIn(
+  tab: Tab,
+  client?: BrowserSessionClient,
+): Promise<BrowserSessionClient> {
+  const returned = await returnFromLogin(tab, client);
+  await expect(returned.handleCallback()).resolves.toBe(true);
+  return returned;
 }
 
 export function storageEntries(storage: Storage): [string, string | null][] {

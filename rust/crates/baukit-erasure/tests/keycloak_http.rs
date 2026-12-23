@@ -26,6 +26,7 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
 
 #[derive(Default)]
 struct Provider {
+    expires_in: Option<u64>,
     token_statuses: Mutex<VecDeque<StatusCode>>,
     delete_statuses: Mutex<VecDeque<StatusCode>>,
     token_calls: AtomicUsize,
@@ -59,7 +60,9 @@ async fn token(State(provider): State<Arc<Provider>>) -> (StatusCode, Json<serde
         .unwrap_or(StatusCode::OK);
     (
         status,
-        Json(json!({"access_token": "test-token", "expires_in": 3600})),
+        Json(
+            json!({"access_token": "test-token", "expires_in": provider.expires_in.unwrap_or(3600)}),
+        ),
     )
 }
 
@@ -141,6 +144,27 @@ async fn deletion_classifies_provider_responses_and_caches_the_token() -> Result
     }
     assert_eq!(provider.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(provider.delete_calls.load(Ordering::SeqCst), cases.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_that_claims_to_last_forever_still_deletes_the_account()
+-> Result<(), Box<dyn Error>> {
+    let provider = Arc::new(Provider {
+        expires_in: Some(u64::MAX),
+        ..Provider::default()
+    });
+    provider
+        .delete_statuses
+        .lock()
+        .await
+        .extend([StatusCode::NO_CONTENT; 2]);
+    let server = server(Arc::clone(&provider)).await?;
+    let adapter = adapter(&server)?;
+    for _ in 0..2 {
+        assert_eq!(adapter.delete_account("subject").await, Ok(()));
+    }
+    assert_eq!(provider.token_calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 

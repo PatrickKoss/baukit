@@ -1763,6 +1763,12 @@ self-hosted-runner:
   }
 }
 
+=== 44 .gitignore
+/.env
+/.quality-gate/
+__pycache__/
+/.tools/
+
 === 143 .gitleaks.toml
 [extend]
 useDefault = true
@@ -1840,7 +1846,7 @@ nolint = 0
 
 === 553 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -1866,7 +1872,7 @@ pwa = true
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1939,9 +1945,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2166,7 +2172,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -2454,7 +2460,7 @@ appId: ${APP_ID}
     clearState: true
 - runFlow: shared/sign-in.yaml
 
-=== 1646 mobile/Makefile
+=== 1985 mobile/Makefile
 .PHONY: qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down
 
 qa-setup: qa-android-setup
@@ -2489,19 +2495,21 @@ e2e-mobile-live: e2e-android-live
 e2e-android:
 	@set -eu; \
 		export BAUKIT_QA_DEVICE_OWNER_PID="$${BAUKIT_QA_DEVICE_OWNER_PID:-$$$$}"; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-android-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; python3 -c 'import os, signal, sys; os.setsid(); [signal.signal(name, signal.SIG_DFL) for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)]; os.execvp(sys.argv[1], sys.argv[1:])' $(MAKE) --no-print-directory qa-android-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		trap 'cleanup "$$?"' EXIT; \
+		trap 'cleanup 129' HUP; \
+		trap 'cleanup 130' INT; \
+		trap 'cleanup 143' TERM; \
 		$(MAKE) --no-print-directory qa-android; \
 		$(MAKE) --no-print-directory e2e-android-live
 
 e2e-ios:
 	@set -eu; \
-		cleanup() { status=$$?; $(MAKE) --no-print-directory qa-ios-down || status=$$?; exit "$$status"; }; \
-		trap cleanup EXIT; \
-		trap 'exit 130' INT; \
-		trap 'exit 143' TERM; \
+		cleanup() { trap '' HUP INT TERM; status=$$1; $(MAKE) --no-print-directory qa-ios-down || status=$$?; trap - EXIT; exit "$$status"; }; \
+		trap 'cleanup "$$?"' EXIT; \
+		trap 'cleanup 129' HUP; \
+		trap 'cleanup 130' INT; \
+		trap 'cleanup 143' TERM; \
 		$(MAKE) --no-print-directory qa-ios; \
 		$(MAKE) --no-print-directory e2e-ios-live
 
@@ -2659,7 +2667,7 @@ function RootNavigator() {
   );
 }
 
-=== 2693 mobile/app.config.ts
+=== 2736 mobile/app.config.ts
 import {
   buildVariantFrom,
   isolateVariantEnvironment,
@@ -2720,6 +2728,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
     // https://docs.expo.dev/versions/v57.0.0/sdk/build-properties/
     ['expo-build-properties', { ios: { enableSceneSupport: true } }],
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
+    './plugins/with-fresh-start-link.cjs',
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
@@ -2884,7 +2893,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3540 mobile/package.json
+=== 3632 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2904,29 +2913,29 @@ export default config;
     "screens": "pnpm run routes && node scripts/screens-flow.mjs",
     "back-flow": "node scripts/back-flow.mjs",
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.3",
-    "@baukit/analytics-core": "0.51.3",
-    "@baukit/api-runtime": "0.51.3",
-    "@baukit/data-contracts": "0.51.3",
-    "@baukit/navigation": "0.51.3",
-    "@baukit/ui-tokens": "0.51.3",
-    "@baukit/data-contracts-expo-sqlite": "0.51.3",
-    "@baukit/localization-core": "0.51.3",
-    "@baukit/preferences-core": "0.51.3",
-    "@baukit/analytics-posthog-native": "0.51.3",
-    "@baukit/purchases-core": "0.51.3",
-    "@baukit/purchases-revenuecat": "0.51.3",
-    "@baukit/telemetry-native": "0.51.3",
-    "@baukit/async": "0.51.3",
-    "@baukit/type-guards": "0.51.3",
-    "@baukit/flags-core": "0.51.3",
-    "@baukit/pwa-web": "0.51.3",
+    "@baukit/a11y-core": "0.51.4",
+    "@baukit/analytics-core": "0.51.4",
+    "@baukit/api-runtime": "0.51.4",
+    "@baukit/data-contracts": "0.51.4",
+    "@baukit/navigation": "0.51.4",
+    "@baukit/ui-tokens": "0.51.4",
+    "@baukit/data-contracts-expo-sqlite": "0.51.4",
+    "@baukit/localization-core": "0.51.4",
+    "@baukit/preferences-core": "0.51.4",
+    "@baukit/analytics-posthog-native": "0.51.4",
+    "@baukit/purchases-core": "0.51.4",
+    "@baukit/purchases-revenuecat": "0.51.4",
+    "@baukit/telemetry-native": "0.51.4",
+    "@baukit/async": "0.51.4",
+    "@baukit/type-guards": "0.51.4",
+    "@baukit/flags-core": "0.51.4",
+    "@baukit/pwa-web": "0.51.4",
     "@expo/metro-runtime": "57.0.18",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
@@ -2948,13 +2957,13 @@ export default config;
     "react-native-purchases": "10.14.0",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
-    "react-native-screens": "4.26.2",
+    "react-native-screens": "4.31.0",
     "react-native-web": "0.21.2",
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.3",
-    "@baukit/eslint-config": "0.51.3",
+    "@baukit/csp": "0.51.4",
+    "@baukit/eslint-config": "0.51.4",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -2980,11 +2989,62 @@ export default config;
       }
     },
     "install": {
-      "exclude": []
+      "exclude": [
+        "react-native-screens"
+      ]
     }
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
+
+=== 1842 mobile/plugins/with-fresh-start-link.cjs
+const { withMainActivity } = require('expo/config-plugins');
+
+const CREATE = /^( *)super\.onCreate\(.*\)$/mu;
+const BUNDLE_IMPORT = /^import android\.os\.Bundle$/mu;
+const LAST_BRACE = /\}\s*$/u;
+const MARKER = 'dropUsedStartLink';
+
+const METHODS = `
+  private fun ${MARKER}(savedInstanceState: Bundle?) {
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState != null || fromHistory) intent = Intent(intent).setData(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+}
+`;
+
+/** Changes the Kotlin source of the `MainActivity` that `expo prebuild` writes. */
+function dropUsedStartLink(source) {
+  if (source.includes(MARKER)) return source;
+  const isKnown = CREATE.test(source) && BUNDLE_IMPORT.test(source);
+  if (!isKnown || source.includes('fun onNewIntent')) {
+    throw new Error(
+      'with-fresh-start-link.cjs cannot change this MainActivity. Merge the code of the plugin into yours by hand.',
+    );
+  }
+  return source
+    .replace(BUNDLE_IMPORT, 'import android.content.Intent\n$&')
+    .replace(CREATE, `$1${MARKER}(savedInstanceState)\n$&`)
+    .replace(LAST_BRACE, METHODS);
+}
+
+/**
+ * Android keeps the intent that first started the app. When it creates the activity again after the
+ * process ended, `getIntent()` returns that intent, so the app would open a link that was used long
+ * ago. A link tapped at such a start comes through `onNewIntent`, before the app asks for its link.
+ * https://developer.android.com/reference/android/app/Activity#onNewIntent(android.content.Intent)
+ */
+module.exports = (config) =>
+  withMainActivity(config, (mod) => {
+    mod.modResults.contents = dropUsedStartLink(mod.modResults.contents);
+    return mod;
+  });
+module.exports.dropUsedStartLink = dropUsedStartLink;
 
 === 662 mobile/plugins/with-qa-local-network.cjs
 const { withAndroidManifest, withInfoPlist } = require('expo/config-plugins');
@@ -3071,7 +3131,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 536 mobile/pnpm-workspace.yaml
+=== 589 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
   unrs-resolver: true
@@ -3088,6 +3148,9 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  parse5@7: 8.1.1
+  parse5@8: 8.1.1
+  plist@3: 5.2.2
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
@@ -3748,6 +3811,51 @@ test('the policy of a variant ignores .env, the one of a plain build reads it', 
   });
 });
 
+=== 1858 mobile/scripts/fresh-start-link.test.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { dropUsedStartLink } = require('../plugins/with-fresh-start-link.cjs');
+
+function prebuildActivity() {
+  const template = join(dirname(require.resolve('expo/package.json')), 'template.tgz');
+  const file = 'package/android/app/src/main/java/com/helloworld/MainActivity.kt';
+  return execFileSync('tar', ['-xzOf', template, file], { encoding: 'utf8' });
+}
+
+test('the activity drops a used link before React Native starts', () => {
+  const lines = dropUsedStartLink(prebuildActivity())
+    .split('\n')
+    .map((line) => line.trim());
+  const drop = lines.indexOf('dropUsedStartLink(savedInstanceState)');
+  assert.ok(drop > lines.indexOf('override fun onCreate(savedInstanceState: Bundle?) {'));
+  assert.equal(lines[drop + 1], 'super.onCreate(null)');
+});
+
+test('the activity keeps a link that arrives while it starts again', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.match(activity, /override fun onNewIntent\(intent: Intent\) \{\s+setIntent\(intent\)/u);
+  assert.match(activity, /^import android\.content\.Intent$/mu);
+});
+
+test('a second prebuild changes nothing', () => {
+  const activity = dropUsedStartLink(prebuildActivity());
+  assert.equal(dropUsedStartLink(activity), activity);
+});
+
+test('an activity with its own onNewIntent stops the prebuild', () => {
+  const activity = prebuildActivity().replace(
+    /\}\s*$/u,
+    '  override fun onNewIntent(intent: Intent) {}\n}\n',
+  );
+  assert.throws(() => dropUsedStartLink(activity), /by hand/u);
+  assert.throws(() => dropUsedStartLink('class MainActivity : ReactActivity()'), /by hand/u);
+});
+
 === 238 mobile/scripts/generate-tokens.mjs
 import { writeFile } from 'node:fs/promises';
 
@@ -3856,6 +3964,122 @@ def main(arguments: list[str]) -> int:
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 
+=== 714 mobile/scripts/qa/android-emulator.sh
+#!/usr/bin/env bash
+# Usage: android-emulator.sh COMMAND... -port PORT ARGS...
+# Runs the emulator behind android-adb-relay.py, which owns the adb port PORT + 1. The emulator
+# replaces this shell, so it keeps the process id, the output and the exit status.
+set -euo pipefail
+
+command=("$@")
+index=0
+while [[ "${command[index]:?a -port argument is required}" != -port ]]; do
+  index=$((index + 1))
+done
+console_port="${command[index + 1]}"
+
+read -r emulator_adb_port server_port < <(
+  exec python3 "$(dirname "$0")/android-adb-relay.py" "$console_port" "$$"
+) || exit 1
+command[index]=-ports
+command[index + 1]="$console_port,$emulator_adb_port"
+export ANDROID_ADB_SERVER_PORT="$server_port"
+exec "${command[@]}"
+
+=== 2913 mobile/scripts/qa/android-session.py
+"""Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
+
+Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
+
+SESSION_FILE holds the pid of the session, which owns the device leases and the host lock.
+PIDS_FILE holds the processes in charge of the emulators: the script that starts or stops them, and
+in between the emulators themselves. The word "command" before the script's pid says that it still
+starts or stops them, which is no idle time. Removes SESSION_FILE and exits 0 once the user is gone:
+
+- the terminal of the start closed, or without a terminal, no QA command touched SESSION_FILE for
+  IDLE_SECONDS
+- every process in PIDS_FILE exited
+
+Exits 1 once SESSION_FILE is gone or holds another pid, because a stop or a new start took over.
+"""
+
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+SUPERSEDED = 1
+USAGE_ERROR = 2
+ARGUMENTS = 3
+COMMAND = "command"
+POLL_SECONDS = 0.5
+
+
+@dataclass(frozen=True)
+class Session:
+    file: Path
+    pids: Path
+    idle_seconds: float
+    terminal_shell: int | None
+
+
+def running_processes() -> set[int]:
+    listing = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,stat="], capture_output=True, text=True, check=True
+    )
+    processes = (line.split() for line in listing.stdout.splitlines())
+    return {int(pid) for pid, state, *_ in processes if not state.startswith("Z")}
+
+
+def terminal_shell() -> int | None:
+    """The shell whose exit closes the controlling terminal, if there is a terminal."""
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))
+    except OSError:
+        return None
+    return os.getsid(0)
+
+
+def user_gone(session: Session) -> bool:
+    in_charge = session.pids.read_text(encoding="utf-8").split()
+    pids = [int(pid) for pid in in_charge if pid != COMMAND]
+    running = running_processes()
+    if pids and running.isdisjoint(pids):
+        return True
+    if session.terminal_shell is not None:
+        return session.terminal_shell not in running
+    if COMMAND in in_charge:
+        return False
+    return time.time() - session.file.stat().st_mtime > session.idle_seconds
+
+
+def wait_for_end(session: Session) -> int:
+    owner = session.file.read_text(encoding="utf-8")
+    try:
+        while session.file.read_text(encoding="utf-8") == owner:
+            if user_gone(session):
+                session.file.unlink()
+                return 0
+            time.sleep(POLL_SECONDS)
+    except FileNotFoundError:
+        return SUPERSEDED
+    return SUPERSEDED
+
+
+def main() -> int:
+    arguments = sys.argv[1:]
+    if len(arguments) != ARGUMENTS:
+        print(__doc__, file=sys.stderr)
+        return USAGE_ERROR
+    file, pids, idle_seconds = arguments
+    return wait_for_end(Session(Path(file), Path(pids), float(idle_seconds), terminal_shell()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
 === 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
 // host-wide cache namespaced by Gradle version so incompatible versions never collide.
@@ -3930,6 +4154,61 @@ if (useCcache) {
   }
 }
 
+=== 1426 mobile/scripts/qa/build-dependencies.sh
+# shellcheck shell=bash
+
+native_build_lock_seconds=3600
+
+take_native_build_lock() {
+  local lock="${root:?}/mobile/.qa/native-build.lock"
+  mkdir -p "${lock%/*}"
+  exec 8>>"$lock"
+  python3 "$root/mobile/scripts/qa/android-host-lock.py" lock 8 "$lock" "$native_build_lock_seconds" </dev/null
+}
+
+# pnpm compares its own records with the lockfile, not with the packages on disk.
+IFS= read -r -d '' missing_packages_check <<'CHECK' || true
+const { dependencies, devDependencies } = require("./package.json");
+const installed = (name) => require("node:fs").existsSync(`node_modules/${name}/package.json`);
+const missing = Object.keys({ ...dependencies, ...devDependencies }).filter((name) => !installed(name));
+if (missing.length > 0) {
+  console.error(`qa: mobile/node_modules lacks ${missing.join(", ")}. Delete mobile/node_modules before you install, because pnpm may skip packages that it installed before`);
+  process.exit(1);
+}
+CHECK
+
+qa_install_dependencies() {
+  if [[ -z "${BAUKIT_GATE_STEP:-}" ]]; then
+    corepack pnpm --dir "$root/mobile" install --frozen-lockfile
+    return
+  fi
+  pnpm_config_verify_deps_before_run=error corepack pnpm --dir "$root/mobile" exec node -e "$missing_packages_check" && return
+  echo "qa: gate step $BAUKIT_GATE_STEP does not install, and mobile/node_modules is missing or older than mobile/pnpm-lock.yaml. Run 'sh scripts/quality-gate.sh --step mobile-install' first" >&2
+  return 1
+}
+
+=== 685 mobile/scripts/qa/default-build-variant.py
+"""Print the default variant of Android and iOS QA builds, release or debug, for a package.json.
+
+A debug build with expo-dev-client opens its launcher and waits for Metro, so an app that has the
+package tests the release build.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+
+def default_variant(package_json: Path) -> str:
+    manifest = json.loads(package_json.read_text()) if package_json.is_file() else {}
+    fields = ("dependencies", "devDependencies")
+    has_dev_client = any("expo-dev-client" in manifest.get(field, {}) for field in fields)
+    return "release" if has_dev_client else "debug"
+
+
+if __name__ == "__main__":
+    print(default_variant(Path(sys.argv[1])))
+
 === 404 mobile/scripts/qa/docker-compose.qa.yml
 services:
   postgres:
@@ -3945,7 +4224,7 @@ services:
       timeout: 2s
       retries: 15
 
-=== 1201 mobile/scripts/qa/install-maestro.sh
+=== 1409 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
@@ -3967,7 +4246,19 @@ case "${1:-install}" in
 esac
 
 download_dir="$(mktemp -d)"
-trap 'rm -rf "$download_dir"' EXIT
+clean_up() {
+  trap '' HUP INT TERM
+  rm -rf "$download_dir"
+}
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
@@ -4213,7 +4504,7 @@ case "$action" in
     ;;
 esac
 
-=== 2367 mobile/scripts/qa/local.sh.example
+=== 3765 mobile/scripts/qa/local.sh.example
 # shellcheck shell=bash
 # Copy to local.sh. android-env.sh, ios-env.sh, services.sh, build-android.sh, build-ios.sh and
 # run-maestro.sh source it after their own defaults, so assignments here win.
@@ -4231,7 +4522,9 @@ esac
 # stop_pid_file "$state_dir/worker.pid" worker "$qa_backend_bin_dir/worker". run-maestro.sh also sets mobile_dir,
 # platform, devices and debug_dir.
 #
-# Variables: qa_app_id, qa_ios_bundle_id, qa_apk_path, qa_apk_variant (release or debug),
+# Variables: qa_app_id, qa_ios_bundle_id, qa_apk_path, qa_apk_variant (release or debug, default BAUKIT_QA_APK_VARIANT, else
+# release for an app with expo-dev-client and debug for others; BAUKIT_QA_IOS_CONFIGURATION, Release or Debug, has the
+# same default on iOS),
 # qa_emulator_args, qa_backend_bin_dir (default backend/target/debug, holds the migrate and api binaries),
 # qa_reverse_ports, qa_maestro_args, qa_maestro_shards, qa_gradle_args.
 # Environment: BAUKIT_QA_ANDROID_ACCEL (emulator -accel mode), BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE (default 2.0)
@@ -4244,6 +4537,21 @@ esac
 # qa_maestro_env INDEX, qa_maestro_flows INDEX COUNT (prints the flow files for device INDEX of COUNT, one per line)
 # qa_warm_keyboard DEVICE (opens the keyboard once before the first flow, by default in the settings search)
 # and qa_services_start, qa_services_stop.
+#
+# qa_install_dependencies replaces the install before a native build. The gate sets BAUKIT_GATE_STEP in its steps, and
+# there the default only checks that mobile-install ran. Do not install in your hook either while it is set, because a
+# second install replaces patched packages that other steps read.
+#
+# Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
+# for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
+# device gets its own maestro process.
+#
+# run-maestro.sh starts Maestro once per flow. Each flow keeps its output in debug_dir/maestro-output-<flow>.log, on several
+# devices in debug_dir/shard-<index>/. BAUKIT_QA_MAESTRO_DEADLINE_SECONDS (no default) limits each flow, not the whole run.
+# With qa_maestro_args=(--format junit --output reports/run.xml) each flow writes a report of its own, such as
+# reports/run-smoke.xml or, on several devices, reports/run-shard-0-smoke.xml. No file reports/run.xml appears. A flow that
+# Maestro could not finish has no report, so trust the exit status of the run and delete old reports before it. --format
+# without --output is refused.
 
 qa_app_id=com.example.app
 
@@ -6296,7 +6604,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 2069 mobile/src/settings/copy.ts
+=== 2384 mobile/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import { COLOR_NAMES } from './accent-presets';
@@ -6307,6 +6615,9 @@ export const englishSettings = {
   choiceHint: 'The app saves your choice at once',
   saveFailed: 'Could not save your choice. Try again.',
   signedInAs: 'Signed in as {{subject}}',
+  signingOut: 'Signing out…',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   signOutFailed: 'Could not sign out. Try again.',
   analytics: {
     title: 'Usage analytics',
@@ -6334,6 +6645,9 @@ export const germanSettings = {
   choiceHint: 'Die App speichert deine Auswahl sofort',
   saveFailed: 'Deine Auswahl wurde nicht gespeichert. Versuche es erneut.',
   signedInAs: 'Angemeldet als {{subject}}',
+  signingOut: 'Du wirst abgemeldet…',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   signOutFailed: 'Abmelden hat nicht geklappt. Versuche es erneut.',
   analytics: {
     title: 'Nutzungsanalyse',
@@ -6928,7 +7242,7 @@ later. `APALACHE_JAR` points it at another jar.
 `BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
 not copy them here.
 
-=== 1134 osv-scanner.toml
+=== 732 osv-scanner.toml
 # Add an [[IgnoredVulns]] entry only for an advisory without a fix, with an ignoreUntil date at most
 # 90 days out and a reason that names the dependency path.
 
@@ -6941,11 +7255,6 @@ reason = "No compatible fix: expo-router requires query-string 7.1.3, which call
 id = "GHSA-vcc3-ghjq-m6fr"
 ignoreUntil = 2027-02-05
 reason = "No compatible fix: expo-router requires query-string 7.1.3, which calls require('decode-uri-component') as a function; the fixed 0.5.x is ESM-only with a default export, so an override breaks URL parsing."
-
-[[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-03-05
-reason = "No compatible fix: jest 29 (required by jest-expo 57 and the template's jest 29.7.0 pin) loads glob 7.2.3 through @jest/reporters, jest-config, jest-runtime and test-exclude 6; glob is fixed only in 14.0.6, which has no callable or default export, so test-exclude's promisify(require('glob')) throws and coverage breaks."
 
 === 798 ruff.toml
 target-version = "py311"

@@ -11,7 +11,8 @@ import {
 } from './test-support/browser-session.js';
 
 const ACCESS_TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.access-signature';
-const FORBIDDEN = [ACCESS_TOKEN, 'refresh_token', 'eyJ'];
+const FORBIDDEN = [ACCESS_TOKEN, 'refresh_token'];
+const JWT_SHAPE = /eyJ[\w-]*\.[\w-]+\.[\w-]*/u;
 
 /** A stand-in for IndexedDB or the Cache API that records every call's arguments. */
 function recordingApi(writes: string[], path: string): unknown {
@@ -90,6 +91,7 @@ describe('BrowserSessionClient storage', () => {
       for (const forbidden of FORBIDDEN) {
         expect(entry, entry).not.toContain(forbidden);
       }
+      expect(entry).not.toMatch(JWT_SHAPE);
     }
     expect(browser.hub.posted.length).toBeGreaterThan(0);
   });

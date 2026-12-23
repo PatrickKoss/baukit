@@ -28,7 +28,8 @@ const BASE_CRATES: [&str; 14] = [
 
 /// Unreleased `@baukit/*` packages that other Baukit packages depend on. A `file:` install
 /// resolves those dependencies from npm, so path mode pins them to the checkout with overrides.
-const LOCAL_TRANSITIVE_PACKAGES: [&str; 4] = [
+const LOCAL_TRANSITIVE_PACKAGES: [&str; 5] = [
+    "@baukit/api-runtime",
     "@baukit/async",
     "@baukit/type-guards",
     "@baukit/telemetry-web",

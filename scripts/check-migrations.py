@@ -2,7 +2,8 @@
 """Check baukit's reference migrations against rust/migrations.toml.
 
 order         every crate with migrations is listed once, after the crates it names
-lint          squawk over every migration that is not in the shipped baseline
+lint          no migration of the last release changed or went away, and squawk over every
+              migration that is not in the shipped baseline
 double-apply  apply all migrations in order on a fresh Postgres, then again: new files must
               rerun cleanly and leave the schema unchanged
 serve         apply all migrations, print the DATABASE_URL and keep the container until stdin closes
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
-import signal
+import secrets
 import subprocess
 import sys
 import time
@@ -23,9 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from process_runner import run_process
+from release_diff import git, release_below_head
 from step_count import note
+from stop_signals import end_on_stop_signals, run_to_its_end
 
 ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ":(glob)rust/crates/*/migrations/*.sql"
 MANIFEST = ROOT / "rust" / "migrations.toml"
 NO_TRANSACTION = "-- no-transaction"
 PG_VERSION = "18"
@@ -73,7 +77,38 @@ def order_errors(plan: Plan, crates_dir: Path) -> list[str]:
     return errors
 
 
+def released_file_errors(root: Path = ROOT) -> list[str]:
+    tag = release_below_head(root)
+    if tag is None:
+        return [
+            "found no v* release tag below HEAD to compare the shipped migrations with; "
+            "run `git fetch --tags`, with `--unshallow` in a shallow clone, "
+            "or `fetch-depth: 0` in a workflow checkout"
+        ]
+    changed = git(
+        "diff",
+        "--no-renames",
+        "--diff-filter=a",
+        "--name-only",
+        "-z",
+        tag,
+        "--",
+        MIGRATIONS,
+        cwd=root,
+    )
+    return [
+        f"{file} differs from {tag} or is gone; sqlx refuses to migrate a database that applied "
+        "the released file, so restore it and add a new migration"
+        for file in changed.split("\0")
+        if file
+    ]
+
+
 def lint(plan: Plan) -> int:
+    errors = released_file_errors()
+    if errors:
+        print("\n".join(f"ERROR: {error}" for error in errors), file=sys.stderr)
+        return 1
     new_files = [str(path.relative_to(ROOT)) for path in plan.files() if not plan.is_shipped(path)]
     if not new_files:
         print("check-migrations: no migrations newer than the shipped baseline")
@@ -102,7 +137,7 @@ def docker(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[
 
 @contextmanager
 def postgres(image: str) -> Iterator[str]:
-    container = f"baukit-check-migrations-{os.getpid()}"
+    container = f"baukit-check-migrations-{os.getpid()}-{secrets.token_hex(4)}"
     try:
         started = docker(
             "run",
@@ -133,7 +168,7 @@ def postgres(image: str) -> Iterator[str]:
             raise SystemExit("check-migrations: postgres did not become ready")
         yield container
     finally:
-        docker("rm", "-f", container)
+        run_to_its_end(["docker", "rm", "-f", container], capture_output=True)
 
 
 def psql_input(sql: str) -> tuple[list[str], str | None]:
@@ -224,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("command", choices=["order", "lint", "double-apply", "serve"])
     args = parser.parse_args(argv)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    end_on_stop_signals()
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
     if errors:

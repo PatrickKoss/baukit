@@ -1,12 +1,6 @@
-use baukit_core::clock::{Clock as _, SystemClock};
-use std::{
-    future::Future,
-    sync::{
-        Arc, Mutex, PoisonError, RwLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use baukit_core::clock::{Clock, SystemClock};
+use baukit_resilience::startup::ErrorChain;
+use std::{future::Future, sync::Arc, time::Duration};
 
 use aws_lc_rs::signature;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -15,29 +9,18 @@ use reqwest::Url;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::VerificationError;
-use crate::kernels::jwks_refresh_allowed;
+use super::{VerificationError, shared_error::repeat};
+use crate::key_flight::{FetchPolicy, FetchSet, KeyFlights, Miss};
 use crate::oidc_http::{self, Document};
 use crate::{OidcConfig, SigningAlgorithm};
 
-const AUTH_KEY_CACHE_REQUESTS_TOTAL: &str = "auth_key_cache_requests_total";
 const OIDC_SOURCE: &str = "oidc";
-const LOOKUP_FRESH: &str = "fresh";
-const LOOKUP_STALE: &str = "stale";
-const LOOKUP_FETCHED: &str = "fetched";
-const LOOKUP_FAILED: &str = "failed";
-
-fn record(result: &'static str) {
-    metrics::counter!(
-        AUTH_KEY_CACHE_REQUESTS_TOTAL,
-        "source" => OIDC_SOURCE,
-        "result" => baukit_telemetry::MetricLabel::fixed(result).as_label()
-    )
-    .increment(1);
-}
+/// Time to hand an answer that used the whole request timeout, which covers the
+/// name lookup too, to the lookups that wait.
+const FETCH_MARGIN: Duration = Duration::from_secs(5);
 
 /// Fetches the provider's current key set.
-pub(crate) trait FetchKeys: Sync {
+pub(crate) trait FetchKeys: Send + Sync + 'static {
     fn fetch(&self) -> impl Future<Output = Result<JwkSet, VerificationError>> + Send;
 }
 
@@ -77,6 +60,7 @@ pub(crate) struct JwksPolicy {
     pub(crate) ttl: Duration,
     pub(crate) cooldown: Duration,
     pub(crate) stale_grace: Duration,
+    pub(crate) wait_limit: Duration,
 }
 
 impl JwksPolicy {
@@ -85,215 +69,83 @@ impl JwksPolicy {
             ttl: config.cache_ttl,
             cooldown: config.jwks_refresh_cooldown.min(config.cache_ttl),
             stale_grace: config.jwks_stale_grace,
+            wait_limit: config.request_timeout.saturating_add(FETCH_MARGIN),
         }
     }
+}
 
-    fn usable_until(&self, fetched_at: Duration) -> Duration {
-        fetched_at
-            .saturating_add(self.ttl)
-            .saturating_add(self.stale_grace)
+/// The key sets of one provider, as [`KeyFlights`] shares them.
+struct ProviderKeys<S>(S);
+
+impl<S: FetchKeys> FetchSet for ProviderKeys<S> {
+    type Set = JwkSet;
+    type Failure = Arc<VerificationError>;
+
+    async fn fetch(&self) -> Result<JwkSet, Self::Failure> {
+        self.0.fetch().await.map_err(|error| {
+            tracing::warn!(error = %ErrorChain(&error), "JWKS fetch failed");
+            Arc::new(error)
+        })
+    }
+
+    fn has_key(set: &JwkSet, key_id: &str) -> bool {
+        set.find(key_id).is_some()
     }
 }
 
-struct Snapshot {
-    set: JwkSet,
-    fetched_at: Duration,
-}
-
-/// Lock-free reads of the last fetched key set with single-flight refreshes.
+/// The last fetched key set with single-flight refreshes.
 ///
-/// Known keys never wait on a fetch. An unknown `kid` may refetch at most once
-/// per cooldown across all kids. After the TTL a failed refresh keeps serving
+/// A key within the TTL never waits on a fetch. An unknown `kid` joins the
+/// running fetch, or starts one at most once per cooldown across all kids. After
+/// the TTL one lookup waits for the refresh, and a failed refresh keeps serving
 /// the stale set until the grace runs out.
-pub(crate) struct JwksCache {
-    origin: Instant,
-    policy: JwksPolicy,
-    snapshot: RwLock<Option<Arc<Snapshot>>>,
-    last_attempt: Mutex<Option<Duration>>,
-    attempts: AtomicU64,
-    refresh: tokio::sync::Mutex<()>,
+pub(crate) struct JwksCache<S: FetchKeys, C = SystemClock> {
+    flights: KeyFlights<ProviderKeys<S>, C>,
 }
 
-impl JwksCache {
-    pub(crate) fn new(policy: JwksPolicy) -> Self {
+impl<S: FetchKeys> JwksCache<S> {
+    pub(crate) fn new(source: S, policy: JwksPolicy) -> Self {
+        Self::with_clock(source, policy, SystemClock)
+    }
+}
+
+impl<S: FetchKeys, C: Clock> JwksCache<S, C> {
+    pub(crate) fn with_clock(source: S, policy: JwksPolicy, clock: C) -> Self {
+        let policy = FetchPolicy {
+            fresh_for: policy.ttl,
+            stale_for: policy.stale_grace,
+            cooldown: policy.cooldown,
+            wait_limit: policy.wait_limit,
+            known_ids_start_cooldown: true,
+            refresh_in_background: false,
+        };
         Self {
-            origin: SystemClock.instant(),
-            policy,
-            snapshot: RwLock::new(None),
-            last_attempt: Mutex::new(None),
-            attempts: AtomicU64::new(0),
-            refresh: tokio::sync::Mutex::new(()),
+            flights: KeyFlights::new(ProviderKeys(source), policy, OIDC_SOURCE, clock),
         }
     }
 
-    /// Returns the monotonic time this cache measures against.
-    pub(crate) fn now(&self) -> Duration {
-        self.origin.elapsed()
+    pub(crate) fn source(&self) -> &S {
+        &self.flights.source().0
     }
 
-    pub(crate) async fn key_for<S: FetchKeys>(
-        &self,
-        source: &S,
-        key_id: &str,
-        now: Duration,
-    ) -> Result<Jwk, VerificationError> {
-        let attempts = self.attempts.load(Ordering::Acquire);
-        let Some(snapshot) = self.usable_snapshot(now) else {
-            return self.fetch_required(source, key_id, now, attempts).await;
-        };
-        match snapshot.set.find(key_id) {
-            Some(key) if now.saturating_sub(snapshot.fetched_at) < self.policy.ttl => {
-                record(LOOKUP_FRESH);
-                Ok(key.clone())
-            }
-            Some(key) => self.refresh_stale(source, key_id, key, now).await,
-            None => self.refresh_unknown(source, key_id, now, attempts).await,
-        }
-    }
-
-    fn current(&self) -> Option<Arc<Snapshot>> {
-        self.snapshot
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn usable_snapshot(&self, now: Duration) -> Option<Arc<Snapshot>> {
-        self.current()
-            .filter(|snapshot| now < self.policy.usable_until(snapshot.fetched_at))
-    }
-
-    fn claim_refresh(&self, now: Duration) -> bool {
-        let mut last = self
-            .last_attempt
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !jwks_refresh_allowed(*last, now, self.policy.cooldown) {
-            return false;
-        }
-        *last = Some(now);
-        true
-    }
-
-    async fn fetch_required<S: FetchKeys>(
-        &self,
-        source: &S,
-        key_id: &str,
-        now: Duration,
-        attempts: u64,
-    ) -> Result<Jwk, VerificationError> {
-        let _flight = self.refresh.lock().await;
-        if self.attempts.load(Ordering::Acquire) != attempts {
-            let snapshot = self
-                .usable_snapshot(now)
-                .ok_or(VerificationError::Unavailable)?;
-            return snapshot
-                .set
-                .find(key_id)
-                .cloned()
-                .ok_or(VerificationError::UnknownKeyId);
-        }
-        {
-            let mut last = self
-                .last_attempt
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !jwks_refresh_allowed(*last, now, self.policy.cooldown) {
-                return Err(VerificationError::Unavailable);
-            }
-            *last = Some(now);
-        }
-        let set = self.fetch_and_store(source, now).await?;
+    pub(crate) async fn key_for(&self, key_id: &str) -> Result<Jwk, VerificationError> {
+        let set = self
+            .flights
+            .set_with(key_id, false)
+            .await
+            .map_err(|miss| match miss {
+                Miss::Unknown { .. } => VerificationError::UnknownKeyId,
+                Miss::Failed {
+                    failure: Some(error),
+                    ..
+                } => repeat(&error),
+                Miss::Failed { failure: None, .. } | Miss::Busy { .. } => {
+                    VerificationError::Unavailable
+                }
+            })?;
         set.find(key_id)
             .cloned()
             .ok_or(VerificationError::UnknownKeyId)
-    }
-
-    async fn refresh_unknown<S: FetchKeys>(
-        &self,
-        source: &S,
-        key_id: &str,
-        now: Duration,
-        attempts: u64,
-    ) -> Result<Jwk, VerificationError> {
-        let cooldown_over = {
-            let last = self
-                .last_attempt
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            jwks_refresh_allowed(*last, now, self.policy.cooldown)
-        };
-        if !cooldown_over {
-            return Err(VerificationError::UnknownKeyId);
-        }
-        let _flight = self.refresh.lock().await;
-        if self.attempts.load(Ordering::Acquire) != attempts || !self.claim_refresh(now) {
-            return self
-                .current()
-                .and_then(|snapshot| snapshot.set.find(key_id).cloned())
-                .ok_or(VerificationError::UnknownKeyId);
-        }
-        let set = self.fetch_and_store(source, now).await?;
-        set.find(key_id)
-            .cloned()
-            .ok_or(VerificationError::UnknownKeyId)
-    }
-
-    async fn refresh_stale<S: FetchKeys>(
-        &self,
-        source: &S,
-        key_id: &str,
-        stale: &Jwk,
-        now: Duration,
-    ) -> Result<Jwk, VerificationError> {
-        let Ok(_flight) = self.refresh.try_lock() else {
-            record(LOOKUP_STALE);
-            return Ok(stale.clone());
-        };
-        if !self.claim_refresh(now) {
-            record(LOOKUP_STALE);
-            return Ok(stale.clone());
-        }
-        match self.fetch_and_store(source, now).await {
-            Ok(set) => set
-                .find(key_id)
-                .cloned()
-                .ok_or(VerificationError::UnknownKeyId),
-            Err(error) => {
-                tracing::warn!(error = %error, "JWKS refresh failed; serving the stale key set");
-                record(LOOKUP_STALE);
-                Ok(stale.clone())
-            }
-        }
-    }
-
-    async fn fetch_and_store<S: FetchKeys>(
-        &self,
-        source: &S,
-        now: Duration,
-    ) -> Result<Arc<Snapshot>, VerificationError> {
-        let result = source.fetch().await;
-        self.attempts.fetch_add(1, Ordering::AcqRel);
-        record(if result.is_ok() {
-            LOOKUP_FETCHED
-        } else {
-            LOOKUP_FAILED
-        });
-        let snapshot = Arc::new(Snapshot {
-            set: result?,
-            fetched_at: now,
-        });
-        *self
-            .snapshot
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&snapshot));
-        Ok(snapshot)
-    }
-}
-
-impl Snapshot {
-    fn find(&self, key_id: &str) -> Option<&Jwk> {
-        self.set.find(key_id)
     }
 }
 

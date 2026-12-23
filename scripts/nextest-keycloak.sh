@@ -1,12 +1,12 @@
 #!/bin/sh
-# Sourced by scripts/rust-tests.sh to run Rust tests under cargo-nextest against one shared
-# Keycloak server. The caller sets the traps: an EXIT trap that calls remove_shared_keycloak, and
-# INT and TERM traps that exit, so the server goes on success, failure and interrupt.
+# Sourced by scripts/rust-tests.sh, after own-session.sh, to run Rust tests under cargo-nextest
+# against one shared Keycloak server. The caller calls remove_shared_keycloak in its EXIT trap and in
+# its HUP, INT and TERM traps, so the server goes on success, failure and interrupt.
 
-shared_keycloak_image="quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
+shared_keycloak_image="quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"
 shared_keycloak_admin_username="admin"
 shared_keycloak_admin_password="baukit-test-admin"
-shared_keycloak_ready_attempts=180
+shared_keycloak_ready_attempts=300
 shared_keycloak_container=
 
 # reap-test-containers.sh keeps a container while its pid label runs the executable its binary
@@ -49,8 +49,9 @@ start_shared_keycloak() {
   until curl --silent --show-error --fail --max-time 2 \
     "$base_url/realms/master/.well-known/openid-configuration" >/dev/null 2>&1; do
     attempt=$((attempt + 1))
-    if [ "$attempt" -ge "$shared_keycloak_ready_attempts" ]; then
-      echo "$1: the shared Keycloak server never became ready" >&2
+    running=$(docker inspect --format '{{.State.Running}}' "$shared_keycloak_container")
+    if [ "$running" != true ] || [ "$attempt" -ge "$shared_keycloak_ready_attempts" ]; then
+      echo "$1: the shared Keycloak server never became ready, running=$running" >&2
       docker logs "$shared_keycloak_container" >&2 || true
       return 1
     fi
@@ -65,5 +66,5 @@ start_shared_keycloak() {
 }
 
 remove_shared_keycloak() {
-  [ -z "$shared_keycloak_container" ] || docker rm --force --volumes "$shared_keycloak_container" >/dev/null 2>&1 || true
+  [ -z "$shared_keycloak_container" ] || in_own_session docker rm --force --volumes "$shared_keycloak_container" >/dev/null 2>&1 || true
 }

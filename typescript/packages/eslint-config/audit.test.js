@@ -58,6 +58,19 @@ after(() => {
   for (const root of roots) rmSync(root, { recursive: true });
 });
 
+describe('new files', () => {
+  it('reports a file before git add', async () => {
+    const root = repository({});
+    mkdirSync(join(root, 'tools'));
+    writeFileSync(join(root, 'tools/new.ts'), 'export const a = 1;\n');
+    assert.ok(
+      (await audit(root, ['.'])).some(
+        ({ file, problem }) => file === 'tools/new.ts' && problem.startsWith('no tsconfig'),
+      ),
+    );
+  });
+});
+
 describe('packages that are not installed', () => {
   it('reports a package whose ESLint config cannot load instead of stopping', async () => {
     const found = await problemsOf({

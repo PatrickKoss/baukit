@@ -1826,6 +1826,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+=== 44 .gitignore
+/.env
+/.quality-gate/
+__pycache__/
+/.tools/
+
 === 143 .gitleaks.toml
 [extend]
 useDefault = true
@@ -1903,7 +1909,7 @@ nolint = 0
 
 === 503 baukit.toml
 schema_version = 1
-template_version = "0.51.3"
+template_version = "0.51.4"
 
 [app]
 name = "snapshot-app"
@@ -1927,7 +1933,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.51.3"
+version = "0.51.4"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1990,9 +1996,9 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.3/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.51.4/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -2217,7 +2223,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.51.3 --depth 1 \
+git clone --branch v0.51.4 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -3116,7 +3122,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 1645 scripts/with-loopback-network.sh
+=== 1763 scripts/with-loopback-network.sh
 #!/bin/sh
 set -eu
 
@@ -3125,33 +3131,19 @@ if [ $# -eq 0 ]; then
   exit 64
 fi
 
-if unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child true 2>/dev/null; then
-  exec unshare --user --map-root-user --net --pid --fork --mount-proc --kill-child sh -c '
-    set -e
-    ip link set lo up
-    if ! ip link add online0 type veth peer name online1; then
-      echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
-      exit 69
-    fi
-    ip link set online0 addrgenmode none
-    ip link set online1 addrgenmode none
-    ip link set online1 up
-    ip link set online0 up
-    ip address add 192.0.2.1/32 dev online0
-    ip route add default dev online0
-    ip route add unreachable 0.0.0.0/1
-    ip route add unreachable 128.0.0.0/1
-    exec "$@"
-  ' with-loopback-network "$@"
-fi
-
-if ! unshare --user --map-root-user --net true 2>/dev/null; then
-  echo "with-loopback-network.sh: unprivileged user and network namespaces are unavailable" >&2
-  exit 69
-fi
-
-exec unshare --user --map-root-user --net sh -c '
+# A network namespace does not cover Unix sockets, so nss-resolve and nscd would look names up on the
+# host. The mount namespace leaves only sources that read this machine or use its own network.
+prepare=$(
+  cat <<'PREPARE'
   set -e
+  hosts_only=$(sed "s/^[[:space:]]*hosts:.*/hosts: files myhostname dns/" /etc/nsswitch.conf 2>/dev/null) || hosts_only=
+  if [ -n "$hosts_only" ]; then
+    mount -t tmpfs tmpfs /tmp
+    printf "%s\n" "$hosts_only" >/tmp/nsswitch.conf
+    mount --bind /tmp/nsswitch.conf /etc/nsswitch.conf
+    umount /tmp
+  fi
+  [ ! -d /run/nscd ] || mount -t tmpfs tmpfs /run/nscd
   ip link set lo up
   if ! ip link add online0 type veth peer name online1; then
     echo "with-loopback-network.sh: the kernel cannot create a veth interface; load the veth module" >&2
@@ -3166,7 +3158,20 @@ exec unshare --user --map-root-user --net sh -c '
   ip route add unreachable 0.0.0.0/1
   ip route add unreachable 128.0.0.0/1
   exec "$@"
-' with-loopback-network "$@"
+PREPARE
+)
+
+if unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child true 2>/dev/null; then
+  exec unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child \
+    sh -c "$prepare" with-loopback-network "$@"
+fi
+
+if ! unshare --user --map-root-user --net --mount true 2>/dev/null; then
+  echo "with-loopback-network.sh: unprivileged user and network namespaces are unavailable" >&2
+  exit 69
+fi
+
+exec unshare --user --map-root-user --net --mount sh -c "$prepare" with-loopback-network "$@"
 
 === 391 web/.env.example
 # vite dev and vite preview serve /runtime-config.json from these values. The image reads the same
@@ -3238,7 +3243,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.51.3"
+LABEL dev.baukit.version="0.51.4"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -3562,11 +3567,11 @@ export * from './properties.ts';
 
 export const noTranslationKeys = noKeysOf(englishCatalog);
 
-=== 1766 web/e2e/explore/stubs.test.ts
+=== 2266 web/e2e/explore/stubs.test.ts
 import { describe, expect, it } from 'vitest';
 
 import { qaConfig } from '../qa.config.ts';
-import { EXPLORE_STUBS, findStub, stubsInMatchOrder } from './stubs.ts';
+import { EXPLORE_STUBS, findStub, isApiCall, stubsInMatchOrder } from './stubs.ts';
 
 const ORIGIN = 'http://localhost:4173';
 
@@ -3586,6 +3591,21 @@ describe('findStub', () => {
     const stub = { url, status: 200, body: {} };
 
     expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
+  });
+});
+
+describe('isApiCall', () => {
+  it.each([
+    ['a fetch', { 'sec-fetch-dest': 'empty', accept: '*/*' }, true],
+    ['a page', { 'sec-fetch-dest': 'document', accept: 'text/html' }, false],
+    [
+      'a page that a service worker fetches',
+      { 'sec-fetch-dest': 'empty', accept: 'text/html,*/*' },
+      false,
+    ],
+    ['a request without headers', {}, false],
+  ])('says for %s: %j is %s', (_name, headers, expected) => {
+    expect(isApiCall(headers)).toBe(expected);
   });
 });
 
@@ -3615,7 +3635,9 @@ describe('EXPLORE_STUBS', () => {
   });
 });
 
-=== 1678 web/e2e/explore/stubs.ts
+=== 1987 web/e2e/explore/stubs.ts
+import type { IncomingHttpHeaders } from 'node:http';
+
 import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
 
 /** Answers a call that `qa.config.ts` has no stub for. `everyApiCallHasAStub` looks for it. */
@@ -3629,6 +3651,11 @@ function globSource(glob: string): string {
     if (token === '**') return '.*';
     return token === '*' ? '[^/]*' : token.replace(REGEXP_SYNTAX, '\\$&');
   });
+}
+
+/** A service worker fetches a page with the same `Sec-Fetch-Dest` as an API call. */
+export function isApiCall(headers: IncomingHttpHeaders): boolean {
+  return headers['sec-fetch-dest'] === 'empty' && headers.accept?.includes('text/html') !== true;
 }
 
 /** The first stub whose glob matches the URL the way `page.route` matches it. */
@@ -3688,13 +3715,13 @@ export function noKeysOf(catalog: object): Formula {
   return always(() => shownKeys.current.length === 0);
 }
 
-=== 1392 web/e2e/explore/vite.config.ts
+=== 1373 web/e2e/explore/vite.config.ts
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, mergeConfig, type Plugin } from 'vite';
 
 import base from '../../vite.config.ts';
-import { EXPLORE_STUBS, findStub, MISSING_STUB_STATUS } from './stubs.ts';
+import { EXPLORE_STUBS, findStub, isApiCall, MISSING_STUB_STATUS } from './stubs.ts';
 
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 
@@ -3706,8 +3733,10 @@ const apiStubs: Plugin = {
     middlewares.use((request, response, next) => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
       const stub = findStub(url.href, EXPLORE_STUBS);
-      const isApiCall = request.headers['sec-fetch-dest'] === 'empty';
-      if (stub === undefined && (!isApiCall || existsSync(`${DIST}${url.pathname}`))) {
+      if (
+        stub === undefined &&
+        (!isApiCall(request.headers) || existsSync(`${DIST}${url.pathname}`))
+      ) {
         next();
         return;
       }
@@ -4852,7 +4881,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2497 web/package.json
+=== 2498 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -4876,23 +4905,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.51.3",
-    "@baukit/analytics-core": "0.51.3",
-    "@baukit/api-runtime": "0.51.3",
-    "@baukit/data-contracts": "0.51.3",
-    "@baukit/navigation": "0.51.3",
-    "@baukit/ui-tokens": "0.51.3",
-    "@baukit/preferences-core": "0.51.3",
-    "@baukit/telemetry-web": "0.51.3",
-    "@baukit/type-guards": "0.51.3",
-    "@baukit/flags-core": "0.51.3",
+    "@baukit/a11y-core": "0.51.4",
+    "@baukit/analytics-core": "0.51.4",
+    "@baukit/api-runtime": "0.51.4",
+    "@baukit/data-contracts": "0.51.4",
+    "@baukit/navigation": "0.51.4",
+    "@baukit/ui-tokens": "0.51.4",
+    "@baukit/preferences-core": "0.51.4",
+    "@baukit/telemetry-web": "0.51.4",
+    "@baukit/type-guards": "0.51.4",
+    "@baukit/flags-core": "0.51.4",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.51.3",
-    "@baukit/eslint-config": "0.51.3",
+    "@baukit/csp": "0.51.4",
+    "@baukit/eslint-config": "0.51.4",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.0",
@@ -4915,10 +4944,10 @@ add_header Referrer-Policy "no-referrer" always;
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }
 
-=== 376 web/pnpm-workspace.yaml
+=== 394 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -4929,6 +4958,7 @@ overrides:
   minimatch@10: 11.0.10
   minimatch@11: 11.0.10
   node-forge@1: 1.4.4
+  parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
@@ -5244,75 +5274,6 @@ test('design-tokens.json that misses WCAG contrast fails without writing output'
   await assert.rejects(generateTokens({ sourceDirectory: directory }), /fail WCAG contrast/);
   await assert.rejects(access(join(directory, 'tokens.css')));
 });
-
-=== 2514 web/scripts/playwright-image.sh
-#!/bin/sh
-# Runs the Playwright CLI of web/node_modules in one pinned image, so fonts, rendering and the
-# browsers' system libraries are the same on every machine. The container has no network.
-set -eu
-
-image=mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
-
-web=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-root=$(dirname -- "$web")
-
-installed=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$web/node_modules/@playwright/test/package.json")
-case "$image" in
-  *":v$installed-"*) ;;
-  *)
-    echo "playwright-image: @playwright/test is $installed, but the image is $image; change both together" >&2
-    exit 1
-    ;;
-esac
-
-# The container runs under the Docker daemon's cgroup, outside the step's memory limit, so it gets
-# that limit itself: the gate's BAUKIT_GATE_MEMORY_BYTES, else this process's cgroup memory.max.
-memory_limit() {
-  if [ -n "${BAUKIT_GATE_MEMORY_BYTES:-}" ]; then
-    echo "$BAUKIT_GATE_MEMORY_BYTES"
-    return
-  fi
-  cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null || true)
-  limit=$(cat "${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}$cgroup/memory.max" 2>/dev/null || true)
-  case "$limit" in
-    '' | *[!0-9]*) ;;
-    *) echo "$limit" ;;
-  esac
-}
-
-arguments=$#
-user="$(id -u):$(id -g)"
-# Rootless Docker maps root in the container to the user who runs it; another user there could not
-# write the checkout.
-case "$(docker info --format '{{json .SecurityOptions}}')" in
-  *rootless*) user=0:0 ;;
-esac
-cpus="${BAUKIT_PLAYWRIGHT_CPUS:-${E2E_WORKERS:-2}}"
-set -- "$@" --rm --init --shm-size=512m --pids-limit=512 --cpus="$cpus" --network none --platform linux/amd64 \
-  --user "$user" --env HOME=/tmp --volume "$root:$root" --workdir "$web"
-if [ -n "${BAUKIT_DOCKER_CGROUP_PARENT:-}" ]; then
-  set -- "$@" --cgroup-parent "$BAUKIT_DOCKER_CGROUP_PARENT"
-fi
-memory=$(memory_limit)
-if [ -n "$memory" ]; then
-  set -- "$@" --memory "$memory" --memory-swap "$memory"
-fi
-for name in CI E2E_WORKERS E2E_WEB_PORT E2E_WEBKIT_SKIP E2E_ALL_PURPOSES PLAYWRIGHT_JSON_OUTPUT_FILE; do
-  set -- "$@" --env "$name"
-done
-report=${PLAYWRIGHT_JSON_OUTPUT_FILE:-}
-if [ -n "$report" ]; then
-  mkdir -p "$(dirname -- "$report")"
-  report_directory=$(CDPATH='' cd -- "$(dirname -- "$report")" && pwd)
-  set -- "$@" --volume "$report_directory:$report_directory"
-fi
-set -- "$@" "$image" node node_modules/@playwright/test/cli.js
-while [ "$arguments" -gt 0 ]; do
-  set -- "$@" "$1"
-  shift
-  arguments=$((arguments - 1))
-done
-exec docker run "$@"
 
 === 874 web/scripts/screenshots.sh
 #!/bin/sh
@@ -5931,10 +5892,11 @@ export function useLocationSearch(): readonly [string, () => void] {
   ];
 }
 
-=== 901 web/src/app-panels.test.tsx
+=== 1231 web/src/app-panels.test.tsx
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { CodedError } from '@baukit/type-guards';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ItemsFailure } from './app-panels';
@@ -5952,14 +5914,22 @@ it('shows a translated text and a retry instead of the error of the API', () => 
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
+it('says that the account changed when a request was stopped for it', () => {
+  render(
+    <ItemsFailure error={new CodedError('account_changed')} onRetry={() => Promise.resolve()} />,
+  );
+  expect(screen.getByRole('alert').textContent).toContain('Your account changed.');
+});
+
 it('shows nothing while the items are fine', () => {
   render(<ItemsFailure error={null} onRetry={() => Promise.resolve()} />);
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-=== 3597 web/src/app-panels.tsx
+=== 3749 web/src/app-panels.tsx
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
+import { isAccountChangedError } from '@baukit/api-runtime';
 import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
@@ -6041,13 +6011,14 @@ export function ItemsFailure({
   readonly onRetry: () => Promise<unknown>;
 }): ReactElement | null {
   if (error === null) return null;
+  const { accountChanged, itemsFailed } = statusCopy();
   return (
     <LoadFailure
       onRetry={() => {
         void onRetry();
       }}
     >
-      {statusCopy().itemsFailed}
+      {isAccountChangedError(error) ? accountChanged : itemsFailed}
     </LoadFailure>
   );
 }
@@ -6398,7 +6369,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 892 web/src/localization/de.ts
+=== 959 web/src/localization/de.ts
 export const germanCatalog = {
   navigation: {
     primary: 'Hauptnavigation',
@@ -6414,6 +6385,7 @@ export const germanCatalog = {
   status: {
     unavailable: 'Der Dienst ist nicht erreichbar. Neuer Versuch um {time}.',
     itemsFailed: 'Die Einträge konnten nicht geladen werden.',
+    accountChanged: 'Dein Konto hat gewechselt. Lade das erneut.',
     retry: 'Erneut versuchen',
     crashed: 'Etwas ist schiefgelaufen',
     crashedDetail:
@@ -6425,7 +6397,7 @@ export const germanCatalog = {
   },
 } as const;
 
-=== 761 web/src/localization/en.ts
+=== 823 web/src/localization/en.ts
 export const englishCatalog = {
   navigation: {
     primary: 'Primary',
@@ -6441,6 +6413,7 @@ export const englishCatalog = {
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
     itemsFailed: 'Could not load the items.',
+    accountChanged: 'Your account changed. Load this again.',
     retry: 'Retry',
     crashed: 'Something went wrong',
     crashedDetail: 'The page hit an unexpected error. Reload to try again.',
@@ -7091,7 +7064,7 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-=== 1711 web/src/settings/copy.ts
+=== 2441 web/src/settings/copy.ts
 import { SETTINGS_LABELS } from '@baukit/preferences-core/settings';
 
 import type { Language } from '../localization/language';
@@ -7100,6 +7073,12 @@ import { COLOR_NAMES } from './accent-presets';
 const english = {
   ...SETTINGS_LABELS.en,
   colors: COLOR_NAMES.en,
+  signingOut: 'Signing out…',
+  signOutFailed: 'Could not sign out. You are still signed in.',
+  signOutUnconfirmed:
+    'You are signed out in this browser, but the server did not confirm it. Sign in and sign out again.',
+  finishingSignIn: 'Finishing sign-in…',
+  signInStopped: 'Sign-in did not finish. Sign in again.',
   analytics: {
     title: 'Usage analytics',
     loading: 'Loading your choice…',
@@ -7122,6 +7101,12 @@ const english = {
 const german = {
   ...SETTINGS_LABELS.de,
   colors: COLOR_NAMES.de,
+  signingOut: 'Du wirst abgemeldet…',
+  signOutFailed: 'Die Abmeldung hat nicht geklappt. Du bist weiterhin angemeldet.',
+  signOutUnconfirmed:
+    'Du bist in diesem Browser abgemeldet, aber der Server hat das nicht bestätigt. Melde dich an und wieder ab.',
+  finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   analytics: {
     title: 'Nutzungsanalyse',
     loading: 'Deine Auswahl wird geladen…',

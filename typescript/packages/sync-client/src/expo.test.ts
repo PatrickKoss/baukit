@@ -43,7 +43,12 @@ vi.mock('expo-network', () => ({
 }));
 
 import { createExpoSyncEnvironment } from './expo.js';
+import { SyncScheduler } from './scheduler.js';
 import { createExpoSyncEnvironment as createFromPackageExport } from '@baukit/sync-client/expo';
+
+const OFFLINE = { isConnected: false, isInternetReachable: false };
+const UNREACHABLE = { isConnected: true, isInternetReachable: false };
+const ONLINE = { isConnected: true, isInternetReachable: true };
 
 describe('createExpoSyncEnvironment', () => {
   beforeEach(() => {
@@ -76,22 +81,59 @@ describe('createExpoSyncEnvironment', () => {
     expect(runtime.removeAppState).toHaveBeenCalledOnce();
   });
 
-  it('reports a native transition from offline to usable connectivity once', async () => {
-    runtime.getNetworkStateAsync.mockResolvedValue({
-      isConnected: false,
-      isInternetReachable: false,
-    });
+  it.each([
+    { name: 'a connection without internet', events: [OFFLINE, UNREACHABLE], calls: 1 },
+    { name: 'an unknown state after offline', events: [OFFLINE, {}, ONLINE], calls: 1 },
+    { name: 'off and on twice', events: [OFFLINE, ONLINE, OFFLINE, ONLINE], calls: 2 },
+    { name: 'internet access on an open connection', events: [UNREACHABLE, ONLINE], calls: 1 },
+    { name: 'repeated events', events: [ONLINE, ONLINE, UNREACHABLE, UNREACHABLE], calls: 0 },
+    { name: 'the first known state', events: [{}, ONLINE], calls: 0 },
+  ])('reports $calls native online signals for $name', ({ events, calls }) => {
+    const listener = vi.fn();
+    const unsubscribe = createExpoSyncEnvironment().subscribeOnline(listener);
+
+    events.forEach((state) => runtime.networkListener?.(state));
+
+    expect(listener).toHaveBeenCalledTimes(calls);
+    unsubscribe();
+    expect(runtime.removeNetwork).toHaveBeenCalledOnce();
+  });
+
+  it('compares the first native event with the state read at the start', async () => {
+    runtime.getNetworkStateAsync.mockResolvedValue(OFFLINE);
     const listener = vi.fn();
     const unsubscribe = createExpoSyncEnvironment().subscribeOnline(listener);
     await Promise.resolve();
 
-    runtime.networkListener?.({ isConnected: true, isInternetReachable: false });
-    runtime.networkListener?.({ isConnected: true });
-    runtime.networkListener?.({ isConnected: true, isInternetReachable: true });
+    runtime.networkListener?.(UNREACHABLE);
+    runtime.networkListener?.(UNREACHABLE);
 
     expect(listener).toHaveBeenCalledOnce();
     unsubscribe();
-    expect(runtime.removeNetwork).toHaveBeenCalledOnce();
+  });
+
+  it('starts one sync for a burst of flapping internet access', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn(() => Promise.resolve());
+    const scheduler = new SyncScheduler(run, createExpoSyncEnvironment(), { random: () => 0 });
+    try {
+      scheduler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run).toHaveBeenCalledTimes(1);
+
+      for (let flap = 0; flap < 10; flap += 1) {
+        runtime.networkListener?.(UNREACHABLE);
+        runtime.networkListener?.(ONLINE);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(run).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(run).toHaveBeenCalledTimes(3);
+    } finally {
+      scheduler.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('uses browser online events on Expo web', () => {

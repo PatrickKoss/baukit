@@ -6,7 +6,8 @@ measurements, a CSV export encoder, and the `Clock`, `Rng` and `SecretRng` ports
 optional `pagination` feature adds keyset pagination and pulls in `base64`, `ring`, and `uuid`. The
 optional `media-grants` feature adds signed media grants and pulls in `base64`, `ring`, and
 `zeroize`. The optional `webhook-signature` feature adds the `baukit-webhook-v1` signature and
-pulls in `base64` and `ring`.
+pulls in `base64` and `ring`. The optional `sqlx-postgres` feature adds a savepoint for adapters
+and pulls in `sqlx`.
 
 ## Why this crate exists at all
 
@@ -278,6 +279,72 @@ its rotation overlap, compares in constant time, and returns `false` for a missi
 hex, or a truncated tag. The timestamp window and delivery ID dedupe are receiver policy and are
 not checked here. `fixtures/webhooks/signature-v1.json` pins the signing bytes, signatures, and
 verification results for other runtimes.
+
+## Savepoint
+
+Enable the `sqlx-postgres` feature to use `baukit_core::savepoint::Savepoint` in an adapter that
+writes in the transaction of its caller. `Transaction::begin` of sqlx 0.9.1 ends that transaction
+when its `SAVEPOINT` fails or its future is dropped, and later writes of the caller commit one by
+one. `Savepoint` sends the statements itself:
+
+```rust,no_run
+use baukit_core::savepoint::Savepoint;
+use sqlx::PgConnection;
+
+async fn store_note(connection: &mut PgConnection, note: &str) -> Result<(), sqlx::Error> {
+    let mut savepoint = Savepoint::open(connection).await?;
+    let stored = sqlx::query("INSERT INTO notes (body) VALUES ($1)")
+        .bind(note)
+        .execute(savepoint.connection())
+        .await
+        .map(|_| ());
+    savepoint.close(stored, |error| error).await
+}
+```
+
+`close` keeps the writes on `Ok` and undoes them on `Err`. The connection needs an open transaction.
+A savepoint that is dropped undoes nothing.
+
+### Lend a transaction to other code
+
+A product port that gets your transaction can hide a database error, drop a nested `begin`, or send
+`ROLLBACK` itself. PostgreSQL then rolls back, and sqlx 0.9.1 still reports a successful commit. Mark
+the transaction before the call and check the mark after it:
+
+```rust,no_run
+use baukit_core::savepoint::{BEGIN_LENT, take_back_transaction};
+use sqlx::{PgConnection, PgPool};
+
+async fn product_hook(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM notes").execute(connection).await.map(drop)
+}
+
+async fn run(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin_with(BEGIN_LENT).await?;
+    product_hook(&mut tx).await?;
+    take_back_transaction(&mut tx).await?;
+    tx.commit().await
+}
+```
+
+- `BEGIN_LENT` begins and marks in one round trip. `lend_transaction(&mut tx)` marks a transaction
+  that is open already.
+- `take_back_transaction` checks and removes the mark. `require_lent_transaction` checks it and marks
+  again for the next hook. Each is one round trip.
+- `require_open_transaction` checks a transaction that nobody marked before the hook ran. It does not
+  notice a `COMMIT` or `ROLLBACK` that the hook sent as SQL text.
+
+The mark is a savepoint named `baukit_lent`, which the transaction takes with it when it ends. The
+check returns `sqlx::Error::Protocol` with `TRANSACTION_ENDED`, or the database error of an aborted
+transaction. It does not know the name of the hook, so log that where you call it.
+
+After an error the transaction is over. Drop it and write nothing more on it. The check also rolls
+back a transaction that the hook began as SQL text and that sqlx does not count, so the pool gets a
+clean connection. It cannot do that when you skip it because the hook returned an error. When a hook
+sent `COMMIT`, everything written before it is stored, and the check only keeps you from reporting
+success. What a hook writes after it ended the transaction can be stored too. A hook that lends the transaction on and returns without taking it back hides a later
+end from you, because its own mark has the same name. Open the transaction through sqlx: a hook that
+calls sqlx's `begin` on one that was opened as SQL text ends it, and the check then fails.
 
 ## Time and randomness ports
 

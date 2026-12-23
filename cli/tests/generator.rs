@@ -331,22 +331,41 @@ fn generated_backend_is_rustfmt_clean_across_product_names() -> anyhow::Result<(
         generated_options.components.set(Component::Worker, worker);
         generated_options.components.set(Component::Mcp, mcp);
         generated_options.auth = Some(auth);
-        let root = generate_new(&generated_options)?;
-        let tree = read_tree(&root.join("backend"))?;
-        let rust_sources = tree
-            .keys()
-            .filter(|path| path.extension().is_some_and(|extension| extension == "rs"));
-        let output = Command::new("rustfmt")
-            .args(["--edition", "2024", "--check"])
-            .args(rust_sources.map(|path| root.join("backend").join(path)))
-            .output()?;
-        assert!(
-            output.status.success(),
-            "generated backend for {name} with worker={worker}, auth={auth:?}, mcp={mcp} is not rustfmt-clean:\n{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+        assert_rustfmt_clean(&generated_options)?;
     }
+    Ok(())
+}
+
+#[test]
+fn generated_platform_backend_is_rustfmt_clean_for_every_name_length() -> anyhow::Result<()> {
+    for length in 1..=41 {
+        for auth in [None, Some(AuthProvider::Oidc)] {
+            let parent = tempfile::tempdir()?;
+            let mut generated_options = options(parent.path(), &"a".repeat(length));
+            generated_options.components.insert(Component::Platform);
+            generated_options.auth = auth;
+            assert_rustfmt_clean(&generated_options)?;
+        }
+    }
+    Ok(())
+}
+
+fn assert_rustfmt_clean(generated_options: &NewOptions) -> anyhow::Result<()> {
+    let backend = generate_new(generated_options)?.join("backend");
+    let tree = read_tree(&backend)?;
+    let rust_sources = tree
+        .keys()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"));
+    let output = Command::new("rustfmt")
+        .args(["--edition", "2024", "--check"])
+        .args(rust_sources.map(|path| backend.join(path)))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "generated backend of {generated_options:?} is not rustfmt-clean:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
     Ok(())
 }
 
@@ -645,7 +664,10 @@ done
         fs::read_to_string(root.join("backend/target/llvm-cov/lcov.info"))?,
         "TN:external-target\n"
     );
-    assert!(parent.path().join("external-target/llvm-cov").is_dir());
+    let external = fs::read_dir(parent.path().join("external-target"))?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(external, ["llvm-cov-target"]);
     Ok(())
 }
 
@@ -1390,10 +1412,10 @@ fn assert_oidc_compose_and_theme_runner(first: &Path) -> anyhow::Result<()> {
     let compose = fs::read_to_string(first.join("compose.yaml"))?;
     assert!(compose.contains("keycloak-data:"));
     assert!(compose.contains("./keycloak/themes:/opt/keycloak/themes:ro"));
-    assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"));
+    assert!(compose.contains("KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"));
     let theme_runner = fs::read_to_string(first.join("scripts/test-keycloak-theme-patches.sh"))?;
     assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.7.5"));
-    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.2"));
+    assert!(theme_runner.contains("quay.io/keycloak/keycloak:26.8.4"));
     assert!(theme_runner.contains("127.0.0.1::8080"));
     assert!(theme_runner.contains("port keycloak 8080"));
     let reconcile = fs::read_to_string(first.join("keycloak/reconcile.json"))?;
@@ -3749,12 +3771,16 @@ fn move_keycloak_tools_and_migrations(root: &Path) -> anyhow::Result<()> {
 }
 
 fn rewrite_moved_paths(root: &Path, roles: &[&str]) -> anyhow::Result<()> {
+    const CHECKOUT: &str = "{baukit checkout}";
+    let checkout = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))?;
+    let checkout = checkout.to_str().expect("the checkout path is UTF-8");
     for (relative, contents) in read_tree(root)? {
         let Ok(source) = String::from_utf8(contents) else {
             continue;
         };
         let path = root.join(relative);
         let mut source = source
+            .replace(checkout, CHECKOUT)
             .replace("/(auth)/sign-in", "/(auth)/login")
             .replace("../../migrations", "../../../database/schema")
             .replace("backend/migrations", "database/schema")
@@ -3799,7 +3825,7 @@ fn rewrite_moved_paths(root: &Path, roles: &[&str]) -> anyhow::Result<()> {
         for role in roles {
             source = source.replace(&format!("layout-product-{role}"), &format!("sl-{role}"));
         }
-        fs::write(path, source)?;
+        fs::write(path, source.replace(CHECKOUT, checkout))?;
     }
     Ok(())
 }
@@ -6142,8 +6168,19 @@ fn remote_mcp_compose_keeps_public_issuers_and_fetches_internal_keys() -> anyhow
         );
         assert!(!compose["services"]["keycloak"].is_null());
         assert_eq!(
-            environment["CONTAINER_AUTH__AUTH__IDENTITY_ADMIN_BASE_URL"].is_null(),
-            provider != AuthProvider::Oidc
+            environment["CONTAINER_AUTH__AUTH__IDENTITY_ADMIN_BASE_URL"].as_str(),
+            (provider == AuthProvider::Oidc).then_some(
+                "${CONTAINER_AUTH__AUTH__IDENTITY_ADMIN_BASE_URL:-http://localhost:8081}"
+            )
+        );
+        assert_eq!(backend["network_mode"], "service:trace-net");
+        assert_eq!(
+            compose["services"]["trace-net"]["profiles"],
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>("[backend, trace]")?
+        );
+        assert_eq!(
+            backend["depends_on"]["backend-migrate"]["condition"],
+            "service_completed_successfully"
         );
     }
     Ok(())
@@ -6243,6 +6280,12 @@ fn authenticated_backends_copy_the_reonboarding_migration() -> anyhow::Result<()
             fs::read(root.join("backend/migrations/0026_identity_erasure_job_trigger.sql"))?,
             include_bytes!(
                 "../../rust/crates/baukit-erasure/migrations/0006_erasure_job_trigger.sql"
+            )
+        );
+        assert_eq!(
+            fs::read(root.join("backend/migrations/0027_identity_erasure_cancelled_job.sql"))?,
+            include_bytes!(
+                "../../rust/crates/baukit-erasure/migrations/0007_erasure_cancelled_job.sql"
             )
         );
     }
@@ -6420,7 +6463,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [27_u64, 28, 9999] {
+    for highest in [28_u64, 29, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6442,7 +6485,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0027_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0028_platform.sql").exists());
     }
     Ok(())
 }
@@ -6473,8 +6516,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0027_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0027_platform.sql").exists());
+    assert!(root.join("backend/schema/0028_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0028_platform.sql").exists());
     Ok(())
 }
 
@@ -6485,7 +6528,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0027_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0028_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6515,7 +6558,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0027_platform.sql", "0028_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0028_platform.sql", "0029_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6523,8 +6566,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0028_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0027_platform.sql").exists());
+    assert!(root.join("backend/migrations/0029_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0028_platform.sql").exists());
     Ok(())
 }
 
@@ -6683,7 +6726,7 @@ fn both_quality_profiles_run_baukit_doctor() -> anyhow::Result<()> {
     assert!(workflow["jobs"].get("baukit-doctor").is_none());
     let gate = fs::read_to_string(strict_root.join("scripts/quality-gate.sh"))?;
     assert!(gate.contains("\nbaukit-doctor fast - always -\n"));
-    assert!(gate.contains("--bin baukit -- \"$@\""));
+    assert!(gate.contains("python3 scripts/baukit_cli.py \"$baukit_root\""));
     assert!(gate.contains("\n  run_baukit_cli doctor\n"));
     Ok(())
 }

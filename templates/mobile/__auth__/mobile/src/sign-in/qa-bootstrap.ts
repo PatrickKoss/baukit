@@ -79,9 +79,11 @@ export function decorateSignInClient(
   let bootstrapped: OidcSession | undefined;
   const listeners = new Set<(session: OidcSession | undefined) => void>();
 
-  const emit = (session: OidcSession | undefined): void => {
+  const session = (): OidcSession | undefined => bootstrapped ?? base.session();
+
+  const emit = (next: OidcSession | undefined): void => {
     for (const listener of listeners) {
-      listener(session);
+      listener(next);
     }
   };
 
@@ -107,7 +109,7 @@ export function decorateSignInClient(
   });
 
   return {
-    session: () => bootstrapped ?? base.session(),
+    session,
     initialize: async () => {
       const initialUrl = await Linking.getInitialURL();
       const seeded = await applyUrl(initialUrl);
@@ -131,13 +133,13 @@ export function decorateSignInClient(
     signOut: async () => {
       bootstrapped = undefined;
       const result = await base.signOut();
-      emit(undefined);
+      emit(session());
       return result;
     },
     clearSession: async (clearOptions) => {
       bootstrapped = undefined;
       await base.clearSession(clearOptions);
-      emit(undefined);
+      emit(session());
     },
   };
 }

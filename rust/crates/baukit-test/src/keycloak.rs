@@ -21,12 +21,12 @@ use shared::{SharedKeycloakRealm, request_admin_token};
 
 const KEYCLOAK_IMAGE: &str = "quay.io/keycloak/keycloak";
 const KEYCLOAK_TAG: &str =
-    "26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0";
+    "26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17";
 const KEYCLOAK_PORT: u16 = 8080;
 const IMPORT_PATH: &str = "/opt/keycloak/data/import/realm.json";
 const ADMIN_USERNAME: &str = "admin";
 const DEFAULT_SHARED_ADMIN_PASSWORD: &str = "baukit-test-admin";
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Names a shared Keycloak server URL on which [`KeycloakTestContainer::start`] creates

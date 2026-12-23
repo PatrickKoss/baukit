@@ -29,6 +29,8 @@ observability = [
 jobs = ["observability", "dep:baukit-jobs", "dep:baukit-runtime"]
 # `check_job_store_conformance` for `JobStore` implementations.
 job-conformance = ["dep:baukit-jobs"]
+# `check_entitlement_cache_conformance` for `EntitlementCache` implementations.
+platform-conformance = ["dep:baukit-suite", "baukit-suite/platform"]
 # `SeededSecretRng`, a predictable `SecretRng` that production code must never get.
 test-support = []
 

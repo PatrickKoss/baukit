@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Changed
+
+- The SuiteInbox, SuiteLink and MembershipCache traces report a lost event with `baukit_trace::report_lost_events`. Before, SuiteInbox logged a warning that `trace-e2e.sh` did not notice, and the other two dropped the event silently.
+
+### Fixed
+
+- A product call that ended the lent transaction and returned `Ok` makes the suite function fail, also when it sent `COMMIT` or `ROLLBACK` as SQL text. Nothing of it is stored, except what a `COMMIT` of the product stored. This holds for `SuiteEventApplier`, `SuiteReplaySource`, `SuiteIdentitySource` and `SuiteErasureOwnerLookup`. Before, an event could be recorded as received although its product write was rolled back, so the peer did not send it again.
+- `PostgresPlatformInbox::receive` answers `Unavailable` when a handler returned `Ok` after a failed database statement. Before, it answered `Applied` although PostgreSQL had rolled the receipt back, so the hub did not send the event again. The same holds for a handler that ended the transaction. When the handler sent `COMMIT`, the receipt is stored with its writes, so the hub's next attempt counts as a duplicate.
+- A deferred delivery, or one that fails before it reaches the peer, no longer uses up the link's probe. The next attempt sends the event instead of failing the job.
+- An event is no longer lost when the process stops during the probe of a disabled link, when the deferral cannot be stored, or when another job holds the probe. Jobs wait for the probe's result, at most `SUITE_PROBE_RESULT_WAIT` (5 minutes).
+- When a savepoint of a suite link function fails or its future is dropped, the caller's transaction stays open. Before, sqlx ended it, and later writes on the same transaction were stored one by one, also after `rollback()`. These functions need an open transaction and return a database error on an idle connection.
+- `PostgresSuiteEventOutbox` calls `SuiteIdentitySource::identity_in_transaction` once per link and call instead of once per event. All events that one call queues for a link carry the same subject.
+- A late `entitlements.changed` event no longer recreates the row of an erased subject when the cache is built with `PostgresEntitlementCache::with_erasure_fence(erasure_store)`. A product with accounts has to add this call. The entitlement subject must be the erased subject or be returned by `ProductErasure::further_subjects`.
+- An account that buys after a time without a plan, or becomes active again, gets its plan. Before, every free answer after the 60-second free snapshot expired raised the cached revision, so the hub's answer counted as outdated: reads answered 503 and `entitlements.changed` was rejected until the hub's revision caught up. Rows with a revision that is too high recover with the next event or read. A paid answer that arrives late no longer replaces a free one, and a late free answer no longer replaces a new plan. A custom `EntitlementCache` must implement `store_after` and `store_after_in_context` to get this fix.
+- A decimal with 16 or 17 digits keeps its exact value when an event payload is read from JSON or from the database. Before, a build without `baukit-test` could read it one step off.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

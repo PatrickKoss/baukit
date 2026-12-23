@@ -14,7 +14,7 @@ export default function ProfileScreen(): ReactElement {
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
   const styles = createStyles(theme);
-  const { signOut, signOutFailed } = useSignOut();
+  const { signOut, signOutFailed, signingOut } = useSignOut();
   return (
     <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
       <Text accessibilityRole="header" style={styles.title}>
@@ -34,7 +34,12 @@ export default function ProfileScreen(): ReactElement {
           {t('signOutFailed')}
         </Text>
       ) : null}
-      <ActionButton label={t('menu.signOut')} onPress={signOut} secondary />
+      <ActionButton
+        label={signingOut ? t('signingOut') : t('menu.signOut')}
+        onPress={signOut}
+        disabled={signingOut}
+        secondary
+      />
     </ScrollView>
   );
 }

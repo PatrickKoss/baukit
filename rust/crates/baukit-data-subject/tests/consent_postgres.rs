@@ -1,15 +1,26 @@
 //! `PostgresConsentStore` against PostgreSQL, with the audit chain in the same transaction.
-use baukit_audit::{AuditLog as _, PostgresAuditEvents, PostgresAuditLog, TenantId};
+use baukit_audit::{
+    AuditAction, AuditError, AuditEvents, AuditLog as _, PostgresAuditEvents, PostgresAuditLog,
+    TenantId, TransactionalAuditEvents,
+};
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
+use baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL;
 use baukit_data_subject::consent::{
-    CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentPolicy, ConsentService,
-    ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose, consent_permits,
-    consent_permitted_subjects, erase_consents,
+    CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentError, ConsentPolicy,
+    ConsentService, ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose,
+    consent_permits, consent_permitted_subjects, erase_consents,
 };
-use jiff::Timestamp;
-use sqlx::PgPool;
+use baukit_erasure::{
+    ErasureError, PostgresErasureStore, WriteFence, test_support::started_hash_keys,
+    with_write_fence,
+};
+use baukit_test::TraceCapture;
+use jiff::{SignedDuration, Timestamp};
+use sqlx::{Connection as _, PgConnection, PgPool};
 
 async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
@@ -269,5 +280,170 @@ async fn the_check_reads_the_callers_transaction() -> Result<(), Box<dyn Error>>
     transaction.rollback().await?;
     let mut connection = pool.acquire().await?;
     assert!(consent_permits(&mut connection, &policy, &health, &["alice"]).await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_decision_after_the_erasure_stores_nothing() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    for migration in [
+        baukit_jobs::POSTGRES_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
+        DATA_KEYS_MIGRATION_SQL,
+        baukit_erasure::POSTGRES_HASH_KEYS_MIGRATION_SQL,
+    ] {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
+    let erasures = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
+    let store = PostgresConsentStore::new(pool.clone());
+    let changes = [change("analytics", ConsentDecision::Granted)?];
+    let login = Timestamp::now() - SignedDuration::from_mins(5);
+    let request = || {
+        with_write_fence(
+            WriteFence::new(erasures.clone(), "alice", Some(login)),
+            store.record("alice", &changes, login),
+        )
+    };
+    assert_eq!(request().await?, 1);
+
+    let mut erasure = pool.begin().await?;
+    erasures.fence_subject(&mut erasure, "alice").await?;
+    erase_consents(&mut erasure, "alice").await?;
+    erasure.commit().await?;
+
+    let refused = request().await;
+    let Err(ConsentError::Store(error)) = refused else {
+        return Err(format!("the late decision was not refused: {refused:?}").into());
+    };
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(ErasureError::ProfileErased)
+    ));
+    assert!(store.history("alice").await?.is_empty());
+    Ok(())
+}
+
+/// Loses its entry to a database error and reports success.
+struct SilentAudit;
+
+impl AuditEvents for SilentAudit {
+    async fn record(&self, _: AuditAction<'_>, _: Timestamp) -> Result<(), AuditError> {
+        Ok(())
+    }
+}
+
+impl TransactionalAuditEvents for SilentAudit {
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        _: AuditAction<'_>,
+        _: Timestamp,
+    ) -> Result<(), AuditError> {
+        let failed = sqlx::query("SELECT 1 / 0").execute(connection).await;
+        assert!(failed.is_err());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_withdrawal_lost_to_a_hidden_audit_error_is_not_reported_as_saved()
+-> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let withdrawal = [change("analytics", ConsentDecision::Withdrawn)?];
+    let store = PostgresConsentStore::new(pool);
+    let silent = store.clone().with_audit_events(SilentAudit);
+    let recorded = silent.record("alice", &withdrawal, at(1)?).await;
+    assert!(store.history("alice").await?.is_empty());
+    assert!(
+        matches!(recorded, Err(ConsentError::Store(_))),
+        "{recorded:?}"
+    );
+    assert_eq!(store.record("alice", &withdrawal, at(2)?).await?, 1);
+    Ok(())
+}
+
+/// Ends the transaction and reports success.
+/// The names of the hooks that a warning blames.
+fn blamed(capture: &TraceCapture) -> Vec<String> {
+    capture
+        .log_lines()
+        .iter()
+        .filter_map(|line| Some(line.get("hook")?.as_str()?.to_owned()))
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EndingAudit {
+    /// Through a nested `begin` that a timeout dropped.
+    DroppedBegin,
+    Sql(&'static str),
+}
+
+impl AuditEvents for EndingAudit {
+    async fn record(&self, _: AuditAction<'_>, _: Timestamp) -> Result<(), AuditError> {
+        Ok(())
+    }
+}
+
+impl TransactionalAuditEvents for EndingAudit {
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        _: AuditAction<'_>,
+        _: Timestamp,
+    ) -> Result<(), AuditError> {
+        if let Self::Sql(sql) = self {
+            sqlx::raw_sql(*sql).execute(connection).await?;
+            return Ok(());
+        }
+        let mut context = Context::from_waker(Waker::noop());
+        while let Poll::Ready(answered) = pin!(connection.begin()).poll(&mut context) {
+            assert!(answered.is_ok());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn no_change_is_stored_when_the_audit_sink_ended_the_transaction()
+-> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let changes = [
+        change("analytics", ConsentDecision::Granted)?,
+        change("health", ConsentDecision::Granted)?,
+    ];
+    let store = PostgresConsentStore::new(pool);
+    for audit in [
+        EndingAudit::DroppedBegin,
+        EndingAudit::Sql("ROLLBACK"),
+        EndingAudit::Sql("ROLLBACK; BEGIN"),
+    ] {
+        let ending = store.clone().with_audit_events(audit);
+        let capture = TraceCapture::install();
+        let recorded = ending.record("alice", &changes, at(1)?).await;
+        assert_eq!(blamed(&capture), ["TransactionalAuditEvents::record_in"]);
+        assert!(
+            matches!(recorded, Err(ConsentError::Store(_))),
+            "{audit:?}: {recorded:?}"
+        );
+        assert_eq!(store.history("alice").await?.len(), 0, "{audit:?}");
+    }
+    assert_eq!(store.record("alice", &changes, at(2)?).await?, 2);
+
+    let committing = store.clone().with_audit_events(EndingAudit::Sql("COMMIT"));
+    let recorded = committing.record("bob", &changes, at(3)?).await;
+    assert!(
+        matches!(recorded, Err(ConsentError::Store(_))),
+        "{recorded:?}"
+    );
+    assert_eq!(
+        store.history("bob").await?.len(),
+        1,
+        "the change before the COMMIT is stored, no later one is"
+    );
     Ok(())
 }

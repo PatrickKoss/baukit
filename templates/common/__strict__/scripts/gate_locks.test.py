@@ -1,5 +1,7 @@
+import contextlib
 import fcntl
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -25,6 +27,14 @@ def load(name):
 
 locks = load("gate_locks")
 gate = load("gate")
+
+
+def wait_until(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"nothing happened within {seconds} s")
+        time.sleep(0.01)
 
 
 def finish(thread, seconds):
@@ -799,12 +809,17 @@ class CountedResourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             leases = locks.SlotLeases(Path(directory))
             outcome = []
+            asking = threading.Event()
+
+            def ask():
+                asking.set()
+                outcome.extend(self.lease_once(leases))
+
             with leases.hold([rule(capacity=1)]):
-                waiter = threading.Thread(
-                    target=lambda: outcome.extend(self.lease_once(leases)), daemon=True
-                )
+                waiter = threading.Thread(target=ask, daemon=True)
                 waiter.start()
-                time.sleep(1)
+                wait_until(asking.is_set, 60)
+                time.sleep(1.5)
                 self.assertTrue(waiter.is_alive())
             finish(waiter, 10)
             self.assertFalse(waiter.is_alive())
@@ -863,11 +878,10 @@ class CountedResourceTests(unittest.TestCase):
             leases = locks.SlotLeases(Path(directory))
             with leases.hold([rule(capacity=1)]):
                 process = self.lease_cli(directory, "sh", "-c", report)
-                time.sleep(1)
+                self.assertIn("Waiting for a free docker-heavy slot", process.stdout.readline())
                 self.assertIsNone(process.poll())
             output, _ = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 0)
-        self.assertIn("Waiting for a free docker-heavy slot", output)
         self.assertTrue(output.endswith(f"held={directory}/docker-heavy.slot-1.lock\n"))
 
     def test_the_lease_command_skips_a_held_resource_and_keeps_the_exit_code(self):
@@ -920,6 +934,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
             "BAUKIT_GATE_CORES": "4",
             "BAUKIT_GATE_DISK_FLOOR_GB": "0",
             "BAUKIT_GATE_LOCK_DIR": str(root / "locks"),
+            "XDG_CACHE_HOME": str(root / "cache"),
             **(extra_env or {}),
         }
         result = subprocess.run(
@@ -1052,6 +1067,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                     "BAUKIT_GATE_CACHE": "off",
                     "BAUKIT_HEAVY_SLOT_DIR": str(slots),
+                    "XDG_CACHE_HOME": str(Path(directory) / "cache"),
                 },
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1139,7 +1155,6 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
             lock_dir.mkdir()
             holder = locks.ResourceLocks(lock_dir)
             with holder.hold(excl("docker-network")):
-                started = time.monotonic()
                 outcome = []
                 worker = threading.Thread(
                     target=lambda: outcome.append(
@@ -1154,15 +1169,228 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                     )
                 )
                 worker.start()
-                # Timed waits can follow the wall clock on Python builds without sem_clockwait.
+                wait_until(lambda: list(holder.queue.glob("*.ticket")), 60)
+                waiting_since = time.monotonic()
                 time.sleep(1.5)
                 self.assertTrue(worker.is_alive())
                 self.assertEqual(locks.CorePool(Path(pool) / "cores", 4).available(), 4)
             finish(worker, 30)
             result, _ = outcome[0]
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertGreaterEqual(time.monotonic() - started, 1.5)
+            self.assertGreaterEqual(time.monotonic() - waiting_since, 1.5)
             self.assertRegex(result.stdout, r"waited [1-9]\d* s for docker-network.lock")
+
+
+class FakeKeeper:
+    """Holds the lock like the keeper process, and frees it when the gate finishes."""
+
+    def __init__(self, lock, slots):
+        self.lock = lock
+        self.finished = 0
+        self.problem = ""
+
+    def finish(self, _cut_short):
+        self.finished += 1
+        if self.finished == 1:
+            os.close(self.lock)
+        return self.problem
+
+
+class EmulatorSpanTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.environment = {"XDG_CACHE_HOME": directory.name}
+        self.browser = rule("emulator-browser", 1)
+        self.leases = locks.SlotLeases(self.root / "slots")
+
+    def span(self):
+        lock = locks.EmulatorHostLock.from_environment(self.environment)
+        return locks.EmulatorSpan(lock, frozenset({"android-boot", "android-e2e"}), FakeKeeper)
+
+    def enter(self, span, step="android-boot", joins=False):
+        return span.enter(
+            step,
+            "android-e2e",
+            lambda *_: joins,
+            lambda: self.leases.try_take_each([self.browser]),
+        )
+
+    def end(self, span):
+        span.close(span.end("android-boot"))
+
+    def test_the_lock_stays_held_between_the_first_and_the_last_step(self):
+        first, second = self.span(), self.span()
+        self.assertIs(self.enter(first), locks.SpanEntry.ENTERED)
+        first.leave("android-boot")
+        self.leases = locks.SlotLeases(self.root / "other-slots")
+        self.assertIs(self.enter(second, joins=True), locks.SpanEntry.HOST)
+        self.assertEqual(self.leases.free(self.browser), 1)
+        self.assertIs(self.enter(first, "android-e2e", joins=True), locks.SpanEntry.ENTERED)
+        first.leave("android-e2e")
+        self.end(first)
+        self.assertIs(self.enter(second), locks.SpanEntry.ENTERED)
+        self.end(second)
+
+    def test_a_step_that_does_not_belong_to_the_span_waits_for_its_end(self):
+        span = self.span()
+        self.enter(span)
+        self.assertIs(self.enter(span, "conformance"), locks.SpanEntry.OWN_STEPS)
+        span.leave("android-boot")
+        self.end(span)
+        self.assertIs(self.enter(span, "conformance"), locks.SpanEntry.ENTERED)
+
+    def test_a_running_step_keeps_the_span(self):
+        span = self.span()
+        self.enter(span)
+        self.enter(span, "smoke", joins=True)
+        span.leave("android-boot")
+        self.end(span)
+        self.assertTrue(span.is_open())
+        self.assertEqual(span.keeper.finished, 0)
+        span.leave("smoke")
+        self.end(span)
+        self.assertFalse(span.is_open())
+
+    def test_no_step_joins_a_span_that_ended(self):
+        span = self.span()
+        self.enter(span)
+        self.enter(span, "smoke", joins=True)
+        span.end("android-boot")
+        self.assertIs(self.enter(span, "android-e2e", joins=True), locks.SpanEntry.OWN_STEPS)
+
+    def test_only_the_steps_of_a_starter_end_its_span(self):
+        span = self.span()
+        self.enter(span)
+        span.leave("android-boot")
+        self.assertIsNone(span.end("conformance"))
+        self.assertIs(self.enter(span, "android-e2e", joins=True), locks.SpanEntry.ENTERED)
+
+    def test_closing_twice_keeps_the_next_span(self):
+        span = self.span()
+        self.enter(span)
+        span.leave("android-boot")
+        keeper = span.end("android-boot")
+        span.close(keeper)
+        self.enter(span)
+        span.close(keeper)
+        self.assertTrue(span.is_open())
+        self.assertEqual(keeper.finished, 1)
+
+    def test_the_failure_of_a_keeper_stays_known(self):
+        span = self.span()
+        self.enter(span)
+        span.keeper.problem = "left: emulator"
+        span.leave("android-boot")
+        self.end(span)
+        self.assertEqual(span.failure, "left: emulator")
+
+    def test_only_steps_in_the_span_report_to_its_keeper(self):
+        span = self.span()
+        self.enter(span)
+        self.assertIs(span.keeper_of("android-boot"), span.keeper)
+        self.assertIsNone(span.keeper_of("conformance"))
+
+    def test_the_span_holds_its_slot_until_it_ends_and_every_borrower_is_done(self):
+        span, other = self.span(), self.span()
+        self.assertIs(self.enter(span), locks.SpanEntry.ENTERED)
+        self.assertIs(self.enter(other), locks.SpanEntry.SLOTS)
+        loans = locks.Loans(span.borrow, preferred=False)
+        with self.leases.hold([self.browser], loans) as taken:
+            self.assertEqual(taken[0].slot, self.leases.slot("emulator-browser", 1))
+            with contextlib.ExitStack() as stack:
+                self.assertIsNone(span.borrow("emulator-browser", stack))
+            span.leave("android-boot")
+            self.end(span)
+            self.assertEqual(self.leases.free(self.browser), 0)
+        self.assertEqual(self.leases.free(self.browser), 1)
+
+    def test_a_step_of_the_span_prefers_its_slot_over_a_free_one(self):
+        browser = rule("emulator-browser", 2)
+        span = self.span()
+        self.enter(span)
+        with self.leases.hold([browser], locks.Loans(span.borrow, preferred=True)):
+            self.assertEqual(self.leases.free(browser), 1)
+
+    def test_an_own_session_is_recognised_through_a_symlink(self):
+        (self.root / "real").mkdir()
+        (self.root / "link").symlink_to(self.root / "real")
+        environment = {**self.environment, locks.QA_STATE_DIR_ENV: str(self.root / "link/.qa")}
+        lock = locks.EmulatorHostLock.from_environment(environment)
+        lock.path.parent.mkdir(parents=True)
+        started = locks.Process.of(os.getpid()).started
+        for key, state_dir, own in (
+            ("pid", "real/.qa", True),
+            ("pid", "other/.qa", False),
+            ("keeper", "real/.qa", False),
+        ):
+            holder = {
+                key: str(os.getpid()),
+                "started": started,
+                "state_dir": str(self.root / state_dir),
+            }
+            lock.path.write_text(json.dumps(holder))
+            self.assertIs(lock.held_by_own_session(), own, holder)
+
+    def test_a_holder_that_ended_is_not_believed(self):
+        lock = locks.EmulatorHostLock.from_environment(self.environment)
+        lock.path.parent.mkdir(parents=True)
+        holder = {"pid": str(os.getpid()), "started": "earlier", "state_dir": str(lock.state_dir)}
+        lock.path.write_text(json.dumps(holder))
+        self.assertEqual(lock.holder(), {})
+        self.assertFalse(lock.held_by_own_session())
+        self.assertEqual(locks.describe_holder(lock.holder()), "another project")
+
+    def test_the_wait_limit_counts_one_holder_and_the_message_repeats(self):
+        lock = locks.EmulatorHostLock.from_environment(self.environment)
+        limit = lock.wait_seconds
+        first, second = {"pid": "1"}, {"pid": "2"}
+        with unittest.mock.patch.object(locks.time, "monotonic") as clock:
+            clock.return_value = 1000.0
+            wait = locks.HolderWait(limit)
+            self.assertFalse(wait.outlasts(first))
+            self.assertTrue(wait.is_news("busy"))
+            clock.return_value += limit - 1
+            self.assertFalse(wait.outlasts(first))
+            self.assertTrue(wait.is_news("busy"))
+            self.assertFalse(wait.is_news("busy"))
+            self.assertFalse(wait.outlasts(second))
+            clock.return_value += limit - 1
+            self.assertFalse(wait.outlasts(second))
+            clock.return_value += 1
+            self.assertTrue(wait.outlasts(second))
+
+    def test_a_slot_wait_ends_and_names_the_holder(self):
+        docker = rule("docker-heavy", 1)
+        with self.leases.hold([docker]):
+            waiting = locks.SlotLeases(self.root / "slots", wait_seconds=0)
+            with (
+                self.assertRaisesRegex(
+                    locks.SlotWaitError, rf"docker-heavy slot, held by \S+ \(pid {os.getpid()}\)"
+                ),
+                waiting.hold([self.browser, docker]),
+            ):
+                self.fail("the held slot was leased twice")
+            self.assertEqual(waiting.free(self.browser), 1)
+
+    def test_a_cancelled_slot_wait_ends(self):
+        with (
+            self.leases.hold([self.browser]),
+            self.assertRaisesRegex(locks.SlotWaitError, "interrupted"),
+            self.leases.hold([self.browser], cancelled=lambda: True),
+        ):
+            self.fail("the held slot was leased twice")
+
+    def test_a_partial_set_of_slots_is_given_back(self):
+        docker = rule("docker-heavy", 1)
+        with self.leases.hold([docker]):
+            self.assertIsNone(self.leases.try_take_each([self.browser, docker]))
+            self.assertEqual(self.leases.free(self.browser), 1)
+
+    def test_a_gate_inside_a_step_leaves_the_lock_to_the_outer_gate(self):
+        environment = {**self.environment, locks.EMULATOR_HOST_ENV: "held"}
+        self.assertIsNone(locks.EmulatorHostLock.from_environment(environment))
 
 
 if __name__ == "__main__":

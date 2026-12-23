@@ -1,19 +1,9 @@
-use std::{
-    borrow::Cow,
-    error::Error as StdError,
-    fmt, io,
-    net::{Ipv4Addr, SocketAddr},
-    time::Duration,
-};
+use std::{borrow::Cow, error::Error as StdError, fmt, io, time::Duration};
 
 use baukit_config::{DatabaseConfig, LiveSecret, Secret};
-use baukit_test::start_postgres;
-use tokio::{
-    io::copy_bidirectional,
-    net::{TcpSocket, TcpStream},
-    task::JoinHandle,
-    time::Instant,
-};
+use baukit_telemetry::testing::TraceCapture;
+use baukit_test::{PostgresTestOptions, RefusingPort, start_postgres};
+use tokio::{io::copy_bidirectional, net::TcpStream, task::JoinHandle, time::Instant};
 
 use super::*;
 
@@ -125,7 +115,7 @@ async fn invalid_url_fails_without_retrying() {
 
 #[tokio::test]
 async fn unreachable_server_exhausts_the_budget() {
-    let reserved = ReservedPort::new();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let error = connect_with_backoff(&config(&local_url(port, "postgres")), SHORT_BUDGET)
         .await
@@ -148,7 +138,8 @@ fn migration_options_drop_request_sized_timeouts() {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn pool_connects_when_postgres_starts_after_the_connect_began() {
-    let reserved = ReservedPort::new();
+    let logs = TraceCapture::install();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let started = Instant::now();
     let url = local_url(port, "postgres");
@@ -169,12 +160,14 @@ async fn pool_connects_when_postgres_starts_after_the_connect_began() {
         .expect("query");
     assert_eq!(value, 1);
     assert!(started.elapsed() >= LATE_START);
+    assert_logs_the_recovery(&logs);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn migration_pool_connects_when_postgres_starts_late() {
-    let reserved = ReservedPort::new();
+    let logs = TraceCapture::install();
+    let reserved = RefusingPort::new().expect("a free port");
     let port = reserved.port();
     let url = local_url(port, "postgres");
     let connect =
@@ -194,6 +187,7 @@ async fn migration_pool_connects_when_postgres_starts_late() {
         .expect("show");
     assert_eq!(timeout, "0");
     assert_eq!(pool.options().get_max_connections(), 1);
+    assert_logs_the_recovery(&logs);
 }
 
 #[tokio::test]
@@ -215,7 +209,11 @@ async fn wrong_password_fails_without_waiting_for_the_budget() {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn either_login_migrates_what_the_other_one_created() {
-    let container = start_postgres().await.expect("start PostgreSQL");
+    let container = PostgresTestOptions::new()
+        .with_own_container()
+        .start()
+        .await
+        .expect("start a PostgreSQL of its own, because its roles would outlive the test");
     let admin = PgPool::connect(container.connection_url())
         .await
         .expect("connect as superuser");
@@ -283,20 +281,13 @@ async fn either_login_migrates_what_the_other_one_created() {
     );
 }
 
-struct ReservedPort(TcpSocket);
-
-impl ReservedPort {
-    fn new() -> Self {
-        let socket = TcpSocket::new_v4().expect("socket");
-        socket
-            .bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .expect("bind");
-        Self(socket)
-    }
-
-    fn port(&self) -> u16 {
-        self.0.local_addr().expect("address").port()
-    }
+fn assert_logs_the_recovery(logs: &TraceCapture) {
+    let line = logs
+        .log_line("connected after retries")
+        .expect("a line that ends the retries");
+    assert_eq!(line["dependency"], DEPENDENCY, "{line}");
+    assert!(line["attempts"].as_u64() > Some(1), "{line}");
+    assert!(line["elapsed_s"].as_f64() > Some(0.0), "{line}");
 }
 
 fn local_url(port: u16, database: &str) -> String {
@@ -327,8 +318,8 @@ impl Drop for Proxy {
     }
 }
 
-fn forward(reserved: ReservedPort, url: &str) -> Proxy {
-    let listener = reserved.0.listen(1024).expect("listen");
+fn forward(reserved: RefusingPort, url: &str) -> Proxy {
+    let listener = reserved.listen().expect("listen");
     let target = target_address(url);
     Proxy(tokio::spawn(async move {
         while let Ok((mut inbound, _)) = listener.accept().await {

@@ -97,7 +97,8 @@ class TsBrowserScriptTest(unittest.TestCase):
             "PLAYWRIGHT_BROWSERS_PATH": str(self.browsers_dir),
             "TMPDIR": str(self.tmp_dir),
         }
-        env.pop("BAUKIT_GATE_COUNTS", None)
+        for gate_setting in ("BAUKIT_GATE_COUNTS", "BAUKIT_GATE_WORKERS"):
+            env.pop(gate_setting, None)
         env.update(extra)
         return env
 

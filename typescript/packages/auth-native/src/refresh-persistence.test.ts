@@ -8,6 +8,7 @@ const SESSION_KEY = 'native-test.session';
 class FlakyStorage implements SecureStoragePort {
   public readonly values = new Map<string, string>();
   public failNextSet = false;
+  public failDelete = false;
   public slowSet: Promise<void> | undefined;
 
   public get(key: string): Promise<string | null> {
@@ -24,6 +25,7 @@ class FlakyStorage implements SecureStoragePort {
   }
 
   public delete(key: string): Promise<void> {
+    if (this.failDelete) return Promise.reject(new Error('keychain locked'));
     this.values.delete(key);
     return Promise.resolve();
   }
@@ -95,6 +97,22 @@ describe('NativeOidcClient refresh persistence', () => {
     await expect(client.accessToken()).rejects.toMatchObject({ code: 'storage_failed' });
     await expect(client.accessToken({ forceRefresh: true })).resolves.toBe('access-2');
     expect(tokenCalls).toEqual(['refresh-1', 'refresh-2']);
+  });
+
+  it('stays signed in when the stored session cannot be deleted at sign-out', async () => {
+    const { client, storage } = harness();
+    await client.accessToken();
+    storage.failDelete = true;
+
+    await expect(client.signOut()).rejects.toMatchObject({ code: 'storage_failed' });
+
+    expect(client.session()?.subject).toBe('user');
+    expect((await harness(storage).client.initialize())?.subject).toBe('user');
+
+    storage.failDelete = false;
+    await expect(client.signOut()).resolves.toEqual({ providerLogout: 'unavailable' });
+    expect(client.session()).toBeUndefined();
+    await expect(harness(storage).client.initialize()).resolves.toBeUndefined();
   });
 
   it('stays signed out when the session is cleared while it loads', async () => {

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Manifest, doctor_host::DoctorHost, doctor_screens, identity};
 
-use crate::doctor_walk::skipped_directory;
+use crate::doctor_walk::in_skipped_directory;
 pub(super) use crate::doctor_walk::{read_text, read_walked, walk_product_tree};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -207,27 +207,18 @@ pub(super) fn files(directory: &Path, extension: &str) -> Result<Vec<PathBuf>> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    let mut skipped = BTreeMap::new();
     for name in output
         .stdout
         .split(|byte| *byte == 0)
         .filter(|name| !name.is_empty())
     {
         let path = directory.join(std::str::from_utf8(name).context("non-UTF-8 Git path")?);
-        if path
-            .strip_prefix(directory)?
-            .parent()
-            .into_iter()
-            .flat_map(Path::ancestors)
-            .any(|ancestor| {
-                ancestor != Path::new("") && skipped_directory(&directory.join(ancestor))
-            })
-        {
-            continue;
-        }
         if path.extension().is_some_and(|value| value == extension)
             && path
                 .symlink_metadata()
                 .is_ok_and(|metadata| metadata.is_file())
+            && !in_skipped_directory(directory, &path, &mut skipped)?
         {
             paths.push(path);
         }

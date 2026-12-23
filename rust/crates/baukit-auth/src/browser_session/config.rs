@@ -275,8 +275,10 @@ impl BrowserSessionConfig {
     /// pool's `max_connections`, at least 1.
     ///
     /// A refresh holds one connection of the pool while it waits for the IdP, so a slow IdP
-    /// can take up to this many connections from the other requests. A refresh that gets no
-    /// turn within a second answers 503 with `Retry-After` and keeps the session. The limit
+    /// can take up to this many connections from the other requests. Tokens that the database did
+    /// not take at once use at most a fifth of the pool on top, and sign-ins and sign-outs that
+    /// wait for a refresh or an erasure at most a quarter. Each of them shares the refresh limit
+    /// when its own part would leave no connection. A refresh that gets no turn within a second answers 503 with `Retry-After` and keeps the session. The limit
     /// must be below `max_connections`, or building the router state fails.
     ///
     /// # Errors

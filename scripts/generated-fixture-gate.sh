@@ -12,6 +12,8 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/fixture-cargo.sh
 . scripts/fixture-cargo.sh
+# shellcheck source=scripts/own-session.sh
+. scripts/own-session.sh
 # shellcheck source=scripts/nextest-postgres.sh
 . scripts/nextest-postgres.sh
 # shellcheck source=scripts/fixture-branches.sh
@@ -81,13 +83,25 @@ ensure_pinned_nextest() {
 shared_stack_info=""
 teardown_shared_stack() {
     if [[ -n "${shared_stack_info:-}" && -f "$shared_stack_info" ]]; then
-        python3 scripts/web-session-stack.py --teardown-stack "$shared_stack_info"
+        in_own_session python3 scripts/web-session-stack.py --teardown-stack "$shared_stack_info"
     fi
     shared_stack_info=""
 }
-trap 'stop_fixture_branches; teardown_shared_stack || true; remove_shared_postgres' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+clean_up() {
+    trap '' HUP INT TERM
+    stop_fixture_branches
+    teardown_shared_stack || true
+    remove_shared_postgres
+}
+clean_up_and_exit() {
+    clean_up
+    trap - EXIT
+    exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 # The backend branch builds with cargo while the client branches run node tools, so the backend
 # takes half of the grant and the clients share the rest, each at least one worker.
@@ -111,7 +125,7 @@ split_fixture_workers() {
 ensure_shared_postgres() {
     if [[ -z "$shared_postgres_container" ]]; then
         start_shared_postgres generated-fixture-gate.sh \
-            "baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"
+            "baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
     fi
 }
 
@@ -395,6 +409,7 @@ backend_checks() {
 
 image_checks() {
     sh "$fixture/scripts/backend-image-smoke.sh" "$shared_postgres_container"
+    if [[ "$flavor" == auth ]]; then python3 scripts/backend-profile-smoke.py "$fixture"; fi
 }
 
 web_checks() {

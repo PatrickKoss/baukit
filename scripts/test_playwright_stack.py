@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -31,6 +32,16 @@ class ContainerUserTest(unittest.TestCase):
             patch.object(playwright_stack.os, "getgid", return_value=567),
         ):
             self.assertEqual(playwright_stack.container_user(), "1234:567")
+
+
+class StackImageTest(unittest.TestCase):
+    def test_the_build_asks_no_package_archive(self) -> None:
+        service = playwright_stack.stack_image_yaml()
+        self.assertNotIn("apt", service)
+        sources = re.findall(r"(?:FROM |--from=)(\S+)", service)
+        self.assertEqual(len(sources), 2)
+        for source in sources:
+            self.assertRegex(source, r"@sha256:[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":

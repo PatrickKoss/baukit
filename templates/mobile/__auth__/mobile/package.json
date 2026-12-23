@@ -18,9 +18,9 @@
     "screens": "pnpm run routes && node scripts/screens-flow.mjs",
     "back-flow": "node scripts/back-flow.mjs",
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && node scripts/back-flow.mjs --check && tsc --noEmit",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "pnpm run routes && eslint . --max-warnings=0",
     "test": "jest --ci && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs{% if not context.auth_oidc %} scripts/check-production-bundle.test.mjs scripts/sign-in-config.test.mjs{% endif %} scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs{% if not context.auth_oidc %} scripts/check-production-bundle.test.mjs scripts/sign-in-config.test.mjs{% endif %} scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/variant-environment.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/fresh-start-link.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs scripts/back-flow.test.mjs",
 {% if not context.auth_oidc %}    "check:bundle": "node scripts/check-production-bundle.mjs",
 {% endif %}    "test:coverage": "jest --ci --coverage"
   },
@@ -53,7 +53,7 @@
     "react-native-purchases": "10.14.0",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
-    "react-native-screens": "4.26.2",
+    "react-native-screens": "4.31.0",
 {% if context.pwa and not context.web %}    "react-native-web": "0.21.2",
 {% endif %}    "react-native-worklets": "0.10.1"
   },
@@ -84,8 +84,10 @@
       }
     },
     "install": {
-      "exclude": []
+      "exclude": [
+        "react-native-screens"
+      ]
     }
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }

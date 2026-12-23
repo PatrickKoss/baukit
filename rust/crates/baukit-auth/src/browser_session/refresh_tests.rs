@@ -18,7 +18,7 @@ async fn stored_refresh_tokens(harness: &Harness) -> Result<Vec<String>, TestErr
     Ok(tokens)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dropped_refresh_request_still_stores_the_rotated_token() -> TestResult {
     let idp = FakeIdp {
         refresh_delay: Some(Duration::from_millis(50)),
@@ -465,7 +465,7 @@ async fn logout_ends_a_session_that_a_copied_cookie_took_over() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_logout_during_a_refresh_in_another_tab_ends_the_session() -> TestResult {
     for later_refreshes in 0..3 {
         let harness = harness(FakeIdp {
@@ -567,7 +567,15 @@ async fn postgres_recovers_two_lost_responses_until_a_later_cookie_is_used() -> 
 }
 
 #[derive(Clone, Default)]
-struct CapturedLogs(Arc<StdMutex<Vec<u8>>>);
+pub(super) struct CapturedLogs(Arc<StdMutex<Vec<u8>>>);
+
+impl CapturedLogs {
+    pub(super) fn text(&self) -> Result<String, TestError> {
+        Ok(String::from_utf8(
+            self.0.lock().expect("captured logs").clone(),
+        )?)
+    }
+}
 
 impl std::io::Write for CapturedLogs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -601,7 +609,7 @@ async fn a_failed_revocation_logs_its_cause_without_the_token() -> TestResult {
     drop(guard);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(harness.idp.revoked(), ["refresh-0"]);
-    let logs = String::from_utf8(logs.0.lock().expect("captured logs").clone())?;
+    let logs = logs.text()?;
     assert!(
         logs.contains(
             "error=the IdP is unavailable: egress request failed before a complete response \
@@ -615,7 +623,8 @@ async fn a_failed_revocation_logs_its_cause_without_the_token() -> TestResult {
 
 #[tokio::test(start_paused = true)]
 async fn a_hanging_idp_leaves_connections_to_other_requests() -> TestResult {
-    const HANG: Duration = Duration::from_secs(60);
+    /// Longer than a request waits for its turn.
+    const HANG: Duration = Duration::from_millis(1_200);
     let harness = harness(FakeIdp {
         refresh_delay: Some(HANG),
         ..FakeIdp::default()
@@ -677,7 +686,7 @@ async fn a_refresh_limit_must_leave_a_connection() -> TestResult {
         );
         assert_eq!(state.is_ok(), accepted, "limit {limit}");
     }
-    assert!(RefreshLimit::new(None, 1).is_ok());
+    assert!(ConnectionLimits::new(None, 1).is_ok());
     Ok(())
 }
 

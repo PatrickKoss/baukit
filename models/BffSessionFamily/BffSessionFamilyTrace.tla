@@ -1,7 +1,10 @@
 ------------------------ MODULE BffSessionFamilyTrace ------------------------
 (* Trace spec for BffSessionFamily, fixed design with response loss. Each
    refresh logs its steps in order: Begin, then Replay, or IdpRefresh or
-   RecoverHead followed by CommitStore when the IdP rotated. GraceLapse comes
+   RecoverHead followed by CommitStore when the IdP rotated. A failed commit
+   logs StoreFailed in between. A refresh that waits for another one logs
+   Begin and BackOff, and LookAgain before what it does then. GiveWay follows
+   when its cookie cannot rotate any more. GraceLapse comes
    before the Replay, RecoverHead or Logout that found the grace passed. The
    logged state is what the driver observed in the store and at the IdP, and
    the service leaves out what it cannot observe (idpCur, delivered). Nothing is silent. See README.md. *)
@@ -11,9 +14,14 @@ VARIABLES l
 
 TraceSchema ==
     [Begin |-> [args |-> {"tab"}, state |-> {"cookie", "nrows"}],
+     BackOff |-> [args |-> {"tab"}, state |-> {}],
+     LookAgain |-> [args |-> {"tab"}, state |-> {}],
+     GiveWay |-> [args |-> {"tab"}, state |-> {}],
      Replay |-> [args |-> {"tab"}, state |-> {"access", "loggedOut"}],
      IdpRefresh |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
      CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
+     StoreFailed |-> [args |-> {"tab"}, state |-> {}],
+     StoreAbandoned |-> [args |-> {"tab"}, state |-> {}],
      RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
      GraceLapse |-> [args |-> {"row"}, state |-> {}],
      Logout |-> [args |-> {"tab"}, state |-> {"cookie", "gone", "revoked"}],
@@ -33,6 +41,20 @@ IsBegin ==
     /\ Begin(logline.args.tab)
     /\ Logged(logline.state, "cookie", cookie)
     /\ Logged(logline.state, "nrows", nrows)
+
+\* Logged at the first wait only. More polls that find the reservation change
+\* nothing in the model.
+IsBackOff ==
+    /\ IsEvent("BackOff")
+    /\ BackOff(logline.args.tab)
+
+IsLookAgain ==
+    /\ IsEvent("LookAgain")
+    /\ LookAgain(logline.args.tab)
+
+IsGiveWay ==
+    /\ IsEvent("GiveWay")
+    /\ GiveWay(logline.args.tab)
 
 \* access: the response carried an access token.
 IsReplay ==
@@ -56,6 +78,16 @@ IsCommitStore ==
         /\ CommitStore(logline.args.tab, delivered)
     /\ Logged(logline.state, "nrows", nrows')
     /\ Logged(logline.state, "cookie", cookie')
+
+\* The commit failed, and the refresh gave its locks back. A CommitStore or a
+\* StoreAbandoned of the same tab follows, with the lines of other tabs between.
+IsStoreFailed ==
+    /\ IsEvent("StoreFailed")
+    /\ StoreFailed(logline.args.tab)
+
+IsStoreAbandoned ==
+    /\ IsEvent("StoreAbandoned")
+    /\ StoreAbandoned(logline.args.tab)
 
 IsRecoverHead ==
     /\ IsEvent("RecoverHead")
@@ -95,15 +127,20 @@ IsPurge ==
     /\ Logged(logline.state, "gone", gone')
 
 TraceNext ==
-    \/ IsBegin
-    \/ IsReplay
-    \/ IsIdpRefresh
-    \/ IsCommitStore
-    \/ IsRecoverHead
-    \/ IsGraceLapse
-    \/ IsLogout
-    \/ IsSignIn
-    \/ IsPurge
+    \/ Served(IsBegin)
+    \/ Served(IsBackOff)
+    \/ Served(IsLookAgain)
+    \/ Served(IsGiveWay)
+    \/ Served(IsReplay)
+    \/ Served(IsIdpRefresh)
+    \/ Served(IsCommitStore)
+    \/ Served(IsStoreFailed)
+    \/ Served(IsStoreAbandoned)
+    \/ Served(IsRecoverHead)
+    \/ Served(IsGraceLapse)
+    \/ Served(IsLogout)
+    \/ Served(IsSignIn)
+    \/ Served(IsPurge)
 
 TraceInit == Init /\ TraceCursorInit
 

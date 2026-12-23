@@ -28,6 +28,7 @@ protected resource metadata routes. Its arguments are:
   resource.
 - `services` is a `McpServices<T>` built from any `ToolService`, `Arc<T>` included.
   `with_resources` and `with_prompts` add the optional services and change its type parameters.
+  `with_initial_scopes` sets [what clients ask for first](#scopes-at-first-contact).
 - `store` is the rate-limit store for the per-principal quota.
 - `policy` is an `AuthenticationPolicy` that turns the verified principal into the effective one,
   or denies it.
@@ -120,15 +121,49 @@ For the bundled OIDC realm, set the Keycloak MCP audience mapper to the same pub
 
 ## The OAuth flow
 
-1. A request without a valid token gets 401 with a `resource_metadata` URL in `WWW-Authenticate`.
+1. A request without a valid token gets 401 with a `resource_metadata` URL and the initial scopes in
+   `WWW-Authenticate`.
 2. The client reads the RFC 9728 protected resource metadata and finds the authorization server.
 3. The client signs in with authorization code and PKCE S256, sends the resource URL in the
    authorization and token requests, and then sends the access token on every MCP request.
 4. The backend checks signature, issuer, token binding and expiry, then runs the authentication
    policy before discovery or execution.
-5. A tool whose scope the token lacks gets 403 `insufficient_scope` with the required scopes.
+5. A tool whose scope the token lacks gets 403 `insufficient_scope` with the required scopes. The
+   client can sign in again and ask for them too.
 
 This follows [MCP authorization 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
+
+### Scopes at first contact
+
+Clients request the scopes that the first 401 names, so the server names only what reading needs. The
+401 challenge and `scopes_supported` in the metadata hold the same list, the scopes of:
+
+- tools whose resolved `readOnlyHint` is true. The hint in `annotations` wins over
+  `ScopedTool::read_only`, and a tool that sets neither to true counts as a write tool.
+- all resources, resource templates and prompts.
+- `mcp.required_scopes`, because the verifier rejects a token without them.
+
+A server with only write tools names all its scopes, since a client could do nothing with a token that
+has none of them. A scope that a read-only tool and a write tool share is in the list, so give writes a
+scope of their own.
+
+`tools/list` omits a tool the token cannot call. A client that signed in with the initial scopes does
+not see the write tools, and it gets the 403 that names their scope only when it calls one by name.
+If clients should be able to write from the start, name the scopes yourself:
+
+```rust
+let services = baukit_mcp::McpServices::new(product_tools)
+    .with_initial_scopes(["items:read", "items:write"]);
+```
+
+The list replaces the default, apart from `mcp.required_scopes`. The router fails at startup when a
+scope belongs to no registered tool, resource or prompt. An empty list leaves `scope` and
+`scopes_supported` out, and the client then chooses what to request.
+
+A client may request a scope that `scopes_supported` does not list. The authorization server still has
+to offer it: in Keycloak, add each write scope to the MCP client's optional client scopes.
+
+### Failures and quotas
 
 Identity failures that are not the client's fault do not ask the client to sign in again. Neither
 of these responses sends `WWW-Authenticate`:

@@ -85,6 +85,19 @@ async fn owner(pool: &PgPool) -> Result<Uuid, TestError> {
     Ok(owner_id)
 }
 
+async fn owner_with_devices(pool: &PgPool, tokens: &[&str]) -> Result<Uuid, TestError> {
+    let owner_id = owner(pool).await?;
+    sqlx::query(
+        "INSERT INTO push_devices (token, owner_id, platform, created_at, last_registered_at)
+         SELECT token, $1, 'ios', now(), now() FROM UNNEST($2::text[]) AS t(token)",
+    )
+    .bind(owner_id)
+    .bind(tokens)
+    .execute(pool)
+    .await?;
+    Ok(owner_id)
+}
+
 async fn tokens(
     registry: &PostgresDeviceRegistry,
     owner_id: Uuid,
@@ -539,9 +552,9 @@ async fn stored_tickets(pool: &PgPool) -> Result<Vec<String>, TestError> {
 async fn pending_receipts_round_trip_and_come_due_again_after_a_take() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let store = PostgresPendingReceiptStore::new(pool.clone());
-    let alice = owner(&pool).await?;
     let longest_ticket = "t".repeat(MAX_PUSH_TICKET_ID_LENGTH);
     let longest_token = "d".repeat(MAX_DEVICE_TOKEN_LENGTH);
+    let alice = owner_with_devices(&pool, &[&longest_token, "token-b", "other", "token-c"]).await?;
 
     let recorded = store
         .record(
@@ -592,16 +605,18 @@ async fn pending_receipts_round_trip_and_come_due_again_after_a_take() -> Result
 async fn concurrent_pollers_take_disjoint_batches() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let store = PostgresPendingReceiptStore::new(pool.clone());
-    let alice = owner(&pool).await?;
-    let tickets = (0..CONCURRENT_POLLERS * 2)
-        .map(|index| {
-            pending(
-                alice,
-                &format!("ticket-{index:02}"),
-                &format!("token-{index}"),
-                0,
-            )
-        })
+    let tokens = (0..CONCURRENT_POLLERS * 2)
+        .map(|index| format!("token-{index}"))
+        .collect::<Vec<_>>();
+    let alice = owner_with_devices(
+        &pool,
+        &tokens.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+    .await?;
+    let tickets = tokens
+        .iter()
+        .enumerate()
+        .map(|(index, token)| pending(alice, &format!("ticket-{index:02}"), token, 0))
         .collect::<Vec<_>>();
     store.record(tickets, at(0)).await?;
 
@@ -626,7 +641,7 @@ async fn concurrent_pollers_take_disjoint_batches() -> Result<(), TestError> {
 async fn settled_and_expired_receipts_are_deleted() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let store = PostgresPendingReceiptStore::new(pool.clone());
-    let alice = owner(&pool).await?;
+    let alice = owner_with_devices(&pool, &["token-a", "token-b", "token-c", "token-d"]).await?;
     store
         .record(
             vec![
@@ -729,7 +744,7 @@ async fn batches_keep_their_limit_under_a_nested_loop() -> Result<(), TestError>
     let (container, pool) = fixture().await?;
     let options = baukit_test::nested_loop_connect_options(container.connection_url())?;
     let nested = PgPool::connect_with(options).await?;
-    let alice = owner(&pool).await?;
+    let alice = owner_with_devices(&pool, &["a", "b", "c"]).await?;
     sqlx::query(
         "INSERT INTO push_delivery_claims (owner_id, local_date, kind, claimed_at)
          SELECT $1, DATE '2026-09-01' + day, 'reminder', now() FROM generate_series(0, 2) AS day",
@@ -763,7 +778,7 @@ async fn maintenance_purges_delete_only_expired_claims_and_receipts() -> Result<
     let (_container, pool) = fixture().await?;
     let claims = PostgresDeliveryClaimStore::new(pool.clone());
     let receipts = PostgresPendingReceiptStore::new(pool.clone());
-    let alice = owner(&pool).await?;
+    let alice = owner_with_devices(&pool, &["token-expired", "token-fresh"]).await?;
     let kind = DeliveryKind::new("daily_reminder")?;
     let now = at(0);
 

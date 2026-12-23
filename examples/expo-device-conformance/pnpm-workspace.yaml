@@ -5,7 +5,9 @@ minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true
 
 overrides:
+  '@baukit/api-runtime': file:../../typescript/packages/api-runtime
   '@baukit/async': file:../../typescript/packages/async
+  '@baukit/type-guards': file:../../typescript/packages/type-guards
   glob@^13: ^14.0.7
   minimatch@^10: ^11.0.10
   minimatch@^11: ^11.0.10
@@ -13,5 +15,6 @@ overrides:
   ws@^7: ^7.5.14
   ws@^8: ^8.23.1
   node-forge@^1: ^1.4.4
+  plist@^3: 5.2.2
   semver@^6: ^6.3.2
   semver@^7: ^7.8.6

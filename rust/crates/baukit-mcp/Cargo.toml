@@ -51,6 +51,7 @@ metrics-util.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 testcontainers.workspace = true
 tower = { workspace = true, features = ["util"] }
+tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]

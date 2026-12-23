@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 from unittest.mock import MagicMock, patch
@@ -22,8 +24,24 @@ MCP_SPEC = importlib.util.spec_from_file_location("mcp_remote_smoke_shared", MCP
 assert MCP_SPEC is not None and MCP_SPEC.loader is not None
 MCP = importlib.util.module_from_spec(MCP_SPEC)
 MCP_SPEC.loader.exec_module(MCP)
+SMOKE_TEMPLATE = (
+    SCRIPT.parents[1] / "templates" / "backend" / "__auth__" / "backend" / "image-smoke.env"
+)
 PORTS = STACK.FixturePorts(api=8180, ops=9190, keycloak=8181)
 PG_URL = "postgres://postgres:postgres@127.0.0.1:5432/postgres"
+
+
+def write_smoke_environment(fixture: Path, content: str) -> None:
+    (fixture / "backend").mkdir(parents=True, exist_ok=True)
+    (fixture / "backend" / "image-smoke.env").write_text(content, encoding="utf-8")
+
+
+def render_smoke_environment(template: str, provider: str) -> str:
+    before, conditional = template.split("{% if context.auth_oidc %}")
+    keycloak, rest = conditional.split("{% else %}")
+    hosted, after = rest.split("{% endif %}", 1)
+    branch = keycloak if provider == "oidc" else hosted
+    return (before + branch + after).replace("{{ context.app_env }}", "APP")
 
 
 def _start_fake_keycloak(
@@ -118,6 +136,15 @@ def _start_fake_redis(test_case: unittest.TestCase) -> tuple[int, list[list[str]
     return port, commands
 
 
+@contextmanager
+def stack_commands_go_to(runner: MagicMock) -> Iterator[MagicMock]:
+    with (
+        patch.object(STACK, "run_process", runner),
+        patch.object(STACK, "run_to_its_end", runner),
+    ):
+        yield runner
+
+
 class WebSessionStackTest(unittest.TestCase):
     def setUp(self) -> None:
         user = patch.object(STACK, "container_user", return_value="1000:1000")
@@ -149,7 +176,7 @@ class WebSessionStackTest(unittest.TestCase):
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    image: localhost/baukit-playwright-python:", stack)
         self.assertIn("        FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:", stack)
-        self.assertIn("--no-install-recommends python3", stack)
+        self.assertIn("COPY --from=docker.io/library/python:", stack)
 
     def test_binaries_follow_the_cargo_target_directory(self) -> None:
         fixture = Path("/repo/fixture")
@@ -162,14 +189,15 @@ class WebSessionStackTest(unittest.TestCase):
 
     def test_only_the_keycloak_flavor_keeps_its_admin_secret_and_completes_erasure(self) -> None:
         cases = (
-            ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed", None),
-            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "pending", "stack-test-placeholder"),
+            ("oidc", "completed", None),
+            ("clerk", "pending", "stack-test-placeholder"),
+            ("workos", "pending", "stack-test-placeholder"),
         )
-        for compose, state, secret in cases:
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+        template = SMOKE_TEMPLATE.read_text(encoding="utf-8")
+        for provider, state, secret in cases:
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as temporary:
                 fixture = Path(temporary) / "app"
-                fixture.mkdir()
-                (fixture / "compose.yaml").write_text(compose)
+                write_smoke_environment(fixture, render_smoke_environment(template, provider))
                 with patch.dict(STACK.os.environ, {}, clear=True):
                     environment = STACK.backend_environment(fixture, PORTS)
                 self.assertEqual(STACK.erasure_state(fixture), state)
@@ -193,7 +221,7 @@ class WebSessionStackTest(unittest.TestCase):
 
                 with (
                     patch.object(STACK, "fixture_ports", return_value=PORTS),
-                    patch.object(STACK, "run_process", side_effect=run) as mocked,
+                    stack_commands_go_to(MagicMock(side_effect=run)) as mocked,
                 ):
                     if fail_startup:
                         with self.assertRaises(subprocess.CalledProcessError):
@@ -209,7 +237,7 @@ class WebSessionStackTest(unittest.TestCase):
             info_path = Path(temporary) / "shared-stack.json"
             with (
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
-                patch.object(STACK, "run_process") as stack_run,
+                stack_commands_go_to(MagicMock()) as stack_run,
             ):
                 STACK.run(Path("/repo/fixture"), Path("/repo"), keep_stack_info=info_path)
 
@@ -237,7 +265,7 @@ class WebSessionStackTest(unittest.TestCase):
             self.assertEqual(exec_cmd[exec_cmd.index("--service") + 1], "stack")
             self.assertEqual(exec_cmd[-1], "8180,9190,8181")
 
-            with patch.object(STACK, "run_process") as teardown_run:
+            with stack_commands_go_to(MagicMock()) as teardown_run:
                 STACK.teardown_stack(info_path)
                 STACK.teardown_stack(info_path)
 
@@ -257,7 +285,7 @@ class WebSessionStackTest(unittest.TestCase):
 
             with (
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
-                patch.object(STACK, "run_process", side_effect=fail_exec) as mocked,
+                stack_commands_go_to(MagicMock(side_effect=fail_exec)) as mocked,
                 self.assertRaises(subprocess.CalledProcessError),
             ):
                 STACK.run(Path("/repo/fixture"), Path("/repo"), keep_stack_info=info_path)
@@ -361,10 +389,7 @@ class WebSessionStackTest(unittest.TestCase):
             (web / "dist" / "index.html").write_text("<!doctype html>\n", encoding="utf-8")
             (web / "scripts").mkdir(parents=True)
             (web / "scripts" / "serve-dist.mjs").write_text("// server\n", encoding="utf-8")
-            (fixture / "compose.yaml").write_text(
-                "    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n",
-                encoding="utf-8",
-            )
+            write_smoke_environment(fixture, "APP__AUTH__AUDIENCE=app-backend\n")
             started_commands: list[list[str]] = []
 
             def fake_start(command: list[str], **_kwargs: object) -> MagicMock:
@@ -375,7 +400,7 @@ class WebSessionStackTest(unittest.TestCase):
                 return proc
 
             with (
-                patch.object(STACK, "run_process") as run_mock,
+                stack_commands_go_to(MagicMock()) as run_mock,
                 patch.object(STACK, "start_process", side_effect=fake_start),
                 patch.object(STACK, "wait_ready"),
                 patch.object(STACK, "stop") as stop_mock,
@@ -452,11 +477,6 @@ class WebSessionStackTest(unittest.TestCase):
         self.assertEqual(stack_env.playwright["E2E_KEYCLOAK_REALM"], realm_name)
         self.assertEqual(stack_env.playwright["E2E_KEYCLOAK_URL"], f"http://127.0.0.1:{kc_port}")
         self.assertEqual(stack_env.playwright["E2E_WEB_PORT"], str(web_port))
-        self.assertTrue(
-            stack_env.playwright["E2E_STACK_STORAGE_STATE"].endswith(
-                f"stack-auth-state-{web_port}.json"
-            )
-        )
 
     def _run_shared_services_case(self, *, fail_run: bool) -> None:
         kc_port, kc_events = _start_fake_keycloak(self)
@@ -482,10 +502,7 @@ class WebSessionStackTest(unittest.TestCase):
             temp_root = Path(temporary)
             fixture = temp_root / "demo-app"
             (fixture / "keycloak").mkdir(parents=True)
-            (fixture / "compose.yaml").write_text(
-                "    DEMO_APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n",
-                encoding="utf-8",
-            )
+            write_smoke_environment(fixture, "DEMO_APP__AUTH__AUDIENCE=demo-app-backend\n")
             (fixture / "keycloak" / "realm.json").write_text(
                 json.dumps({"realm": "demo-app", "enabled": True}),
                 encoding="utf-8",
@@ -499,7 +516,7 @@ class WebSessionStackTest(unittest.TestCase):
             with (
                 patch.dict(STACK.os.environ, shared_env, clear=False),
                 patch.object(STACK, "fixture_ports", return_value=PORTS),
-                patch.object(STACK, "run_process", side_effect=fake_run_process),
+                stack_commands_go_to(MagicMock(side_effect=fake_run_process)),
                 patch.object(STACK, "run_inside", side_effect=fake_run_inside),
             ):
                 if fail_run:

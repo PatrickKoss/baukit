@@ -4,6 +4,14 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Fixed
+
+- The span export now redacts the error text of a span, its name, the attributes of its links and lists of
+  texts. Before, the error of an `#[instrument(err)]` function reached the collector as it was, so an email
+  address or a password in that text did too.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

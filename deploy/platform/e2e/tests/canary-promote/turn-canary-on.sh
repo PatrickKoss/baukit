@@ -19,15 +19,27 @@ readonly after_initialized_seconds=5
 readonly ready_seconds=60
 
 dir=$(mktemp -d)
-pids=()
-cleanup() {
-  kill "${pids[@]}" 2>/dev/null || true
+clean_up() {
+  trap '' HUP INT TERM
+  local running
+  mapfile -t running < <(jobs -p)
+  ((${#running[@]} == 0)) || {
+    kill "${running[@]}" 2>/dev/null || true
+    wait "${running[@]}" 2>/dev/null || true
+  }
   rm -rf "$dir"
 }
-trap cleanup EXIT
+clean_up_and_exit() {
+  clean_up
+  trap - EXIT
+  exit "$1"
+}
+trap clean_up EXIT
+trap 'clean_up_and_exit 129' HUP
+trap 'clean_up_and_exit 130' INT
+trap 'clean_up_and_exit 143' TERM
 
 kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
-pids+=("$!")
 deadline=$(($(date +%s) + ready_seconds))
 until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log" | head -n 1) && [[ -n "$port" ]]; do
   (($(date +%s) < deadline)) || { echo 'port-forward to traefik never started' >&2; cat "$dir/pf.log" >&2; exit 1; }
@@ -50,7 +62,7 @@ while :; do
   echo "$(date +%T) ${code:-000}" >>"$dir/codes"
   sleep "$probe_interval_seconds"
 done &
-pids+=("$!")
+probe=$!
 
 kubectl -n "$namespace" get httproute echo -o json |
   jq '{apiVersion, kind, metadata: {name: "echo-api", namespace: .metadata.namespace}, spec}' |
@@ -59,8 +71,8 @@ helm upgrade echo ../../../../chart/baukit-app --namespace "$namespace" --values
 kubectl -n "$namespace" wait canary/echo-api --for=create --timeout=5m
 kubectl -n "$namespace" wait canary/echo-api --for=jsonpath='{.status.phase}'=Initialized --timeout=5m
 sleep "$after_initialized_seconds"
-kill "${pids[1]}"
-wait "${pids[1]}" 2>/dev/null || true
+kill "$probe"
+wait "$probe" 2>/dev/null || true
 
 total=$(wc -l <"$dir/codes")
 failed=$(grep -cv ' 200$' "$dir/codes" || true)

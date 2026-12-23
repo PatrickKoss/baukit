@@ -3,6 +3,7 @@
 mod hash_rows;
 mod operator;
 mod port;
+mod scoped;
 
 use baukit_core::clock::{Clock, SystemClock};
 use baukit_credential_vault::managed::RingKeys;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 
 pub use hash_rows::ErasureHashRows;
 pub use port::PgUnitOfWork;
+pub(crate) use scoped::ScopedWrites;
 
 use crate::hash::{
     ERASURE_HASH_RING, ErasureHashKeys, KeyedHash, SUBJECT_DOMAIN, active_hash, every_hash,
@@ -215,12 +217,25 @@ impl<C: Clock> PostgresErasureStore<C> {
         subject: &str,
         authenticated_at: Option<Timestamp>,
     ) -> Result<(), ErasureError> {
+        self.trace.tracer().prepare(&self.pool).await?;
+        self.lock_for_request(transaction, subject).await?;
+        self.admit(transaction, subject, authenticated_at).await
+    }
+    /// Checks this session under the subject lock, which `connection` holds.
+    async fn admit(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<(), ErasureError> {
         let tracer = self.trace.tracer();
-        tracer.prepare(&self.pool).await?;
-        match self.guard(transaction, subject, authenticated_at).await {
+        match self
+            .refuse_fenced(connection, subject, authenticated_at)
+            .await
+        {
             Ok(()) => {
                 tracer
-                    .emit(transaction, subject, Event::request_guarded())
+                    .emit(connection, subject, Event::request_guarded())
                     .await
             }
             Err(ErasureError::ProfileErased) => {
@@ -232,6 +247,25 @@ impl<C: Clock> PostgresErasureStore<C> {
             Err(error) => Err(error),
         }
     }
+    /// Locks `subject` until the transaction of `connection` ends, and answers whether an erasure
+    /// ever fenced it. A later sign-in does not change the answer.
+    ///
+    /// Use it for a write that no session asked for, such as an event of another service. Such a
+    /// write may update rows of a subject that signed in again, but it must not create the first
+    /// one: nothing tells it whether the person came back.
+    ///
+    /// # Errors
+    ///
+    /// [`ErasureError::HashKeys`] when the hash keys do not load, and [`ErasureError::Database`]
+    /// when locking or the fence query fails.
+    pub async fn lock_and_check_erased(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+    ) -> Result<bool, ErasureError> {
+        self.lock_subject(connection, subject).await?;
+        self.fenced(connection, subject, None).await
+    }
     async fn guard(
         &self,
         connection: &mut PgConnection,
@@ -239,6 +273,15 @@ impl<C: Clock> PostgresErasureStore<C> {
         authenticated_at: Option<Timestamp>,
     ) -> Result<(), ErasureError> {
         self.lock_subject(connection, subject).await?;
+        self.refuse_fenced(connection, subject, authenticated_at)
+            .await
+    }
+    async fn refuse_fenced(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<(), ErasureError> {
         let fenced = self.fenced(connection, subject, authenticated_at).await?;
         if fenced {
             Err(ErasureError::ProfileErased)

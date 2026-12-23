@@ -275,11 +275,16 @@ def git(*args: str, cwd: Path = ROOT) -> str:
     return run_process(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
+def release_below_head(root: Path = ROOT) -> str | None:
+    head = git("rev-parse", "HEAD", cwd=root).strip()
+    tags = git("tag", "--merged", "HEAD", "--list", "v*", cwd=root).split()
+    return newest_release(
+        [tag for tag in tags if git("rev-list", "-n", "1", tag, cwd=root).strip() != head]
+    )
+
+
 def previous_tag() -> str:
-    head = git("rev-parse", "HEAD").strip()
-    tags = [tag for tag in git("tag", "--merged", "HEAD", "--list", "v*").split() if tag]
-    below_head = [tag for tag in tags if git("rev-list", "-n", "1", tag).strip() != head]
-    tag = newest_release(below_head)
+    tag = release_below_head()
     if tag is None:
         raise SystemExit("release-diff: no v* release tag below HEAD")
     return tag

@@ -2,8 +2,10 @@
 (* Trace spec for SyncPull, fixed design. Each line is one committed write, a
    purged tombstone, or one step of a pull; the matching model action must
    fire with the logged rows, and the logged state must hold afterwards.
-   Nothing is silent. Rows are numbered in id order, and a row's table is its
-   parity (TraceTableOf). The isolation level is chosen per pull on Begin, so
+   Nothing is silent. Rows are numbered as the trace first sees them, the two rows
+   of one write in id order, and a row's table is its parity (TraceTableOf).
+   KeyLt compares two row numbers only at one revision, so no other pair needs
+   its id order. The isolation level is chosen per pull on Begin, so
    View is replaced by TraceView. See README.md. *)
 EXTENDS SyncPull, Naturals
 
@@ -31,8 +33,7 @@ RowBound == 512
 TraceRows == 1..RowBound
 TraceMaxId == RowBound
 
-\* The test numbers row ids 2n + t - 1 for a row of table t, so a row's
-\* table is its parity and row numbers still follow id order.
+\* A row's table is its parity.
 TraceTableOf == [r \in TraceRows |-> (r % 2) + 1]
 
 \* The tables the trace names in a write or a read. A table the trace never

@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ from pathlib import Path
 
 import yaml
 from process_runner import run_process
+from stop_signals import end_on_stop_signals, run_to_its_end
 
 BASE = Path(__file__).resolve().parents[1] / "deploy/platform/postgres-cluster"
 WAL_PARAMETERS = ("checkpoint_timeout", "max_wal_size", "wal_compression")
@@ -113,7 +115,7 @@ def redo_seconds(log: str) -> float:
 
 class Server:
     def __init__(self, variant: str, image: str, settings: dict[str, str]) -> None:
-        self.name = f"baukit-measure-wal-{os.getpid()}-{variant}"
+        self.name = f"baukit-measure-wal-{os.getpid()}-{secrets.token_hex(4)}-{variant}"
         self.image = image
         self.settings = settings
 
@@ -148,7 +150,7 @@ class Server:
         self.shell(f"{BIN}/pgbench -h /tmp -U postgres -i -q -s {PGBENCH_SCALE} postgres")
 
     def remove(self) -> None:
-        run_process(["docker", "rm", "-f", "-v", self.name], capture_output=True)
+        run_to_its_end(["docker", "rm", "-f", "-v", self.name], capture_output=True)
 
     def sample(self) -> Sample:
         self.query("select pg_switch_wal()")
@@ -244,6 +246,7 @@ def main() -> int:
     parser.add_argument("--light-seconds", type=int, default=3600)
     parser.add_argument("--json", type=Path, help="also write the results to this file")
     args = parser.parse_args()
+    end_on_stop_signals()
     image = pinned_image(BASE)
     servers = {name: Server(name, image, wal) for name, wal in variants(BASE).items()}
     try:

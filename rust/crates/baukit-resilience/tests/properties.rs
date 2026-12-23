@@ -16,6 +16,10 @@ enum Step {
         outcome: Outcome,
         fraction: f64,
     },
+    /// The caller drops the call, so its permit never reports.
+    Cancel {
+        pick: prop::sample::Index,
+    },
 }
 
 fn outcome() -> impl Strategy<Value = Outcome> {
@@ -43,6 +47,7 @@ fn step() -> impl Strategy<Value = Step> {
                 outcome,
                 fraction,
             }),
+        any::<prop::sample::Index>().prop_map(|pick| Step::Cancel { pick }),
     ]
 }
 
@@ -50,7 +55,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     /// Outcomes are recorded with any permit issued so far, in any order, so
-    /// late closed-phase calls and replaced probes report at random times.
+    /// late closed-phase calls and replaced probes report at random times. A
+    /// cancelled call never reports: it counts for nothing, a cancelled probe
+    /// blocks only until its lease ends, and the breaker can always close again.
     #[test]
     fn probes_and_late_outcomes_respect_the_ticket(steps in prop::collection::vec(step(), 1..400)) {
         let policy = BreakerPolicy::default();
@@ -62,6 +69,7 @@ proptest! {
             match step {
                 Step::Admit { advance_ms } => {
                     now += Duration::from_millis(advance_ms);
+                    let before = machine.clone();
                     let admission = machine.admit(&policy, now);
                     match admission {
                         Admission::Probe(permit) => {
@@ -70,10 +78,17 @@ proptest! {
                             prop_assert!(!still_live, "a second probe while one is live");
                             live_probe = Some((permit, now));
                         }
-                        Admission::Allowed(_) => prop_assert_eq!(machine.state(), BreakerState::Closed),
+                        Admission::Allowed(_) => {
+                            prop_assert_eq!(machine.state(), BreakerState::Closed);
+                            prop_assert_eq!(&machine, &before, "an admitted call counts only when it reports");
+                        }
                         Admission::Rejected { retry_after } => {
                             prop_assert!(retry_after <= policy.open_max);
                             prop_assert!(retry_after > Duration::ZERO);
+                            if machine.state() == BreakerState::HalfOpen {
+                                let since = live_probe.map(|(_, since)| since);
+                                prop_assert_eq!(since.map(|since| since + policy.probe_timeout), Some(now + retry_after));
+                            }
                         }
                     }
                     issued.extend(admission.permit());
@@ -98,6 +113,20 @@ proptest! {
                         live_probe = None;
                     }
                 }
+                Step::Cancel { pick } => {
+                    if !issued.is_empty() {
+                        issued.swap_remove(pick.index(issued.len()));
+                    }
+                }
+            }
+        }
+        now += policy.open_max.max(policy.probe_timeout);
+        match machine.admit(&policy, now) {
+            Admission::Rejected { .. } => prop_assert!(false, "the breaker is stuck"),
+            Admission::Allowed(_) => {}
+            Admission::Probe(permit) => {
+                machine.record(&policy, permit, Outcome::Success, now, 0.0);
+                prop_assert_eq!(machine.state(), BreakerState::Closed);
             }
         }
     }

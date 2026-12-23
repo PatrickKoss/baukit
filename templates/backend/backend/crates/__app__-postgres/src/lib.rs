@@ -433,7 +433,8 @@ impl UserRepository for PostgresUserRepository {
 #[derive(Clone, Debug, Default)]
 pub struct PostgresProfileErasure {
     sync_trace: SyncTrace,
-}
+{% if context.platform %}    identity_domain: Option<String>,
+{% endif %}}
 
 impl PostgresProfileErasure {
     #[must_use]
@@ -441,7 +442,20 @@ impl PostgresProfileErasure {
         self.sync_trace = sync_trace;
         self
     }
-}
+{% if context.platform %}
+    /// Erases and fences the hub's subject `<identity_domain>|<subject>` together with the account.
+    #[must_use]
+    pub fn with_identity_domain(mut self, identity_domain: Option<String>) -> Self {
+        self.identity_domain = identity_domain;
+        self
+    }
+
+    fn suite_subject(&self, subject: &str) -> Option<String> {
+        self.identity_domain
+            .as_ref()
+            .map(|domain| format!("{domain}|{subject}"))
+    }
+{% endif %}}
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
     #[tracing::instrument(skip_all, err(level = "warn"))]
@@ -451,11 +465,14 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
         subject: &str,
     ) -> Result<(), sqlx::Error> {
         let connection = work.connection();
-{% if context.platform %}        baukit_suite::platform::PostgresEntitlementCache::forget_in_transaction(
-            subject, connection,
-        )
-        .await
-        .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+{% if context.platform %}        let suite_subject = self.suite_subject(subject);
+        for entitled in std::iter::once(subject).chain(suite_subject.as_deref()) {
+            baukit_suite::platform::PostgresEntitlementCache::forget_in_transaction(
+                entitled, connection,
+            )
+            .await
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        }
 {% endif %}        let owner = sync_owner_id(subject);
         sqlx::query("SELECT 1 FROM sync_revisions WHERE owner_id = $1 FOR UPDATE")
             .bind(owner)
@@ -477,7 +494,16 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
             .await?;
         Ok(())
     }
-}
+{% if context.platform %}
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn further_subjects(
+        &self,
+        _work: &mut baukit_erasure::PgUnitOfWork,
+        subject: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        Ok(self.suite_subject(subject).into_iter().collect())
+    }
+{% endif %}}
 
 /// Keeps the erased owner's counter and raises its purge horizon past every revision it handed
 /// out, so a device still holding a cursor from before the erasure gets `resync_required`

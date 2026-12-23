@@ -3,6 +3,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import yaml
 from process_runner import run_process
 
 CI_WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
@@ -14,6 +15,10 @@ NATIVE_GATES = (
     ("expo-device-ios", "device", "expo_device"),
 )
 IOS_FLOWS = "generated-mobile-ios-e2e"
+CACHE_KEY_INPUTS = ("key", "shared-key", "restore-keys")
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}")
+FILES_TO_HASH = re.compile(r"hashFiles\([^)]*\)")
+STRING = re.compile(r"'([^']*)'")
 NOT_GREEN = ("failure", "cancelled", "skipped")
 
 
@@ -31,6 +36,39 @@ def gate_script(name):
 
 def result_var(job):
     return f"{job.upper().replace('-', '_')}_RESULT"
+
+
+def cache_keys(steps):
+    for step in steps:
+        inputs = step.get("with", {})
+        for name in CACHE_KEY_INPUTS:
+            yield from str(inputs.get(name, "")).splitlines()
+
+
+def key_text(key, variables):
+    """Returns the literal text a cache key can contain, with each variable the job defines."""
+    texts = [EXPRESSION.sub("", key)]
+    for expression in EXPRESSION.findall(FILES_TO_HASH.sub("", key)):
+        texts += STRING.findall(expression)
+        for name in re.findall(r"\benv\.(\w+)", expression):
+            value = str(variables.get(name, ""))
+            texts.append(EXPRESSION.sub("", value))
+            texts += [text for part in EXPRESSION.findall(value) for text in STRING.findall(part)]
+    return " ".join(texts)
+
+
+class CacheKeyTests(unittest.TestCase):
+    def test_no_cache_key_can_contain_a_comma(self):
+        checked = 0
+        for path in sorted(CI_WORKFLOW.parent.glob("*.yml")):
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for name, job in workflow["jobs"].items():
+                variables = {**workflow.get("env", {}), **job.get("env", {})}
+                for key in cache_keys(job.get("steps", [])):
+                    checked += 1
+                    with self.subTest(workflow=path.name, job=name, key=key):
+                        self.assertNotIn(",", key_text(key, variables))
+        self.assertGreater(checked, 0)
 
 
 class NativeGateSummaryTests(unittest.TestCase):
@@ -106,8 +144,12 @@ class NativeGateSummaryTests(unittest.TestCase):
                     body,
                 )
 
-    def test_the_flows_run_nightly_and_the_gate_does_not_wait_for_them(self):
-        self.assertRegex(job_body(IOS_FLOWS), r"(?m)^    if: github\.event_name == 'schedule'$")
+    def test_the_flows_run_nightly_or_on_dispatch_and_the_gate_does_not_wait_for_them(self):
+        self.assertRegex(
+            job_body(IOS_FLOWS),
+            r"(?m)^    if: github\.event_name == 'schedule'"
+            r" \|\| github\.event_name == 'workflow_dispatch'$",
+        )
         self.assertNotIn("continue-on-error", job_body(IOS_FLOWS))
         self.assertNotIn(IOS_FLOWS, job_body(SUMMARY_JOB))
 

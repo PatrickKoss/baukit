@@ -1,6 +1,7 @@
 use std::{fmt, future::Future};
 
 use super::{ApiTokenError, ApiTokenService, ApiTokenStore, ApiTokenStoreError};
+use crate::failure_log::LineLimit;
 use crate::{IdentityVerifier, Principal, VerificationError};
 
 /// Verifier that accepts API tokens and delegates everything else.
@@ -15,6 +16,7 @@ use crate::{IdentityVerifier, Principal, VerificationError};
 pub struct ApiTokenVerifier<S, F> {
     tokens: ApiTokenService<S>,
     fallback: F,
+    store_failures: LineLimit<&'static str>,
 }
 
 impl<S, F: Clone> Clone for ApiTokenVerifier<S, F> {
@@ -22,6 +24,7 @@ impl<S, F: Clone> Clone for ApiTokenVerifier<S, F> {
         Self {
             tokens: self.tokens.clone(),
             fallback: self.fallback.clone(),
+            store_failures: LineLimit::new(),
         }
     }
 }
@@ -30,7 +33,11 @@ impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
     /// Chains the token service in front of an existing identity verifier.
     #[must_use]
     pub const fn new(tokens: ApiTokenService<S>, fallback: F) -> Self {
-        Self { tokens, fallback }
+        Self {
+            tokens,
+            fallback,
+            store_failures: LineLimit::new(),
+        }
     }
 
     async fn verify_bearer(&self, presented: &str) -> Result<Principal, VerificationError> {
@@ -45,10 +52,12 @@ impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
                     ApiTokenStoreError::Internal(_) => "internal",
                     ApiTokenStoreError::PolicyRejected(_) => "policy_rejected",
                 };
-                tracing::error!(
-                    store_error_kind = kind,
-                    "API token store verification failed"
-                );
+                if self.store_failures.allows(kind) {
+                    tracing::error!(
+                        store_error_kind = kind,
+                        "API token store verification failed"
+                    );
+                }
                 Err(VerificationError::Unavailable)
             }
             Err(_) => Err(VerificationError::InvalidSignature),

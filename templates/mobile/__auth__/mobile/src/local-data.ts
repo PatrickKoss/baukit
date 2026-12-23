@@ -2,8 +2,8 @@ import {
   createContext,
   createElement,
   type PropsWithChildren,
+  useCallback,
   useContext,
-  useEffect,
   type ReactElement,
 } from 'react';
 import * as Crypto from 'expo-crypto';
@@ -14,12 +14,14 @@ import {
   type OpenScopedPersistenceContext,
   SecureStoreScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
-import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
-import type { SessionExpiredReason } from '@baukit/auth-native';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
 import { deleteExpoSqliteDatabase, ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 
 import type { Item } from './api';
-import { setApiSessionSubject } from './api-session';
 import { loadAnalytics } from './analytics';
 import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
@@ -76,27 +78,31 @@ const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Ite
   },
 });
 
-export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
+export interface AuthenticatedLocalData extends SessionPersistence<ExpoSqliteStore<Item>> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
 
 const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
 
-interface AuthenticatedLocalDataProviderProps extends PropsWithChildren {
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-}
+type AuthenticatedLocalDataProviderProps = PropsWithChildren<PersistenceSession>;
 
 /** Retain is the generated default; see docs/local-data-retention.md. */
 export function AuthenticatedLocalDataProvider({
   children,
-  profileId,
-  sessionExpiredReason,
+  ...session
 }: AuthenticatedLocalDataProviderProps): ReactElement {
-  const apiSubject = sessionExpiredReason === undefined ? profileId : undefined;
-  useEffect(() => {
-    setApiSessionSubject(apiSubject);
-  }, [apiSubject]);
-  const localData = useSessionPersistence(localDataLifecycle, { profileId, sessionExpiredReason });
-  return createElement(AuthenticatedLocalDataContext.Provider, { value: localData }, children);
+  const localData = useSessionPersistence(localDataLifecycle, session);
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      localDataLifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, profileId]);
+  const value = { ...localData, retry };
+  return createElement(AuthenticatedLocalDataContext.Provider, { value }, children);
 }
 
 export function useAuthenticatedLocalData(): AuthenticatedLocalData {

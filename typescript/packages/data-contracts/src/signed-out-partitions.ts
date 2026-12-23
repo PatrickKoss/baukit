@@ -22,8 +22,17 @@ export interface DeleteSignedOutPartitionOptions {
   readonly discardUnsentChanges?: true;
 }
 
+interface DeletedData {
+  /**
+   * Set when the data is gone and only the registry entry is left. The account stays listed until a
+   * later deletion removes the entry.
+   */
+  readonly entryError?: Error;
+}
+
 export type DeleteSignedOutPartitionResult =
-  | { readonly status: 'deleted' | 'active' | 'not-found' }
+  | ({ readonly status: 'deleted' } & DeletedData)
+  | { readonly status: 'active' | 'not-found' }
   | { readonly status: 'unsent-changes'; readonly count: number }
   | { readonly status: 'unreadable'; readonly cause: unknown };
 
@@ -40,7 +49,7 @@ export type KeptPartition = OpenScopedPersistenceContext &
   );
 
 export interface PurgeSignedOutPartitionsResult {
-  readonly deleted: readonly OpenScopedPersistenceContext[];
+  readonly deleted: readonly (OpenScopedPersistenceContext & DeletedData)[];
   readonly kept: readonly KeptPartition[];
 }
 
@@ -49,9 +58,14 @@ export interface SignedOutPartitionAccess {
   readonly entries: () => Promise<readonly ScopedPersistenceRegistryEntry[]>;
   readonly isSelected: (subject: string) => boolean;
   readonly countUnsentChanges: ScopedPartitionStorage['countUnsentChanges'] | undefined;
-  readonly erase: ScopedPartitionStorage['erase'];
+  /** Resolves with the error that kept the registry entry of deleted data. */
+  readonly erase: (context: OpenScopedPersistenceContext) => Promise<Error | undefined>;
   readonly recordUse: (subject: string) => Promise<void>;
   readonly now: () => number;
+}
+
+function deletedData(entryError: Error | undefined): DeletedData {
+  return entryError === undefined ? {} : { entryError };
 }
 
 async function readUnsentChanges(
@@ -104,8 +118,10 @@ export async function deleteSignedOut(
     if (unsent.status === 'unreadable') return unsent;
     if (unsent.count > 0) return { status: 'unsent-changes', count: unsent.count };
   }
-  await access.erase({ subject, storeName: entry.storeName });
-  return { status: 'deleted' };
+  return {
+    status: 'deleted',
+    ...deletedData(await access.erase({ subject, storeName: entry.storeName })),
+  };
 }
 
 async function isUnusedFor(
@@ -121,23 +137,30 @@ async function isUnusedFor(
   return now - lastUsedAt >= unusedForMs;
 }
 
+type PurgedPartition =
+  | { readonly kept: KeptPartition }
+  | { readonly deleted: PurgeSignedOutPartitionsResult['deleted'][number] };
+
 async function purgeEntry(
   access: SignedOutPartitionAccess,
   entry: ScopedPersistenceRegistryEntry,
   unusedForMs: number,
-): Promise<KeptPartition | undefined> {
+): Promise<PurgedPartition> {
   const context = { subject: entry.subject, storeName: entry.storeName };
-  if (!(await isUnusedFor(access, entry, unusedForMs))) return { ...context, reason: 'recent' };
+  if (!(await isUnusedFor(access, entry, unusedForMs))) {
+    return { kept: { ...context, reason: 'recent' } };
+  }
   const unsent = await readUnsentChanges(access, entry);
   if (unsent.status === 'unreadable') {
-    return { ...context, reason: 'unreadable', cause: unsent.cause };
+    return { kept: { ...context, reason: 'unreadable', cause: unsent.cause } };
   }
-  if (unsent.count > 0) return { ...context, reason: 'unsent-changes', count: unsent.count };
+  if (unsent.count > 0) {
+    return { kept: { ...context, reason: 'unsent-changes', count: unsent.count } };
+  }
   try {
-    await access.erase(context);
-    return undefined;
+    return { deleted: { ...context, ...deletedData(await access.erase(context)) } };
   } catch (cause) {
-    return { ...context, reason: 'delete-failed', cause };
+    return { kept: { ...context, reason: 'delete-failed', cause } };
   }
 }
 
@@ -148,12 +171,12 @@ export async function purgeSignedOut(
   if (!Number.isFinite(unusedForMs) || unusedForMs < 0) {
     throw new RangeError('unusedForMs must be a non-negative number of milliseconds.');
   }
-  const deleted: OpenScopedPersistenceContext[] = [];
+  const deleted: PurgeSignedOutPartitionsResult['deleted'][number][] = [];
   const kept: KeptPartition[] = [];
   for (const entry of await signedOutEntries(access)) {
     const result = await purgeEntry(access, entry, unusedForMs);
-    if (result !== undefined) kept.push(result);
-    else deleted.push({ subject: entry.subject, storeName: entry.storeName });
+    if ('kept' in result) kept.push(result.kept);
+    else deleted.push(result.deleted);
   }
   return { deleted, kept };
 }

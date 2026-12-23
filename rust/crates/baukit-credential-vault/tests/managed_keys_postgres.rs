@@ -2,15 +2,26 @@
 //! What only PostgreSQL shows about managed keys: locks, the foreign key under concurrent
 //! transactions, and the limits of a step.
 
-use std::{str::FromStr as _, time::Duration};
+use std::{
+    collections::BTreeMap,
+    pin::pin,
+    str::FromStr as _,
+    sync::atomic::{AtomicUsize, Ordering},
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
 
 use baukit_credential_vault::managed::{
     DATA_KEYS_MIGRATION_SQL, DeleteOutcome, KeyChange, KeyChangeLog, KeyRingStep as _,
     KeyRingStore as _, KeyRotation, KeyState, ManagedKeyError, ManagedKeys, PassTime,
-    PostgresKeyRingStep, PostgresKeyRingStore, RotationSchedule, RowWriteError,
+    PostgresKeyRingStep, PostgresKeyRingStore, ResealBatch, RingKeys, RotationSchedule,
+    RowWriteError, SealedRows,
 };
-use baukit_test::{PostgresTestContainer, PostgresTestOptions};
-use sqlx::{PgPool, postgres::PgConnectOptions};
+use baukit_test::{PostgresTestContainer, PostgresTestOptions, TraceCapture};
+use sqlx::{
+    Connection as _, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use testcontainers::core::{CmdWaitFor, ExecCommand};
 
 use crate::{postgres, rows, support};
@@ -37,6 +48,51 @@ impl KeyChangeLog<PostgresKeyRingStep> for ChangeTable {
             .await?;
         Ok(())
     }
+}
+
+/// Loses its entry to a database error and reports success.
+struct SilentLog;
+
+impl KeyChangeLog<PostgresKeyRingStep> for SilentLog {
+    async fn record(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        _: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        hide_an_error(step).await;
+        Ok(())
+    }
+}
+
+/// Reseals like [`PostgresRows`], then hides a database error.
+struct SilentRows(PostgresRows);
+
+impl SealedRows<PostgresKeyRingStep> for SilentRows {
+    type Cursor = String;
+
+    async fn count_by_version(
+        &self,
+        step: &mut PostgresKeyRingStep,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        self.0.count_by_version(step).await
+    }
+
+    async fn reseal(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        keys: &RingKeys,
+        after: Option<&String>,
+        limit: u32,
+    ) -> Result<ResealBatch<String>, ManagedKeyError> {
+        let batch = self.0.reseal(step, keys, after, limit).await?;
+        hide_an_error(step).await;
+        Ok(batch)
+    }
+}
+
+async fn hide_an_error(step: &mut PostgresKeyRingStep) {
+    let failed = sqlx::query("SELECT 1 / 0").execute(step.connection()).await;
+    assert!(failed.is_err());
 }
 
 struct Instance {
@@ -67,7 +123,7 @@ fn instance(pool: &PgPool, root: baukit_credential_vault::managed::RootKey) -> I
 async fn wait_for_blocked_delete(pool: &PgPool) -> Result<(), TestError> {
     const LOOKS: usize = 500;
     for _ in 0..LOOKS {
-        let blocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM baukit_data_keys%')")
+        let blocked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM baukit_data_keys%')")
             .fetch_one(pool)
             .await?;
         if blocked {
@@ -339,5 +395,274 @@ async fn a_dump_from_before_a_root_key_change_needs_the_old_root_key() -> Result
     assert_eq!(with_old_key.value().await?, secret);
     with_old_key.rotation.pass(PassTime::At(at(3))).await?;
     assert_eq!(instance(&restored, root(2)).value().await?, secret);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_pass_stops_when_the_change_log_hides_a_database_error() -> Result<(), TestError> {
+    const PASS_LIMIT: Duration = Duration::from_secs(10);
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        one.rows.clone(),
+        SilentLog,
+        RotationSchedule::default(),
+    )?;
+    let pass = tokio::time::timeout(PASS_LIMIT, rotation.pass(PassTime::At(at(0)))).await?;
+    assert!(pass.is_err());
+    assert_eq!(one.states().await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_pass_does_not_count_rows_whose_reseal_was_lost() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    one.keys
+        .store_row(async |keys| one.rows.put("row", seal(&keys, b"secret")).await)
+        .await?;
+    one.keys.request_rotation().await?;
+    one.rotation.pass(PassTime::At(at(0))).await?;
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        SilentRows(one.rows.clone()),
+        ChangeTable,
+        RotationSchedule::default(),
+    )?;
+    let pass = rotation.pass(PassTime::At(at(FIVE_MINUTES))).await;
+    let row = one.rows.get("row").await?.ok_or("the row is gone")?;
+    assert_eq!(row.key_version, 1);
+    assert!(pass.is_err(), "{pass:?}");
+    Ok(())
+}
+
+/// How a hook ends the transaction of the step.
+#[derive(Clone, Copy, Debug)]
+enum End {
+    /// Drops a nested `begin` before its answer, as a timeout does. sqlx then rolls back twice.
+    DroppedBegin,
+    Sql(&'static str),
+}
+
+const ROLLED_BACK: [End; 3] = [
+    End::DroppedBegin,
+    End::Sql("ROLLBACK"),
+    End::Sql("ROLLBACK; BEGIN"),
+];
+
+struct Once {
+    end: End,
+    calls_before: AtomicUsize,
+}
+
+impl Once {
+    const fn on_call(call: usize, end: End) -> Self {
+        Self {
+            end,
+            calls_before: AtomicUsize::new(call),
+        }
+    }
+
+    async fn end(&self, step: &mut PostgresKeyRingStep) -> Result<(), ManagedKeyError> {
+        if self.calls_before.fetch_sub(1, Ordering::SeqCst) != 1 {
+            return Ok(());
+        }
+        match self.end {
+            End::DroppedBegin => {
+                let mut context = Context::from_waker(Waker::noop());
+                while let Poll::Ready(answered) = pin!(step.connection().begin()).poll(&mut context)
+                {
+                    assert!(answered.is_ok());
+                }
+            }
+            End::Sql(sql) => {
+                sqlx::raw_sql(sql).execute(step.connection()).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The names of the hooks that a warning blames.
+fn blamed(capture: &TraceCapture) -> Vec<String> {
+    capture
+        .log_lines()
+        .iter()
+        .filter_map(|line| Some(line.get("hook")?.as_str()?.to_owned()))
+        .collect()
+}
+
+struct EndingLog(Once);
+
+impl KeyChangeLog<PostgresKeyRingStep> for EndingLog {
+    async fn record(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        change: &KeyChange,
+    ) -> Result<(), ManagedKeyError> {
+        ChangeTable.record(step, change).await?;
+        self.0.end(step).await
+    }
+}
+
+struct EndingRows {
+    inner: PostgresRows,
+    once: Once,
+}
+
+impl SealedRows<PostgresKeyRingStep> for EndingRows {
+    type Cursor = String;
+
+    async fn count_by_version(
+        &self,
+        step: &mut PostgresKeyRingStep,
+    ) -> Result<BTreeMap<i32, u64>, ManagedKeyError> {
+        let counted = self.inner.count_by_version(step).await?;
+        self.once.end(step).await?;
+        Ok(counted)
+    }
+
+    async fn reseal(
+        &self,
+        step: &mut PostgresKeyRingStep,
+        keys: &RingKeys,
+        after: Option<&String>,
+        limit: u32,
+    ) -> Result<ResealBatch<String>, ManagedKeyError> {
+        self.inner.reseal(step, keys, after, limit).await
+    }
+}
+
+async fn logged(pool: &PgPool) -> Result<Vec<(i32, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT version, change FROM key_changes ORDER BY version, change")
+        .fetch_all(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn no_change_is_logged_when_the_change_log_ended_the_step() -> Result<(), TestError> {
+    for (call, end) in [1, 2]
+        .into_iter()
+        .flat_map(|call| ROLLED_BACK.map(|end| (call, end)))
+    {
+        let (_fixture, pool) = database().await?;
+        let one = instance(&pool, root(1));
+        one.rotation.start(PassTime::At(at(0))).await?;
+        one.keys.request_rotation().await?;
+        one.rotation.pass(PassTime::At(at(0))).await?;
+        let before = logged(&pool).await?;
+        let rotation = KeyRotation::new(
+            one.keys.clone(),
+            one.rows.clone(),
+            EndingLog(Once::on_call(call, end)),
+            RotationSchedule::default(),
+        )?;
+        let time = PassTime::At(at(FIVE_MINUTES));
+        let pass = rotation.pass(time).await;
+        assert_eq!(logged(&pool).await?, before, "answered {pass:?}");
+        assert!(pass.is_err(), "{pass:?}");
+        assert_eq!(rotation.pass(time).await?.changes.len(), 2);
+        assert_eq!(logged(&pool).await?.len(), before.len() + 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn no_key_is_deleted_when_the_row_count_ended_the_step() -> Result<(), TestError> {
+    for end in ROLLED_BACK {
+        let (_fixture, pool) = database().await?;
+        let one = instance(&pool, root(1));
+        one.rotation.start(PassTime::At(at(0))).await?;
+        one.keys.request_rotation().await?;
+        for seconds in [0, FIVE_MINUTES] {
+            one.rotation.pass(PassTime::At(at(seconds))).await?;
+        }
+        let both = [(1, KeyState::Retiring), (2, KeyState::Active)];
+        assert_eq!(one.states().await?, both);
+        let rotation = KeyRotation::new(
+            one.keys.clone(),
+            EndingRows {
+                inner: one.rows.clone(),
+                once: Once::on_call(1, end),
+            },
+            ChangeTable,
+            RotationSchedule::default(),
+        )?;
+        let time = PassTime::At(at(FIVE_MINUTES + DAY));
+        let capture = TraceCapture::install();
+        let pass = rotation.pass(time).await;
+        assert_eq!(blamed(&capture), ["SealedRows::count_by_version"]);
+        assert_eq!(one.states().await?, both, "answered {pass:?}");
+        assert!(pass.is_err(), "{pass:?}");
+        rotation.pass(time).await?;
+        assert_eq!(one.states().await?, [(2, KeyState::Active)]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_step_that_the_change_log_committed_is_not_reported() -> Result<(), TestError> {
+    let (_fixture, pool) = database().await?;
+    let one = instance(&pool, root(1));
+    one.rotation.start(PassTime::At(at(0))).await?;
+    one.keys.request_rotation().await?;
+    let before = logged(&pool).await?.len();
+    let rotation = KeyRotation::new(
+        one.keys.clone(),
+        one.rows.clone(),
+        EndingLog(Once::on_call(1, End::Sql("COMMIT"))),
+        RotationSchedule::default(),
+    )?;
+    let pass = rotation.pass(PassTime::At(at(0))).await;
+    assert!(pass.is_err(), "{pass:?}");
+    assert_eq!(
+        logged(&pool).await?.len(),
+        before + 1,
+        "the COMMIT of the hook is durable"
+    );
+    rotation.pass(PassTime::At(at(0))).await?;
+    assert_eq!(
+        logged(&pool).await?.len(),
+        before + 1,
+        "the next pass repeats nothing"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_read_of_the_keys_without_an_answer_fails_and_gives_its_place_back()
+-> Result<(), TestError> {
+    let (database, holder) = postgres().await?;
+    create_key_changes(&holder).await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(database.connection_url())
+        .await?;
+    let instance = instance(&pool, root(1));
+    instance.rotation.start(PassTime::StoreClock).await?;
+    let mut locked = holder.begin().await?;
+    sqlx::query("LOCK TABLE baukit_data_keys")
+        .execute(&mut *locked)
+        .await?;
+
+    let dropped = tokio::time::timeout(Duration::from_secs(1), instance.keys.refresh()).await;
+    assert!(dropped.is_err());
+    let next = tokio::time::timeout(Duration::from_secs(20), pool.acquire()).await;
+    drop(next.map_err(|_| "the dropped read kept its place in the pool")??);
+
+    let unread = tokio::time::timeout(Duration::from_secs(30), instance.keys.refresh()).await?;
+    assert!(matches!(unread, Err(ManagedKeyError::Storage(_))));
+    let next = tokio::time::timeout(Duration::from_secs(20), pool.acquire()).await;
+    next.map_err(|_| "the read kept its place in the pool")??;
+    locked.rollback().await?;
+    instance.keys.refresh().await?;
     Ok(())
 }

@@ -77,6 +77,7 @@ test("dark state pins the dark class against keycloak's media query", async () =
   const page = await runTheme(`state=ap1.d.${NONCE}`);
 
   assert.equal(page.root.dataset.baukitTheme, 'dark');
+  assert.equal(page.root.style.colorScheme, 'dark');
   assert.equal(page.root.classList.contains(DARK), true);
   assert.deepEqual([...page.observers[0].options.attributeFilter], ['class']);
 
@@ -90,6 +91,7 @@ test('light state removes the dark class', async () => {
   vm.runInNewContext(await readFile(SCRIPT_URL, 'utf8'), page.context);
 
   assert.equal(page.root.dataset.baukitTheme, 'light');
+  assert.equal(page.root.style.colorScheme, 'light');
   assert.equal(page.root.classList.contains(DARK), false);
 });
 
@@ -97,6 +99,7 @@ test("system state leaves keycloak's color scheme handling alone", async () => {
   const page = await runTheme(`state=ap1.s.${NONCE}`);
 
   assert.equal(page.root.dataset.baukitTheme, undefined);
+  assert.equal(page.root.style.colorScheme, undefined);
   assert.equal(page.observers.length, 0);
 });
 

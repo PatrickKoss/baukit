@@ -4,6 +4,46 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
+### Fixed
+
+- `erase_subject_browser_sessions`, which "sign out everywhere" and data-subject erasure call, could leave a session alive when a refresh or login of the same subject ran at the same moment. Every session request now holds an advisory lock on its subject, and the erasure waits for these locks and deletes what the requests stored. It can take as long as one IdP request. A refresh that comes later answers `401`. During a rolling update an instance of an older release still races, so the fix holds once every instance runs this release.
+- `erase_subject_browser_sessions` takes a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction` (the sealed trait `SessionErasureTarget`) instead of any `PgExecutor`. A pooled connection is passed as `&mut *connection`, and a caller that is itself generic over `PgExecutor` changes its bound. In a caller's transaction the erasure runs without a savepoint. The transaction has to be `READ COMMITTED` and erases one subject.
+- Two requests with an older and the newest cookie of one session could deadlock in PostgreSQL and answer `503`.
+- Sign-ins and sign-outs that wait for a refresh of the same session or for an erasure could take every connection of the pool. At most a quarter of the pool waits now, and the rest answer `503 unavailable` with `Retry-After: 1` after a second.
+- A sign-out that fails with `5xx` keeps the session cookie. Before, it cleared the cookie while the session lived on, and a second try answered `204`. A sign-out whose stored ID token cannot be decrypted returns the end-session URL without the hint instead of `500`.
+- `purge_browser_sessions` steps over a family with a locked row instead of waiting for it. Such a family does not count towards the limit, so it neither ends the run of the maintenance job early nor makes its batches small.
+- A browser session survives a refresh while the IdP's key set answers with an error status or an invalid document. The refresh keeps the previous ID token.
+- A client that disconnects no longer cancels the JWKS fetch that other requests wait for. Every request that waits for one fetch gets the same answer, and a fetch that takes too long no longer holds them.
+- At most 256 lookups per key cache wait for a key fetch, for at most the request timeout plus 5 seconds (`OidcVerifier`) or 15 seconds (`KeySetCache`). The others get an unavailable error, so a provider that hangs cannot use up the server's concurrency. Tokens with a known key keep working.
+- A failed JWKS fetch gives every request that needed it the same error, also during the cooldown. An unknown key ID gets that failure instead of `UnknownKeyId`.
+- A login or refresh whose session insert is abandoned halfway leaves the transaction open. Before, sqlx ended it, and later writes on the same transaction were stored one by one. No caller in this crate reuses a transaction after that.
+- A database error while a refresh stores the new refresh token no longer signs the user out when another tab refreshes at the same moment. The refresh reserves the session in the database before it calls the IdP, and other refreshes of that session wait for it. After a second they answer `503 unavailable` with `Retry-After: 1` and keep the cookie.
+- A refresh that cannot store the new token answers `503` and tries again in the background for up to 5 minutes, so a session survives a short database outage. The browser gets its answer after at most 7.5 seconds of attempts. An attempt that hangs for 30 seconds gives up its connection, and at most two connections per turn wait for the database like that. A session that a sign-out, a sign-in or an erasure ends meanwhile stays ended. The new token is revoked at the IdP unless the user signed in again, because single sign-on can give the new session the same IdP session.
+- At most 256 refreshes per process try again in the background. They use at most a fifth of the pool, and the README lists how the pool is shared. In a pool of 3 or 4 connections, or with a high `with_max_concurrent_refreshes`, sign-ins and sign-outs that wait for a lock now take the turns of refreshes. In a pool of 8 or 10 connections one of them waits at a time instead of two. An error like SQLSTATE 42P05 that a connection pooler causes counts as one that passes, and an error that another attempt cannot help ends the attempts.
+- While tokens wait, the process answers other requests that ask whether it is alive, on one connection that it keeps in a pool of 5 or more and borrows in a smaller one. It waits at most a second for a borrowed connection and a second for the answer on it. It works with up to 450 milliseconds per round trip to the database. A request sends the old refresh token only after an owner stayed silent for 10 seconds in which the database answered, so an outage or two of any length do not end a session. When a process dies during a refresh, the session answers `503` to seven more requests.
+- Connections that the network drops inside a session transaction, or while they wait for the session's lock, no longer block the session until PostgreSQL notices. They block it for at most 30 seconds, or for the IdP's request timeout plus 8 seconds when that timeout is above 22 seconds. Each transaction of the session store sets its own `idle_in_transaction_session_timeout` of 10 seconds, or the IdP's request timeout plus 5 seconds while a refresh calls the IdP, and a `lock_timeout` of 20 seconds. They replace the pool's values until the transaction ends. With the default `lock_timeout` of a generated pool, a request that waits for a lock now waits up to 20 seconds instead of 5. After that it answers `503`, and an erasure on a pool fails with SQLSTATE 55P03 and deletes nothing. Transactions that a product passes in keep their settings.
+- A request or an erasure on a pool whose connection the network dropped no longer waits without a limit. sqlx sets no TCP keepalive, so that wait could last until the process restarted. It fails when a statement has no answer after 25 seconds, a request with `503`. The limit counts per statement, so a request that also waited for a lock can pass the `request_timeout` of the HTTP layer, 30 seconds by default, and then answers `504 request_timeout`. A rollback that has no answer after 5 seconds closes the connection, which frees its place in the pool.
+- A sign-out reads the data keys before it opens its transaction. With an empty key cache and a full pool it held its connection while it waited for another one. A read of the keys that takes longer than 10 seconds fails, or 3 seconds while a transaction is open.
+- A sign-in whose browser still has the cookie of a previous session fails with `503` when it cannot read that session because of a database error. Before, it could sign in and leave the previous session alive.
+- A batch of `purges(pool)` fails when the database does not answer for 5 minutes, and its connection closes. Before, a connection that the network dropped could stop the maintenance run until the process restarted.
+- A commit that went through although the database reported an error no longer ends the session.
+- Two refreshes with the same cookie at the same moment no longer end the session when one of them is held up in the backend, for example because it waits for a connection of a full pool, and the browser uses the new cookie meanwhile. An old cookie ends the session only when its request arrived after a newer cookie was used. A request that arrived earlier answers `503` with `Retry-After`, gets no token, and the next request with that cookie ends the session. A request that is held up in the network before it reaches the backend still counts from its arrival.
+- Each refresh makes one more commit. No migration is needed. Instances of older releases ignore the reservation, so the fix holds once every instance runs this release.
+
+### Changed
+
+- `KeySetCache` needs a Tokio runtime with time enabled, or the first fetch panics. `#[tokio::main]` and `enable_all()` enable it.
+- An outage of the key set logs one error line per key fetch, or per minute and cause. The single request logs at debug. Alert on the rate of `5xx` answers instead of the number of these lines.
+- The JWKS cooldown and the age of a key set count from the end of the fetch, not from its start. A failed fetch logs one warning, "JWKS fetch failed", which replaces "JWKS refresh failed; serving the stale key set".
+- `auth_key_cache_requests_total` counts each fetch once as `fetched` or `failed`, however many lookups waited for it.
+
+### Added
+
+- `BrowserSessionState::pending_rotations()` returns a `PendingRotations`, and its `stored()` waits until every refreshed token is stored. Await it on shutdown, at the same time as the background tasks and before the pool closes, or a deployment during a database outage signs users out. Without it nothing else changes. Generated products do this: `ComposedApi` has the field `pending_rotations`, and `end_background_work` waits within the drain budget.
+- `VerificationFailureLog`, the limiter of these lines, for services that call a verifier themselves.
+
 ## [0.51.3] - 2026-12-20
 
 ## [0.51.2] - 2026-12-20

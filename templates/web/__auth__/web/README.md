@@ -27,7 +27,7 @@ See [AuthKit JavaScript](https://github.com/workos/authkit-js) and [WorkOS sessi
 
 The backend-confirmed immutable provider subject is selected before user-scoped queries and analytics identity are enabled. Account changes and terminal expiry reset query state and analytics first; a corrupt ownership registry blocks instead of falling back to shared state. The starter is fail-closed on an offline reload until it can confirm the token's subject because `@baukit/auth-web` deliberately does not trust decoded token claims. The generated logout policy is **retain**; review [docs/local-data-retention.md](docs/local-data-retention.md) before adding Dexie or changing retention.
 
-{% if context.auth_oidc %}Use the same issuer hostname everywhere. The dynamic local Keycloak advertises whichever of `localhost` or `127.0.0.1` was used for discovery; token validation requires an exact issuer match. Prefer `localhost` in browsers because development login cookies marked `Secure` receive special localhost handling. Production must use HTTPS.
+{% if context.auth_oidc %}Use the same issuer hostname everywhere. `compose.yaml` pins the local Keycloak issuer to `localhost`, and token validation requires an exact issuer match. `localhost` also works better in browsers, because development login cookies marked `Secure` receive special localhost handling. Production must use HTTPS.
 
 {% endif %}The generated target also includes local interaction references: a same-tick mutation mutex, focus trap and inert-background dialog, mutually exclusive detail-route states, safe back-or-replace navigation, linked live validation, semantic headings, visible keyboard focus, and 44-by-44 CSS-pixel minimum targets. See the helpers and their acceptance tests under `src/`; keep server-side idempotency for network mutations even when the UI is single-flight.
 
@@ -88,6 +88,26 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 `E2E_WEB_PORT` sets the Vite port and defaults to {{ context.web_port }}, the only origin the realm file lists. Before the specs run, global setup adds the chosen origin to the `{{ context.app_name }}-web` client's redirect URIs and web origins through the admin API if the client lacks it. The config reuses a server that already listens on the port, so pick a free port when another process holds {{ context.web_port }}. `E2E_KEYCLOAK_URL`, `E2E_KEYCLOAK_REALM`, `E2E_KEYCLOAK_ADMIN_USERNAME`, `E2E_KEYCLOAK_ADMIN_PASSWORD`, and `E2E_KEYCLOAK_WEB_CLIENT_ID` override the development defaults. Each run leaves its users and any added origin in the realm, so point it only at a disposable development realm. The hermetic browser gate never runs these specs.{% if not context.auth_oidc %} The API needs `{{ context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET` to start; any placeholder works for sign-in. The spec also checks that the page shows the realm's `org_local` organization. The provider refuses a placeholder, so run the specs with `E2E_ERASURE_STATE=pending`: `e2e/stack/sync.spec.ts` then expects the account erasure to stay `pending`, because the backend keeps retrying a refused credential.{% endif %}
 
 `e2e/stack/session.spec.ts` covers the browser session against the real backend: a reload restores the session from the HttpOnly cookie, two tabs reloading together send one refresh, a reload with the API unreachable keeps the account, signing out in one tab signs out the other, Web Storage and IndexedDB never hold a token, a foreign origin gets no token by fetch, form post or forged `Origin`, and `/auth/session/*` answers with `Cache-Control: no-store` and `nosniff`. Baukit's fixture gate runs these specs in a disposable Compose project with no host ports.
+
+### Write a page test that starts signed in
+
+Import `test` from `e2e/stack/signed-in.ts` instead of `@playwright/test`. Before each test it signs a new user in through `page`, and `user.subject` is their subject:
+
+```ts
+import { expect } from '@playwright/test';
+
+import { signedIn } from './session';
+import { test } from './signed-in';
+
+test('a reload keeps the user', async ({ page, user }) => {
+  await page.reload();
+  await expect(signedIn(page, user)).toBeVisible();
+});
+```
+
+Every test has its own account, so it starts without data and may sign out or delete the account. The sign-in adds about 0.3 seconds to a test. Don't save the browser state of one test and start others from it. Each page load replaces the session cookie, and the API ends the session when an old cookie comes back. A product with many tests can share an account on its own, for example with one user per worker who signs in for each test.
+
+Global setup signs one user in before the first spec, so a run without a reachable Keycloak or API fails there.
 
 ### Check the backend's traces against the models
 

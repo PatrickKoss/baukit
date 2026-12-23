@@ -240,19 +240,37 @@ impl DeviceRegistry for MemoryDeviceRegistry {
 #[derive(Clone, Debug, Default)]
 pub struct MemoryDeliveryClaimStore {
     claims: Arc<Mutex<HashMap<DeliveryClaim, ClaimToken>>>,
+    registry: Option<MemoryDeviceRegistry>,
 }
 
 impl MemoryDeliveryClaimStore {
-    /// Creates a store with no claims.
+    /// Creates a store with no claims that lets every owner claim.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Lets only owners with a device in `registry` claim, as the PostgreSQL store does after its
+    /// own `with_device_check`.
+    #[must_use]
+    pub fn with_device_check(mut self, registry: MemoryDeviceRegistry) -> Self {
+        self.registry = Some(registry);
+        self
     }
 
     /// Returns whether the claim is currently held.
     #[must_use]
     pub fn is_claimed(&self, claim: &DeliveryClaim) -> bool {
         self.claims().contains_key(claim)
+    }
+
+    /// Deletes every claim of one owner and returns how many went, as
+    /// `erase_owner_delivery_claims` does in PostgreSQL.
+    pub fn erase_owner(&self, owner_id: Uuid) -> u64 {
+        let mut claims = self.claims();
+        let before = claims.len();
+        claims.retain(|claim, _| claim.owner_id != owner_id);
+        count(before - claims.len())
     }
 
     fn claims(&self) -> MutexGuard<'_, HashMap<DeliveryClaim, ClaimToken>> {
@@ -266,8 +284,14 @@ impl DeliveryClaimStore for MemoryDeliveryClaimStore {
         claim: DeliveryClaim,
         _claimed_at: Timestamp,
     ) -> impl Future<Output = Result<Option<ClaimToken>, PushStoreError>> + Send {
+        let devices = self.registry.as_ref().map(MemoryDeviceRegistry::devices);
+        let may_claim = devices.as_ref().is_none_or(|devices| {
+            devices
+                .values()
+                .any(|device| device.owner_id == claim.owner_id)
+        });
         let mut claims = self.claims();
-        let token = (!claims.contains_key(&claim)).then(ClaimToken::new);
+        let token = (may_claim && !claims.contains_key(&claim)).then(ClaimToken::new);
         if let Some(token) = token {
             claims.insert(claim, token);
         }
@@ -327,13 +351,22 @@ struct DueReceipt {
 #[derive(Clone, Debug, Default)]
 pub struct MemoryPendingReceiptStore {
     receipts: Arc<Mutex<HashMap<PushTicketId, DueReceipt>>>,
+    registry: Option<MemoryDeviceRegistry>,
 }
 
 impl MemoryPendingReceiptStore {
-    /// Creates a store with no tickets.
+    /// Creates a store with no tickets that records them for every owner.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Records only tickets whose token `registry` holds for the owner, as the
+    /// PostgreSQL adapter does.
+    #[must_use]
+    pub fn with_registry(mut self, registry: MemoryDeviceRegistry) -> Self {
+        self.registry = Some(registry);
+        self
     }
 
     /// Returns every recorded ticket, ordered by ticket ID.
@@ -363,9 +396,17 @@ impl PendingReceiptStore for MemoryPendingReceiptStore {
         receipts: Vec<PendingReceipt>,
         due_at: Timestamp,
     ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
+        let devices = self.registry.as_ref().map(MemoryDeviceRegistry::devices);
+        let is_registered = |receipt: &PendingReceipt| {
+            devices.as_ref().is_none_or(|devices| {
+                devices
+                    .get(&receipt.token)
+                    .is_some_and(|device| device.owner_id == receipt.owner_id)
+            })
+        };
         let mut stored = self.receipts();
         let before = stored.len();
-        for receipt in receipts {
+        for receipt in receipts.into_iter().filter(is_registered) {
             stored
                 .entry(receipt.ticket.clone())
                 .or_insert(DueReceipt { receipt, due_at });

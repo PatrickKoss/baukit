@@ -10,7 +10,7 @@ use jiff::{SignedDuration, Timestamp, civil::Date};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::{invalid, replay_retry_after, rows::LinkRow, storage};
+use super::{invalid, lend, replay_retry_after, rows::LinkRow, storage, take_back};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum EmissionKind {
@@ -144,6 +144,16 @@ impl<I: SuiteIdentitySource, C: Clock> PostgresSuiteEventOutbox<I, C> {
     pub fn enabled(&self) -> bool {
         !self.registry.standalone()
     }
+    async fn identity(
+        &self,
+        tx: &mut PgConnection,
+        owner: Uuid,
+    ) -> Result<SuiteIdentity, SuiteStoreError> {
+        lend(tx).await?;
+        let identity = self.identities.identity_in_transaction(tx, owner).await?;
+        take_back(tx, "SuiteIdentitySource::identity_in_transaction").await?;
+        Ok(identity)
+    }
     async fn enqueue_for_link(
         &self,
         tx: &mut PgConnection,
@@ -157,6 +167,7 @@ impl<I: SuiteIdentitySource, C: Clock> PostgresSuiteEventOutbox<I, C> {
             return Ok(0);
         }
         let mut count = 0;
+        let mut known_identity = None;
         let kind = if test {
             EmissionKind::Test
         } else if replay.is_some() {
@@ -175,13 +186,16 @@ impl<I: SuiteIdentitySource, C: Clock> PostgresSuiteEventOutbox<I, C> {
                 record_emission_skip(&event.event_type, &invalid(error), kind);
                 continue;
             }
+            let identity = match &known_identity {
+                Some(identity) => identity,
+                None => known_identity.insert(
+                    self.identity(tx, link.user_id)
+                        .await
+                        .map_err(|error| SuiteEmissionError::new(&event.event_type, error))?,
+                ),
+            };
             let envelope = event.envelope_for_link(
-                &self
-                    .identities
-                    .identity_in_transaction(tx, link.user_id)
-                    .await
-                    .map_err(|error| SuiteEmissionError::new(&event.event_type, error))?
-                    .subject,
+                &identity.subject,
                 self.registry.own().id.as_str(),
                 self.share_xp,
                 link.share_xp,

@@ -127,13 +127,13 @@ native-android-gate: android-sdk-setup
 	if [ -z "$${NATIVE_FIXTURE_PARENT:-}" ]; then rm -rf "$(CURDIR)/.generated-fixture/native-android"; fi; \
 	mkdir -p "$$fixture_parent"; \
 	if [ "$${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then \
-		corepack pnpm@12.9.1 --dir $(TS_DIR) install --frozen-lockfile --ignore-scripts; \
+		corepack pnpm@12.30.1 --dir $(TS_DIR) install --frozen-lockfile --ignore-scripts; \
 		./scripts/build-fixture-ts-packages.sh; \
 	fi; \
 	cargo build --manifest-path $(CLI_MANIFEST) --bin baukit; \
 	cli/target/debug/baukit new fixture --mobile $(NATIVE_FLAGS) --dir "$$fixture_parent" --baukit-path rust; \
-	corepack pnpm@12.9.1 --dir "$$fixture_parent/fixture/mobile" install --frozen-lockfile; \
-	EXPO_OFFLINE=1 corepack pnpm@12.9.1 --dir "$$fixture_parent/fixture/mobile" exec expo install --check; \
+	corepack pnpm@12.30.1 --dir "$$fixture_parent/fixture/mobile" install --frozen-lockfile; \
+	EXPO_OFFLINE=1 corepack pnpm@12.30.1 --dir "$$fixture_parent/fixture/mobile" exec expo install --check; \
 	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
 		BAUKIT_QA_APK_VARIANT=debug BAUKIT_QA_GRADLE_ARGS="--stacktrace --warning-mode all" \
 		BAUKIT_QA_GRADLE_LOG="$$fixture_parent/assemble.log" \

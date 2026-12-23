@@ -28,6 +28,7 @@ const API: usize = SLOTS.len();
 const DEFAULT_SEEDS: u64 = 200;
 const RETRY_PERCENT: u64 = 70;
 const CANCEL_PERCENT: u64 = 15;
+const NOTICED_PERCENT: u64 = 50;
 const STALE_BY: SignedDuration = SignedDuration::from_hours(1);
 
 #[derive(Clone, Debug)]
@@ -42,6 +43,8 @@ struct JobLeaseSim<S> {
     jobs: Vec<Uuid>,
     slots: [Option<Held>; SLOTS.len()],
     seen: BTreeMap<Uuid, (u32, JobStatus)>,
+    /// Jobs with an accepted cancellation request, and the attempts they had then.
+    cancelled: BTreeMap<Uuid, u32>,
 }
 
 impl<S: JobStore> JobLeaseSim<S> {
@@ -52,6 +55,7 @@ impl<S: JobStore> JobLeaseSim<S> {
             jobs: Vec::new(),
             slots: [None, None, None],
             seen: BTreeMap::new(),
+            cancelled: BTreeMap::new(),
         }
     }
 
@@ -118,29 +122,57 @@ impl<S: JobStore> JobLeaseSim<S> {
         }
     }
 
+    /// Ends the attempt as the runner does: its poll may not have seen a cancellation request yet,
+    /// and a refused write is followed by a cancel when a request is the reason.
     async fn finish(
         &self,
         slot: usize,
-        held: Held,
+        held: &Held,
         context: &mut SimContext,
     ) -> Result<(), Violation> {
-        let (_, node) = slot_names(slot)?;
+        let requested = self.cancellation_requested(held).await?;
+        if requested && context.chance(NOTICED_PERCENT) {
+            return self.cancel(slot, held, context).await;
+        }
+        let owned = self.record_outcome(slot, held, context).await?;
+        if !owned && self.cancellation_requested(held).await? {
+            return self.cancel(slot, held, context).await;
+        }
+        Ok(())
+    }
+
+    async fn cancellation_requested(&self, held: &Held) -> Result<bool, Violation> {
+        self.store
+            .cancellation_requested(held.lease.job_id)
+            .await
+            .map_err(|error| store_violation(&error))
+    }
+
+    async fn cancel(
+        &self,
+        slot: usize,
+        held: &Held,
+        context: &mut SimContext,
+    ) -> Result<(), Violation> {
         let now = context.clock().now();
-        let job = held.lease.job_id;
-        let before = self.row(job)?;
-        let cancel_requested = self
+        let before = self.row(held.lease.job_id)?;
+        let owned = self
             .store
-            .cancellation_requested(job)
+            .cancel(&held.lease, now)
             .await
             .map_err(|error| store_violation(&error))?;
-        let (event, owned, retry) = if cancel_requested {
-            let owned = self
-                .store
-                .cancel(&held.lease, now)
-                .await
-                .map_err(|error| store_violation(&error))?;
-            ("Cancel", owned, None)
-        } else if context.chance(RETRY_PERCENT) {
+        self.record_write(slot, held, &before, ("Cancel", owned, None), context)
+    }
+
+    async fn record_outcome(
+        &self,
+        slot: usize,
+        held: &Held,
+        context: &mut SimContext,
+    ) -> Result<bool, Violation> {
+        let now = context.clock().now();
+        let before = self.row(held.lease.job_id)?;
+        let write = if context.chance(RETRY_PERCENT) {
             let owned = self
                 .store
                 .complete(&held.lease, now)
@@ -156,8 +188,22 @@ impl<S: JobStore> JobLeaseSim<S> {
                 .map_err(|error| store_violation(&error))?;
             ("Fail", disposition.is_some(), Some(retry))
         };
+        self.record_write(slot, held, &before, write, context)?;
+        Ok(write.1)
+    }
+
+    fn record_write(
+        &self,
+        slot: usize,
+        held: &Held,
+        before: &Job,
+        (event, owned, retry): (&str, bool, Option<bool>),
+        context: &mut SimContext,
+    ) -> Result<(), Violation> {
+        let (_, node) = slot_names(slot)?;
+        let job = held.lease.job_id;
         if owned {
-            check_owned_write(&held, &before, now, event)?;
+            check_owned_write(held, before, context.clock().now(), event)?;
         }
         let after = self.row(job)?;
         let mut record = TraceRecord::new(MODEL, node, event)
@@ -171,7 +217,7 @@ impl<S: JobStore> JobLeaseSim<S> {
         context.record(&owned_state(record, &after))
     }
 
-    async fn request_cancellation(&self, context: &mut SimContext) -> Result<(), Violation> {
+    async fn request_cancellation(&mut self, context: &mut SimContext) -> Result<(), Violation> {
         let index = context.index(self.jobs.len());
         let Some(&job) = self.jobs.get(index) else {
             return Ok(());
@@ -186,6 +232,7 @@ impl<S: JobStore> JobLeaseSim<S> {
             return Ok(());
         }
         let row = self.row(job)?;
+        self.cancelled.entry(job).or_insert(row.attempts);
         context.record(
             &owned_state(
                 TraceRecord::new(MODEL, "api", "RequestCancel").arg("job", job.to_string()),
@@ -285,7 +332,7 @@ impl<S: JobStore> Simulation for JobLeaseSim<S> {
             return Ok(());
         }
         match self.slots.get_mut(actor).and_then(Option::take) {
-            Some(held) => self.finish(actor, held, context).await,
+            Some(held) => self.finish(actor, &held, context).await,
             None => self.claim(actor, context).await,
         }
     }
@@ -319,6 +366,12 @@ impl<S: JobStore> Simulation for JobLeaseSim<S> {
                         row.id, row.status
                     )
                 })?;
+            }
+            if let Some(&attempts) = self.cancelled.get(&row.id) {
+                ensure(
+                    row.status != JobStatus::Pending && row.attempts == attempts,
+                    || format!("job {} lost its cancellation request", row.id),
+                )?;
             }
             let live = self
                 .slots

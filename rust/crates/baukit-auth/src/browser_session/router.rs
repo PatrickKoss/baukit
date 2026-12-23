@@ -21,14 +21,16 @@ use sqlx::PgPool;
 
 use super::{
     config::{BrowserSessionConfig, BrowserSessionConfigError},
+    connection_limits::ConnectionLimits,
     cookie::CookieSettings,
     idp::{IdentityProvider, IdpDiscoveryError, IdpError, OidcTokenClient},
     rate_limit::{
         BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
         RateLimitOutcome, RateLimitSubject,
     },
-    refresh_limit::RefreshLimit,
-    service::{Clock, Issued, SessionError, SessionService, SessionSettings, SystemClock},
+    service::{
+        Clock, Issued, PendingRotations, SessionError, SessionService, SessionSettings, SystemClock,
+    },
     store::{PostgresSessionStore, SessionStore},
 };
 
@@ -42,8 +44,8 @@ const IDP_UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(5);
 /// `Retry-After` while PostgreSQL or its pool cannot serve a session route.
 const STORE_RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// `Retry-After` for a refresh that found every turn taken.
-const REFRESH_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(1);
+/// `Retry-After` for a request that found every turn taken.
+const NO_TURN_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// Header every browser session request must carry with the value `1`.
 pub const BROWSER_SESSION_HEADER: HeaderName = HeaderName::from_static("x-baukit-session");
@@ -73,6 +75,13 @@ impl<L, S, P, C, A> Clone for BrowserSessionState<L, S, P, C, A> {
 }
 
 impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
+    /// The refreshes whose new token is not stored yet. A process that stops waits for them once
+    /// it accepts no more requests, for as long as its drain allows.
+    #[must_use]
+    pub fn pending_rotations(&self) -> PendingRotations {
+        self.inner.service.pending_rotations()
+    }
+
     /// Records a `login` audit entry after each session the exchange route commits. A failed
     /// audit write answers 503 without a cookie; the stored session is never handed out.
     #[must_use]
@@ -205,23 +214,17 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             .map(|origin| origin.origin().ascii_serialization())
             .collect();
         let rate_limits = config.rate_limits;
-        let refresh_limit =
-            RefreshLimit::new(config.max_concurrent_refreshes, store.connections())?;
+        let limits = ConnectionLimits::new(config.max_concurrent_refreshes, store.connections())?;
         let cookie = CookieSettings::new(config.cookie_name(), !config.insecure_local_cookie);
         let settings = SessionSettings {
             redirect_uris: config.redirect_uris,
             idle_timeout: config.idle_timeout,
             absolute_timeout: config.absolute_timeout,
+            idp_timeout: config.request_timeout,
         };
         Ok(Self {
             inner: Arc::new(StateInner {
-                service: Arc::new(SessionService::new(
-                    settings,
-                    store,
-                    idp,
-                    clock,
-                    refresh_limit,
-                )),
+                service: Arc::new(SessionService::new(settings, store, idp, clock, limits)),
                 cookie,
                 allowed_origins,
                 rate_limiter,
@@ -366,6 +369,7 @@ async fn refresh<
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
+    let arrived = state.inner.service.clock().instant();
     let credential = state.inner.cookie.read(&headers);
     let session_id = credential
         .as_ref()
@@ -376,7 +380,7 @@ async fn refresh<
     let Some(credential) = credential else {
         return state.expired();
     };
-    let issued = state.inner.service.refresh(&credential).await;
+    let issued = state.inner.service.refresh(&credential, arrived).await;
     state.issued_response(issued)
 }
 
@@ -399,7 +403,7 @@ async fn logout<
     let response = match outcome {
         Ok(Some(end_session_url)) => Json(LogoutResponse { end_session_url }).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => state.error_response(error),
+        Err(error) => return state.error_response(error),
     };
     state.with_cleared_cookie(response)
 }
@@ -537,9 +541,9 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                 .with_retry_after(retry_after_seconds(idp_retry_after(source)))
                 .into_response()
             }
-            SessionError::TooManyRefreshes => {
-                tracing::warn!(error = %error, "browser session refresh got no turn");
-                ApiError::unavailable(REFRESH_LIMIT_RETRY_AFTER).into_response()
+            SessionError::NoTurn | SessionError::RotationPending => {
+                tracing::warn!(error = %error, "browser session request has to wait");
+                ApiError::unavailable(NO_TURN_RETRY_AFTER).into_response()
             }
             SessionError::InvalidIdpResponse(_) => {
                 tracing::warn!(error = %error, "browser session IdP response failed verification");
@@ -549,7 +553,10 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                     "The identity provider returned an invalid response.",
                 )
             }
-            SessionError::Store(_) | SessionError::Keys(ManagedKeyError::Storage(_)) => {
+            SessionError::Store(_)
+            | SessionError::Reservation(_)
+            | SessionError::StoreTimedOut
+            | SessionError::Keys(ManagedKeyError::Storage(_)) => {
                 tracing::error!(
                     error = &error as &dyn std::error::Error,
                     "browser session store unavailable"

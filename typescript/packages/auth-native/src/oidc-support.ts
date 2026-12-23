@@ -372,3 +372,15 @@ export function assertAuthorizationSucceeded(
     throw new OidcError('pkce_verifier_missing');
   }
 }
+
+export function endSessionUrl(
+  endpoint: string,
+  config: NormalizedConfig,
+  idToken: string | undefined,
+): string {
+  const url = new URL(endpoint);
+  url.searchParams.set('client_id', config.clientId);
+  url.searchParams.set('post_logout_redirect_uri', config.postLogoutRedirectUri);
+  if (idToken !== undefined) url.searchParams.set('id_token_hint', idToken);
+  return url.toString();
+}

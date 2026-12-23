@@ -7,12 +7,13 @@
 //! this file. `tests/pull_trace.rs` drives the same calls. Without the
 //! `trace-validation` feature every method only runs the wrapped step.
 //!
-//! The model numbers rows in id order and gives each of its two tables one
-//! parity. The trace numbers an owner's rows in the order this process first
-//! sees them, so ids must arrive in increasing order (UUIDv7 ids written by one
-//! process do). A new id below one already numbered, a third table, or more
-//! than 511 rows per owner stops that owner's lines and is returned by
-//! [`SyncTrace::finish`]. Every line carries the owner in `args.owner`, which
+//! The trace numbers an owner's rows in the order this process first sees them,
+//! and gives each of the model's two tables one parity. The model compares two
+//! numbers only when both rows carry one revision, so ids may arrive in any
+//! order, and only the two rows of one write must be numbered in id order. Two
+//! rows numbered the other way round, a third table, or more than 511 rows per
+//! owner stops that owner's lines and is returned by [`SyncTrace::finish`].
+//! Every line carries the owner in `args.owner`, which
 //! `SyncPullTrace.project` splits on. A trace made with
 //! [`SyncTrace::for_client`] also names the pulling device in `args.client` on
 //! `Begin`, `ReadTable`, `ReadRow`, `Finish` and `Abort`. The projection gives each
@@ -29,6 +30,7 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
 };
 
+use baukit_core::savepoint::require_open_transaction;
 use jiff::Timestamp;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -207,14 +209,18 @@ impl SyncTrace {
     /// not, and a pull reads `hi` under it without one.
     ///
     /// # Errors
-    /// Whatever the commit returns; nothing is logged then.
+    /// The database error of an aborted transaction, a protocol error for one that the product's
+    /// writes ended through sqlx, or whatever the commit returns. Nothing is logged then.
+    /// `ROLLBACK` sent as SQL text stays unnoticed, see
+    /// [`require_open_transaction`].
     pub async fn commit_write(
         &self,
-        transaction: Transaction<'_, Postgres>,
+        mut transaction: Transaction<'_, Postgres>,
         owner_id: Uuid,
         revision: i64,
         rows: &[TracedRow],
     ) -> Result<(), sqlx::Error> {
+        require_open_transaction(&mut transaction).await?;
         let _order = self.0.order().await;
         transaction.commit().await?;
         protocol::write(rows);
@@ -478,7 +484,7 @@ mod imp {
         sync::{Arc, Mutex, MutexGuard},
     };
 
-    use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _};
+    use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, report_lost_events};
     use sqlx::{Postgres, Transaction};
     use uuid::Uuid;
 
@@ -515,26 +521,19 @@ mod imp {
     #[derive(Debug, Default)]
     struct Rows {
         numbers: HashMap<Uuid, i64>,
-        highest: Option<(Uuid, i64)>,
+        highest: i64,
         stopped: bool,
     }
 
     impl Rows {
-        /// The row's number, numbering a new id above every numbered one with
-        /// the parity of its table (`TraceTableOf`).
+        /// The row's number. A new row gets one above every other, with the
+        /// parity of its table (`TraceTableOf`).
         fn number(&mut self, row: &TracedRow) -> Result<i64, String> {
             if let Some(number) = self.numbers.get(&row.id) {
                 return Ok(*number);
             }
             let table = lines::model_table(row.table)?;
-            let (above, last) = self.highest.unwrap_or((Uuid::nil(), 0));
-            if row.id < above {
-                return Err(format!(
-                    "row {} arrived after the higher id {above}",
-                    row.id
-                ));
-            }
-            let mut next = last + 1;
+            let mut next = self.highest + 1;
             if (next % 2) + 1 != table {
                 next += 1;
             }
@@ -542,7 +541,7 @@ mod imp {
                 return Err(format!("more rows than RowBound {ROW_BOUND}"));
             }
             self.numbers.insert(row.id, next);
-            self.highest = Some((row.id, next));
+            self.highest = next;
             Ok(next)
         }
 
@@ -550,7 +549,7 @@ mod imp {
             self.numbers
                 .get(&id)
                 .copied()
-                .ok_or_else(|| format!("row {id} was never written or read"))
+                .ok_or_else(|| "a row was never written or read".to_owned())
         }
     }
 
@@ -622,7 +621,7 @@ mod imp {
             match number(rows) {
                 Ok(value) => Some((&inner.sink, value)),
                 Err(problem) => {
-                    tracing::error!(%owner, %problem, "SyncPull trace stopped for the owner");
+                    report_lost_events(format_args!("SyncPull stopped for an owner: {problem}"));
                     *rows = Rows {
                         stopped: true,
                         ..Rows::default()
@@ -706,6 +705,9 @@ mod imp {
                         lines::model_table(row.table)?,
                         row.live,
                     ));
+                }
+                if !numbered.is_sorted() {
+                    return Err("rows of one write are numbered against their id order".to_owned());
                 }
                 Ok(numbered)
             });
@@ -802,14 +804,16 @@ mod imp {
     fn lock(state: &Mutex<State>) -> Result<MutexGuard<'_, State>, SyncTraceError> {
         state
             .lock()
-            .map_err(|_| SyncTraceError::Output("trace state lock poisoned".to_owned()))
+            .map_err(|_| "trace state lock poisoned")
+            .inspect_err(|problem| report_lost_events(problem))
+            .map_err(|problem| SyncTraceError::Output(problem.to_owned()))
     }
 }
 
 /// One trace line per model step, shared by [`SyncTrace`] and the driver.
 #[cfg(feature = "trace-validation")]
 mod lines {
-    use baukit_trace::{TraceRecord, TraceSink};
+    use baukit_trace::{TraceRecord, TraceSink, report_lost_events};
     use uuid::Uuid;
 
     use super::{PullIsolation, protocol::isolation_name};
@@ -873,7 +877,7 @@ mod lines {
                 sink.emit(record).await;
             }
             _ => {
-                tracing::error!(%owner, rows = rows.len(), "SyncPull has no write of these rows");
+                report_lost_events(format_args!("SyncPull has no write of {} rows", rows.len()));
             }
         }
     }

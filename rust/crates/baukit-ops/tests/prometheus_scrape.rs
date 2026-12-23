@@ -1,7 +1,7 @@
 #![cfg(feature = "log-level")]
 
 use std::{
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -21,7 +21,7 @@ use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 use serde_json::Value;
 use testcontainers::{
     GenericImage, ImageExt as _,
-    core::{Host, IntoContainerPort as _, WaitFor},
+    core::{IntoContainerPort as _, WaitFor},
     runners::AsyncRunner as _,
 };
 use tokio::{
@@ -35,7 +35,8 @@ const PROMETHEUS_IMAGE: &str = "quay.io/prometheus/prometheus";
 const PROMETHEUS_TAG: &str =
     "v3.16.0-distroless@sha256:9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba";
 const PROMETHEUS_PORT: u16 = 9090;
-const SCRAPE_HOST: &str = "host.docker.internal";
+const DOCUMENTATION_ADDRESS: SocketAddr =
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 9);
 const HISTOGRAM: &str = "http_request_duration_seconds";
 const TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -53,9 +54,18 @@ fn identity() -> ServiceIdentity {
     )
 }
 
-fn scrape_config(port: u16) -> String {
+/// The address of this host on its default route. Containers reach it with a rootful and with a
+/// rootless daemon, whose `host-gateway` is a bridge inside the network namespace of the daemon:
+/// <https://docs.docker.com/engine/security/rootless/>.
+fn host_address() -> TestResult<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    socket.connect(DOCUMENTATION_ADDRESS)?;
+    Ok(socket.local_addr()?.ip())
+}
+
+fn scrape_config(target: SocketAddr) -> String {
     format!(
-        "global:\n  scrape_interval: 1s\n  scrape_timeout: 1s\nscrape_configs:\n  - job_name: ops\n    static_configs:\n      - targets: ['{SCRAPE_HOST}:{port}']\n"
+        "global:\n  scrape_interval: 1s\n  scrape_timeout: 1s\nscrape_configs:\n  - job_name: ops\n    static_configs:\n      - targets: ['{target}']\n"
     )
 }
 
@@ -161,7 +171,7 @@ async fn prometheus_parses_the_openmetrics_scrape_and_keeps_the_trace_exemplar()
     serve_one_traced_request().await?;
 
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    let port = listener.local_addr()?.port();
+    let target = SocketAddr::new(host_address()?, listener.local_addr()?.port());
     let ops = OpsRouter::new(identity(), handle)
         .with_exemplars(exemplars)
         .into_router();
@@ -174,14 +184,13 @@ async fn prometheus_parses_the_openmetrics_scrape_and_keeps_the_trace_exemplar()
         ))
         .with_copy_to(
             "/etc/prometheus/prometheus.yml",
-            scrape_config(port).into_bytes(),
+            scrape_config(target).into_bytes(),
         )
         .with_cmd([
             "--config.file=/etc/prometheus/prometheus.yml",
             "--storage.tsdb.path=/prometheus",
             "--enable-feature=exemplar-storage",
         ])
-        .with_host(SCRAPE_HOST, Host::HostGateway)
         .with_labels(baukit_test::container_labels())
         .start()
         .await?;

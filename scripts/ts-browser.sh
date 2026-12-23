@@ -109,8 +109,9 @@ reports=()
 active_pids=()
 
 cleanup() {
-    local status=$?
-    trap - EXIT INT TERM
+    trap '' HUP INT TERM
+    local status=$1
+    mapfile -t active_pids < <(jobs -p)
     if [[ ${#active_pids[@]} -gt 0 ]]; then
         for pid in "${active_pids[@]}"; do
             kill -TERM -- "-$pid" 2>/dev/null || true
@@ -139,11 +140,13 @@ cleanup() {
         done
     fi
     rm -rf "$work_dir"
+    trap - EXIT
     exit "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'cleanup "$?"' EXIT
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 wait_for_slot() {
     while (( ${#active_pids[@]} >= max_parallel )); do
