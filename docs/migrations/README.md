@@ -229,6 +229,9 @@ crates and packages your product uses.
     `tokenProvider` when that rejects for the replay. Before, it rejected with the 401, as if the server had refused the
     session.
     - Delete code of your own that remembered such a failure to tell it from a refusal.
+    - A `tokenProvider` that rejects before the first send now gives the message `API credentials could not be renewed`
+      too, not `API network request failed`. Search your code and tests for the old text. With Clerk copy
+      `mobile/src/sign-in/production.test.tsx`.
     - A hook of your own that throws to say that the session is over has to return `'handled'`. The caller then gets the
       401 as before.
     - Search for code that reads a 401 as a temporary failure because the renewal could have failed, and remove it. A 401

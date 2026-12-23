@@ -21,7 +21,6 @@ import type { ApiRuntimeOptions, FetchImplementation, UnauthorizedContext } from
 import { cloneRequest, createRequest, createUuid, isApiRequest } from './request.js';
 import {
   isAbortError,
-  networkError,
   nextRetryDelayMs,
   normalizeRetryOptions,
   retryAfterDelayMs,
@@ -33,7 +32,14 @@ import {
 } from './retry.js';
 import { attemptSignal } from './timeout.js';
 import { refusedAccount } from './token-account.js';
-import { askForRecovery, notifyObserver, RenewalError } from './unauthorized.js';
+import {
+  askForRecovery,
+  notifyObserver,
+  RenewalError,
+  requestToken,
+  unsentError,
+  UnsentError,
+} from './unauthorized.js';
 
 const UNAUTHORIZED_STATUS = 401;
 const SERVICE_UNAVAILABLE_STATUS = 503;
@@ -132,7 +138,7 @@ async function prepareRequest(
     if (cause instanceof NetworkError || isAccountChangedError(cause)) {
       throw cause;
     }
-    throw networkError(cause, context.requestId, init?.signal ?? null);
+    throw unsentError(cause, context.requestId, init?.signal ?? null);
   }
 }
 
@@ -377,10 +383,13 @@ async function replayWithFreshCredentials(
     throwIfAborted(state.request.signal, context.requestId);
     if (cause === error) return failExhausted(context, state, failure);
     if (isAccountChangedError(cause)) throw cause;
+    if (!(cause instanceof RenewalError)) {
+      throw unsentError(cause, context.requestId, state.request.signal);
+    }
     const hasEnded = await context.account.hasEnded(authorization, context.options.tokenProvider);
     throwIfAborted(state.request.signal, context.requestId);
     context.account.requireSame(error);
-    throw hasEnded ? error : new RenewalError(context.requestId, cause);
+    throw hasEnded ? error : cause;
   }
   state.replaySource = cloneRequest(state.request);
   if (state.replaySource === undefined) {
@@ -399,7 +408,7 @@ async function handleFailure(
     cause instanceof ApiError ||
     cause instanceof HttpError ||
     cause instanceof ApiUnavailableError ||
-    cause instanceof RenewalError ||
+    cause instanceof UnsentError ||
     isAccountChangedError(cause)
   ) {
     throw cause;
@@ -454,7 +463,7 @@ async function decorateRequest(
   headers.set(REQUEST_ID_HEADER, requestId);
 
   if (options.tokenProvider !== undefined && isApiRequest(request.url, context.baseUrl)) {
-    const token = await options.tokenProvider();
+    const token = await requestToken(options.tokenProvider, request.signal, requestId);
     throwIfAborted(request.signal, requestId);
     if (refused !== undefined) context.account.requireSameForReplay(token, refused);
     headers.delete('authorization');
