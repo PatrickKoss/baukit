@@ -174,7 +174,7 @@ crates and packages your product uses.
     - Add `SIGN_IN_QUERY` and `parseSignInReturn` to `web/src/routes.ts`. Name each query parameter that a page needs
       to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
       `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
-    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn(route)` instead.
+    - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn({ returnTo: route })` instead.
 20. Products in a suite with a web build: a person who comes back to `/suite/linked` signed out has to connect the app
     again after the sign-in, because the one-time code no longer goes into `sessionStorage`. Check that your text for
     `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
@@ -255,6 +255,21 @@ crates and packages your product uses.
     - List each dialog that stays open on Escape on purpose, with its `data-testid` or accessible name and a reason.
       [Explore the UI at random](../guide/frontend.md#explore-the-ui-at-random) has the rules.
     - If your `spec.ts` exports the properties by name instead of `*`, add `listedDialogsHaveAButton`.
+32. Web and mobile apps with sign-in: the sign-in screen says why the provider refused, for example because a signed-in
+    person opened the registration form, and offers to go on or to sign out first.
+    - Web: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `web/src/`, and merge
+      `App.tsx`, `auth-session.ts`, `sign-in-return.ts` and `identity-panel.tsx`. `signIn` takes
+      `{ entry, returnTo }` now, so write `signIn({ returnTo: route })` for `signIn(route)`.
+    - Mobile: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `mobile/src/`, and
+      merge `auth.ts` and `app/(auth)/sign-in.tsx`. `signIn` takes the entry as its second argument.
+    - With Clerk or WorkOS, or with an Expo web build, also merge the files in `src/sign-in/`.
+    - Copy the texts `createAccount` and `signInRefusal` from both languages of `src/settings/copy.ts`.
+    - Add `SIGN_IN` to `src/product.ts` of each app. If your realm allows registration, set its `openRegistration` to
+      `true`, and set `open_registration = true` under `[auth]` in `baukit.toml`. The screens then offer "Create account".
+      Keep it `false` with Clerk or WorkOS.
+    - If your realm asks people to confirm their e-mail address, the link in the mail may open a new tab. That tab
+      now shows the sign-in screen when it has no session, and the first tab signs in on its own. Delete code of
+      your own that waits for the other tab or that reads the text of `authorization_failed`.
 
 ## Upgrading to 0.51.4
 
