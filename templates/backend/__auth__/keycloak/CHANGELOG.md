@@ -7,6 +7,7 @@
 - The README names the CSS that a theme with its own focus ring outside the fields needs, so that the "Show" button does not cover the ring.
 - "Try another way" and "Sign in with Passkey" have a gap above them on phones too. `theme.properties` of `baukit-accessible` sets `kcMarginTopClass=pf-v5-u-mt-md`. Copy the file. A theme with its own `styles=` inherits the property.
 - `scripts/test-keycloak-theme-patches.sh` works when `keycloak` in `compose.yaml` depends on a service with a fixed host port, such as a mail server. Before, the second Keycloak failed with "port is already allocated". Copy the script and drop your own changed copy.
+- `scripts/keycloak-theme.browser.mjs` is below the 500 lines that `baukit-lint-audit` allows. The calls to the Keycloak Admin API moved to the new `scripts/keycloak-theme-realm.mjs`. Copy both files.
 
 ## [0.51.4] - 2026-12-23
 
