@@ -1,5 +1,6 @@
 import contextlib
 import io
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -9,6 +10,23 @@ from expo_keyboard_probe import CoveredError, Frame, ProbeError, RedPageError, S
 
 KEYBOARD = Frame(0, 1633, 1080, 2400)
 FIELD_HEIGHT = 126
+
+NAVIGATION_BAR = """
+   InsetsSource id=6d30001 type=navigationBars frame=[0,2274][1080,2400] visible=true \
+flags=INSETS_ROUNDED_CORNER sideHint=BOTTOM boundingRects=null
+"""
+API_36_OPEN = f"""{NAVIGATION_BAR}
+   InsetsSource id=3 type=ime frame=[0,1633][1080,2400] visibleFrame=[0,1633][1080,2400] \
+visible=true flags= sideHint=BOTTOM boundingRects=null
+"""
+API_36_CLOSED = f"""{NAVIGATION_BAR}
+   InsetsSource id=3 type=ime frame=[0,0][0,0] visibleFrame=[0,2400][1080,2400] \
+visible=false flags= sideHint=NONE boundingRects=null
+"""
+API_36_NEVER_OPENED = f"""{NAVIGATION_BAR}
+   InsetsSource id=3 type=ime frame=[0,0][0,0] visible=false flags= sideHint=NONE \
+boundingRects=null
+"""
 
 
 def dump(**frames: str) -> str:
@@ -27,11 +45,9 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(screen, Screen({"field": Frame(0, 1571, 1080, 1697)}, 2))
 
     def test_reads_only_a_keyboard_that_is_visible(self) -> None:
-        source = "InsetsSource id=3 type=ime frame=[0,1633][1080,2400] visible={} flags=[]"
-
-        self.assertEqual(probe.parse_keyboard(source.format("true")), KEYBOARD)
-        self.assertIsNone(probe.parse_keyboard(source.format("false")))
-        self.assertIsNone(probe.parse_keyboard(source.replace("ime", "navigationBars")))
+        self.assertEqual(probe.parse_keyboard(API_36_OPEN), KEYBOARD)
+        self.assertIsNone(probe.parse_keyboard(API_36_CLOSED))
+        self.assertIsNone(probe.parse_keyboard(API_36_NEVER_OPENED))
 
 
 class RedPageTest(unittest.TestCase):
@@ -51,24 +67,75 @@ class RedPageTest(unittest.TestCase):
 
 
 class CoveredTest(unittest.TestCase):
-    def check(self, top: int, bottom: int) -> None:
+    def covered(self, top: int, bottom: int) -> list[str]:
         screen = Screen({"field": Frame(0, top, 1080, bottom)})
-        probe.check_uncovered(screen, KEYBOARD, ("field",), FIELD_HEIGHT)
+        return probe.covered_elements(screen, KEYBOARD, ("field",), FIELD_HEIGHT)
 
     def test_an_element_that_ends_at_the_keyboard_is_free(self) -> None:
-        self.check(KEYBOARD.top - FIELD_HEIGHT, KEYBOARD.top)
+        self.assertEqual(self.covered(KEYBOARD.top - FIELD_HEIGHT, KEYBOARD.top), [])
 
     def test_an_element_that_reaches_under_the_keyboard_is_covered(self) -> None:
-        with self.assertRaisesRegex(CoveredError, "under the keyboard at 1633"):
-            self.check(1571, 1697)
+        self.assertIn("under the keyboard at 1633", self.covered(1571, 1697)[0])
 
     def test_an_element_that_its_scroll_view_cuts_off_is_covered(self) -> None:
-        with self.assertRaisesRegex(CoveredError, "cut off"):
-            self.check(KEYBOARD.top - 40, KEYBOARD.top)
+        self.assertIn("cut off", self.covered(KEYBOARD.top - 40, KEYBOARD.top)[0])
 
-    def test_an_element_that_is_missing_is_covered(self) -> None:
-        with self.assertRaisesRegex(CoveredError, "submit is not on the screen"):
-            probe.check_uncovered(Screen({}), KEYBOARD, ("submit",), FIELD_HEIGHT)
+    def test_every_covered_element_is_named(self) -> None:
+        screen = Screen({"field": Frame(0, 1571, 1080, 1697)})
+        names = ("field", "submit")
+
+        problems = probe.covered_elements(screen, KEYBOARD, names, FIELD_HEIGHT)
+
+        self.assertEqual(len(problems), 2)
+        self.assertEqual(problems[1], "submit is not on the screen")
+
+
+class KeyboardTimeoutTest(unittest.TestCase):
+    def failure(self, windows: list[str]) -> str:
+        dumps = iter(windows)
+
+        def adb(_device: probe.Device, *arguments: str) -> str:
+            if arguments[-1] == "window":
+                return next(dumps, windows[-1])
+            return "mInputShown=true" if arguments[-1] == "input_method" else "0"
+
+        with (
+            mock.patch.object(probe.Device, "adb", adb),
+            mock.patch.object(probe, "STATE_SECONDS", 0),
+            self.assertRaises(ProbeError) as raised,
+        ):
+            probe.Probe(probe.Device(), "page", wrapped=True).current_keyboard()
+        return str(raised.exception)
+
+    def test_names_a_keyboard_that_stayed_closed_and_the_facts(self) -> None:
+        message = self.failure([API_36_CLOSED])
+
+        self.assertIn("never seen", message)
+        self.assertIn("visible=false", message)
+        self.assertIn("mInputShown=true", message)
+        self.assertIn("show_ime_with_hard_keyboard=0", message)
+
+    def test_names_a_keyboard_that_did_not_settle(self) -> None:
+        self.assertIn("kept changing", self.failure([API_36_OPEN]))
+
+
+class ResultsTest(unittest.TestCase):
+    def test_a_failed_case_leaves_evidence_and_the_next_case_still_runs(self) -> None:
+        results = probe.Results()
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(probe.Device, "adb", return_value="facts"),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            device = probe.Device(Path(folder))
+            failing = mock.Mock(side_effect=ProbeError("timed out"))
+            results.check(probe.Probe(device, "page", wrapped=True), failing)
+            results.check(probe.Probe(device, "modal", wrapped=True), mock.Mock())
+            evidence = Path(folder) / "page-with-wrapper-failed-window.txt"
+            self.assertEqual(evidence.read_text(encoding="utf-8"), "facts")
+
+        self.assertEqual(results.failed, ["page-with-wrapper"])
+        self.assertEqual(results.passed, 1)
 
 
 class ControlRunTest(unittest.TestCase):

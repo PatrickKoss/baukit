@@ -36,16 +36,30 @@ LANDSCAPE = "1"
 APP_SECONDS = 120
 STATE_SECONDS = 20
 SETTLE_SECONDS = 0.7
+SCROLL_ROUNDS = 6
 KEY_BACK = "4"
 KEY_ENTER = "66"
 
 IME_SOURCE = re.compile(
-    r"InsetsSource [^}\n]*type=ime frame=\[(-?\d+), ?(-?\d+)\]\[(-?\d+), ?(-?\d+)\] visible=true"
+    r"InsetsSource id=\S+ type=ime frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"
+    r"(?: visibleFrame=\S+)? visible=true"
 )
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+DUMP = "/data/local/tmp/baukit-keyboard.xml"
+KEYBOARD_STATE = re.compile(r"\b(?:mInputShown|mIsInputViewShown)=\w+")
+IME_RECORD = re.compile(r"InsetsSource id=\S+ type=ime [^\n]*")
+HARD_KEYBOARD_SETTING = "show_ime_with_hard_keyboard"
+EVIDENCE = {
+    "window": ("dumpsys", "window"),
+    "input-method": ("dumpsys", "input_method"),
+    "input-devices": ("dumpsys", "input"),
+    "views": ("dumpsys", "activity", "top"),
+    "hard-keyboard-setting": ("settings", "get", "secure", HARD_KEYBOARD_SETTING),
+    "screen": ("cat", DUMP),
+    "logcat": ("logcat", "-d", "-t", "2000"),
+}
 RED_PAGE_TITLE = f"{APP_ID}:id/catalyst_redbox_title"
 SUBMITTED = re.compile(r"Submitted (\d+)")
-DUMP = "/data/local/tmp/baukit-keyboard.xml"
 PICTURE = "/data/local/tmp/baukit-keyboard.png"
 
 T = TypeVar("T")
@@ -120,14 +134,20 @@ def parse_keyboard(dump: str) -> Frame | None:
     return None
 
 
-def check_uncovered(screen: Screen, keyboard: Frame, names: tuple[str, ...], full: int) -> None:
+def covered_elements(
+    screen: Screen, keyboard: Frame, names: tuple[str, ...], full: int
+) -> list[str]:
     """`full` is the height of a whole control; a smaller one is cut off by its scroll view."""
+    problems = []
     for name in names:
-        frame = screen.frame(name)
-        if frame.bottom > keyboard.top:
-            raise CoveredError(f"{name} {tuple(frame)} lies under the keyboard at {keyboard.top}")
-        if frame.height < full:
-            raise CoveredError(f"{name} {tuple(frame)} is cut off, it is {full} high")
+        frame = screen.frames.get(name)
+        if frame is None:
+            problems.append(f"{name} is not on the screen")
+        elif frame.bottom > keyboard.top:
+            problems.append(f"{name} {tuple(frame)} lies under the keyboard at {keyboard.top}")
+        elif frame.height < full:
+            problems.append(f"{name} {tuple(frame)} is cut off, it is {full} high")
+    return problems
 
 
 @dataclass
@@ -136,9 +156,17 @@ class Device:
     dumps: int = field(default=0, init=False)
 
     def adb(self, *arguments: str) -> str:
-        result = run_process(
-            ["adb", *arguments], check=False, text=True, capture_output=True, timeout=60
-        )
+        try:
+            result = run_process(
+                ["adb", *arguments],
+                check=False,
+                text=True,
+                errors="replace",
+                capture_output=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ProbeError(f"adb {' '.join(arguments)} did not end in 60 s") from error
         if result.returncode != 0:
             raise ProbeError(f"adb {' '.join(arguments)}: {result.stderr.strip()}")
         return result.stdout
@@ -162,6 +190,28 @@ class Device:
         if self.artifacts:
             self.shell("screencap", "-p", PICTURE)
             self.adb("pull", PICTURE, str(self.artifacts / f"{name}.png"))
+
+    def save_evidence(self, name: str) -> None:
+        """Files that tell why a check failed. A failing command leaves its error in the file."""
+        if not self.artifacts:
+            return
+        try:
+            self.save_picture(f"{name}-failed")
+        except ProbeError as error:
+            print(f"no screenshot of {name}: {error}", file=sys.stderr)
+        for kind, command in EVIDENCE.items():
+            try:
+                text = self.shell(*command)
+            except ProbeError as error:
+                text = str(error)
+            (self.artifacts / f"{name}-failed-{kind}.txt").write_text(text, encoding="utf-8")
+
+    def keyboard_facts(self) -> str:
+        """One line that tells a keyboard that stayed closed from one that this script misread."""
+        records = set(IME_RECORD.findall(self.shell("dumpsys", "window")))
+        states = KEYBOARD_STATE.findall(self.shell("dumpsys", "input_method"))
+        setting = self.shell("settings", "get", "secure", HARD_KEYBOARD_SETTING)
+        return f"{sorted(records)}, {states}, {HARD_KEYBOARD_SETTING}={setting}"
 
     def keyboard(self) -> Frame | None:
         return parse_keyboard(self.shell("dumpsys", "window"))
@@ -228,10 +278,13 @@ class Probe:
     wrapped: bool
     case: str = ""
 
-    def save_picture(self, moment: str) -> None:
-        wrapper = "with" if self.wrapped else "without"
+    @property
+    def name(self) -> str:
         case = f"-{self.case}" if self.case else ""
-        self.device.save_picture(f"{self.layout}{case}-{wrapper}-wrapper-{moment}")
+        return f"{self.layout}{case}-{'with' if self.wrapped else 'without'}-wrapper"
+
+    def save_picture(self, moment: str) -> None:
+        self.device.save_picture(f"{self.name}-{moment}")
 
     def settled_screen(self, seconds: float = STATE_SECONDS) -> Screen:
         """The screen once two dumps in a row agree, so no animation or scroll is running."""
@@ -261,7 +314,11 @@ class Probe:
             last.append(keyboard)
             return keyboard if settled else None
 
-        return wait_for("the open keyboard", read, STATE_SECONDS)
+        try:
+            return wait_for("the open keyboard", read, STATE_SECONDS)
+        except ProbeError as error:
+            seen = "its frame kept changing" if any(last) else "it was never seen"
+            raise ProbeError(f"{error}: {seen}; {self.device.keyboard_facts()}") from error
 
     def close_keyboard(self) -> None:
         self.device.key(KEY_BACK)
@@ -271,8 +328,7 @@ class Probe:
             STATE_SECONDS,
         )
 
-    def scroll(self, start: float, end: float, times: int = 3) -> Screen:
-        screen = self.settled_screen()
+    def scroll(self, screen: Screen, start: float, end: float, times: int) -> Screen:
         area = screen.frame("scroll")
         keyboard = self.device.keyboard()
         if keyboard:
@@ -281,11 +337,25 @@ class Probe:
             self.device.swipe(area, start, end)
         return self.settled_screen()
 
+    def scroll_until_still(self, start: float, end: float) -> Screen:
+        before = self.settled_screen()
+        for _ in range(SCROLL_ROUNDS):
+            after = self.scroll(before, start, end, times=3)
+            if after == before:
+                return after
+            before = after
+        raise ProbeError(f"the {self.layout} screen still scrolls after {SCROLL_ROUNDS} rounds")
+
     def scroll_to_end(self) -> Screen:
-        return self.scroll(0.8, 0.2)
+        return self.scroll_until_still(0.8, 0.2)
 
     def scroll_to_top(self) -> Screen:
-        return self.scroll(0.2, 0.8)
+        return self.scroll_until_still(0.2, 0.8)
+
+    def report(self, moment: str, screen: Screen, keyboard: Frame) -> None:
+        frames = {name: tuple(frame) for name, frame in screen.frames.items() if ":" not in name}
+        print(f"{self.name} {moment}: keyboard {tuple(keyboard)}, {frames}")
+        self.save_picture(moment)
 
     def submit_once(self, screen: Screen) -> None:
         before = screen.submits or 0
@@ -298,13 +368,19 @@ class Probe:
         """The focused field shows by itself; the buttons may need a scroll, then one tap."""
         full = before.frame("field").height
         focused = self.settled_screen()
-        self.save_picture("focused")
-        check_uncovered(focused, keyboard, ("field",), full)
+        self.report("focused", focused, keyboard)
+        problems = [
+            f"{problem} after the focus"
+            for problem in covered_elements(focused, keyboard, ("field",), full)
+        ]
         end = self.scroll_to_end()
-        self.save_picture("scrolled")
-        check_uncovered(end, keyboard, ("field", "submit"), full)
-        if self.layout == "dialog":
-            check_uncovered(end, keyboard, ("cancel",), full)
+        self.report("scrolled", end, keyboard)
+        names = ("field", "submit", "cancel") if self.layout == "dialog" else ("field", "submit")
+        problems += [
+            f"{problem} after scrolling" for problem in covered_elements(end, keyboard, names, full)
+        ]
+        if problems:
+            raise CoveredError("; ".join(problems))
         self.submit_once(end)
 
     def check_same(self, before: Screen, after: Screen) -> None:
@@ -348,21 +424,27 @@ class Probe:
     def run_middle_form(self) -> None:
         self.settled_screen(APP_SECONDS)
         top = self.scroll_to_top()
-        full = self.field_height()
-        scrolled = self.scroll(0.55, 0.45, times=1)
+        full = top.frame("field").height
+        scrolled = self.scroll(top, 0.55, 0.45, times=1)
         keyboard = self.open_keyboard(scrolled.frame("field"))
         focused = self.settled_screen()
-        self.save_picture("focused")
-        check_uncovered(focused, keyboard, ("field",), full)
+        self.report("focused", focused, keyboard)
+        problems = [
+            f"{problem} after the focus"
+            for problem in covered_elements(focused, keyboard, ("field",), full)
+        ]
         self.device.key(KEY_ENTER)
         following = self.settled_screen()
-        self.save_picture("next-field")
-        check_uncovered(following, self.current_keyboard(), ("second",), full)
+        keyboard = self.current_keyboard()
+        self.report("next-field", following, keyboard)
+        problems += [
+            f"{problem} after moving to the next field"
+            for problem in covered_elements(following, keyboard, ("second",), full)
+        ]
+        if problems:
+            raise CoveredError("; ".join(problems))
         self.close_keyboard()
         self.check_same(top, self.scroll_to_top())
-
-    def field_height(self) -> int:
-        return self.settled_screen().frame("field").height
 
     def run(self, rotation: bool = False) -> None:
         self.device.open_probe(self.layout, self.wrapped)
@@ -378,31 +460,53 @@ def expect_covered(probe: Probe) -> None:
     try:
         probe.run()
     except CoveredError as error:
-        print(f"{probe.layout} without the wrapper fails as it must: {error}")
+        print(f"{probe.name} fails as it must: {error}")
         return
-    raise ProbeError(f"{probe.layout} passes without the wrapper, so this check proves nothing")
+    raise ProbeError(f"{probe.name} passes, so this check proves nothing")
 
 
-def run_all(device: Device) -> int:
-    checks = 0
+def expect_uncovered(probe: Probe, rotation: bool = False) -> None:
+    probe.run(rotation)
+    print(f"{probe.name}: every field and button is above the keyboard")
+
+
+@dataclass
+class Results:
+    """Runs every case, also after a failed one, so that one device session shows all problems."""
+
+    passed: int = 0
+    failed: list[str] = field(default_factory=list)
+
+    def check(self, probe: Probe, case: Callable[[Probe], None]) -> None:
+        try:
+            case(probe)
+        except (ProbeError, CoveredError) as error:
+            print(f"FAILED {probe.name}: {error}", file=sys.stderr)
+            self.failed.append(probe.name)
+            probe.device.save_evidence(probe.name)
+            probe.device.rotate(PORTRAIT)
+        else:
+            self.passed += 1
+
+
+def run_all(device: Device) -> Results:
+    results = Results()
     with (
+        device.setting("secure", HARD_KEYBOARD_SETTING, "1"),
         device.setting("system", "accelerometer_rotation", "0"),
         device.setting("system", "user_rotation", PORTRAIT),
     ):
         for layout in LAYOUTS:
-            expect_covered(Probe(device, layout, wrapped=False))
-            Probe(device, layout, wrapped=True).run()
-            print(f"{layout} with the wrapper: every field and button is above the keyboard")
-            checks += 1
+            results.check(Probe(device, layout, wrapped=False), expect_covered)
+            results.check(Probe(device, layout, wrapped=True), expect_uncovered)
         for layout in ("page", "modal"):
-            Probe(device, layout, wrapped=True, case="rotated").run(rotation=True)
-            print(f"{layout} after a rotation: every field and button is above the keyboard")
-            checks += 1
+            results.check(
+                Probe(device, layout, wrapped=True, case="rotated"),
+                lambda probe: expect_uncovered(probe, rotation=True),
+            )
         with device.short_screen():
-            Probe(device, "dialog", wrapped=True, case="short").run()
-            print("dialog on a short screen with large text: every button is above the keyboard")
-            checks += 1
-    return checks
+            results.check(Probe(device, "dialog", wrapped=True, case="short"), expect_uncovered)
+    return results
 
 
 def main() -> int:
@@ -411,11 +515,14 @@ def main() -> int:
     device = Device(parser.parse_args().artifacts)
     signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
     try:
-        checks = run_all(device)
-    except (ProbeError, RedPageError, CoveredError, subprocess.TimeoutExpired) as error:
+        results = run_all(device)
+    except (ProbeError, RedPageError) as error:
         print(f"keyboard probe: {error}", file=sys.stderr)
         return 1
-    note(f"checked {checks} keyboard layouts")
+    note(f"checked {results.passed} keyboard layouts")
+    if results.failed:
+        print(f"keyboard probe: failed: {', '.join(results.failed)}", file=sys.stderr)
+        return 1
     return 0
 
 
