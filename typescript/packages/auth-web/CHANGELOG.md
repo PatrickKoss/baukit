@@ -17,7 +17,8 @@
 
 - `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
 - `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.
-- `OidcClient.repeatLogin()` starts a sign-in again after `completeCallback()` rejected with `already_signed_in`. `BrowserSessionClient` calls it on its own.
+- `OidcClient.continueLogin()` goes on after `completeCallback()` rejected: it opens the registration form for a person who is not signed in at the provider, and starts a sign-in again that ended with `already_signed_in`. `BrowserSessionClient` calls it on its own.
+- `login({ entry: 'register' })` first asks the provider with `prompt=none` whether the browser is signed in there. If it is, `handleCallback()` rejects with the reason `already_signed_in` and signs nobody in. Before, the link of the confirmation mail ended at an error page of Keycloak.
 
 ## 0.51.4
 

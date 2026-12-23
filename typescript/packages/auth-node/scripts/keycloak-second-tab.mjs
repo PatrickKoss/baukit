@@ -339,8 +339,8 @@ async function firstTabNoticesLate(stack) {
   assert(stack.exchanges === 1, 'The first tab used the code of another sign-in.');
 }
 
-/** The browser has its earlier sign-in again while the form is open, and the form's own is over. */
-async function refusedPersonStartsOver(stack) {
+/** Signs a new account in and leaves only the app, so Keycloak still knows the person. */
+async function leaveTheAppOnly(stack) {
   const { waiting: page, link: firstLink } = await register(stack);
   const firstMail = await confirmMail(stack, firstLink);
   await expectState(firstMail, 'sign-in');
@@ -349,19 +349,11 @@ async function refusedPersonStartsOver(stack) {
   const { subject } = stack.session;
   await page.locator('#leave').click();
   await expectState(page, 'signed-out');
-  const signedIn = (await stack.context.cookies(`${REALM_URL}/`)).filter(({ name }) =>
-    name.startsWith('KEYCLOAK_'),
-  );
-  assert(signedIn.length > 0, 'Keycloak set no cookie for the sign-in.');
-  await page.locator('#register').click();
-  await page.locator('#firstName').waitFor();
-  await stack.context.clearCookies({ name: 'AUTH_SESSION_ID' });
-  await stack.context.clearCookies({ name: 'KC_RESTART' });
-  await stack.context.addCookies(signedIn);
-  await sendRegistration(page);
-  await expectState(page, 'refused:already_signed_in');
-  assert(stack.session === undefined, 'The old account was signed in again.');
+  return { page, subject };
+}
 
+async function signsOutAndRegisters(stack, page, subject) {
+  assert(stack.session === undefined, 'The old account was signed in again.');
   await page.locator('#switch').click();
   await page.locator('#kc-logout').click();
   const { link } = await fillRegistration(page);
@@ -369,7 +361,32 @@ async function refusedPersonStartsOver(stack) {
   await expectState(mail, 'sign-in');
   await expectState(page, 'signed-in');
   assert(stack.session.subject !== subject, 'No new account was created.');
+  return mail;
+}
 
+async function signedInPersonRegisters(stack) {
+  const { page, subject } = await leaveTheAppOnly(stack);
+  await page.locator('#register').click();
+  await expectState(page, 'refused:already_signed_in');
+  await signsOutAndRegisters(stack, page, subject);
+}
+
+/** The browser has its earlier sign-in again while the form is open, and the form's own is over. */
+async function refusedPersonStartsOver(stack) {
+  const { page, subject } = await leaveTheAppOnly(stack);
+  const signedIn = (await stack.context.cookies(`${REALM_URL}/`)).filter(({ name }) =>
+    name.startsWith('KEYCLOAK_'),
+  );
+  assert(signedIn.length > 0, 'Keycloak set no cookie for the sign-in.');
+  await stack.context.clearCookies({ name: /^KEYCLOAK_/u });
+  await page.locator('#register').click();
+  await page.locator('#firstName').waitFor();
+  await stack.context.clearCookies({ name: 'AUTH_SESSION_ID' });
+  await stack.context.clearCookies({ name: 'KC_RESTART' });
+  await stack.context.addCookies(signedIn);
+  await sendRegistration(page);
+  await expectState(page, 'refused:already_signed_in');
+  const mail = await signsOutAndRegisters(stack, page, subject);
   await mail.locator('#sign-in').click();
   await expectState(mail, 'signed-in');
   await mail.locator('#sign-out').click();
@@ -417,6 +434,7 @@ const SCENARIOS = {
   'the mail link opens a new tab': mailInNewTab,
   'both tabs return at the same moment': bothAtOnce,
   'the first tab notices the confirmation late': firstTabNoticesLate,
+  'a signed-in person creates another account': signedInPersonRegisters,
   'a refused person signs out and creates another account': refusedPersonStartsOver,
   'the mail tab signs in after an earlier sign-out': mailTabAfterSignOut,
   'a foreign link': foreignLink,

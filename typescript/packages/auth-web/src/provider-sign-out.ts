@@ -38,7 +38,9 @@ export class ProviderSignOut {
       return true;
     }
     if (thenLogin === undefined) return false;
-    await this.oidc.login(thenLogin);
+    await (endIdpSession === 'always'
+      ? this.oidc.loginAfterSignOut(thenLogin)
+      : this.oidc.login(thenLogin));
     return true;
   }
 
@@ -55,7 +57,7 @@ export class ProviderSignOut {
     const address = new URL(this.environment.currentUrl());
     address.searchParams.delete('state');
     this.environment.replaceUrl(address.toString());
-    await this.oidc.login(announced?.login);
+    await this.oidc.loginAfterSignOut(announced?.login);
     return afterLeaving();
   }
 
