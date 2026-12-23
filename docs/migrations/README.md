@@ -240,8 +240,8 @@ crates and packages your product uses.
     - Raise the CLI pin first. Older versions reject `[reports]` and the store purpose `diagnostics`.
     - Copy `[purposes.diagnostics]` and `[reports.client-errors]` from `data-inventory.toml` of a fresh render. Set
       `retention` to the retention of your log store.
-    - Decide `linked`. [Compliance](../guide/compliance.md#decide-whether-a-report-is-linked-to-a-person) lists the
-      facts for each answer. With `[release] live = true` the check fails on `"undecided"`.
+    - Keep `linked = true` unless none of your logs and tables can lead from a report to a person.
+      [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
     - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
       Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
 

@@ -96,7 +96,7 @@ store = "diagnostics"
 purpose = "diagnostics"
 description = "The app reports the type of an error to the product's own server."
 data = ["crash", "diagnostics"]
-linked = "undecided"
+linked = true
 optional = false
 retention = "14 days in the server logs"
 legal_basis = "Art. 6(1)(f) GDPR"
@@ -109,7 +109,7 @@ All seven keys are required.
 | `purpose` | A key of `[purposes]`. The store purpose `diagnostics` is for finding and fixing errors. |
 | `description` | What the report holds and where it goes. |
 | `data` | `crash` for unhandled errors, `diagnostics` for handled errors and other technical data, or both. The client sends both. |
-| `linked` | `true`, `false` or `"undecided"`. |
+| `linked` | `true` when a report can be tied to the person who sent it, else `false`. |
 | `optional` | `true` only when every user can use the app without sending the report. |
 | `retention` | How long the report stays, in your log store. The platform keeps logs for 14 days. |
 | `legal_basis` | GDPR Art. 6(1)(x) or Art. 9(2)(x). |
@@ -132,12 +132,12 @@ The mapping follows these texts, read on 2026-12-23:
   and [NSPrivacyCollectedDataTypePurposes](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacycollecteddatatypes/nsprivacycollecteddatatypepurposes)
 - Google, [Provide information for Google Play's Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
 
-### Decide whether a report is linked to a person
+### Whether a report is linked to a person
 
-Apple asks whether data is linked to the user's identity. Google's form has no such question. Baukit
-does not answer it for you, so a new product starts with `linked = "undecided"`. Until you decide,
-the privacy manifest says linked, the record of processing says "Undecided" and
-`baukit check data-inventory` prints a note. With `[release] live = true` the note becomes an error.
+Apple asks whether data is linked to the user's identity. Google's form has no such question. The
+templates answer `linked = true`, because the access log keeps the client address and time for as
+long as the report. Write `false` only when no log or table you keep can lead from a report to the
+person who sent it.
 
 Apple counts data as linked when it is tied to the identity through an account, a device or other
 details. To call it not linked, you have to remove direct identifiers before you collect the data,
@@ -182,8 +182,6 @@ fails when:
   or JavaScript file that imports `@baukit/telemetry-web` or `@baukit/telemetry-native` and names
   `createTelemetryClient` or `otlpLogsRequest`. It skips comments and tests. A dependency on the package
   alone is no finding, because the package also holds the error screen;
-- `baukit.toml` sets `[release] live = true` and a report has `linked = "undecided"`. Before that it
-  is a note;
 - `mobile/privacy-manifest.json` differs from what the inventory produces, or
   `mobile/app.config.ts` does not pass it to Expo;
 - `[store].accessed_apis` names a category or reason code Apple does not define;

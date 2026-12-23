@@ -92,7 +92,7 @@ fn reports_table(out: &mut String, reports: &[(&str, &Report)]) {
             "| `{name}` | {} | {} | {} | {} | {} |",
             report.description,
             data.join(", "),
-            report.linked.label(),
+            if report.linked { "Yes" } else { "No" },
             report.legal_basis,
             report.retention
         );
@@ -305,11 +305,7 @@ legal_basis = "Art. 6(1)(f) GDPR"
 
     #[test]
     fn the_record_lists_a_report_under_its_purpose() -> anyhow::Result<()> {
-        for (linked, label) in [
-            ("false", "No"),
-            ("true", "Yes"),
-            ("\"undecided\"", "Undecided"),
-        ] {
+        for (linked, label) in [("false", "No"), ("true", "Yes")] {
             let reports = REPORTS.replace("linked = false", &format!("linked = {linked}"));
             let record = record_of_processing(&toml::from_str(&format!("{INVENTORY}{reports}"))?);
             let expected = format!(

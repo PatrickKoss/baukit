@@ -76,47 +76,24 @@ fn drop_reports(root: &Path) -> anyhow::Result<()> {
 }
 
 #[test]
-fn a_fresh_app_passes_and_shows_the_open_decision_until_it_is_live() -> anyhow::Result<()> {
+fn a_fresh_app_declares_its_reports_as_linked_and_passes_also_when_live() -> anyhow::Result<()> {
     for flavor in ["web", "mobile", "combined"] {
         let parent = tempfile::tempdir()?;
         let root = product(parent.path(), flavor)?;
-        let run = check(&root)?;
-        assert_eq!(run.code, Some(0), "{flavor}: {}", run.text);
-        assert!(
-            run.text
-                .contains("[reports.client-errors] linked is undecided"),
-            "{flavor}: {}",
-            run.text
+        let inventory: toml::Table = toml::from_str(&fs::read_to_string(root.join(INVENTORY))?)?;
+        assert_eq!(
+            inventory["reports"]["client-errors"]["linked"].as_bool(),
+            Some(true),
+            "{flavor}"
         );
-
         let manifest = root.join("baukit.toml");
         let text = fs::read_to_string(&manifest)?;
-        fs::write(&manifest, format!("{text}\n[release]\nlive = true\n"))?;
-        let live = check(&root)?;
-        assert_eq!(live.code, Some(1), "{flavor}: {}", live.text);
-        assert!(
-            live.text
-                .contains("[reports.client-errors] linked is undecided"),
-            "{flavor}: {}",
-            live.text
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_decided_report_leaves_no_finding() -> anyhow::Result<()> {
-    for answer in ["true", "false"] {
-        let parent = tempfile::tempdir()?;
-        let root = product(parent.path(), "web")?;
-        edit(
-            &root.join(INVENTORY),
-            "linked = \"undecided\"",
-            &format!("linked = {answer}"),
-        )?;
-        let run = check(&root)?;
-        assert_eq!(run.code, Some(0), "{}", run.text);
-        assert!(!run.text.contains("[reports"), "{}", run.text);
+        for manifest_text in [text.clone(), format!("{text}\n[release]\nlive = true\n")] {
+            fs::write(&manifest, manifest_text)?;
+            let run = check(&root)?;
+            assert_eq!(run.code, Some(0), "{flavor}: {}", run.text);
+            assert!(!run.text.contains("[reports"), "{flavor}: {}", run.text);
+        }
     }
     Ok(())
 }

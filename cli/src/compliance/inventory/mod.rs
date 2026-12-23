@@ -162,17 +162,11 @@ pub fn notes(root: &Path) -> Result<Vec<Problem>> {
     let Some(inventory) = read(root)? else {
         return Ok(Vec::new());
     };
-    if ReleaseManifest::read(root)?.live {
+    if !root.join(MOBILE_APP_CONFIG).is_file() {
         return Ok(Vec::new());
     }
-    let mut messages: Vec<String> = reports::undecided(&inventory)
-        .into_iter()
-        .map(|message| format!("{message}. {}", store_checks::LIVE_REMINDER))
-        .collect();
-    if root.join(MOBILE_APP_CONFIG).is_file() {
-        messages.extend(store_checks::account_deletion_notes(&inventory, false));
-    }
-    Ok(messages
+    let live = ReleaseManifest::read(root)?.live;
+    Ok(store_checks::account_deletion_notes(&inventory, live)
         .into_iter()
         .map(|message| Problem::new(INVENTORY_PATH, message))
         .collect())
@@ -290,11 +284,8 @@ fn undeclared_report_problem(
 
 fn store_problems(root: &Path, inventory: &Inventory) -> Result<Vec<Problem>> {
     let mut messages = store_checks::accessed_api_problems(inventory);
-    let live = ReleaseManifest::read(root)?.live;
-    if live {
-        messages.extend(reports::undecided(inventory));
-    }
     if root.join(MOBILE_APP_CONFIG).is_file() {
+        let live = ReleaseManifest::read(root)?.live;
         messages.extend(store_checks::account_deletion_problems(inventory, live));
     }
     Ok(messages

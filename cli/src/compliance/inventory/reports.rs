@@ -1,14 +1,8 @@
 //! Reports an app sends that end in no table, such as error reports (`[reports.<name>]`).
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, Visitor},
-};
+use serde::Deserialize;
 
 use super::model::{Inventory, StorePurpose, legal_basis_problem};
 
@@ -20,7 +14,8 @@ pub struct Report {
     pub purpose: String,
     pub description: String,
     pub data: BTreeSet<ReportData>,
-    pub linked: Linked,
+    /// Whether the report can be tied to the person who sent it.
+    pub linked: bool,
     /// Whether a user can use the app without sending the report.
     pub optional: bool,
     pub retention: String,
@@ -46,62 +41,6 @@ impl ReportData {
     }
 }
 
-/// Whether a report can be tied to the person who sent it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Linked {
-    Yes,
-    No,
-    /// Nobody has decided yet. The store answers count it as linked until then.
-    Undecided,
-}
-
-const UNDECIDED: &str = "undecided";
-
-impl Linked {
-    /// The answer for a store form, which knows no open decision.
-    #[must_use]
-    pub const fn counts_as_linked(self) -> bool {
-        !matches!(self, Self::No)
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Yes => "Yes",
-            Self::No => "No",
-            Self::Undecided => "Undecided",
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for Linked {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(LinkedVisitor)
-    }
-}
-
-struct LinkedVisitor;
-
-impl Visitor<'_> for LinkedVisitor {
-    type Value = Linked;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "`true`, `false` or `\"{UNDECIDED}\"`")
-    }
-
-    fn visit_bool<E: de::Error>(self, linked: bool) -> Result<Linked, E> {
-        Ok(if linked { Linked::Yes } else { Linked::No })
-    }
-
-    fn visit_str<E: de::Error>(self, text: &str) -> Result<Linked, E> {
-        if text == UNDECIDED {
-            Ok(Linked::Undecided)
-        } else {
-            Err(E::invalid_value(de::Unexpected::Str(text), &self))
-        }
-    }
-}
-
 /// The store answers for one kind of report data, over every report that carries it.
 #[derive(Debug, Default)]
 pub struct Disclosure {
@@ -121,7 +60,7 @@ pub fn disclosures(inventory: &Inventory) -> BTreeMap<ReportData, Disclosure> {
             disclosure
                 .purposes
                 .extend(purpose.map(|purpose| purpose.store));
-            disclosure.linked |= report.linked.counts_as_linked();
+            disclosure.linked |= report.linked;
             disclosure.required |= !report.optional;
         }
     }
@@ -151,21 +90,6 @@ pub(super) fn report_problems(inventory: &Inventory, key: &str, report: &Report)
     }
     problems.extend(legal_basis_problem(&name, &report.legal_basis));
     problems
-}
-
-/// The reports nobody has decided `linked` for, as text for a note or, once live, an error.
-#[must_use]
-pub fn undecided(inventory: &Inventory) -> Vec<String> {
-    inventory
-        .reports
-        .iter()
-        .filter(|(_, report)| report.linked == Linked::Undecided)
-        .map(|(key, _)| {
-            format!(
-                "[reports.{key}] linked is undecided; a person has to set true or false. The store answers say linked until then"
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -206,12 +130,9 @@ legal_basis = "Art. 6(1)(f) GDPR"
 
     #[test]
     fn a_complete_report_passes_with_each_answer_for_linked() -> anyhow::Result<()> {
-        for (value, linked) in [
-            ("true", Linked::Yes),
-            ("false", Linked::No),
-            ("\"undecided\"", Linked::Undecided),
-        ] {
-            let inventory = parse(&REPORT.replace("linked = false", &format!("linked = {value}")))?;
+        for linked in [true, false] {
+            let inventory =
+                parse(&REPORT.replace("linked = false", &format!("linked = {linked}")))?;
             assert_eq!(inventory.problems(), Vec::<String>::new());
             assert_eq!(inventory.reports["client-errors"].linked, linked);
         }
@@ -225,12 +146,9 @@ legal_basis = "Art. 6(1)(f) GDPR"
             data.contains("unknown variant `screenshots`, expected `crash` or `diagnostics`"),
             "{data}"
         );
-        for value in ["\"maybe\"", "1"] {
+        for value in ["\"yes\"", "1"] {
             let linked = parse_error("linked = false", &format!("linked = {value}"));
-            assert!(
-                linked.contains("expected `true`, `false` or `\"undecided\"`"),
-                "{linked}"
-            );
+            assert!(linked.contains("expected a boolean"), "{linked}");
         }
         let purpose = toml::from_str::<Inventory>(
             &BASE.replace("store = \"diagnostics\"", "store = \"debugging\""),
