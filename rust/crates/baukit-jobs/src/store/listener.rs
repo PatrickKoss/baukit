@@ -32,7 +32,13 @@ const QUIET_LIMIT: Duration = Duration::from_mins(1);
 /// A lost connection, or a panic while it listens, wakes the runner once, because notifications sent
 /// meanwhile are gone, and reconnects with jittered backoff capped at 30 s.
 /// After a minute without a notification the task asks the database for an answer, and it counts a
-/// connection that stays silent for another 35 s as lost.
+/// connection that stays silent for another 35 s as lost. The runner hears nothing from the loss
+/// until the listener is back, and finds jobs of that time when it polls.
+///
+/// sqlx gives no way to close a listener, it sends `UNLISTEN` and waits for the answer. On a lost
+/// connection that wait, with its socket, ends when TCP gives up on the unanswered bytes, on Linux
+/// after about 15 minutes. A loss takes at least 95 s to notice, so about ten can wait at a time.
+///
 /// Each reconnect uses the pool's current connect options. Run
 /// `baukit_ops::refresh_credentials` for a pool built only for the
 /// listener, so that it follows rotated credentials too. The task ends when
@@ -204,8 +210,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires Docker PostgreSQL"]
     async fn the_listener_hears_again_after_a_cut_and_takes_no_place_of_the_pool() {
-        const LIMIT: Duration = Duration::from_millis(300);
-        const HANGS: Duration = Duration::from_secs(10);
+        const LIMIT: Duration = Duration::from_secs(1);
+        const HANGS: Duration = Duration::from_secs(20);
         let server = baukit_test::start_postgres()
             .await
             .expect("start PostgreSQL");
@@ -234,7 +240,7 @@ mod tests {
         assert_eq!(pool.size(), 0);
 
         link.cut();
-        timeout(HANGS, session(&admin, first))
+        let second = timeout(HANGS, session(&admin, first))
             .await
             .expect("the listener reconnects");
         while timeout(LIMIT * 2, woken.woken()).await.is_ok() {}
@@ -247,6 +253,16 @@ mod tests {
         timeout(HANGS, woken.woken())
             .await
             .expect("the listener hears it");
+        tokio::time::sleep(RECONNECT_INITIAL * 4).await;
+        let sessions: Vec<i32> = sqlx::query_scalar(
+            "SELECT pid FROM pg_stat_activity \
+             WHERE application_name = 'listener' AND datname = current_database() AND pid <> $1",
+        )
+        .bind(first)
+        .fetch_all(&admin)
+        .await
+        .expect("sessions");
+        assert_eq!(sessions, [second], "a new connection wakes the runner too");
         task.abort();
     }
 }
