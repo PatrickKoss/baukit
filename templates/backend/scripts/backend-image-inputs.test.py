@@ -32,7 +32,7 @@ FILES = {
 }
 
 
-class BackendImageInputsTest(unittest.TestCase):
+class ScratchRepository(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -64,13 +64,15 @@ class BackendImageInputsTest(unittest.TestCase):
 
     def changed(self, base: str = "HEAD") -> list[str]:
         return subprocess.run(
-            [sys.executable, "scripts/backend-image-inputs.py", "--base", base],
+            [sys.executable, "-B", "scripts/backend-image-inputs.py", "--base", base],
             cwd=self.root,
             check=True,
             capture_output=True,
             text=True,
         ).stdout.splitlines()
 
+
+class ChangedInputsTest(ScratchRepository):
     def test_files_outside_the_image_build_print_nothing(self) -> None:
         self.assertEqual(self.changed(), [])
         self.write("unrelated.json", "{1}\n")
@@ -118,6 +120,134 @@ class BackendImageInputsTest(unittest.TestCase):
         self.assertEqual(self.changed(), [])
         self.write(source, text + "// changed\n")
         self.assertEqual(self.changed(), [source])
+
+    def test_a_copied_file_outside_the_backend_and_the_ignore_files_are_inputs(self) -> None:
+        self.write("backend/Dockerfile", "FROM scratch\nCOPY backend/ /w/\nCOPY fixtures /f/\n")
+        self.write("fixtures/a/catalog.json", "{}\n")
+        self.commit("copy fixtures")
+        self.assertEqual(self.changed(), [])
+        self.write("fixtures/a/catalog.json", "{1}\n")
+        self.write(".dockerignore", "target\n")
+        self.write("backend/image-smoke.env", "A=1\n")
+        self.write("backend/crates/domain/src/lib.rs", "pub mod limits; // changed\n")
+        self.assertEqual(
+            self.changed(),
+            [".dockerignore", "backend/image-smoke.env", "fixtures/a/catalog.json"],
+        )
+
+    def test_every_change_outside_the_backend_counts_when_a_copy_is_unreadable(self) -> None:
+        self.write("backend/Dockerfile", "FROM scratch\nARG FROM_HERE\nCOPY $FROM_HERE /f/\n")
+        self.commit("copy a variable")
+        self.write("unrelated.json", "{1}\n")
+        self.assertEqual(self.changed(), ["unrelated.json"])
+
+
+GENERATED = """\
+ARG RUST_IMAGE=rust:1
+FROM ${RUST_IMAGE} AS build
+ARG BACKEND_CONTEXT=.
+ARG BAUKIT_CONTEXT=.
+ARG BAUKIT_DESTINATION=/tmp/unused-baukit-context
+ARG LIMITS_FILE=limits.json
+# Context arguments.
+COPY ${BACKEND_CONTEXT}/ /workspace/
+COPY ${BAUKIT_CONTEXT}/ ${BAUKIT_DESTINATION}/
+COPY ${LIMITS_FILE} /limits.json
+COPY ["fixtures/a b.json", "/fixtures/a b.json"]
+RUN --mount=type=cache,id=x,target=/workspace/target \\
+    find /workspace ${BAUKIT_DESTINATION} /limits.json -type f
+FROM scratch AS api
+COPY --from=build /out/api /app/api
+"""
+
+
+class ListTest(ScratchRepository):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("backend/Dockerfile", GENERATED)
+        for path in ("fixtures/a b.json", "web/app.ts", "web/deep/x.txt", "compose.yaml"):
+            self.write(path, "x\n")
+        self.write(".dockerignore", "target\n")
+        self.commit("generated Dockerfile")
+
+    def run_list(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-B", "scripts/backend-image-inputs.py", "--list"],
+            cwd=self.root,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def listed(self) -> set[str]:
+        result = self.run_list()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return set(result.stdout.splitlines())
+
+    def add(self, lines: str) -> None:
+        self.write("backend/Dockerfile", GENERATED + lines)
+        self.commit("change the Dockerfile")
+
+    def test_lists_the_backend_the_copied_files_and_what_the_smoke_test_reads(self) -> None:
+        listed = self.listed()
+        expected = {
+            "backend/Dockerfile",
+            "backend/Cargo.lock",
+            LIMITS,
+            "limits.json",
+            "fixtures/a b.json",
+            ".dockerignore",
+            "compose.yaml",
+            "scripts/backend-image-inputs.py",
+        }
+        self.assertEqual(expected - listed, set())
+        self.assertEqual({"web/app.ts", "unrelated.json", "README.md"} & listed, set())
+
+    def test_finds_each_way_to_read_a_file_of_another_folder(self) -> None:
+        for line in (
+            "COPY web/app.ts /a/\n",
+            "COPY web/ /a/\n",
+            "copy web/*.ts /a/\n",
+            "COPY --chown=1:1 --chmod=0555 ./web/app.ts /a/\n",
+            "COPY README.md \\\n  # why\n  web/app.ts /a/\n",
+            'COPY ["web/app.ts", "/a/"]\n',
+            "ADD web /a/\n",
+            "ARG SOURCE=web\nCOPY ${SOURCE}/app.ts /a/\n",
+            "COPY . /a/\n",
+            "RUN --mount=type=bind,source=web,target=/a cat /a/app.ts\n",
+            "RUN --mount=target=/a cat /a/web/app.ts\n",
+            "RUN cat /tmp/unused-baukit-context/web/app.ts\n",
+            "RUN cat ${BAUKIT_DESTINATION}/web/app.ts\n",
+        ):
+            with self.subTest(line=line):
+                self.add(line)
+                self.assertIn("web/app.ts", self.listed())
+
+    def test_finds_an_included_file_that_no_line_copies(self) -> None:
+        self.write(
+            "backend/crates/domain/src/lib.rs",
+            'pub mod limits;\nconst A: &str = include_str!("../../../../web/app.ts");\n',
+        )
+        self.commit("include a web file")
+        self.assertIn("web/app.ts", self.listed())
+
+    def test_other_stages_and_downloads_read_no_tracked_file(self) -> None:
+        self.add("ADD https://example.invalid/web/app.ts /a/\nCOPY --from=build web/app.ts /a/\n")
+        self.assertNotIn("web/app.ts", self.listed())
+
+    def test_fails_when_it_cannot_tell_what_is_copied(self) -> None:
+        for line, reason in (
+            ("ARG SOURCE\nCOPY ${SOURCE} /a/\n", "SOURCE has no single value"),
+            ("ARG S=a\nENV S=b\nCOPY $S /a/\n", "S has no single value"),
+            ("ARG S=a\nCOPY ${S:-web} /a/\n", "cannot read"),
+            ("ONBUILD COPY web /a/\n", "ONBUILD"),
+            ("COPY web/** /a/\n", "**"),
+        ):
+            with self.subTest(line=line):
+                self.add(line)
+                result = self.run_list()
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn(reason, result.stderr)
 
 
 if __name__ == "__main__":
