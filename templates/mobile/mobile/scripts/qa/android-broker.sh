@@ -37,7 +37,7 @@ given_owner="${BAUKIT_QA_DEVICE_OWNER_PID:-}"
 start_session() {
   [[ -z "$given_owner" ]] || return 0
   mkdir -p "$state_dir"
-  write_session_pids "$$"
+  write_session_pids "command $$"
   (
     trap '' HUP
     close_inherited_fds
@@ -56,7 +56,14 @@ write_session_pids() {
 }
 
 # Arguments: the processes in charge of the emulators. The session ends when none of them is left.
-session_follows() { [[ ! -f "$session_file" ]] || write_session_pids "$@"; }
+session_follows() {
+  [[ -f "$session_file" ]] || return 0
+  renew_session
+  write_session_pids "$@"
+}
+
+# The session does not count as idle until this shell ends or hands over to `session_follows`.
+session_follows_command() { session_follows "command $$"; }
 
 renew_session() { [[ ! -f "$session_file" ]] || touch "$session_file"; }
 

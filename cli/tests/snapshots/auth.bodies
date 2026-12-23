@@ -9750,14 +9750,15 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 2692 mobile/scripts/qa/android-session.py
+=== 2913 mobile/scripts/qa/android-session.py
 """Wait until nobody uses the Android emulators of a start such as `make qa-android` anymore.
 
 Usage: android-session.py SESSION_FILE PIDS_FILE IDLE_SECONDS
 
 SESSION_FILE holds the pid of the session, which owns the device leases and the host lock.
 PIDS_FILE holds the processes in charge of the emulators: the script that starts or stops them, and
-in between the emulators themselves. Removes SESSION_FILE and exits 0 once the user is gone:
+in between the emulators themselves. The word "command" before the script's pid says that it still
+starts or stops them, which is no idle time. Removes SESSION_FILE and exits 0 once the user is gone:
 
 - the terminal of the start closed, or without a terminal, no QA command touched SESSION_FILE for
   IDLE_SECONDS
@@ -9776,6 +9777,7 @@ from pathlib import Path
 SUPERSEDED = 1
 USAGE_ERROR = 2
 ARGUMENTS = 3
+COMMAND = "command"
 POLL_SECONDS = 0.5
 
 
@@ -9805,12 +9807,15 @@ def terminal_shell() -> int | None:
 
 
 def user_gone(session: Session) -> bool:
-    pids = [int(pid) for pid in session.pids.read_text(encoding="utf-8").split()]
+    in_charge = session.pids.read_text(encoding="utf-8").split()
+    pids = [int(pid) for pid in in_charge if pid != COMMAND]
     running = running_processes()
     if pids and running.isdisjoint(pids):
         return True
     if session.terminal_shell is not None:
         return session.terminal_shell not in running
+    if COMMAND in in_charge:
+        return False
     return time.time() - session.file.stat().st_mtime > session.idle_seconds
 
 

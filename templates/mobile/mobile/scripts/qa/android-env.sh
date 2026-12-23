@@ -141,7 +141,7 @@ stop_alone() {
 
 stop_all() {
   local status=0
-  session_follows "$$"
+  session_follows_command
   release_leased_devices || status=$?
   release_warm_pool_devices || status=$?
   stop_android || status=$?
@@ -151,7 +151,7 @@ stop_all() {
 
 stop_emulators() {
   local status=0
-  session_follows "$$"
+  session_follows_command
   release_leased_devices || status=$?
   release_warm_pool_devices || status=$?
   stop_android || status=$?
