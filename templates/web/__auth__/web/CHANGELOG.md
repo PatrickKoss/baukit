@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

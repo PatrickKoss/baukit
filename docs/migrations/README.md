@@ -316,7 +316,8 @@ crates and packages your product uses.
       `fetch`, a request can leave with the token of an account that signed in while the token was read. In
       `authenticated-api.ts` make `sessionSubject` required, pass it on without a condition and return
       `AccountBoundApiRuntime`. In `api.ts` keep the mark on the wrapper:
-      `Object.assign(trackApiAvailability(api.fetch, apiAvailability), { accountBound: api.fetch.accountBound })`.
+      `Object.assign(trackApiAvailability(api.fetch, apiAvailability), { accountBound: api.fetch.accountBound })`. The
+      templates have both changes.
     - If you implement `SuiteTransport` yourself, add `accountBound: true`, and only when its requests really go
       through such a `fetch`.
     - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show no

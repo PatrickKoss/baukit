@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
+
 ### Added
 
 - The sign-in screen says why the provider refused a sign-in, and offers to go on with the signed-in account or to sign out first. It offers "Create account" when the registration is open.
