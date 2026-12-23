@@ -14,7 +14,7 @@ The profile-to-database registry is versioned and stored in Expo SecureStore, ou
 - A 401 or 403 from `/me` closes the local data and erases the entry, also when it comes late. A sign-out, another account, an account deletion and an expired session erase it too.
 - When the server names another profile for the same subject, the app switches to it.
 - An account that was revoked keeps its local data on a device that reaches neither the server nor the sign-in provider. It loses access with the first answer.
-- The web build saves no profile, because `src/auth-storage.ts` refuses the browser.
+- The web build saves no profile, because `src/auth-storage.ts` refuses the browser. When nobody can confirm the remembered account at the start, `useAuth()` has `sessionUnavailable` and no session, and the sign-in screen offers a retry. `src/session-start.ts` asks again by itself. Only an answer of the provider opens local data or ends the account.
 
 ## Checks and cleanup
 

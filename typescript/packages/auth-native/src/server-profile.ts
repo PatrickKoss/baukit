@@ -9,7 +9,7 @@ import { ignoreFailure } from '@baukit/async';
 import { isRecord, parseJson } from '@baukit/type-guards';
 
 import type { SecureStoragePort } from './native-oidc-types.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 
 const UNAUTHORIZED = 401;
 const FORBIDDEN = 403;

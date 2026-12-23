@@ -10,6 +10,7 @@ const sdk = vi.hoisted(() => ({
 
 {% if context.auth_clerk %}vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
+    public readonly loaded = true;
     public session: { getToken: typeof sdk.token } | null = null;
     public constructor(publishableKey: string) {
       sdk.constructed.push(publishableKey);

@@ -45,6 +45,7 @@ vi.mock('@clerk/clerk-js', () => ({
       return () => undefined;
     }
     load = mocks.clerkLoad;
+    loaded = true;
     redirectToSignIn = mocks.clerkSignIn;
     navigate = mocks.clerkNavigate;
     get client() {

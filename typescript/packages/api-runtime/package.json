@@ -42,6 +42,16 @@
       "import": "./dist/authorization-failure.js",
       "default": "./dist/authorization-failure.js"
     },
+    "./clerk-refusal": {
+      "types": "./dist/clerk-refusal.d.ts",
+      "import": "./dist/clerk-refusal.js",
+      "default": "./dist/clerk-refusal.js"
+    },
+    "./oidc-error": {
+      "types": "./dist/oidc-error.d.ts",
+      "import": "./dist/oidc-error.js",
+      "default": "./dist/oidc-error.js"
+    },
     "./backoff": {
       "types": "./dist/backoff.d.ts",
       "import": "./dist/backoff.js",

@@ -8,7 +8,7 @@ import type {
   OidcSession,
   SignInOptions,
 } from './index.js';
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { withProviderDeadline } from './provider-deadline.js';
 
 export interface NormalizedConfig {

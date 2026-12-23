@@ -360,6 +360,23 @@ crates and packages your product uses.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
     - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
       a 409 answer.
+39. Web and mobile apps with sign-in: `@baukit/auth-web` and `@baukit/auth-native` export the same `OidcError`, so
+    keep your imports and delete code that treated the two as different classes. If you wrapped `ClerkWebClient` to
+    translate Clerk's own errors, delete that too: it rejects with an `OidcError`, and `retryable` says whether the
+    account stays. `WorkOsWebClient.handleCallback()` now rejects the same way during an outage instead of resolving
+    `false`. A test that mocks `Clerk` needs `loaded = true` in its fake. A `switch` or a `Record` over
+    `OidcErrorCode` needs the codes of both packages. A test that compares the message of `invalid_token_response`
+    needs `The sign-in service returned an invalid token response.` Web apps with Clerk or WorkOS also take
+    `web/src/session-failure.ts` and `auth-session.ts` from a fresh render, so a page that opens during an outage
+    shows the retry button and no error text.
+40. Mobile apps with sign-in and an Expo web build: when the web build opens without a connection, it keeps the account
+    and offers a retry. Copy `mobile/src/session-start.ts` and `session-unavailable.tsx`, and take `src/auth.ts`,
+    `src/sign-in/port.ts`, `src/sign-in/browser-client.ts`, `app/(auth)/sign-in.tsx`, `app/_layout.tsx` and the text
+    `sessionUnavailable` in `src/settings/copy.ts` from a fresh render.
+    - `initialize()` rejects with `SessionUnconfirmedError` in this case. If your app publishes a session without a
+      token instead, delete that. `useAuth()` then has `sessionUnavailable`, `ready` stays `false`, and no request
+      can take it for a session.
+    - The phone still opens the saved profile. Nothing changes there.
 
 ## Upgrading to 0.51.4
 

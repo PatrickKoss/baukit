@@ -1,6 +1,6 @@
 import { ignoreFailure } from '@baukit/async';
 
-import { OidcError } from './oidc-errors.js';
+import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { withAbort, type Turn } from './session-turns.js';
 
 const LOGOUT_ATTEMPTS = 3;

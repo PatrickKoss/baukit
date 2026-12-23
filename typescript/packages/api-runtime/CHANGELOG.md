@@ -9,6 +9,8 @@
 ### Added
 
 - With `sessionSubject`, `createApiRuntime` and `createApiFetch` return an `AccountBoundFetch`, which has `accountBound: true`. Code that must never send a request with the token of another account can demand it by type. New types `AccountBoundApiRuntime` and `AccountBoundApiRuntimeOptions`.
+- `OidcError`, `safeAuthErrorMessage` and `OidcErrorCode` from `@baukit/api-runtime/oidc-error` are the one error of the sign-in packages. `@baukit/auth-web` and `@baukit/auth-native` export them under the same names. `instanceof OidcError` compares the shape, so it also accepts the error of another installed copy.
+- `isClerkSignedOutError` and `isClerkSessionRefusal` from `@baukit/api-runtime/clerk-refusal` tell whether Clerk itself ended a session. A 401 from a proxy does not count.
 - `authorizationFailureReason(error, description)` and the type `AuthorizationFailureReason` from `@baukit/api-runtime/authorization-failure` say why an OIDC provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `@baukit/auth-web` and `@baukit/auth-native` set it as the `reason` of their `OidcError`.
 - `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
 
