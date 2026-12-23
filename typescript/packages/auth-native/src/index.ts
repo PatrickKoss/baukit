@@ -27,11 +27,7 @@ export {
   type AppearanceState,
 } from './authorization-state.js';
 export type { AuthorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
-export {
-  OidcError,
-  safeAuthErrorMessage,
-  type OidcErrorCode,
-} from '@baukit/api-runtime/oidc-error';
+export * from '@baukit/api-runtime/oidc-error';
 export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
