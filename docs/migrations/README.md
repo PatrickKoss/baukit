@@ -174,6 +174,11 @@ crates and packages your product uses.
       to open, or it is gone after the sign-in and nothing fails. Name none that is a secret, because
       `sessionStorage` holds it until the sign-in ends. Delete `parseAppRoute` if nothing else uses it.
     - If you stored pages of your own with `rememberSignInReturn(storage, route)`, call `signIn(route)` instead.
+20. Products in a suite with a web build: a person who comes back to `/suite/linked` signed out has to connect the app
+    again after the sign-in, because the one-time code no longer goes into `sessionStorage`. Check that your text for
+    `suite_code_invalid` asks for that. Leave `/suite/linked` without an entry in `SIGN_IN_QUERY`. If you list
+    `/suite/authorize`, name `client`, `state`, `code_challenge`, `hint` and `hint_domain`. Code that builds a
+    `SuiteLinkedMachine` itself passes `platform`.
 
 ## Upgrading to 0.51.4
 
