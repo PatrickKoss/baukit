@@ -147,6 +147,27 @@ fn mobile_router_configuration_requires_the_entry_point_and_scheme() -> anyhow::
 }
 
 #[test]
+fn mobile_router_configuration_accepts_an_own_entry_that_loads_the_router() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("mobile"))?;
+    fs::write(
+        root.path().join("mobile/package.json"),
+        "{\"main\": \"./index.ts\"}\n",
+    )?;
+    let entry = root.path().join("mobile/index.ts");
+    for (content, accepted) in [
+        ("import './src/start';\n", false),
+        ("import './src/start';\nimport 'expo-router/entry';\n", true),
+    ] {
+        fs::write(&entry, content)?;
+        let mut failures = Vec::new();
+        validate_mobile_router_configuration(root.path(), &mut Vec::new(), &mut failures)?;
+        assert_eq!(failures.is_empty(), accepted, "{failures:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn pwa_app_directory_prefers_the_web_app_and_falls_back_to_the_expo_web_export() {
     let capabilities = |web, mobile| {
         let mut components = Components::from([Component::Backend, Component::Pwa]);

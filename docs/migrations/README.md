@@ -137,6 +137,25 @@ crates and packages your product uses.
     `scripts/gate.py`. Both need the `scripts/process_runner.py` of step 14, which has the new `running_process`.
     Mobile products: copy `mobile/scripts/qa/android-host-lock.py`. In own scripts whose handler of a stop signal raises,
     start programs with `running_process` and wait with `wait_for_end` instead of `Popen.wait` with a timeout.
+18. Mobile apps with sign-in and a web build from Expo: a link that somebody opens signed out, and the page on which
+    a session expired, now open after the sign-in. After a sign-out the next account starts on the start screen.
+    - Every sign-in provider: copy the new `mobile/src/web-sign-in-return.ts` and
+      `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
+      `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
+      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount(showsScreens)`. In
+      `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` from `web-sign-in-return`. Mock
+      `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
+      `mobile/src/authenticated-layout.test.tsx`, as the template does.
+    - The web build keeps only the path of the page across the sign-in, also of a `returnTo`. The query is gone,
+      because it can hold a one-time code. A page that needs its query has to get it another way. Never put a
+      token into the path of a route in `LINKABLE_ROUTES`, because the path is stored in `sessionStorage`.
+    - OIDC only: the address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
+      that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
+      `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
+      `"main": "./index.ts"` in `mobile/package.json` and add `"index.ts"` to `include` in
+      `mobile/tsconfig.json`. In `mobile/src/auth.ts` take `webRedirectUri()` as `redirectUri` and pass
+      `webSessionEnvironment()` as the second argument of `BrowserSessionClient`. If you have an entry file of
+      your own, import `./src/sign-in/take-web-answer` in it before `expo-router/entry`.
 
 ## Upgrading to 0.51.4
 

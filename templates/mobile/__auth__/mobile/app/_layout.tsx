@@ -15,7 +15,8 @@ import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
 import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
-
+{% if context.pwa and not context.web %}import { useWebSignInReturn } from '../src/web-sign-in-return';
+{% endif %}
 const groupOptions = { headerShown: false };
 
 installNativeErrorHandlers(telemetry);
@@ -34,7 +35,8 @@ function AuthGate() {
   const signedIn = auth.accessToken !== undefined;
   const showsScreens = useAccountGuard(auth.subject) && signedIn;
   useLinkForOneAccount(showsScreens);
-  const persistence = {
+{% if context.pwa and not context.web %}  useWebSignInReturn(showsScreens, auth);
+{% endif %}  const persistence = {
     profileId: profile?.id,
     account: auth.accessToken === undefined ? undefined : unverifiedTokenAccount(auth.accessToken),
     sessionExpiredReason: auth.sessionExpiredReason,

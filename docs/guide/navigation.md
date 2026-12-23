@@ -31,6 +31,15 @@ drops the link when a session ends, and when the user goes to a screen that need
 The link stays in memory only. When Android ends the process during the sign-in, the user signs in again and lands on
 the start screen.
 
+The web build of the mobile app does the same across the page load of the sign-in. It also returns to the page on
+which the session expired. It keeps the path in `sessionStorage` and drops the query, because a query can hold a
+one-time code. Don't put a token into the path of a linkable route. After an expiry nobody knows who signs in
+next, so another account also lands on that page, with its own data.
+
+With OIDC, `mobile/index.ts` is the entry of the web build. It takes the provider's `code` and `state` out of the
+address before Expo Router loads, because the router keeps the address it finds and writes it back into the history.
+Import `expo-router/entry` last there.
+
 Android keeps the link that first started the app and reports it again when it creates the activity anew after the
 process ended. The config plugin `mobile/plugins/with-fresh-start-link.cjs` changes `MainActivity` so that such a start
 opens the start screen, and a link tapped at that moment still opens. The prebuild stops when it finds a `MainActivity`
