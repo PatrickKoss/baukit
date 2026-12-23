@@ -2,6 +2,7 @@ import { Linking, Platform } from 'react-native';
 import { ignoreFailure } from '@baukit/async';
 
 import { appScheme } from './app-scheme';
+import { forgetRoute, readKeptRoute } from './kept-route';
 import { parseAppRoute, type AppRoute } from './routes';
 
 const START_ROUTE = '/';
@@ -11,7 +12,7 @@ type LinkHref = AppRoute | `${AppRoute}?${string}`;
 
 /**
  * A link that opened the app. `missed` says that Expo Router opened the start screen instead,
- * because Android reported the link too late.
+ * because Android reported the link too late or an earlier process received it.
  */
 export interface OpenedLink {
   readonly route: AppRoute;
@@ -82,12 +83,20 @@ function waitingLaterLink(): OpenedLink | null {
   return laterLink?.session === 'none' && laterLink.href === openedLink?.href ? openedLink : null;
 }
 
+/** After a restart the app starts with the answer of the sign-in, and the link is only on the device. */
+async function rememberKeptRoute(): Promise<void> {
+  const asked = changes;
+  const route = await readKeptRoute();
+  if (asked === changes && route !== null) setOpenedLink({ route, href: route, missed: true });
+}
+
 function rememberStart(link: OpenedLink | null): void {
   const used = usedLink(link);
   if (waitingLaterLink() !== null && (link === null || used !== null)) return;
   if (used === null) laterLink = null;
   startLink = used ?? (link === null ? null : { href: link.href, session: 'none' });
   setOpenedLink(used?.session === 'ended' ? null : link);
+  if (openedLink === null) void rememberKeptRoute();
 }
 
 async function rememberLateLink(redirect: Redirect): Promise<void> {
@@ -97,9 +106,9 @@ async function rememberLateLink(redirect: Redirect): Promise<void> {
 }
 
 /**
- * Keeps the link that started the app in memory, without its fragment. On Android
- * `usePathname` says `/` until a screen has rendered, and Expo Router starts with `/` when the link
- * takes longer than 150 ms.
+ * Keeps the link that started the app in memory, without its fragment, or the route that waited for
+ * the sign-in when the system ended the app. On Android `usePathname` says `/` until a screen has
+ * rendered, and Expo Router starts with `/` when the link takes longer than 150 ms.
  * https://github.com/expo/expo/blob/main/packages/expo-router/src/fork/useLinking.native.ts
  */
 export function rememberStartLink(path: string, target: string, redirect: Redirect): void {
@@ -131,6 +140,7 @@ export function getOpenedLink(): OpenedLink | null {
 export function consumeOpenedLink(): void {
   if (openedLink !== null) moveUsedLinks('none', 'running');
   setOpenedLink(null);
+  forgetRoute();
 }
 
 /** Drops the link when a session ends, so that the next account does not open it. */

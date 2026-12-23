@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
   useSegments,
 } from 'expo-router';
 {% endif %}
+import { keepRoute } from './kept-route';
 import {
   consumeOpenedLink,
   dropLinkOfEndedSession,
@@ -49,6 +50,17 @@ function phaseWithSession(phase: Phase, current: string, restoredOn: string | nu
 /** Android reports a missed link late, so it is older than a `returnTo`. */
 function isNewerLink(link: OpenedLink | null, linkBeforeReturnTo: OpenedLink | null): boolean {
   return link !== null && !link.missed && link !== linkBeforeReturnTo;
+}
+
+/** The route that the next sign-in opens. */
+function waitingRoute(
+  requested: AppRoute | null,
+  linkBeforeReturnTo: OpenedLink | null,
+): AppRoute | null {
+  const link = getOpenedLink();
+  const linkRoute = link?.route ?? null;
+  const route = isNewerLink(link, linkBeforeReturnTo) ? linkRoute : (requested ?? linkRoute);
+  return route === START_ROUTE ? null : route;
 }
 
 function startRoute(
@@ -163,6 +175,7 @@ export function useSignInReturn(signedIn: boolean, authReady: boolean): void {
       if (requested !== pending.current) linkBeforeReturnTo.current = getOpenedLink();
       pending.current = requested;
       phase.current = phaseWithoutSession(phase.current, authReady);
+      if (authReady) keepRoute(waitingRoute(requested, linkBeforeReturnTo.current));
       return;
     }
     if (!navigationIsSettled()) return;
