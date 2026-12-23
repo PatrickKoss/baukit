@@ -1,14 +1,46 @@
+import { ignoreFailure } from '@baukit/async';
+import { CodedError } from '@baukit/type-guards';
+
+import { takeSlotTurn } from './idempotency-turns.js';
 import { ApiError, HttpError, type JsonValue } from './index.js';
 
 /** The server rejected the key because its first request is still running. */
 export const IDEMPOTENCY_KEY_IN_PROGRESS_CODE = 'idempotency_key_in_progress' as const;
 
+/** The server already used the key for a different request. */
+export const IDEMPOTENCY_KEY_REUSED_CODE = 'idempotency_key_reused' as const;
+
+/**
+ * Nobody can say any more whether the write with this key happened. A server that still knows the key
+ * and no longer has the result answers with this code. `keyFor` rejects with it when the key is older
+ * than `ttlMs`.
+ */
+export const IDEMPOTENCY_KEY_EXPIRED_CODE = 'idempotency_key_expired' as const;
+
+/**
+ * Whether `error` says that a write may have happened and that its key is of no more use, from the
+ * server or from {@link IdempotencyKeyStore.keyFor}.
+ *
+ * Do not send the write again on your own. The next send gets a new key and applies the effect once
+ * more. Load the server's state or ask the user first.
+ */
+export function isIdempotencyKeyExpired(error: unknown): boolean {
+  return (
+    (error instanceof CodedError || isApiError(error)) &&
+    error.code === IDEMPOTENCY_KEY_EXPIRED_CODE
+  );
+}
+
 /**
  * What the client knows about one mutation attempt.
  *
- * `possibly-committed` means the server may have applied the effect, so a retry must reuse the key.
+ * `not-committed` means this attempt changed nothing. An earlier or parallel attempt with the same key
+ * may still have. `possibly-committed` means the server may have applied the effect. A retry reuses the
+ * key after both. `key-refused` means the server holds the key for a different request or no longer has
+ * its result, so no retry with it can succeed.
  */
-export type MutationAttemptOutcome = 'committed' | 'not-committed' | 'possibly-committed';
+export type MutationAttemptOutcome =
+  'committed' | 'not-committed' | 'possibly-committed' | 'key-refused';
 
 /**
  * Accepts `Value` when it serializes to JSON unchanged, including interfaces that have no index
@@ -55,28 +87,40 @@ export interface IdempotencyKeyStorage {
 
 /** Options for {@link createIdempotencyKeyStore}. */
 export interface IdempotencyKeyStoreOptions {
-  /** How long a key is reused. Keep it below the server's replay retention. */
+  /**
+   * How long a key is reused. The server has to know the key for longer than this plus the slowest
+   * request.
+   */
   readonly ttlMs: number;
   /** Clock seam. Defaults to `Date.now`. */
   readonly now?: () => number;
   /** Key factory. Defaults to `crypto.randomUUID`. */
   readonly keyFactory?: () => string;
-  /** Key storage. Defaults to an in-memory map that a reload clears. */
+  /** Key storage. Without it the store keeps keys in memory, and a reload clears them. */
   readonly storage?: IdempotencyKeyStorage;
   /** Classifies the product's own API errors before the Baukit defaults apply. */
   readonly classifyError?: MutationErrorClassifier;
 }
 
-/** Keeps one key per account, operation, and body until a definite outcome or expiry. */
+/** Keeps one key per account, operation, and body until the effect is committed or the key expires. */
 export interface IdempotencyKeyStore {
   /**
-   * Returns the live key for the intent, or creates one. Calls for the same intent share one key
-   * from the first call until the intent settles, even when storage is slow or drops writes.
+   * Returns the live key for the intent, or creates one. Stores that share a storage return one key
+   * for the same intent, also from several tabs where the browser has Web Locks.
+   *
+   * Rejects once with the code `idempotency_key_expired` when the key passed `ttlMs` and no send with
+   * it is known to have succeeded. The next call starts a new write. See
+   * {@link isIdempotencyKeyExpired}. It rejects also when each send ended with a 4xx, because one send
+   * can hide an earlier try of the fetch whose answer was lost.
    */
   keyFor<Body extends JsonCompatible<Body>>(intent: MutationIntent<Body>): Promise<string>;
-  /** Drops the key after a definite outcome and keeps it while the outcome is uncertain. */
+  /**
+   * Reports how the attempt that carried `key` ended. `committed` and `key-refused` drop the key. The
+   * other outcomes keep it. A newer key of the same intent is never touched.
+   */
   settle<Body extends JsonCompatible<Body>>(
     intent: MutationIntent<Body>,
+    key: string,
     outcome: MutationAttemptOutcome,
   ): Promise<void>;
   /** Classifies a failed send with the product classifier, then {@link classifyMutationError}. */
@@ -92,11 +136,15 @@ const TOO_MANY_REQUESTS = 429;
 
 /**
  * Classifies a mutation response status and, when the caller has it, the error code. The code
- * `idempotency_key_in_progress` is `possibly-committed` whatever the status.
+ * `idempotency_key_in_progress` is `possibly-committed`. `idempotency_key_reused` and
+ * `idempotency_key_expired` are `key-refused`. The status does not matter then.
  */
 export function classifyMutationStatus(status: number, code?: string): MutationAttemptOutcome {
   if (code === IDEMPOTENCY_KEY_IN_PROGRESS_CODE) {
     return 'possibly-committed';
+  }
+  if (code === IDEMPOTENCY_KEY_REUSED_CODE || code === IDEMPOTENCY_KEY_EXPIRED_CODE) {
+    return 'key-refused';
   }
   if (status >= OK_MIN && status <= OK_MAX) {
     return 'committed';
@@ -114,19 +162,38 @@ export function classifyMutationStatus(status: number, code?: string): MutationA
  * Classifies an error thrown by an `@baukit/api-runtime` fetch.
  *
  * Network errors, aborts, and unknown throws are `possibly-committed`, because the request may
- * have reached the server. So is 409 `idempotency_key_in_progress`.
+ * have reached the server. API errors go through {@link classifyMutationStatus} with their code.
  */
 export function classifyMutationError(error: unknown): MutationAttemptOutcome {
-  if (error instanceof ApiError) {
-    if (error.code === IDEMPOTENCY_KEY_IN_PROGRESS_CODE) {
-      return 'possibly-committed';
-    }
-    return classifyMutationStatus(error.status);
+  if (isApiError(error)) {
+    return classifyMutationStatus(error.status, error.code);
   }
   if (error instanceof HttpError) {
     return classifyMutationStatus(error.status);
   }
   return 'possibly-committed';
+}
+
+function isApiError(error: unknown): error is ApiError {
+  return error instanceof ApiError;
+}
+
+interface HeldKey {
+  readonly loading: Promise<StoredIdempotencyKey>;
+  stored?: StoredIdempotencyKey;
+}
+
+function memoryStorage(): IdempotencyKeyStorage {
+  const saved = new Map<string, StoredIdempotencyKey>();
+  return {
+    get: (slot) => saved.get(slot) ?? null,
+    set: (slot, value) => {
+      saved.set(slot, value);
+    },
+    delete: (slot) => {
+      saved.delete(slot);
+    },
+  };
 }
 
 /** Creates a key store. */
@@ -140,44 +207,71 @@ export function createIdempotencyKeyStore(
   const keyFactory = options.keyFactory ?? (() => globalThis.crypto.randomUUID());
   const storage = options.storage ?? memoryStorage();
   const classifyProductError = options.classifyError ?? (() => undefined);
-  const unsettled = new Map<string, Promise<StoredIdempotencyKey>>();
+  const held = new Map<string, HeldKey>();
+  const ended = new Set<string>();
   const isLive = (stored: StoredIdempotencyKey) => now() - stored.createdAtMs < options.ttlMs;
 
-  const loadOrCreate = async (slot: string): Promise<StoredIdempotencyKey> => {
-    const stored = await storage.get(slot);
-    if (stored !== null && isLive(stored)) {
-      return stored;
+  const loadOrCreate = async (
+    slot: string,
+    expired: StoredIdempotencyKey | undefined,
+  ): Promise<StoredIdempotencyKey> => {
+    const stored = expired ?? (await storage.get(slot));
+    if (stored !== null && !ended.has(stored.key)) {
+      if (isLive(stored)) return stored;
+      ended.add(stored.key);
+      throw new CodedError(IDEMPOTENCY_KEY_EXPIRED_CODE);
     }
     const fresh = { key: keyFactory(), createdAtMs: now() };
     await storage.set(slot, fresh);
+    if (stored !== null) ended.delete(stored.key);
     return fresh;
   };
 
-  const reuseOrLoad = async (
+  const load = async (
     slot: string,
-    earlier: Promise<StoredIdempotencyKey> | undefined,
+    expired?: StoredIdempotencyKey,
   ): Promise<StoredIdempotencyKey> => {
-    const held = await earlier?.catch(() => undefined);
-    if (held !== undefined && isLive(held)) {
-      return held;
+    const entry: HeldKey = { loading: takeSlotTurn(slot, () => loadOrCreate(slot, expired)) };
+    held.set(slot, entry);
+    try {
+      entry.stored = await entry.loading;
+      return entry.stored;
+    } catch (error) {
+      if (held.get(slot) === entry) held.delete(slot);
+      throw error;
     }
-    return loadOrCreate(slot);
+  };
+
+  const hold = async (slot: string): Promise<StoredIdempotencyKey> => {
+    const current = held.get(slot);
+    if (current === undefined) return load(slot);
+    if (current.stored !== undefined && !isLive(current.stored)) return load(slot, current.stored);
+    try {
+      return await current.loading;
+    } catch (error) {
+      if (isIdempotencyKeyExpired(error)) throw error;
+      return hold(slot);
+    }
+  };
+
+  const drop = async (slot: string, key: string): Promise<void> => {
+    ended.add(key);
+    await takeSlotTurn(slot, async () => {
+      const stored = await storage.get(slot);
+      if (stored?.key === key) await storage.delete(slot);
+    });
+    ended.delete(key);
   };
 
   return {
     async keyFor(intent) {
-      const slot = intentSlot(intent);
-      const pending = reuseOrLoad(slot, unsettled.get(slot));
-      unsettled.set(slot, pending);
-      return (await pending).key;
+      return (await hold(intentSlot(intent))).key;
     },
-    async settle(intent, outcome) {
+    async settle(intent, key, outcome) {
+      if (outcome === 'not-committed' || outcome === 'possibly-committed') return;
       const slot = intentSlot(intent);
-      unsettled.delete(slot);
-      if (outcome === 'possibly-committed') {
-        return;
-      }
-      await storage.delete(slot);
+      if (held.get(slot)?.stored?.key === key) held.delete(slot);
+      await drop(slot, key);
     },
     classifyError(error) {
       return classifyProductError(error) ?? classifyMutationError(error);
@@ -189,7 +283,8 @@ export function createIdempotencyKeyStore(
  * Sends one keyed mutation and settles its key.
  *
  * `send` receives the key to put in the `Idempotency-Key` header. A throw is classified with the
- * store's `classifyError`, settled, and rethrown.
+ * store's `classifyError`, settled, and rethrown. The caller gets the answer without waiting until
+ * storage deleted the key. A failed deletion goes to the client of `reportIgnoredFailures`.
  */
 export async function sendIdempotentMutation<Result, Body extends JsonCompatible<Body> = JsonValue>(
   store: IdempotencyKeyStore,
@@ -197,14 +292,20 @@ export async function sendIdempotentMutation<Result, Body extends JsonCompatible
   send: (key: string) => Promise<Result>,
 ): Promise<Result> {
   const key = await store.keyFor(intent);
+  const release = (outcome: MutationAttemptOutcome) => {
+    void ignoreFailure(
+      store.settle(intent, key, outcome),
+      'the store never hands out a dropped key again, whether or not storage deletes it',
+    );
+  };
   let result: Result;
   try {
     result = await send(key);
   } catch (error) {
-    await store.settle(intent, store.classifyError(error));
+    release(store.classifyError(error));
     throw error;
   }
-  await store.settle(intent, 'committed');
+  release('committed');
   return result;
 }
 
@@ -242,17 +343,4 @@ function canonicalItem(item: unknown): string {
 
 function intentSlot<Body extends JsonCompatible<Body>>(intent: MutationIntent<Body>): string {
   return canonicalText([intent.account, intent.operation, intent.body]);
-}
-
-function memoryStorage(): IdempotencyKeyStorage {
-  const keys = new Map<string, StoredIdempotencyKey>();
-  return {
-    get: (slot) => keys.get(slot) ?? null,
-    set: (slot, value) => {
-      keys.set(slot, value);
-    },
-    delete: (slot) => {
-      keys.delete(slot);
-    },
-  };
 }

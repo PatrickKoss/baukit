@@ -48,3 +48,10 @@ name = "provider-token-renewal"
 table = "baukit_token_renewals"
 model = "ProviderGrant"
 test = "rust/crates/baukit-integrations/tests/token_renewal/trace.rs#provider_grant_trace_matches_the_model"
+
+[[protocol]]
+name = "idempotency-key-turns"
+functions = ["typescript/packages/api-runtime/src/idempotency-turns.ts#underWebLock"]
+tool = "fast-check"
+reason = "no model has the keys that tabs share; the test runs two tabs in random orders on one slow storage against a server with receipts"
+test = "typescript/packages/api-runtime/src/idempotency.property.test.ts#give each intent one effect and never answer a new intent with an old receipt"

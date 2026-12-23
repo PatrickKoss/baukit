@@ -215,7 +215,7 @@ When it goes from false to true, the cooldown from network failures ends early. 
 
 ## Idempotent mutations
 
-`@baukit/api-runtime/idempotency` keeps one `Idempotency-Key` per account, operation, and body until the outcome is definite or the key expires. The server half is `baukit-http`'s `IdempotencyKeyRule`, and the protocol is [replay-safe mutations](../../../docs/platform/replay-safe-mutations.md).
+`@baukit/api-runtime/idempotency` keeps one `Idempotency-Key` per account, operation, and body until the effect is committed or the key expires. The server half is `baukit-http`'s `IdempotencyKeyRule`, and the protocol is [replay-safe mutations](../../../docs/platform/replay-safe-mutations.md).
 
 ```ts
 import { createApiFetch, IDEMPOTENCY_KEY_HEADER } from '@baukit/api-runtime';
@@ -247,15 +247,22 @@ await sendIdempotentMutation(
 | --------------------------------------------------------------------------------------- | -------------------- | ------- |
 | 2xx                                                                                     | `committed`          | Dropped |
 | Network error, abort, 408, 429, 5xx, 409 `idempotency_key_in_progress`, any other throw | `possibly-committed` | Kept    |
-| Any other 4xx                                                                           | `not-committed`      | Dropped |
+| `idempotency_key_reused`, `idempotency_key_expired`                                     | `key-refused`        | Dropped |
+| Any other 4xx                                                                           | `not-committed`      | Kept    |
 
-A kept key is reused for the same intent until `ttlMs` passes; keep `ttlMs` below the server's replay retention. After that the store mints a new key, so a request never carries a key the server may already have purged. Keys default to `crypto.randomUUID()` and live in memory, so a reload forgets them. Pass `storage`, an `IdempotencyKeyStorage` with `get`, `set`, and `delete` (sync or async), to keep keys in `sessionStorage`, AsyncStorage, or SQLite. Its slot argument is the intent's canonical JSON; store a digest of it when bodies are sensitive.
+A rejection keeps the key, because it says nothing about another send with the same key: a retry can get a 401 while the first send, whose answer was lost, wrote the row. Keeping it costs nothing. A server that stores a receipt only with an effect has none for the rejected send, so the key still runs once.
 
-Calls for the same intent share one key from the first `keyFor` until the intent settles. A double submit therefore sends two requests with one key, and the server replays the first result or answers 409 `idempotency_key_in_progress`, which keeps the key. This holds while storage is still reading and when storage drops writes, as a full `sessionStorage` does. The store does not merge the two requests into one; each caller gets its own response. A lookup that fails does not block the next one.
+A kept key is reused for the same intent until `ttlMs` passes. Keep `ttlMs` plus the slowest request below the time your server remembers a key. After `ttlMs` nobody knows whether the write happened, so the next `keyFor` or `sendIdempotentMutation` rejects once with the code `idempotency_key_expired` and sends nothing. The call after that starts a new write with a new key. `isIdempotencyKeyExpired(error)` recognizes the error, also when a server answers with that code. Load the server's state or ask the user before you send again, and keep the error out of the automatic retries of an outbox.
+
+The error comes also when every send ended with a 4xx, for example when a person sends a rejected form again the next day. The store cannot tell that case apart: `createApiFetch` can repeat a `POST` after a 502, and when the repeat gets a 403, the first try may still have written. After a restart of the app the error can come a second time.
+
+Keys default to `crypto.randomUUID()` and live in memory, so a reload forgets them. Pass `storage`, an `IdempotencyKeyStorage` with `get`, `set`, and `delete` (sync or async), to keep keys in `sessionStorage`, AsyncStorage, or SQLite. Its slot argument is the intent's canonical JSON; store a digest of it when bodies are sensitive.
+
+Calls for the same intent share one key from the first `keyFor` until one of them commits. `settle(intent, key, outcome)` takes the key of the send it reports on, so a late answer never drops the key of a newer intent. A double submit therefore sends two requests with one key, and the server replays the first result or answers 409 `idempotency_key_in_progress`, which keeps the key. This holds while storage is still reading and when storage drops writes, as a full `sessionStorage` does. Stores that share a storage, such as `localStorage` in two tabs, choose the key one after the other under a Web Lock and send the same one. Without Web Locks this holds only inside one JavaScript context, which is the usual case in React Native. After a commit the next intent gets a new key, also while storage is still deleting the old one. The store does not merge the two requests into one; each caller gets its own response. A lookup that fails does not block the next one.
 
 `body` takes any value that JSON carries unchanged, checked against its own type through `JsonCompatible<Body>`. Interfaces without an index signature pass, and so do optional members typed `T | undefined`. A `Date`, a function, or an `unknown` member fails to compile. Members set to `undefined` are left out of the key, as `JSON.stringify` leaves them out of the request.
 
-The Baukit classifier knows `ApiError`, `HttpError`, and `NetworkError`. A product that throws its own API error passes `classifyError` to the store. Return an outcome for the errors the product knows and `undefined` for the rest, which falls through to `classifyMutationError`. `classifyMutationStatus(status, code)` applies the table above, including the in-progress code:
+The Baukit classifier knows `ApiError`, `HttpError`, and `NetworkError`. A product that throws its own API error passes `classifyError` to the store. Return an outcome for the errors the product knows and `undefined` for the rest, which falls through to `classifyMutationError`. `classifyMutationStatus(status, code)` applies the table above, including the codes of the key protocol. A product with its own code for a reused key returns `key-refused` for it, or the store keeps a key that the server will never accept:
 
 ```ts
 const keys = createIdempotencyKeyStore({
