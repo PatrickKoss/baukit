@@ -100,6 +100,14 @@ run, and only after that sends `COMMIT` or `ROLLBACK`.
 - A statement that fails before the callback resolves does not end the
   transaction by itself, because the callback may have caught the error. Await
   every call, so that no failure is lost.
+- Statements of one transaction run one at a time in call order, also when the
+  callback starts them together.
+- SQLite can roll a whole transaction back by itself, for example when the disk
+  is full, and would then store each later statement on its own. After a failed
+  statement the adapter asks the connection whether the transaction is still
+  open. If it is not, the statements that wait and all later ones reject with
+  `storage_closed`, and the transaction rejects with the error of the failed
+  statement, also when the callback caught it.
 - The adapter waits for statements, not for other work. A chain that starts its
   next statement after the callback has settled gets `storage_closed`.
 
@@ -207,8 +215,8 @@ await storage.initialize();
 
 `NodeSqliteDatabase` implements `ExpoSqliteDatabase`, the part of an Expo
 `SQLiteDatabase` that this adapter calls: `databasePath`, `execAsync`,
-`runAsync`, `getFirstAsync`, `getAllAsync`, `withExclusiveTransactionAsync`, and
-`closeAsync`. A product driver typed against those methods accepts it without a
+`runAsync`, `getFirstAsync`, `getAllAsync`, `isInTransactionAsync`,
+`withExclusiveTransactionAsync`, and `closeAsync`. A product driver typed against those methods accepts it without a
 cast. With no argument it opens a new temporary file and deletes it on
 `closeAsync()`. With a path it opens that file and leaves it in place, so a test
 can close and reopen the same database. `:memory:` throws a `TypeError`, because

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- A call on a transaction context that comes from outside the callback, such as an event handler or a timer, no longer runs in a transaction of its own, where its write survived a rollback. When the browser does not accept the call, it rejects with `storage_closed` and stores nothing.
+- A call on the store no longer joins a transaction, or fails, after code awaited one of the transaction's calls.
+
+### Changed
+
+- The context refuses calls as soon as the callback has settled.
+
 ## 0.51.4
 
 ### Patch Changes
