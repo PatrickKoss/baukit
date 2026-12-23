@@ -1,15 +1,34 @@
 // @vitest-environment jsdom
 
+import type * as AuthKit from '@workos-inc/authkit-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkOsWebClient } from './workos.js';
+
+const page = vi.hoisted((): { close: () => void } => ({ close: () => undefined }));
+vi.mock('@workos-inc/authkit-js', async (importOriginal) => {
+  const original = await importOriginal<typeof AuthKit>();
+  return {
+    ...original,
+    createClient: async (...parameters: Parameters<typeof original.createClient>) => {
+      const sdk = await original.createClient(...parameters);
+      page.close = () => {
+        sdk.dispose();
+      };
+      return sdk;
+    },
+  };
+});
 
 const APP = `${window.location.origin}/`;
 const SECOND_MS = 1_000;
 const TOKEN_LIFETIME_S = 300;
 
 function unsignedToken(claims: object): string {
-  return `header.${btoa(JSON.stringify(claims)).replace(/=+$/u, '')}.signature`;
+  const encoded = [{ alg: 'none' }, claims].map((part) =>
+    btoa(JSON.stringify(part)).replace(/=+$/u, ''),
+  );
+  return `${encoded.join('.')}.signature`;
 }
 
 const exchange = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
@@ -33,9 +52,69 @@ beforeEach(() => {
   sessionStorage.setItem('workos:code-verifier', 'verifier');
 });
 afterEach(() => {
+  page.close();
   vi.unstubAllGlobals();
   sessionStorage.clear();
   localStorage.clear();
+});
+
+describe('a sign-in that WorkOS does not finish', () => {
+  const FAILED = { name: 'OidcError', code: 'token_exchange_failed', retryable: false };
+  const REFUSED = () => Promise.resolve(new Response('{"error":"invalid_grant"}', { status: 400 }));
+
+  it.each([
+    ['cannot be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['is down', () => Promise.resolve(new Response('{}', { status: 503 }))],
+    ['refuses the code', REFUSED],
+  ])('is reported when WorkOS %s', async (_why, answer) => {
+    exchange.mockImplementation(answer);
+    open('/?code=one-time');
+    const auth = client();
+
+    await expect(auth.handleCallback()).rejects.toMatchObject(FAILED);
+
+    expect(window.location.href).toBe(APP);
+    expect(auth.hasSession()).toBe(false);
+    await expect(auth.accessToken()).resolves.toBeUndefined();
+  });
+
+  it('is reported after the address was cleaned for the router', async () => {
+    exchange.mockImplementation(REFUSED);
+    open('/?code=one-time');
+    const auth = client();
+    auth.takeCallback();
+
+    await expect(auth.handleCallback()).rejects.toMatchObject(FAILED);
+  });
+
+  it('keeps the account that was signed in before', async () => {
+    localStorage.setItem(
+      'baukit-workos:client_app:account',
+      JSON.stringify({ subject: 'user_alice', signedInAt: Date.now() }),
+    );
+    exchange.mockImplementationOnce(REFUSED);
+    open('/?code=one-time');
+    const auth = client();
+    const reasons: string[] = [];
+    auth.subscribeSessionExpired(({ reason }) => reasons.push(reason));
+
+    await expect(auth.handleCallback()).rejects.toMatchObject(FAILED);
+
+    await expect(auth.accessToken()).resolves.toMatch(/\.signature$/u);
+    expect(auth.account()?.subject).toBe('user_alice');
+    expect(reasons).toEqual([]);
+  });
+
+  it.each([
+    ['a page without a code', '/', true],
+    ['a link with a code this tab did not ask for', '/?code=foreign', false],
+    ['another page with a code', '/items?code=voucher', true],
+  ])('is not reported on %s', async (_what, link, hasStarted) => {
+    if (!hasStarted) sessionStorage.clear();
+    open(link);
+    await expect(client().handleCallback()).resolves.toBe(false);
+    expect(exchange).not.toHaveBeenCalled();
+  });
 });
 
 describe('takeCallback with the AuthKit SDK', () => {

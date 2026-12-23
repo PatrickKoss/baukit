@@ -10,6 +10,21 @@ type AuthKit = Awaited<ReturnType<typeof createClient>>;
 const isRefusal = (cause: unknown) =>
   cause instanceof LoginRequiredError || (cause instanceof RefreshError && !cause.isTransient);
 
+/** AuthKit keeps it from the start of a sign-in to its answer. */
+const CODE_VERIFIER_KEY = 'workos:code-verifier';
+
+/** Whether AuthKit will redeem a code. It does not for a code that this tab did not ask for. */
+function redeemsCode(redirectUri: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const { pathname, search } = window.location;
+  const redirect = new URL(redirectUri).pathname;
+  return (
+    [redirect, `${redirect}/`].includes(pathname) &&
+    new URLSearchParams(search).has('code') &&
+    window.sessionStorage.getItem(CODE_VERIFIER_KEY) !== null
+  );
+}
+
 export interface WorkOsWebConfig {
   readonly clientId: string;
   readonly redirectUri: string;
@@ -22,6 +37,7 @@ export interface WorkOsWebConfig {
  */
 export class WorkOsWebClient extends VendorClient {
   private sdk: AuthKit | undefined;
+  private hasFailedExchange = false;
   private readonly loading = retryableOnce(() => this.createSdk());
 
   public constructor(private readonly config: WorkOsWebConfig) {
@@ -29,9 +45,13 @@ export class WorkOsWebClient extends VendorClient {
   }
 
   private async createSdk(): Promise<AuthKit> {
+    this.hasFailedExchange ||= redeemsCode(this.config.redirectUri);
     this.sdk = await createClient(this.config.clientId, {
       redirectUri: this.config.redirectUri,
       ...(this.config.apiHostname === undefined ? {} : { apiHostname: this.config.apiHostname }),
+      onRedirectCallback: () => {
+        this.hasFailedExchange = false;
+      },
       onRefresh: ({ user }) => {
         this.local.follow(user.id);
       },
@@ -62,10 +82,13 @@ export class WorkOsWebClient extends VendorClient {
 
   /**
    * Rejects with a retryable `refresh_failed` when WorkOS cannot be reached. Resolves `false` when nobody
-   * is signed in.
+   * is signed in. Rejects with `token_exchange_failed` when WorkOS did not finish a sign-in of this tab,
+   * and an account from before stays signed in. AuthKit does not tell whether WorkOS refused the code or
+   * could not be reached.
    */
   public async handleCallback(): Promise<boolean> {
     await this.loaded();
+    if (this.hasFailedExchange) throw new OidcError('token_exchange_failed');
     if (this.isUnconfirmed()) await this.accessToken();
     return this.hasSession();
   }
