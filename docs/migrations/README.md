@@ -287,7 +287,15 @@ crates and packages your product uses.
     - Mobile: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `mobile/src/`, and
       merge `auth.ts` and `app/(auth)/sign-in.tsx`. `signIn` takes the entry as its second argument.
     - With Clerk or WorkOS, or with an Expo web build, also merge the files in `src/sign-in/`.
-    - Copy the texts `createAccount` and `signInRefusal` from both languages of `src/settings/copy.ts`.
+    - Copy the texts `createAccount`, `openingRegistration` and `signInRefusal` from both languages of
+      `src/settings/copy.ts`.
+    - "Create account" on the web, also in an Expo web build, first asks Keycloak with `prompt=none` whether the browser
+      is signed in there. If it is, the app shows the notice above and signs nobody in. If not, it shows "Opening
+      registration…" and then the form. No other sign-in asks. Copy `App.test.tsx`, `sign-in-return.test.tsx`
+      and `sign-in/entry.test.ts` into `web/src/`. A test of
+      your own that expects `prompt=create` in the first request must answer it with `error=login_required` first. A
+      mock of `./auth` whose `hasCallback` returns `true` needs `opensRegistration: () => false`. The native apps open
+      the form at once.
     - Add `SIGN_IN` to `src/product.ts` of each app. If your realm allows registration, set its `openRegistration` to
       `true`, and set `open_registration = true` under `[auth]` in `baukit.toml`. The screens then offer "Create account".
       Keep it `false` with Clerk or WorkOS.
