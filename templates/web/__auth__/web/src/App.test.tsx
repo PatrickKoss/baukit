@@ -463,6 +463,22 @@ it('keeps the account and offers a retry when the session is temporarily unreach
   expect(mocks.session).toHaveBeenCalledTimes(2);
 });
 
+it('offers only a retry when the provider is unreachable at the start of the page', async () => {
+  const outage = new OidcError('refresh_failed', { retryable: true });
+  mocks.handleCallback.mockRejectedValue(outage);
+  mocks.session.mockRejectedValueOnce(outage);
+  mocks.currentUser.mockRejectedValueOnce(outage);
+  renderApp();
+
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  mocks.currentUser.mockResolvedValue({ id: 'back-profile', subject: 'back-subject' });
+  fireEvent.click(retry);
+
+  await screen.findByText(/Signed in as back-subject/u);
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
 it('loads the user again when the first attempt failed', async () => {
   mocks.currentUser.mockRejectedValueOnce(new Error('upstream detail'));
   const queryClient = new QueryClient();

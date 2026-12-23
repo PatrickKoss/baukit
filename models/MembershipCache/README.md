@@ -1,7 +1,8 @@
 # M-08 MembershipCache
 
 Organization membership cached per replica, a hub that removes a member or changes their role, a clock,
-and optional event delivery to each replica. Settles F-39.
+and optional event delivery to each replica. Settles F-39. A second part covers the organization's summary,
+which all replicas read from one shared row.
 
 ## What maps to what
 
@@ -12,6 +13,11 @@ and optional event delivery to each replica. Settles F-39.
 | `StartRead`, `FinishRead` | `hub_member` (an await on the hub), then `members.insert` for a member |
 | `Allows` | current: `is_member` drops the role; fixed: `require_role(Member)` on the returned role |
 | `Remove`, `ChangeRole`, `DeliverEvent` | `organization.membership_changed` and role events; `MembershipEvictionHandler` evicts the member |
+| `orgRev`, `orgSeen` | the hub's revision of the organization, and the newest one an `organization.updated` brought |
+| `row` | the summary in the shared `EntitlementCache`. An expired row (`until = 0`) only holds a revision |
+| `CachedSummary` | `organization_current` with a live row |
+| `StartSummary`, `FinishSummary` | one pull of `HubOrganizationPlans::refresh`: ask the hub, then store and compare the revision |
+| `DeliverOrganization` | `evict_organization`, which calls `EntitlementCache::require_revision` |
 | `Tick` | the clock (fixed design: injectable) |
 
 Fixed design: `evict(org, subject)` on every event, the role returned with membership, and an entry stored
@@ -23,6 +29,8 @@ by `FinishRead` only if no eviction ran on that replica since the hub read start
 - `NoGrantAfterEvent`: once a removal or role event reached the replica, the old grant is gone.
 - `NoGrantAfterRemovalEvent`: the same for removal alone.
 - `BillingNeverGranted`: a Billing-role member never passes `require_role(Member)`.
+- `NoOldSummaryAfterEvent`: once an organization event reached any replica, no request on any replica gets
+  an older revision. Even revisions are suspended, so a suspended organization keeps no feature.
 
 ## Configs
 
@@ -31,9 +39,13 @@ by `FinishRead` only if no eviction ran on that replica since the hub read start
 | `MembershipCache.cfg` | pass |
 | `MembershipCache_current.cfg` | violation of `BillingNeverGranted` |
 | `MembershipCache_evict_current.cfg` | violation of `NoGrantAfterRemovalEvent` |
+| `MembershipCache_organization_fixed.cfg` | pass |
+| `MembershipCache_organization_current.cfg` | violation of `NoOldSummaryAfterEvent`: the event deletes the row |
 | `residual/NaiveEviction.cfg` | violation, not run in CI (see below) |
 
-Replicas r1 and r2, `TTL = 2`, `MaxTime = 4`. Time does not pass while a hub read is in flight.
+Replicas r1 and r2, `TTL = 2`, `MaxTime = 4`. Time does not pass while a membership read is
+in flight. It may pass while a summary is. `Parts` picks the half a config explores. The halves share the
+clock, and an organization event also drops the cached members of the replica, which only takes grants away.
 
 ## Counterexamples on the code before the fix
 
@@ -43,6 +55,10 @@ member, and grants: `is_member` drops the role.
 Eviction: r1 starts a hub read and sees a member. The admin removes the member and the event reaches r1,
 which has no way to evict. The read finishes and caches the member, and every request for the next TTL is
 granted.
+
+Summary: r1 asks for the summary and the hub answers revision 1, active. The hub suspends the organization
+at revision 2, and the event deletes the row. The answer arrives, finds no row to compare with, and is
+stored. Every replica grants the features until the row expires.
 
 ## Design note for the fix
 
@@ -78,11 +94,19 @@ deliveries and the other replica's steps run in between. `model-traces` runs it 
 | `CachedRequest` | `CachedRequest(r)` | `Machine::request` when `membership` returned without a hub read | `replica` | `role` (`member`, `billing` or `none`) |
 | `StartRead` | `StartRead(r)` | `Machine::request` once the hub read started | `replica` | `member`, `role` (the hub's answer) |
 | `FinishRead` | `FinishRead(r)` | `Machine::finish_read` after `membership` returned | `replica` | `role` (`none` unless it stored the entry) |
+| `ChangeOrganization` | `ChangeOrganization` | `Machine::change_organization` after the hub's revision rose | | `rev` |
+| `DeliverOrganization` | `DeliverOrganization(r, rev)` | `Machine::deliver_organization` after the handler returned | `replica`, `rev` | `row` (the stored revision) |
+| `CachedSummary` | `CachedSummary(r)` | `Machine::summary_step` when `organization_current` returned without a pull | `replica` | `rev` |
+| `StartSummary` | `StartSummary(r)` | `Machine::started_summary` once the hub answered | `replica` | `rev` |
+| `FinishSummary` | `FinishSummary(r)` | `Machine::finish_summary` after the answer was stored | `replica` | `rev` (0 when the caller did not get this answer), `row` |
 
 Goldens in `traces/`: `eviction_overtakes_read.ndjson` is a seed where a delivery lands while r1's hub read
 is in flight and `membership` answers `none`. `no_epoch_check_rejected_at_6.ndjson` comes from the same seed
 with the epoch comparison in `HubOrganizationPlans::membership` disabled: the stale read stores its role
 and returns `billing`, which line 6 rejects. That mutation was rejected on 5 of the 12 seeds.
+`held_summary_after_suspension.ndjson` is the counterexample above on the real code, which refuses the late
+answer. `held_summary_after_deleted_row_rejected_at_3.ndjson` is the same schedule with `evict_organization`
+calling `forget`: line 3 leaves no row.
 
 ### Production emission
 
@@ -129,7 +153,8 @@ Known gaps:
 - A delivery that lands between the replica's epoch capture and the hub's answer carries a clock the
   `StartRead` line does not know yet, so the merge may put `DeliverEvent` before `StartRead` and a correct
   run gets rejected. The driver avoids it by holding the read until the hub has answered.
-- Organization updates and seat changes evict too, but the model has no action for them.
+- Seat changes evict a member too, but the model has no action for them.
+- The production emission has no lines for the summary half. Only `membership_trace.rs` logs it.
 - The HTTP `HubOrganizations` client reads the clock from the answer's `tracestate`. A hub that sends none
   gives lines without an order. `scripts/trace-e2e.sh`'s `membership-cache` scenario runs a hub stand-in
   that sends it.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- WorkOS: the app says why a sign-in ended when the person declined or WorkOS refused it, and offers to start over. Before, it only showed the sign-in button again.
+- The deletion of an account also deletes the record of a suite connection that the account started. A sign-out keeps it. Copy the new `web/src/suite-connection.ts`, call `eraseSuiteConnection(subject)` in the `erase` hook of `web/src/local-data.ts`, and pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`.
+- Clerk and WorkOS: a page that opens while the provider cannot be reached keeps the account and shows a retry button. Before, it showed the sign-in.
+
 ### Changed
 
 - "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `sign-in/port.ts` has the new method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de).

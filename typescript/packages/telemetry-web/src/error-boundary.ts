@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 import type { TelemetryClient } from './client.js';
+import { sendReport } from './send-report.js';
 
 export interface TelemetryErrorBoundaryProps {
   readonly client: Pick<TelemetryClient, 'captureError'>;
@@ -27,7 +28,9 @@ export class TelemetryErrorBoundary extends Component<
   }
 
   override componentDidCatch(error: unknown, _info: ErrorInfo): void {
-    void this.props.client.captureError(error, { componentName: this.props.component ?? 'root' });
+    void sendReport(() =>
+      this.props.client.captureError(error, { componentName: this.props.component ?? 'root' }),
+    );
   }
 
   readonly reset = (): void => {

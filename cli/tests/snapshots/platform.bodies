@@ -5397,7 +5397,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 2852 backend/tests/snapshots/integration__config_loader__effective_changes.snap
+=== 2762 backend/tests/snapshots/integration__config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -5481,7 +5481,7 @@ Empty sections change the same as in local, except:
 + database.idle_in_transaction_session_timeout = 60s
 + database.max_lifetime = 1800s
 + database.idle_timeout = 600s
-+ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
++ refuses to start: database.url: must be set outside local
 
 # production, compared with local
 
@@ -5507,7 +5507,7 @@ Empty sections change the same as in local, except:
 + database.idle_in_transaction_session_timeout = 60s
 + database.max_lifetime = 1800s
 + database.idle_timeout = 600s
-+ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
++ refuses to start: database.url: must be set outside local
 
 === 3701 backend/tests/subject_erasure.rs
 //! Seeds one account in every table the data inventory erases, deletes the account, and searches
@@ -12022,7 +12022,7 @@ export default webApp({
   </body>
 </html>
 
-=== 490 web/knip.json
+=== 542 web/knip.json
 {
   "include": [
     "files",
@@ -12036,7 +12036,13 @@ export default webApp({
   ],
   "rules": { "cycles": "error" },
   "ignoreExportsUsedInFile": true,
-  "entry": ["src/main.tsx!", "vite.config.ts!", "csp/check-build.ts!", "scripts/*.mjs!"],
+  "entry": [
+    "src/main.tsx!",
+    "vite.config.ts!",
+    "csp/check-build.ts!",
+    "scripts/*.mjs!",
+    "src/suite-connection.ts!"
+  ],
   "project": [
     "{src,csp}/**/*.{ts,tsx}!",
     "scripts/**/*.mjs!",
@@ -12082,7 +12088,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2598 web/package.json
+=== 2724 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -12118,6 +12124,9 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/type-guards": "0.51.4",
     "@baukit/flags-core": "0.51.4",
     "@baukit/async": "0.51.4",
+    "@baukit/integrations-client": "0.51.4",
+    "@baukit/localization-core": "0.51.4",
+    "@baukit/suite-client": "0.51.4",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
@@ -14307,7 +14316,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 2247 web/src/local-data.ts
+=== 2318 web/src/local-data.ts
 import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
@@ -14326,6 +14335,7 @@ import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
 import { profileErasureMarker } from './erasure-marker';
+import { eraseSuiteConnection } from './suite-connection';
 
 const registry = new WebStorageScopedPersistenceRegistryStore(
   () => localStorage,
@@ -14356,7 +14366,7 @@ export function useAuthenticatedLocalData(
         erase: ({ subject }) => {
           accountConsent.forget(subject);
           queryClient.clear();
-          return Promise.resolve();
+          return eraseSuiteConnection(subject);
         },
         resetUserScopedState: () => {
           queryClient.clear();
@@ -14934,11 +14944,16 @@ describe('sessionFailure', () => {
   });
 });
 
-=== 501 web/src/session-failure.ts
+=== 736 web/src/session-failure.ts
 import { OidcError, safeAuthErrorMessage } from '@baukit/auth-web';
 
 export type SessionFailure =
   { readonly kind: 'retry' } | { readonly kind: 'error'; readonly message: string };
+
+/** The page still names an account, and loading its session offers the retry. */
+export function isSessionOutage(cause: unknown): boolean {
+  return cause instanceof OidcError && cause.code === 'refresh_failed' && cause.retryable;
+}
 
 /** A retryable sign-in error keeps the account and offers a retry; anything else is shown. */
 export function sessionFailure(cause: unknown): SessionFailure {
@@ -15580,7 +15595,7 @@ export interface SignInPort {
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 2906 web/src/sign-in/provider-client.ts
+=== 2951 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
@@ -15604,7 +15619,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
-  /** The vendor SDKs take only `onSignedOut`. */
+  /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
   logout(options?: LogoutOptions): Promise<boolean>;
   clearSession(options?: ClearSessionOptions): void;
 }
@@ -15894,6 +15909,38 @@ describe('navigation inset motion', () => {
     }
   });
 });
+
+=== 951 web/src/suite-connection.ts
+import {
+  createSuiteOAuthStorage,
+  deleteSuiteOAuthRecord,
+  type SuiteKeyValuePort,
+} from '@baukit/suite-client/oauth-storage';
+
+import { PRODUCT_NAME } from './product';
+
+const tabStorage: SuiteKeyValuePort = {
+  get: (key) => Promise.resolve(sessionStorage.getItem(key)),
+  set: (key, value) => {
+    sessionStorage.setItem(key, value);
+    return Promise.resolve();
+  },
+  delete: (key) => {
+    sessionStorage.removeItem(key);
+    return Promise.resolve();
+  },
+};
+
+/** The `storage` of `createSuiteRuntime`. The local erasure deletes what it holds for this profile. */
+export function suiteConnectionStorage(
+  profileId: string,
+): ReturnType<typeof createSuiteOAuthStorage> {
+  return createSuiteOAuthStorage(tabStorage, { product: PRODUCT_NAME, subject: profileId });
+}
+
+export function eraseSuiteConnection(profileId: string): Promise<void> {
+  return deleteSuiteOAuthRecord(tabStorage, { product: PRODUCT_NAME, subject: profileId });
+}
 
 === 2708 web/src/telemetry.test.tsx
 // @vitest-environment jsdom

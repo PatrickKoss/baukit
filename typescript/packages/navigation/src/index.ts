@@ -7,6 +7,7 @@ export {
   type RouteGuardOptions,
   type RouteOf,
   type RouteQuery,
+  type RouteStorage,
 } from './route-guard.js';
 export * from './route-state.js';
 export { startScrollHistory } from './scroll-history.js';

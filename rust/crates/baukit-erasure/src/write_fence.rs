@@ -28,6 +28,12 @@ impl WriteFence {
             authenticated_at,
         }
     }
+
+    async fn try_begin(&self) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {
+        self.store
+            .try_begin_guarded_write(&self.subject, self.authenticated_at)
+            .await
+    }
 }
 
 #[derive(Clone)]
@@ -100,12 +106,23 @@ pub async fn try_begin_fenced_write(
     pool: &PgPool,
 ) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {
     match CURRENT_SCOPE.try_with(|scope| scope.fence.clone()) {
-        Ok(fence) => {
-            fence
-                .store
-                .try_begin_guarded_write(&fence.subject, fence.authenticated_at)
-                .await
-        }
+        Ok(fence) => fence.try_begin().await,
         Err(_) => Ok(Some(pool.begin().await?)),
+    }
+}
+
+/// [`try_begin_fenced_write`] that uses `fallback` outside [`with_write_fence`], for a write whose
+/// subject is known without a session. With no login time, `fallback` refuses every subject that an
+/// erasure ever fenced.
+///
+/// # Errors
+///
+/// As [`begin_fenced_write`].
+pub async fn try_begin_fenced_write_or(
+    fallback: &WriteFence,
+) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {
+    match CURRENT_SCOPE.try_with(|scope| scope.fence.clone()) {
+        Ok(fence) => fence.try_begin().await,
+        Err(_) => fallback.try_begin().await,
     }
 }

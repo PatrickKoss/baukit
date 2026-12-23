@@ -3872,7 +3872,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 2415 backend/tests/snapshots/integration__config_loader__effective_changes.snap
+=== 2325 backend/tests/snapshots/integration__config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -3940,7 +3940,7 @@ Empty sections change the same as in local, except:
 + database.idle_in_transaction_session_timeout = 60s
 + database.max_lifetime = 1800s
 + database.idle_timeout = 600s
-+ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
++ refuses to start: database.url: must be set outside local
 
 # production, compared with local
 
@@ -3966,7 +3966,7 @@ Empty sections change the same as in local, except:
 + database.idle_in_transaction_session_timeout = 60s
 + database.max_lifetime = 1800s
 + database.idle_timeout = 600s
-+ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
++ refuses to start: database.url: must be set outside local
 
 === 1537 backend/tests/snapshots/integration__config_loader__effective_settings.snap
 ---
@@ -4388,7 +4388,7 @@ runbooks = "docs/runbooks"
 #[patterns.adapter-crates]
 #shop-bank-client = "Signs each request with the time, as the bank asks."
 
-=== 1862 baukit.toml
+=== 1999 baukit.toml
 schema_version = 1
 template_version = "0.51.4"
 
@@ -4406,6 +4406,7 @@ docs_policy = "enforce"
 android_emulator_port = 5644
 android_emulators = 2
 shared = []
+affected_replaces = ["mobile/.maestro/**"]
 
 [quality.gate_budget_minutes]
 full = 10
@@ -4436,7 +4437,9 @@ never = ["secret-scan", "osv", "cargo-deny", "migrations", "ts-duplicates"]
 "deploy/**" = ["deploy-values", "deploy-config"]
 "docs/**" = []
 "mobile/**" = ["mobile"]
-"mobile/.maestro/**" = ["mobile", "android-build", "android-e2e"]
+"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]
+"mobile/.maestro/navigation-back*" = ["mobile"]
+"mobile/.maestro/screens*" = ["mobile"]
 "web/e2e/**" = ["web-e2e"]
 "web/index.html" = ["web"]
 "web/public/**" = ["web"]
@@ -6410,7 +6413,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3424 mobile/package.json
+=== 3461 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -6458,6 +6461,7 @@ export default config;
     "expo-crypto": "57.0.4",
     "expo-linking": "57.0.14",
     "expo-localization": "57.0.2",
+    "expo-navigation-bar": "57.0.3",
     "expo-network": "57.0.3",
     "expo-router": "57.0.31",
     "expo-sqlite": "57.0.5",
@@ -8461,7 +8465,7 @@ test("the variant badge layers a dot over the product's own launcher icon", () =
   assert.match(icon, /<shape android:shape="oval">/u);
 });
 
-=== 927 mobile/src/accessibility.test.ts
+=== 973 mobile/src/accessibility.test.ts
 import { announce } from '@baukit/a11y-core';
 import { AccessibilityInfo, Platform } from 'react-native';
 
@@ -8487,13 +8491,15 @@ describe('announcements through @baukit/a11y-core', () => {
     'speaks a meaningful update on %s and drops a blank one',
     (platform) => {
       usePlatform(platform);
-      const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+      const spoken = jest
+        .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+        .mockImplementation();
 
       announce('Saved');
       announce('   ');
 
       expect(spoken).toHaveBeenCalledTimes(1);
-      expect(spoken).toHaveBeenCalledWith('Saved');
+      expect(spoken).toHaveBeenCalledWith('Saved', { queue: true });
     },
   );
 });
@@ -9043,7 +9049,7 @@ it('keeps the shown preferences and reports the error when the read fails', asyn
   expect(telemetry.captureError).toHaveBeenCalledWith(failure);
 });
 
-=== 3077 mobile/src/app-status.test.tsx
+=== 3119 mobile/src/app-status.test.tsx
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { AccessibilityInfo, Text } from 'react-native';
@@ -9070,7 +9076,9 @@ afterEach(() => {
 
 describe('ApiUnavailableBanner', () => {
   it('shows and announces the retry time, then disappears', async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation();
     const store = createApiAvailabilityStore();
     await render(<ApiUnavailableBanner store={store} />);
     expect(screen.queryByText(/unavailable/u)).toBeNull();
@@ -9080,7 +9088,7 @@ describe('ApiUnavailableBanner', () => {
     });
     const message = `The service is unavailable. Retrying at ${formatRetryTime(RETRY_AT, 'en')}.`;
     expect(screen.getByText(message)).toBeOnTheScreen();
-    expect(spoken).toHaveBeenCalledWith(message);
+    expect(spoken).toHaveBeenCalledWith(message, { queue: true });
 
     await act(() => {
       store.markAvailable();
@@ -9919,8 +9927,33 @@ const styles = StyleSheet.create({
   marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
 });
 
-=== 1717 mobile/src/screen-styles.ts
+=== 717 mobile/src/screen-styles.test.ts
+import { PixelRatio, Platform } from 'react-native';
+
+import { productScreenStyles } from './screen-styles';
+import { createTheme } from './theme';
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+it.each([
+  { os: 'android', fontScale: 1, lineHeight: 21 },
+  { os: 'android', fontScale: 1.5, lineHeight: undefined },
+  { os: 'ios', fontScale: 1.5, lineHeight: 21 },
+] as const)(
+  'gives muted text on $os at font scale $fontScale the line height $lineHeight',
+  ({ os, fontScale, lineHeight }) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(fontScale);
+
+    expect(productScreenStyles(createTheme('light')).muted.lineHeight).toBe(lineHeight);
+  },
+);
+
+=== 1928 mobile/src/screen-styles.ts
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
+import { lineHeightStyle } from '@baukit/navigation/native';
 
 import type { AppTheme } from './theme';
 
@@ -9928,6 +9961,12 @@ type ProductScreenStyles = Record<'safeArea' | 'page' | 'card', ViewStyle> &
   Record<'eyebrow' | 'title' | 'subtitle' | 'sectionTitle' | 'error' | 'muted', TextStyle>;
 type TitledScreenStyles = Record<'screen' | 'page', ViewStyle> &
   Record<'title' | 'text', TextStyle>;
+
+const MUTED_LINE_HEIGHT = 21;
+
+export function mutedTextStyle(theme: AppTheme): TextStyle {
+  return { color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
+}
 
 /** The styles of a screen that opens with the product name, and of its cards. */
 export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
@@ -9945,7 +9984,7 @@ export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
     },
     sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
     error: { color: theme.color.error },
-    muted: { color: theme.color.muted, lineHeight: 21 },
+    muted: mutedTextStyle(theme),
   });
 }
 
@@ -10003,7 +10042,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 2330 mobile/src/settings/analytics-choice.tsx
+=== 2358 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -10011,6 +10050,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../action-button';
 import { useAnalyticsConsent } from '../app-shell';
+import { mutedTextStyle } from '../screen-styles';
 import { useTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
@@ -10028,7 +10068,7 @@ export function AnalyticsChoice(): ReactElement {
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
   const deviceSaveFailed = onDevice && notice === 'not_saved';
-  const text = { color: theme.color.muted, lineHeight: 21 };
+  const text = mutedTextStyle(theme);
   return (
     <View style={styles.content}>
       <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
@@ -10511,6 +10551,135 @@ it('matches the React Native runtime, which has no BroadcastChannel', () => {
 // React Native has no BroadcastChannel. Node's is ref'd once it has a listener, and
 // @clerk/clerk-js opens one at import, so an in-band Jest run would never exit.
 Reflect.deleteProperty(globalThis, 'BroadcastChannel');
+
+=== 4063 mobile/src/theme-provider.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+import { NavigationBar } from 'expo-navigation-bar';
+import { Appearance, Platform, Text } from 'react-native';
+
+import type { ThemePreference } from './app-preferences';
+import { defaultAppearance } from './settings/appearance';
+import { AppThemeProvider, useTheme } from './theme';
+
+jest.unmock('react-native/Libraries/Utilities/useColorScheme');
+
+type Look = 'light' | 'dark';
+
+function nativeLook(device: Look) {
+  const listeners = new Set<() => void>();
+  const native = { device, forced: undefined as Look | undefined };
+  const shown = (): Look => native.forced ?? native.device;
+  const changed = (): void => {
+    for (const listener of listeners) listener();
+  };
+  jest.spyOn(Appearance, 'getColorScheme').mockImplementation(shown);
+  jest.spyOn(Appearance, 'addChangeListener').mockImplementation((listener) => {
+    const notify = (): void => {
+      listener({ colorScheme: shown() });
+    };
+    listeners.add(notify);
+    return { remove: () => listeners.delete(notify) };
+  });
+  const setColorScheme = jest.spyOn(Appearance, 'setColorScheme').mockImplementation((scheme) => {
+    native.forced = scheme === 'unspecified' ? undefined : scheme;
+    changed();
+  });
+  return {
+    shown,
+    setColorScheme,
+    changeDevice: (look: Look): void => {
+      native.device = look;
+      changed();
+    },
+  };
+}
+
+function ShownLook() {
+  return <Text testID="app-look">{useTheme().resolvedScheme}</Text>;
+}
+
+function app(mode: ThemePreference) {
+  const appearance = { ...defaultAppearance, mode };
+  return (
+    <AppThemeProvider appearance={appearance} persistAppearance={() => Promise.resolve()}>
+      <ShownLook />
+    </AppThemeProvider>
+  );
+}
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('AppThemeProvider', () => {
+  it.each([
+    ['light', 'dark'],
+    ['dark', 'light'],
+    ['dark', 'dark'],
+    ['light', 'light'],
+  ] as const)('gives native views the look of the app: device %s, app %s', async (device, mode) => {
+    const native = nativeLook(device);
+
+    await render(app(mode));
+
+    expect(native.shown()).toBe(mode);
+    expect(screen.getByTestId('app-look')).toHaveTextContent(mode);
+  });
+
+  it('follows the device again after a look of its own', async () => {
+    const native = nativeLook('light');
+    const view = await render(app('dark'));
+
+    await view.rerender(app('system'));
+    expect(native.shown()).toBe('light');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+
+    await act(() => {
+      native.changeDevice('dark');
+    });
+    expect(native.shown()).toBe('dark');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
+  });
+
+  it('keeps its own look when the device changes', async () => {
+    const native = nativeLook('light');
+    const view = await render(app('light'));
+
+    await act(() => {
+      native.changeDevice('dark');
+    });
+    expect(native.shown()).toBe('light');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+
+    await view.rerender(app('system'));
+    expect(native.shown()).toBe('dark');
+    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
+  });
+
+  it('keeps the buttons of the Android navigation bar readable', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle').mockImplementation(() => undefined);
+    nativeLook('light');
+
+    const view = await render(app('dark'));
+    expect(buttons).toHaveBeenLastCalledWith('light');
+
+    await view.rerender(app('system'));
+    expect(buttons).toHaveBeenLastCalledWith('dark');
+  });
+
+  it('sets no native look on the web', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    const native = nativeLook('dark');
+    const buttons = jest.spyOn(NavigationBar, 'setStyle');
+
+    await render(app('light'));
+
+    expect(buttons).not.toHaveBeenCalled();
+    expect(native.setColorScheme).not.toHaveBeenCalled();
+    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
+  });
+});
 
 === 2683 mobile/src/theme.test.ts
 import { checkAccentPresets, checkContrast, validateTokens } from '@baukit/ui-tokens';
@@ -11345,6 +11514,88 @@ case "${1:-}" in
     ;;
 esac
 exec docker "$@"
+
+=== 3409 scripts/gate_images.py
+"""What the step `images` reads, for its key in the result cache.
+
+`scripts/backend-image-inputs.py --list` prints the files the image build and its smoke test read.
+The step keeps the whole tracked tree as its inputs when that script is missing or cannot tell. It
+also does when a script of the product replaces `step_images` or the Dockerfile copies a path that
+git does not track, because nothing here knows what that step reads or what the path is made from.
+`[quality.cache] image_inputs` names those files, and then they count together with the list.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import sys
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
+
+from gate_results import BASE_VARIABLE, SCOPE_VARIABLES, StepReads, cache_settings
+from process_runner import run_process
+
+IMAGES_STEP = "images"
+LIST_SCRIPT = "scripts/backend-image-inputs.py"
+UNTRACKED_COPY_EXIT = 3
+STEP_SCOPE = frozenset({"BAUKIT_GATE_MODE", BASE_VARIABLE})
+STEP_NAME = re.compile(r"\bstep_images\b")
+
+Matches = Callable[[str, str], bool]
+
+
+def own_step(tracked: Iterable[str], gate_script: str) -> str | None:
+    """The shell script beside the gate script that names `step_images`."""
+    gate_files = {Path(word).as_posix() for word in shlex.split(gate_script)}
+    for path in sorted(tracked):
+        if not path.endswith(".sh") or path in gate_files or not Path(path).is_file():
+            continue
+        if STEP_NAME.search(Path(path).read_text(encoding="utf-8", errors="replace")):
+            return path
+    return None
+
+
+def listed_files(origins_named: bool) -> tuple[frozenset[str], str | None]:
+    """The files the script lists, or why its list is not enough."""
+    if not Path(LIST_SCRIPT).is_file():
+        return frozenset(), f"{LIST_SCRIPT} is missing"
+    result = run_process(
+        [sys.executable, LIST_SCRIPT, "--list"], capture_output=True, text=True, check=False
+    )
+    files = frozenset(result.stdout.splitlines())
+    reason = (result.stderr.strip().splitlines() or ["it printed nothing"])[-1]
+    if result.returncode == UNTRACKED_COPY_EXIT and files:
+        if origins_named:
+            return files, None
+        return frozenset(), f"{reason}, and quality.cache.image_inputs is not set"
+    if result.returncode != 0 or not files:
+        return frozenset(), f"{LIST_SCRIPT} --list failed: {reason}"
+    return files, None
+
+
+def image_reads(
+    steps: Iterable[str],
+    tracked: Iterable[str],
+    *,
+    settings: dict,
+    script: str,
+    matches: Matches,
+) -> tuple[Mapping[str, StepReads], list[str]]:
+    """The reads of `images`, or no entry and the reason why the whole tree counts."""
+    if IMAGES_STEP not in set(steps):
+        return {}, []
+    tracked = list(tracked)
+    own = own_step(tracked, script)
+    globs = cache_settings(settings).get("image_inputs")
+    files, problem = listed_files(origins_named=globs is not None)
+    if problem is None and own is not None and globs is None:
+        problem = f"{own} replaces step_images and quality.cache.image_inputs is not set"
+    if problem is not None:
+        return {}, [f"cache: {IMAGES_STEP} counts every tracked file as its input, {problem}"]
+    extra = {path for path in tracked if any(matches(glob, path) for glob in globs or [])}
+    scope = STEP_SCOPE if own is None else SCOPE_VARIABLES
+    return {IMAGES_STEP: StepReads(files | extra, scope)}, []
 
 === 2224 scripts/gitops-git.sh
 # shellcheck shell=bash
@@ -12443,7 +12694,7 @@ class NoteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 3090 scripts/test-inventory.toml
+=== 3278 scripts/test-inventory.toml
 # The template owns this file. Put entries of your own into scripts/test-inventory.local.toml.
 gate = ["scripts/quality-gate.sh", "scripts/quality-gate.local.sh"]
 
@@ -12548,6 +12799,10 @@ evidence = ["--dir mobile run test:scripts", { file = "mobile/package.json", tex
 step = "mobile-unit"
 files = ["mobile/scripts/qa/test_android.py"]
 evidence = ["count tests {path}"]
+
+[[not_read]]
+files = ["mobile/scripts/back-flow.test.mjs", "mobile/scripts/qa/test_android.py"]
+reason = "they write flows of their own into a temporary folder and run the scripts there"
 
 === 1763 scripts/with-loopback-network.sh
 #!/bin/sh

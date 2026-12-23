@@ -70,8 +70,8 @@ opted into:
 - `check_job_store_conformance` (feature `job-conformance`): a `JobStore` claims in order, honors
   idempotency keys, expires leases, retries, cancels, heartbeats and enforces per-key limits.
 - `check_entitlement_cache_conformance` (feature `platform-conformance`): an `EntitlementCache` lets a
-  hub answer replace the free row its pull began with at any revision, and no late answer replaces
-  a newer row.
+  hub answer replace the free row its pull began with at any revision, no late answer replaces a newer
+  row, and a free and a paid answer that nobody can order make the next read ask the hub again.
 
 ## Fakes held equal to the adapters
 

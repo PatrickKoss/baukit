@@ -1,3 +1,5 @@
+import { ignoreFailure } from '@baukit/async';
+
 export interface OAuthInFlightSession {
   readonly stateNonce: string;
   readonly returnUrl: string;
@@ -60,7 +62,11 @@ export type OAuthSessionOutcome =
       readonly type: 'success';
       readonly callbackParams: Readonly<Record<string, string>>;
     }
-  | { readonly type: 'cancelled' }
+  | {
+      readonly type: 'cancelled';
+      /** The `signal` ended the attempt before the sign-in opened, so the user cancelled nothing. */
+      readonly dropped?: true;
+    }
   | { readonly type: 'timed_out' }
   | { readonly type: 'invalid_return' }
   | { readonly type: 'storage_mismatch' };
@@ -85,11 +91,19 @@ export interface OAuthAuthorizationRequest {
     readonly stateNonce: string;
     readonly returnUrl: string;
   }) => Promise<string>;
+  /**
+   * Drops the attempt while it is prepared, for example when the user leaves the screen. No sign-in
+   * opens, and the attempt deletes its own record. A record that the storage cannot delete stays until
+   * its time limit. The signal has no effect once the sign-in opened, because opening it can take the
+   * focus from the screen.
+   */
+  readonly signal?: AbortSignal;
 }
 
 const DEFAULT_PLACEHOLDER_URL = 'about:blank';
 const DEFAULT_WINDOW_NAME = 'baukit-integration-oauth';
 const TIMED_OUT = Symbol('timed_out');
+const DROPPED: OAuthSessionOutcome = Object.freeze({ type: 'cancelled', dropped: true });
 
 interface OAuthAttempt {
   readonly stateNonce: string;
@@ -98,6 +112,8 @@ interface OAuthAttempt {
 
 export class OAuthSessionCoordinator {
   readonly #options: OAuthSessionCoordinatorOptions;
+  #newestRecord: string | undefined;
+  #deletion: Promise<void> = Promise.resolve();
 
   public constructor(options: OAuthSessionCoordinatorOptions) {
     if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
@@ -108,6 +124,7 @@ export class OAuthSessionCoordinator {
 
   public async authorize(request: OAuthAuthorizationRequest): Promise<OAuthSessionOutcome> {
     if (!this.#options.validateReturnUrl(request.returnUrl)) return { type: 'invalid_return' };
+    if (isDropped(request)) return DROPPED;
 
     const stateNonce = this.#options.createStateNonce();
     if (stateNonce.length === 0) throw new TypeError('OAuth state nonce must not be empty.');
@@ -136,7 +153,7 @@ export class OAuthSessionCoordinator {
   public async discardStaleSession(): Promise<boolean> {
     const stored = await this.#options.storage.load();
     if (stored === null || !this.isStale(stored)) return false;
-    await this.#options.storage.clear();
+    await this.clearRecord(stored.stateNonce);
     return true;
   }
 
@@ -156,22 +173,20 @@ export class OAuthSessionCoordinator {
     popup: BrowserPopupSession | null,
   ): Promise<OAuthSessionOutcome> {
     const { stateNonce } = attempt;
-    await this.discardStaleSession();
-    if (attempt.hasTimedOut()) return { type: 'timed_out' };
-    await this.#options.storage.save({
-      stateNonce,
-      returnUrl: request.returnUrl,
-      createdAt: this.#options.clock.now(),
-    });
-    if (attempt.hasTimedOut()) {
-      await this.clearIfCurrent(stateNonce);
-      return { type: 'timed_out' };
+    let authorizationUrl: string | undefined;
+    try {
+      authorizationUrl = await this.prepareAuthorization(request, attempt);
+    } catch (error) {
+      if (!isDropped(request) && !attempt.hasTimedOut()) {
+        await this.abandon(stateNonce, popup);
+        throw error;
+      }
     }
-    const authorizationUrl = await request.createAuthorizationUrl({
-      stateNonce,
-      returnUrl: request.returnUrl,
-    });
     if (attempt.hasTimedOut()) return { type: 'timed_out' };
+    if (authorizationUrl === undefined || isDropped(request)) {
+      await this.abandon(stateNonce, popup);
+      return DROPPED;
+    }
 
     const sessionResult = await this.openSignIn(request, authorizationUrl, popup);
     if (sessionResult.type === 'cancelled') {
@@ -179,6 +194,37 @@ export class OAuthSessionCoordinator {
       return { type: 'cancelled' };
     }
     return this.completeReturn(sessionResult.returnUrl, stateNonce);
+  }
+
+  private async abandon(stateNonce: string, popup: BrowserPopupSession | null): Promise<void> {
+    popup?.close();
+    await ignoreFailure(this.clearIfCurrent(stateNonce), 'the record ends at its time limit');
+  }
+
+  /** Returns `undefined` when the attempt ended before it had a URL. */
+  private async prepareAuthorization(
+    request: OAuthAuthorizationRequest,
+    attempt: OAuthAttempt,
+  ): Promise<string | undefined> {
+    const { stateNonce } = attempt;
+    await this.discardStaleSession();
+    if (attempt.hasTimedOut() || isDropped(request)) return undefined;
+    this.#newestRecord = stateNonce;
+    await this.#deletion;
+    await this.#options.storage.save({
+      stateNonce,
+      returnUrl: request.returnUrl,
+      createdAt: this.#options.clock.now(),
+    });
+    if (attempt.hasTimedOut()) {
+      await this.clearIfCurrent(stateNonce);
+      return undefined;
+    }
+    if (isDropped(request)) return undefined;
+    return await untilDropped(
+      request.createAuthorizationUrl({ stateNonce, returnUrl: request.returnUrl }),
+      request.signal,
+    );
   }
 
   private async openSignIn(
@@ -211,7 +257,7 @@ export class OAuthSessionCoordinator {
     const stored = await this.#options.storage.load();
     if (stored === null) return { type: 'storage_mismatch' };
     if (this.isStale(stored)) {
-      await this.#options.storage.clear();
+      await this.clearRecord(stored.stateNonce);
       return { type: 'timed_out' };
     }
     if (
@@ -222,7 +268,7 @@ export class OAuthSessionCoordinator {
     }
     if (!sameReturnEndpoint(stored.returnUrl, returnUrl)) return { type: 'invalid_return' };
 
-    await this.#options.storage.clear();
+    await this.clearRecord(stored.stateNonce);
     return { type: 'success', callbackParams };
   }
 
@@ -233,7 +279,16 @@ export class OAuthSessionCoordinator {
 
   private async clearIfCurrent(stateNonce: string): Promise<void> {
     const stored = await this.#options.storage.load();
-    if (stored?.stateNonce === stateNonce) await this.#options.storage.clear();
+    if (stored?.stateNonce === stateNonce) await this.clearRecord(stateNonce);
+  }
+
+  /** Leaves the record alone when a newer attempt saved its own since the caller loaded this one. */
+  private async clearRecord(stateNonce: string): Promise<void> {
+    if (this.#newestRecord !== undefined && this.#newestRecord !== stateNonce) return;
+    this.#newestRecord = undefined;
+    const deletion = this.#options.storage.clear();
+    this.#deletion = ignoreFailure(deletion, 'the attempt that deletes gets it');
+    await deletion;
   }
 
   private async withTimeout<T>(
@@ -255,6 +310,32 @@ export class OAuthSessionCoordinator {
     } finally {
       cancel?.();
     }
+  }
+}
+
+function isDropped({ signal }: OAuthAuthorizationRequest): boolean {
+  return signal?.aborted === true;
+}
+
+function untilDropped<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T | undefined> {
+  return signal === undefined ? work : raceDrop(work, signal);
+}
+
+async function raceDrop<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  let onAbort: () => void = () => undefined;
+  const dropped = new Promise<undefined>((resolve) => {
+    onAbort = () => {
+      resolve(undefined);
+    };
+    signal.addEventListener('abort', onAbort);
+  });
+  try {
+    return await Promise.race([work, dropped]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
   }
 }
 

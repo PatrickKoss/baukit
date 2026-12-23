@@ -8,6 +8,10 @@ import type { PropsWithChildren } from 'react';
   type SessionExpiredEvent,
 } from '@baukit/auth-native';
 
+jest.mock('expo-network', () => ({
+  addNetworkStateListener: () => ({ remove: () => undefined }),
+  getNetworkStateAsync: () => Promise.resolve({ isConnected: true }),
+}));
 {% if context.auth_oidc %}jest.mock('expo-auth-session', () => ({ makeRedirectUri: () => 'product://oauth' }));
 jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn() }));
 jest.mock('expo-constants', () => ({
@@ -52,7 +56,7 @@ jest.mock('@baukit/auth-native/expo', () => {
 }));
 {% endif %}
 import { authClient, AuthProvider, useAuth } from './auth';
-import { SignInStoppedError } from './sign-in/port';
+import { SessionUnconfirmedError, SignInStoppedError } from './sign-in/port';
 {% if context.auth_oidc %}import { authStorage } from './auth-storage';
 {% endif %}
 const client = jest.mocked(authClient);
@@ -353,6 +357,41 @@ describe('useAuth', () => {
 
     await act(() => result.current.signIn());
     expect(result.current.signInStopped).not.toBe(true);
+  });
+
+  it('shows no session while the provider cannot confirm it, and takes it on a retry', async () => {
+    client.initialize.mockRejectedValueOnce(new SessionUnconfirmedError());
+    client.initialize.mockResolvedValue(session());
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.sessionUnavailable).toBe(true);
+    });
+    expect(result.current).toMatchObject({ ready: false, finishingSignIn: false });
+    expect(result.current.accessToken).toBeUndefined();
+    expect(result.current.subject).toBeUndefined();
+    expect(result.current.error).toBeUndefined();
+
+    await act(() => {
+      result.current.retrySession?.();
+    });
+
+    expect(result.current).toMatchObject({
+      ready: true,
+      sessionUnavailable: false,
+      subject: 'subject-123',
+    });
+  });
+
+  it('says that a sign-in stopped, also while the session is unconfirmed', async () => {
+    client.initialize.mockRejectedValueOnce(
+      new SessionUnconfirmedError({ cause: new SignInStoppedError() }),
+    );
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.sessionUnavailable).toBe(true);
+    });
+    expect(result.current.signInStopped).toBe(true);
   });
 
   it.each([

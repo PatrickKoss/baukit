@@ -63,7 +63,7 @@ spec:
       volumes:
         - name: credentials
           secret:
-            secretName: platform-db-e2e-rotation-owner
+            secretName: platform-db-e2e-rotation-app
         - name: probe
           configMap:
             name: login-probe

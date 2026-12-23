@@ -3870,7 +3870,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 2424 backend/tests/snapshots/integration__config_loader__effective_changes.snap
+=== 2334 backend/tests/snapshots/integration__config_loader__effective_changes.snap
 ---
 source: tests/config_loader.rs
 expression: config.changes
@@ -3939,7 +3939,7 @@ Empty sections change the same as in local, except:
 + database.idle_in_transaction_session_timeout = 60s
 + database.max_lifetime = 1800s
 + database.idle_timeout = 600s
-+ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
++ refuses to start: database.url: must be set outside local
 
 # production, compared with local
 
@@ -3965,7 +3965,7 @@ Empty sections change the same as in local, except:
 + database.idle_in_transaction_session_timeout = 60s
 + database.max_lifetime = 1800s
 + database.idle_timeout = 600s
-+ refuses to start: database.url: must be set outside local, unless `allow_outside_local` gives a reason
++ refuses to start: database.url: must be set outside local
 
 === 1760 backend/tests/snapshots/integration__config_loader__effective_settings.snap
 ---

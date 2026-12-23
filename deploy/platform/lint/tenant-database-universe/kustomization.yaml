@@ -3,4 +3,5 @@ kind: Kustomization
 resources:
   - baukit-tenant-database.yaml
 components:
+  - ../../components/tenant-database-group
   - ../../components/tenant-database

@@ -21,6 +21,7 @@ vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
     client = { signedInSessions: [] };
     load = () => vendor.load();
+    loaded = true;
     get user() {
       return vendor.user;
     }

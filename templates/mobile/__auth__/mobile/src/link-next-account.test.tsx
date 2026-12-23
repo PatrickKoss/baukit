@@ -1,5 +1,8 @@
 import {
+  createContext,
+  createElement,
   startTransition,
+  useContext,
   useEffect,
   useState,
   type PropsWithChildren,
@@ -18,14 +21,17 @@ let mockOpenedLink: object = {};
 const mockLinkListeners = new Set<(event: { url: string }) => void>();
 let mockSetSession: (session: Session) => void = () => undefined;
 
+const SessionContext = createContext<Session>({ ready: false });
+
 const mockAuth = {
-  useSession(): Session {
+  Provider({ children }: PropsWithChildren): ReactElement {
     const [session, setSession] = useState<Session>({ ready: false });
     useEffect(() => {
       mockSetSession = setSession;
     }, []);
-    return session;
+    return createElement(SessionContext.Provider, { value: session }, children);
   },
+  useSession: (): Session => useContext(SessionContext),
 };
 
 jest.mock('expo-linking', () => ({
@@ -43,7 +49,7 @@ jest.mock(
   () => new Proxy({}, { get: (_target, name): unknown => Reflect.get(mockOpenedLink, name) }),
 );
 jest.mock('./auth', () => ({
-  AuthProvider: ({ children }: PropsWithChildren) => children,
+  AuthProvider: (props: PropsWithChildren) => mockAuth.Provider(props),
   useAuth: () => mockAuth.useSession(),
 }));
 jest.mock('./api', () => ({
@@ -158,6 +164,33 @@ it('opens the link for the first account of a new process', async () => {
   await openActivity();
   await setSession(ADA);
   await pass(LATE_MS);
+  expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
+});
+
+it.each([
+  ['at once', AT_ONCE_MS],
+  ['late', LATE_MS],
+])('opens the link again %s for the same session after Back closed the app', async (_when, ms) => {
+  const first = await openActivity();
+  await setSession(ADA);
+  await first.unmount();
+
+  await openActivity(ms);
+  await setSession(ADA);
+  await pass(LATE_MS);
+  expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
+});
+
+it('opens a link of an earlier session when the next account taps it in the running app', async () => {
+  const first = await openActivity();
+  await setSession(ADA);
+  await setSession(SIGNED_OUT);
+  await first.unmount();
+
+  await openActivity();
+  await setSession(BOB);
+  expect(screen.getByText('Start screen')).toBeOnTheScreen();
+  await tapLink(PRIVACY_LINK);
   expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
 });
 

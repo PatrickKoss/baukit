@@ -24,7 +24,9 @@ afterEach(() => {
 
 describe('ApiUnavailableBanner', () => {
   it('shows and announces the retry time, then disappears', async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation();
     const store = createApiAvailabilityStore();
     await render(<ApiUnavailableBanner store={store} />);
     expect(screen.queryByText(/unavailable/u)).toBeNull();
@@ -34,7 +36,7 @@ describe('ApiUnavailableBanner', () => {
     });
     const message = `The service is unavailable. Retrying at ${formatRetryTime(RETRY_AT, 'en')}.`;
     expect(screen.getByText(message)).toBeOnTheScreen();
-    expect(spoken).toHaveBeenCalledWith(message);
+    expect(spoken).toHaveBeenCalledWith(message, { queue: true });
 
     await act(() => {
       store.markAvailable();

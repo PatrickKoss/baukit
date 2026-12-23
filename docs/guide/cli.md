@@ -795,6 +795,10 @@ The command runs three kinds of check:
    must pass and write at least one line for its model, and TLC must accept every trace it wrote.
 3. The golden traces get the verdict in their file names.
 
+The step `model-traces` of the strict gate sets `BAUKIT_TEST_POSTGRES_SERVER_URL`, so the fixtures of `baukit-test` share
+one PostgreSQL server. If the test support of your product accepts a shared server only under nextest, use
+`cargo nextest run` in `command`. With `cargo test` the paired test then fails in the gate.
+
 The output ends with one line for each of them, `event names`, `paired traces` and `golden traces`, with `ok`
 or `failed`.
 

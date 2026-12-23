@@ -138,7 +138,10 @@ at the sign-in page of the provider:
 ```ts
 import { createRouteGuard, createSignInReturn } from '@baukit/navigation';
 
-const parse = createRouteGuard(['/', '/items/[id]'], { keepQuery: { '/items/[id]': ['tab'] } });
+const parse = createRouteGuard(['/', '/items/[id]', '/invite/[token]'], {
+  keepQuery: { '/items/[id]': ['tab'] },
+  storage: { '/items/[id]': 'stored', '/invite/[token]': 'memory' },
+});
 const signInReturn = createSignInReturn({
   key: 'product.return-route',
   storage: () => window.sessionStorage,
@@ -148,7 +151,13 @@ const signInReturn = createSignInReturn({
 signInReturn.remember('/items/42?tab=notes&code=one-time#top');
 signInReturn.take(); // '/items/42?tab=notes'
 signInReturn.take(); // null
+signInReturn.remember('/invite/one-time-code'); // stores nothing
 ```
+
+`storage` needs an entry for each pattern with a placeholder, and a missing one is a type error. The guard returns `null`
+for a `memory` route, also when the path has another case or encoding or matches a `stored` pattern too. A listed route
+without a placeholder goes first, so `/invite/new` can be stored beside `/invite/[token]`. `RouteStorage` is the type of
+the record. A guard without options stays the one to open a route with.
 
 `remember` forgets the kept route when `parse` rejects the new one, and `take` checks the stored value again. Name only
 parameters that are no secret.
@@ -303,7 +312,9 @@ Native `NavigationTheme.typography` can set `fontFamily`, `activeFontFamily`, `f
 and `letterSpacing`. Selected entries use `activeFontFamily` when set and `fontFamily`
 otherwise. Set it when the font ships one file per weight, such as
 `IBMPlexSans_600SemiBold` from Expo Google Fonts, so Android renders a real
-semibold. Sizes and line height use React Native units. Omitted fields
+semibold. Sizes and line height use React Native units. On Android
+with an enlarged font size, labels use the line height of their font and ignore
+`lineHeight`, because a small value would cut the lower part of g, j and p. Omitted fields
 keep the default sizes and weights. The selected entry has weight 700 in the system
 font. In a font family of the app it has `fontWeight`, or 400 without one, unless you
 set `activeFontWeight`. A family that `expo-font` loads from a single static file

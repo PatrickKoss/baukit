@@ -44,11 +44,12 @@
   },
   "devDependencies": {
     "@baukit/analytics-core": "workspace:*",
+    "jsdom": "30.1.1",
     "posthog-js": "1.435.8",
     "typescript": "6.0.3"
   },
   "peerDependencies": {
     "@baukit/analytics-core": "^0.51.4",
-    "posthog-js": ">=1.43.1 <2"
+    "posthog-js": ">=1.187.0 <2"
   }
 }

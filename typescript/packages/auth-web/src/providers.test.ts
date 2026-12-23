@@ -45,6 +45,7 @@ vi.mock('@clerk/clerk-js', () => ({
       return () => undefined;
     }
     load = mocks.clerkLoad;
+    loaded = true;
     redirectToSignIn = mocks.clerkSignIn;
     navigate = mocks.clerkNavigate;
     get client() {
@@ -109,7 +110,10 @@ describe('Clerk browser contract', () => {
     expect(await client.accessToken({ forceRefresh: true })).toBe('clerk-token');
     expect(mocks.getToken).toHaveBeenCalledWith({ skipCache: true, template: 'api' });
     await client.login();
-    expect(mocks.clerkSignIn).toHaveBeenCalledWith({ signInForceRedirectUrl: 'https://app.test' });
+    expect(mocks.clerkSignIn).toHaveBeenCalledWith({
+      signInForceRedirectUrl: 'https://app.test',
+      signUpForceRedirectUrl: 'https://app.test',
+    });
     expect(await client.logout()).toBe(true);
     expect(mocks.clerkNavigate).toHaveBeenCalledWith('https://app.test');
     expect(client.hasSession()).toBe(false);

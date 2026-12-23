@@ -21,8 +21,13 @@ from test_flux_tenancy import PLATFORM, TOOLS, objects, rendered, run
 REPO = PLATFORM.parent.parent
 CHART = REPO / "deploy/chart/baukit-app"
 POOLER = PLATFORM / "postgres-cluster/pooler.yaml"
-PASSWORD = "backing.postgres.passwordSecretRef.name=platform-db-shop-owner"
+PASSWORD = "backing.postgres.passwordSecretRef.name=platform-db-shop-app"
 CERTIFICATE = "backing.postgres.shared.clientCertificateSecretRef.name=platform-db-shop-direct"
+MIGRATION = "backing.postgres.shared.migration.passwordSecretRef.name=platform-db-shop-migrate"
+MIGRATION_CERTIFICATE = (
+    "backing.postgres.shared.migration.passwordSecretRef.name=",
+    "backing.postgres.shared.migration.clientCertificateSecretRef.name=platform-db-shop-migrate-direct",
+)
 SHARED = (
     "product=shop",
     "backing.postgres.mode=shared",
@@ -31,6 +36,7 @@ SHARED = (
     "migration.enabled=true",
     "autoscaling.enabled=true",
     PASSWORD,
+    MIGRATION,
 )
 OLD_POOL = "config.overrides.DATABASE__MAX_CONNECTIONS=10"
 API_PODS = 5
@@ -69,8 +75,8 @@ class ConnectionBudgetTest(unittest.TestCase):
         for state, old, new, limit, needs in [
             ("password", password, password, PASSWORDS, (30, 0)),
             ("password with the component", password, password, CERTIFICATES, (30, 0)),
-            ("password to certificate", password, certificate, CERTIFICATES, (30, 7)),
-            ("certificate", certificate, certificate, CERTIFICATES, (30, 13)),
+            ("password to certificate", password, certificate, CERTIFICATES, (30, 6)),
+            ("certificate", certificate, certificate, CERTIFICATES, (30, 12)),
             ("certificate to password", certificate, password, CERTIFICATES, (30, 6)),
         ]:
             with self.subTest(state=state):
@@ -104,18 +110,48 @@ class ConnectionBudgetTest(unittest.TestCase):
     def test_the_certificate_login_has_its_own_limit(self) -> None:
         release = app(CERTIFICATE, "worker.replicas=2", "autoscaling.maxReplicas=1")
         found = connection_budget.findings(release, release, CERTIFICATES)
-        self.assert_over(found, "web_shop_direct admits 13 connections, 19 can use it")
+        self.assert_over(found, "web_shop_direct admits 12 connections, 18 can use it")
         release = app(CERTIFICATE)
         found = connection_budget.findings(release, release, PASSWORDS)
         self.assert_over(found, "has no such login")
+
+    def test_the_migration_job_needs_a_login_that_the_database_has(self) -> None:
+        for name, release, limit, text in [
+            (
+                "login of the processes",
+                app(MIGRATION_CERTIFICATE[0]),
+                PASSWORDS,
+                "logs in like the other processes",
+            ),
+            (
+                "certificate without the component",
+                app(*MIGRATION_CERTIFICATE),
+                PASSWORDS,
+                "the database has no such login",
+            ),
+            (
+                "limit",
+                app(),
+                replace(PASSWORDS, migration_password_logins={"web_shop_migrate": 0}),
+                "web_shop_migrate admits 0 connections, 1 can use it",
+            ),
+        ]:
+            with self.subTest(case=name):
+                self.assert_over(connection_budget.findings(release, release, limit), text)
+        release = app(CERTIFICATE, *MIGRATION_CERTIFICATE)
+        self.assertEqual(connection_budget.findings(release, release, CERTIFICATES), [])
+
+    def test_a_migration_login_does_not_use_the_connections_of_the_processes(self) -> None:
+        need = connection_budget.demand(app(), app(), PASSWORDS.pooled)
+        self.assertEqual((need.total, need.password), (30, 29))
 
     def test_the_maintenance_job_takes_the_place_of_the_worker(self) -> None:
         worker = app(CERTIFICATE)
         job = app(CERTIFICATE, "worker.enabled=false", "maintenance.enabled=true")
         for state, old, new, needs in [
-            ("job only", job, job, (19, 2)),
-            ("worker to job", worker, job, (25, 8)),
-            ("job to worker", job, worker, (25, 8)),
+            ("job only", job, job, (19, 1)),
+            ("worker to job", worker, job, (25, 7)),
+            ("job to worker", job, worker, (25, 7)),
         ]:
             with self.subTest(state=state):
                 self.assertEqual(connection_budget.findings(old, new, CERTIFICATES), [])

@@ -22,6 +22,7 @@ managed-keys = [
     "dep:baukit-core",
     "baukit-core/sqlx-postgres",
     "dep:baukit-runtime",
+    "baukit-runtime/sqlx-postgres",
     "dep:baukit-telemetry",
     "dep:baukit-trace",
     "dep:jiff-sqlx",

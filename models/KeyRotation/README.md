@@ -61,6 +61,10 @@ table and the rows are as before the step, so this leads to no state that the mo
 product sent `COMMIT` as SQL text, its step is committed, for a reseal with the rows done so far. The pass then
 stops as after a `Crash` that follows the commit.
 
+A step whose answer does not arrive within its limit ends the pass too. PostgreSQL rolls its transaction back, or
+has committed it when only the answer to `COMMIT` got lost. The next pass locks the ring's row and reads which of
+both happened, so neither adds a state.
+
 ## Transactions the code must use
 
 Every transaction runs at `READ COMMITTED`. `baukit_key_rings` and `baukit_data_keys` come

@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { createRouteGuard, type RouteGuardOptions } from './index.js';
+import { createRouteGuard, type RouteGuardOptions, type RouteStorage } from './index.js';
 
 const parseRoute = createRouteGuard([
   '/',
@@ -103,6 +103,7 @@ describe('createRouteGuard with keepQuery', () => {
       '/items/[id]': ['tab'],
       '/items/new': ['template'],
     },
+    storage: { '/items/[id]': 'stored' },
   });
 
   it.each([
@@ -148,5 +149,63 @@ describe('createRouteGuard with keepQuery', () => {
   it('accepts names only for a listed route', () => {
     type NamedRoute = keyof NonNullable<RouteGuardOptions<'/budgets'>['keepQuery']>;
     expectTypeOf<NamedRoute>().toEqualTypeOf<'/budgets'>();
+  });
+});
+
+describe('createRouteGuard with storage', () => {
+  const patterns = ['/', '/invite/[token]', '/invite/new', '/items/[id]', '/[...rest]'] as const;
+  const parse = createRouteGuard(patterns, {
+    keepQuery: { '/items/[id]': ['tab'], '/invite/[token]': ['tab'], '/[...rest]': ['tab'] },
+    storage: { '/invite/[token]': 'memory', '/items/[id]': 'stored', '/[...rest]': 'stored' },
+  });
+
+  it.each([
+    '/invite/one-time',
+    '/invite/one-time?tab=notes',
+    '/invite/one-time#top',
+    '/invite/one%2Dtime',
+    '/invite/one-time/',
+    '/invite//one-time',
+    '/Invite/one-time',
+    '/INVITE/one-time',
+    '/%69nvite/one-time',
+    '/%49nvite/one-time',
+    '/Invite/new',
+  ])('never returns the memory route %s', (link) => {
+    expect(parse(link)).toBeNull();
+  });
+
+  it.each([
+    ['/', '/'],
+    ['/invite/new?token=x', '/invite/new'],
+    ['/items/42?tab=notes&code=x#top', '/items/42?tab=notes'],
+    ['/help/start', '/help/start'],
+  ])('returns the stored route %s as %s', (link, stored) => {
+    expect(parse(link)).toBe(stored);
+  });
+
+  it('keeps a catch-all with a secret in memory and lets the plain guard open it', () => {
+    const files = ['/files/[...path]'] as const;
+    const stored = createRouteGuard(files, { storage: { '/files/[...path]': 'memory' } });
+    expect(stored('/files/a/one-time')).toBeNull();
+    expect(createRouteGuard(files)('/files/a/one-time')).toBe('/files/a/one-time');
+  });
+
+  it('stores no pattern that the types did not know', () => {
+    const untyped: readonly `/${string}`[] = ['/invite/[token]'];
+    expect(createRouteGuard(untyped, { storage: {} })('/invite/one-time')).toBeNull();
+  });
+
+  it('requires a decision for exactly the patterns with a placeholder', () => {
+    interface Decision {
+      readonly '/invite/[token]': 'memory';
+    }
+    type Decisions = RouteStorage<'/' | '/invite/[token]'>;
+    type MoreDecisions = RouteStorage<'/' | '/invite/[token]' | '/[...rest]'>;
+    expectTypeOf<Decision>().toExtend<Decisions>();
+    expectTypeOf<Decision>().not.toExtend<MoreDecisions>();
+    expectTypeOf<Decision & { readonly '/': 'memory' }>().not.toExtend<Decisions>();
+    expectTypeOf<{ keepQuery: object }>().not.toExtend<RouteGuardOptions<'/invite/[token]'>>();
+    expectTypeOf<{ keepQuery: object }>().toExtend<RouteGuardOptions<'/invite/new'>>();
   });
 });

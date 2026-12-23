@@ -9,7 +9,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: shop-owner-a
+      name: shop-app-a
       namespace: postgres
       annotations:
         baukit.dev/credentials-namespace: shop
@@ -20,7 +20,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: shop-owner-a-password
+      name: shop-app-a-password
       namespace: postgres
       resourceVersion: '41'
     type: kubernetes.io/basic-auth
@@ -31,7 +31,7 @@ spec:
   - apiVersion: postgresql.cnpg.io/v1
     kind: DatabaseRole
     metadata:
-      name: shop-owner-b
+      name: shop-app-b
       namespace: postgres
       annotations:
         baukit.dev/credentials-namespace: shop
@@ -42,7 +42,7 @@ spec:
   - apiVersion: v1
     kind: Secret
     metadata:
-      name: shop-owner-b-password
+      name: shop-app-b-password
       namespace: postgres
       resourceVersion: '42'
     type: kubernetes.io/basic-auth
