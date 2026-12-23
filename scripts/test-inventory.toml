@@ -99,7 +99,11 @@ evidence = [
 
 [[run]]
 step = "ts-check"
-files = ["typescript/packages/navigation/src/**/*.test.ts", "typescript/packages/navigation/src/web.test.tsx"]
+files = [
+  "typescript/packages/navigation/src/**/*.test.ts",
+  "typescript/packages/navigation/src/web.test.tsx",
+  "typescript/packages/navigation/src/expo-page-of-one-record.test.tsx",
+]
 evidence = [
   "run test:workspace",
   { file = "typescript/package.json", text = "vitest run" },
