@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `createPostHogWebTransport` removes the address of the page and of the referrer from each event: `$current_url`, `$pathname`, `$referrer` and the properties for the first page of a session or person. A path can hold the code of an invitation. PostHog insights that use these properties get no new data. `options.before_send` still runs, before this step.
+- `posthog-js` has to be 1.187.0 or newer, the first version with `before_send`.
+
 ## 0.51.4
 
 ### Patch Changes

@@ -5,6 +5,11 @@ crates and packages your product uses.
 
 ## Upgrading 0.51.4 to 0.52.0
 
+After the bump, run the steps that release branches often miss before you start the full gate:
+`sh scripts/quality-gate.sh --only ts-duplicates,ts-unused,web-service-worker`. An app without `web/` calls the last one
+`mobile-service-worker`. It fails when the tracked `baukit-pwa-worker.js` comes from an older release. Then run
+`build:sw` in `web` and `mobile` and commit the file.
+
 1. [histogram-buckets.md](histogram-buckets.md): give product histograms their buckets, and move queries from
    the `quantile` label of the `mcp_*` histograms to `_bucket`.
 2. Clusters that load the observability packs: burn-rate alerts also need a minimum of bad requests, 5 for the
@@ -167,8 +172,8 @@ crates and packages your product uses.
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
       `'/reports': ['reportId']`. This is about the web build only. The native app keeps the whole query.
-    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret, and
-      never put a token into the path of a route in `LINKABLE_ROUTES`.
+    - `sessionStorage` holds the path and the named parameters until the sign-in ends. Name none that is a secret.
+      Mark a route whose path holds a secret as `'memory'` in `ROUTE_STORAGE`, see step 44.
     - The address no longer shows `?code=...&state=...` after the sign-in, and a reload no longer says
       that the sign-in did not finish. Copy the new `mobile/index.ts`, `mobile/src/sign-in/web-address.ts` and
       `mobile/src/sign-in/take-web-answer.ts`, and `mobile/src/web-sign-in-storage.test.ts`. Set
@@ -440,6 +445,47 @@ crates and packages your product uses.
 
     To go back after the last step, run `GRANT <database>_schema TO <database>`. A dedicated cluster changes nothing until you set
     `backing.postgres.dedicated.urlSecretRef`.
+44. Mobile apps with sign-in: a link that was opened signed out opens after the sign-in, also when Android ended the
+    app in the meantime. A page with a code, such as an invitation, closes when its account ends or changes.
+    - Copy `src/kept-route.ts`, `src/page-of-one-account.tsx` and the tests `link-after-restart.test.tsx`,
+      `page-of-one-account.test.tsx` and `memory-route.test.tsx`. Take `src/opened-link.ts`, `src/sign-in-return.ts`,
+      `src/web-sign-in-return.ts` and `src/link-next-account.test.tsx` from a fresh render. In `app/_layout.tsx`, import
+      `pageOfOneAccount` and add `screenLayout={pageOfOneAccount}` to the `Stack`. Then remove your own file that stores
+      a link for the sign-in, and your own code that closes an invitation when the account changes.
+    - Add each page that a link opens to `LINKABLE_ROUTES`. Take `ROUTE_STORAGE` and `parseStoredRoute` in
+      `src/routes.ts` from a fresh render. With a web build of the mobile app, also pass `storage: ROUTE_STORAGE` to
+      `parseSignInReturn`.
+    - Give each route with a placeholder an entry in `ROUTE_STORAGE`, or the typecheck fails: `'stored'` for an ordinary
+      ID, `'memory'` when the path holds a secret, such as `/invite/[token]`. A `memory` route opens after the sign-in
+      while the native app runs. After Android ended the process, and in the web build after the page load of the
+      sign-in, the start screen opens and the person taps the link again.
+    - If you call `createRouteGuard` with `keepQuery` yourself, in the web app too, pass `storage` as soon as the list
+      has a route with a placeholder.
+    - Every page at the root with parameters now closes when its account ends, except `delete-profile`. If a page offers
+      another account, call `router.navigate` with the page and its parameters after `signOut` has resolved. If your API
+      names the page that a person has to see after the sign-in, open it from the start screen as the
+      [navigation guide](../guide/navigation.md) describes.
+    - In tests that mock `./auth`, `useAuth` has to return the same session to every caller, because each root screen now
+      calls it. Tests that mock `./routes` need `parseStoredRoute`.
+45. Web apps with `createPostHogWebTransport`: events no longer carry `$current_url`, `$pathname`, `$referrer` or the
+    first address of a session or person, because a path can hold a secret. Change insights that use them to an event
+    property with the route pattern. `posthog-js` has to be 1.187.0 or newer. The SDK still keeps the first address of a
+    session in `localStorage`. If a path of your app holds a secret, pass `options: { persistence: 'memory' }`. If you
+    wrap your own PostHog instance, add a `before_send` that removes the addresses.
+46. Web and mobile apps with sign-in: the record of a started suite connection is deleted with its account. Copy
+    `src/suite-connection.ts` of each client from a fresh render, and call `eraseSuiteConnection(subject)` in the `erase`
+    hook of `src/local-data.ts` as the fresh render does. Add `@baukit/suite-client`, `@baukit/integrations-client` and
+    `@baukit/localization-core` to the client, and `src/suite-connection.ts!` to `entry` in its `knip.json`.
+
+    Apps that connect to another app also check these points:
+    - Pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`, and delete a record that your app
+      kept under a key of its own. A record older than ten minutes reads as none.
+    - `useConnectedApps` drops a connect that is still being prepared when its screen unmounts. On Expo a screen stays
+      mounted behind another one, so pass `focused: useIsFocused()`. If you call `connect` yourself, pass `{ signal }`
+      and show nothing for the result `skipped` of the store, or `cancelled` with `dropped: true` of the session.
+      Remove your own code for that.
+    - Use `runtime.notices` instead of a notice store of your own. A transport that loads lazily has to ask
+      `isCurrentIdentity` again after it has loaded.
 
 ## Upgrading to 0.51.4
 
