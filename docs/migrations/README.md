@@ -244,6 +244,18 @@ crates and packages your product uses.
       [Compliance](../guide/compliance.md#whether-a-report-is-linked-to-a-person) lists the facts for each answer.
     - Run `baukit compliance render` and commit `mobile/privacy-manifest.json`. Update the privacy answers in App
       Store Connect and the Data safety form in the Play Console, which now name crash logs and diagnostics.
+31. Products with their own adapter for `createSyncConformanceTests`: the kit has six new cases, and a failing one is a
+    bug in your sync client. The adapter interface is unchanged.
+    - Cases that start with `a refused`: apply the server's row from the push answer in the transaction that settles
+      the refused edit, unless a newer edit of the same row is pending. Do not require a newer revision or a newer
+      time than the local row has. If the answer carries no row, let the server return it.
+    - `an unresolved refused edit does not block a full resync`, only with `fullResync`: let `isResetSafe` ignore
+      recorded refusals.
+    - Rows that already differ from the server stay different after the fix. Set the pull cursor to zero once on
+      each device, for example with the next change of the local schema. The pull then has to replace a row without
+      a pending edit also at the same revision.
+    - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
+      of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
 
 ## Upgrading to 0.51.4
 

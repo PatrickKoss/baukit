@@ -89,7 +89,8 @@ owner identifiers, table names, and deleted row data do not belong in this respo
 The client asks a product hook whether a disruptive reset is safe. The hook may defer while an
 interactive operation, unsaved workflow, or other product-owned critical section is active. A
 deferred reset leaves rows, cursor, pending mutations, and rejection records unchanged. The client
-must not record sync success while it waits.
+must not record sync success while it waits. An unresolved rejection record is no reason to defer,
+because the reset keeps it and it can stay unresolved forever.
 
 When the hook permits reset, one local transaction must:
 

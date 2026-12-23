@@ -390,10 +390,11 @@ the product's schema and payloads.
 The cases cover replay, transaction rollback, paged cursor progress, stalled and regressing
 cursors, complete push outcomes, late accepted and rejected responses, stale pulls over pending
 writes, pending state after failures, dependency-safe push order, two-client convergence with
-a tombstone, a page pulled before an accepted push, and a newer server row after a lost push answer. When `fullResync` is present, six more cases cover monotonic purge horizons, cursor
+a tombstone, a page pulled before an accepted push, a newer server row after a lost push answer, and
+refused edits of a pulled row. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
-reset deferral, the repeated-stale stop condition, and a rebuild with more than one page of rows
-below the horizon. `wire.decodePush` must call
+reset deferral, the repeated-stale stop condition, a rebuild with more than one page of rows
+below the horizon, and a resync with an unresolved refused edit. `wire.decodePush` must call
 `validatePushOutcomeCoverage` before returning acknowledged rows. It returns decoded
 `rejectedRows` when a rejection contains an authoritative server row.
 
@@ -404,6 +405,10 @@ rejections, apply safe rejected rows, and perform any accepted-revision stamping
 row for the same entity blocks an older response from replacing its local payload. Revision
 stamping is product policy. The harness does not require last-writer-wins or a particular revision
 type, but a stamp from an older submission must not replace the payload of a newer local write.
+
+Settle a refused edit only together with the server's row, in the same transaction. The next pull may
+not bring that row, because the cursor can already be past it. When no other edit of the row is pending, apply the
+row also when the client already has its revision: the edit changed the local row, not its revision.
 
 The pull callback must keep a pending local row when an older or equal remote revision arrives,
 while committing the page cursor in the same transaction. Without a pending edit it must keep a newer
@@ -446,7 +451,8 @@ wire error onto `{ code: 'resync_required', horizon }`. The product response mus
 horizon field stable. For the HTTP 409 envelope, the source value is
 `error.details.horizonRevision`.
 
-`isResetSafe` is the production policy hook. `setResetSafe` lets the isolated test client enter a
+`isResetSafe` is the production policy hook. It must not wait for a recorded refusal: the reset keeps
+rejection records, and a user who never opens the conflict would never get another pull. `setResetSafe` lets the isolated test client enter a
 safe or unsafe state. `reset` clears server-backed rows and writes `zeroCursor` in one transaction,
 while keeping pending mutations, rejection records, and their repairable rows. It must honor
 `failAfterRows` inside that transaction so the rollback case can inspect the unchanged database.
