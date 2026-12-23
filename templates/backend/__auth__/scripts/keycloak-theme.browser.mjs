@@ -94,6 +94,13 @@ async function updateRealm(changes) {
   });
 }
 
+async function unlockTestUser() {
+  await adminRequest(
+    `/admin/realms/${encodeURIComponent(realmName)}/attack-detection/brute-force/users`,
+    { method: 'DELETE' },
+  );
+}
+
 function authorizationUrl(registration = false, locale = null) {
   const endpoint = registration ? 'registrations' : 'auth';
   const url = new URL(
@@ -391,6 +398,7 @@ async function testTryAnotherWay(page, originalBrowserFlow) {
     'auth-username-form',
   ]);
   await withBrowserFlow(flow, originalBrowserFlow, async () => {
+    await updateRealm({ webAuthnPolicyPasswordlessPasskeysEnabled: false });
     await page.setViewportSize(PHONE);
     await page.context().clearCookies();
     await openLogin(page);
@@ -552,6 +560,7 @@ try {
   ]) {
     const page = await browser.newPage();
     try {
+      await unlockTestUser();
       await browserTest(page);
     } finally {
       await page.close();
