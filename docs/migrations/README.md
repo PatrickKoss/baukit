@@ -114,17 +114,25 @@ crates and packages your product uses.
     `ACCENT_SURFACES` in `web/src/settings/accent-presets.ts` the type from the template, and keep your page
     background as its first color per mode. Fix the dark colors that the specs now name. A spec that calls
     `expectNoAxeViolations` leaves the page in light.
-16. Mobile products without sign-in, and apps that copied `usePreferenceActions` from `mobile/src/app-shell.tsx` to
-    store the analytics choice on the device: a refusal now stops analytics before the app saves it. It stays
-    stopped for the session when the save fails, also after another setting changes or a sync writes the
-    preferences. The settings and the start screen then say that the choice was not saved. From a fresh render,
-    copy `mobile/src/app-shell.tsx`, `mobile/src/settings/analytics-choice.tsx`,
-    `mobile/src/app-shell-refusal.test.tsx` and `mobile/src/unsaved-choice.test.tsx`. In `mobile/app/(tabs)/index.tsx`
-    show `AnalyticsChoice` also while `notice` is `not_saved`. If you changed `app-shell.tsx`, take over
-    `createDeviceConsent` with its calls in `usePreferenceRuntime` and `usePreferenceActions`, and the values that
-    `AppShell` puts into its context without `accountConsent`. An own screen that shows the choice reads `consent`
-    from `useAnalyticsConsent()`, not `preferences.analyticsConsent`. Products that pass `accountConsent` to
-    `AppShell` behave as before.
+16. Mobile products: when the account changes, a late answer for the earlier one no longer changes the settings of
+    the next. It could apply the default language and analytics choice, or store the default colors for the next
+    start. The code that reads, saves and applies the preferences moved from `mobile/src/app-shell.tsx` to the new
+    `mobile/src/app-preference-state.ts`. From a fresh render, copy both files, `mobile/src/app-preferences.ts` and
+    `mobile/src/app-shell-late-answers.test.tsx`. If you changed one of these files, take over `applyAnswer` and
+    `switchSubject`, and run every read, save and sync of the preferences through them. `AppPreferenceRuntime` has
+    `identity` instead of `ready`.
+
+    Products without sign-in, and apps that copied `usePreferenceActions` to store the analytics choice on the
+    device: a refusal now stops analytics before the app saves it. It stays stopped for the session when the save
+    fails, also after another setting changes or a sync writes the preferences. A sync no longer starts analytics for
+    a grant that is still being saved. When that save fails, analytics follows the choice that the sync stored. The
+    settings and the start screen say when the choice was not saved. Copy also
+    `mobile/src/settings/analytics-choice.tsx`, `mobile/src/app-shell-refusal.test.tsx` and
+    `mobile/src/unsaved-choice.test.tsx`. In `mobile/app/(tabs)/index.tsx` show `AnalyticsChoice` also while `notice`
+    is `not_saved`. If you changed `app-shell.tsx`, take over `createDeviceConsent` with its calls in
+    `app-preference-state.ts`, and the values that `AppShell` puts into its context without `accountConsent`. An own
+    screen that shows the choice reads `consent` from `useAnalyticsConsent()`, not `preferences.analyticsConsent`.
+    This part changes nothing for products that pass `accountConsent` to `AppShell`.
 
 ## Upgrading to 0.51.4
 

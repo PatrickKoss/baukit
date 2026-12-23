@@ -2,7 +2,6 @@ import {
   createContext,
   type PropsWithChildren,
   type ReactElement,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -12,9 +11,8 @@ import { ActivityIndicator, StyleSheet, useColorScheme, View } from 'react-nativ
 import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
-import { ignoreFailure, runInBackground } from '@baukit/async';
+import { ignoreFailure } from '@baukit/async';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
-import type { AppearanceValues, LastUsedAppearance } from '@baukit/preferences-core';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
 import type { TelemetryClient } from '@baukit/telemetry-native';
 
@@ -23,12 +21,12 @@ import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
 import { AppFlags } from './flags';
 import type { ProductEvent } from './analytics-client';
 import {
-  AppPreferenceRuntime,
-  defaultAppPreferences,
-  type AppPreferenceRecord,
-  type AppPreferences,
-} from './app-preferences';
-import { initializeI18n } from './localization/i18n';
+  type PreferenceServices,
+  usePreferenceActions,
+  usePreferenceRuntime,
+  useSyncedPreferences,
+} from './app-preference-state';
+import type { AppPreferenceRecord, AppPreferences } from './app-preferences';
 import { purchaseFlow } from './purchases';
 import { createAppPreferenceRecordStore } from './record-store';
 import { createDeviceAppearance } from './settings/device-appearance';
@@ -71,11 +69,6 @@ interface AppShellProps extends PropsWithChildren {
 
 const AppPreferencesContext = createContext<AppPreferencesContextValue | undefined>(undefined);
 
-interface PreferenceServices {
-  readonly recordStore: RecordStore<AppPreferenceRecord> | undefined;
-  readonly analytics: AnalyticsClient<ProductEvent> | undefined;
-}
-
 function usePreferenceServices(): PreferenceServices {
   const [recordStore, setRecordStore] = useState<RecordStore<AppPreferenceRecord>>();
   const [analytics, setAnalytics] = useState<AnalyticsClient<ProductEvent>>();
@@ -112,233 +105,6 @@ function usePreferenceServices(): PreferenceServices {
   return { recordStore, analytics };
 }
 
-interface UnsavedConsent {
-  /** The refusal that analytics follows until it or a later choice is saved. */
-  readonly refusal?: { readonly choice: ConsentState };
-  /** True when the last save of a choice failed. */
-  readonly failed: boolean;
-}
-
-const NOTHING_UNSAVED: UnsavedConsent = { failed: false };
-
-interface DeviceConsent {
-  /** Applies the saved choice, unless a refusal is not saved yet. */
-  readonly apply: (saved: ConsentState) => void;
-  /** Applies a refusal before `save` runs. */
-  readonly choose: <T>(choice: ConsentState, save: () => Promise<T>) => Promise<T>;
-  readonly forgetSubject: () => void;
-}
-
-function createDeviceConsent(
-  analytics: AnalyticsClient<ProductEvent> | undefined,
-  publish: (unsaved: UnsavedConsent) => void,
-): DeviceConsent {
-  let unsaved = NOTHING_UNSAVED;
-  let subject = Symbol('subject');
-  const update = (next: UnsavedConsent): void => {
-    unsaved = next;
-    publish(next);
-  };
-  return {
-    apply: (saved) => {
-      analytics?.setConsent(unsaved.refusal?.choice ?? saved);
-    },
-    choose: async (choice, save) => {
-      const chooser = subject;
-      if (choice !== 'granted') {
-        analytics?.setConsent(choice);
-        update({ ...unsaved, refusal: { choice } });
-      }
-      const answered = unsaved.refusal;
-      try {
-        const saved = await save();
-        if (chooser === subject) {
-          update(unsaved.refusal === answered ? NOTHING_UNSAVED : { ...unsaved, failed: false });
-        }
-        return saved;
-      } catch (error) {
-        if (chooser === subject) update({ ...unsaved, failed: true });
-        throw error;
-      }
-    },
-    forgetSubject: () => {
-      subject = Symbol('subject');
-      update(NOTHING_UNSAVED);
-    },
-  };
-}
-
-interface PreferenceRuntimeState {
-  readonly runtime: AppPreferenceRuntime | undefined;
-  readonly preferences: AppPreferences;
-  /** The colors on screen: the last used ones until the preferences of this subject are read. */
-  readonly appearance: AppearanceValues;
-  /** True once the preferences of this subject are read. */
-  readonly settled: boolean;
-  readonly ready: boolean;
-  readonly deviceConsent: DeviceConsent;
-  readonly unsavedConsent: UnsavedConsent;
-  readonly applyPreferences: (values: AppPreferences) => Promise<void>;
-}
-
-function usePreferenceRuntime(
-  { recordStore, analytics }: PreferenceServices,
-  subjectId: string | null,
-  consentFromPreferences: boolean,
-  lastUsed: LastUsedAppearance,
-): PreferenceRuntimeState {
-  const [preferences, setPreferences] = useState(defaultAppPreferences);
-  const [settledSubject, setSettledSubject] = useState<string | null>();
-  const { mode, primary, secondary } = preferences;
-  const settled = settledSubject === subjectId;
-  const appearance = useMemo(
-    () => (settled ? { mode, primary, secondary } : lastUsed.read()),
-    [lastUsed, mode, primary, secondary, settled],
-  );
-  const runtime = useMemo(
-    () =>
-      recordStore === undefined
-        ? undefined
-        : new AppPreferenceRuntime(recordStore, setPreferences, () => lastUsed.read()),
-    [lastUsed, recordStore],
-  );
-
-  useEffect(
-    () => () => {
-      runtime?.stop();
-    },
-    [runtime],
-  );
-
-  const [unsavedConsent, setUnsavedConsent] = useState(NOTHING_UNSAVED);
-  const deviceConsent = useMemo(
-    () => createDeviceConsent(consentFromPreferences ? analytics : undefined, setUnsavedConsent),
-    [analytics, consentFromPreferences],
-  );
-  const applyPreferences = useCallback(
-    async (values: AppPreferences): Promise<void> => {
-      deviceConsent.apply(values.analyticsConsent);
-      await initializeI18n(values.language);
-    },
-    [deviceConsent],
-  );
-
-  useEffect(() => {
-    if (runtime === undefined || analytics === undefined) {
-      return;
-    }
-    let active = true;
-    deviceConsent.forgetSubject();
-    const switched = runtime.switchIdentity(subjectId);
-    void applyPreferences(runtime.preferences);
-    void switched
-      .then((values) => {
-        lastUsed.write(values);
-        return applyPreferences(values);
-      })
-      .catch(() => applyPreferences(defaultAppPreferences))
-      .finally(() => {
-        if (active) {
-          setSettledSubject(subjectId);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [analytics, applyPreferences, deviceConsent, lastUsed, runtime, subjectId]);
-
-  return {
-    runtime,
-    preferences,
-    appearance,
-    settled,
-    ready: settledSubject !== undefined,
-    deviceConsent,
-    unsavedConsent,
-    applyPreferences,
-  };
-}
-
-function useSyncedPreferences(
-  { runtime, settled, applyPreferences }: PreferenceRuntimeState,
-  syncRevision: number | undefined,
-  lastUsed: LastUsedAppearance,
-  telemetry: AppShellProps['telemetry'],
-): void {
-  useEffect(() => {
-    if (runtime === undefined || !settled || syncRevision === undefined) {
-      return;
-    }
-    const shown = runtime.preferences;
-    const reload = async (): Promise<void> => {
-      const values = await runtime.refresh();
-      if (values === shown || !runtime.ready) {
-        return;
-      }
-      lastUsed.write(values);
-      await applyPreferences(values);
-    };
-    runInBackground(reload(), (error) => {
-      void telemetry.captureError(error);
-    });
-  }, [applyPreferences, lastUsed, runtime, settled, syncRevision, telemetry]);
-}
-
-interface PreferenceActions {
-  readonly updatePreferences: AppPreferencesContextValue['updatePreferences'];
-  readonly resetPreferenceIdentity: () => Promise<void>;
-  readonly setConsent: (consent: ConsentState) => Promise<void>;
-  readonly persistAppearance: (patch: Partial<AppearanceValues>) => Promise<void>;
-}
-
-function usePreferenceActions(
-  { runtime, deviceConsent, applyPreferences }: PreferenceRuntimeState,
-  lastUsed: LastUsedAppearance,
-): PreferenceActions {
-  const updatePreferences = useCallback(
-    async (patch: Partial<AppPreferences>): Promise<AppPreferences> => {
-      if (runtime === undefined) {
-        throw new Error('App preferences are not ready.');
-      }
-      const save = () => runtime.update(patch);
-      const { analyticsConsent } = patch;
-      const values = await (analyticsConsent === undefined
-        ? save()
-        : deviceConsent.choose(analyticsConsent, save));
-      lastUsed.write(values);
-      await applyPreferences(values);
-      return values;
-    },
-    [applyPreferences, deviceConsent, lastUsed, runtime],
-  );
-
-  const resetPreferenceIdentity = useCallback(async (): Promise<void> => {
-    if (runtime === undefined) {
-      return;
-    }
-    deviceConsent.forgetSubject();
-    const reset = runtime.switchIdentity(null);
-    await applyPreferences(runtime.preferences);
-    await applyPreferences(await reset);
-  }, [applyPreferences, deviceConsent, runtime]);
-
-  const setConsent = useCallback(
-    async (nextConsent: ConsentState): Promise<void> => {
-      await updatePreferences({ analyticsConsent: nextConsent });
-    },
-    [updatePreferences],
-  );
-
-  const persistAppearance = useCallback(
-    async (patch: Partial<AppearanceValues>): Promise<void> => {
-      await updatePreferences(patch);
-    },
-    [updatePreferences],
-  );
-
-  return { updatePreferences, resetPreferenceIdentity, setConsent, persistAppearance };
-}
-
 export function AppShell({
   accountConsent,
   children,
@@ -353,11 +119,11 @@ export function AppShell({
   const systemScheme = useColorScheme();
   const [lastUsed] = useState(() => createDeviceAppearance(telemetry));
   const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined, lastUsed);
-  useSyncedPreferences(state, syncRevision, lastUsed, telemetry);
+  useSyncedPreferences(state, syncRevision, telemetry);
   const { appearance, preferences, unsavedConsent } = state;
   const { analytics } = services;
   const { resetPreferenceIdentity, setConsent, updatePreferences, persistAppearance } =
-    usePreferenceActions(state, lastUsed);
+    usePreferenceActions(state);
 
   useEffect(() => {
     if (preferenceSubjectId === null) {

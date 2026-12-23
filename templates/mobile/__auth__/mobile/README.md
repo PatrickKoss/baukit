@@ -81,6 +81,10 @@ A variant takes its settings from the shell only. It ignores `.env` files, as if
 
 `src/purchases.ts` builds one `PurchaseFlow` from `@baukit/purchases-core`. With `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` or `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` set it uses RevenueCat. Without them it uses the no-op port and the app behaves as before. `AppShell` provides the flow and resets it on sign-out. When the product joins the suite, replace the flow and its standalone entitlement backend with a `PurchaseSession` from the same package. Call `start(backend)` after sign-in and `end(backend)` on sign-out, with one backend per sign-in that reads its token from `createAccountSession` in `@baukit/auth-native/account`. The `@baukit/purchases-core` README has the full order.
 
+## Synced preferences
+
+`AppShell` in `app/_layout.tsx` takes an optional `syncRevision`. It is the `refreshRevision` from the snapshot of the `SyncStatusStore` in `@baukit/sync-client`, a number that changes whenever a sync run ends. Pass it when a sync of your product writes the language or appearance to the record store of `src/record-store.ts`. The app then reads the preferences again after each run and shows them without a restart. The template has no such sync, so it leaves the prop out. The analytics choice does not come from that record, because `src/consent.ts` reads it from the account.
+
 ## Delete profile
 
 The profile links to `/delete-profile`.

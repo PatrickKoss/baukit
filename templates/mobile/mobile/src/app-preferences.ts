@@ -96,6 +96,7 @@ class RecordPreferenceRepository implements PreferenceRecordRepository<
 export class AppPreferenceRuntime {
   readonly #repository: RecordPreferenceRepository;
   readonly #controller: PreferenceController<AppPreferences>;
+  #identity = Symbol('identity');
 
   public constructor(
     records: RecordStore<AppPreferenceRecord>,
@@ -114,7 +115,13 @@ export class AppPreferenceRuntime {
     return this.#controller.getState().values;
   }
 
+  /** Changes with each `switchIdentity`. An answer that started under another value is outdated. */
+  public get identity(): symbol {
+    return this.#identity;
+  }
+
   public switchIdentity(subjectId: string | null): Promise<AppPreferences> {
+    this.#identity = Symbol('identity');
     const store =
       subjectId === null
         ? new InMemoryPreferenceStore(defaultAppPreferences, {
@@ -137,11 +144,6 @@ export class AppPreferenceRuntime {
             }),
           });
     return this.#controller.switchIdentity(store);
-  }
-
-  /** False while the preferences of a new identity are read. */
-  public get ready(): boolean {
-    return this.#controller.getState().status === 'ready';
   }
 
   /** Shows what something else wrote to the record, such as a sync. */
