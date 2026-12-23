@@ -23,12 +23,24 @@ async fn cuttable() -> (PostgresTestContainer, CuttableLink, PgPool) {
     (server, link, pool)
 }
 
+const LENGTH: &str = "SELECT octet_length($1)";
+
 async fn length(pool: &PgPool, bytes: usize) -> Result<i32, sqlx::Error> {
-    let query = sqlx::query_scalar("SELECT octet_length($1)").bind(vec![1_u8; bytes]);
+    let query = sqlx::query_scalar(LENGTH).bind(vec![1_u8; bytes]);
     answered_on(pool, LIMIT, async |connection| {
         query.fetch_one(connection).await
     })
     .await
+}
+
+/// sqlx sends the values of a statement only after the server's answer to the first `Parse`.
+async fn prepare(pool: &PgPool) {
+    let length: i32 = sqlx::query_scalar(LENGTH)
+        .bind(vec![1_u8])
+        .fetch_one(pool)
+        .await
+        .expect("prepare the statement");
+    assert_eq!(length, 1);
 }
 
 fn timed_out(error: &sqlx::Error) -> bool {
@@ -46,6 +58,7 @@ async fn backend(pool: &PgPool) -> Result<i32, sqlx::Error> {
 async fn a_statement_without_an_answer_fails_and_frees_its_place() {
     let (_server, link, pool) = cuttable().await;
     for bytes in [1, LARGE] {
+        prepare(&pool).await;
         link.cut_idle(&pool).await;
         let started = Instant::now();
 
