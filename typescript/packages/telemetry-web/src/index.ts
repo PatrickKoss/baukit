@@ -1,4 +1,5 @@
 import type { TelemetryClient } from './client.js';
+import { sendReport } from './send-report.js';
 
 export {
   AppErrorBoundary,
@@ -17,10 +18,10 @@ export function installWebErrorHandlers(
   target: ErrorEventTarget = window,
 ): () => void {
   const onError = (event: ErrorEvent): void => {
-    void client.captureError(event.error);
+    void sendReport(() => client.captureError(event.error));
   };
   const onRejection = (event: PromiseRejectionEvent): void => {
-    void client.captureError(event.reason);
+    void sendReport(() => client.captureError(event.reason));
   };
   target.addEventListener('error', onError);
   target.addEventListener('unhandledrejection', onRejection);

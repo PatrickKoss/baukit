@@ -78,16 +78,30 @@ describe('installNativeErrorHandlers', () => {
     },
   );
 
+  it('calls the previous handler of a non-fatal error when the client throws', () => {
+    const previous = vi.fn<GlobalErrorHandler>();
+    const errorUtils = new FakeErrorUtils(previous);
+    const captureError = () => {
+      throw new Error('no storage');
+    };
+    installNativeErrorHandlers({ captureError }, errorUtils);
+    const error = new TypeError('native');
+
+    errorUtils.handler(error, false);
+
+    expect(previous.mock.calls).toEqual([[error, false]]);
+  });
+
   describe('with a fatal error in a release build', () => {
     beforeEach(() => {
       vi.stubGlobal('__DEV__', false);
       vi.useFakeTimers();
     });
 
-    function crash(report: Promise<void>) {
+    function crash(report: () => Promise<void>) {
       const previous = vi.fn<GlobalErrorHandler>();
       const errorUtils = new FakeErrorUtils(previous);
-      const captureError = vi.fn(() => report);
+      const captureError = vi.fn(report);
       installNativeErrorHandlers({ captureError }, errorUtils);
       const error = new TypeError('native');
       errorUtils.handler(error, true);
@@ -96,9 +110,10 @@ describe('installNativeErrorHandlers', () => {
 
     it('lets the app end only after the report was sent', async () => {
       const { previous, captureError, error } = crash(
-        new Promise((resolve) => {
-          setTimeout(resolve, 1_500);
-        }),
+        () =>
+          new Promise((resolve) => {
+            setTimeout(resolve, 1_500);
+          }),
       );
       await vi.advanceTimersByTimeAsync(1_000);
 
@@ -111,7 +126,7 @@ describe('installNativeErrorHandlers', () => {
     });
 
     it('lets the app end after two seconds without an answer', async () => {
-      const { previous, error } = crash(new Promise(() => undefined));
+      const { previous, error } = crash(() => new Promise(() => undefined));
       await vi.advanceTimersByTimeAsync(1_999);
       expect(previous).not.toHaveBeenCalled();
 
@@ -121,7 +136,17 @@ describe('installNativeErrorHandlers', () => {
     });
 
     it('lets the app end when the report fails', async () => {
-      const { previous, error } = crash(Promise.reject(new Error('offline')));
+      const { previous, error } = crash(() => Promise.reject(new Error('offline')));
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(previous.mock.calls).toEqual([[error, true]]);
+    });
+
+    it('lets the app end when the client throws', async () => {
+      const { previous, error } = crash(() => {
+        throw new Error('no storage');
+      });
 
       await vi.advanceTimersByTimeAsync(0);
 
@@ -129,7 +154,9 @@ describe('installNativeErrorHandlers', () => {
     });
 
     it('reports only the first fatal error while the app waits to end', async () => {
-      const { previous, errorUtils, captureError, error } = crash(new Promise(() => undefined));
+      const { previous, errorUtils, captureError, error } = crash(
+        () => new Promise(() => undefined),
+      );
 
       errorUtils.handler(new Error('follows from the first'), true);
       await vi.runAllTimersAsync();

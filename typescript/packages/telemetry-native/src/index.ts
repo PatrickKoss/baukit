@@ -51,16 +51,27 @@ function isDevelopment(): boolean {
   return typeof __DEV__ !== 'undefined' && __DEV__;
 }
 
+async function report(
+  client: Pick<TelemetryClient, 'captureError'>,
+  error: unknown,
+  componentName: string,
+): Promise<void> {
+  try {
+    await client.captureError(error, { componentName });
+  } catch {
+    // A client that fails must not keep the app from ending or raise an error reported again.
+  }
+}
+
 const FATAL_REPORT_TIMEOUT_MS = 2_000;
 
-function settledOrTimedOut(report: Promise<void>): Promise<void> {
+function settledOrTimedOut(sending: Promise<void>): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, FATAL_REPORT_TIMEOUT_MS);
-    const settled = (): void => {
+    void sending.then(() => {
       clearTimeout(timer);
       resolve();
-    };
-    report.then(settled, settled);
+    });
   });
 }
 
@@ -75,7 +86,7 @@ function installErrorUtils(
   let ending = false;
   errorUtils.setGlobalHandler((error, isFatal) => {
     if (isFatal !== true || isDevelopment()) {
-      void client.captureError(error, { componentName: isFatal === true ? 'fatal' : 'global' });
+      void report(client, error, isFatal === true ? 'fatal' : 'global');
       previous(error, isFatal);
       return;
     }
@@ -83,7 +94,7 @@ function installErrorUtils(
       return;
     }
     ending = true;
-    void settledOrTimedOut(client.captureError(error, { componentName: 'fatal' })).then(() => {
+    void settledOrTimedOut(report(client, error, 'fatal')).then(() => {
       ending = false;
       previous(error, isFatal);
     });
@@ -105,7 +116,7 @@ function installRejectionTracker(
     allRejections: true,
     onUnhandled: (_id, rejection) => {
       if (installed) {
-        void client.captureError(rejection, { componentName: 'promise' });
+        void report(client, rejection, 'promise');
       }
     },
     onHandled: () => undefined,
