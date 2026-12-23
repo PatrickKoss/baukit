@@ -3,14 +3,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use baukit_core::answer_limit::{answered, answered_on, on_connection};
+use baukit_core::answer_limit::{answered, answered_on, in_transaction};
 use baukit_test::{CuttableLink, PostgresTestContainer, start_postgres};
-use sqlx::PgPool;
-use tokio::time::timeout;
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use tokio::time::{sleep, timeout};
 
-const LIMIT: Duration = Duration::from_millis(300);
-/// The limit and the 5 seconds that the connection has to close.
+const LIMIT: Duration = Duration::from_secs(1);
+/// The limit once more, the 5 seconds that the connection has to close, and 2 to spare.
 const PLACE_IS_FREE: Duration = Duration::from_secs(8);
+const QUERY_CANCELED: &str = "57014";
 /// More than the socket buffers of both ends of the link hold.
 const LARGE: usize = 64 * 1024 * 1024;
 
@@ -71,35 +72,148 @@ async fn a_statement_without_an_answer_fails_and_frees_its_place() {
     }
 }
 
+async fn sleep_on(pool: &PgPool, limit: Duration, seconds: f64) -> Result<(), sqlx::Error> {
+    answered_on(pool, limit, async |connection| {
+        sqlx::query("SELECT pg_sleep($1)")
+            .bind(seconds)
+            .execute(connection)
+            .await
+            .map(drop)
+    })
+    .await
+}
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn each_statement_of_a_pass_has_its_own_limit() {
     let (_server, _link, pool) = cuttable().await;
-    let first = backend(&pool).await.expect("backend");
 
-    let passed = on_connection(&pool, async |connection| {
+    let passed = in_transaction(&pool, LIMIT, async |connection| {
         for _ in 0..4 {
-            let query = sqlx::query("SELECT pg_sleep(0.1)").execute(&mut *connection);
+            let query = sqlx::query("SELECT pg_sleep(0.3)").execute(&mut *connection);
             answered(LIMIT, query).await?;
         }
         Ok::<_, sqlx::Error>(())
     });
 
     passed.await.expect("the pass is longer than the limit");
-    assert_eq!(backend(&pool).await.expect("backend"), first);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn a_dropped_caller_frees_the_place_too() {
+async fn a_dropped_caller_frees_the_place_after_a_cut() {
     let (_server, link, pool) = cuttable().await;
     link.cut_idle(&pool).await;
 
-    let work = on_connection(&pool, async |connection| {
-        sqlx::query("SELECT 1").execute(connection).await
-    });
-    timeout(LIMIT, work).await.expect_err("no answer");
+    timeout(LIMIT / 2, sleep_on(&pool, LIMIT, 0.0))
+        .await
+        .expect_err("no answer");
 
     let next = timeout(PLACE_IS_FREE, backend(&pool)).await;
     next.expect("the place is free").expect("a new connection");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn dropped_callers_put_no_more_statements_on_the_server_than_the_pool_has_places() {
+    const PLACES: u32 = 2;
+    let server = start_postgres().await.expect("start PostgreSQL");
+    let admin = PgPool::connect(server.connection_url())
+        .await
+        .expect("connect");
+    let pool = PgPoolOptions::new()
+        .max_connections(PLACES)
+        .connect(server.connection_url())
+        .await
+        .expect("connect");
+    let limit = Duration::from_secs(10);
+
+    let mut most = 0;
+    for _ in 0..6 {
+        timeout(Duration::from_millis(300), sleep_on(&pool, limit, 60.0))
+            .await
+            .expect_err("the caller gives up");
+        let running: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' \
+             AND datname = current_database() AND pid <> pg_backend_pid()",
+        )
+        .fetch_one(&admin)
+        .await
+        .expect("sessions");
+        most = most.max(running);
+    }
+    assert_eq!(most, i64::from(PLACES));
+
+    timeout(limit * 2, sleep_on(&pool, limit, 0.0))
+        .await
+        .expect("the server ended the statements")
+        .expect("the place is free");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_server_ends_a_slow_statement_before_the_caller_stops_waiting() {
+    let server = start_postgres().await.expect("start PostgreSQL");
+    let pool = PgPool::connect(server.connection_url())
+        .await
+        .expect("connect");
+
+    let error = sleep_on(&pool, LIMIT, 60.0).await.expect_err("too slow");
+
+    let code = error.as_database_error().and_then(|error| error.code());
+    assert_eq!(code.as_deref(), Some(QUERY_CANCELED), "{error}");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn only_a_longer_server_limit_changes_and_only_for_the_transaction() {
+    const LIMITS: &str = "SELECT ARRAY[current_setting('statement_timeout'), \
+                          current_setting('idle_in_transaction_session_timeout')]";
+    let server = start_postgres().await.expect("start PostgreSQL");
+    for (own, lent) in [("0", "30s"), ("10min", "30s"), ("1500ms", "1500ms")] {
+        let options = server
+            .connection_url()
+            .parse::<sqlx::postgres::PgConnectOptions>()
+            .expect("URL")
+            .options([
+                ("statement_timeout", own),
+                ("idle_in_transaction_session_timeout", own),
+            ]);
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("connect");
+
+        let inside: Vec<String> = answered_on(&pool, Duration::from_secs(35), async |connection| {
+            sqlx::query_scalar(LIMITS).fetch_one(connection).await
+        })
+        .await
+        .expect("limits");
+        let after: Vec<String> = sqlx::query_scalar(LIMITS)
+            .fetch_one(&pool)
+            .await
+            .expect("limits");
+
+        assert_eq!(inside, [lent, lent]);
+        assert_eq!(after, [own, own]);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn closing_the_pool_does_not_wait_for_a_dropped_statement() {
+    let server = start_postgres().await.expect("start PostgreSQL");
+    let pool = PgPool::connect(server.connection_url())
+        .await
+        .expect("connect");
+    let limit = Duration::from_secs(60);
+    timeout(LIMIT, sleep_on(&pool, limit, 60.0))
+        .await
+        .expect_err("the caller gives up");
+    sleep(Duration::from_millis(100)).await;
+
+    timeout(Duration::from_secs(10), pool.close())
+        .await
+        .expect("the pool closes");
 }

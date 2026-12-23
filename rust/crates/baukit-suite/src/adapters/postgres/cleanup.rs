@@ -1,13 +1,17 @@
 use super::{invalid, lock_owner, outbox::enqueue_revoke};
 use crate::domain::*;
 use crate::ports::*;
-use baukit_core::answer_limit::{answered, on_connection};
+use baukit_core::answer_limit::{answered, in_transaction};
 use baukit_jobs::PostgresJobStore;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::{Connection as _, PgPool};
+use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
+
+/// How long one statement of the cleanup may take. It reads the finished jobs of all links, so its
+/// time grows with `job_outbox`.
+pub(super) const STATEMENT_LIMIT: Duration = Duration::from_mins(5);
 
 /// Runs one cleanup pass and waits at most `limit` for each answer. The pass locks owners one by
 /// one, so it has no limit as a whole. Every delete goes by age, so a pass whose `COMMIT` got no
@@ -18,11 +22,8 @@ pub(super) async fn run(
     limit: Duration,
 ) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
     let jobs = PostgresJobStore::new(pool.clone());
-    on_connection(pool, async |connection| {
-        let mut tx = answered(limit, connection.begin()).await?;
-        let outcome = cleanup_in_transaction(&mut tx, &jobs, now, limit).await?;
-        answered(limit, tx.commit()).await?;
-        Ok(outcome)
+    in_transaction(pool, limit, async |connection| {
+        cleanup_in_transaction(connection, &jobs, now, limit).await
     })
     .await
 }

@@ -8,7 +8,7 @@ pub use crate::{
     SUITE_REQUEST_VERIFIER_DATA_KEY_INDEX_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
     SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
 };
-use baukit_core::{answer_limit::ANSWER_LIMIT, savepoint::Savepoint};
+use baukit_core::savepoint::Savepoint;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -924,7 +924,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
-        cleanup::run(&self.pool, now, ANSWER_LIMIT).await
+        cleanup::run(&self.pool, now, cleanup::STATEMENT_LIMIT).await
     }
 }
 

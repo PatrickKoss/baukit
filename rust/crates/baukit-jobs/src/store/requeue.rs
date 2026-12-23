@@ -1,7 +1,7 @@
 use baukit_core::clock::{Clock as _, SystemClock};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use sqlx::{Connection as _, PgConnection};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::StoreError;
@@ -60,7 +60,9 @@ impl PostgresJobStore {
     ///
     /// [`StoreError::InvalidInput`] for an invalid `job_type` or when `ids` is
     /// empty or longer than [`MAX_REQUEUE_BATCH_SIZE`], and
-    /// [`StoreError::Database`] when the transaction fails.
+    /// [`StoreError::Database`] when the transaction fails. The jobs can be pending
+    /// even then, when only the answer to the `COMMIT` was lost. A repeated call
+    /// leaves those out of its result.
     pub async fn requeue_failed(
         &self,
         job_type: &str,
@@ -83,12 +85,7 @@ impl PostgresJobStore {
     ) -> Result<Vec<Uuid>, StoreError> {
         validate_requeue(job_type, ids)?;
         self.answers
-            .of(async |connection| {
-                let mut transaction = connection.begin().await?;
-                let requeued = requeue_failed_on(&mut transaction, job_type, ids, now).await?;
-                transaction.commit().await?;
-                Ok(requeued)
-            })
+            .of(async |connection| requeue_failed_on(connection, job_type, ids, now).await)
             .await
     }
 }

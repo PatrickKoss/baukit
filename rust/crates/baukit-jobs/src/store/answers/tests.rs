@@ -10,9 +10,10 @@ use crate::{
     TerminalJobCutoffs,
 };
 
-const LIMIT: Duration = Duration::from_millis(500);
+const LIMIT: Duration = Duration::from_secs(1);
 const LEASE: Duration = Duration::from_secs(600);
-const HANGS: Duration = Duration::from_secs(10);
+/// Twice the limit and the 5 seconds that a connection has to close, with room for a slow host.
+const HANGS: Duration = Duration::from_secs(20);
 const JOB_TYPE: &str = "mail.send";
 const WORKER: &str = "worker";
 
@@ -151,4 +152,69 @@ async fn enqueue_sampling_and_cleanup_work_after_a_cut() {
 
     assert_eq!(depth.pending, 1);
     assert_eq!(cleaned.succeeded, 0);
+}
+
+/// A trigger that makes the server sleep for longer than [`LIMIT`].
+async fn sleep_in(store: &PostgresJobStore, trigger: &'static str) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql \
+         AS 'BEGIN PERFORM pg_sleep(3); RETURN NULL; END'",
+    )
+    .execute(store.pool())
+    .await
+    .expect("create the function");
+    sqlx::raw_sql(trigger)
+        .execute(store.pool())
+        .await
+        .expect("create the trigger");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_purge_batch_may_take_longer_than_another_operation() {
+    let fixture = Fixture::start().await;
+    let lease = fixture.claimed().await;
+    let done = fixture.store.complete(&lease, Timestamp::now()).await;
+    assert!(done.expect("complete"));
+    sleep_in(
+        &fixture.store,
+        "CREATE TRIGGER slow AFTER DELETE ON job_outbox EXECUTE FUNCTION slow()",
+    )
+    .await;
+    let tomorrow = Timestamp::now() + jiff::SignedDuration::from_hours(24);
+    let cutoffs = TerminalJobCutoffs {
+        succeeded_before: tomorrow,
+        cancelled_before: tomorrow,
+        failed_before: tomorrow,
+    };
+    let store = fixture.store.clone().with_purge_limit(HANGS);
+
+    let cleaned = store.cleanup_terminal_jobs(cutoffs, 10).await;
+
+    assert_eq!(cleaned.expect("the batch ends").succeeded, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_enqueue_whose_commit_got_no_answer_can_be_repeated_with_its_key() {
+    let fixture = Fixture::start().await;
+    sleep_in(
+        &fixture.store,
+        "CREATE CONSTRAINT TRIGGER slow AFTER INSERT ON job_outbox \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow()",
+    )
+    .await;
+    let enqueue = async || {
+        let job = NewJob::new(JOB_TYPE, json!({}), 3).idempotency_key("order-1");
+        fixture.store.enqueue(job).await
+    };
+
+    let error = enqueue().await.expect_err("the commit is too slow");
+    let repeated = enqueue().await.expect("the repeated call works");
+
+    let StoreError::Database(sqlx::Error::Io(error)) = error else {
+        panic!("{error}");
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(!repeated.created);
 }

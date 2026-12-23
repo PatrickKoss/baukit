@@ -19,20 +19,6 @@ impl TraceSeq {
     }
 }
 
-/// The connection a single-statement write runs on. Without the feature the
-/// statement commits on its own, as it did before tracing existed.
-pub(in crate::store) struct TraceTx<'c>(&'c mut PgConnection);
-
-impl TraceTx<'_> {
-    pub(in crate::store) fn conn(&mut self) -> &mut PgConnection {
-        self.0
-    }
-
-    pub(in crate::store) fn commit(self) -> impl Future<Output = Result<(), StoreError>> + Send {
-        ready(Ok(()))
-    }
-}
-
 impl Tracer {
     pub(in crate::store) const fn none() -> Self {
         Self
@@ -47,13 +33,6 @@ impl Tracer {
         _pool: &PgPool,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
         ready(Ok(()))
-    }
-
-    pub(in crate::store) fn begin<'c>(
-        &self,
-        connection: &'c mut PgConnection,
-    ) -> impl Future<Output = Result<TraceTx<'c>, StoreError>> + Send {
-        ready(Ok(TraceTx(connection)))
     }
 
     pub(in crate::store) fn stamp_clock(&self, job: NewJob) -> impl Future<Output = NewJob> + Send {
