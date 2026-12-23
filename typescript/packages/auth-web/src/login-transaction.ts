@@ -13,7 +13,7 @@ export interface LoginTransaction {
   readonly isSilent: boolean;
 }
 
-function readOptions(value: unknown): LoginOptions {
+export function readLoginOptions(value: unknown): LoginOptions {
   if (!isRecord(value)) return {};
   const { entry, stateDecoration } = value;
   return {
@@ -35,7 +35,7 @@ export function readTransaction(raw: string | null): LoginTransaction | undefine
     state,
     verifier,
     startedAt,
-    options: readOptions(value['options']),
+    options: readLoginOptions(value['options']),
     isSilent: value['isSilent'] === true,
   };
 }

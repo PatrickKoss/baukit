@@ -25,7 +25,7 @@ const accessToken = await auth.getAccessToken(); // send as `Authorization: Bear
 | ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `handleCallback()`              | `POST /auth/session/exchange` with `{ code, codeVerifier, redirectUri }` | Checks state and issuer, strips the callback parameters, stores the token in memory and the account hint. Repeated calls share one promise.                                                                                                                |
 | `getAccessToken()`, `restore()` | `POST /auth/session/refresh`                                             | Returns the memory token until `expiresAt - min(refreshLeewaySeconds, lifetime / 2)`, then refreshes. `{ forceRefresh: true }` refreshes now, for example after an API 401.                                                                                |
-| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`. |
+| `logout(options?)`              | `POST /auth/session/logout`                                              | Ends the backend session, then signs out every tab, marks the next `login()` as `prompt=login` and navigates to the `endSessionUrl` the backend returns (http or https only). `{ endIdpSession: false }` skips that navigation. Resolves `false` on `204`, unless `endIdpSession` is `'always'`. |
 
 After a default `logout()` that resolves `true` the page is leaving for the IdP, so do not call
 `login()` or navigate. To switch accounts, call `logout({ endIdpSession: false })` and then
@@ -99,6 +99,20 @@ A deliberate sign-out still counts. The new request then sends `max_age`, so the
 entered since. A person with an older session at the provider who opens the registration form is not signed in with
 that account. `handleCallback()` rejects with `authorization_failed` and the `reason` `already_signed_in`. It does the
 same when the provider refuses twice in one tab. Offer to go on with a plain `login()`, or to sign out first.
+
+### Sign out when only the provider knows the person
+
+`already_signed_in` can mean that the provider has a session and the backend has none. A plain `logout()` changes
+nothing then. This call opens the sign-out page of the provider and afterwards its registration form:
+
+```ts
+await auth.logout({ endIdpSession: 'always', thenLogin: { entry: 'register' } });
+```
+
+The provider asks for a confirmation, because no ID token names the session. It sends the page back to
+`postLogoutRedirectUri`, by default the `redirectUri`, which must be a valid post-logout redirect URI of the client. `hasCallback()` is true
+there and `handleCallback()` starts the next sign-in. The page then carries a random `state` that the client keeps in
+`sessionStorage[<storageKeyPrefix>:login-after-sign-out]`. Another `state` starts nothing.
 
 ### What lives where
 
