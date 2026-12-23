@@ -1,6 +1,6 @@
 # Keycloak identity base
 
-This optional base runs one Keycloak 26.8.2 (`quay.io/keycloak/keycloak`, pinned by digest) in the
+This optional base runs one Keycloak 26.8.4 (`quay.io/keycloak/keycloak`, pinned by digest) in the
 `keycloak` namespace, with its database on the shared CNPG cluster. It is inert unless a cluster
 overlay composes `deploy/platform/keycloak/`. Production products sign in with Clerk or WorkOS
 (BK21); this base exists for shared non-production clusters such as a home lab, where each product

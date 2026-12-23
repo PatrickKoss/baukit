@@ -3,7 +3,7 @@
 # against one shared Keycloak server. The caller calls remove_shared_keycloak in its EXIT trap and in
 # its HUP, INT and TERM traps, so the server goes on success, failure and interrupt.
 
-shared_keycloak_image="quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
+shared_keycloak_image="quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"
 shared_keycloak_admin_username="admin"
 shared_keycloak_admin_password="baukit-test-admin"
 shared_keycloak_ready_attempts=300

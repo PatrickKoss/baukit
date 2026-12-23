@@ -586,7 +586,7 @@ Each revert has one event its model rejects first:
 | Revert | Model | Event |
 |---|---|---|
 | `joblease-attempt` | JobLease | `Complete` |
-| `bff-inline-refresh` | BffSessionFamily | `IdpRefresh` |
+| `bff-inline-refresh` | BffSessionFamily | `BackOff` |
 | `erasure-any-not-found` | ErasureSaga | `Inline` |
 | `erasure-lock-free-guard` | ErasureSaga | `RequestGuarded` |
 | `membership-no-epoch` | MembershipCache | `FinishRead` |
