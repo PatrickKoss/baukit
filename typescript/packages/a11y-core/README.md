@@ -152,9 +152,9 @@ const keyboardOpen = useKeyboardOpen();
 const paddingBottom = keyboardOpen ? 0 : insets.bottom;
 ```
 
-Android scrolls to the focused field once, when the `ScrollView` shrinks. `KeyboardAwareView` therefore
-waits until the content has its new padding and shrinks in a later frame. Own code that shrinks the
-page and changes its content in one render leaves the field up to that padding too low.
+`KeyboardAwareView` shrinks after the content has its new padding, and then scrolls its outermost
+`ScrollView` or list until the focused field is visible. Android does this by itself only for a field
+that was visible before the page shrank. Changed padding or a rotation can move the field further.
 
 While the keyboard covers a `KeyboardAwareView`, its padding replaces `paddingBottom` from `style`.
 Set `paddingBottom` there and not through `padding` or on a child if it should go away by itself.

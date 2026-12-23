@@ -9,6 +9,8 @@ import {
   type ViewProps,
 } from 'react-native';
 
+import { scrollToFocusedField } from './scroll-to-focused-field.js';
+
 /**
  * Props for the outermost vertical `ScrollView` or list of a page or dialog
  * with text fields. iOS insets the content above the keyboard, and on both
@@ -36,27 +38,30 @@ function afterPendingMounts(run: () => void): () => void {
  * covers the view, that padding replaces `paddingBottom` from `style`.
  *
  * The view shrinks after content that changes with the keyboard, for example
- * through `useKeyboardOpen`, is on the screen. Android scrolls to the focused
- * field once, when the scroll view shrinks, and would miss a later move.
+ * through `useKeyboardOpen`, is on the screen. Then it scrolls to the focused
+ * field, because Android itself scrolls only to a field that was visible before.
  *
  * iOS and web get a plain view. On iOS, `keyboardAwareScrollProps` does the work.
  */
 export function KeyboardAwareView({ onLayout, style, ...props }: ViewProps): ReactElement {
   const viewRef = useRef<View>(null);
-  const cancelMeasureRef = useRef<() => void>(undefined);
+  const cancelPendingRef = useRef<() => void>(undefined);
   const [overlap, setOverlap] = useState(0);
 
   const updateOverlap = useCallback(() => {
     if (Platform.OS !== 'android') return;
-    cancelMeasureRef.current?.();
+    cancelPendingRef.current?.();
     if (!Keyboard.isVisible()) {
       setOverlap(0);
       return;
     }
-    cancelMeasureRef.current = afterPendingMounts(() => {
+    cancelPendingRef.current = afterPendingMounts(() => {
       viewRef.current?.measureInWindow((_x, y, _width, height) => {
         const keyboard = Keyboard.metrics();
         setOverlap(keyboard ? Math.max(0, y + height - keyboard.screenY) : 0);
+      });
+      cancelPendingRef.current = afterPendingMounts(() => {
+        if (viewRef.current) scrollToFocusedField(viewRef.current);
       });
     });
   }, []);
@@ -67,7 +72,7 @@ export function KeyboardAwareView({ onLayout, style, ...props }: ViewProps): Rea
     return () => {
       shown.remove();
       hidden.remove();
-      cancelMeasureRef.current?.();
+      cancelPendingRef.current?.();
     };
   }, [updateOverlap]);
 
