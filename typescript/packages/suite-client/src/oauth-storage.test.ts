@@ -1,14 +1,21 @@
 import type { SecureStoragePort } from '@baukit/auth-native';
 import { InMemoryKeyValueStore, type KeyValueStore } from '@baukit/data-contracts';
 import { OAuthSessionCoordinator } from '@baukit/integrations-client';
-import { describe, expect, expectTypeOf, it } from 'vitest';
-import { createSuiteOAuthStorage, type SuiteKeyValuePort } from './index.js';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import {
+  createSuiteOAuthStorage,
+  deleteSuiteOAuthRecord,
+  type SuiteKeyValuePort,
+} from './index.js';
+import { FakeSuiteServer, link, runtimeFixture, settle } from './test-support/fixture.js';
 
+const NOW = Date.parse('2026-01-01T12:00:00Z');
+const MINUTE = 60_000;
 const owner = { product: 'alpha', subject: 'user-a' };
 const session = {
   stateNonce: 'nonce',
   returnUrl: 'https://alpha.example/suite/linked',
-  createdAt: 1,
+  createdAt: NOW,
 };
 
 function memoryPort(entries = new Map<string, string>()) {
@@ -25,6 +32,13 @@ function memoryPort(entries = new Map<string, string>()) {
   };
   return { entries, port };
 }
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('createSuiteOAuthStorage', () => {
   it('accepts the storage ports of data-contracts and auth-native', () => {
@@ -75,8 +89,8 @@ describe('createSuiteOAuthStorage', () => {
 
     const coordinator = new OAuthSessionCoordinator({
       storage,
-      clock: { now: () => 2, schedule: () => () => undefined },
-      timeoutMs: 600_000,
+      clock: { now: () => NOW + 1, schedule: () => () => undefined },
+      timeoutMs: 10 * MINUTE,
       createStateNonce: () => 'next',
       validateReturnUrl: () => true,
       redirect: { authorize: () => Promise.resolve({ type: 'cancelled' }) },
@@ -109,5 +123,70 @@ describe('createSuiteOAuthStorage', () => {
     await expect(storage.load()).rejects.toMatchObject(expected);
     await expect(storage.save(session)).rejects.toMatchObject(expected);
     await expect(storage.clear()).rejects.toMatchObject(expected);
+  });
+});
+
+describe('a started connection past its time limit', () => {
+  it('is kept for ten minutes and then deleted by the next load', async () => {
+    const { entries, port } = memoryPort();
+    const storage = createSuiteOAuthStorage(port, owner);
+    await storage.save(session);
+
+    vi.setSystemTime(NOW + 10 * MINUTE - 1);
+    await expect(storage.load()).resolves.toEqual(session);
+    vi.setSystemTime(NOW + 10 * MINUTE);
+    await expect(storage.load()).resolves.toBeNull();
+    expect(entries.size).toBe(0);
+  });
+
+  it('is deleted too when the clock was set back since the start', async () => {
+    const { entries, port } = memoryPort();
+    const storage = createSuiteOAuthStorage(port, owner);
+    await storage.save(session);
+
+    vi.setSystemTime(NOW - MINUTE);
+    await expect(storage.load()).resolves.toBeNull();
+    expect(entries.size).toBe(0);
+  });
+
+  it('does not stop the next connect when its deletion fails', async () => {
+    const { port } = memoryPort();
+    const remove = vi
+      .fn((key: string) => port.delete(key))
+      .mockRejectedValueOnce(new Error('locked'));
+    const storage = createSuiteOAuthStorage({ ...port, delete: remove }, owner);
+    await storage.save(session);
+    vi.setSystemTime(NOW + 11 * MINUTE);
+
+    const runtime = runtimeFixture(new FakeSuiteServer(), { storage });
+    void runtime.store.connect('beta');
+    await settle();
+    expect(remove).toHaveBeenCalled();
+    await expect(
+      runtime.session.handleRedirect(`${session.returnUrl}?state=uuid-1&request=request&code=code`),
+    ).resolves.toEqual({ type: 'connected', requestId: 'request', link });
+  });
+});
+
+describe('deleteSuiteOAuthRecord', () => {
+  it('deletes the started connection of the named account only, also when repeated', async () => {
+    const { entries, port } = memoryPort();
+    const other = createSuiteOAuthStorage(port, { ...owner, subject: 'user-b' });
+    await createSuiteOAuthStorage(port, owner).save(session);
+    await other.save(session);
+
+    await deleteSuiteOAuthRecord(port, owner);
+    await deleteSuiteOAuthRecord(port, owner);
+
+    expect(entries.size).toBe(1);
+    await expect(other.load()).resolves.toEqual(session);
+  });
+
+  it('reports a storage that fails, so the caller can try again', async () => {
+    const { port } = memoryPort();
+    const failing = { ...port, delete: () => Promise.reject(new Error('locked')) };
+    await expect(deleteSuiteOAuthRecord(failing, owner)).rejects.toMatchObject({
+      code: 'suite_unavailable',
+    });
   });
 });

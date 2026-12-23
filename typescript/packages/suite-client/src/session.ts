@@ -6,6 +6,7 @@ import {
 } from '@baukit/integrations-client';
 import type { SuiteClient } from './api.js';
 import { SuiteFlowError, type SuiteLink } from './api.js';
+import { SUITE_CONNECT_LIMIT_MS } from './connect-limit.js';
 import {
   checkedAuthorizeUrl,
   suiteReturnUrl,
@@ -48,7 +49,7 @@ export class SuiteSession {
               },
             },
           }),
-      timeoutMs: 600_000,
+      timeoutMs: SUITE_CONNECT_LIMIT_MS,
       validateReturnUrl: suiteReturnValidator(options),
     });
   }

@@ -72,7 +72,9 @@ one example for web and one for Expo.
   `get`, `set` and `delete`, so a `KeyValueStore` of `@baukit/data-contracts` and the
   `SecureStoragePort` of `@baukit/auth-native` both fit. The record holds the state nonce, the
   return URL without a code and the start time. It holds no token and no verifier. Each account has its
-  own record, and an unreadable one is deleted.
+  own record. A record that is unreadable or older than ten minutes is deleted and reads as none.
+  Pass the ID that your account deletion knows as `subject`, see
+  [Delete the record of an erased account](#delete-the-record-of-an-erased-account).
 - `native` runs the auth session. Throw for a result that is neither a success nor a
   cancellation, because `cancelled` tells the user that they cancelled.
 - `loginClaims` allows one automatic sign-in per request, so a sign-in that returns without
@@ -85,6 +87,72 @@ Call `deactivate()` on a runtime that you replace. `SuiteRuntimeProvider` does t
 newest load publishes a list, and an operation makes every earlier load old. The last good
 list stays after a cancelled, denied or failed operation. `error.source` tells a failed load
 from a failed operation, and `error.details` holds what the server sent.
+
+`runtime.notices` is a `SuiteNoticeStore`. It keeps the last notice of a link or connection for a
+screen that does not use `runtime.store`, so you need no notice store of your own. Give `receive` the
+two tokens from the URL of the screen, and call `clear` when the notice has been seen:
+
+```ts
+const shouldAnnounce = runtime.notices.receive({ suiteResult, suiteError });
+const notice = runtime.notices.getSnapshot();
+if (notice?.errorCode != null) showError(notice.errorCode);
+```
+
+`errorCode` is the code of the server or of the client. `suite_code_invalid` means that the connection
+is not valid any more, so ask the user to connect again. `suite_link_account_mismatch` means that the
+connection belongs to another account. A token works once. Give it either to `notices` or, with
+`useConnectedApps`, to `store`.
+
+### A transport that loads with its first request
+
+The transport may load your API client on demand. The client checks the account before it calls the
+transport. While the module loads another account can sign in, and `sessionSubject` binds a request
+only from the start of its `fetch`. So ask again after the load, otherwise the request goes out with
+the token of the new account:
+
+```ts
+import { retryableOnce } from '@baukit/async';
+import { createSuiteRuntime, SuiteFlowError } from '@baukit/suite-client';
+
+// ./suite-transport exports suiteFetchTransport({ fetch: api.fetch, basePath })
+const loadTransport = retryableOnce(async () => (await import('./suite-transport')).suiteTransport);
+const isCurrentIdentity = () => currentSubject() === subject;
+
+const runtime = createSuiteRuntime({
+  transport: {
+    accountBound: true,
+    async request(method, path, body) {
+      const transport = await loadTransport();
+      if (!isCurrentIdentity()) throw new SuiteFlowError('unauthenticated');
+      return transport.request(method, path, body);
+    },
+  },
+  isCurrentIdentity,
+  ...rest,
+});
+```
+
+`retryableOnce` loads the module once and tries again after a failed load.
+
+### Delete the record of an erased account
+
+A sign-out keeps the record of a started connection on purpose, so the user can finish it after the
+next sign-in. An account deletion has to delete it. Call `deleteSuiteOAuthRecord` with the same port,
+product and subject as `createSuiteOAuthStorage`:
+
+```ts
+import { deleteSuiteOAuthRecord } from '@baukit/suite-client/oauth-storage';
+
+await deleteSuiteOAuthRecord(port, { product: 'alpha', subject: erasedProfileId });
+```
+
+It takes the account as an argument because a cleanup often runs after the sign-out, when nobody is
+signed in. It succeeds when there is no record, so you can repeat it. It throws `suite_unavailable`
+when the storage fails.
+
+Generated products call it in the `erase` hook of `src/local-data.ts`. That hook gets the profile ID
+of the server and runs again after a failure and after a restart. Their `src/suite-connection.ts`
+exports `suiteConnectionStorage(profileId)`. Pass its result to the runtime as `storage`.
 
 ## React hooks
 
