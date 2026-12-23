@@ -560,6 +560,33 @@ After the bump, run the steps that release branches often miss before you start 
 
       Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
       them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
+52. Backends: the API, the worker and the purges use a database login that cannot change tables. Only the migrate
+    binary logs in as the owner. The login is `<product>_app`, with `_` for each `-` in the name. Create the role on a
+    server before you release the migration of the first point, because the migration stops without it.
+    - Copy `backend/migrations/0031_app_role_grants.sql` from the render under your next free number, and correct its
+      name in the comment of `postgres/initdb/20-app-role.sql`. Add a `REVOKE` for each append-only table of your own.
+    - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
+      `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
+      `mobile/scripts/qa/services.sh`. Change your own `.env` too.
+    - On every machine with an existing volume run `make db-up` before `make migrate`. Without it the migration stops
+      with `role <product>_app is missing`.
+    - In `migrate.rs` call `baukit_trace::database::create_events_table` behind the feature `trace-validation`. Add
+      the optional dependency `baukit-trace` and the feature lines to the `Cargo.toml` of the bin crate.
+    - Take over `backend/tests/support/database.rs`, `backend/tests/app_role.rs` and, with sign-in,
+      `backend/tests/signed_in_processes.rs`. Start test databases through `support::database`. Use `owner_pool` only
+      for setup that the product itself must not do. A test that then fails with `permission denied` shows a
+      statement that would fail in production too.
+    - Take over `scripts/backend-image-smoke.sh`, which uses both logins.
+    - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
+      `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
+      existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
+      Let that change arrive before the release with the migration.
+    - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
+      `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
+      the tables.
+    - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
+      audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+    - A `pg_dump` of one database holds no roles. Create the role before you restore one.
 
 ## Upgrading to 0.51.4
 
