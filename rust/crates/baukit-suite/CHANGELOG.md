@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `AuthorizationRequest` has the field `automatic`. Set it to `false` in Rust code that builds the struct. In JSON it is optional and means `false`.
+
 ### Changed
 
 - The SuiteLink trace spec accepts a closing `Settled` line. The test driver writes it, services do not.
@@ -9,6 +13,7 @@
 ### Added
 
 - `tests/entitlement_cache_vs_fake.rs` holds `InMemoryEntitlementCache` equal to `PostgresEntitlementCache` on generated command streams.
+- `POST /suite/authorizations` accepts `automatic: true` for an approval the user did not click. It answers 409 `suite_link_account_mismatch` and stores no code when the hint is missing or does not name the signed-in account. A request without the field behaves as before.
 
 ## [0.51.4] - 2026-12-23
 

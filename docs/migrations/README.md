@@ -308,6 +308,27 @@ crates and packages your product uses.
     the context, call it from the callback itself and await each call. A call on the store in there does not join the
     transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
     from an event handler, a timer or after the callback ended rejects with `storage_closed`.
+38. Apps that link with other apps: roll the backend out before the web app. The new web app sends `automatic: true`
+    with an approval the user did not click, and an older backend answers that with 422. Then, in the app:
+    - Where you call `new SuiteClient(transport)`, pass a second argument that says whether the account of this client
+      is still signed in, such as `() => currentSubject() === subject`. `createSuiteRuntime` does it for you.
+    - `suiteFetchTransport` takes only the `fetch` of an `@baukit/api-runtime` runtime with `sessionSubject`. With another
+      `fetch`, a request can leave with the token of an account that signed in while the token was read. In
+      `authenticated-api.ts` make `sessionSubject` required, pass it on without a condition and return
+      `AccountBoundApiRuntime`. In `api.ts` keep the mark on the wrapper:
+      `Object.assign(trackApiAvailability(api.fetch, apiAvailability), { accountBound: api.fetch.accountBound })`. The
+      templates have both changes.
+    - If you implement `SuiteTransport` yourself, add `accountBound: true`, and only when its requests really go
+      through such a `fetch`.
+    - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show no
+      error and nothing of the old account. Offer to load the page again.
+    - If you use `SuiteAuthorizeMachine` without the React hook, build one per account and call `end()` when the page
+      closes or the account changes.
+    - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
+      describes the adapter.
+    - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
+    - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
+      a 409 answer.
 
 ## Upgrading to 0.51.4
 

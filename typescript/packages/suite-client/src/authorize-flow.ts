@@ -38,44 +38,44 @@ export interface SuiteAuthorizeFlowOptions {
   readonly auth: SuiteAuthorizeAuth;
 }
 
+const INITIAL: SuiteAuthorizeSnapshot = {
+  state: { type: 'loading' },
+  preview: null,
+  displayName: null,
+  switching: false,
+};
 const INVALID_INPUT = { client: '', state: '', codeChallenge: '' };
 
 /** Runs one `SuiteAuthorizeMachine` and the sign-in, name and redirect around it. */
 export class SuiteAuthorizeFlow {
-  readonly #machine: SuiteAuthorizeMachine;
+  #machine: SuiteAuthorizeMachine;
   readonly #returnPath: string;
-  readonly #snapshot = new Snapshot<SuiteAuthorizeSnapshot>({
-    state: { type: 'loading' },
-    preview: null,
-    displayName: null,
-    switching: false,
-  });
-  #loading: Promise<AuthorizeState> | undefined;
-  #loaded = false;
+  readonly #snapshot = new Snapshot<SuiteAuthorizeSnapshot>(INITIAL);
   #active = false;
 
   public readonly getSnapshot = this.#snapshot.get;
   public readonly subscribe = this.#snapshot.subscribe;
 
   public constructor(private readonly options: SuiteAuthorizeFlowOptions) {
-    const { runtime, framed, signedIn } = options;
-    const input = options.input ?? INVALID_INPUT;
-    this.#returnPath = suiteAuthorizationReturnPath(input);
-    this.#machine = new SuiteAuthorizeMachine(runtime.client, input, {
-      web: runtime.platform === 'web',
-      framed,
-      signedIn,
-    });
+    this.#returnPath = suiteAuthorizationReturnPath(options.input ?? INVALID_INPUT);
+    this.#machine = this.#createMachine();
   }
 
-  /** Returns a function that stops the flow. A stopped flow starts no sign-in and no redirect. */
-  public start(): () => void {
+  /** After `stop` the request starts over. */
+  public start(): void {
+    if (this.#active) return;
     this.#active = true;
-    this.#loading ??= this.#machine.load();
-    void this.#settle(this.#loading);
-    return () => {
-      this.#active = false;
-    };
+    if (this.#machine.state.type === 'ended') {
+      this.#machine = this.#createMachine();
+      this.#snapshot.update(INITIAL);
+    }
+    void this.#load(this.#machine);
+  }
+
+  /** A stopped flow sends nothing and starts no redirect. Only an account switch goes on. */
+  public stop(): void {
+    this.#active = false;
+    this.#machine.end();
   }
 
   /**
@@ -90,11 +90,11 @@ export class SuiteAuthorizeFlow {
   }
 
   /** In the `redirect` state this follows the same URL again. */
-  public readonly approve = (): Promise<void> => this.#submit(() => this.#machine.approve());
+  public readonly approve = (): Promise<void> => this.#submit('approve');
 
   /** Does nothing in the `redirect` state, whose URL can carry an approval. */
   public readonly deny = async (): Promise<void> => {
-    if (this.#machine.state.type !== 'redirect') await this.#submit(() => this.#machine.deny());
+    if (this.#machine.state.type !== 'redirect') await this.#submit('deny');
   };
 
   /** Finishes also when the sign-out unmounts the page. */
@@ -119,15 +119,23 @@ export class SuiteAuthorizeFlow {
     this.options.runtime.loginClaims.clear(this.#returnPath);
   }
 
-  async #settle(loading: Promise<AuthorizeState>): Promise<void> {
-    const state = await loading;
-    if (!this.#active || this.#loaded) return;
-    this.#loaded = true;
+  #createMachine(): SuiteAuthorizeMachine {
+    const { runtime, input, framed, signedIn } = this.options;
+    return new SuiteAuthorizeMachine(runtime.client, input ?? INVALID_INPUT, {
+      web: runtime.platform === 'web',
+      framed,
+      signedIn,
+    });
+  }
+
+  async #load(machine: SuiteAuthorizeMachine): Promise<void> {
+    const state = await machine.load();
+    if (!this.#active || machine !== this.#machine) return;
     try {
       if (this.options.signedIn) this.allowLogin();
-      this.#accept(state);
+      this.#accept(machine);
       if (state.type === 'login') await this.#signIn();
-      if ('preview' in state) await this.#loadDisplayName();
+      if ('preview' in state) await this.#loadDisplayName(machine);
     } catch (error) {
       this.#snapshot.update({ state: { type: 'failed', ...suiteFailure(error) } });
     }
@@ -139,22 +147,36 @@ export class SuiteAuthorizeFlow {
     await this.options.auth.signIn(this.#returnPath);
   }
 
-  async #loadDisplayName(): Promise<void> {
+  async #loadDisplayName(machine: SuiteAuthorizeMachine): Promise<void> {
     const displayName = await ignoreFailure(
       this.options.auth.displayName(),
       'the page can ask for consent without the account name',
     );
-    this.#snapshot.update({ displayName: displayName ?? null });
+    const isCurrent = await ignoreFailure(
+      this.options.runtime.client.isCurrentIdentity(),
+      'the page can ask for consent without the account name',
+    );
+    if (isCurrent === false) machine.end();
+    if (machine !== this.#machine) return;
+    if (machine.state.type === 'ended') this.#accept(machine);
+    else if (isCurrent === true) this.#snapshot.update({ displayName: displayName ?? null });
   }
 
-  async #submit(operation: () => Promise<AuthorizeState>): Promise<void> {
-    const pending = operation();
-    this.#snapshot.update({ state: this.#machine.state });
-    this.#accept(await pending);
+  async #submit(answer: 'approve' | 'deny'): Promise<void> {
+    const machine = this.#machine;
+    const pending = machine[answer]();
+    this.#snapshot.update({ state: machine.state });
+    await pending;
+    if (machine === this.#machine) this.#accept(machine);
   }
 
-  #accept(state: AuthorizeState): void {
-    this.#snapshot.update({ state, ...('preview' in state ? { preview: state.preview } : {}) });
-    if (state.type === 'redirect' && this.#active) this.options.runtime.navigate(state.url);
+  #accept(machine: SuiteAuthorizeMachine): void {
+    const { state } = machine;
+    this.#snapshot.update({
+      state,
+      ...('preview' in state ? { preview: state.preview } : {}),
+      ...(state.type === 'ended' ? { preview: null, displayName: null } : {}),
+    });
+    if (state.type === 'redirect') this.options.runtime.navigate(state.url);
   }
 }

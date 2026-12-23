@@ -633,6 +633,7 @@ async fn the_link_api_with_an_old_cache_seals_with_the_current_key_on_postgres()
         state: TOKEN.into(),
         code_challenge: pkce_challenge(TOKEN)?,
         hint: None,
+        automatic: false,
     };
     let redirect = api.authorize(user, authorization, now).await?.redirect_url;
     let code = url::Url::parse(&redirect)?
