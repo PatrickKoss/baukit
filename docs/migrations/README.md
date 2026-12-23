@@ -256,6 +256,16 @@ crates and packages your product uses.
       a pending edit also at the same revision.
     - Servers whose clients compare `updated_at`: search for `updated_at = now()` in updates, upserts and tombstones
       of synced tables. Write `GREATEST(now(), <table>.updated_at + interval '1 millisecond')` instead.
+      The generated `items` statements, the erasure statement in `data-inventory.toml` and the examples in the guide
+      had `now()`, so check every table whose SQL started as a copy of them. This lists the places, also those that
+      write a bound value:
+
+      ```sh
+      git grep -nE 'updated_at *= *(now\(\)|CURRENT_TIMESTAMP|EXCLUDED\.|\$[0-9])' -- '*.rs' '*.sql' '*.toml'
+      ```
+
+      Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
+      them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
 
 ## Upgrading to 0.51.4
 

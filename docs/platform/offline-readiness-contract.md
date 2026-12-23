@@ -155,7 +155,8 @@ underneath its own engine:
   INSERT INTO product_records (owner_id, id, deleted_at, revision)
   VALUES ($1, $2, CASE WHEN $3 THEN now() END, $4)
   ON CONFLICT (owner_id, id) DO UPDATE
-  SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision, updated_at = now()
+  SET deleted_at = EXCLUDED.deleted_at, revision = EXCLUDED.revision,
+      updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
   WHERE product_records.owner_id = EXCLUDED.owner_id;
   ```
 

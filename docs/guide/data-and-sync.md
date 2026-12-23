@@ -53,9 +53,11 @@ Key the table `PRIMARY KEY (owner_id, id)` and add `CREATE INDEX <table>_sync_id
 owner's row. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones put `owner_id` in the
 `WHERE`.
 
-If clients compare `updated_at`, every update and tombstone must raise it above the row's old time, with
-`updated_at = GREATEST(now(), updated_at + interval '1 millisecond')`, or a client with a pending edit
-skips the row.
+If clients compare `updated_at`, every update, upsert and tombstone must raise it above the row's old
+time, or a client with a pending edit skips the row. `now()` alone does not: the server's clock can go
+back. The statements below take `GREATEST(now(), <table>.updated_at + interval '1 millisecond')`.
+PostgreSQL stores microseconds, but a JavaScript `Date` keeps milliseconds, so a smaller step can look
+like the same time to the client.
 
 Never `DELETE` a syncable row. Set `deleted_at` and allocate a new revision. A hard delete drops
 the row from pulls, so clients that hold it keep it forever.
@@ -65,7 +67,8 @@ own match nothing:
 
 ```sql
 UPDATE product_records
-SET deleted_at = now(), updated_at = now(), revision = $1
+SET deleted_at = now(), revision = $1,
+    updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
 WHERE owner_id = $2 AND id = ANY($3) AND deleted_at IS NULL
 ```
 
@@ -83,7 +86,9 @@ Call `next_revision` inside the transaction that writes the row. From the
 let mut transaction = pool.begin().await?;
 let revision = baukit_sync::next_revision(&mut transaction, owner_id).await?;
 sqlx::query(
-    "UPDATE product_records SET revision = $1, updated_at = now() WHERE owner_id = $2 AND id = $3",
+    "UPDATE product_records
+     SET revision = $1, updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
+     WHERE owner_id = $2 AND id = $3",
 )
     .bind(revision)
     .bind(owner_id)

@@ -403,7 +403,8 @@ async fn a_stamped_row_pulls_back_in_revision_order() -> Result<(), Box<dyn Erro
     let tombstoned = baukit_sync::next_revision(&mut transaction, owner).await?;
     sqlx::query(
         "UPDATE product_records
-         SET deleted_at = now(), updated_at = now(), revision = $1
+         SET deleted_at = now(), revision = $1,
+             updated_at = GREATEST(now(), product_records.updated_at + interval '1 millisecond')
          WHERE owner_id = $2 AND revision = 1",
     )
     .bind(tombstoned)
