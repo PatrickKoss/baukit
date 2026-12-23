@@ -1984,7 +1984,7 @@ consumers = ["generated/openapi.d.ts"]
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 676 data-inventory.toml
+=== 1327 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -1998,6 +1998,21 @@ data_subjects = "people using snapshot-app"
 [purposes.service]
 description = "Store and return the items a user saves."
 store = "app-functionality"
+
+[purposes.diagnostics]
+description = "Find and fix errors in the app."
+store = "diagnostics"
+
+# `linked` is true because the access log keeps the client address and time for as long as the report.
+# Write false only when no log or table you keep can lead from a report to the person who sent it.
+[reports.client-errors]
+purpose = "diagnostics"
+description = "The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server."
+data = ["crash", "diagnostics"]
+linked = true
+optional = false
+retention = "14 days in the server logs"
+legal_basis = "Art. 6(1)(f) GDPR"
 
 === 1844 docs/README.md
 # snapshot-app docs

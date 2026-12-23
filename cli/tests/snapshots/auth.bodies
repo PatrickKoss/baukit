@@ -8432,7 +8432,7 @@ export default (context: ConfigContext): ExpoConfig =>
     ? baseConfig(context)
     : withBuildVariant(baseConfig(context), buildVariant, labSignIn(buildVariant));
 
-=== 1397 mobile/docs/store-checklist.md
+=== 1533 mobile/docs/store-checklist.md
 # Store checklist
 
 Work through this list before the first App Store or Google Play submission and again when
@@ -8459,6 +8459,8 @@ Work through this list before the first App Store or Google Play submission and 
 ## Both stores
 
 - [ ] `data-inventory.toml` has no `example.com` value left.
+- [ ] `[reports.client-errors].linked` in `data-inventory.toml` is `true`, or no log or table can lead from a
+      report to a person.
 - [ ] `[store].tracking` is true if an SDK tracks users across apps.
 - [ ] The listing has a privacy policy URL, an age rating and screenshots.
 
@@ -8870,7 +8872,7 @@ peerDependencyRules:
     'eslint-plugin-jsx-a11y>eslint': '10'
     'eslint-plugin-react-native-a11y>eslint': '10'
 
-=== 1439 mobile/privacy-manifest.json
+=== 2051 mobile/privacy-manifest.json
 {
   "NSPrivacyAccessedAPITypes": [
     {
@@ -8912,6 +8914,22 @@ peerDependencyRules:
     },
     {
       "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherUserContent",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    },
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeCrashData",
+      "NSPrivacyCollectedDataTypeLinked": true,
+      "NSPrivacyCollectedDataTypePurposes": [
+        "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+      ],
+      "NSPrivacyCollectedDataTypeTracking": false
+    },
+    {
+      "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherDiagnosticData",
       "NSPrivacyCollectedDataTypeLinked": true,
       "NSPrivacyCollectedDataTypePurposes": [
         "NSPrivacyCollectedDataTypePurposeAppFunctionality"
