@@ -9,6 +9,7 @@
  */
 export type AuthorizationFailureReason = 'already_signed_in' | 'access_denied' | 'other';
 
+/** Sorts the `error` and `error_description` of an authorization answer. */
 export function authorizationFailureReason(
   error: string | null | undefined,
   description: string | null | undefined,
@@ -17,16 +18,4 @@ export function authorizationFailureReason(
   return error === 'temporarily_unavailable' && description === 'authentication_expired'
     ? 'already_signed_in'
     : 'other';
-}
-
-const SILENT_REFUSALS = [
-  'login_required',
-  'interaction_required',
-  'consent_required',
-  'account_selection_required',
-];
-
-/** Whether the provider needs a page for this sign-in, which `prompt=none` did not allow. */
-export function isSilentRefusal(error: string): boolean {
-  return SILENT_REFUSALS.includes(error);
 }

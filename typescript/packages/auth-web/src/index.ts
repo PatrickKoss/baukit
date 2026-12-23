@@ -1,4 +1,4 @@
-export type { AuthorizationFailureReason } from './authorization-failure.js';
+export type { AuthorizationFailureReason } from '@baukit/api-runtime';
 export { BrowserSessionClient, type BrowserSessionClientConfig } from './browser-session-client.js';
 export type {
   AccountHint,

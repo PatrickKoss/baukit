@@ -4,7 +4,8 @@ import {
   repeatedDemand,
   type AuthorizationDemand,
 } from './authorization-demand.js';
-import { authorizationFailureReason, isSilentRefusal } from './authorization-failure.js';
+import { authorizationFailureReason } from '@baukit/api-runtime';
+import { isSilentRefusal } from './silent-refusal.js';
 import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import { FreshLogin } from './fresh-login.js';
 import { decoratedAuthorizationState, type LoginOptions } from './login-options.js';

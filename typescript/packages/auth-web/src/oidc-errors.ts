@@ -1,4 +1,4 @@
-import type { AuthorizationFailureReason } from './authorization-failure.js';
+import type { AuthorizationFailureReason } from '@baukit/api-runtime';
 
 export type OidcErrorCode =
   | 'authorization_failed'

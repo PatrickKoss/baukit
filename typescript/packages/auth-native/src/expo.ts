@@ -1,8 +1,8 @@
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
+import { authorizationFailureReason } from '@baukit/api-runtime';
 
-import { authorizationFailureReason } from './authorization-failure.js';
 import {
   AUTHORIZATION_STATE_ENTROPY_BYTES,
   decoratedAuthorizationState,
