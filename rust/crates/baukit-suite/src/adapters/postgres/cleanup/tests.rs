@@ -12,8 +12,7 @@ use crate::ports::{SuiteCleanupOutcome, SuiteStoreError};
 const LIMIT: Duration = Duration::from_millis(500);
 const HANGS: Duration = Duration::from_secs(10);
 const OWNER_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1,0))";
-const WAITS_FOR_OWNER: &str =
-    "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE wait_event='advisory')";
+const WAITS_FOR_OWNER: &str = "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE wait_event='advisory' AND datname=current_database())";
 
 async fn cleanup(pool: &PgPool) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
     timeout(HANGS, run(pool, Timestamp::now(), LIMIT))
@@ -82,7 +81,7 @@ async fn a_cut_in_the_middle_of_a_pass_ends_it_and_the_next_pass_works() {
     let (failed, ()) = tokio::join!(cleanup(&pool), cut_at_the_owner);
     failed.expect_err("no answer");
     sqlx::query(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event='advisory'",
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event='advisory' AND datname=current_database()",
     )
     .execute(&mut *holds_owner)
     .await
