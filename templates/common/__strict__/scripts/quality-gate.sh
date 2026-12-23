@@ -283,7 +283,7 @@ webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
 mobile-lint mobile mobile-typecheck always -
-maestro-lint mobile - selected -
+maestro-lint mobile mobile-install selected -
 native-lint mobile mobile-lint selected -
 expo-doctor mobile mobile-lint selected -
 mobile-unit mobile expo-doctor selected -
