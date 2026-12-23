@@ -1,0 +1,14 @@
+import type { OidcClient } from './oidc-client.js';
+
+/** How long the page may still show after it asked the browser to leave. */
+const LEAVE_TIMEOUT_MS = 10_000;
+
+/**
+ * Starts a refused sign-in again when another tab finished it, and rejects with `cause` otherwise. It
+ * settles late, so the page keeps showing that the sign-in finishes until the browser left it.
+ */
+export async function repeatSignInOrThrow(oidc: OidcClient, cause: unknown): Promise<false> {
+  if (!(await oidc.repeatLogin())) throw cause;
+  await new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS));
+  return false;
+}

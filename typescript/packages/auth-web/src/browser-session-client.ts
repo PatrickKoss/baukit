@@ -16,6 +16,7 @@ import {
 import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
 import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from './oidc-errors.js';
+import { repeatSignInOrThrow } from './repeated-sign-in.js';
 import { SessionBackend } from './session-backend.js';
 import { SessionHandoff } from './session-handoff.js';
 import { SessionOrder } from './session-order.js';
@@ -248,7 +249,12 @@ export class BrowserSessionClient {
   }
 
   private async handleCallbackOnce(): Promise<boolean> {
-    const callback = this.oidc.completeCallback();
+    let callback: AuthorizationCallback | undefined;
+    try {
+      callback = this.oidc.completeCallback();
+    } catch (cause) {
+      return repeatSignInOrThrow(this.oidc, cause);
+    }
     if (callback === undefined) {
       if (this.unfinished.take()) throw new OidcError('token_exchange_failed');
       return false;

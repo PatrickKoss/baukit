@@ -4,34 +4,11 @@ import { OidcError } from './oidc-errors.js';
 import { normalizeIssuer, requiredUrl } from './oidc-helpers.js';
 import type { OidcProviderMetadata } from './oidc-client.js';
 
-export interface LoginTransaction {
-  readonly state: string;
-  readonly verifier: string;
-}
-
 export interface RawProviderMetadata {
   readonly issuer: string;
   readonly authorization_endpoint: string;
   readonly token_endpoint: string;
   readonly end_session_endpoint?: string;
-}
-
-export function readTransaction(raw: string | null): LoginTransaction | undefined {
-  if (raw === null) {
-    return undefined;
-  }
-  try {
-    const value: unknown = JSON.parse(raw);
-    return isRecord(value) &&
-      typeof value['state'] === 'string' &&
-      value['state'].length > 0 &&
-      typeof value['verifier'] === 'string' &&
-      value['verifier'].length > 0
-      ? { state: value['state'], verifier: value['verifier'] }
-      : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 export function isProviderMetadata(value: unknown): value is RawProviderMetadata {

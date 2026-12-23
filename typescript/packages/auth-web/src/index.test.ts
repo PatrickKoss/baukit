@@ -98,7 +98,7 @@ describe('OidcClient', () => {
     client.requireFreshLogin();
     await loginState(client, tab);
     expect(new URL(required(tab.navigations.at(-1))).searchParams.get('prompt')).toBe('login');
-    expect(browser.localStorage.getItem('oidc:force-login')).toBe('1');
+    expect(browser.localStorage.getItem('oidc:force-login')).not.toBeNull();
 
     client.confirmFreshLogin();
     await loginState(client, tab);

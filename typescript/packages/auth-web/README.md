@@ -82,6 +82,24 @@ Give the client the same `redirectUri`. An address that is not the redirect URI 
 With WorkOS, create the `WorkOsWebClient` before the router loads and call its `takeCallback()`. It starts the sign-in
 and cleans the address, also after a refused sign-in. `handleCallback()` waits for the same sign-in.
 
+### A sign-in that another tab finishes
+
+With e-mail confirmation the link in the mail opens a new tab, and the provider finishes the sign-in there. Neither
+tab can use the answer it gets, so the client handles both cases:
+
+- The new tab has a code but started no sign-in. The client drops the code, because any foreign link can look like
+  that, and `handleCallback()` resolves `false`. Restore the session as on every load. Without one, show the sign-in
+  page and do not call `login()` on your own. When the person presses the button, the provider asks for no second
+  password.
+- The first tab gets `temporarily_unavailable` with `authentication_expired`. The client starts the same sign-in once
+  more, with the same options, and the provider answers without a form. `handleCallback()` settles when the page left or
+  after 10 seconds, so keep the return target until it does.
+
+A deliberate sign-out still counts. The new request then sends `max_age`, so the provider accepts only a password that the person
+entered since. A person with an older session at the provider who opens the registration form is not signed in with
+that account. `handleCallback()` rejects with `authorization_failed` and the `reason` `already_signed_in`. It does the
+same when the provider refuses twice in one tab. Offer to go on with a plain `login()`, or to sign out first.
+
 ### What lives where
 
 - The access token, its expiry and subject live in the client object. Reload means one refresh.
@@ -94,9 +112,12 @@ and cleans the address, also after a refused sign-in. `handleCallback()` waits f
   names an account.
 - `sessionStorage[<storageKeyPrefix>:unfinished-sign-in]` is set from the callback until the backend answered it.
   It is a flag without the code or the verifier.
-- `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier` between
-  `login()` and the callback.
-- `localStorage[<storageKeyPrefix>:force-login]` is `1` after `clearSession({ reason:
+- `sessionStorage[<storageKeyPrefix>:transaction]` holds the PKCE `state` and `verifier`, the start time and
+  the options of `login()` until the callback.
+- `sessionStorage[<storageKeyPrefix>:sign-in-repeated]` and
+  `sessionStorage[<storageKeyPrefix>:sign-in-answered-elsewhere]` are flags for the case in
+  [A sign-in that another tab finishes](#a-sign-in-that-another-tab-finishes). The next sign-in or sign-out in the tab removes them.
+- `localStorage[<storageKeyPrefix>:force-login]` holds the time of the last `logout()` or `clearSession({ reason:
 'profile_erased' })`, so the next `login()` sends `prompt=login`. A successful exchange removes it.
 
 Nothing token-shaped goes to localStorage, sessionStorage, IndexedDB or the Cache API, and the
