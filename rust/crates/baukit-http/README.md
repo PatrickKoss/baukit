@@ -522,7 +522,7 @@ With the key, a claim after the erasure fails with 23503.
 `MemoryIdempotencyReceipts` (feature `test-support`) keeps receipts in memory. `begin` opens a
 transaction, and dropping it without `commit` rolls back. It does not wait for a parallel request but
 answers `idempotency_key_in_progress` at once. A service that is generic over `IdempotencyReceipts`
-runs on both.
+runs on both. The port and its types need one of the two features.
 
 ## Outbound retries
 

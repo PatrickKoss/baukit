@@ -9,6 +9,7 @@ use crate::ApiError;
 mod memory;
 #[cfg(feature = "idempotency-postgres")]
 mod postgres;
+#[cfg(any(feature = "idempotency-postgres", feature = "test-support"))]
 mod receipts;
 
 #[cfg(feature = "test-support")]
@@ -19,6 +20,7 @@ pub use postgres::{
     erase_owner_idempotency_receipts, idempotency_purges, purge_idempotency_answers,
     purge_idempotency_receipts,
 };
+#[cfg(any(feature = "idempotency-postgres", feature = "test-support"))]
 pub use receipts::{
     ClaimError, Claimed, IdempotencyReceipts, NotASuccess, ReceiptClaim, ReceiptRequest,
     ReceiptRetention, StoredAnswer,
