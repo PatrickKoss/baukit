@@ -49,7 +49,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 |---|---|---|
 | [`baukit-runtime`](../../rust/crates/baukit-runtime/README.md) | Process lifecycle, graceful drain, supervised background tasks and listener composition. | [Backend](backend.md) |
 | [`baukit-config`](../../rust/crates/baukit-config/README.md) | Layered file and environment config with validation and secret wrappers that refuse to print. | [Backend](backend.md) |
-| [`baukit-http`](../../rust/crates/baukit-http/README.md) | Axum middleware, the error envelope, upstream retry classification, CORS and the default cache policy. | [Backend](backend.md) |
+| [`baukit-http`](../../rust/crates/baukit-http/README.md) | Axum middleware, the error envelope, upstream retry classification, CORS, the default cache policy and receipts of keyed writes. | [Backend](backend.md) |
 | [`baukit-ops`](../../rust/crates/baukit-ops/README.md) | Separate liveness, readiness, metrics and build-info endpoints on a private listener. | [Backend](backend.md) |
 | [`baukit-telemetry`](../../rust/crates/baukit-telemetry/README.md) | Structured logs, OpenTelemetry traces and Prometheus metrics from one builder. | [Observability](observability.md) |
 | [`baukit-openapi`](../../rust/crates/baukit-openapi/README.md) | Utoipa metadata, deterministic schema output and drift checks. | [Backend](backend.md) |
