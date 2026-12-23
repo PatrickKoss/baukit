@@ -26,6 +26,7 @@ mod provider_config;
 {% endif %}{% if context.worker %}mod replay;
 mod requeue_mount;
 {% endif %}{% if context.auth_enabled and not context.worker %}mod purge_process;
+{% endif %}{% if context.auth_oidc %}mod signed_in_processes;
 {% endif %}mod simulation;
 {% if context.auth_enabled %}mod subject_erasure;
 {% endif %}mod support;

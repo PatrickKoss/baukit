@@ -8,5 +8,5 @@ pub mod openapi_responses;
 {% endif %}pub mod owner_scoping;
 {% if context.auth_enabled %}pub mod permissions;
 {% endif %}pub mod ports;
-{% if context.worker or not context.auth_enabled %}pub mod service_process;
+{% if context.worker or context.auth_oidc or not context.auth_enabled %}pub mod service_process;
 {% endif %}pub mod telemetry;
