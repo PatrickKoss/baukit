@@ -15,7 +15,7 @@ use baukit_integrations::token_renewal::{
     ClaimOutcome, RenewalClaim, RenewalError, RenewalStore as _, TokenRenewals,
     postgres::{PostgresRenewalStore, TOKEN_RENEWALS_MIGRATION_SQL, erase_owner_renewals},
 };
-use baukit_test::PostgresTestContainer;
+use baukit_test::{PostgresAppRole, PostgresTestContainer, PostgresTestOptions};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -30,6 +30,10 @@ const OWNERS_SQL: &str = "CREATE TABLE owners (id uuid PRIMARY KEY);
     ALTER TABLE baukit_token_renewals ADD CONSTRAINT baukit_token_renewals_owner
         FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;";
 
+const APP_GRANTS_SQL: &str = "GRANT USAGE ON SCHEMA public TO renewal_app;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO renewal_app;";
+
 struct NoLog;
 
 impl KeyChangeLog<PostgresKeyRingStep> for NoLog {
@@ -42,6 +46,22 @@ impl KeyChangeLog<PostgresKeyRingStep> for NoLog {
     }
 }
 
+async fn migrate(pool: &PgPool) -> Result<(), sqlx::Error> {
+    for sql in [
+        DATA_KEYS_MIGRATION_SQL,
+        CREDENTIALS_MIGRATION_SQL,
+        TOKEN_RENEWALS_MIGRATION_SQL,
+        OWNERS_SQL,
+    ] {
+        sqlx::raw_sql(sql).execute(pool).await?;
+    }
+    sqlx::query("INSERT INTO owners VALUES ($1)")
+        .bind(OWNER)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 struct Database {
     _container: PostgresTestContainer,
     pool: PgPool,
@@ -52,18 +72,31 @@ impl Database {
     async fn start() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let container = baukit_test::start_postgres().await?;
         let pool = PgPool::connect(container.connection_url()).await?;
-        for sql in [
-            DATA_KEYS_MIGRATION_SQL,
-            CREDENTIALS_MIGRATION_SQL,
-            TOKEN_RENEWALS_MIGRATION_SQL,
-            OWNERS_SQL,
-        ] {
-            sqlx::raw_sql(sql).execute(&pool).await?;
-        }
-        sqlx::query("INSERT INTO owners VALUES ($1)")
-            .bind(OWNER)
-            .execute(&pool)
+        migrate(&pool).await?;
+        Self::with_pool(container, pool).await
+    }
+
+    /// The vault and the renewals use a login that owns no table and has only the rights that a
+    /// product's migration grants.
+    async fn with_restricted_login() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let role = PostgresAppRole::new("renewal_app", "app")?.with_migration_grants_only();
+        let container = PostgresTestOptions::new()
+            .with_own_container()
+            .with_app_role(role)
+            .start()
             .await?;
+        let owner = PgPool::connect(container.connection_url()).await?;
+        sqlx::raw_sql(APP_GRANTS_SQL).execute(&owner).await?;
+        migrate(&owner).await?;
+        let url = container.app_connection_url().ok_or("no app role")?;
+        let pool = PgPool::connect(url).await?;
+        Self::with_pool(container, pool).await
+    }
+
+    async fn with_pool(
+        container: PostgresTestContainer,
+        pool: PgPool,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let root = LiveSecret::fixed(Secret::new(
             "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=".into(),
         ));
@@ -262,5 +295,37 @@ async fn one_of_many_claims_wins_and_its_repeat_confirms_it() -> TestResult {
     assert_eq!(repeat, ClaimOutcome::Claimed(None));
     let other = store.claim(&claim(99), LEASE).await?;
     assert_eq!(other, ClaimOutcome::Busy, "the repeat shortened the lease");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_login_with_grants_only_renews_disconnects_and_erases() -> TestResult {
+    let database = Database::with_restricted_login().await?;
+    let refused = sqlx::raw_sql("TRUNCATE baukit_token_renewals")
+        .execute(&database.pool)
+        .await;
+    assert!(refused.is_err(), "the login has more than the grants");
+    let provider = Provider::failing([Fault::Lost]);
+    let first = provider.connect(HOUR);
+    database.vault.store(OWNER, SCOPE, &first).await?;
+    let renewals = database.renewals(&provider);
+
+    let lost = renewals.renew_refused(OWNER, SCOPE, &first).await;
+    assert!(matches!(lost, Err(RenewalError::TryLater { .. })));
+    let mut connection = database.pool.acquire().await?;
+    assert_eq!(erase_owner_renewals(&mut connection, OWNER).await?, 1);
+
+    let second = provider.connect(HOUR);
+    database.vault.store(OWNER, SCOPE, &second).await?;
+    let renewed = renewals.renew_refused(OWNER, SCOPE, &second).await?;
+    assert!(provider.accepts(&renewed));
+    assert_eq!(database.rows().await?, 0);
+
+    renewals.disconnect(OWNER, SCOPE).await?;
+    assert!(matches!(
+        database.vault.load(OWNER, SCOPE).await,
+        Err(CredentialVaultError::NotFound)
+    ));
     Ok(())
 }
