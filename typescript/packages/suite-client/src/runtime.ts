@@ -48,7 +48,7 @@ export interface SuiteRuntime extends SuiteReturnPolicy {
   readonly activate: () => void;
   /**
    * Call it when the account changes. Requests in flight then fail with `unauthenticated`, or with
-   * `profile_erased` when the server answered that.
+   * `profile_erased` when the server answered that. A connect whose sign-in has not opened is dropped.
    */
   readonly deactivate: () => void;
 }
@@ -124,6 +124,7 @@ export function createSuiteRuntime(options: SuiteRuntimeOptions): SuiteRuntime {
     deactivate: () => {
       active = false;
       store.deactivate();
+      session.dropPreparing();
     },
   };
 }

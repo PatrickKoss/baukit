@@ -45,5 +45,8 @@
   "devDependencies": {
     "typescript": "6.0.3",
     "vitest": "5.0.5"
+  },
+  "dependencies": {
+    "@baukit/async": "^0.51.4"
   }
 }

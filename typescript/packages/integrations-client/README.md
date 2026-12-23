@@ -6,7 +6,7 @@
 - an OAuth coordinator with persisted state checks and strict return URL validation; and
 - a typed provider registry built from product data.
 
-The package has no runtime dependencies. Its root entry does not import React, Expo, or browser
+Its only runtime dependency is `@baukit/async`. Its root entry does not import React, Expo, or browser
 globals.
 
 ## Connection state
@@ -57,6 +57,10 @@ const outcome = await coordinator.authorize({
   createAuthorizationUrl: startConnection,
 });
 ```
+
+Pass a `signal` to drop an attempt whose screen the user left while it was prepared. No sign-in opens
+then, the attempt deletes its record, and the outcome is `cancelled` with `dropped: true`. Show no
+message for it. Once the sign-in opened, the signal has no effect and the result still arrives.
 
 On web, `browser.openPlaceholder` runs before any asynchronous work so a click can reserve the
 popup. If it returns `null`, the coordinator uses the injected redirect handler. After a full-page

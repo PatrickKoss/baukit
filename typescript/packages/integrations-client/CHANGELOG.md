@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- `authorize` takes a `signal` that drops the attempt before the sign-in opens. The outcome is `cancelled` with `dropped: true`.
+
+### Changed
+
+- The package depends on `@baukit/async`.
+
+### Fixed
+
+- An attempt that cleans up its record no longer deletes the record that a newer attempt saves at that moment.
+
 ## 0.51.4
 
 ### Fixed

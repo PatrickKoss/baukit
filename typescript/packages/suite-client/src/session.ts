@@ -18,7 +18,18 @@ import {
 export type SuiteConnectionResult =
   | { readonly type: 'connected'; readonly requestId: string; readonly link: SuiteLink }
   | { readonly type: 'denied' }
-  | { readonly type: 'cancelled' };
+  | {
+      readonly type: 'cancelled';
+      /** The attempt ended before the sign-in opened, so the user cancelled nothing. */
+      readonly dropped?: true;
+    };
+export interface SuiteConnectOptions {
+  /**
+   * Drops the connect while it is prepared, for example when the user leaves the screen. It has no
+   * effect once the browser or the sign-in window opened.
+   */
+  readonly signal?: AbortSignal | undefined;
+}
 export interface SuiteSessionOptions extends SuiteReturnPolicy {
   readonly client: SuiteClient;
   readonly coordinator: Omit<OAuthSessionCoordinatorOptions, 'validateReturnUrl' | 'timeoutMs'>;
@@ -31,6 +42,8 @@ export class SuiteSession {
   #nativeConnection: Promise<SuiteConnectionResult> | undefined;
   #redirect: { readonly url: string; readonly result: Promise<SuiteConnectionResult> } | undefined;
   #nativeReturn: string | undefined;
+  #nativeOpen = false;
+  readonly #attempts = new Set<AbortController>();
   public constructor(private readonly options: SuiteSessionOptions) {
     const native = options.coordinator.native;
     this.#coordinator = new OAuthSessionCoordinator({
@@ -40,6 +53,7 @@ export class SuiteSession {
         : {
             native: {
               run: async (input) => {
+                this.#nativeOpen = true;
                 const result = await native.run(input);
                 if (result.type === 'success') this.#nativeReturn = result.returnUrl;
                 return result;
@@ -53,19 +67,35 @@ export class SuiteSession {
       validateReturnUrl: suiteReturnValidator(options),
     });
   }
-  public connect(peerApp: string): Promise<SuiteConnectionResult> {
+  public connect(
+    peerApp: string,
+    { signal }: SuiteConnectOptions = {},
+  ): Promise<SuiteConnectionResult> {
     if (this.#nativeConnection !== undefined) return this.#nativeConnection;
+    const attempt = new AbortController();
+    if (signal?.aborted === true) attempt.abort();
+    const drop = () => {
+      this.#drop(attempt);
+    };
+    signal?.addEventListener('abort', drop);
+    this.#attempts.add(attempt);
     this.#redirect = undefined;
     this.#nativeReturn = undefined;
+    this.#nativeOpen = false;
     const operation = this.#coordinator
       .authorize({
         platform: this.options.platform,
         returnUrl: suiteReturnUrl(this.options),
+        signal: attempt.signal,
         createAuthorizationUrl: async ({ returnUrl, stateNonce }) =>
           checkedAuthorizeUrl(
             (await this.options.client.start({ peerApp, returnUrl, stateNonce })).authorizeUrl,
             this.options.authorizeUrlPolicy,
           ),
+      })
+      .finally(() => {
+        signal?.removeEventListener('abort', drop);
+        this.#attempts.delete(attempt);
       })
       .then((outcome) => this.complete(outcome));
     if (this.options.platform === 'web') return operation;
@@ -76,6 +106,10 @@ export class SuiteSession {
     this.#nativeConnection = result;
     return result;
   }
+  /** Drops every connect whose sign-in has not opened. `SuiteRuntime.deactivate` calls it. */
+  public dropPreparing(): void {
+    for (const attempt of this.#attempts) this.#drop(attempt);
+  }
   public handleRedirect(url: string): Promise<SuiteConnectionResult> {
     if (this.#nativeConnection !== undefined) return this.#nativeConnection;
     if (this.#redirect?.url === url) return this.#redirect.result;
@@ -83,8 +117,12 @@ export class SuiteSession {
     this.#redirect = { url, result };
     return result;
   }
+  #drop(attempt: AbortController): void {
+    attempt.abort();
+    if (!this.#nativeOpen) this.#nativeConnection = undefined;
+  }
   private async complete(outcome: OAuthSessionOutcome): Promise<SuiteConnectionResult> {
-    if (outcome.type === 'cancelled') return { type: 'cancelled' };
+    if (outcome.type === 'cancelled') return outcome;
     if (outcome.type !== 'success') throw new SuiteFlowError('suite_code_invalid');
     const params = outcome.callbackParams;
     if (params['status'] === 'denied') return { type: 'denied' };

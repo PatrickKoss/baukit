@@ -173,6 +173,12 @@ if (result === 'done') closeDialog();
   `notice`. Map `notice.kind` to your own text. Both resolve with `done`, `failed` or
   `skipped`, and a connect that the user cancelled is `done`. `notice` and the error of an
   operation are cleared when the screen unmounts.
+- When the screen unmounts, `useConnectedApps` drops a connect whose sign-in has not opened. No other
+  app opens then, the result is `skipped` and there is no notice. A tab screen of Expo Router stays
+  mounted, so pass `focused: useIsFocused()`. Once the sign-in window opened, losing the focus has no
+  effect and the result still arrives. Without the hooks, pass a `signal` to `connect` of the store or
+  the session and abort it when the user leaves. The session then answers `cancelled` with
+  `dropped: true`.
 - `useSuiteRefreshOnResume(subscribe)` reloads when the user comes back to the app. A
   navigation library that keeps a screen mounted reports its focus separately. Call `load`
   there, and skip the first focus, because the hook loads on mount already.
