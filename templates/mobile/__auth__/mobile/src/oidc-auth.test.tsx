@@ -208,6 +208,18 @@ describe('useAuth', () => {
     },
   );
 
+  it('keeps a new session when the end of the last one is reported late', async () => {
+    const { result } = await renderAuth();
+
+    await act(() => sessionListener?.(session({ subject: 'subject-456' })));
+    await act(() => {
+      expiredListener?.({ type: 'session-expired', reason: 'refresh_rejected' });
+    });
+
+    expect(result.current).toMatchObject({ subject: 'subject-456', sessionExpired: false });
+    expect(result.current.announcement).toBeUndefined();
+  });
+
   it('keeps a transient renewal failure silent while the token is still valid', async () => {
     jest.useFakeTimers();
     const expiresInMs = REFRESH_LEAD_MS + 10_000;

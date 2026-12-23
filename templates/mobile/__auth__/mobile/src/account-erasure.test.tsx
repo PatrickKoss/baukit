@@ -9,7 +9,9 @@ const mockSignIn = {
   session: undefined as OidcSession | undefined,
   sessions: new Set<Listener<OidcSession | undefined>>(),
   expired: new Set<Listener<SessionExpiredEvent>>(),
+  finish: () => undefined as void,
 };
+const mockScreen: { auth?: ProductAuth; localData?: AuthenticatedLocalData } = {};
 
 function mockListen<T>(listeners: Set<Listener<T>>, listener: Listener<T>) {
   listeners.add(listener);
@@ -21,13 +23,29 @@ function mockEndSession() {
   for (const listener of mockSignIn.sessions) listener(undefined);
 }
 
+function mockPublish(session: OidcSession) {
+  mockSignIn.session = session;
+  for (const listener of mockSignIn.sessions) listener(session);
+}
+
+function mockExpire(event: Omit<SessionExpiredEvent, 'type'>) {
+  mockEndSession();
+  for (const listener of mockSignIn.expired) listener({ type: 'session-expired', ...event });
+}
+
+function mockBrowserPage(): Promise<void> {
+  return new Promise((resolve) => {
+    mockSignIn.finish = resolve;
+  });
+}
+
 {% if context.pwa and not context.web and context.auth_oidc %}/** The provider below the browser client, so the test runs the path of the web build. */
 function mockClient() {
   const { browserSignInClient } = jest.requireActual<typeof import('./sign-in/browser-client')>(
     './sign-in/browser-client',
   );
   return browserSignInClient(() => ({
-    login: () => Promise.resolve(),
+    login: () => mockBrowserPage(),
     handleCallback: () => Promise.resolve(false),
     accessToken: () => Promise.resolve(mockSignIn.session?.accessToken),
     subscribeSessionExpired: (listener: Listener<SessionExpiredEvent>) =>
@@ -38,14 +56,7 @@ function mockClient() {
       return Promise.resolve(true);
     },
     clearSession: ({ erased }: ClearSessionOptions = {}) => {
-      mockEndSession();
-      for (const listener of mockSignIn.expired) {
-        listener({
-          type: 'session-expired',
-          reason: 'profile_erased',
-          ...(erased === undefined ? {} : { erased }),
-        });
-      }
+      mockExpire({ reason: 'profile_erased', ...(erased === undefined ? {} : { erased }) });
     },
   }));
 }
@@ -62,15 +73,12 @@ function mockClient() {
       mockEndSession();
       return Promise.resolve({ providerLogout: 'completed' });
     },
+    signIn: async () => {
+      await mockBrowserPage();
+      return { status: 'success', subject: mockSignIn.session?.subject ?? '' };
+    },
     clearSession: ({ erased }: ClearSessionOptions = {}) => {
-      mockEndSession();
-      for (const listener of mockSignIn.expired) {
-        listener({
-          type: 'session-expired',
-          reason: 'profile_erased',
-          ...(erased === undefined ? {} : { erased }),
-        });
-      }
+      mockExpire({ reason: 'profile_erased', ...(erased === undefined ? {} : { erased }) });
       return Promise.resolve();
     },
   };
@@ -163,11 +171,20 @@ jest.mock('./sign-in-return', () => ({
   useWebHistorySnapshot: jest.fn(),
 }));
 jest.mock('expo-router', () => ({
-  Stack: Object.assign(() => null, { Protected: () => null, Screen: () => null }),
+  Stack: Object.assign(
+    () => {
+      mockScreen.auth = jest.requireActual<typeof import('./auth')>('./auth').useAuth();
+      mockScreen.localData = jest
+        .requireActual<typeof import('./local-data')>('./local-data')
+        .useAuthenticatedLocalData();
+      return null;
+    },
+    { Protected: () => null, Screen: () => null },
+  ),
 }));
 
 import RootLayout from '../app/_layout';
-import { authClient } from './auth';
+import { authClient, type ProductAuth } from './auth';
 import {
   type AuthenticatedLocalData,
   AuthenticatedLocalDataProvider,
@@ -227,6 +244,34 @@ async function startWithErasedProfile(subject: string) {
     expect(mockSignIn.session).toBeUndefined();
   });
 }
+
+type EndReason = 'refresh_rejected' | 'profile_erased';
+
+const wayBack: Record<string, (reason: EndReason, next: OidcSession) => Promise<void>> = {
+  'arrives without a sign-in': async (reason, next) => {
+    await act(() => {
+      mockExpire({ reason });
+    });
+    expect(mockScreen.auth?.sessionExpiredReason).toBe(reason);
+    await act(async () => {
+      mockPublish(next);
+      await authClient.accessToken();
+    });
+  },
+  'ends a sign-in that began before the last one expired': async (reason, next) => {
+    await act(() => {
+      void mockScreen.auth?.signIn();
+    });
+    await act(() => {
+      mockExpire({ reason });
+    });
+    await act(async () => {
+      mockPublish(next);
+      mockSignIn.finish();
+      await authClient.accessToken();
+    });
+  },
+};
 
 const registry = () => [...mockSecureStore.values()].join('');
 
@@ -314,4 +359,33 @@ it('deletes a started suite connection when a deletion succeeds after an outage'
   expect(await suiteConnectionStorage('profile-h').load()).toEqual(STARTED_CONNECTION);
   expect((await deleteAccount()).status).toBe('local-failure');
   expect(await suiteConnectionStorage('profile-h').load()).toBeNull();
+});
+
+describe.each(Object.entries(wayBack))('a session that %s', (_name, signInAgain) => {
+  it.each(['refresh_rejected', 'profile_erased'] as const)(
+    'opens its local data after %s, and its sign-out is no expiry',
+    async (reason) => {
+      const { app } = await openApp('account-i', 'profile-i');
+      mockFetch.mockResolvedValueOnce(Response.json({ id: 'profile-j', subject: 'account-j' }));
+
+      await signInAgain(reason, signedIn('account-j', FIRST_TOKEN));
+
+      await waitFor(() => {
+        expect(mockScreen.localData?.state).toMatchObject({
+          status: 'ready',
+          partition: { subject: 'profile-j' },
+        });
+      });
+      expect(mockScreen.auth).toMatchObject({ subject: 'account-j', sessionExpired: false });
+      expect(mockScreen.auth?.announcement).toBeUndefined();
+
+      await act(() => mockScreen.auth?.signOut());
+      expect(mockScreen.auth).toMatchObject({ sessionExpired: false });
+      expect(mockScreen.auth?.announcement).toBeUndefined();
+      await waitFor(() => {
+        expect(mockScreen.localData?.state.status).toBe('signed-out');
+      });
+      await app.unmount();
+    },
+  );
 });

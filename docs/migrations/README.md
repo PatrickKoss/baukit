@@ -616,6 +616,18 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+64. Mobile apps with sign-in: a new session no longer keeps the reason why the last one ended. Before, an app that showed
+    "Your session expired" could get a session without its own sign-in button, for example from the QA link. It then
+    waited on an empty page until a restart.
+    - `mobile/src/auth.ts`: keep the session and the event of its end in one state, `AccountState`, as in a fresh render.
+      Copy `withSession`, `withEnd`, `withoutEnd` and `onlyError`, and the places that call them. Remove
+      `sessionExpiredReason` and `erased` from your `Notice`, and derive them, `sessionExpired` and the announcement
+      from `ended`. Don't clear the reason in an effect, because the page then renders once with both.
+    - Copy `mobile/src/account-erasure.test.tsx`. With the old `auth.ts` its last four tests fail.
+    - With an Expo web build, copy `mobile/src/web-sign-in-return.ts` and `web-sign-in-link.test.tsx`, after `auth.ts`.
+    - `subscribeSessionExpired()` of the OIDC, WorkOS and Clerk clients in `@baukit/auth-native` now calls the listener
+      before the device has deleted the saved session. A listener that needs the deletion to be over must wait for
+      the call that ended the session.
 
 ## Upgrading to 0.51.4
 
