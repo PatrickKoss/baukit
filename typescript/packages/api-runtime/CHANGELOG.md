@@ -8,6 +8,7 @@
 
 ### Added
 
+- With `sessionSubject`, `createApiRuntime` and `createApiFetch` return an `AccountBoundFetch`, which has `accountBound: true`. Code that must never send a request with the token of another account can demand it by type. New types `AccountBoundApiRuntime` and `AccountBoundApiRuntimeOptions`.
 - `authorizationFailureReason(error, description)` and the type `AuthorizationFailureReason` from `@baukit/api-runtime/authorization-failure` say why an OIDC provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `@baukit/auth-web` and `@baukit/auth-native` set it as the `reason` of their `OidcError`.
 - `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
 
