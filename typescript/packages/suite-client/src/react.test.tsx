@@ -48,6 +48,33 @@ describe('useSuiteLinked', () => {
     expect(runtime().store.getSnapshot()).toMatchObject({ notice: { kind: 'connected' } });
   });
 
+  it('completes the callback of the next connection when the page stays open for it', async () => {
+    let url = `${ORIGIN}/suite/linked?state=stopped&request=stopped&code=stopped`;
+    const onConnectedApps = vi.fn<(token: string | undefined) => void>();
+    const { mount, server, signInAs, runtime } = renderPage((signedIn, restoring) =>
+      useSuiteLinked({
+        url,
+        restoring,
+        signedIn,
+        auth: { signIn: () => Promise.reject(new Error('stopped')) },
+        onConnectedApps,
+      }),
+    );
+    const { result, rerender } = mount();
+    await settled();
+    expect(result.current.state.type).toBe('failed');
+
+    signInAs('a');
+    void runtime().session.connect('beta');
+    await settled();
+    url = CALLBACK;
+    rerender();
+    await settled();
+    expect(server.requests.filter((request) => request.endsWith('/complete'))).toHaveLength(1);
+    runtime().store.receiveNotice(onConnectedApps.mock.calls.at(-1)?.[0] ?? '');
+    expect(runtime().store.getSnapshot()).toMatchObject({ notice: { kind: 'connected' } });
+  });
+
   it('signs in once without the one-time code in the return path, and again on retry', async () => {
     const { mount, signIn } = linkedPage();
     mount();

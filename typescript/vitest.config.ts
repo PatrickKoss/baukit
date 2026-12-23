@@ -7,7 +7,11 @@ import { gateReports } from './vitest.gate-reports.js';
 
 const UNIT_INCLUDE = ['src/**/*.test.{ts,tsx}'];
 const UNIT_EXCLUDE = [...configDefaults.exclude, 'src/**/*.browser.test.{ts,tsx}'];
-const NAVIGATION_DOM_TESTS = ['src/web.test.tsx', 'src/scroll-history.test.ts'];
+const NAVIGATION_DOM_TESTS = [
+  'src/web.test.tsx',
+  'src/scroll-history.test.ts',
+  'src/expo-page-of-one-record.test.tsx',
+];
 
 const workspaceRoot = resolve(import.meta.dirname);
 const isWorkspaceRun = resolve(process.cwd()) === workspaceRoot;

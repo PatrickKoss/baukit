@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
-import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
+import { pageOfOneRecord, useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
@@ -28,7 +28,7 @@ function RootNavigator() {
     headerTintColor: theme.color.text,
   };
   return (
-    <Stack screenOptions={screenOptions}>
+    <Stack screenOptions={screenOptions} screenLayout={pageOfOneRecord}>
       <Stack.Screen name="(tabs)" options={tabOptions} />
     </Stack>
   );

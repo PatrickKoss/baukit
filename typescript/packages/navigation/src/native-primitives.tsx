@@ -19,6 +19,7 @@ import {
 } from './index.js';
 import { styles } from './native-styles.js';
 import {
+  barTextStyle,
   subtitleTextStyle,
   textStyle,
   type Navigate,
@@ -31,6 +32,7 @@ type FocusablePressableProps = Omit<ComponentPropsWithRef<typeof Pressable>, 'st
   readonly theme: NavigationTheme;
   readonly selected?: boolean;
   readonly unfocusedBorderColor?: string;
+  readonly minWidth?: number | undefined;
   readonly style?: StyleProp<ViewStyle>;
 };
 function showsFocusRing(event: NativeSyntheticEvent<unknown>): boolean {
@@ -47,7 +49,7 @@ function focusBorderColor(
   if (!focused) return unfocused ?? 'transparent';
   return selected ? theme.activeText : theme.focus;
 }
-function targetSize(): number {
+export function targetSize(): number {
   return Platform.OS === 'android'
     ? NAVIGATION_DIMENSIONS.androidTarget
     : NAVIGATION_DIMENSIONS.target;
@@ -57,6 +59,7 @@ export function FocusablePressable({
   theme,
   selected = false,
   unfocusedBorderColor,
+  minWidth,
   style,
   onFocus,
   onBlur,
@@ -79,7 +82,7 @@ export function FocusablePressable({
         style,
         {
           minHeight: size,
-          minWidth: size,
+          minWidth: minWidth ?? size,
           borderWidth: NAVIGATION_BAR_DIMENSIONS.targetBorder,
           borderColor: focusBorderColor(theme, focused, selected, unfocusedBorderColor),
         },
@@ -129,6 +132,9 @@ interface TargetProps {
   readonly onPress: (event: GestureResponderEvent) => void;
   readonly theme: NavigationTheme;
   readonly bar?: boolean;
+  /** Of the label in the bar. */
+  readonly labelScale?: number;
+  readonly minWidth?: number | undefined;
   readonly collapsed?: boolean;
   readonly children: ReactNode;
   readonly roving?: RovingItemProps;
@@ -168,6 +174,7 @@ interface TargetLabelProps {
   readonly selected: boolean;
   readonly ancestor: boolean;
   readonly bar: boolean;
+  readonly labelScale: number | undefined;
   readonly theme: NavigationTheme;
 }
 function TargetLabel({
@@ -176,14 +183,17 @@ function TargetLabel({
   selected,
   ancestor,
   bar,
+  labelScale = 1,
   theme,
 }: TargetLabelProps): ReactNode {
+  const open = selected && !ancestor;
   return (
     <View style={styles.labelGroup}>
       <Text
+        allowFontScaling={!bar}
         numberOfLines={1}
         style={{
-          ...textStyle(theme, selected && !ancestor, bar),
+          ...(bar ? barTextStyle(theme, open, labelScale) : textStyle(theme, open)),
           color: labelColor(theme, selected, ancestor),
         }}
       >
@@ -208,6 +218,7 @@ export function Target(props: TargetProps): ReactNode {
   return (
     <FocusablePressable
       theme={theme}
+      minWidth={props.minWidth}
       selected={selected && !ancestor}
       {...{ dataSet: { active: activeMarker(selected, ancestor) } }}
       {...roving}
@@ -241,6 +252,7 @@ export function Target(props: TargetProps): ReactNode {
           selected={selected}
           ancestor={ancestor}
           bar={bar}
+          labelScale={props.labelScale}
           theme={theme}
         />
       ) : null}
