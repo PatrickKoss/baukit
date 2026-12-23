@@ -137,7 +137,8 @@ pub fn api_router(
 Config comes from `config/*.toml` and environment variables with the product prefix, two
 underscores between levels: `NOTES__DATABASE__URL`. `NOTES_ENVIRONMENT` picks the environment
 and defaults to `local`. Without a database URL the API falls back to an in-memory repository.
-Migrations run only through `make migrate`, never at startup. A variable or secret file under the prefix
+Migrations run only through `make migrate`, never at startup. They log in as the owner of the tables, and every
+other process as `<app>_app`, which can read and write rows but not change a table. A variable or secret file under the prefix
 that no field reads is in `BaukitConfig::unknown_keys`, and the startup log names it. Declare a key that your
 own code reads with `ConfigLoader::read_elsewhere(path, reason)`.
 

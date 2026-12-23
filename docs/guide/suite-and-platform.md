@@ -47,8 +47,8 @@ With no hub settings, `platform::compose` returns an `Entitlements` service that
 
 ```sh
 make setup
-make db-up
-make migrate
+make db-up      # also creates the login <app>_app
+make migrate    # logs in as the owner of the tables
 make run
 ```
 
