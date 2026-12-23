@@ -126,7 +126,10 @@ the default `logout()` navigates to the IdP and cancels or loses the login that 
 `SuiteLinkedMachine` keeps the callback URL in memory and asks the product to scrub
 codes from history. Wait for identity restoration, then call `restore`. Completion
 runs once, refreshes connected apps and creates a notice in `SuiteNavigationStore`.
-Scope that store to the product's authenticated session.
+Scope that store to the product's authenticated session. Pass `platform`. On `web` the
+`returnPath` of the `login` state leaves out the one-time code, because a web sign-in stores
+that path. After the sign-in the connection ends with `suite_code_invalid`, so word the text
+of that code as a request to connect again.
 
 `createSuiteNativeIntentValidator(scheme)` permits only the suite authorize and linked
 pages. Pass the scheme the build registered (`appScheme()` in generated products), not the

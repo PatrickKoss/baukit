@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `SuiteLinkedMachine` takes `platform`. On `web` its `login` state returns to `/suite/linked` without the
+  query, so the one-time code of a connection no longer reaches `sessionStorage` during a sign-in.
+
 ## 0.51.3
 
 ### Patch Changes
