@@ -59,7 +59,7 @@ and 10 for its sign-out. Without an answer from Clerk, `logout()` rejects and th
 in. When another account signs in during the sign-out, `logout()` resolves `false`, and a `logout()` of the
 new account runs on its own, also while the `onSignedOut` of the old one still runs. AuthKit forgets its session before it asks WorkOS and does not report a failed request, so there
 the account is signed out on this device while the session at WorkOS can go on. `clearSession()` ends only the local state and leaves the
-backend session open.
+backend session open, except after an [account deletion](#after-an-account-deletion).
 
 Session calls are the only calls with `credentials: 'include'`. Each sends `X-Baukit-Session: 1`
 (`BROWSER_SESSION_HEADER`) and `cache: 'no-store'`. API calls should keep the default
@@ -189,7 +189,7 @@ lock and with both tabs open, a late answer replaced the new cookie, except in W
 One limit stays when a sign-in runs without the lock, so without Web Locks (a page on plain `http`) or after the
 45 seconds. The late answer to a refresh that succeeded sets the cookie of the old session again, and the
 next refresh signs the person out. The backend cannot take that answer back. A refused refresh does not touch the
-cookie. The dead cookie stays in the browser until the next sign-in or `logout()` or until it expires, and
+cookie. The dead cookie stays in the browser until the next sign-in, `logout()` or account deletion or until it expires, and
 the client sends no refresh with it, because the account hint is gone.
 
 The wait and the exchange can last 65 seconds together. Read `hasCallback()` before `handleCallback()` and show that
@@ -213,6 +213,19 @@ A 401 can still arrive for a request that used the old token. Give `@baukit/api-
 `sessionSubject` and clear it in the listener. The runtime then asks for the current token, runs no
 hook for that request and gives the caller `account_changed`. Without it, the
 runtime refreshes the new session and repeats the old request with the new account's token.
+
+### After an account deletion
+
+The backend deletes the sessions of an erased account together with its data, but the answer to the deletion
+cannot delete the cookie. API calls carry no credentials, so the browser ignores a `Set-Cookie` from another
+origin. `clearSession({ reason: 'profile_erased' })` of `BrowserSessionClient` therefore calls `POST
+/auth/session/logout`, which deletes the cookie also when the session is already gone. Call it only when the
+deletion went through.
+
+The local sign-out does not wait for that request, and a failure is not reported. The request waits for a
+running refresh and repeats a 429 or 5xx twice. It is not sent when somebody signed in meanwhile, so the
+cookie of the new session stays. When the page closes first or the backend cannot be reached, the cookie
+stays until the next sign-in or until it expires. It opens no session.
 
 ### Failures and offline
 

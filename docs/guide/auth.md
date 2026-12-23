@@ -112,7 +112,8 @@ The routes live under `/auth/session`:
   when it has one, and deletes the cookie. Every cookie of the session ends it, also one that a newer cookie replaced. If that
   old cookie could not refresh any more, the answer is `204` without the URL. The browser client
   signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
-  says so.
+  says so. After an account deletion the browser client calls this route too, in the background, so
+  that the cookie of the deleted account does not stay in the browser.
 
 Every route requires the `X-Baukit-Session: 1` header and an `Origin` from the CORS allowlist.
 

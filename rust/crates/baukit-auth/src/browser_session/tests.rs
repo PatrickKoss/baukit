@@ -870,8 +870,15 @@ async fn logout_revokes_deletes_and_returns_the_end_session_url() -> TestResult 
         refreshed(&harness, &first).await?.status,
         StatusCode::UNAUTHORIZED
     );
-    let response = send(&harness.app, request("logout", None, None)?).await?;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    for cookie in [None, Some(first.as_str())] {
+        let response = send(&harness.app, request("logout", cookie, None)?).await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(
+            set_cookie(&response)
+                .ok_or("no cleared cookie")?
+                .contains("Max-Age=0")
+        );
+    }
     Ok(())
 }
 

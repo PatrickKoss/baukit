@@ -30,11 +30,14 @@ function retryDelayMs(response: Response, now: number): number {
   return Number.isNaN(date) ? DEFAULT_RETRY_DELAY_MS : Math.max(0, date - now);
 }
 
-export interface LogoutRequest {
+export interface LogoutTransport {
   readonly send: (signal: AbortSignal) => Promise<Response>;
   readonly now: () => number;
   /** Runs `work` while no other tab uses the session, unless that takes longer than the limit. */
   readonly takeWithin: <T>(milliseconds: number, work: () => Promise<T>) => Promise<Turn<T>>;
+}
+
+export interface LogoutRequest extends LogoutTransport {
   /** Whether the browser holds another session than the one that signs out. */
   readonly replaced: () => boolean;
   /** Whether the backend ended this session for another tab since the request began. */
@@ -106,4 +109,23 @@ export async function requestLogout(request: LogoutRequest): Promise<LogoutAnswe
     return conclude(request, response);
   });
   return turn.granted ? turn.value : conclude(request, undefined);
+}
+
+/**
+ * Asks the backend to delete the cookie of an erased account. The account is gone either way, so this
+ * never rejects. A new sign-in brings its own cookie, which has to stay.
+ */
+export async function removeErasedCookie(
+  transport: LogoutTransport,
+  hasNewSignIn: () => boolean,
+): Promise<void> {
+  await ignoreFailure(
+    requestLogout({
+      ...transport,
+      replaced: hasNewSignIn,
+      endedElsewhere: () => false,
+      end: () => undefined,
+    }),
+    'the erased account has no session that the cookie could open',
+  );
 }
