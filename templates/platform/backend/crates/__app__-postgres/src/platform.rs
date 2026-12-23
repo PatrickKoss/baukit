@@ -1,4 +1,4 @@
-{% if not context.auth_enabled %}use baukit_core::answer_limit::{ANSWER_LIMIT, answered_on};
+{% if not context.auth_enabled %}use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered_on};
 use baukit_suite::platform::{ErasureRequested, PlatformEventKind, PostgresEntitlementCache};
 {% endif %}use baukit_suite::platform::{
     EventContext, PlatformError, PlatformEvent, PlatformEventHandler, Unprepared,

@@ -1,8 +1,11 @@
 use std::{pin::pin, time::Duration};
 
-use baukit_core::answer_limit::{ANSWER_LIMIT, answered};
 use baukit_resilience::{Backoff, SplitMixRng};
-use baukit_runtime::{Panicked, ShutdownToken, catch_panic};
+use baukit_runtime::{
+    Panicked, ShutdownToken,
+    answer_limit::{ANSWER_LIMIT, answered},
+    catch_panic,
+};
 use sqlx::{
     PgPool,
     postgres::{PgListener, PgPoolOptions},

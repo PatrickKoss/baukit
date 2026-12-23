@@ -18,7 +18,6 @@
 use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use baukit_core::{
-    answer_limit::answered,
     clock::{Clock, SystemClock},
     maintenance::{DynPurge, PurgeBatch, PurgeError, Purges},
 };
@@ -27,6 +26,7 @@ use baukit_jobs::{
     RecurringJob, StoreError,
 };
 use baukit_resilience::startup::ErrorChain;
+use baukit_runtime::answer_limit::answered;
 use baukit_telemetry::{MetricLabel, metrics, tracing};
 use jiff::Timestamp;
 use sqlx::PgPool;

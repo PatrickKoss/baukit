@@ -1,7 +1,5 @@
-use baukit_core::{
-    answer_limit::{ANSWER_LIMIT, answered_on},
-    maintenance::PurgeError,
-};
+use baukit_core::maintenance::PurgeError;
+use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered_on};
 use sqlx::PgPool;
 
 use super::Tables;

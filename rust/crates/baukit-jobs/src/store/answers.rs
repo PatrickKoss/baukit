@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use baukit_core::answer_limit::{ANSWER_LIMIT, answered, answered_on};
+use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered, answered_on};
 use sqlx::{PgConnection, PgPool};
 
 use super::Tracer;

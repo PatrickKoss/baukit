@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use baukit_core::{answer_limit::answered, clock::Timestamp};
+use baukit_core::clock::Timestamp;
+use baukit_runtime::answer_limit::answered;
 use baukit_runtime::{LoopSpec, LoopSpecError, ShutdownToken, supervised_loop};
 use baukit_trace::protocol_event;
 

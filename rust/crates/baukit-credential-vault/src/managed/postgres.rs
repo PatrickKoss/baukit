@@ -1,10 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use baukit_core::{
-    answer_limit::{ANSWER_LIMIT, answered, answered_on},
-    clock::Timestamp,
-    savepoint::require_lent_transaction,
-};
+use baukit_core::{clock::Timestamp, savepoint::require_lent_transaction};
+use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered, answered_on};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 

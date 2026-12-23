@@ -1,8 +1,8 @@
 use super::{invalid, lock_owner, outbox::enqueue_revoke};
 use crate::domain::*;
 use crate::ports::*;
-use baukit_core::answer_limit::{answered, in_transaction};
 use baukit_jobs::PostgresJobStore;
+use baukit_runtime::answer_limit::{answered, in_transaction};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;

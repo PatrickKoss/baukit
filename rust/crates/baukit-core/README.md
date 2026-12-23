@@ -7,7 +7,7 @@ optional `pagination` feature adds keyset pagination and pulls in `base64`, `rin
 optional `media-grants` feature adds signed media grants and pulls in `base64`, `ring`, and
 `zeroize`. The optional `webhook-signature` feature adds the `baukit-webhook-v1` signature and
 pulls in `base64` and `ring`. The optional `sqlx-postgres` feature adds a savepoint for adapters
-and [limits for database waits](#limits-for-database-waits), and pulls in `sqlx` and `tokio`.
+and pulls in `sqlx`.
 
 ## Why this crate exists at all
 
@@ -345,67 +345,6 @@ sent `COMMIT`, everything written before it is stored, and the check only keeps 
 success. What a hook writes after it ended the transaction can be stored too. A hook that lends the transaction on and returns without taking it back hides a later
 end from you, because its own mark has the same name. Open the transaction through sqlx: a hook that
 calls sqlx's `begin` on one that was opened as SQL text ends it, and the check then fails.
-
-## Limits for database waits
-
-sqlx 0.9.1 waits for an answer without a limit and sets no TCP keepalive. When the network drops a
-connection after PostgreSQL got the statement, no error arrives, not even the one of
-`statement_timeout`. A background loop then stands still until the process restarts. A request has the
-timeout of its route, a loop needs a limit of its own. `baukit_core::answer_limit` (feature
-`sqlx-postgres`) has it:
-
-```rust,no_run
-use baukit_core::answer_limit::{ANSWER_LIMIT, answered_on};
-use sqlx::PgPool;
-
-async fn delete_drafts(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    let expired = sqlx::query("DELETE FROM drafts WHERE expires_at < now()");
-    let deleted = answered_on(pool, ANSWER_LIMIT, async |connection| {
-        expired.execute(connection).await
-    })
-    .await?;
-    Ok(deleted.rows_affected())
-}
-```
-
-- `answered_on` runs one statement or one short transaction. It opens the transaction itself, so `work` must not
-  send `BEGIN` or `COMMIT`. A pass of many independent statements calls it once for each.
-- `in_transaction` runs one transaction of many statements. Put `answered` around each statement in it, and no limit
-  around the whole.
-- PostgreSQL ends a statement itself 5 seconds before the limit, or a fifth of it for limits under 25 seconds. The
-  caller gets the error of the server and nothing is written. A shorter `statement_timeout` of the pool stays, a longer
-  one does not count here.
-- When the answer is missing, the call returns `sqlx::Error::Io` with `TimedOut`. PostgreSQL may have done the work,
-  because the answer to the `COMMIT` can be the one that is lost, and `statement_timeout` does not end a slow `COMMIT`.
-  The next run has to be safe to repeat, for example because it deletes by age or updates only rows that still match.
-- A call that ends early, by an error or because its caller dropped it, keeps its place in the pool until the server has
-  answered. So the server never works on more statements of the pool than the pool has places. When no answer comes, the
-  place is free after the limit once more and 5 seconds, for `ANSWER_LIMIT` 40 seconds after the call ended.
-- After `Ok` sqlx pings the connection before the pool takes it back, without a limit. When the network goes during that
-  ping, the place stays taken until TCP gives up, on Linux after about 15 minutes. The caller has its answer by then.
-- `ANSWER_LIMIT` is 35 seconds, 6 more than the default `statement_timeout`. Take a longer limit for a statement that
-  reads many rows.
-
-The background work of the baukit crates has these limits:
-
-| Work | Limit | After it |
-|---|---|---|
-| Claim with its sweeps, renewal, completion, failure, release, cancellation check and queue sampling of `PostgresJobStore` | 35 s per operation | The runner logs a store error and tries again with backoff. A lost claim comes back when its lease expires. |
-| Enqueue, requeue and cancellation request of `PostgresJobStore` | 35 s | The caller gets `StoreError::Database`, and the job can exist all the same. Set an idempotency key and repeat the call. |
-| `PostgresJobStore::cleanup_terminal_jobs` and its purge | 5 minutes per batch | The purge of that table fails and the next maintenance run repeats it |
-| `spawn_enqueue_listener` | 35 s to connect, then a check after each quiet minute with 35 s to answer | Wakes the runner once and reconnects. Polling finds the jobs enqueued until then. |
-| Handlers in a worker, such as suite delivery, erasure, data-subject exports and the daily maintenance | The timeout of the job, 10 minutes in the generated worker | The attempt fails and the job is retried |
-| `Maintenance::run` | 15 minutes per batch, 35 s for the check that the table exists | The purge of that table fails and the next table follows |
-| Purges of `baukit-auth` | 5 minutes | As above |
-| Hourly cleanup of the suite links | 5 minutes per statement | The pass rolls back. The next pass runs an hour later |
-| `KeyRotation::start` and `KeyRotation::pass` | 35 s per step, 2 minutes per call of `SealedRows` or `KeyChangeLog`, a batch of 100 rows for `reseal` | `start` returns the error, a pass runs again at the next interval |
-| `ManagedKeys::refresh` | 5 s | The cached keys stay |
-| Erasure reports of the generated platform backend | 35 s per statement | The next run reports what is left |
-
-`baukit_ops::connect_for_migrations` turns `statement_timeout` off on purpose. The deadline of the migration Job ends it.
-
-`KeyRotation` and the purges of `baukit-auth` run on a connection that the limit only drops. The pool of `baukit-ops` frees its place after
-`statement_timeout` plus 5 seconds more.
 
 ## Time and randomness ports
 

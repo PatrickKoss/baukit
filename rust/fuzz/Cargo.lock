@@ -667,6 +667,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "metrics",
+ "sqlx",
  "thiserror",
  "tokio",
  "tokio-util",

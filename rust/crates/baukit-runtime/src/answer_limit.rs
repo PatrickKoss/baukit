@@ -7,19 +7,18 @@
 
 use std::{future::Future, io, time::Duration};
 
-use sqlx::{
-    AssertSqlSafe, Connection as _, PgConnection, PgPool, Postgres, Transaction,
-    pool::PoolConnection,
-};
+use sqlx::{Connection as _, PgConnection, PgPool, Postgres, pool::PoolConnection};
 use tokio::{runtime::Handle, time::timeout};
+use tracing::Instrument as _;
+
+use postgres::begin;
+
+mod postgres;
 
 /// How long one statement, or one short transaction, may wait for its answers.
 ///
 /// It is 6 seconds more than the default `statement_timeout` of a request.
 pub const ANSWER_LIMIT: Duration = Duration::from_secs(35);
-
-/// The server ends a statement at most this long before the caller stops waiting.
-const SERVER_LEAD: Duration = Duration::from_secs(5);
 
 /// Runs `work` for at most `limit`.
 ///
@@ -58,7 +57,7 @@ pub async fn answered<T, E: From<sqlx::Error>>(
 /// returns [`io::ErrorKind::TimedOut`] and may still succeed.
 ///
 /// ```no_run
-/// use baukit_core::answer_limit::{ANSWER_LIMIT, answered_on};
+/// use baukit_runtime::answer_limit::{ANSWER_LIMIT, answered_on};
 /// # async fn sweep(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
 /// let expired = sqlx::query("DELETE FROM drafts WHERE expires_at < now()");
 /// let deleted = answered_on(pool, ANSWER_LIMIT, async |connection| {
@@ -127,27 +126,6 @@ async fn lend<T, E: From<sqlx::Error>>(
     Ok(value)
 }
 
-/// `BEGIN` and the limits of the server in one round trip.
-///
-/// A session that a cut leaves inside its transaction ends too, so its row locks do not outlive the
-/// limit.
-async fn begin(
-    connection: &mut PgConnection,
-    limit: Duration,
-) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
-    let server_limit = limit.saturating_sub(SERVER_LEAD.min(limit / 5));
-    let milliseconds = i32::try_from(server_limit.as_millis())
-        .unwrap_or(i32::MAX)
-        .max(1);
-    connection
-        .begin_with(AssertSqlSafe(format!(
-            "BEGIN; SELECT set_config(name, (extract(epoch FROM least(\
-             nullif(current_setting(name)::interval, '0'), '{milliseconds}ms')) * 1000)::bigint::text, true) \
-             FROM unnest(ARRAY['statement_timeout', 'idle_in_transaction_session_timeout']) AS name"
-        )))
-        .await
-}
-
 struct Lent {
     pool: PgPool,
     connection: Option<PoolConnection<Postgres>>,
@@ -161,7 +139,8 @@ impl Drop for Lent {
         };
         match Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(give_back(self.pool.clone(), connection, self.limit));
+                runtime
+                    .spawn(give_back(self.pool.clone(), connection, self.limit).in_current_span());
             }
             Err(_) => connection.close_on_drop(),
         }

@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use baukit_core::answer_limit::{answered, answered_on, in_transaction};
+use baukit_runtime::answer_limit::{answered, answered_on, in_transaction};
 use baukit_test::{CuttableLink, PostgresTestContainer, start_postgres};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::time::{sleep, timeout};
