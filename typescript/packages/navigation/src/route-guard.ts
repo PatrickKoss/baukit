@@ -35,9 +35,9 @@ function matchesPattern(pattern: readonly string[], path: readonly string[]): bo
 }
 
 /** The query parameters that a link keeps, by route pattern. A pattern without an entry keeps none. */
-export type RouteQuery<Pattern extends string> = {
-  readonly [Route in Pattern]?: readonly string[];
-};
+export type RouteQuery<Pattern extends string> = Readonly<
+  Partial<Record<Pattern, readonly string[]>>
+>;
 
 export interface RouteGuardOptions<Pattern extends string> {
   /**
