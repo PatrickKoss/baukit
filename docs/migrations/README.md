@@ -515,7 +515,8 @@ After the bump, run the steps that release branches often miss before you start 
     lines keep their codes until your log retention removes them.
 49. Platform: Traefik's access log no longer has `RequestPath`. Change your own queries and dashboards that read it. The
     web image logs the first path segment, and the API logs the route pattern in `request completed`.
-50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read.
+50. Strict products: the gate reruns fewer steps for a Maestro flow and for files that the backend image does not read,
+    and it caps the cores of device and browser steps.
     - With mobile, add `affected_replaces = ["mobile/.maestro/**"]` under `[quality]`. Under `[quality.affected]` set
       `"mobile/.maestro/**" = ["android-build", "android-e2e", "maestro-lint"]`, and add `"mobile/.maestro/screens*" =
       ["mobile"]` and `"mobile/.maestro/navigation-back*" = ["mobile"]`. Name your own steps that read flows in the
@@ -530,6 +531,11 @@ After the bump, run the steps that release branches often miss before you start 
       `probes` replaces the default ones, so repeat those you need.
     - If you keep a changed copy of `quality-gate.sh`, take over the new `after` values of `maestro-lint` and
       `android-build`, and add `gate_images.test.py` and `gate_readers.test.py` to `scripts-tests`.
+    - `android-boot` gets at most 4 cores, and `android-e2e`, `playwright` and `webkit-repeats` at most 8.
+      `sh scripts/quality-gate.sh --plan` shows the caps and marks each default. If one of these steps does heavy work
+      of its own in your product, such as a large build inside `android-e2e`, set a higher value in
+      `[quality.max_cores]`.
+    - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
 
 ## Upgrading to 0.51.4
 
