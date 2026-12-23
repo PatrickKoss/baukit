@@ -4,7 +4,7 @@
 \* Mutant: models/MembershipCache/MembershipCache.tla: `(Design # "fixed" \/ x.epoch = epoch[r])` -> `(Design # "fixed" \/ TRUE)`
 \* Mutant: models/MembershipCache/MembershipCache.tla: `ELSE [rev |-> e, until |-> 0]` -> `ELSE NoRow` with MembershipCache_organization_fixed
 \* Mutant: models/MembershipCache/MembershipCache.tla: `row'.rev <= sum[r].rev` -> `TRUE` with MembershipCache_organization_fixed
-\* Synced: c8142edd7d763f8a5c7b2fda9d6c9cea47b09151
+\* Synced: 70308ce4864589019241251bab65cfed770fdfa4
 (* Organization membership cached per replica, a hub that removes members or
    changes their role, and optional event delivery. All replicas share one
    cached summary of the organization, which the hub suspends and resumes. See README.md for the
