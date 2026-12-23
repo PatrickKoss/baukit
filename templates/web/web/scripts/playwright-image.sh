@@ -103,6 +103,7 @@ events=${BAUKIT_CGROUP_ROOT:-/sys/fs/cgroup}/pids.events
 report_refusals() {
   while read -r event times; do
     if [ "$event" = max ] && [ "$times" -gt 0 ]; then
+      trap '' INT TERM
       echo "playwright-image: the container reached its limit of $limit processes and threads, so browsers can fail or hang; run fewer workers with E2E_WORKERS or --workers" >&2
       return 0
     fi
