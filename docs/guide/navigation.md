@@ -26,16 +26,39 @@ Pass each route that comes from outside the app through `parseAppRoute`. That co
 
 Add every screen that a deep link opens to `LINKABLE_ROUTES`. Without an entry, a link that starts the app opens the start screen once the user is signed in, and nothing reports it.
 
+For each entry with a placeholder, `ROUTE_STORAGE` in `mobile/src/routes.ts` says whether the app may store the route
+while it waits for the sign-in. The typecheck fails without a decision:
+
+```ts
+const ROUTE_STORAGE: RouteStorage<(typeof LINKABLE_ROUTES)[number]> = {
+  '/items/[id]': 'stored',
+  '/invite/[token]': 'memory',
+};
+```
+
+Choose `memory` when the path holds a secret, such as the code of an invitation. The app then stores nothing of the
+route, neither path nor query nor fragment, also when a link writes it in another case or encoding. The native app opens
+it after the sign-in as long as the process lives. When Android ends the process, and in the web build after the page
+load of the sign-in, the start screen opens and the person taps the link again. In the web build, don't write such a
+route into `returnTo` yourself, because the address then shows it.
+
 The native app keeps a link that arrives while nobody is signed in and opens it after the next sign-in, once. It
 drops the link when a session ends, and when the user goes to another screen that needs no session.
 When Android ends the process during the sign-in, the user signs in again and the link still opens. For that the app
-keeps the route, without its query and fragment, in the secure storage of the device for 30 minutes.
+keeps the route, without its query and fragment, in the secure storage of the device for 30 minutes. It keeps no
+`memory` route.
 
 A page that works signed out and has parameters, such as an invitation with a code, belongs to the first account that
 signs in while it is open. `pageOfOneAccount` in `mobile/src/page-of-one-account.tsx` closes it when that session ends
 or another account follows, so nobody else sees the code. If the page has a button to use another account, call
 `router.navigate` with the page and its parameters after `signOut` has resolved. Put such a page into
 `LINKABLE_ROUTES`. `delete-profile` stays open, because it shows the result after the account has ended.
+
+If your API knows which page a person has to see next, such as an invitation that waits for them, ask it in a
+`useFocusEffect` of the start screen with the token of the account, and call `router.replace` with the answer. Ignore
+the answer in the cleanup of the effect, so that a link or `returnTo` goes first and the next account gets nothing. The
+API has to forget the page once it has opened, or it opens at each visit to the start screen.
+`mobile/src/memory-route.test.tsx` shows it.
 
 The web build of the mobile app does the same across the page load of the sign-in. It also returns to the page on
 which the session expired. It keeps the page in `sessionStorage`, without the fragment and without the query,
@@ -53,9 +76,9 @@ const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {
 ```
 
 This applies to an opened link, to the page of an expired session and to every `returnTo`. A parameter without an
-entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, and don't put a token
-into the path of a linkable route, because `sessionStorage` keeps both until the sign-in ends. The native app does not
-read the list. It keeps the whole query in memory and never stores it.
+entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, because `sessionStorage`
+keeps it until the sign-in ends. A `memory` route keeps none. The native app does not read the list. It keeps the whole
+query in memory and never stores it.
 
 The web app does the same for the page on which the user presses the sign-in button. Its `SIGN_IN_QUERY` is in
 `web/src/routes.ts` and starts with `'/': ['page', 'item']`, because every page of the template is `/` with a query. Take
