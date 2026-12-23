@@ -5,6 +5,7 @@
 ### Security
 
 - Traefik no longer answers on 80 and 443 with a masked client address. k3s ServiceLB forwarded requests from its own pod address on a node without a Traefik pod, on every node address outside the status of Service `traefik`, and while its pod restarted. An IP allowlist with the pod network admitted these requests, and all clients of that node shared one rate-limit bucket. The `traefik` base sets `allocateLoadBalancerNodePorts: false` and adds the NetworkPolicy `deny-traefik-servicelb-ingress` in `kube-system`, so such a connection is refused. **This can take an address offline**: before you update, check that every address your clients use is in the Service status, and afterwards remove the node ports once. Step 37 of the 0.52.0 upgrade has the commands.
+- The access log of Traefik no longer has `RequestPath`, because a path such as `/invite/CODE` can hold a code. A line keeps the time, host, method, router, service, status and duration. If a query or a dashboard of yours reads `RequestPath`, use the access log of the web image, which has the first path segment, or the `request completed` lines of the API, which have the route pattern.
 
 ### Changed
 
