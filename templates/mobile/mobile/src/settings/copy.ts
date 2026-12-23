@@ -10,6 +10,7 @@ export const englishSettings = {
   signedInAs: 'Signed in as {{subject}}',
   signingOut: 'Signing out…',
   finishingSignIn: 'Finishing sign-in…',
+  openingRegistration: 'Opening registration…',
   signInStopped: 'Sign-in did not finish. Sign in again.',
   sessionUnavailable:
     'The server cannot be reached. You stay signed in, and the app keeps trying by itself.',
@@ -57,6 +58,7 @@ export const germanSettings = {
   signedInAs: 'Angemeldet als {{subject}}',
   signingOut: 'Du wirst abgemeldet…',
   finishingSignIn: 'Die Anmeldung wird abgeschlossen…',
+  openingRegistration: 'Registrierung wird geöffnet…',
   signInStopped: 'Die Anmeldung wurde nicht abgeschlossen. Melde dich erneut an.',
   sessionUnavailable:
     'Der Server ist nicht erreichbar. Du bleibst angemeldet, und die App versucht es von selbst weiter.',

@@ -287,7 +287,15 @@ crates and packages your product uses.
     - Mobile: copy `sign-in-refusal.ts`, `sign-in-choice.tsx` and `sign-in-refusal.test.tsx` into `mobile/src/`, and
       merge `auth.ts` and `app/(auth)/sign-in.tsx`. `signIn` takes the entry as its second argument.
     - With Clerk or WorkOS, or with an Expo web build, also merge the files in `src/sign-in/`.
-    - Copy the texts `createAccount` and `signInRefusal` from both languages of `src/settings/copy.ts`.
+    - Copy the texts `createAccount`, `openingRegistration` and `signInRefusal` from both languages of
+      `src/settings/copy.ts`.
+    - "Create account" on the web, also in an Expo web build, first asks Keycloak with `prompt=none` whether the browser
+      is signed in there. If it is, the app shows the notice above and signs nobody in. If not, it shows "Opening
+      registration…" and then the form. No other sign-in asks. Copy `App.test.tsx`, `sign-in-return.test.tsx`
+      and `sign-in/entry.test.ts` into `web/src/`. A test of
+      your own that expects `prompt=create` in the first request must answer it with `error=login_required` first. A
+      mock of `./auth` whose `hasCallback` returns `true` needs `opensRegistration: () => false`. The native apps open
+      the form at once.
     - Add `SIGN_IN` to `src/product.ts` of each app. If your realm allows registration, set its `openRegistration` to
       `true`, and set `open_registration = true` under `[auth]` in `baukit.toml`. The screens then offer "Create account".
       Keep it `false` with Clerk or WorkOS.
@@ -323,7 +331,9 @@ crates and packages your product uses.
     - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show no
       error and nothing of the old account. Offer to load the page again.
     - If you use `SuiteAuthorizeMachine` without the React hook, build one per account and call `end()` when the page
-      closes or the account changes.
+      closes or the account changes. Keep the `key` or the check that starts your page over for another account. The
+      machine notices the change only when it sends a request, so an open question would stay visible without it. An
+      ended machine never starts again. An effect that runs twice, as in React's StrictMode, needs a new one.
     - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
       describes the adapter.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
@@ -436,6 +446,10 @@ Work through the parts in order. The numbers run through all of them.
    `packageManagerDependencies` of every `pnpm-lock.yaml`. `git grep -nE 'pnpm(@| = |.*: )' -- '*package.json' '*mise.toml'`
    and `git grep -nA6 packageManagerDependencies` list them. osv-scanner stays green with an old version there. Only
    the install with `--frozen-lockfile` fails, and the `tool-versions` step in a product that has it.
+
+   In a product with `web/csp/script-inventory.json`, run `corepack pnpm run scripts:inventory` in `web/` after the
+   install, and write a purpose for each new entry. The build can have new chunks, for example `assets/react.js`,
+   and `web-build` fails for each one without a purpose.
 
    If a config plugin of yours calls `simple-plist`, a `<data>` value now reads as a `Uint8Array` instead of a
    `Buffer`, and writing skips `null` and `undefined` values.

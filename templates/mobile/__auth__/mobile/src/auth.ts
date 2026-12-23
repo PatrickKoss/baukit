@@ -153,6 +153,8 @@ export interface ProductAuth {
   readonly ready: boolean;
   /** True while the web build finishes a sign-in, which can take over a minute. */
   readonly finishingSignIn?: boolean;
+  /** True while `finishingSignIn` is, when the page leaves for the registration form of the provider. */
+  readonly openingRegistration?: boolean;
   /** True after a sign-in of the web build stopped. The account from before stays signed in. */
   readonly signInStopped?: boolean;
   /**
@@ -216,6 +218,7 @@ interface ClientSessionState {
   readonly finishingSignIn: boolean;
   readonly sessionUnavailable: boolean;
   readonly retrySession: () => void;
+  readonly openingRegistration: boolean;
   readonly notice: Notice;
   readonly setNotice: Dispatch<SetStateAction<Notice>>;
 }
@@ -237,6 +240,9 @@ function useClientSession(): ClientSessionState {
   const start = useRef<SessionStart>(undefined);
   const retrySession = useCallback(() => start.current?.retry(), []);
   const [hasCallback] = useState(() => authClient.hasCallback?.() === true);
+  const [opensRegistration] = useState(
+    () => hasCallback && authClient.opensRegistration?.() === true,
+  );
   const [notice, setNotice] = useState<Notice>({});
 
   useEffect(() => {
@@ -286,6 +292,7 @@ function useClientSession(): ClientSessionState {
     session,
     ready,
     finishingSignIn: hasCallback && isWaiting,
+    openingRegistration: opensRegistration && isWaiting,
     sessionUnavailable: isUnconfirmed && !ready,
     retrySession,
     notice,

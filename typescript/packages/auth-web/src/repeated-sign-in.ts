@@ -10,9 +10,9 @@ export async function afterLeaving(): Promise<false> {
 }
 
 /**
- * Starts a refused sign-in again when another tab finished it, and rejects with `cause` otherwise.
+ * Goes on with a refused sign-in when `continueLogin()` can, and rejects with `cause` otherwise.
  */
-export async function repeatSignInOrThrow(oidc: OidcClient, cause: unknown): Promise<false> {
-  if (!(await oidc.repeatLogin())) throw cause;
+export async function continueSignInOrThrow(oidc: OidcClient, cause: unknown): Promise<false> {
+  if (!(await oidc.continueLogin())) throw cause;
   return afterLeaving();
 }

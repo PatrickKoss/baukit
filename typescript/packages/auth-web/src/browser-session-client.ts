@@ -17,7 +17,7 @@ import { LOGOUT_TIMEOUT_MS, requestLogout } from './logout-request.js';
 import { OidcClient, type AuthorizationCallback, type OidcClientConfig } from './oidc-client.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { ProviderSignOut } from './provider-sign-out.js';
-import { repeatSignInOrThrow } from './repeated-sign-in.js';
+import { continueSignInOrThrow } from './repeated-sign-in.js';
 import { refreshLeewayMs } from './refresh-leeway.js';
 import { SessionBackend } from './session-backend.js';
 import { SessionHandoff } from './session-handoff.js';
@@ -133,6 +133,11 @@ export class BrowserSessionClient {
    */
   public hasCallback(): boolean {
     return this.providerSignOut.hasReturned() || this.oidc.hasCallback();
+  }
+
+  /** True while `hasCallback()` is, when `handleCallback()` opens the registration form of the provider. */
+  public opensRegistration(): boolean {
+    return this.providerSignOut.opensRegistration() || this.oidc.opensRegistration();
   }
 
   /**
@@ -261,7 +266,7 @@ export class BrowserSessionClient {
     try {
       callback = this.oidc.completeCallback();
     } catch (cause) {
-      return repeatSignInOrThrow(this.oidc, cause);
+      return continueSignInOrThrow(this.oidc, cause);
     }
     if (callback === undefined) {
       if (this.unfinished.take()) throw new OidcError('token_exchange_failed');
@@ -410,12 +415,7 @@ export class BrowserSessionClient {
     if (options.newSignIn || (hint !== undefined && hint.subject !== session.subject)) {
       this.record.setAccount({ subject: session.subject, signedInAt: this.environment.now() });
     }
-    this.broadcast({
-      type: 'session',
-      accessToken: session.accessToken,
-      expiresAt: session.expiresAt,
-      subject: session.subject,
-    });
+    this.broadcast({ type: 'session', ...session });
     if (accountChanged && !options.newSignIn) {
       this.notify(sessionExpiredEvent('account_changed'));
     }

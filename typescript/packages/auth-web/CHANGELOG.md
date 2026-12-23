@@ -12,6 +12,7 @@
 ### Added
 
 - `ClerkWebClient` and `WorkOsWebClient` have `account()`, as `BrowserSessionClient` does. It names the account that signed in last and was not signed out, also while the provider cannot be reached. The clients keep the user ID in `localStorage`, without a token. `hasSession()` is `true` for this account from the start of the page, until the provider refuses it.
+- `opensRegistration()` on `BrowserSessionClient` and `OidcClient` tells that `handleCallback()` opens the registration form instead of finishing a sign-in. Read it before that call and show "Opening registration".
 - `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
 - `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
 - `logout({ endIdpSession: 'always' })` opens the sign-out page of the provider also when the backend had no session. `thenLogin` starts another sign-in afterwards, for example `{ entry: 'register' }`. `postLogoutRedirectUri` names the address the provider returns to, by default `redirectUri`.
@@ -22,7 +23,10 @@
 - The message of `invalid_token_response` is `The sign-in service returned an invalid token response.`, the same as in `@baukit/auth-native`. `OidcErrorCode` has the codes of both packages.
 - `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
 - `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.
-- `OidcClient.repeatLogin()` starts a sign-in again after `completeCallback()` rejected with `already_signed_in`. `BrowserSessionClient` calls it on its own.
+- `OidcClient.continueLogin()` goes on after `completeCallback()` rejected: it opens the registration form for a person who is not signed in at the provider, and starts a sign-in again that ended with `already_signed_in`. `BrowserSessionClient` calls it on its own.
+- `login({ entry: 'register' })` first asks the provider with `prompt=none` whether the browser is signed in there. If it is, `handleCallback()` rejects with the reason `already_signed_in` and signs nobody in. Before, the link of the confirmation mail ended at an error page of Keycloak. No other sign-in asks. The app shows for a moment between the question and the form.
+- `OidcClientEnvironment.navigate` gets `{ replace: true }` as its second argument for the registration form after the question. An environment of your own that ignores it leaves one more entry in the history.
+- The client waits 10 seconds at most for the discovery document of the provider and then rejects with `discovery_failed`.
 
 ## 0.51.4
 

@@ -208,8 +208,10 @@ describe('browserSignInClient', () => {
     const { provider } = fakeProvider();
 
     expect(browserSignInClient(() => provider).hasCallback?.()).toBe(false);
-    const returning = { ...provider, hasCallback: () => true };
+    expect(browserSignInClient(() => provider).opensRegistration?.()).toBe(false);
+    const returning = { ...provider, hasCallback: () => true, opensRegistration: () => true };
     expect(browserSignInClient(() => returning).hasCallback?.()).toBe(true);
+    expect(browserSignInClient(() => returning).opensRegistration?.()).toBe(true);
   });
 
   it('reports a started login as redirecting and a held session as success', async () => {

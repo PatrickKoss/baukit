@@ -105,11 +105,14 @@ describe('signing out to sign in another way', () => {
     expect(lastAddress(tab).pathname).toBe('/realm/logout');
     const client = returnFromSignOut(tab);
     expect(client.hasCallback()).toBe(true);
+    expect(client.opensRegistration()).toBe(true);
 
     const request = await startsLogin(tab, client);
 
     expect(request.get('prompt')).toBe('create');
     expect(tab.environment.currentUrl()).toBe(APP);
+    expect(client.opensRegistration()).toBe(false);
+    expect(tab.replacements).toEqual([]);
   });
 
   it('continues after the sign-out address of the backend too', async () => {

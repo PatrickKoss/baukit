@@ -46,6 +46,8 @@ export interface SignInClient {
   readonly session: () => OidcSession | undefined;
   /** Whether `initialize` finishes a sign-in of the web build. Read it before that call. */
   readonly hasCallback?: () => boolean;
+  /** Whether `initialize` opens the registration form instead. Only while `hasCallback` is true. */
+  readonly opensRegistration?: () => boolean;
   /**
    * Rejects with `SignInStoppedError` when a sign-in of the web build stopped, and with
    * `SessionUnconfirmedError` when another call can still restore the session of the web build.

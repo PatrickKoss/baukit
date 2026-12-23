@@ -50,6 +50,8 @@ export interface AuthSession {
   readonly sessionExpiredReason: SessionExpiredReason | undefined;
   /** True while the page finishes a sign-in. `authenticated` is false until then. */
   readonly finishingSignIn: boolean;
+  /** True while `finishingSignIn` is, when the page leaves for the registration form of the provider. */
+  readonly openingRegistration: boolean;
   readonly authError: string | undefined;
   readonly setAuthError: (message: string | undefined) => void;
   readonly user: CurrentUser | undefined;
@@ -81,13 +83,15 @@ function signInFailure(cause: unknown): string {
     : safeAuthErrorMessage(cause);
 }
 
-/** Returns whether the page still finishes a sign-in. */
+type CallbackProgress = Pick<AuthSession, 'finishingSignIn' | 'openingRegistration'>;
+
 function useSessionEvents(
   endSession: (event: SessionExpiredEvent) => void,
   startSession: () => void,
   setAuthError: (message: string) => void,
-): boolean {
+): CallbackProgress {
   const [finishingSignIn, setFinishingSignIn] = useState(() => authClient.hasCallback());
+  const [opensRegistration] = useState(() => finishingSignIn && authClient.opensRegistration());
   useEffect(() => {
     const unsubscribe = authClient.subscribeSessionExpired(endSession);
     void authClient
@@ -104,7 +108,7 @@ function useSessionEvents(
       });
     return unsubscribe;
   }, [endSession, setAuthError, startSession]);
-  return finishingSignIn;
+  return { finishingSignIn, openingRegistration: finishingSignIn && opensRegistration };
 }
 
 interface SignedInIdentity {
@@ -347,8 +351,8 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     setHasSession(true);
     loadNextAccount();
   }, [loadNextAccount]);
-  const finishingSignIn = useSessionEvents(endSession, startSession, setAuthError);
-  const authenticated = hasSession && !finishingSignIn;
+  const callbackProgress = useSessionEvents(endSession, startSession, setAuthError);
+  const authenticated = hasSession && !callbackProgress.finishingSignIn;
   const signOutFailure = useSignOutFailure(signOutFailed, authenticated);
   const { signInSession, sessionUnavailable } = useSignInSession(
     authenticated,
@@ -361,7 +365,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   return {
     authenticated,
     sessionExpiredReason,
-    finishingSignIn,
+    ...callbackProgress,
     signInRefusal: useSignInRefusal(),
     authError: authError ?? signOutFailure,
     setAuthError,

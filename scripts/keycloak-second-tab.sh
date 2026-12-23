@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Runs the browser sign-in of @baukit/auth-web against a real Keycloak that confirms e-mail addresses:
 # the mail link opens a new tab, and a signed-in person creates another account. Needs Docker, the
-# built packages and Playwright's Chromium. KEYCLOAK_IMAGE names another image.
+# built packages and Playwright's Chromium. KEYCLOAK_IMAGE names another image, and
+# SECOND_TAB_BROWSER=webkit another browser.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/own-session.sh

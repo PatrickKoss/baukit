@@ -17,6 +17,7 @@ export interface BrowserProviderClient {
   login(options?: SignInOptions): Promise<void>;
   /** Left out by the vendor SDKs, which do not tell. */
   hasCallback?(): boolean;
+  opensRegistration?(): boolean;
   handleCallback(): Promise<boolean>;
   /** The account that signed in last and was not signed out, also while nobody can confirm it. */
   account?(): { readonly subject: string } | undefined;
@@ -123,6 +124,8 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
   return {
     session: current,
     hasCallback: () => typeof window !== 'undefined' && provider().hasCallback?.() === true,
+    opensRegistration: () =>
+      typeof window !== 'undefined' && provider().opensRegistration?.() === true,
     initialize: async () => {
       try {
         await provider().handleCallback();

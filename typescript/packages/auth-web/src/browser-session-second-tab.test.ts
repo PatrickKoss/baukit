@@ -132,6 +132,7 @@ describe('the tab that waited while another tab finished the sign-in', () => {
 
   it('signs a new account in without a page of the provider', async () => {
     const { browser, tab } = await waitingTab({ entry: 'register' });
+    await restarted(tab, answer(tab, { error: 'login_required' }));
     passTime(browser, 40);
 
     await restarted(tab, answer(tab, SIGNED_IN_ELSEWHERE));
@@ -145,6 +146,7 @@ describe('the tab that waited while another tab finished the sign-in', () => {
     'reports an account from before the registration, which answers %s',
     async (error) => {
       const { tab } = await waitingTab({ entry: 'register' });
+      await restarted(tab, answer(tab, { error: 'login_required' }));
       await restarted(tab, answer(tab, SIGNED_IN_ELSEWHERE));
 
       await expect(answer(tab, { error }).handleCallback()).rejects.toMatchObject({
