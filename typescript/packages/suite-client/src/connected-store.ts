@@ -1,7 +1,7 @@
 import type { SuiteClient, SuiteLink, SuitePeer } from './api.js';
 import { suiteFailure, type SuiteFailure } from './failure.js';
 import type { SuiteNavigationStore } from './navigation.js';
-import type { SuiteSession } from './session.js';
+import type { SuiteConnectOptions, SuiteSession } from './session.js';
 import { Snapshot } from './snapshot.js';
 
 export type SuiteLinkAction = 'updated' | 'tested' | 'reenabled' | 'replayed' | 'disconnected';
@@ -35,9 +35,15 @@ export interface SuiteConnectedAppsSnapshot {
 
 /**
  * How an operation ended. `done` also covers a connect that the user cancelled or denied: read
- * `notice`. `skipped` means that another operation was running or that the account changed.
+ * `notice`. `skipped` means that another operation was running, that the account changed or that the
+ * `signal` dropped the connect. There is nothing to show then.
  */
 export type SuiteOperationResult = 'done' | 'failed' | 'skipped';
+
+interface OperationEnd {
+  readonly kind: SuiteAppsNotice['kind'];
+  readonly announce: boolean;
+}
 
 interface SuiteLists {
   readonly peers: readonly SuitePeer[];
@@ -136,9 +142,13 @@ export class SuiteConnectedAppsStore {
   };
 
   /** Connects or reconnects an app. Does nothing while another operation runs. */
-  public readonly connect = (peerApp: string): Promise<SuiteOperationResult> =>
+  public readonly connect = (
+    peerApp: string,
+    options: SuiteConnectOptions = {},
+  ): Promise<SuiteOperationResult> =>
     this.#perform(peerApp, 'connect', async () => {
-      const result = await this.session.connect(peerApp);
+      const result = await this.session.connect(peerApp, options);
+      if (result.type === 'cancelled' && result.dropped === true) return null;
       if (result.type !== 'connected') return { kind: result.type, announce: false };
       const announce = this.navigation.claimSuiteConnectionAnnouncement(result.requestId);
       return { kind: 'connected', announce };
@@ -200,10 +210,7 @@ export class SuiteConnectedAppsStore {
   async #perform(
     peerApp: string,
     busyAction: 'connect' | SuiteLinkAction,
-    work: () => Promise<{
-      readonly kind: SuiteAppsNotice['kind'];
-      readonly announce: boolean;
-    }>,
+    work: () => Promise<OperationEnd | null>,
   ): Promise<SuiteOperationResult> {
     if (!this.#active || this.#state.busyPeer !== null) return 'skipped';
     const activation = this.#activation;
@@ -211,8 +218,10 @@ export class SuiteConnectedAppsStore {
     this.#publish({ busyPeer: peerApp, busyAction, notice: null, actionFailure: null });
     let result: SuiteOperationResult = 'done';
     try {
-      const { kind, announce } = await work();
+      const end = await work();
       if (activation !== this.#activation) return 'skipped';
+      if (end === null) return await this.#endWithoutResult();
+      const { kind, announce } = end;
       const notice = { kind, peerApp };
       if (announce) this.#announcement = notice;
       this.#publish({ notice });
@@ -224,6 +233,12 @@ export class SuiteConnectedAppsStore {
     await this.load();
     if (activation === this.#activation) this.#publish({ busyPeer: null, busyAction: null });
     return result;
+  }
+
+  async #endWithoutResult(): Promise<SuiteOperationResult> {
+    this.#publish({ busyPeer: null, busyAction: null });
+    if (this.#state.loading) await this.load();
+    return 'skipped';
   }
 
   #publish(change: Partial<StoreState>): void {

@@ -1,7 +1,7 @@
 import type { SuiteClient } from './api.js';
 import type { SuiteErrorDetails, SuiteLink, SuitePeer } from './api.js';
 import { suiteFailure } from './failure.js';
-import type { SuiteSession } from './session.js';
+import type { SuiteConnectOptions, SuiteSession } from './session.js';
 export type ConnectedAppsState =
   | { readonly type: 'loading' }
   | {
@@ -46,12 +46,19 @@ export class ConnectedApps {
     }
     return this.#state;
   }
-  /** Connecting an already linked peer uses the same flow and replaces both links. */
-  public async connect(peerApp: string): Promise<ConnectedAppsState> {
+  /**
+   * Connecting an already linked peer uses the same flow and replaces both links. A dropped connect
+   * puts the state back.
+   */
+  public async connect(
+    peerApp: string,
+    options: SuiteConnectOptions = {},
+  ): Promise<ConnectedAppsState> {
     if (this.#state.type === 'connecting') return this.#state;
+    const before = this.#state;
     this.#state = { type: 'connecting', peerApp };
     try {
-      const result = await this.session.connect(peerApp);
+      const result = await this.session.connect(peerApp, options);
       if (result.type === 'connected') {
         const loaded = await this.load();
         if (loaded.type === 'ready' || loaded.type === 'failed') {
@@ -62,7 +69,8 @@ export class ConnectedApps {
         }
         return this.#state;
       }
-      this.#state = { type: result.type };
+      this.#state =
+        result.type === 'cancelled' && result.dropped === true ? before : { type: result.type };
     } catch (error) {
       this.#state = { type: 'failed', ...suiteFailure(error) };
     }

@@ -27,6 +27,7 @@ import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { PRODUCT_NAME } from './product';
 import { profileErasureMarker } from './erasure-marker';
+import { eraseSuiteConnection } from './suite-connection';
 
 function digest(value: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
@@ -44,14 +45,18 @@ const registry = new SecureStoreScopedPersistenceRegistryStore(
 );
 
 async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
-  await deleteExpoSqliteDatabase(
-    {
-      openDatabase: (name) => SQLite.openDatabaseAsync(name),
-      deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
-    },
-    `${storeName}.db`,
-  );
-  (await loadAccountConsent()).forget(subject);
+  try {
+    await deleteExpoSqliteDatabase(
+      {
+        openDatabase: (name) => SQLite.openDatabaseAsync(name),
+        deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
+      },
+      `${storeName}.db`,
+    );
+    (await loadAccountConsent()).forget(subject);
+  } finally {
+    await eraseSuiteConnection(subject);
+  }
 }
 
 const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Item>>({

@@ -471,6 +471,20 @@ After the bump, run the steps that release branches often miss before you start 
     property with the route pattern. `posthog-js` has to be 1.187.0 or newer. The SDK still keeps the first address of a
     session in `localStorage`. If a path of your app holds a secret, pass `options: { persistence: 'memory' }`. If you
     wrap your own PostHog instance, add a `before_send` that removes the addresses.
+46. Web and mobile apps with sign-in: the record of a started suite connection is deleted with its account. Copy
+    `src/suite-connection.ts` of each client from a fresh render, and call `eraseSuiteConnection(subject)` in the `erase`
+    hook of `src/local-data.ts` as the fresh render does. Add `@baukit/suite-client`, `@baukit/integrations-client` and
+    `@baukit/localization-core` to the client, and `src/suite-connection.ts!` to `entry` in its `knip.json`.
+
+    Apps that connect to another app also check these points:
+    - Pass `suiteConnectionStorage(profileId)` to `createSuiteRuntime` as `storage`, and delete a record that your app
+      kept under a key of its own. A record older than ten minutes reads as none.
+    - `useConnectedApps` drops a connect that is still being prepared when its screen unmounts. On Expo a screen stays
+      mounted behind another one, so pass `focused: useIsFocused()`. If you call `connect` yourself, pass `{ signal }`
+      and show nothing for the result `skipped` of the store, or `cancelled` with `dropped: true` of the session.
+      Remove your own code for that.
+    - Use `runtime.notices` instead of a notice store of your own. A transport that loads lazily has to ask
+      `isCurrentIdentity` again after it has loaded.
 
 ## Upgrading to 0.51.4
 
