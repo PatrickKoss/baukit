@@ -147,6 +147,11 @@ crates and packages your product uses.
       read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
       `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
       `mobile/src/authenticated-layout.test.tsx`, as the template does.
+    - `useSignInReturn` now waits for the `state` event of the navigation container before it decides. Without this,
+      WebKit opened the start screen instead of the opened page when the session came back at once. Copy the new
+      `mobile/src/session-before-router.test.tsx`. Do not add a `router.replace` to the page that is already open.
+      It mounts the screen again, and typed text is lost. A test of yours that mocks `expo-router` and expects a
+      `replace` has to call the listener that `addListener` of `useNavigationContainerRef` gets.
     - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as

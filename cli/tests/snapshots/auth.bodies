@@ -13282,101 +13282,57 @@ export function useServerProfile(
     : { ...state, retry };
 }
 
-=== 3277 mobile/src/session-restore.test.tsx
-import { useEffect, useState, type ReactElement } from 'react';
-import { Text } from 'react-native';
-import { act, screen } from '@testing-library/react-native';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { renderRouter } from 'expo-router/testing-library';
+=== 1586 mobile/src/session-before-router.test.tsx
+import { act, renderHook } from '@testing-library/react-native';
 
-import { redirectSystemPath } from '../app/+native-intent';
+function navigationOn(name: string) {
+  const navigator = { stale: false, index: 0, routes: [{ key: name }] };
+  return { index: 0, routes: [{ state: navigator }] };
+}
+
+const mockListeners = new Set<() => void>();
+let mockPathname = '/delete-profile';
+let mockState = navigationOn('(auth)');
+const mockRouter = { replace: jest.fn() };
+const mockContainer = {
+  addListener: (_event: string, listener: () => void) => {
+    mockListeners.add(listener);
+    return () => {
+      mockListeners.delete(listener);
+    };
+  },
+  current: { getRootState: () => mockState },
+};
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => mockPathname,
+  useSegments: () => ['(tabs)'],
+  useGlobalSearchParams: () => ({}),
+  useNavigationContainerRef: () => mockContainer,
+}));
+
 import { useSignInReturn } from './sign-in-return';
 
-interface RestoredSession {
-  readonly signedIn: boolean;
-  readonly ready: boolean;
+function announceRoute() {
+  return act(() => {
+    for (const listener of mockListeners) listener();
+  });
 }
 
-const screenOptions = { headerShown: false };
-
-function LinkedScreen(): ReactElement {
-  const { code } = useLocalSearchParams();
-  return <Text>{`Linked with ${String(code)}`}</Text>;
-}
-
-async function openApp(initialUrl: string) {
-  redirectSystemPath({ path: initialUrl, initial: true });
-  let restore: (next: RestoredSession) => void = () => undefined;
-  function Layout(): ReactElement {
-    const [session, setSession] = useState<RestoredSession>({ signedIn: false, ready: false });
-    useEffect(() => {
-      restore = setSession;
-    }, []);
-    useSignInReturn(session.signedIn, session.ready);
-    return (
-      <Stack screenOptions={screenOptions}>
-        <Stack.Protected guard={!session.signedIn}>
-          <Stack.Screen name="(auth)/sign-in" />
-        </Stack.Protected>
-        <Stack.Protected guard={session.signedIn}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="delete-profile" />
-          <Stack.Screen name="profile" />
-        </Stack.Protected>
-        <Stack.Screen name="linked" />
-      </Stack>
-    );
-  }
-  await renderRouter(
-    {
-      _layout: Layout,
-      index: () => <Text>Start screen</Text>,
-      '(auth)/sign-in': () => <Text>Sign-in screen</Text>,
-      'delete-profile': () => <Text>Delete profile screen</Text>,
-      profile: () => <Text>Profile screen</Text>,
-      linked: LinkedScreen,
+it('opens the opened route when the session comes before the path has changed', async () => {
+  const app = await renderHook(
+    ({ signedIn }: { readonly signedIn: boolean }) => {
+      useSignInReturn(signedIn, signedIn);
     },
-    { initialUrl },
+    { initialProps: { signedIn: false } },
   );
-  return {
-    restore: (next: RestoredSession) =>
-      act(() => {
-        restore(next);
-      }),
-    restoreAndOpenProfile: () =>
-      act(() => {
-        restore({ signedIn: true, ready: true });
-        router.push('/profile');
-      }),
-  };
-}
-
-it('stays on the opened screen when the app restores the session', async () => {
-  const app = await openApp('/delete-profile');
-  await app.restore({ signedIn: true, ready: true });
-  expect(await screen.findByText('Delete profile screen')).toBeOnTheScreen();
-});
-
-it('keeps the query of a screen that needs no session while the session comes back', async () => {
-  const app = await openApp('/linked?code=one');
-  await app.restore({ signedIn: true, ready: true });
-  expect(await screen.findByText('Linked with one')).toBeOnTheScreen();
-});
-
-it.each([
-  ['/delete-profile', 'Delete profile screen'],
-  ['/', 'Start screen'],
-])('a later sign-in after a start with %s opens the %s', async (url, text) => {
-  const app = await openApp(url);
-  await app.restore({ signedIn: false, ready: true });
-  await app.restore({ signedIn: true, ready: true });
-  expect(await screen.findByText(text)).toBeOnTheScreen();
-});
-
-it('leaves a screen that opened together with the session', async () => {
-  const app = await openApp('/');
-  await app.restoreAndOpenProfile();
-  expect(await screen.findByText('Profile screen')).toBeOnTheScreen();
+  await announceRoute();
+  mockState = navigationOn('(tabs)');
+  await app.rerender({ signedIn: true });
+  expect(mockRouter.replace).not.toHaveBeenCalled();
+  mockPathname = '/';
+  await announceRoute();
+  expect(mockRouter.replace.mock.calls).toEqual([['/delete-profile']]);
 });
 
 === 1205 mobile/src/settings/accent-presets.ts

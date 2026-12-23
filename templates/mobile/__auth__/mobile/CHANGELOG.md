@@ -18,6 +18,7 @@
 - With Clerk, the Android app stays on the sign-in screen when Clerk's hosted sign-in calls it back, and opens the `returnTo` screen or the start screen with the session. Before, Expo Router showed "Unmatched Route". Take `mobile/app/+native-intent.ts` and the new `mobile/src/callback-return.test.tsx` from a fresh render. With another provider, copy only the test.
 - The Expo web build opens a link after the sign-in, also when the session expired on a page. A sign-out drops the page. The browser keeps the path without the query.
 - The address of the Expo web build no longer keeps the `code` and `state` of the provider after a sign-in. `mobile/index.ts` takes them out before Expo Router loads. With Clerk this is about the local and lab sign-in, because a Clerk production instance puts neither into the address.
+- The web build of the mobile app stays on the opened page when the session comes back before the router has left that page. Before, it opened the start screen, seen in WebKit with a fast answer of the session. Copy `mobile/src/sign-in-return.ts`, `session-restore.test.tsx` and the new `session-before-router.test.tsx`.
 
 ### Changed
 
