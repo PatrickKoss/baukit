@@ -68,13 +68,13 @@ impl JobHandler for DemoJobHandler {
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
         if job.job_type != ITEM_CREATED_JOB_TYPE {
-            return Err(JobError::permanent("unsupported demo job type"));
+            return Err(JobError::permanent("unsupported_job_type"));
         }
         if cancellation.is_cancelled() {
-            return Err(JobError::retryable("demo job was cancelled"));
+            return Err(JobError::retryable("job_cancelled"));
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
