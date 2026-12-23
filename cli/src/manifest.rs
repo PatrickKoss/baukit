@@ -439,6 +439,8 @@ pub struct QualityManifest {
     pub gate_budget_minutes: gate_settings::GateBudgetMinutes,
     #[serde(default)]
     pub affected: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected_replaces: Vec<String>,
     #[serde(default)]
     pub shared: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -498,6 +500,7 @@ impl Default for QualityManifest {
             android_wifi: false,
             gate_budget_minutes: gate_settings::GateBudgetMinutes::default(),
             affected: BTreeMap::new(),
+            affected_replaces: Vec::new(),
             shared: Vec::new(),
             docs_only: Vec::new(),
             shell_lint_exclude: Vec::new(),
