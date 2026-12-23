@@ -98,7 +98,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/analytics-posthog-web`](../../typescript/packages/analytics-posthog-web/README.md) | PostHog transport for `@baukit/analytics-core` on the web. | [Frontend](frontend.md) |
 | [`@baukit/analytics-posthog-native`](../../typescript/packages/analytics-posthog-native/README.md) | PostHog transport for `@baukit/analytics-core` in React Native. | [Frontend](frontend.md) |
 | [`@baukit/ui-tokens`](../../typescript/packages/ui-tokens/README.md) | Design-token schema, contrast checks, CSS and React Native compilers and a `no-raw-color` eslint rule. | [Frontend](frontend.md) |
-| [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native. | [Frontend](frontend.md) |
+| [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native, and a view that keeps fields above the keyboard on native. | [Frontend](frontend.md) |
 | [`@baukit/navigation`](../../typescript/packages/navigation/README.md) | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | [Frontend](frontend.md) |
 | [`@baukit/localization-core`](../../typescript/packages/localization-core/README.md) | Locale resolution, formatting policy and time-zone-safe civil-date math. | [Frontend](frontend.md) |
 | [`@baukit/flags-core`](../../typescript/packages/flags-core/README.md) | OFREP fetch provider, in-memory flag store bootstrapped by the server, and `useFlag`. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
