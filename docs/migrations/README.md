@@ -537,6 +537,11 @@ After the bump, run the steps that release branches often miss before you start 
       `[quality.max_cores]`.
     - If you keep a changed copy of `scripts/gate.py`, take over `DEFAULT_MAX_CORES` and `core_caps` with their tests.
 
+51. Products that mount the data subject server: add `0004_data_subject_expired_attempt.sql` of `baukit-data-subject`
+    (`POSTGRES_EXPIRED_ATTEMPT_MIGRATION_SQL`) to your migrations as the next file. It replaces one trigger function
+    and locks no table. Until it has run, a claim that ends an expired job waits for the attempt that still works on
+    the operation, and jobs of other types wait with it.
+
 ## Upgrading to 0.51.4
 
 [Upgrade a product](../guide/upgrading.md) explains how to bump the pins and how to render the fresh copy that
