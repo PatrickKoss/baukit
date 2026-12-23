@@ -10,10 +10,21 @@
 - When another account signs in before Clerk answers a native `signOut()`, that account stays signed in.
 - When another account signs in while secure storage still deletes the old session, a failed delete no longer brings the old account back, and the new account gets no `session-expired` event of the old one. `profile_erased` is still reported, because local data has to go.
 
+- Clerk: a person who was signed in starts without network. Before, `initialize()` rejected when Clerk gave no token, and never returned when the SDK did not load. Now it waits at most 5 seconds and returns the saved session. The provider loads the SDK again until Clerk answers.
+- Clerk: a session that Clerk ended, for example a revoked one, now ends in the app too. The saved session holds no token and is erased by a sign-out, another account, a deletion and an expiry.
+- A start with an expired OIDC or WorkOS session waits at most 5 seconds for the refresh and then returns the stored session.
+
+### Added
+
+- `@baukit/auth-native/server-profile` with `ServerProfileConfirmation`, `ServerProfileSession` and `forgetConfirmation`. It opens the last confirmed profile while the server cannot answer.
+- `new ClerkNativeClient({ storage, storageKey })` keeps the session for a start without network, and `loadFailed(cause)` reports a failed load of the SDK. Without the argument the client saves nothing.
+
 ### Changed
 
+- The `Provider` of `createClerkExpoClient` renders the app beside `ClerkProvider`, not below it. Hooks of `@clerk/expo` have no context in the app.
+- Tests that mock `@clerk/expo` need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
 - Tests that mock the Expo `useClerk` need `client` on the mock.
-- The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
+- The package depends on `@baukit/api-runtime`. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
 
 ### Added
 

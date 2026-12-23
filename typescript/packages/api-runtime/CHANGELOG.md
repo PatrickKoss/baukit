@@ -14,6 +14,7 @@
 
 ### Added
 
+- `withoutTokenCredential(token)` returns a copy of a JWT that names the same account and that no server accepts, to remember who was signed in.
 - `context.refusedAccount` for `onProfileErased`, and `unverifiedTokenAccount(token)`.
 - The types `TokenAccount`, `ErasedProfile` and `ClearSessionOptions`. The auth packages and `@baukit/data-contracts` export the same types.
 
