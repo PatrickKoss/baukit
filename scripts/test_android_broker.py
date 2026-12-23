@@ -1,5 +1,6 @@
 import contextlib
 import os
+import shutil
 import signal
 import sys
 import threading
@@ -203,6 +204,17 @@ class AndroidBrokerTests(BrokerTestCase):
         self.assertIn("adb -s 10.0.0.1:5555 reverse tcp:18080 tcp:18080", self.events.read_text())
 
 
+PS_THAT_ANSWERS_AFTER_THE_LEASE_SCRIPT = r"""
+pid="${!#}"
+command_line="$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline")" || true
+if [[ "$*" == "-o stat= -p "* && "$command_line" == *"android-env.sh boot"* ]]; then
+  while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
+  echo "ps answered after the lease script" >>"$EVENTS"
+fi
+exec "$REAL_PS" "$@"
+"""
+
+
 class ForwardingBrokerTests(BrokerTestCase):
     def start(self, **environment):
         self.addCleanup(self.kill_forwarding_lease)
@@ -366,6 +378,18 @@ class GateOwnedLeaseTests(BrokerTestCase):
         )
         self.assertFalse((self.state / "android-forward.pid").exists())
         self.assertFalse((self.state / "android-leases").exists())
+
+    def test_a_script_that_ends_during_the_check_of_the_watchdog_keeps_the_lease(self):
+        self.executable(self.tools / "ps", PS_THAT_ANSWERS_AFTER_THE_LEASE_SCRIPT)
+        result = self.run_gate(
+            FAKE_FORWARDING_PRUEFSTAND,
+            BAUKIT_QA_DEVICE_PORT_FORWARD="k3d-lab",
+            REAL_PS=shutil.which("ps") or "",
+        )
+        self.assertEqual(result.returncode, 0, self.gate_output(result))
+        events = self.events.read_text().splitlines()
+        self.assertIn("ps answered after the lease script", events)
+        self.assertIn("e2e found android-forward.pid alive", events)
 
     def test_the_heartbeat_outlives_the_boot_step(self):
         result = self.run_gate(FAKE_PRUEFSTAND, BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS="1")

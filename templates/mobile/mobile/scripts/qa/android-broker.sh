@@ -415,6 +415,10 @@ start_broker_heartbeat() {
   release_signals
 }
 
+died_before_the_lease_completed() {
+  [[ -f "$lease_pending" ]] && ! process_alive "$1" && [[ -f "$lease_pending" ]]
+}
+
 start_lease_watchdog() {
   local owner="${BAUKIT_QA_DEVICE_OWNER_PID:?}" lease="$1" script="${BAUKIT_QA_DEVICE_LEASE_SCRIPT_PID:-$$}"
   : >"$lease_pending"
@@ -422,7 +426,7 @@ start_lease_watchdog() {
   (
     close_inherited_fds
     while kill -0 "$lease" 2>/dev/null; do
-      if ! kill -0 "$owner" 2>/dev/null || { [[ -f "$lease_pending" ]] && ! process_alive "$script"; }; then
+      if ! kill -0 "$owner" 2>/dev/null || died_before_the_lease_completed "$script"; then
         kill -TERM "$lease" 2>/dev/null
         exit
       fi
