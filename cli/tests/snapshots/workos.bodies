@@ -9895,7 +9895,7 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_KEYCLOAK_PORT:-18081}:8080'
 
-=== 1409 mobile/scripts/qa/install-maestro.sh
+=== 1428 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
 # Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
 set -euo pipefail
@@ -9930,7 +9930,7 @@ trap clean_up EXIT
 trap 'clean_up_and_exit 129' HUP
 trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
-curl --fail --silent --show-error --location --retry 3 --output "$download_dir/maestro.zip" \
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output "$download_dir/maestro.zip" \
   "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$maestro_version/maestro.zip"
 actual_sha256="$(shasum -a 256 "$download_dir/maestro.zip" | cut -d' ' -f1)"
 [[ "$actual_sha256" == "$maestro_sha256" ]] || {
