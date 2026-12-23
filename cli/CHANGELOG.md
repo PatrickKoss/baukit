@@ -5,6 +5,7 @@
 - `baukit check data-inventory` accepts `ALTER DEFAULT PRIVILEGES` in a migration, as it does `GRANT` and `REVOKE`. A product can now give its API a database login without the rights of the owner.
 - The auth template adds `0027_identity_erasure_cancelled_job.sql`, so new platform products get `backend/migrations/0028_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 - `baukit doctor` compares the ports the API listens on in `compose.yaml` with the container ports published for them. It fails when `backend`, `api` or `trace-api` lacks the `__HTTP__PORT` or `__OPS__PORT` that unequal `host` and `container` values need.
+- `baukit doctor` also compares the local API port in `mobile/src/api-base-url.ts` of a mobile app without sign-in. The address of the API moved there from `mobile/src/api.ts`.
 
 ## [0.51.3] - 2026-12-20
 

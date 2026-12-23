@@ -176,11 +176,7 @@ fn expected_port_snippets(
     }
     let oidc_keycloak = oidc_clients_use_bundled_keycloak(root, manifest)?;
     if components.mobile() {
-        expected.extend(mobile_snippets(
-            ports,
-            manifest.capabilities.auth.is_some(),
-            oidc_keycloak,
-        ));
+        expected.extend(mobile_snippets(ports, oidc_keycloak));
     }
     if components.web() {
         expected.extend(web_snippets(ports, oidc_keycloak));
@@ -240,17 +236,15 @@ fn backend_snippets(
     Ok(expected)
 }
 
-fn mobile_snippets(ports: &PortConfiguration, auth: bool, oidc_keycloak: bool) -> Vec<Snippet> {
+fn mobile_snippets(ports: &PortConfiguration, oidc_keycloak: bool) -> Vec<Snippet> {
     let mut expected = vec![
         ("mobile/.env.example", format!("localhost:{}", ports.api)),
         ("mobile/src/api.ts", format!("localhost:{}", ports.api)),
-    ];
-    if auth {
-        expected.push((
+        (
             "mobile/src/api-base-url.ts",
             format!("localhost:{}", ports.api),
-        ));
-    }
+        ),
+    ];
     if oidc_keycloak {
         let realm = format!("localhost:{}/realms/", ports.keycloak);
         expected.extend([

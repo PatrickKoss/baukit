@@ -1963,7 +1963,7 @@ fn doctor_validates_long_name_products_of_every_flavor() -> anyhow::Result<()> {
     Ok(())
 }
 
-const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
+const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 11] = [
     (
         "web/src/product.ts",
         "long-product-name-fixture",
@@ -2008,12 +2008,6 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
     ),
     (
         "web/src/test-runtime-config.ts",
-        "localhost:8180",
-        "localhost:9999",
-        "port offset 100",
-    ),
-    (
-        "mobile/src/delete-profile.ts",
         "localhost:8180",
         "localhost:9999",
         "port offset 100",
@@ -3059,6 +3053,26 @@ fn doctor_accepts_an_env_only_api_source() -> anyhow::Result<()> {
         error
             .to_string()
             .contains("mobile/src/api.ts` does not use port offset 100")
+    );
+    Ok(())
+}
+
+#[test]
+fn doctor_finds_a_stale_api_port_in_a_mobile_app_without_sign_in() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut local = frontend_options(parent.path(), "doctor-port", true, false);
+    local.port_offset = 100;
+    let root = generate_new(&local)?;
+    let path = root.join("mobile/src/api-base-url.ts");
+    let source = fs::read_to_string(&path)?;
+    assert!(source.contains("localhost:8180"));
+    fs::write(&path, source.replace("localhost:8180", "localhost:8080"))?;
+
+    let error = doctor(&root).expect_err("doctor must find a stale localhost port");
+    assert!(
+        error
+            .to_string()
+            .contains("mobile/src/api-base-url.ts` does not use port offset 100")
     );
     Ok(())
 }
