@@ -2,6 +2,7 @@ import type { SQLiteBindParams, SQLiteRunResult, SQLiteVariadicBindParams } from
 
 import { type ExpoSqliteDatabase, QueuedDatabase } from './queued-database.js';
 import type { SQLiteConnection, StatementScope } from './statements.js';
+import { TransactionConnection } from './transaction-connection.js';
 import { TransactionScope } from './transaction-scope.js';
 
 type BindArguments = [SQLiteBindParams] | SQLiteVariadicBindParams;
@@ -209,7 +210,10 @@ export class ExpoSqliteConnection extends ScopedStatements {
   public async transaction<TResult>(work: TransactionWork<TResult>): Promise<TResult> {
     this.root.assertAvailable();
     return this.root.run((connection) => {
-      const level = new TransactionLevel(new TransactionScope(connection), ROOT_DEPTH);
+      const level = new TransactionLevel(
+        new TransactionScope(new TransactionConnection(this.root.queued.database)),
+        ROOT_DEPTH,
+      );
       return runLevel(level, ROOT_BOUNDARY, work, (source) => connection.execAsync(source));
     });
   }
