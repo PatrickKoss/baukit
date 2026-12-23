@@ -85,6 +85,22 @@ it.each([
   expect(getOpenedLink()).toEqual({ route: '/settings', href: '/settings', missed: false });
 });
 
+const OIDC_CALLBACK = `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=authorization-code`;
+{% if context.auth_clerk %}const callbacks = [
+  OIDC_CALLBACK,
+  'clerk://dev.baukit.app.hosted-callback?created_session_id=session',
+  `${PRODUCT_NAME}://sso-callback?created_session_id=session`,
+  `${PRODUCT_NAME}://oauth-native-callback?created_session_id=session`,
+];
+{% else %}const callbacks = [OIDC_CALLBACK];
+{% endif %}it.each(callbacks)('opens a start link that Android repeats after the callback %s', (path) => {
+  const link = `${PRODUCT_NAME}://settings?code=before-callback`;
+  redirectSystemPath({ path: link, initial: true });
+  redirectSystemPath({ path, initial: false });
+  redirectSystemPath({ path: link, initial: true });
+  expect(getOpenedLink()?.href).toBe('/settings?code=before-callback');
+});
+
 it('keeps nothing on the web', () => {
   jest.replaceProperty(Platform, 'OS', 'web');
   redirectSystemPath({ path: '/settings', initial: true });
@@ -114,6 +130,14 @@ it.each([
   dropLinkOfEndedSession();
   await new Promise(setImmediate);
   expect(getOpenedLink()?.href).toBe(href);
+});
+
+it('keeps a link that the app received before it knew that the session had ended', () => {
+  redirectSystemPath({ path: `${PRODUCT_NAME}://settings?code=three`, initial: true });
+  consumeOpenedLink();
+  redirectSystemPath({ path: `${PRODUCT_NAME}://profile`, initial: false });
+  dropLinkOfEndedSession();
+  expect(getOpenedLink()?.href).toBe('/profile');
 });
 
 it('drops a link that Android still has to report when the session ends', async () => {
