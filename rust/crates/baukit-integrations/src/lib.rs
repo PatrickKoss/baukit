@@ -45,6 +45,12 @@
 //! `state` values with PKCE for provider-linking flows. `postgres` adds the
 //! PostgreSQL store and `axum` the cookie helpers. The README shows the routes.
 //!
+//! # Token renewal
+//!
+//! With the `token-renewal` feature, `token_renewal` renews the access tokens of a connection that
+//! `baukit-credential-vault` holds. One renewal runs at a time, it outlives the job that started it,
+//! and it never replaces newer tokens. `postgres` adds the PostgreSQL store.
+//!
 //! # Testing
 //!
 //! `baukit_test::FakeConnector` scripts paged-import failures.
@@ -58,6 +64,8 @@ mod health;
 #[cfg(feature = "oauth-state")]
 pub mod oauth_state;
 mod port;
+#[cfg(feature = "token-renewal")]
+pub mod token_renewal;
 
 pub use baukit_http::RetryClass;
 pub use credential_probe::{
