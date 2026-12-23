@@ -431,6 +431,7 @@ class GateOwnedLeaseTests(BrokerTestCase):
             cwd=self.root,
             env={
                 **self.environment,
+                "RUSTC_WRAPPER": "",
                 "PYTHONPATH": str(PROCESS_RUNNER),
                 "QA_SCRIPTS": str(self.scripts),
                 "OWNER_CHECK_SECONDS": OWNER_CHECK_SECONDS,

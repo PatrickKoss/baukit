@@ -2211,6 +2211,27 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("wrapper <>  basedirs=<>", ran_disabled)
             self.assertIn("gate: cache: rustc wrapper none (--no-compiler-cache)", disabled.stdout)
 
+    def test_a_server_of_sccache_without_its_folder_stops_the_run_before_the_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory)
+            for name, body in (
+                ("rustc", ""),
+                (
+                    "sccache",
+                    'case "$1" in */rustc) echo "Failed to create temp dir" >&2; exit 2 ;; esac',
+                ),
+            ):
+                (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+                (bin_dir / name).chmod(0o755)
+            env = {"PATH": self._isolated_path(bin_dir)}
+            steps = ["a fast - always -"]
+            result, ran, _, _ = self.run_gate(steps, [], env=env)
+            self.assertEqual((result.returncode, ran), (2, []), result.stdout)
+            self.assertIn("sccache --stop-server", result.stderr)
+            for flag in ("--plan", "--no-compiler-cache"):
+                result, _, _, _ = self.run_gate(steps, [], flag, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unknown_worker_cap_fails(self):
         result, ran, _, _ = self.run_gate(
             ["a fast - always -"], [], settings_text="[gate.worker-caps]\nNOPE = 2\n"
@@ -2363,6 +2384,7 @@ class TierPlanTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(root / "home"),
                 "XDG_CACHE_HOME": str(root / "home/cache"),
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -2506,6 +2528,7 @@ class OnlyTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.root / "home"),
                 "XDG_CACHE_HOME": str(self.root / "home/cache"),
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -2713,6 +2736,7 @@ class PlanJsonTests(unittest.TestCase):
             check=False,
             env={
                 "PATH": os.environ["PATH"],
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.root / "home"),
                 "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
             },
