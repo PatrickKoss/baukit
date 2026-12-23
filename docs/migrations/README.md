@@ -325,11 +325,11 @@ After the bump, run the steps that release branches often miss before you start 
     `keepRegistrationOpen` of `accessibility.js`. Without it, a registration form open in a second tab stops the
     first tab from signing in after the e-mail address is confirmed. If your own theme styles the message under an
     empty field through `[data-baukit-client-error]`, delete those rules: the message now has the classes of
-    Keycloak's errors. In your stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a focus ring of 3 px with an
-    offset of 3 px cuts through the text. If your theme draws such a ring outside the fields, also add
-    `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a rule of
-    your own that adds the gap above "Try another way", and your changed copy of `test-keycloak-theme-patches.sh` if a
-    second service with a fixed host port was its reason.
+    Keycloak's errors. In your stylesheet leave at least 7 px between a field and `.pf-v5-c-form__helper-text`, or a
+    focus ring of 3 px with an offset of 3 px cuts through the text. If your theme draws such a ring outside the fields,
+    also add `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a
+    rule of your own that adds the gap above "Try another way", and your changed copy of
+    `test-keycloak-theme-patches.sh` if a second service with a fixed host port was its reason.
 36. Web apps with `@baukit/data-contracts-dexie`: search your code for `withTransaction`. Inside the callback use only
     the context, call it from the callback itself and await each call. A call on the store in there does not join the
     transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
