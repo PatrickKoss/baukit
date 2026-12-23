@@ -545,6 +545,7 @@ test restarts it. `start` fails with `FaultError::PortChanged` otherwise.
 `start_with_stable_ports` does this for any container request. When the Docker daemon refuses a port
 as taken, it removes that container and starts another on other ports. Stable ports come from
 20000-29999, so keep the ephemeral port range of a rootless daemon's network namespace outside it.
+A port stays reserved until the test process exits, also while its container is stopped.
 `RedisSentinelTestContainer::master_fault` does the same for the Sentinel master.
 
 For a dependency that is down from the start, take a `RefusingPort`. It refuses connections and keeps its

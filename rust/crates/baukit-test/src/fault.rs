@@ -2,7 +2,7 @@ use std::{
     fmt,
     hash::{BuildHasher as _, RandomState},
     io,
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, TcpListener, UdpSocket},
     ops::Range,
     time::Duration,
 };
@@ -58,7 +58,8 @@ pub enum FaultError {
 /// Docker assigns a new ephemeral port when a container with a dynamic mapping restarts, so
 /// a client holding the old URL could never reconnect. The port stays outside the default
 /// ephemeral range, so no dynamic mapping or outgoing connection takes it before the container
-/// binds it or while the container is stopped.
+/// binds it or while the container is stopped. It stays reserved until this process exits: no
+/// other call on this host, in this process or another one, gets the same port.
 ///
 /// The Docker daemon can still refuse the port, because a rootless daemon binds it in a network
 /// namespace that this check cannot see. [`start_with_stable_ports`](crate::start_with_stable_ports)
@@ -73,8 +74,21 @@ pub fn reserve_host_port() -> io::Result<u16> {
     (0..RESERVE_ATTEMPTS)
         .filter_map(|attempt| u16::try_from(random.hash_one(attempt) % span).ok())
         .map(|offset| STABLE_HOST_PORTS.start + offset)
-        .find(|port| TcpListener::bind((Ipv4Addr::UNSPECIFIED, *port)).is_ok())
+        .find(|port| reserve_until_exit(*port))
         .ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "no free stable host port"))
+}
+
+/// Reserves `port` with an open UDP socket of the same number, which the system closes with the
+/// process. The TCP port alone does not show that a stopped container still needs it.
+fn reserve_until_exit(port: u16) -> bool {
+    let Ok(reservation) = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)) else {
+        return false;
+    };
+    if TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_err() {
+        return false;
+    }
+    Box::leak(Box::new(reservation));
+    true
 }
 
 struct ContainerFault<'a> {
@@ -272,13 +286,21 @@ impl<'a> RedisFault<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{STABLE_HOST_PORTS, reserve_host_port};
+    use super::{STABLE_HOST_PORTS, reserve_host_port, reserve_until_exit};
 
     #[test]
     fn reserved_port_is_free_and_outside_the_ephemeral_range() {
         let port = reserve_host_port().expect("free port");
         assert!(STABLE_HOST_PORTS.contains(&port), "{port}");
-        std::net::TcpListener::bind(("0.0.0.0", port)).expect("reserved port is released");
+        std::net::TcpListener::bind(("0.0.0.0", port)).expect("the container can bind the port");
+    }
+
+    #[test]
+    fn a_reserved_port_is_not_given_out_while_its_container_is_stopped() {
+        let port = reserve_host_port().expect("free port");
+        let container = std::net::TcpListener::bind(("0.0.0.0", port)).expect("running container");
+        drop(container);
+        assert!(!reserve_until_exit(port), "{port}");
     }
 
     #[test]
