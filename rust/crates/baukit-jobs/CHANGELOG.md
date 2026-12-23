@@ -8,6 +8,10 @@ All notable changes to `baukit-jobs` are documented here.
 
 - `RecurringJob::with_key_prefix` puts a prefix in front of the slot identifier in each idempotency key. A product that queued its slots by hand under keys such as `<job type>:fixed-utc:<slot>` sets it before it moves to `WorkerRunner::with_recurring`. Without it, the slots that are already queued get a second row and run twice.
 
+### Fixed
+
+- Two overlapping calls of `request_cancellation_by_key_prefix_in_transaction` or of `requeue_failed` can no longer deadlock. Each call locked its jobs in the order in which PostgreSQL found them, so two calls could each hold a job that the other one needed, and one of them failed with a database error. Both now lock their jobs in the order of the job ids.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed
