@@ -220,6 +220,10 @@ class DatabaseTests(unittest.TestCase):
         cluster = self.applied()["Cluster"]["spec"]
         self.assertEqual((cluster["instances"], cluster["affinity"]), (1, {}))
 
+    def test_the_server_has_the_group_that_the_grants_migration_names(self):
+        initdb = self.applied()["Cluster"]["spec"]["bootstrap"]["initdb"]
+        self.assertEqual(initdb["postInitSQL"], ["CREATE ROLE trace_fixture_app NOLOGIN"])
+
     def test_the_instances_reach_the_api_server_on_the_control_plane_node(self):
         policy = json.dumps(self.applied("2")["NetworkPolicy"])
         self.assertIn("10.89.100.2/32", policy)

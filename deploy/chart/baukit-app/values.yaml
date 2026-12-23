@@ -117,9 +117,42 @@ backing:
       # certificate on. Needs directUrlSecretRef and secretDelivery: files.
       clientCertificateSecretRef:
         name: ""
+      # A login that may change tables, for the migrate Job only. The logins above then need no such
+      # right. Empty means the Job connects like the worker. The two login Secrets need a direct URL,
+      # from here or from directUrlSecretRef.
+      migration:
+        # URL with the migration login, or without a user when one of the next two names it.
+        urlSecretRef:
+          name: ""
+          key: uri
+        # Keys username and password. Needs secretDelivery: files.
+        passwordSecretRef:
+          name: ""
+        # Keys username, tls.crt and tls.key. Needs secretDelivery: files.
+        clientCertificateSecretRef:
+          name: ""
     dedicated:
       # Defaults to <release>-postgres.
       clusterName: ""
+      # Secret with the URL of a login that cannot change tables, for every process except the
+      # migrate Job. passwordSecretRef above may name its login. Empty means that every process uses
+      # the <clusterName>-app Secret, whose login owns the database.
+      urlSecretRef:
+        name: ""
+        key: uri
+      # A login for the migrate Job only. Empty means the <clusterName>-app Secret. The two login
+      # Secrets need urlSecretRef.
+      migration:
+        # URL with the migration login, or without a user when one of the next two names it.
+        urlSecretRef:
+          name: ""
+          key: uri
+        # Keys username and password. Needs secretDelivery: files.
+        passwordSecretRef:
+          name: ""
+        # Keys username, tls.crt and tls.key. Needs secretDelivery: files.
+        clientCertificateSecretRef:
+          name: ""
   redis:
     # shared: the platform redis-ha; the redis+sentinel URL with the tenant's
     # ACL user comes from config.existingSecretRefs. dedicated: turns on the

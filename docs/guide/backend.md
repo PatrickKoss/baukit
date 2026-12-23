@@ -200,7 +200,8 @@ pooler drops the parameters that the API sends, so set them on the database as t
 [component's README](../../deploy/platform/components/tenant-database/README.md#database-timeouts) shows.
 
 If another role owns the database and the login is a member of it, the connection acts as the owner.
-The two logins of a tenant database on shared Postgres can so alter each other's tables. Run
+On shared Postgres only the migration login of a tenant database is a member, and the logins of the API and
+the worker cannot change tables. Run
 migrations on a direct connection and not through the pooler.
 
 ## Add a resource

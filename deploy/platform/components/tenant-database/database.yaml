@@ -1,4 +1,5 @@
-# Owns the database and everything in it. Nobody logs in as this role.
+# The cluster's pg_hba admits a login only to the database that is named like a role it joined. This
+# role is that name and has no other right.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
@@ -14,21 +15,37 @@ spec:
   createrole: false
   databaseRoleReclaimPolicy: retain
 ---
-# Two logins take turns, and the tenant's copy holds the one whose password expires last. Each joins
-# baukit_tenants and the role named like the database, so the cluster's pg_hba admits it to that
-# database and rejects it on every other one. The second password lives 3 hours longer, which moves
+# Owns the database and everything in it. Only the migration login joins it.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-schema
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_schema
+  login: false
+  superuser: false
+  createdb: false
+  createrole: false
+  databaseRoleReclaimPolicy: retain
+---
+# Two logins for the processes of the product take turns, and the tenant's copy holds the one whose
+# password expires last. The group in the third place has the rights that the migrations grant, and
+# components/tenant-database-group declares it. The second password lives 3 hours longer, which moves
 # the two rotations further apart with every turn. README.md "Two logins" has the arithmetic.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: product-owner-a
+  name: product-app-a
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: product
 spec:
   cluster:
     name: postgres-cluster
-  name: product_owner_a
+  name: product_app_a
   login: true
   superuser: false
   createdb: false
@@ -37,6 +54,7 @@ spec:
   inRoles:
     - baukit_tenants
     - product
+    - product_app
   databaseRoleReclaimPolicy: retain
   password:
     mode: generate
@@ -46,14 +64,14 @@ spec:
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: product-owner-b
+  name: product-app-b
   namespace: postgres
   annotations:
     baukit.dev/credentials-namespace: product
 spec:
   cluster:
     name: postgres-cluster
-  name: product_owner_b
+  name: product_app_b
   login: true
   superuser: false
   createdb: false
@@ -62,10 +80,40 @@ spec:
   inRoles:
     - baukit_tenants
     - product
+    - product_app
   databaseRoleReclaimPolicy: retain
   password:
     mode: generate
     duration: 723h
+    renewBefore: 168h
+---
+# The migration Job alone logs in here. lint/database_roles.py reads the label.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: product-migrate
+  namespace: postgres
+  labels:
+    baukit.dev/database-login: migration
+  annotations:
+    baukit.dev/credentials-namespace: product
+spec:
+  cluster:
+    name: postgres-cluster
+  name: product_migrate
+  login: true
+  superuser: false
+  createdb: false
+  createrole: false
+  connectionLimit: 2
+  inRoles:
+    - baukit_tenants
+    - product
+    - product_schema
+  databaseRoleReclaimPolicy: retain
+  password:
+    mode: generate
+    duration: 720h
     renewBefore: 168h
 ---
 apiVersion: postgresql.cnpg.io/v1
@@ -77,7 +125,12 @@ spec:
   cluster:
     name: postgres-cluster
   name: product
-  owner: product
-  # Both logins together. lint/connection_budget.py adds up what the app chart can open.
+  owner: product_schema
+  # CNPG takes CONNECT from PUBLIC, and the logins of the processes do not join the owner.
+  permissions:
+    connect:
+      - name: product_app
+        type: grant
+  # All logins together. lint/connection_budget.py adds up what the app chart can open.
   connectionLimit: 30
   databaseReclaimPolicy: retain

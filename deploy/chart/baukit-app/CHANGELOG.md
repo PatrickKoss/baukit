@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `backing.postgres.shared.migration` gives the migrate Job a database login of its own, with `urlSecretRef`, `passwordSecretRef` or `clientCertificateSecretRef`, so the login of the other processes needs no right to change tables. `backing.postgres.dedicated.migration` does the same for a dedicated cluster, and `backing.postgres.dedicated.urlSecretRef` names the URL of the app login there. With empty values the release renders as before.
+
 ## [0.51.4] - 2026-12-23
 
 ## [0.51.3] - 2026-12-20

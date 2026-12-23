@@ -18,6 +18,7 @@ SUITE_WEIGHTS_SECONDS: dict[str, int] = {
     "flux-tenancy": 264,
     "restore-test-cronjob": 253,
     "backup-restore": 219,
+    "database-roles": 180,
     "netpol": 160,
     "api-disruption": 152,
     "database-certificate": 151,

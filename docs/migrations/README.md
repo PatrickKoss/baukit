@@ -405,6 +405,40 @@ crates and packages your product uses.
     `PostgresJobStore` ends its own statements after 30 s, also in a worker whose pool has a longer `statement_timeout`.
     An enqueue outside a transaction of yours can return an error although the job is stored. If a caller repeats it,
     set `NewJob::idempotency_key`.
+42. Products with an `EntitlementCache` of their own, which `git grep -nE 'EntitlementCache for' -- backend` finds. This
+    step replaces step 21 of 0.51.4.
+    - Rename `retained` to `stored` and return the row with a `RowVersion`. Every write gives the row a new version, also
+      a write that repeats the content and an insert after a delete. On PostgreSQL select `xmin::text`.
+    - Implement `require_revision` in one atomic step. When the row is missing or has a lower revision, write a free row
+      at that revision with `valid_until` 0. Otherwise change nothing.
+    - Implement `store_after` and `store_after_in_context` by the
+      [rules in the receiver guide](../platform/platform-receiver.md#implement-store_after-in-your-own-cache). Compare the
+      version, not the content. A cache that wraps another one passes `stored` and both calls on.
+    - Enable the `platform-conformance` feature of `baukit-test` in your dev-dependencies and call
+      `check_entitlement_cache_conformance` with your cache in a database test.
+
+    An `AccountPlan` of your own takes the `revision` of the event as a new parameter of `evict_organization`. With the
+    caches and plans of baukit there is nothing to do and no migration to run. If you grant the database login rights
+    column by column, grant it `SELECT` on the whole table `platform_entitlement_cache`. While replicas of the older
+    release still run, a held answer can bring an ended plan back until it expires.
+43. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
+    change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
+    the running product, so move each database first. The order is in
+    [Move a database whose logins own the schema](../../deploy/platform/components/tenant-database/README.md#move-a-database-whose-logins-own-the-schema):
+    1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
+       `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
+       owner back at the next change of that object.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
+       `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
+       `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
+       `components/tenant-database-certificate`, set `migration.clientCertificateSecretRef.name: platform-db-<name>-migrate-direct`
+       instead of the second value.
+    4. Run `finish-move.sql`. Only this takes the owner's rights from the logins of the processes. Then run the query
+       from the README, which must return no row.
+
+    To go back after the last step, run `GRANT <database>_schema TO <database>`. A dedicated cluster changes nothing until you set
+    `backing.postgres.dedicated.urlSecretRef`.
 
 ## Upgrading to 0.51.4
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `try_begin_fenced_write_or(fallback)` begins a fenced write like `try_begin_fenced_write`, and uses the fence `fallback` outside `with_write_fence`.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

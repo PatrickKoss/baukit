@@ -4,3 +4,4 @@ resources:
   - baukit-tenant-database.yaml
 components:
   - ../../../../components/tenant-database
+  - ../../../../components/tenant-database-group

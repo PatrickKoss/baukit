@@ -95,11 +95,11 @@ cut a longer job. The baukit-app chart wires that split with
 | PgBouncer `reserve_pool_size` | 2 | `postgres-cluster/pooler.yaml` |
 | PgBouncer `max_db_connections` per database | 12 | `postgres-cluster/pooler.yaml` |
 | Worker pool per pod, direct (`database.max_connections`) | 5 | `baukit-app` chart |
-| Tenant owner `connectionLimit` | 30 | `postgres-cluster/cluster.yaml`, `DatabaseRole` |
+| Tenant `connectionLimit`, for the database and for each app login | 30 | `components/tenant-database` |
 | Keycloak owner `connectionLimit` | 12 | `keycloak/database.yaml` |
 | PostgreSQL `max_connections` | 175 | `postgres-cluster/cluster.yaml` |
 
-The owner's 30 connections cover a rollout of one worker, the migration Job and
+The 30 connections of a tenant database cover a rollout of one worker, the migration Job and
 API listeners, as "Connection budget" in `postgres-cluster/README.md` adds up. Any
 number of API pods shares the 12 pooled server connections, so adding API replicas
 does not raise the load on PostgreSQL unless the API listens for notifications.

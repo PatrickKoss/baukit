@@ -1,5 +1,6 @@
 # shop: the older login's status changes last, and the copy still takes the one that expires last.
-# news: the first login expires last. late: the latest password is not applied, so the copy keeps
+# The migration login has no second one: shop takes its new password, and late keeps an empty copy
+# until PostgreSQL has it. news: the first login expires last, under the names before the split. late: the latest password is not applied, so the copy keeps
 # what it has. fresh: an empty copy takes the other login meanwhile. torn: the two roles
 # name different namespaces. stray: they name none, so there is no target and no result to list, but
 # an expression that fails on the missing annotation would fail the whole run.
@@ -20,15 +21,17 @@ results:
     policy: copy-database-credentials
     kind: Secret
     resources:
-      - shop/platform-db-shop-owner
+      - shop/platform-db-shop-app
+      - shop/platform-db-shop-migrate
       - news/platform-db-news-owner
-      - fresh/platform-db-fresh-owner
+      - fresh/platform-db-fresh-app
     patchedResources: filled.yaml
     result: pass
   - isMutatingPolicy: true
     policy: copy-database-credentials
     kind: Secret
     resources:
-      - late/platform-db-late-owner
-      - late/platform-db-torn-owner
+      - late/platform-db-late-app
+      - late/platform-db-late-migrate
+      - late/platform-db-torn-app
     result: skip

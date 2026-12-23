@@ -15,5 +15,5 @@ results:
   - isMutatingPolicy: true
     policy: resync-database-credentials
     kind: ConfigMap
-    resources: [platform-db-shop-owner, platform-db-news-owner]
+    resources: [platform-db-shop-app, platform-db-news-app]
     result: skip

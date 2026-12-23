@@ -3316,7 +3316,7 @@ pub trait ErasureCompletions: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), PlatformError>> + Send;
 }
 
-=== 581 backend/crates/snapshot-app-postgres/Cargo.toml
+=== 649 backend/crates/snapshot-app-postgres/Cargo.toml
 [package]
 name = "snapshot-app-postgres"
 version.workspace = true
@@ -3328,6 +3328,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-runtime = { workspace = true, features = ["sqlx-postgres"] }
 baukit-suite = { workspace = true, features = ["platform", "postgres"] }
 jiff.workspace = true
 jiff-sqlx.workspace = true

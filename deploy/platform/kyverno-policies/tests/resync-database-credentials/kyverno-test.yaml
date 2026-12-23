@@ -13,7 +13,7 @@ results:
   - isMutatingPolicy: true
     policy: resync-database-credentials
     kind: ConfigMap
-    resources: [platform-db-new-owner, platform-db-shop-owner, platform-db-news-owner]
+    resources: [platform-db-new-app, platform-db-shop-app, platform-db-news-app]
     patchedResources: turned.yaml
     result: pass
   - isMutatingPolicy: true
