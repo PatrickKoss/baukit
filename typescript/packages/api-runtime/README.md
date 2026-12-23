@@ -52,7 +52,7 @@ const api = createClient<paths>({ baseUrl: runtime.baseUrl, fetch: runtime.fetch
 Set `onUnauthorizedExhausted` when the product must stop schedulers or move to
 a signed-out state after that replay also returns 401. It receives the final
 normalized error with `canRetry: false`; observer failures never replace the
-API failure.
+API failure. It needs `sessionSubject`, see [hooks that end the session](#hooks-that-end-the-session).
 
 Let the hook reject when it could not renew the token, for example because the sign-in service answered 503
 or 429 or did not answer. The caller then gets a `NetworkError` with that error as its `cause`, not the 401,
@@ -73,6 +73,36 @@ profile, so new credentials cannot help. The runtime then skips `onUnauthorized`
 and `onUnauthorizedExhausted` and calls `onProfileErased` once. It awaits the
 handler and ignores its return value. The request still rejects with the
 `ApiError` whose code is `profile_erased`, and a handler failure never replaces it.
+
+### Hooks that end the session
+
+`onProfileErased` and `onUnauthorizedExhausted` need `sessionSubject`. Without it a late 401 of account A
+would run them after account B signed in, and the hook would end B's session. The combination does not
+compile, and a caller without types gets an error when it creates the runtime. An app without accounts
+leaves all three out.
+
+End the session first and do everything else afterwards:
+
+```ts
+const runtime = createApiRuntime({
+  ...environment,
+  tokenProvider: async () => (await session.accessToken()) ?? null,
+  sessionSubject: () => session.subject,
+  onProfileErased: async ({ subject, refusedAccount }) => {
+    const erased = { profileId: subject, account: refusedAccount };
+    await session.clearSession({ reason: 'profile_erased', erased });
+    await removeLocalData(erased);
+  },
+  onUnauthorizedExhausted: async ({ subject }) => {
+    await session.clearSession();
+    await stopSchedulers(subject);
+  },
+});
+```
+
+The runtime compares the accounts right before it calls the hook and not again later. If the hook waits for
+something else first, another account can sign in meanwhile and lose its session. Work after `clearSession`
+uses the account from `context`, not the one that is signed in by then.
 
 This handshake does not make arbitrary mutations safe. Replaying `POST`, `PATCH`, or any write whose outcome may already have committed requires an `Idempotency-Key` the server honors; see [idempotent mutations](#idempotent-mutations) and the [replay-safe mutations protocol](../../../docs/platform/replay-safe-mutations.md). Follow the repository's [integration reliability recipe](../../../docs/platform/integration-reliability.md), [offline replay contract](../../../docs/platform/offline-readiness-contract.md), and [add-endpoint replay/idempotency guidance](../../../agent-skills/skills/baukit-add-endpoint/SKILL.md).
 
@@ -425,7 +455,9 @@ store it.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the
-token of B, and a `POST` writes A's body into B's account.
+token of B, and a `POST` writes A's body into B's account. `onUnauthorized` runs there too, so it must not
+end the session without a check of its own. The two hooks that exist to end a session
+[do not compile without the option](#hooks-that-end-the-session).
 
 Code that must not run without the option asks for an `AccountBoundFetch`. `createApiRuntime` and
 `createApiFetch` return it when you pass `sessionSubject`, and a `fetch` without it does not compile there.

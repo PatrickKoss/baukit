@@ -59,7 +59,7 @@ export class RequestAccount {
     authorization: string | null,
     tokenProvider: TokenProvider | undefined,
   ): Promise<boolean> {
-    if (this.#currentSubject === undefined) return true;
+    if (this.#currentSubject === undefined) return false;
     if (!this.isUnchanged()) return false;
     const token = await currentToken(tokenProvider);
     if (this.#hasNewSubject()) return false;

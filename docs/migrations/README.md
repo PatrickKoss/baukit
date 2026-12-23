@@ -616,6 +616,21 @@ After the bump, run the steps that release branches often miss before you start 
     - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
       `var(--bk-navigation-label-scale, 1)`.
     - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+65. Web and mobile apps that pass `onProfileErased` or `onUnauthorizedExhausted` to `createApiRuntime`, `createApiFetch`
+    or `createApiClient`: both need `sessionSubject` now. Without it the code does not compile, and JavaScript gets an
+    error when it creates the runtime. Before, a late 401 of one account could end the session of the account that
+    signed in meanwhile. The generated `authenticated-api.ts` passes it already.
+    - Pass `sessionSubject` with the subject or the confirmed profile of the session that `tokenProvider` answers for,
+      or `undefined` while you don't know it. Read it from the session client, not from React state, so that it changes
+      in the same tick as the token.
+    - An account check of your own in these hooks can go then. The runtime compares before it calls them.
+    - End the session first and do everything else afterwards. The runtime does not compare again while the hook runs. A
+      hook that first waits for storage can end the session of an account that signed in during that wait. Work after
+      `clearSession` uses `context.subject` and `context.refusedAccount`, the `erased` of step 24 under 0.51.4, not the
+      account that is signed in by then.
+    - An app without accounts leaves all three options out.
+    - `ApiRuntimeOptions` is a union now. Replace `interface X extends ApiRuntimeOptions` with
+      `type X = ApiRuntimeOptions & { ... }`.
 
 ## Upgrading to 0.51.4
 

@@ -537,7 +537,9 @@ when a session fails its subject fence. `@baukit/api-runtime` calls
 `onProfileErased` once for that response, skips `onUnauthorized` and
 `onUnauthorizedExhausted`, and rejects
 with an `ApiError` whose code is `profile_erased`. The response body remains
-available to the handler. Handler failures do not replace the API error.
+available to the handler. Handler failures do not replace the API error. The option needs
+`sessionSubject`, so that a late answer for one account never ends the session of another. The handler
+ends the session before it does anything else.
 
 Authenticated templates call `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
 profile and the account of the refused request.
