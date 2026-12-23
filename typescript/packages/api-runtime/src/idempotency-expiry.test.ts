@@ -8,7 +8,7 @@ import {
   type IdempotencyKeyStorage,
   type StoredIdempotencyKey,
 } from './idempotency.js';
-import { ApiError, NetworkError } from './index.js';
+import { ApiError, createApiFetch, IDEMPOTENCY_KEY_HEADER, NetworkError } from './index.js';
 
 const TTL_MS = 1_000;
 const intent = { account: 'account-a', operation: 'createNote', body: { title: 'standup' } };
@@ -104,6 +104,30 @@ describe('a key that runs out while its write is in doubt', () => {
     await expect(restarted.keyFor(intent)).rejects.toMatchObject(EXPIRED);
     await expect(restarted.keyFor(intent)).resolves.toBe('key-2');
     await expect(openStore().keyFor(intent)).resolves.toBe('key-2');
+  });
+
+  it('tells it also after a rejection, because the rejected send can hide a try that wrote', async () => {
+    const { clock, openStore } = device();
+    const keys = openStore();
+    const written: (string | null)[] = [];
+    const apiFetch = createApiFetch({
+      baseUrl: 'https://api.example.com',
+      environment: 'test',
+      retry: { methods: ['POST'], sleep: () => Promise.resolve() },
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        if (written.length > 0) return Promise.resolve(new Response(null, { status: 403 }));
+        written.push(request.headers.get(IDEMPOTENCY_KEY_HEADER));
+        return Promise.resolve(new Response(null, { status: 502 }));
+      },
+    });
+    const send = (key: string) =>
+      apiFetch('/notes', { method: 'POST', headers: { [IDEMPOTENCY_KEY_HEADER]: key } });
+
+    await expect(sendIdempotentMutation(keys, intent, send)).rejects.toMatchObject({ status: 403 });
+    expect(written).toEqual(['key-1']);
+    clock.now = TTL_MS;
+    await expect(sendIdempotentMutation(keys, intent, send)).rejects.toMatchObject(EXPIRED);
   });
 
   it('says nothing about a key whose write succeeded', async () => {

@@ -616,7 +616,22 @@ After the bump, run the steps that release branches often miss before you start 
     `settle(intent, key, outcome)`. Apps that only call `sendIdempotentMutation` change nothing there. If a
     `classifyError` of your own handles a code for a reused key other than `idempotency_key_reused`, return
     `'key-refused'` for it, and pass the code to `classifyMutationStatus(status, code)`. Without it the store keeps a
-    key that the server never accepts. Tests that expect a new key after a 4xx now get the same key.
+    key that the server never accepts. Tests that repeat a rejected write must expect the same key.
+    - Before you take the new client, look at what your server stores for a rejected request. A receipt table of your
+      own must hold nothing for a 4xx. The client keeps its key after a 4xx now, so a stored rejection would come back
+      on every new try until `ttlMs` ends, for example "not enough credit" after the user topped up. The same goes for
+      a row that you commit before the effect and mark as failed. Let the receipt roll back with the rejected write,
+      and test that the same key succeeds once the reason is gone.
+    - A key that is older than `ttlMs` while nobody knows whether its write happened: `keyFor` and
+      `sendIdempotentMutation` now reject once with `idempotency_key_expired`. Before, the next send got a new key and
+      could write twice. Show the user the state of the server and ask, or drop the write. Recognize it with
+      `isIdempotencyKeyExpired(error)`.
+    - The error comes also for a write that was only ever rejected, for example when a person sends the same form again
+      the next day. Word the message so that it fits this case too.
+    - An app that holds a claim on the server during a provider call answers "pending" for the same key until the claim
+      ends, also after the provider answered with 429 or 400. The person now waits for that, because the key stays. Test
+      the checkout once after the upgrade.
+    - Search your outbox and queues for code that repeats a send after every error. It must not repeat this one.
 
 ## Upgrading to 0.51.4
 

@@ -11,9 +11,9 @@ export const IDEMPOTENCY_KEY_IN_PROGRESS_CODE = 'idempotency_key_in_progress' as
 export const IDEMPOTENCY_KEY_REUSED_CODE = 'idempotency_key_reused' as const;
 
 /**
- * Nobody can say any more whether the write with this key happened. The server answers with this code
- * when it knows the key and no longer has the result, and `keyFor` rejects with it when the key is
- * older than `ttlMs`.
+ * Nobody can say any more whether the write with this key happened. A server that still knows the key
+ * and no longer has the result answers with this code. `keyFor` rejects with it when the key is older
+ * than `ttlMs`.
  */
 export const IDEMPOTENCY_KEY_EXPIRED_CODE = 'idempotency_key_expired' as const;
 
@@ -110,7 +110,8 @@ export interface IdempotencyKeyStore {
    *
    * Rejects once with the code `idempotency_key_expired` when the key passed `ttlMs` and no send with
    * it is known to have succeeded. The next call starts a new write. See
-   * {@link isIdempotencyKeyExpired}.
+   * {@link isIdempotencyKeyExpired}. It rejects also when each send ended with a 4xx, because one send
+   * can hide an earlier try of the fetch whose answer was lost.
    */
   keyFor<Body extends JsonCompatible<Body>>(intent: MutationIntent<Body>): Promise<string>;
   /**

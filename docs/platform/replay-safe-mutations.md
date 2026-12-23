@@ -203,17 +203,48 @@ await sendIdempotentMutation(keys, intent, (key) =>
 
 `classifyMutationError` sorts each failure into `committed`, `not-committed`, or
 `possibly-committed`. Network errors, aborts, 408, 429, 5xx, and 409 `idempotency_key_in_progress`
-are possibly committed, and `idempotency_key_reused` is `key-refused`. Other 4xx responses are not
-committed. The store drops the key after a commit and after `key-refused`, and keeps it otherwise. A
-4xx keeps it too, because it does not tell what an earlier or parallel send with the same key did, and
-the server stored nothing for the rejected one. A different body is a different intent and gets a new
-key. The default store lives in memory. Pass `storage` to keep keys across reloads or app restarts.
-A product whose API client throws its own error type passes `classifyError` to the store, so that a
-code of its own for a reused key drops the key.
+are possibly committed. `idempotency_key_reused` and `idempotency_key_expired` are `key-refused`.
+Other 4xx responses are not committed. The store drops the key after a commit and after
+`key-refused`, and keeps it otherwise. A 4xx keeps it too, because it does not tell what an earlier
+or parallel send with the same key did, and the server stored nothing for the rejected one. A
+different body is a different intent and gets a new key. The default store lives in memory. Pass
+`storage` to keep keys across reloads or app restarts. A product whose API client throws its own
+error type passes `classifyError` to the store, so that a code of its own for a reused key drops the
+key.
 
 Two sends of one intent that overlap carry one key, because the store holds the key from the first
-`keyFor` until a send commits. Tabs that share a storage choose the key under a Web Lock. The server then replays the first result or answers
-`idempotency_key_in_progress`, and the effect happens once.
+`keyFor` until a send commits. Tabs that share a storage choose the key under a Web Lock. The server
+then replays the first result or answers `idempotency_key_in_progress`, and the effect happens once.
+
+### When a key runs out
+
+A key can pass `ttlMs` while nobody knows whether its write happened. The next `keyFor` then rejects
+with the code `idempotency_key_expired`. A server that still knows the key and no longer has its
+answer uses the same code. So an app handles one case:
+
+```ts
+import { isIdempotencyKeyExpired } from '@baukit/api-runtime/idempotency';
+
+try {
+  await sendIdempotentMutation(keys, intent, send);
+} catch (error) {
+  if (!isIdempotencyKeyExpired(error)) throw error;
+  await reloadNotes();
+  askWhetherToSaveAgain();
+}
+```
+
+The error comes once. The next call for the same intent gets a new key and writes again. So the user
+or a fresh look at the server's data has to decide in between.
+
+- No Baukit package repeats this error by itself. `createApiFetch` retries 429, 502, 503 and 504 only.
+- An outbox or a queue of your own must not repeat it either. Take the item out of the automatic
+  retries, load the server's state and drop the item when its effect is there. Otherwise ask the user.
+- The error comes also when each send ended with a 4xx. The store cannot see that nothing is in doubt.
+  `createApiFetch` can repeat a `POST` after a 502, and when the repeat gets a 403, the first try may
+  still have written.
+- After a restart of the app the error can come a second time, because the store writes nothing before
+  it throws.
 
 `createApiFetch` retries `POST` and `PATCH` only when `retry.methods` names them and the request
 carries `Idempotency-Key`. An unkeyed `POST` never retries.
