@@ -217,7 +217,10 @@ mod tests {
             if runs == 3 {
                 shutdown.trigger();
             }
-            async { Ok::<(), &str>(tracing::info_span!("work").in_scope(|| ())) }
+            async {
+                drop(tracing::info_span!("work").entered());
+                Ok::<(), &str>(())
+            }
         })
         .instrument(caller)
         .await;
