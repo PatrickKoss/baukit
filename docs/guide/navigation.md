@@ -80,6 +80,33 @@ export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGua
 
 If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotificationTaps` from `@baukit/notifications-expo`.
 
+## Screens that show one record
+
+A screen can stay mounted while its address changes from record A to record B. Its state then stays too, so a form
+saves what somebody typed for A into B. Give the part that holds the state the record's id as `key`:
+
+```tsx
+export default function ItemScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <ItemEditor key={id} id={id} />;
+}
+```
+
+Expo Router keeps the instance in these cases:
+
+| Route | Same instance, new id |
+| --- | --- |
+| Screen in the root stack | `setParams`, and `dismissTo` on the same screen |
+| Screen in a stack inside a tab or inside another stack | Also a link from the system |
+| Screen directly in the tabs | Every way to open it: push, navigate, replace and links |
+
+In a web app with TanStack Router, set `defaultRemountDeps: ({ params }) => params` in `createRouter`. Each page then
+starts anew when a path parameter changes, and keeps its state when only a search value changes. Two cases need more.
+A page that picks its record from a search value needs a `key`. A route that two pages share on purpose, such as a list
+beside a detail, needs a `remountDeps` of its own.
+
+Test it with the real router: type into the form of A, open B by a link, and expect an empty form.
+
 ## Profile menu
 
 Open the menu with a button that has `aria-haspopup="menu"` and an accurate `aria-expanded` value. Move focus to the first enabled item when keyboard input opens it. Arrow keys move between enabled items. Home and End move to the first and last enabled item. Enter and Space activate the focused item. Escape closes the menu and restores focus to its trigger. Tab closes the menu and continues through the document.
@@ -205,6 +232,12 @@ Blend the accent over the navigation background at 14% for activeBackground.
 Use the accent for activeText and ancestorText. Check activeText against
 activeBackground and ancestorText against background in both themes with
 ui-tokens contrast helpers.
+
+An app that sets `typography.fontFamily` gets no bold open entry by itself. Name the
+file of the heavier face in `activeFontFamily`, or set `activeFontWeight` for a family
+that has that weight. This holds for every text of the app: next to a family that
+`expo-font` loaded from a single static file, Android draws a `fontWeight` of 600 or
+more and `fontStyle: 'italic'` in Roboto.
 
 The package's browser suite checks Chromium and WebKit at 320, 1023 and 1024
 pixels and heights 568 and 720. Keep product checks for actual primary actions,

@@ -24,6 +24,7 @@ on the same port.
 `metro.config.js` resolves `src/sign-in/local.ts` to `src/sign-in/production.ts` when `NODE_ENV` is `production`, which `expo export` and release builds set. QA builds set `BAUKIT_QA_BUILD=1` in their shell and keep the local adapter. Metro refuses to bundle when a `mobile/.env*` file sets the flag. `corepack pnpm check:bundle` exports Android and iOS{% if context.pwa and not context.web %} and web{% endif %} for production with a clear Metro cache and `mobile/.env` loaded and fails if the bundle contains the Keycloak adapter module, a `/realms/` URL, or a loopback URL from product or `@baukit` code.
 
 {% if context.auth_clerk %}For production, set `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`. Enable Clerk hosted sign-in and register the app's redirect and native identifiers. The production adapter uses the Expo SDK with SecureStore through `@baukit/auth-native/clerk-expo`.
+The app does not render below `ClerkProvider`, so call `useAuth()` from `src/sign-in`, not the hooks of `@clerk/expo`.
 See [Clerk Expo setup](https://clerk.com/docs/reference/expo/overview).
 {% else %}For production, set three values in `.env` or the build environment. None of them is a secret:
 

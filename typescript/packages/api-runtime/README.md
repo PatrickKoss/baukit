@@ -54,6 +54,17 @@ a signed-out state after that replay also returns 401. It receives the final
 normalized error with `canRetry: false`; observer failures never replace the
 API failure.
 
+Let the hook reject when it could not renew the token, for example because the sign-in service answered 503
+or 429 or did not answer. The caller then gets a `NetworkError` with that error as its `cause`, not the 401,
+so an app can keep the local data and try again later. The same goes for a `tokenProvider` that rejects,
+before the first send or after the hook returned `'retry-once'`. The message `API credentials could not be renewed`
+and the `cause` tell it from an API that cannot be reached. The runtime does not send the request again,
+`onUnauthorizedExhausted` does not run, and the failure does not count for the cooldown of the API. Return
+`'handled'` when the session is over. After a 401 the caller also gets that 401 when one of the two rejects and `tokenProvider`
+then answers `null`, or with the token of another account when `sessionSubject` is set, or when the hook
+rejects with `account_changed`. To find that out the runtime calls `tokenProvider` once more after such a
+rejection, and a second time when it answers `null`.
+
 With `sessionSubject`, a token that was renewed while the request ran is replayed without a call of
 `onUnauthorized`, see [a request stays with its account](#a-request-stays-with-its-account).
 
@@ -109,7 +120,7 @@ try {
 
 - `ApiError`: a valid Baukit `{ error: { code, message, requestId, details } }` envelope.
 - `HttpError`: an HTTP failure with a missing or malformed envelope, including non-JSON bodies.
-- `NetworkError`: no HTTP response, such as an offline, DNS, fetch, or CORS failure. Aborts set `aborted` to `true`.
+- `NetworkError`: no HTTP response, such as an offline, DNS, fetch, or CORS failure. Aborts set `aborted` to `true`. Also a request whose token could not be renewed, see [unauthorized recovery](#unauthorized-recovery).
 
 The backend `message` is public, safe fallback text. Localized clients should resolve `ApiError.code` plus structured `ApiError.details` through their product catalog and use `ApiError.message` only when that resolution is unavailable. Do not parse the message or use it as a stable localization key.
 
@@ -127,6 +138,7 @@ Retries use exponential backoff with full jitter, capped by `maxDelayMs`. The sa
 | Keyed `POST`, `PATCH`                      | No retry                    | May be explicitly opted in through `methods` |
 | Unkeyed `POST`, `PATCH`                    | Never                       | No                                           |
 | 4xx other than 429 with `Retry-After`      | Never                       | No                                           |
+| Token that could not be renewed            | Never                       | No                                           |
 | Abort                                      | Stop immediately            | No                                           |
 
 Defaults are two retries, a 100 ms initial ceiling, and a 2,000 ms maximum ceiling. Use `retry: false` to disable retries. A `POST` or `PATCH` counts as keyed when the request carries the `Idempotency-Key` header (`IDEMPOTENCY_KEY_HEADER`). Every attempt resends the same headers and body, so the server sees one key.

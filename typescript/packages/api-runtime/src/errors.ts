@@ -34,7 +34,10 @@ export class ApiError<Code extends string = string> extends Error {
   }
 }
 
-/** A transport failure where no HTTP response was available (including CORS failures). */
+/**
+ * A transport failure where no HTTP response was available (including CORS failures), or a request whose
+ * credentials could not be renewed because `onUnauthorized` or `tokenProvider` rejected.
+ */
 export class NetworkError extends Error {
   readonly kind = 'network' as const;
   readonly requestId: string;

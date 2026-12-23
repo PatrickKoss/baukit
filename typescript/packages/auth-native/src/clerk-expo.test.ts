@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import { expect, it, vi } from 'vitest';
+import { act, cleanup, render } from '@testing-library/react';
+import { createElement, useEffect, type ReactNode } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createClerkExpoClient } from './clerk-expo.js';
 import type { SecureStoragePort } from './index.js';
 
 const sdk = vi.hoisted(() => ({
   provider: vi.fn<(props: ProviderProps) => void>(),
   loaded: true,
+  status: 'ready',
+  /** Whether the client of the SDK came from Clerk. */
+  answered: true,
+  load: vi.fn<() => Promise<void>>(),
   active: true,
   remaining: [] as unknown[],
   getToken: vi.fn<() => Promise<string | null>>(),
@@ -15,12 +19,21 @@ const sdk = vi.hoisted(() => ({
   hosted: vi.fn<() => Promise<{ createdSessionId: string | null }>>(),
 }));
 vi.mock('@clerk/expo', () => ({
+  getClerkInstance: () => ({
+    client: { id: sdk.answered ? 'client_123' : undefined },
+    load: sdk.load,
+  }),
   ClerkProvider: (props: ProviderProps) => {
     sdk.provider(props);
     return props.children;
   },
   useAuth: () => ({ isLoaded: sdk.loaded }),
   useClerk: () => ({
+    status: sdk.status,
+    on: (_event: string, listener: (status: string) => void) => {
+      listener(sdk.status);
+    },
+    off: () => undefined,
     get user() {
       return sdk.active ? { id: 'user_123' } : undefined;
     },
@@ -50,6 +63,18 @@ interface ProviderProps {
   };
   children: ReactNode;
 }
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  Object.assign(sdk, {
+    loaded: true,
+    status: 'ready',
+    answered: true,
+    active: true,
+    remaining: [],
+  });
+});
 
 it('binds hosted Clerk auth only after loading and delegates the SDK cache to secure storage', async () => {
   const values = new Map<string, string>();
@@ -167,4 +192,47 @@ it('keeps the next account signed in when its sign-out fails after a late answer
   await expect(second).resolves.toEqual({ providerLogout: 'failed' });
   await client.accessToken({ forceRefresh: true });
   expect(client.session()?.subject).toBe('user_123');
+});
+
+function lockedStorage(): SecureStoragePort {
+  return {
+    get: () => Promise.resolve(null),
+    set: () => Promise.resolve(),
+    delete: () => Promise.resolve(),
+  };
+}
+
+it('does not take the empty objects of a loaded SDK for a signed-out person', () => {
+  sdk.answered = false;
+  sdk.active = false;
+  const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+  const bind = vi.spyOn(client, 'bind');
+  render(createElement(Provider, {}, 'content'));
+  expect(bind).not.toHaveBeenCalled();
+});
+
+it('loads the SDK again after a failure and mounts only the SDK anew', async () => {
+  vi.useFakeTimers();
+  Object.assign(sdk, { loaded: false, status: 'error', answered: false });
+  sdk.load.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue();
+  const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+  const bind = vi.spyOn(client, 'bind');
+  const mounted = vi.fn();
+  function App() {
+    useEffect(mounted, []);
+    return 'content';
+  }
+  const view = render(createElement(Provider, {}, createElement(App)));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(sdk.load).toHaveBeenCalledTimes(1);
+  Object.assign(sdk, { loaded: true, status: 'ready', answered: true });
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
+  expect(sdk.load).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(bind).toHaveBeenCalled();
+  expect(view.container.textContent).toBe('content');
+  expect(mounted).toHaveBeenCalledTimes(1);
+  view.unmount();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sdk.load).toHaveBeenCalledTimes(2);
 });

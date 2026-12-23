@@ -56,8 +56,19 @@ These properties come with the template:
 | `noRawValues` | a text contains `undefined`, `NaN` or `[object Object]` |
 | `noTranslationKeys` | a text is a key of the translation catalog, such as `status.retry` |
 | `noHorizontalOverflow` | the page is wider than the window |
-| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape |
+| `escapeClosesTheDialog` | a dialog is still open 5 seconds after Escape, unless `dialogsThatStayOpen` lists it |
+| `listedDialogsHaveAButton` | a dialog in `dialogsThatStayOpen` shows no enabled button in the tab order for 5 seconds |
 | `everyApiCallHasAStub` | the app calls an API path that `qa.config.ts` does not stub. The output names the method and the path |
+
+Some dialogs stay open on Escape on purpose, such as a question that a game cannot go on without. List them in `web/e2e/qa.config.ts`, by the `data-testid` of the dialog element or by its exact accessible name:
+
+```ts
+dialogsThatStayOpen: [
+  { testId: 'round-question', reason: 'The round cannot go on without an answer.' },
+],
+```
+
+Each entry needs a reason. An entry with a blank reason excuses nothing. Give the user a button in the dialog, because the exploration fails without one. A product test has to name each entry as a quoted text or a whole pattern, since the exploration reaches a dialog only by chance. The unit test `web/e2e/explore/dialogs.test.ts` fails for an entry without a reason and for one that no test under `web/src` or `web/e2e` names. Do not put such a dialog into `overlays`, because `qa-overlay-dismiss` closes every overlay with Escape. An unlisted dialog that opens a listed one on Escape, such as "Discard your changes?", still has to close itself, or needs an entry too.
 
 `spec.ts` belongs to the product. The other files of the directory belong to the template, and `baukit check template-files` fails when they change. Export your own properties and actions there. To drop a template property, export the ones you want by name instead of `*`:
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- The transaction contract suite in `@baukit/data-contracts/vitest` has four new cases for writes that run at once and for a context used after its transaction ended.
+
+## 0.51.4
+
 ### Fixed
 
 - `profile_erased` deletes the local data of the account it names, also after a restart. Before, it could delete the data of the account that was signed in earlier, and after a restart it deleted nothing. Pass `account: unverifiedTokenAccount(accessToken)` and `erased: event.erased` to `useSessionPersistence`. Leave `account` out when one profile has several logins, when a login can move to another profile, or when tokens have no `sid` and an old session can renew them after a newer sign-in. A Clerk JWT template has no `sid` unless you add it. Without `erased`, the hook erases the last confirmed profile as before.
@@ -17,9 +23,15 @@
 
 ### Added
 
-- The transaction contract suite in `@baukit/data-contracts/vitest` has four new cases for writes that run at once and for a context used after its transaction ended.
 - `failedErasures` on `ScopedPersistenceLifecycle` lists partitions of other accounts that could not be deleted, with `subject`, `error` and `dataDeleted`. `dataDeleted: true` means that only the registry entry or the erasure marker is left. `handleAccountErased` rejects only for the account it was called with. `subscribe` listeners hear when an entry comes or goes.
 - `handleAccountErased(erased)` on `ScopedPersistenceLifecycle`, and the `account` argument of `selectSubject`. When its deletion fails it rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless another profile is selected.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
 
 ## 0.51.3
 

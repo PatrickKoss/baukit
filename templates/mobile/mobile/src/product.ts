@@ -19,6 +19,8 @@ export const VARIANT_PUBLIC_INPUTS = [
   'EXPO_PUBLIC_MEDIA_ORIGIN',
   'EXPO_PUBLIC_SUITE_HUB_API_URL',
 {% endif %}];
-{% if context.auth_enabled %}/** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
+{% if context.auth_enabled %}/** Whether people may create an account, `[auth] open_registration` in `baukit.toml`. */
+export const SIGN_IN = { openRegistration: {{ "true" if context.open_registration else "false" }} };
+/** The OIDC callback path after `<scheme>://`, `[auth] mobile_redirect_path` in `baukit.toml`. */
 export const OIDC_REDIRECT_PATH = '{{ context.mobile_redirect_path }}';
 {% endif %}

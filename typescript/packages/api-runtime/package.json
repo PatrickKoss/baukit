@@ -1,6 +1,6 @@
 {
   "name": "@baukit/api-runtime",
-  "version": "0.51.3",
+  "version": "0.51.4",
   "description": "Shared client-side behavior for product APIs: environment selection, auth and request-ID headers, trace propagation, normalized errors, and safe retries.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -37,6 +37,11 @@
       "import": "./dist/erasure.js",
       "default": "./dist/erasure.js"
     },
+    "./authorization-failure": {
+      "types": "./dist/authorization-failure.d.ts",
+      "import": "./dist/authorization-failure.js",
+      "default": "./dist/authorization-failure.js"
+    },
     "./backoff": {
       "types": "./dist/backoff.d.ts",
       "import": "./dist/backoff.js",
@@ -68,15 +73,15 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/trace-validation": "^0.51.3",
+    "@baukit/trace-validation": "^0.51.4",
     "@types/node": "26.6.4",
     "fast-check": "catalog:",
     "typescript": "6.0.3",
     "whatwg-fetch": "3.6.20"
   },
   "dependencies": {
-    "@baukit/async": "^0.51.3",
-    "@baukit/type-guards": "^0.51.3",
+    "@baukit/async": "^0.51.4",
+    "@baukit/type-guards": "^0.51.4",
     "openapi-fetch": "^0.17.0"
   }
 }

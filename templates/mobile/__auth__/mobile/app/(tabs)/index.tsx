@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { ActionButton } from '../../src/action-button';
 import { loadAnalytics } from '../../src/analytics';
 import { useAnalyticsConsent } from '../../src/app-shell';
-import { apiSessionSubject } from '../../src/api-session';
+import { apiSessionSubject, useApiSessionSubject } from '../../src/api-session';
 import { currentUser, listItems } from '../../src/api';
 import type { CurrentUser, Item } from '../../src/api';
 import { useAuth } from '../../src/auth';
@@ -53,8 +53,9 @@ function loadErrorMessage(cause: unknown, accountChanged: string): string {
 async function loadAuthenticatedData(
   partition: Partition,
   signal: AbortSignal,
-): Promise<AuthenticatedData> {
+): Promise<AuthenticatedData | undefined> {
   const [items, user] = await Promise.all([listItems(), currentUser()]);
+  if (apiSessionSubject() === undefined) return undefined;
   await recheckServerSubjectBeforeSyncAdoption({
     partitionSubject: partition.subject,
     tokenSubject: apiSessionSubject,
@@ -88,7 +89,10 @@ function useAuthenticatedItems(
     [blockIdentityMismatch, partition],
   );
   const { t } = useTranslation('status');
-  const { state, latest } = useAsyncData(partition === undefined ? undefined : load);
+  const isConfirmed = useApiSessionSubject() === partition?.subject;
+  const { state, latest } = useAsyncData(
+    partition === undefined || !isConfirmed ? undefined : load,
+  );
 
   return {
     items: latest?.items ?? NO_ITEMS,
@@ -162,8 +166,8 @@ function ItemsCard({
   readonly accent: string;
 }): ReactElement {
   const { t } = useTranslation(['bootstrap', 'home']);
-  const { items, error, loading } = data;
-  const empty = !loading && localStatus === 'ready' && error === undefined && items.length === 0;
+  const { items, user, error, loading } = data;
+  const empty = localStatus === 'ready' && user !== undefined && items.length === 0;
   return (
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>{t('itemsTitle', { ns: 'home' })}</Text>

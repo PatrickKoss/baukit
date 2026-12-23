@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import IO, NamedTuple
 
 from fixture_ports import FixturePorts, fixture_ports
-from playwright_stack import container_user, stack_image_yaml
+from playwright_stack import DOCKER_RETRY, container_user, stack_image_yaml
 from process_runner import end_now, run_process, start_process, stop_signals_held, wait_for_end
 from stop_signals import end_on_stop_signals, run_to_its_end
 
@@ -588,7 +588,10 @@ def teardown_stack(info_path: Path) -> None:
 
 
 def run_stack_exec(compose: list[str], fixture: Path, binaries: Path, ports: FixturePorts) -> None:
-    run_process([*compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"], check=True)
+    run_process(
+        [*DOCKER_RETRY, *compose, "up", "--detach", "--wait", "postgres", "keycloak", "redis"],
+        check=True,
+    )
     run_process(
         [
             *compose,

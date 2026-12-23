@@ -12,6 +12,14 @@
 - A statement that starts after the callback has settled fails with `storage_closed`.
 - A statement that fails after the callback resolved, or a nested transaction that is still open then, rolls the transaction back.
 
+## 0.51.4
+
+### Patch Changes
+
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/data-contracts@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes

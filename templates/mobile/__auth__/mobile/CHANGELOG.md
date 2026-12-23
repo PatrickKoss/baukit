@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- The sign-in screen says why the provider refused a sign-in, and offers to go on with the signed-in account or to sign out first. It offers "Create account" when the registration is open.
+
+### Fixed
+
+- A signed-in person who starts the app without network, or while the server fails, gets their local data. A token refresh no longer hides it, and a late 401 or 403 from `/me` closes it.
+- The Expo web build opens a link after the sign-in, also when the session expired on a page. A sign-out drops the page. The browser keeps the path without the query.
+- The address of the Expo web build no longer keeps the `code` and `state` of the provider after a sign-in. `mobile/index.ts` takes them out before Expo Router loads. With Clerk this is about the local and lab sign-in, because a Clerk production instance puts neither into the address.
+
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - The PWA loads the next account when another tab signs in, instead of showing the signed-out screen.
@@ -16,12 +28,10 @@
 - A link that waits for the sign-in is dropped when the user goes to a screen that needs no session, such as an invitation, and when the session ends behind an onboarding.
 - In the PWA, the Keycloak sign-in page opens in the light or dark mode of the app, as in the native app. Before, it followed the device. Copy `mobile/src/sign-in/browser-client.ts` and `mobile/src/web-sign-in-storage.test.ts`.
 - With Clerk, the Android app stays on the sign-in screen when Clerk's hosted sign-in calls it back, and opens the `returnTo` screen or the start screen with the session. Before, Expo Router showed "Unmatched Route". Take `mobile/app/+native-intent.ts` and the new `mobile/src/callback-return.test.tsx` from a fresh render. With another provider, copy only the test.
-- The Expo web build opens a link after the sign-in, also when the session expired on a page. A sign-out drops the page. The browser keeps the path without the query.
-- The address of the Expo web build no longer keeps the `code` and `state` of the provider after a sign-in. `mobile/index.ts` takes them out before Expo Router loads. With Clerk this is about the local and lab sign-in, because a Clerk production instance puts neither into the address.
 
 ### Changed
 
-- In the native app, a link that arrives while nobody is signed in opens its screen after the next sign-in. Before, the app opened the start screen. The app uses a link once and keeps it, with its query and without its fragment, only in memory. A sign-out, an account deletion and an expired session drop it, so the next account starts on the start screen. When the sign-in screen also has a `returnTo`, the newer of the two wins. The files are those of the link entry under Fixed.
+- In the native app, a link that arrives while nobody is signed in opens its screen after the next sign-in. Before, the app opened the start screen. The app uses a link once and keeps it, with its query and without its fragment, only in memory. A sign-out, an account deletion and an expired session drop it, so the next account starts on the start screen. When the sign-in screen also has a `returnTo`, the newer of the two wins. The Expo web build still opens the start screen. The files are those of the link entry under Fixed.
 - Requests are bound to the confirmed profile and unbound in the tick in which the session changes. New text `status.accountChanged` (en, de).
 - A failed sign-out shows an error and keeps the account, its data and its preferences.
 - A running sign-out shows a status text and disables the button and the menu entry. Two clicks in the same moment send one sign-out. New texts `signingOut`, `finishingSignIn` and `signInStopped` (en, de) in `settings/copy.ts`.

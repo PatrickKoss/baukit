@@ -1,89 +1,86 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  isApiError,
-  isApiUnavailableError,
-  isHttpError,
-  isNetworkError,
-} from '@baukit/api-runtime';
-import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
+  forgetConfirmation,
+  SAVED_PROFILE_WAIT_MS,
+  ServerProfileConfirmation,
+  ServerProfileSession,
+  type ServerProfileState,
+} from '@baukit/auth-native/server-profile';
 import { PersistenceIdentityMismatchError } from '@baukit/data-contracts';
 
 import { currentUser, type CurrentUser } from './api';
 import { confirmApiSession } from './api-session';
+import { authStorage } from './auth-storage';
+import { useNextAccount } from './next-account';
+import { PRODUCT_NAME } from './product';
 
-const TEMPORARY_STATUSES = new Set([429, 502, 503, 504]);
-/** Half of the wait is fixed and half is random, so the waits grow from 1 s to 30 s. */
-const HALF_WAIT = { baseDelayMs: 1_000, maxDelayMs: 15_000 };
+const confirmation = new ServerProfileConfirmation(
+  authStorage,
+  `${PRODUCT_NAME}.confirmed-profile.v1`,
+);
 
-interface ServerProfileState {
-  readonly accessToken?: string;
-  readonly subject?: string;
-  readonly profile?: CurrentUser;
-  readonly error?: Error;
-}
-
-export interface ServerProfile extends Pick<ServerProfileState, 'profile' | 'error'> {
+/** `profileId` without `profile` comes from the device. The server has not answered yet. */
+export interface ServerProfile extends ServerProfileState<CurrentUser> {
   readonly retry: () => void;
 }
 
-function isTemporary(cause: unknown): boolean {
-  if (isApiError(cause) || isHttpError(cause)) return TEMPORARY_STATUSES.has(cause.status);
-  return isApiUnavailableError(cause) || (isNetworkError(cause) && !cause.aborted);
+interface AccountState extends ServerProfileState<CurrentUser> {
+  readonly subject?: string;
 }
 
-/** The wait before the next read, never shorter than the `retryAt` of the failure. */
-function retryDelayMs(cause: unknown, failures: number): number {
-  const fixed = fullJitterBackoffMs(failures, { ...HALF_WAIT, random: () => 1 });
-  const backoff = fixed + fullJitterBackoffMs(failures, HALF_WAIT);
-  return isApiUnavailableError(cause) ? Math.max(backoff, cause.retryAt - Date.now()) : backoff;
+function forgetProfile(): void {
+  forgetConfirmation(confirmation);
 }
 
 /**
- * Reads the server profile of the signed-in account. After a temporary failure it reads again by
- * itself and keeps the error until a read succeeds. `retry` reads at once.
+ * Finds out which profile belongs to the signed-in account. Without an answer of the server it opens
+ * the profile that this device confirmed earlier for the same account, and keeps asking. `retry` asks
+ * at once. `authReady` says that the sign-in was restored, so that no account means signed out.
  */
 export function useServerProfile(
   accessToken: string | undefined,
   subject: string | undefined,
+  authReady: boolean,
 ): ServerProfile {
-  const [state, setState] = useState<ServerProfileState>({});
-  const [attempt, setAttempt] = useState(0);
+  const [startedAt] = useState(() => performance.now());
+  const [state, setState] = useState<AccountState>({});
+  const account = useRef<ServerProfileSession<CurrentUser>>(undefined);
+  const isSignedOut = authReady && subject === undefined;
+  useEffect(() => {
+    if (isSignedOut) forgetProfile();
+  }, [isSignedOut]);
+  useNextAccount(subject, forgetProfile);
+  useEffect(() => {
+    if (subject === undefined) return;
+    const session = new ServerProfileSession({
+      subject,
+      read: currentUser,
+      confirmation,
+      subjectMismatch: () => new PersistenceIdentityMismatchError(),
+      onChange: (next) => {
+        setState({ ...next, subject });
+      },
+      savedProfileWaitMs: Math.max(0, SAVED_PROFILE_WAIT_MS - (performance.now() - startedAt)),
+    });
+    account.current = session;
+    return () => {
+      session.stop();
+    };
+  }, [startedAt, subject]);
+  const confirm = useCallback(
+    ({ id }: CurrentUser) => {
+      if (accessToken !== undefined) confirmApiSession({ accessToken, profileId: id });
+    },
+    [accessToken],
+  );
   const retry = useCallback(() => {
-    setAttempt((previous) => previous + 1);
-  }, []);
+    account.current?.ask(confirm);
+  }, [confirm]);
   useEffect(() => {
     if (accessToken === undefined || subject === undefined) return;
-    let active = true;
-    let failures = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const accept = (profile: CurrentUser) => {
-      if (!active) return;
-      if (profile.subject !== subject) {
-        setState({ accessToken, subject, error: new PersistenceIdentityMismatchError() });
-        return;
-      }
-      confirmApiSession({ accessToken, profileId: profile.id });
-      setState({ accessToken, subject, profile });
-    };
-    const reject = (cause: unknown) => {
-      if (!active) return;
-      const error =
-        cause instanceof Error ? cause : new Error('Could not confirm the server profile.');
-      setState({ accessToken, subject, error });
-      if (!isTemporary(cause)) return;
-      timer = setTimeout(confirm, retryDelayMs(cause, failures));
-      failures += 1;
-    };
-    const confirm = () => {
-      void currentUser().then(accept, reject);
-    };
-    confirm();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [accessToken, attempt, subject]);
-  return accessToken === undefined || state.accessToken !== accessToken || state.subject !== subject
-    ? { retry }
-    : { ...state, retry };
+    account.current?.dropError();
+    account.current?.ask(confirm);
+  }, [accessToken, confirm, subject]);
+  if (accessToken === undefined || state.subject !== subject) return { retry };
+  return { ...state, retry };
 }

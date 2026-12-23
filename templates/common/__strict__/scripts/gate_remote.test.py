@@ -318,6 +318,7 @@ class RemoteGateCase(unittest.TestCase):
             start_new_session=True,
             env={
                 "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "RUSTC_WRAPPER": "",
                 "HOME": str(self.home),
                 "XDG_CACHE_HOME": str(self.root / "cache"),
                 "PYTHONPATH": os.pathsep.join(sys.path),
@@ -1113,7 +1114,7 @@ class SettingsTests(unittest.TestCase):
             "KEYS_JSON",
             "OPENAI_APIKEY",
             "DB_PASSWORD",
-            "SENTRY_DSN",
+            "REPORTS_DSN",
             "DATABASE_URL",
             "AWS_CREDENTIALS",
             "PRIVATE_PEM",

@@ -4,6 +4,28 @@
 
 ### Fixed
 
+- Clerk: a person who was signed in starts without network. Before, `initialize()` rejected when Clerk gave no token, and never returned when the SDK did not load. Now it waits at most 5 seconds and returns the saved session. The provider loads the SDK again until Clerk answers.
+- Clerk: a session that Clerk ended, for example a revoked one, now ends in the app too. The saved session holds no token and is erased by a sign-out, another account, a deletion and an expiry.
+- A start with an expired OIDC or WorkOS session waits at most 5 seconds for the refresh and then returns the stored session.
+
+### Added
+
+- `@baukit/auth-native/server-profile` with `ServerProfileConfirmation`, `ServerProfileSession` and `forgetConfirmation`. It opens the last confirmed profile while the server cannot answer.
+- `new ClerkNativeClient({ storage, storageKey })` keeps the session for a start without network, and `loadFailed(cause)` reports a failed load of the SDK. Without the argument the client saves nothing.
+- `NativeOidcClient.signIn({ entry: 'register' })` opens the provider's registration form with `prompt=create`. `AuthorizationRequest.prompt` is `'login' | 'create'`, and the Expo browser flow sends it as given.
+- `OidcError.reason` says why the provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `code` stays `authorization_failed`. A custom `BrowserFlowPort` passes it as `reason` of its `error` result.
+- Breaking: a custom `BrowserFlowPort` that switches over `AuthorizationRequest.prompt` must handle `'create'`.
+
+### Changed
+
+- The `Provider` of `createClerkExpoClient` renders the app beside `ClerkProvider`, not below it. Hooks of `@clerk/expo` have no context in the app.
+- Tests that mock `@clerk/expo` need `getClerkInstance`, and `status`, `on` and `off` on the value of `useClerk`.
+- The package uses `@baukit/api-runtime` at run time, no longer for its types only.
+
+## 0.51.4
+
+### Fixed
+
 - A call for a token never gets the token of a session that began later.
 - The native Clerk `signOut()` ends the session at Clerk first and signs out this device only when that worked. Otherwise it answers `providerLogout: 'failed'` and `session()` still returns the account.
 - `NativeOidcClient.signOut()` rejects and stays signed in when secure storage cannot delete the session.
@@ -15,11 +37,13 @@
 - Tests that mock the Expo `useClerk` need `client` on the mock.
 - The package depends on `@baukit/api-runtime`, for types only. A workspace that installs Baukit packages from local files needs an override for it next to the one for `@baukit/async`.
 
-### Added
+### Patch Changes
 
-- `NativeOidcClient.signIn({ entry: 'register' })` opens the provider's registration form with `prompt=create`. `AuthorizationRequest.prompt` is `'login' | 'create'`, and the Expo browser flow sends it as given.
-- `OidcError.providerError` holds the provider's OAuth `error` code, such as `access_denied` or `already_logged_in`, and an `error` result of the browser flow carries it as `error`. Codes outside the RFC 6749 character set are dropped. `code` stays `authorization_failed`.
-- Breaking: a custom `BrowserFlowPort` that switches over `AuthorizationRequest.prompt` must handle `'create'`.
+- Release the coordinated baukit 0.51.4 train.
+- Updated dependencies
+  - @baukit/api-runtime@0.51.4
+  - @baukit/async@0.51.4
+  - @baukit/type-guards@0.51.4
 
 ## 0.51.3
 

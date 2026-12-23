@@ -364,7 +364,7 @@ export function assertAuthorizationSucceeded(
   result: AuthorizationResult,
 ): asserts result is Extract<AuthorizationResult, { readonly type: 'success' }> {
   if (result.type === 'error') {
-    throw new OidcError('authorization_failed', { providerError: result.error });
+    throw new OidcError('authorization_failed', { reason: result.reason ?? 'other' });
   }
   if (result.type !== 'success' || result.code.length === 0) {
     throw new OidcError('authorization_failed');

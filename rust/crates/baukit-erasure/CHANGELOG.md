@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - An erasure fails when `ProductErasure` or the audit sink ended its transaction and returned `Ok`, for example through a nested sqlx `begin` that a timeout dropped or with `ROLLBACK` as SQL text, or when it hid a failed statement. Before, the erasure was recorded as completed although PostgreSQL had rolled the deletion back. The failed erasure records no completion, and the same request can run again. When the product sent `COMMIT`, the rows it deleted before are gone and only the wrong success is prevented. `CassetteErasure` keeps the cassettes in that case. A custom `ErasureStore` whose unit of work can end early overrides the new method `ErasureStore::require_open(work, hook)`, where `hook: &'static str` names the product call for a log. A unit of work built with `PgUnitOfWork::new` is marked at the first check, so an earlier `ROLLBACK` as SQL text stays unnoticed there.

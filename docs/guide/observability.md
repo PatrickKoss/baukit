@@ -447,3 +447,6 @@ The relay drops every other attribute, checks the trace id, rejects bodies over 
 keeps at most 20 records per request. It writes one `tracing` error event per record, so reports
 reach the same log pipeline and can be searched by `trace_id`. The template mounts it in the per-IP
 rate limit bucket without authentication, because errors happen before sign-in too.
+
+The app stores ask about these reports. [Declare error reports](compliance.md#declare-error-reports)
+shows the entry in `data-inventory.toml`.

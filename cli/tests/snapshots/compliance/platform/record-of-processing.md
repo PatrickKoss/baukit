@@ -42,6 +42,14 @@ Record each grant and withdrawal of consent, and Global Privacy Control opt-outs
 |---|---|---|---|
 | `consent_records.account` | user id | Art. 6(1)(c) GDPR with Art. 7(1) GDPR | until the account is erased; the audit chain keeps a pseudonymous proof |
 
+## Purpose: diagnostics
+
+Find and fix errors in the app.
+
+| Report | Description | Data | Linked to a person | Legal basis | Retention |
+|---|---|---|---|---|---|
+| `client-errors` | The app reports the type of an error, the component, the route template, the app version and the ids of the failed request to the product's own server. | crash logs, diagnostics | Yes | Art. 6(1)(f) GDPR | 14 days in the server logs |
+
 ## Purpose: entitlements
 
 Apply the plan and features the suite hub grants a user.

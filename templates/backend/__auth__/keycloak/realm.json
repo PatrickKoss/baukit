@@ -65,7 +65,7 @@
   "displayName": "{{ context.app_name }} local development",
   "enabled": true,
   "sslRequired": "none",
-  "registrationAllowed": false,
+  "registrationAllowed": {{ "true" if context.open_registration else "false" }},
   "loginWithEmailAllowed": true,
   "loginTheme": "{{ context.login_theme }}",
   "passwordPolicy": "length(12) and notUsername and notEmail and maxLength(128)",

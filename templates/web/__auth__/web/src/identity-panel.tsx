@@ -3,11 +3,11 @@ import type { ReactElement } from 'react';
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
 import { AppLink } from './app-link';
 import { LoadFailure } from './app-panels';
-import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
 import { useLanguage } from './localization/language';
 import { settingsCopy } from './settings/copy';
+import { SignInChoice } from './sign-in-choice';
 
 function SignedInIdentity({ session }: { readonly session: AuthSession }): ReactElement {
   const { user, localData, signInSession } = session;
@@ -75,11 +75,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       <SessionUnavailable session={session} />
       <LocalDataBlocked localData={session.localData} />
       {session.authenticated ? <SignedInIdentity session={session} /> : null}
-      {session.authenticated || session.finishingSignIn ? null : (
-        <button className="action" type="button" onClick={() => void session.signIn()}>
-          Sign in with {authClient.providerLabel}
-        </button>
-      )}
+      <SignInChoice session={session} />
     </section>
   );
 }

@@ -157,6 +157,7 @@ export function createTelemetryClient(options: TelemetryOptions): TelemetryClien
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
+          credentials: 'omit',
           keepalive: true,
         });
       } catch {

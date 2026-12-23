@@ -44,6 +44,7 @@ pub const CLAIM_CANDIDATE_SQL: &str = claim::CANDIDATE_SQL;
 use lease::{LeaseKey, attempt_param, finish_on, heartbeat_on, lease_deadline, release_on};
 use queue::{oldest_ready_age_on, queue_depth_on};
 
+pub(crate) use validation::validate_slot_key_prefix;
 use validation::{
     bound_error, parse_failure_reason, parse_status, validate_deduplicated_job, validate_job_types,
     validate_new_job, validate_text, validate_worker_id,

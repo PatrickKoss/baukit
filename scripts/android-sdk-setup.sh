@@ -30,7 +30,7 @@ if [[ ! -x "$command_tools" ]]; then
   trap 'clean_up_and_exit 129' HUP
   trap 'clean_up_and_exit 130' INT
   trap 'clean_up_and_exit 143' TERM
-  curl --fail --location --retry 3 --output "$download_dir/command-line-tools.zip" "$command_tools_url"
+  curl --fail --location --retry 3 --retry-all-errors --output "$download_dir/command-line-tools.zip" "$command_tools_url"
   unzip -q "$download_dir/command-line-tools.zip" -d "$download_dir/unpacked"
   mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools/$command_tools_version"
   cp -R "$download_dir/unpacked/cmdline-tools/." "$ANDROID_SDK_ROOT/cmdline-tools/$command_tools_version/"

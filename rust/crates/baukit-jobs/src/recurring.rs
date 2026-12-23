@@ -161,6 +161,9 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
+/// Characters of the identifier of the earliest [`Timestamp`], which is the longest one.
+pub(crate) const LONGEST_SLOT_IDENTIFIER: usize = 23;
+
 /// One fixed recurring UTC slot.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FixedUtcSlot {

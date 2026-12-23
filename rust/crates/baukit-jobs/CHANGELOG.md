@@ -4,6 +4,12 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `RecurringJob::with_key_prefix` puts a prefix in front of the slot identifier in each idempotency key. A product that queued its slots by hand under keys such as `<job type>:fixed-utc:<slot>` sets it before it moves to `WorkerRunner::with_recurring`. Without it, the slots that are already queued get a second row and run twice.
+
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - A cancelled job no longer runs again after a failed attempt. When an attempt ended with a retryable error, a timeout or an exhausted attempt budget after `request_cancellation`, `record_failure` dropped the request, and the job went back to `pending` or ended `failed`. It now ends `cancelled`, and `worker_job_runs_total` counts `cancelled` instead of `retry` or `failure`. A permanent error still ends the job as `failed` with its error text.

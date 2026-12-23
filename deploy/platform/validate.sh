@@ -49,7 +49,7 @@ ensure_kubernetes_definitions() {
     mkdir -p "$cache_dir"
     local download
     download=$(mktemp "$kubernetes_definitions.download.XXXXXX")
-    if ! curl -fsSL --retry 3 -o "$download" "$kubernetes_definitions_url"; then
+    if ! curl -fsSL --retry 3 --retry-all-errors -o "$download" "$kubernetes_definitions_url"; then
       rm -f -- "$download"
       printf 'ERROR: kubernetes-json-schema definitions are not cached and could not be fetched\n' >&2
       return 1
@@ -188,8 +188,10 @@ clean_up() {
   trap '' HUP INT TERM
   local running
   mapfile -t running < <(jobs -p)
-  ((${#running[@]} == 0)) || kill "${running[@]}" 2>/dev/null || true
-  wait 2>/dev/null || true
+  ((${#running[@]} == 0)) || {
+    kill "${running[@]}" 2>/dev/null || true
+    wait "${running[@]}" 2>/dev/null || true
+  }
   rm -rf -- "$work_dir"
 }
 clean_up_and_exit() {

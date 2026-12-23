@@ -7,7 +7,7 @@ through before a submission. This page explains what stands behind its items.
 |---|---|---|
 | Apple 5.1.1(v), account deletion in the app | The Profile tab links to the deletion screen, which calls `DELETE /me` after a confirmation. | Keep the link reachable when the navigation changes. |
 | Google Play account deletion link | The deletion page asks signed-out visitors to sign in and needs no installed app. | Deploy it, set `account_deletion_url.production` and enter it in the Play Console. |
-| iOS privacy manifest | `baukit compliance render` writes it from `data-inventory.toml`, and `baukit check` fails when the two disagree. | Classify new columns and declare tracking. |
+| iOS privacy manifest | `baukit compliance render` writes it from `data-inventory.toml`, and `baukit check` fails when the two disagree. | Classify new columns, declare tracking and check the entry for [error reports](compliance.md#declare-error-reports). |
 | Google Play Data safety form | `baukit compliance render` writes the answers. | Copy them into the Play Console. |
 
 ## Account deletion
@@ -37,8 +37,8 @@ values, a missing production link and one that equals the testing link give a no
 
 ## iOS privacy manifest
 
-The collected data types come from the personal columns in `data-inventory.toml`. The
-required-reason APIs come from `[store].accessed_apis`, because they depend on native code:
+The collected data types come from the personal columns and the `[reports]` entries in
+`data-inventory.toml`. The required-reason APIs come from `[store].accessed_apis`, because they depend on native code:
 
 ```toml
 [store]

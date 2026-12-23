@@ -4,6 +4,8 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-23
+
 ### Changed
 
 - `NdjsonFileSink` writes a line with a fixed text and its first error to stderr when it loses an event.

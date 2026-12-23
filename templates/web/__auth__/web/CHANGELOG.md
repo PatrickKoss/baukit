@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - When another account signs in during a running sign-out, its sign-out button works right away. Before, it stayed disabled until the old sign-out settled.

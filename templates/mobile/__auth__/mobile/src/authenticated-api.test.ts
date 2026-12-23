@@ -104,6 +104,32 @@ describe('authenticated API runtime', () => {
   });
 });
 
+it('says that a renewal failed instead of handing the 401 to the caller', async () => {
+  const fetch = new MockFetch().enqueueJson(unauthorized, { status: 401 });
+  const cause = new Error('the sign-in service answered 503');
+  const clearSession = jest.fn<() => void>();
+  const onProfileErased = jest.fn<() => void>();
+  const runtime = createAuthenticatedApiRuntime({
+    auth: {
+      accessToken: (options) =>
+        options?.forceRefresh === true ? Promise.reject(cause) : Promise.resolve('valid-token'),
+      clearSession,
+    },
+    onProfileErased,
+    baseUrl: 'https://api.example.test',
+    environment: 'test',
+    fetch: fetch.fetch,
+  });
+
+  await expect(runtime.fetch('/items', { method: 'POST', body: '{}' })).rejects.toMatchObject({
+    name: 'NetworkError',
+    cause,
+  });
+  expect(fetch.requests).toHaveLength(1);
+  expect(clearSession).not.toHaveBeenCalled();
+  expect(onProfileErased).not.toHaveBeenCalled();
+});
+
 it('never repeats a write with the token of the account that signed in meanwhile', async () => {
   const fetch = new MockFetch().enqueueJson(unauthorized, { status: 401 }).enqueueJson({});
   let account = 'account-a';

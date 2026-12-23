@@ -4,6 +4,12 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `tests/adapter_vs_fake.rs` holds `InMemoryApiTokenStore` equal to `PostgresApiTokenStore` with an active token limit on generated command streams.
+
+## [0.51.4] - 2026-12-23
+
 ### Fixed
 
 - `erase_subject_browser_sessions`, which "sign out everywhere" and data-subject erasure call, could leave a session alive when a refresh or login of the same subject ran at the same moment. Every session request now holds an advisory lock on its subject, and the erasure waits for these locks and deletes what the requests stored. It can take as long as one IdP request. A refresh that comes later answers `401`. During a rolling update an instance of an older release still races, so the fix holds once every instance runs this release.
@@ -39,7 +45,6 @@ All notable changes to `baukit-auth` are documented here.
 
 ### Added
 
-- `tests/adapter_vs_fake.rs` holds `InMemoryApiTokenStore` equal to `PostgresApiTokenStore` with an active token limit on generated command streams.
 - `BrowserSessionState::pending_rotations()` returns a `PendingRotations`, and its `stored()` waits until every refreshed token is stored. Await it on shutdown, at the same time as the background tasks and before the pool closes, or a deployment during a database outage signs users out. Without it nothing else changes. Generated products do this: `ComposedApi` has the field `pending_rotations`, and `end_background_work` waits within the drain budget.
 - `VerificationFailureLog`, the limiter of these lines, for services that call a verifier themselves.
 

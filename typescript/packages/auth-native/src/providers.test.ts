@@ -433,6 +433,37 @@ describe('WorkOS cold-start restore', () => {
     expect(rejected.values.has('restore.session')).toBe(false);
   });
 
+  it('opens with the expired session after 5 s and publishes the late refresh', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (response: Response) => void = () => undefined;
+      const { client } = restoreEnvironment(
+        expired,
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const started = vi.fn();
+      void client.initialize().then(started);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(started).toHaveBeenCalledWith(expect.objectContaining({ subject: 'user_123' }));
+      const changes = vi.fn();
+      client.subscribe(changes);
+      answer(
+        new Response(
+          JSON.stringify({ access_token: token('user_123', 900), refresh_token: 'refresh_new' }),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(changes).toHaveBeenCalledWith(
+        expect.objectContaining({ refreshToken: 'refresh_new' }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('restores a live session without a token request', async () => {
     const { client, fetch } = restoreEnvironment({ ...expired, expiresAt: 900_000 }, () =>
       Promise.reject(new Error('unexpected')),
