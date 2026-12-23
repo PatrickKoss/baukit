@@ -256,9 +256,11 @@ describe('web build sign-in', () => {
       const afterStart = browser.href;
       return {
         address: afterStart,
-        client: {% if context.auth_oidc %}jest.requireActual<typeof import('./auth')>('./auth').authClient{% else %}jest.requireActual<typeof import('./sign-in/local')>('./sign-in/local')
-          .signInAdapter.client{% endif %},
-      };
+{% if context.auth_oidc %}        client: jest.requireActual<typeof import('./auth')>('./auth').authClient,
+{% else %}        client:
+          jest.requireActual<typeof import('./sign-in/local')>('./sign-in/local').signInAdapter
+            .client,
+{% endif %}      };
     });
 
     expect(address).toBe(`${ORIGIN}/`);

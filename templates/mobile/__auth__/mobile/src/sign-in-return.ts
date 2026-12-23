@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef{% if context.pwa and not context.web %}, useState{% endif %}, useSyncExternalStore } from 'react';
-import {
-{% if not context.pwa or context.web %}  useGlobalSearchParams,
-{% endif %}  useNavigationContainerRef,
+{% if context.pwa and not context.web %}import { useNavigationContainerRef, usePathname, useRouter, useSegments } from 'expo-router';
+{% else %}import {
+  useGlobalSearchParams,
+  useNavigationContainerRef,
   usePathname,
   useRouter,
   useSegments,
 } from 'expo-router';
-
+{% endif %}
 import {
   consumeOpenedLink,
   dropLinkOfEndedSession,
@@ -59,8 +60,10 @@ function startRoute(
   if (phase === 'over') return null;
   if (phase === 'guarded' || phase === 'signedOut') {
     if (link !== null) return link.route === current ? null : link.href;
-    if (phase === 'signedOut' || {% if context.pwa and not context.web %}pathOf(opened) === START_ROUTE || pathOf(opened) === current{% else %}opened === START_ROUTE || opened === current{% endif %}) return null;
-    return parseAppRoute(opened);
+{% if context.pwa and not context.web %}    if (phase === 'signedOut' || pathOf(opened) === START_ROUTE || pathOf(opened) === current)
+      return null;
+{% else %}    if (phase === 'signedOut' || opened === START_ROUTE || opened === current) return null;
+{% endif %}    return parseAppRoute(opened);
   }
   return link?.missed === true && current === START_ROUTE ? link.href : null;
 }
