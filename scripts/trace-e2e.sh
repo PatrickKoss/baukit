@@ -1183,13 +1183,14 @@ suite_peer_build() {
 }
 
 suite_peer_services() {
-  local prefix database
+  local prefix database address
   prefix=$(printf '%s' "$APP-peer" | tr 'a-z-' 'A-Z_')
-  database="postgres://app:app@postgres:5432/${DATABASE}_peer"
+  address="postgres:5432/${DATABASE}_peer"
+  database="postgres://${DATABASE}_peer_app:app@$address"
   printf '  trace-net:\n    ports:\n      - 127.0.0.1:%s:%s\n' "$SUITE_PEER_PORT" "$SUITE_PEER_PORT"
   printf '  peer-migrate:\n    profiles: [peer]\n'
   suite_peer_build migrate
-  printf '    environment:\n      %s__DATABASE__URL: %s\n' "$prefix" "$database"
+  printf '    environment:\n      %s__DATABASE__URL: postgres://app:app@%s\n' "$prefix" "$address"
   printf '  peer-api:\n    profiles: [peer]\n    network_mode: service:trace-net\n    user: "%s"\n' "$BAUKIT_TRACE_USER"
   suite_peer_build api
   printf '    volumes:\n      - %s:/traces\n      - %s/config:/app/config:ro\n' "$TRACES" "$FIXTURE-peer"
@@ -1219,7 +1220,8 @@ suite_link_barrier() {
 
 scenario_suite_link() {
   local barrier locked='' status=0
-  compose exec -T postgres psql -U postgres -qc "CREATE DATABASE ${DATABASE}_peer OWNER app"
+  compose exec -T postgres psql -U postgres -q -v ON_ERROR_STOP=1 -c "CREATE ROLE ${DATABASE}_peer_app LOGIN PASSWORD 'app'" \
+    -c "CREATE DATABASE ${DATABASE}_peer OWNER app"
   compose run --rm --no-deps -T peer-migrate
   compose up -d --no-deps --wait peer-api || { compose logs --no-color peer-api | tail -20 >&2; return 1; }
   ALPHA_TOKEN=$(sync_token)

@@ -49,6 +49,7 @@ class SharedAllocation(NamedTuple):
 
 class StackEnvironment(NamedTuple):
     backend: dict[str, str]
+    migrate_database_url: str
     web: dict[str, str]
     playwright: dict[str, str]
 
@@ -127,6 +128,15 @@ def erasure_state(fixture: Path) -> str:
     return "completed" if deletes_identities(fixture) else "pending"
 
 
+def app_role(fixture: Path) -> str:
+    """The database login of every process of the fixture except `migrate`."""
+    return f"{fixture.name.replace('-', '_')}_app"
+
+
+def compose_database_url(fixture: Path, login: str) -> str:
+    return f"postgres://{login}:app@postgres:5432/{fixture.name.replace('-', '_')}"
+
+
 def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
     prefix = env_prefix(fixture)
     environment = os.environ.copy()
@@ -134,9 +144,7 @@ def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
         {
             f"{prefix}__HTTP__PORT": str(ports.api),
             f"{prefix}__OPS__PORT": str(ports.ops),
-            f"{prefix}__DATABASE__URL": (
-                f"postgres://app:app@postgres:5432/{fixture.name.replace('-', '_')}"
-            ),
+            f"{prefix}__DATABASE__URL": compose_database_url(fixture, app_role(fixture)),
             f"{prefix}__RATE_LIMIT__REDIS_URL": "redis://redis:6379/",
         }
     )
@@ -158,7 +166,7 @@ def shared_backend_environment(
     environment = backend_environment(fixture, ports)
     environment.update(
         {
-            f"{prefix}__DATABASE__URL": allocation.db_url,
+            f"{prefix}__DATABASE__URL": replace_url_login(allocation.db_url, app_role(fixture)),
             f"{prefix}__RATE_LIMIT__REDIS_URL": allocation.redis_url,
             f"{prefix}__AUTH__ISSUER": issuer,
             f"{prefix}__AUTH__JWKS_URI": jwks_uri,
@@ -220,6 +228,29 @@ def validate_database_name(name: str) -> str:
 def replace_url_path(url: str, path: str) -> str:
     parts = urllib.parse.urlsplit(url)
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+
+
+def replace_url_login(url: str, role: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    address = parts.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit(parts._replace(netloc=f"{role}:app@{address}"))
+
+
+def create_app_role(postgres_url: str, role: str) -> None:
+    """Roles belong to the server, so another run may create the same one at this moment."""
+    safe_name = validate_database_name(role)
+    run_process(
+        [
+            "psql",
+            postgres_url,
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            f"DO $$ BEGIN CREATE ROLE \"{safe_name}\" LOGIN PASSWORD 'app'; "
+            "EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",
+        ],
+        check=True,
+    )
 
 
 def create_ephemeral_database(postgres_url: str, db_name: str) -> str:
@@ -403,6 +434,11 @@ def run_inside(
     web_port: int = WEB_PORT,
 ) -> None:
     environment = backend_environment(fixture, ports) if stack_env is None else stack_env.backend
+    migrate_url = (
+        compose_database_url(fixture, "app")
+        if stack_env is None
+        else stack_env.migrate_database_url
+    )
     web = fixture / "web"
     web_server_env = os.environ.copy() if stack_env is None else stack_env.web
     pw_env = {
@@ -419,7 +455,7 @@ def run_inside(
             run_process(
                 [str(binaries / "migrate")],
                 cwd=fixture,
-                env=environment,
+                env={**environment, f"{env_prefix(fixture)}__DATABASE__URL": migrate_url},
                 check=True,
             )
             with stop_signals_held():
@@ -503,6 +539,7 @@ def run_shared(
     redis_lease: RedisDbLease | None = None
     try:
         redis_lease = acquire_redis_db_lease(services.redis_url)
+        create_app_role(services.postgres_url, app_role(fixture))
         db_url = create_ephemeral_database(services.postgres_url, db_name)
         created_db = db_name
         redis_db_url = replace_url_path(services.redis_url, f"/{redis_lease.db_index}")
@@ -514,6 +551,7 @@ def run_shared(
         allocation = SharedAllocation(db_url=db_url, redis_url=redis_db_url, realm_name=realm_name)
         stack_env = StackEnvironment(
             backend=shared_backend_environment(fixture, ports, services, allocation),
+            migrate_database_url=db_url,
             web=shared_web_environment(fixture, ports, services, realm_name),
             playwright={
                 "E2E_KEYCLOAK_URL": services.keycloak_url,

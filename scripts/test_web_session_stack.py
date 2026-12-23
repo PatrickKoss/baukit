@@ -439,10 +439,11 @@ class WebSessionStackTest(unittest.TestCase):
         assert isinstance(redis_commands, list)
         assert isinstance(kc_events, list)
         assert isinstance(captured_env, list)
-        self.assertEqual(len(psql_commands), 2)
-        db_name = psql_commands[0][-1].split('"')[1]
-        self.assertIn("CREATE DATABASE", psql_commands[0][-1])
-        self.assertIn(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)', psql_commands[1][-1])
+        self.assertEqual(len(psql_commands), 3)
+        self.assertIn('CREATE ROLE "demo_app_app" LOGIN', psql_commands[0][-1])
+        db_name = psql_commands[1][-1].split('"')[1]
+        self.assertIn("CREATE DATABASE", psql_commands[1][-1])
+        self.assertIn(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)', psql_commands[2][-1])
         self.assertEqual(
             redis_commands,
             [["SELECT", "1"], ["FLUSHDB"], ["SELECT", "1"], ["FLUSHDB"]],
@@ -466,6 +467,10 @@ class WebSessionStackTest(unittest.TestCase):
         expected_issuer = f"http://127.0.0.1:{kc_port}/realms/{realm_name}"
         self.assertEqual(
             stack_env.backend["DEMO_APP__DATABASE__URL"],
+            f"postgres://demo_app_app:app@127.0.0.1:5432/{db_name}",
+        )
+        self.assertEqual(
+            stack_env.migrate_database_url,
             f"postgres://postgres:postgres@127.0.0.1:5432/{db_name}",
         )
         self.assertEqual(
