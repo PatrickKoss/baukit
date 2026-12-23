@@ -16,7 +16,7 @@ assert.ok(
   'worker artifact must start with the @generated marker so formatters skip its copies',
 );
 
-const workerGlobal = vm.createContext({ URL });
+const workerGlobal = vm.createContext({ URL, setTimeout, clearTimeout });
 
 assert.equal('window' in workerGlobal, false);
 assert.equal('document' in workerGlobal, false);

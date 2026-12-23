@@ -43,9 +43,9 @@ export interface FetchListenerOptions<
   /** Gets the failures that the page does not see: a background refresh or a cache write. */
   readonly onRevalidateError?: (error: unknown) => void;
   /**
-   * How long network-first waits before serving a cached copy, or `navigationTimeoutFallback`
-   * for a navigation, in milliseconds. The late response still updates the cache. Defaults to 4,000; `false` waits for
-   * the network.
+   * How long network-first waits before serving a cached copy, or `navigationTimeoutFallback` for a
+   * navigation, in milliseconds. The late response still updates the cache. Defaults to 4,000;
+   * `false` waits for the network.
    */
   readonly networkTimeoutMs?: number | false;
 }
@@ -139,25 +139,24 @@ async function networkFirst<TResponse>(
   reportError: ReportError,
 ): Promise<TResponse> {
   const network = cache.fetchAndStore();
-  let first: TResponse | typeof NETWORK_TIMEOUT;
   try {
-    first = await raceTimeout(network, timeoutMs);
+    const first = await raceTimeout(network, timeoutMs);
+    if (first !== NETWORK_TIMEOUT) {
+      return first;
+    }
+    const copy = await cache.entryAfterTimeout();
+    if (copy === undefined) {
+      return await network;
+    }
+    network.catch(reportError);
+    return copy;
   } catch (error) {
     const copy = await cache.entryAfterFailure();
-    if (copy !== undefined) {
-      return copy;
+    if (copy === undefined) {
+      throw error;
     }
-    throw error;
+    return copy;
   }
-  if (first !== NETWORK_TIMEOUT) {
-    return first;
-  }
-  const copy = await cache.entryAfterTimeout();
-  if (copy === undefined) {
-    return network;
-  }
-  network.catch(reportError);
-  return copy;
 }
 
 async function staleWhileRevalidate<TResponse>(

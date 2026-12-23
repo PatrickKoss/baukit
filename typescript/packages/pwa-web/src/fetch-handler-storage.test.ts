@@ -183,6 +183,33 @@ describe('storedPaths', () => {
     await expect(open(request)).resolves.toBe('late');
   });
 
+  it('keeps the served copy and reports the late request when that fails', async () => {
+    vi.useFakeTimers();
+    const request = { url: `${APP_ORIGIN}${RUNTIME_CONFIG}` };
+    const onRevalidateError = vi.fn();
+    const { network, open } = worker(
+      { ...options, onRevalidateError },
+      { [request.url]: 'stored' },
+    );
+    const failure = new Error('connection lost');
+    let fail: (error: Error) => void = () => undefined;
+    network.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+
+    const body = open(request);
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(body).resolves.toBe('stored');
+    fail(failure);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onRevalidateError).toHaveBeenCalledWith(failure);
+
+    network.mockRejectedValue(new Error('offline'));
+    await expect(open(request)).resolves.toBe('stored');
+  });
+
   it('keeps a private answer when the path is listed', async () => {
     const { keys, network, open } = worker(options);
     network.mockResolvedValue(answer('network', cacheControl('private')));
@@ -366,6 +393,28 @@ describe('a page on a slow network', () => {
     ],
   ])('gets %s', async (_name, options, stored, expected) => {
     await expect(openSlowly(options, stored)).resolves.toBe(expected);
+  });
+
+  it.each([
+    ['there is no page for a timeout', {}],
+    ['the page for a timeout is not stored', { navigationTimeoutFallback: SHELL }],
+  ])('gets navigationFallback when the network fails late and %s', async (_name, options) => {
+    vi.useFakeTimers();
+    const { network, open } = worker(
+      { navigationFallback: OFFLINE, networkTimeoutMs: 100, ...options },
+      { [OFFLINE]: 'offline page' },
+    );
+    network.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        setTimeout(() => {
+          reject(new Error('connection lost'));
+        }, 30_000);
+      }),
+    );
+    const body = open(page('/plans'));
+    const seen = expect(body).resolves.toBe('offline page');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await seen;
   });
 
   it('gets navigationFallback when the network fails, not the page for a timeout', async () => {
