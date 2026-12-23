@@ -240,7 +240,28 @@ describe('web build sign-in', () => {
     const authorization = new URL(browser.navigations[0] ?? '');
     expect(authorization.searchParams.get('state')).toMatch(state);
   });
-{% if not context.auth_oidc %}
+{% if context.auth_oidc %}
+  it('takes the answer of the provider out of the address before the app loads', async () => {
+    const browser = installBrowser();
+    await webClient().signIn();
+    const state = new URL(browser.navigations[0] ?? '').searchParams.get('state') ?? '';
+    browser.href = `${ORIGIN}/?code=web-code&state=${state}`;
+
+    const { client, address } = webModule(() => {
+      jest.requireActual('./sign-in/take-web-answer');
+      const afterStart = browser.href;
+      return {
+        address: afterStart,
+        client: jest.requireActual<typeof import('./auth')>('./auth').authClient,
+      };
+    });
+
+    expect(address).toBe(`${ORIGIN}/`);
+    expect(client.hasCallback?.()).toBe(true);
+    await expect(client.initialize()).resolves.toMatchObject({ subject: 'web-user' });
+    expect(browser.href).toBe(`${ORIGIN}/`);
+  });
+{% endif %}{% if not context.auth_oidc %}
   it('hands production web builds to the {{ "Clerk" if context.auth_clerk else "WorkOS" }} browser SDK instead of a token cache', async () => {
     const browser = installBrowser();
     const adapter = webModule(
