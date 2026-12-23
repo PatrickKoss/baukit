@@ -6,6 +6,20 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
 
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_index
+        WHERE indexrelid = to_regclass('erasure_operations_subject_key_idx')
+          AND indrelid = 'erasure_operations'::regclass
+          AND indisvalid
+    ) THEN
+        RAISE EXCEPTION 'the unique index erasure_operations_subject_key_idx is missing or invalid'
+            USING HINT = 'Run DROP INDEX CONCURRENTLY IF EXISTS erasure_operations_subject_key_idx, then 0008_erasure_subject_key_index.sql again, then this migration.';
+    END IF;
+END
+$$;
+
 -- The unique index of 0008_erasure_subject_key_index.sql keeps a key unique for its subject, and no
 -- reader needs a key to be unique across subjects.
 -- squawk-ignore ban-drop-constraint

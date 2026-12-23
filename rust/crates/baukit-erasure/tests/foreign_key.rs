@@ -6,7 +6,8 @@ use std::{error::Error, time::Duration};
 use baukit_audit::NoAuditEvents;
 use baukit_erasure::{
     ErasureAudit, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService, ErasureStore,
-    IdentityRetention, NoAccountDeleter, ProductErasure, test_support::started_memory_store,
+    IdentityRetention, NoAccountDeleter, POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL,
+    POSTGRES_SUBJECT_KEYS_MIGRATION_SQL, ProductErasure, test_support::started_memory_store,
 };
 use baukit_jobs::MemoryJobStore;
 
@@ -124,4 +125,59 @@ async fn an_erasure_does_not_wait_for_another_account_with_its_key_in_postgres()
 -> Result<(), Box<dyn Error>> {
     let (_container, _pool, store) = postgres_database::database().await?;
     check_an_erasure_does_not_wait_for_another_account(store).await
+}
+
+async fn has_global_key(pool: &sqlx::PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM pg_constraint WHERE conname = 'erasure_operations_key_hash_key'
+         AND conrelid = 'erasure_operations'::regclass)",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn the_global_key_stays_until_the_index_of_the_subject_is_valid() -> Result<(), Box<dyn Error>>
+{
+    let (_container, pool, _store) = postgres_database::database().await?;
+    sqlx::raw_sql(
+        "ALTER TABLE erasure_operations
+             ADD CONSTRAINT erasure_operations_key_hash_key UNIQUE (key_hash);
+         UPDATE pg_index SET indisvalid = false
+             WHERE indexrelid = 'erasure_operations_subject_key_idx'::regclass;",
+    )
+    .execute(&pool)
+    .await?;
+
+    sqlx::raw_sql(POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+    let refused = sqlx::raw_sql(POSTGRES_SUBJECT_KEYS_MIGRATION_SQL)
+        .execute(&pool)
+        .await;
+    assert!(refused.is_err());
+    assert!(has_global_key(&pool).await?);
+
+    sqlx::raw_sql("DROP INDEX CONCURRENTLY erasure_operations_subject_key_idx")
+        .execute(&pool)
+        .await?;
+    assert!(
+        sqlx::raw_sql(POSTGRES_SUBJECT_KEYS_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert!(has_global_key(&pool).await?);
+
+    sqlx::raw_sql(POSTGRES_SUBJECT_KEY_INDEX_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+    for _ in 0..2 {
+        sqlx::raw_sql(POSTGRES_SUBJECT_KEYS_MIGRATION_SQL)
+            .execute(&pool)
+            .await?;
+        assert!(!has_global_key(&pool).await?);
+    }
+    Ok(())
 }
