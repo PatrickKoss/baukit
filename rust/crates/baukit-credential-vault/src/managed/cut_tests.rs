@@ -140,20 +140,32 @@ async fn a_start_and_a_pass_end_after_a_cut() {
     assert!(report.changes.is_empty());
 }
 
+/// Stands for the 30 seconds after which PostgreSQL ends the step and unlocks the ring. That is
+/// before the default limits of the client.
+async fn end_idle_transactions(database: &PgPool) -> Vec<bool> {
+    sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE datname = current_database() AND state = 'idle in transaction'",
+    )
+    .fetch_all(database)
+    .await
+    .expect("end the sessions")
+}
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_hook_ends_after_a_cut_and_its_change_is_made_once() {
     let (server, _link, _pool, rotation) = rotation(true).await;
     start(&rotation).await.expect_err("no answer in the hook");
+    let database = PgPool::connect(server.connection_url())
+        .await
+        .expect("connect");
+    assert_eq!(end_idle_transactions(&database).await, [true]);
 
     start(&rotation).await.expect("the next start works");
 
     let versions: Vec<i32> = sqlx::query_scalar("SELECT version FROM baukit_data_keys")
-        .fetch_all(
-            &PgPool::connect(server.connection_url())
-                .await
-                .expect("connect"),
-        )
+        .fetch_all(&database)
         .await
         .expect("versions");
     assert_eq!(versions, [1]);
