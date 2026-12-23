@@ -16,7 +16,12 @@ import {
   type TransactionalStorageStore,
   normalizeStorageError,
 } from '@baukit/data-contracts';
-import { Dexie, type DexieOptions, type Table } from 'dexie';
+import {
+  Dexie,
+  type DexieOptions,
+  type Table,
+  type Transaction as DexieDatabaseTransaction,
+} from 'dexie';
 
 interface KeyValueRow {
   readonly key: string;
@@ -62,9 +67,39 @@ function assertOpen(lifecycle: Lifecycle): void {
   }
 }
 
-async function write<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
+/** Runs one table operation of a store. */
+type RunOperation = <TResult>(operation: () => PromiseLike<TResult>) => PromiseLike<TResult>;
+
+/**
+ * Starts the operation outside Dexie's promise zone. Code that awaited a call of a transaction can
+ * still be in that transaction's zone, where an unbound table would join it. A table bound to a
+ * transaction stays in it.
+ */
+function outsideZone<TResult>(operation: () => PromiseLike<TResult>): PromiseLike<TResult> {
+  return Dexie.ignoreTransaction(operation);
+}
+
+async function insideTransaction<TResult>(operation: () => PromiseLike<TResult>): Promise<TResult> {
   try {
-    return await operation();
+    return await outsideZone(operation);
+  } catch (cause) {
+    if (cause instanceof Dexie.TransactionInactiveError) {
+      throw new StorageError(
+        'storage_closed',
+        'IndexedDB refused the call because the transaction was not active. Call the context only from its own callback, and await nothing but calls of the context there.',
+        { cause },
+      );
+    }
+    throw cause;
+  }
+}
+
+async function write<TResult>(
+  run: RunOperation,
+  operation: () => PromiseLike<TResult>,
+): Promise<TResult> {
+  try {
+    return await run(operation);
   } catch (cause) {
     throw normalizeStorageError(cause);
   }
@@ -75,29 +110,30 @@ export class DexieKeyValueStore implements KeyValueStore {
   public constructor(
     private readonly table: Table<KeyValueRow, string>,
     private readonly assertAvailable: () => void,
+    private readonly run: RunOperation = outsideZone,
   ) {}
 
   public async get(key: string): Promise<JsonValue | undefined> {
     this.assertAvailable();
-    const row = await this.table.get(key);
+    const row = await this.run(() => this.table.get(key));
     return row === undefined ? undefined : parseJson(row.payload, 'key/value');
   }
 
   public async set(key: string, value: JsonValue): Promise<void> {
     this.assertAvailable();
-    await write(() =>
+    await write(this.run, () =>
       this.table.put({ key, payload: serialize(value, 'Value') }).then(() => undefined),
     );
   }
 
   public async delete(key: string): Promise<void> {
     this.assertAvailable();
-    await write(() => this.table.delete(key));
+    await write(this.run, () => this.table.delete(key));
   }
 
   public async clear(): Promise<void> {
     this.assertAvailable();
-    await write(() => this.table.clear());
+    await write(this.run, () => this.table.clear());
   }
 
   public async clearPrefix(prefix: string): Promise<void> {
@@ -106,7 +142,7 @@ export class DexieKeyValueStore implements KeyValueStore {
     const keys = this.table.where('key');
     const range =
       upper === undefined ? keys.aboveOrEqual(prefix) : keys.between(prefix, upper, true, false);
-    await write(() => range.delete().then(() => undefined));
+    await write(this.run, () => range.delete().then(() => undefined));
   }
 }
 
@@ -128,6 +164,7 @@ export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> 
   public constructor(
     private readonly table: Table<RecordRow, string>,
     private readonly assertAvailable: () => void,
+    private readonly run: RunOperation = outsideZone,
   ) {}
 
   public async put(record: T): Promise<void> {
@@ -135,20 +172,20 @@ export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> 
     if (record.id.length === 0) {
       throw new TypeError('Record id must not be empty.');
     }
-    await write(() =>
+    await write(this.run, () =>
       this.table.put({ id: record.id, payload: serialize(record, 'Record') }).then(() => undefined),
     );
   }
 
   public async get(id: string): Promise<T | undefined> {
     this.assertAvailable();
-    const row = await this.table.get(id);
+    const row = await this.run(() => this.table.get(id));
     return row === undefined ? undefined : (parseRecord(row.payload) as T);
   }
 
   public async delete(id: string): Promise<void> {
     this.assertAvailable();
-    await write(() => this.table.delete(id));
+    await write(this.run, () => this.table.delete(id));
   }
 
   public async list(options: PageOptions = {}): Promise<Page<T>> {
@@ -157,7 +194,7 @@ export class DexieRecordStore<T extends StoredRecord> implements RecordStore<T> 
     const afterId = decodeCursor(options.cursor);
     const collection =
       afterId === undefined ? this.table.orderBy('id') : this.table.where('id').above(afterId);
-    const rows = await collection.limit(limit + 1).toArray();
+    const rows = await this.run(() => collection.limit(limit + 1).toArray());
     const hasNext = rows.length > limit;
     const pageRows = rows.slice(0, limit);
     const last = pageRows.at(-1);
@@ -173,18 +210,19 @@ export class DexieSchemaMetadataStore implements SchemaMetadataStore {
   public constructor(
     private readonly table: Table<SchemaRow, string>,
     private readonly assertAvailable: () => void,
+    private readonly run: RunOperation = outsideZone,
   ) {}
 
   public async getSchemaMeta(): Promise<SchemaMeta | undefined> {
     this.assertAvailable();
-    const row = await this.table.get('schema');
+    const row = await this.run(() => this.table.get('schema'));
     return row === undefined ? undefined : { name: row.name, version: row.version };
   }
 
   public async setSchemaMeta(metadata: SchemaMeta): Promise<void> {
     this.assertAvailable();
     validateSchemaMeta(metadata);
-    await write(() =>
+    await write(this.run, () =>
       this.table
         .put({ key: 'schema', name: metadata.name, version: metadata.version })
         .then(() => undefined),
@@ -198,15 +236,27 @@ class DexieTransaction<T extends StoredRecord> implements ReentrantStorageTransa
   public readonly schemaMetadata: DexieSchemaMetadataStore;
   private active = true;
 
-  public constructor(database: BaukitDexieDatabase) {
+  public constructor(transaction: DexieDatabaseTransaction) {
     const assertActive = (): void => {
       if (!this.active) {
         throw new StorageError('storage_closed', 'The transaction context is no longer active.');
       }
     };
-    this.keyValues = new DexieKeyValueStore(database.keyValues, assertActive);
-    this.records = new DexieRecordStore<T>(database.records, assertActive);
-    this.schemaMetadata = new DexieSchemaMetadataStore(database.schemaMetadata, assertActive);
+    this.keyValues = new DexieKeyValueStore(
+      transaction.table<KeyValueRow, string>('keyValues'),
+      assertActive,
+      insideTransaction,
+    );
+    this.records = new DexieRecordStore<T>(
+      transaction.table<RecordRow, string>('records'),
+      assertActive,
+      insideTransaction,
+    );
+    this.schemaMetadata = new DexieSchemaMetadataStore(
+      transaction.table<SchemaRow, string>('schemaMetadata'),
+      assertActive,
+      insideTransaction,
+    );
   }
 
   public async withTransaction<TResult>(
@@ -284,21 +334,23 @@ export class DexieStore<T extends StoredRecord> implements TransactionalStorageS
     });
     await previous;
 
-    let transaction: DexieTransaction<T> | undefined;
     try {
       assertOpen(this.lifecycle);
       return await this.database.transaction(
         'rw!',
         [this.database.keyValues, this.database.records, this.database.schemaMetadata],
-        async () => {
-          transaction = new DexieTransaction<T>(this.database);
-          return operation(transaction);
+        async (transaction) => {
+          const context = new DexieTransaction<T>(transaction);
+          try {
+            return await operation(context);
+          } finally {
+            context.finish();
+          }
         },
       );
     } catch (cause) {
       throw normalizeStorageError(cause);
     } finally {
-      transaction?.finish();
       release();
     }
   }

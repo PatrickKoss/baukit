@@ -3,7 +3,9 @@ import {
   assertDeep,
   expectReject,
   errorCode,
+  hold,
   RECORDS,
+  TRANSACTION_HOLD_MS,
   type Case,
   type CaseContext,
 } from './harness';
@@ -242,6 +244,29 @@ export const transactionCases: readonly Case[] = [
       );
       assert(errorCode(cause) === 'storage_closed', 'ended context error code mismatch');
       assert((await store.records.get('b')) === undefined, 'write after the transaction stored');
+    },
+  },
+  {
+    name: 'write from outside the callback rolls back with its transaction',
+    run: async ({ makeStore }: CaseContext): Promise<void> => {
+      const store = await makeStore();
+      let opened: (put: () => Promise<void>) => void = () => undefined;
+      const context = new Promise<() => Promise<void>>((resolve) => {
+        opened = resolve;
+      });
+      const transaction = expectReject(
+        store.withTransaction(async ({ records }) => {
+          await records.put(RECORDS.first);
+          opened(() => records.put(RECORDS.second));
+          await hold(TRANSACTION_HOLD_MS);
+          throw new Error('deliberate rollback');
+        }),
+        'transaction with a write from outside',
+      );
+      const putFromOutside = await context;
+      await putFromOutside();
+      await transaction;
+      assertDeep((await store.records.list()).items, [], 'a write from outside was stored');
     },
   },
 ];

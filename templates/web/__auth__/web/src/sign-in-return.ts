@@ -3,7 +3,7 @@ import { createSignInReturn } from '@baukit/navigation';
 
 import type { AuthSession } from './auth-session';
 import { PRODUCT_NAME } from './product';
-import { parseSignInReturn, type AppRoute } from './routes';
+import { parseSignInReturn } from './routes';
 
 const START_PAGE = '/';
 
@@ -30,13 +30,11 @@ function useLeftPage(session: AuthSession): () => string | undefined {
   return () => left.current;
 }
 
-interface ReturningSession extends Omit<AuthSession, 'signIn'> {
-  /** Returns to the current page after the sign-in, or to the given one. */
-  readonly signIn: (returnTo?: AppRoute) => Promise<void>;
-}
-
-/** Opens the page of a sign-in again, because the provider always sends the browser to the start page. */
-export function useSignInReturn(session: AuthSession, refreshSearch: () => void): ReturningSession {
+/**
+ * Opens the page of a sign-in again, because the provider always sends the browser to the start page.
+ * That is the page on which the sign-in began, or its `returnTo`.
+ */
+export function useSignInReturn(session: AuthSession, refreshSearch: () => void): AuthSession {
   const { authenticated, finishingSignIn } = session;
   const leftPage = useLeftPage(session);
   const cameFromProvider = useRef(finishingSignIn);
@@ -50,10 +48,10 @@ export function useSignInReturn(session: AuthSession, refreshSearch: () => void)
   }, [authenticated, finishingSignIn, refreshSearch]);
   return {
     ...session,
-    signIn: (returnTo) => {
+    signIn: (options = {}) => {
       const page = currentPage();
-      signInReturn.remember(returnTo ?? (page === leftPage() ? null : page));
-      return session.signIn();
+      signInReturn.remember(options.returnTo ?? (page === leftPage() ? null : page));
+      return session.signIn(options);
     },
   };
 }

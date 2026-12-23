@@ -1,4 +1,4 @@
-use crate::{JobFailureReason, JobStatus, NewJob, StoreError};
+use crate::{JobFailureReason, JobStatus, NewJob, StoreError, recurring::LONGEST_SLOT_IDENTIFIER};
 
 use super::{
     MAX_CONCURRENCY_KEY_LENGTH, MAX_DEDUPE_KEY_LENGTH, MAX_ERROR_LENGTH,
@@ -45,6 +45,14 @@ pub(super) fn validate_job_types(job_types: &[&str]) -> Result<(), StoreError> {
 
 pub(super) fn validate_worker_id(worker_id: &str) -> Result<(), StoreError> {
     validate_text("worker_id", worker_id, MAX_WORKER_ID_LENGTH)
+}
+
+pub(crate) fn validate_slot_key_prefix(prefix: &str) -> Result<(), StoreError> {
+    validate_text(
+        "recurring key prefix",
+        prefix,
+        MAX_IDEMPOTENCY_KEY_LENGTH - LONGEST_SLOT_IDENTIFIER,
+    )
 }
 
 pub(super) fn validate_text(name: &str, value: &str, max: usize) -> Result<(), StoreError> {

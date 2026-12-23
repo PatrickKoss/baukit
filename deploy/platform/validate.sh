@@ -49,7 +49,7 @@ ensure_kubernetes_definitions() {
     mkdir -p "$cache_dir"
     local download
     download=$(mktemp "$kubernetes_definitions.download.XXXXXX")
-    if ! curl -fsSL --retry 3 -o "$download" "$kubernetes_definitions_url"; then
+    if ! curl -fsSL --retry 3 --retry-all-errors -o "$download" "$kubernetes_definitions_url"; then
       rm -f -- "$download"
       printf 'ERROR: kubernetes-json-schema definitions are not cached and could not be fetched\n' >&2
       return 1

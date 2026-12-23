@@ -40,8 +40,8 @@
     "./tsconfig/strict.json": "./tsconfig/strict.json"
   },
   "bin": {
-    "baukit-format": "./baukit-format.js",
-    "baukit-lint-audit": "./lint-audit.js"
+    "baukit-format": "baukit-format.js",
+    "baukit-lint-audit": "lint-audit.js"
   },
   "files": [
     "*.js",

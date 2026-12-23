@@ -2,7 +2,6 @@ import {
   startTransition,
   useEffect,
   useState,
-  type ComponentType,
   type PropsWithChildren,
   type ReactElement,
 } from 'react';
@@ -12,31 +11,22 @@ import { Slot } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import type { ProductAuth } from './auth';
-import { PRODUCT_NAME } from './product';
 
 type Session = Pick<ProductAuth, 'accessToken' | 'ready' | 'subject'>;
 
-interface FreshApp {
-  readonly RootLayout: ComponentType;
-  readonly nativeIntent: typeof import('../app/+native-intent');
-}
-
-const mockShared = {
-  react: jest.requireActual<typeof import('react')>('react'),
-  jsx: jest.requireActual<typeof import('react/jsx-runtime')>('react/jsx-runtime'),
-  native: jest.requireActual<typeof import('react-native')>('react-native'),
-  router: jest.requireActual<typeof import('expo-router')>('expo-router'),
-};
+let mockOpenedLink: object = {};
 const mockLinkListeners = new Set<(event: { url: string }) => void>();
 let mockSetSession: (session: Session) => void = () => undefined;
 
-function mockUseAuth(): Session {
-  const [session, setSession] = useState<Session>({ ready: false });
-  useEffect(() => {
-    mockSetSession = setSession;
-  }, []);
-  return session;
-}
+const mockAuth = {
+  useSession(): Session {
+    const [session, setSession] = useState<Session>({ ready: false });
+    useEffect(() => {
+      mockSetSession = setSession;
+    }, []);
+    return session;
+  },
+};
 
 jest.mock('expo-linking', () => ({
   ...jest.requireActual<typeof import('expo-linking')>('expo-linking'),
@@ -48,9 +38,13 @@ jest.mock('expo-linking', () => ({
     return { remove: () => mockLinkListeners.delete(listener) };
   },
 }));
+jest.mock(
+  './opened-link',
+  () => new Proxy({}, { get: (_target, name): unknown => Reflect.get(mockOpenedLink, name) }),
+);
 jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
-  useAuth: mockUseAuth,
+  useAuth: () => mockAuth.useSession(),
 }));
 jest.mock('./api', () => ({
   currentUser: () => new Promise(() => undefined),
@@ -68,6 +62,10 @@ jest.mock('./theme', () => {
   return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 
+import RootLayout from '../app/_layout';
+import * as nativeIntent from '../app/+native-intent';
+import { PRODUCT_NAME } from './product';
+
 const ADA: Session = { ready: true, accessToken: 'token-of-ada', subject: 'ada' };
 const BOB: Session = { ready: true, accessToken: 'token-of-bob', subject: 'bob' };
 const SIGNED_OUT: Session = { ready: true };
@@ -78,21 +76,13 @@ const AT_ONCE_MS = 20;
 const LATE_MS = 400;
 const STEP_MS = 10;
 
-/** Loads the app as a new process does, with nothing left of an earlier link. */
-function startProcess(): FreshApp {
-  let app: FreshApp | undefined;
+/** Loads the memory of the opened links as a new process does, with nothing left of an earlier link. */
+function startProcess(): void {
+  const native = jest.requireActual<typeof import('react-native')>('react-native');
   jest.isolateModules(() => {
-    jest.doMock('react', () => mockShared.react);
-    jest.doMock('react/jsx-runtime', () => mockShared.jsx);
-    jest.doMock('react-native', () => mockShared.native);
-    jest.doMock('expo-router', () => mockShared.router);
-    app = {
-      RootLayout: jest.requireActual<typeof import('../app/_layout')>('../app/_layout').default,
-      nativeIntent: jest.requireActual<FreshApp['nativeIntent']>('../app/+native-intent'),
-    };
+    jest.doMock('react-native', () => native);
+    mockOpenedLink = jest.requireActual<typeof import('./opened-link')>('./opened-link');
   });
-  if (app === undefined) throw new Error('the app did not load');
-  return app;
 }
 
 async function pass(milliseconds: number): Promise<void> {
@@ -107,12 +97,20 @@ function showing(text: string) {
   return (): ReactElement => <Text>{text}</Text>;
 }
 
+const app = {
+  _layout: RootLayout,
+  '+native-intent': nativeIntent,
+  '(auth)/_layout': Slot,
+  '(auth)/sign-in': showing('Sign-in screen'),
+  '(tabs)/_layout': Slot,
+  '(tabs)/index': showing('Start screen'),
+  '(tabs)/profile': showing('Profile screen'),
+  '(tabs)/settings': showing('Settings screen'),
+  '(tabs)/workspace/privacy': showing('Privacy screen'),
+};
+
 /** Opens the activity, also anew in the same process. Android then reports a used link again. */
-async function openActivity(
-  { RootLayout, nativeIntent }: FreshApp,
-  answerMs = AT_ONCE_MS,
-  link: string | null = PRIVACY_LINK,
-) {
+async function openActivity(answerMs = AT_ONCE_MS, link: string | null = PRIVACY_LINK) {
   jest.spyOn(Linking, 'getInitialURL').mockImplementation(
     () =>
       new Promise((resolve) => {
@@ -121,20 +119,7 @@ async function openActivity(
         }, answerMs);
       }),
   );
-  const view = await renderRouter(
-    {
-      _layout: RootLayout,
-      '+native-intent': nativeIntent,
-      '(auth)/_layout': Slot,
-      '(auth)/sign-in': showing('Sign-in screen'),
-      '(tabs)/_layout': Slot,
-      '(tabs)/index': showing('Start screen'),
-      '(tabs)/profile': showing('Profile screen'),
-      '(tabs)/settings': showing('Settings screen'),
-      '(tabs)/workspace/privacy': showing('Privacy screen'),
-    },
-    { initialUrl: null },
-  );
+  const view = await renderRouter(app, { initialUrl: null });
   await pass(200);
   return view;
 }
@@ -162,6 +147,7 @@ async function tapLink(link: string): Promise<void> {
 
 beforeEach(() => {
   jest.replaceProperty(Platform, 'OS', 'android');
+  startProcess();
 });
 
 afterEach(() => {
@@ -169,8 +155,7 @@ afterEach(() => {
 });
 
 it('opens the link for the first account of a new process', async () => {
-  const app = startProcess();
-  await openActivity(app);
+  await openActivity();
   await setSession(ADA);
   await pass(LATE_MS);
   expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
@@ -184,14 +169,13 @@ describe.each([
     ['at once', AT_ONCE_MS],
     ['late', LATE_MS],
   ])('keeps the link closed that Android reports again %s', async (_when, answerMs) => {
-    const app = startProcess();
-    const first = await openActivity(app);
+    const first = await openActivity();
     await setSession(ADA);
     expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
     await setNext(BOB);
     await first.unmount();
 
-    await openActivity(app, answerMs);
+    await openActivity(answerMs);
     await setSession(BOB);
     await pass(LATE_MS);
     expect(screen.getByText('Start screen')).toBeOnTheScreen();
@@ -205,37 +189,34 @@ describe('a start link and a link that the running app received', () => {
     ['the later link at once', SETTINGS_LINK, AT_ONCE_MS],
     ['the later link late', SETTINGS_LINK, LATE_MS],
   ])('stay closed for the next account when Android reports %s', async (_name, link, answerMs) => {
-    const app = startProcess();
-    const first = await openActivity(app);
+    const first = await openActivity();
     await setSession(ADA);
     await tapLink(SETTINGS_LINK);
     expect(screen.getByText('Settings screen')).toBeOnTheScreen();
     await setSession(SIGNED_OUT);
     await first.unmount();
 
-    await openActivity(app, answerMs, link);
+    await openActivity(answerMs, link);
     await setSession(BOB);
     await pass(LATE_MS);
     expect(screen.getByText('Start screen')).toBeOnTheScreen();
   });
 
   it('leave the start link closed when the next account opened another one', async () => {
-    const app = startProcess();
-    const first = await openActivity(app);
+    const first = await openActivity();
     await setSession(ADA);
     await setSession(SIGNED_OUT);
     await setSession(BOB);
     await tapLink(SETTINGS_LINK);
     await first.unmount();
 
-    await openActivity(app);
+    await openActivity();
     await setSession(BOB);
     expect(screen.getByText('Start screen')).toBeOnTheScreen();
   });
 
   it('open again when the user taps them again', async () => {
-    const app = startProcess();
-    const first = await openActivity(app);
+    const first = await openActivity();
     await setSession(ADA);
     await tapLink(SETTINGS_LINK);
     await tapLink(PRIVACY_LINK);
@@ -244,7 +225,7 @@ describe('a start link and a link that the running app received', () => {
     await setSession(SIGNED_OUT);
     await tapLink(PRIVACY_LINK);
     await first.unmount();
-    await openActivity(app);
+    await openActivity();
     await setSession(BOB);
     expect(screen.getByText('Privacy screen')).toBeOnTheScreen();
   });
@@ -259,13 +240,12 @@ describe('a start link and a link that the running app received', () => {
   ])(
     'open only the newer one when Android reports %s before the sign-in',
     async (_name, link, answerMs) => {
-      const app = startProcess();
-      const first = await openActivity(app);
+      const first = await openActivity();
       await setSession(SIGNED_OUT);
       await tapLink(SETTINGS_LINK);
       await first.unmount();
 
-      const second = await openActivity(app, answerMs, link);
+      const second = await openActivity(answerMs, link);
       await setSession(SIGNED_OUT);
       await pass(LATE_MS);
       await setSession(ADA);
@@ -274,7 +254,7 @@ describe('a start link and a link that the running app received', () => {
       await second.unmount();
 
       for (const used of [PRIVACY_LINK, SETTINGS_LINK]) {
-        const next = await openActivity(app, answerMs, used);
+        const next = await openActivity(answerMs, used);
         await setSession(BOB);
         await pass(LATE_MS);
         expect(screen.getByText('Start screen')).toBeOnTheScreen();
@@ -285,20 +265,18 @@ describe('a start link and a link that the running app received', () => {
   );
 
   it('give way to a new start link', async () => {
-    const app = startProcess();
-    const first = await openActivity(app);
+    const first = await openActivity();
     await setSession(SIGNED_OUT);
     await tapLink(SETTINGS_LINK);
     await first.unmount();
 
-    await openActivity(app, AT_ONCE_MS, PROFILE_LINK);
+    await openActivity(AT_ONCE_MS, PROFILE_LINK);
     await setSession(ADA);
     expect(screen.getByText('Profile screen')).toBeOnTheScreen();
   });
 
   it('open only the newer one after the sign-in', async () => {
-    const app = startProcess();
-    const first = await openActivity(app);
+    const first = await openActivity();
     await setSession(SIGNED_OUT);
     await tapLink(SETTINGS_LINK);
     await setSession(ADA);
@@ -306,7 +284,7 @@ describe('a start link and a link that the running app received', () => {
     await setSession(SIGNED_OUT);
     await first.unmount();
 
-    await openActivity(app);
+    await openActivity();
     await setSession(BOB);
     expect(screen.getByText('Start screen')).toBeOnTheScreen();
   });

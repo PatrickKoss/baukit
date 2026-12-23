@@ -19,9 +19,11 @@ import {
   appearanceStateDecoration,
   safeAuthErrorMessage,
   scheduleTokenRenewal,
+  type AuthorizationFailureReason,
   type ErasedProfile,
   type OidcSession,
   type SessionExpiredReason,
+  type SignInOptions,
   type SignOutResult,
 } from '@baukit/auth-native';
 import { createAccountSession } from '@baukit/auth-native/account';
@@ -33,7 +35,13 @@ import type { ThemePreference } from './app-preferences';
 import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
 import { useNextAccount } from './next-account';
 {% if context.auth_oidc and context.pwa and not context.web %}import { apiBaseUrl } from './api-base-url';
-{% endif %}{% if context.auth_oidc %}import { appScheme } from './app-scheme';
+{% endif %}import {
+  refusalReason,
+  useSignInRefusal,
+  type SignInEntry,
+  type SignInRefusal,
+} from './sign-in-refusal';
+{% if context.auth_oidc %}import { appScheme } from './app-scheme';
 import { authStorage } from './auth-storage';
 import { decorateSignInClient } from './sign-in/client-hook';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { browserSignInClient } from './sign-in/browser-client';
@@ -145,6 +153,8 @@ export interface ProductAuth {
   readonly finishingSignIn?: boolean;
   /** True after a sign-in of the web build stopped. The account from before stays signed in. */
   readonly signInStopped?: boolean;
+  /** Why the provider refused the last sign-in, until the next one starts. */
+  readonly signInRefusal?: SignInRefusal | undefined;
   readonly error?: string;
   readonly announcement?: string;
   readonly sessionExpired: boolean;
@@ -154,8 +164,14 @@ export interface ProductAuth {
   readonly providerLabel: string;
   /** User and organization read from the access token's claims. */
   readonly session?: SignInSession;
-  /** Passes the app's theme to the login page so it opens in the same mode. */
-  readonly signIn: (appearance?: ThemePreference) => Promise<SignInOutcome | undefined>;
+  /**
+   * Passes the app's theme to the login page so it opens in the same mode. The entry `register`
+   * opens the registration form.
+   */
+  readonly signIn: (
+    appearance?: ThemePreference,
+    entry?: SignInEntry,
+  ) => Promise<SignInOutcome | undefined>;
   /** Resolves `undefined` when the account is still signed in or an earlier call still runs. */
   readonly signOut: () => Promise<SignOutOutcome | undefined>;
   /** True while `signOut` waits for the provider, which can take most of a minute. */
@@ -183,7 +199,7 @@ export function useAuth(): ProductAuth {
 type Notice = Pick<
   ProductAuth,
   'announcement' | 'error' | 'erased' | 'sessionExpiredReason' | 'signInStopped'
->;
+> & { readonly refusedFor?: AuthorizationFailureReason | undefined };
 
 interface ClientSessionState {
   readonly session: OidcSession | undefined;
@@ -194,7 +210,11 @@ interface ClientSessionState {
 }
 
 function withError(cause: unknown): (notice: Notice) => Notice {
-  if (cause instanceof SignInStoppedError) return (notice) => ({ ...notice, signInStopped: true });
+  const refusedFor = refusalReason(cause);
+  if (cause instanceof SignInStoppedError) {
+    return (notice) => ({ ...notice, signInStopped: true, refusedFor });
+  }
+  if (refusedFor !== undefined) return (notice) => ({ ...notice, refusedFor });
   const error = safeAuthErrorMessage(cause);
   return (notice) => ({ ...notice, error });
 }
@@ -217,6 +237,7 @@ function useClientSession(): ClientSessionState {
         setNotice((previous) => ({
           ...previous,
           signInStopped: false,
+          refusedFor: undefined,
           sessionExpiredReason: event.reason,
           erased: event.erased,
           announcement: 'Your session expired. Sign in again to continue.',
@@ -284,15 +305,11 @@ function useAuthState(): ProductAuth {
   const { session, ready, finishingSignIn, notice, setNotice } = useClientSession();
   useTokenRenewal(session, setNotice);
 
-  const signIn = useCallback(
-    async (appearance?: ThemePreference): Promise<SignInOutcome | undefined> => {
+  const startSignIn = useCallback(
+    async (options: SignInOptions): Promise<SignInOutcome | undefined> => {
       setNotice({});
       try {
-        const result = await authClient.signIn(
-          appearance === undefined
-            ? {}
-            : { stateDecoration: appearanceStateDecoration({ mode: appearance }) },
-        );
+        const result = await authClient.signIn(options);
         const announcement = signInFeedback(result);
         if (announcement !== undefined) setNotice((previous) => ({ ...previous, announcement }));
         return result;
@@ -303,6 +320,18 @@ function useAuthState(): ProductAuth {
     },
     [setNotice],
   );
+  const signIn = useCallback(
+    (appearance?: ThemePreference, entry?: SignInEntry) =>
+      startSignIn({
+        ...(appearance === undefined
+          ? {}
+          : { stateDecoration: appearanceStateDecoration({ mode: appearance }) }),
+        ...(entry === undefined ? {} : { entry }),
+      }),
+    [startSignIn],
+  );
+  const { refusedFor, ...shownNotice } = notice;
+  const signInRefusal = useSignInRefusal(refusedFor, authClient, startSignIn);
 
   const subject = session?.subject;
   const {
@@ -314,7 +343,7 @@ function useAuthState(): ProductAuth {
     subject,
     useCallback(() => {
       forgetSignOut();
-      setNotice((previous) => ({ ...previous, signInStopped: false }));
+      setNotice((previous) => ({ ...previous, signInStopped: false, refusedFor: undefined }));
     }, [forgetSignOut, setNotice]),
   );
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
@@ -336,7 +365,8 @@ function useAuthState(): ProductAuth {
     ...(session?.subject === undefined ? {} : { subject: session.subject }),
     ready,
     finishingSignIn,
-    ...notice,
+    ...shownNotice,
+    signInRefusal,
     sessionExpired: notice.sessionExpiredReason !== undefined,
     signIn,
     signOut,

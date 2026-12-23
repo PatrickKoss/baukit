@@ -2,11 +2,22 @@
 
 ## Unreleased
 
+### Fixed
+
+- A sign-in that another tab finishes, for example through the link of a confirmation mail, no longer ends in an error in both tabs. The first tab starts the same sign-in once more and is signed in without a second password. A tab that gets an answer but started no sign-in drops it, and `handleCallback()` resolves `false`. Before, it rejected with `callback_state_mismatch`.
+
 ### Added
 
 - `WorkOsWebClient.takeCallback()` starts the sign-in with the answer of WorkOS and takes it out of the address at once. Call it before a router loads that reads the address then, such as Expo Router. Before, the router wrote `code` and `state` back after the sign-in.
 - `routedSessionEnvironment(redirectUri)` for apps whose router reads the address when it loads, such as Expo Router. Call it before the router loads and pass the result to `BrowserSessionClient`. Before, the router wrote `code` and `state` back into the address after the sign-in.
-- `OidcError.providerError` holds the provider's OAuth `error` code from the callback, such as `access_denied`, when it uses only the RFC 6749 character set. `code` stays `authorization_failed`.
+- `logout({ endIdpSession: 'always' })` opens the sign-out page of the provider also when the backend had no session. `thenLogin` starts another sign-in afterwards, for example `{ entry: 'register' }`. `postLogoutRedirectUri` names the address the provider returns to, by default `redirectUri`.
+- `OidcError.reason` says why the provider refused a sign-in: `already_signed_in`, `access_denied` or `other`. `code` stays `authorization_failed`. `already_signed_in` means that the browser has a session at the provider, so the next plain sign-in goes through without a password.
+
+### Changed
+
+- `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
+- `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.
+- `OidcClient.repeatLogin()` starts a sign-in again after `completeCallback()` rejected with `already_signed_in`. `BrowserSessionClient` calls it on its own.
 
 ## 0.51.4
 

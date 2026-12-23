@@ -18,6 +18,7 @@ import { profileMenu } from './profile-menu';
 import { settingsCopy } from './settings/copy';
 import { SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
+import { SignInRefusalNotice } from './sign-in-choice';
 import { useSignInReturn } from './sign-in-return';
 
 import { PRODUCT_NAME } from './product';
@@ -108,6 +109,7 @@ export function App(): ReactElement {
       <main className="shell">
         <AccountNavigation session={session} onLocationChange={refreshSearch} />
         <SignInError message={session.authError} />
+        <SignInRefusalNotice session={session} />
         <SessionUnavailable session={session} />
         <SettingsPage analytics={analyticsSetting} />
       </main>
@@ -126,7 +128,7 @@ export function App(): ReactElement {
       {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
           signedIn={session.authenticated}
-          onSignIn={() => void session.signIn(DELETE_PROFILE_HREF)}
+          onSignIn={() => void session.signIn({ returnTo: DELETE_PROFILE_HREF })}
           subject={user?.subject}
           profileId={user?.id}
           ready={partition !== undefined}

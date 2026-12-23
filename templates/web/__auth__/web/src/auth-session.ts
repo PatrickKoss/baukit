@@ -6,6 +6,7 @@ import { useAsyncAction } from '@baukit/async/react';
 import {
   OidcError,
   safeAuthErrorMessage,
+  type LoginEntry,
   type SessionExpiredEvent,
   type SessionExpiredReason,
 } from '@baukit/auth-web';
@@ -19,6 +20,7 @@ import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
 import { apiSessionSubject, confirmApiSession, endApiSession } from './api-session';
 import { catalogLanguage, useLanguage } from './localization/language';
+import type { AppRoute } from './routes';
 import { sessionFailure } from './session-failure';
 import { settingsCopy } from './settings/copy';
 import {
@@ -29,6 +31,19 @@ import {
 
 type CachePartition = Extract<LocalDataState, { status: 'ready' }>['partition'];
 import type { SignInSession } from './sign-in/port';
+import {
+  forgetSignInRefusal,
+  keepSignInRefusal,
+  useSignInRefusal,
+  type SignInRefusal,
+} from './sign-in-refusal';
+
+export interface SignInRequest {
+  /** `register` opens the registration form. */
+  readonly entry?: LoginEntry;
+  /** The page to open after the sign-in, instead of the current one. */
+  readonly returnTo?: AppRoute;
+}
 
 export interface AuthSession {
   readonly authenticated: boolean;
@@ -45,7 +60,9 @@ export interface AuthSession {
   readonly localData: AuthenticatedLocalData;
   /** The open local partition, once it belongs to the confirmed user. */
   readonly partition: CachePartition | undefined;
-  readonly signIn: () => Promise<void>;
+  /** Why the provider refused the sign-in, until the next one starts. */
+  readonly signInRefusal: SignInRefusal | undefined;
+  readonly signIn: (request?: SignInRequest) => Promise<void>;
   readonly signOut: () => Promise<void>;
   /** True while `signOut` waits for the server, which can take most of a minute. */
   readonly signingOut: boolean;
@@ -79,7 +96,7 @@ function useSessionEvents(
         if (handled) startSession();
       })
       .catch((cause: unknown) => {
-        setAuthError(signInFailure(cause));
+        if (!keepSignInRefusal(cause)) setAuthError(signInFailure(cause));
       })
       .finally(() => {
         setFinishingSignIn(false);
@@ -251,17 +268,19 @@ function useSignInActions(
   const signOutFailed = state.status === 'failed' && !endedSinceSignOut;
   const actions: Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> = {
     signingOut: state.status === 'running',
-    signIn: async () => {
+    signIn: async ({ entry = 'login' } = {}) => {
       setAuthError(undefined);
+      forgetSignInRefusal();
       reset();
       try {
-        await authClient.signIn();
+        await authClient.signIn({ entry });
       } catch (cause) {
         setAuthError(reportedMessage(cause, 'Could not open sign-in. Try again.'));
       }
     },
     signOut: async () => {
       setAuthError(undefined);
+      forgetSignInRefusal();
       const outcome = await runAsync();
       if (outcome.status === 'failed') {
         setEndedSinceSignOut(false);
@@ -309,6 +328,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   );
   const endSession = useCallback(
     (event: SessionExpiredEvent): void => {
+      if (event.reason !== 'refresh_rejected') forgetSignInRefusal();
       if (event.reason === 'account_changed') {
         forgetSignOut();
         setAuthError(undefined);
@@ -321,6 +341,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     [forgetSignOut, loadNextAccount, markSignedOut],
   );
   const startSession = useCallback((): void => {
+    forgetSignInRefusal();
     setExpired(undefined);
     setHasSession(true);
     loadNextAccount();
@@ -340,6 +361,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
     authenticated,
     sessionExpiredReason,
     finishingSignIn,
+    signInRefusal: useSignInRefusal(),
     authError: authError ?? signOutFailure,
     setAuthError,
     user,

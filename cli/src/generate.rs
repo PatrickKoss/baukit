@@ -291,6 +291,7 @@ fn template_context(
         login_theme: auth_manifest.resolved_login_theme()?.to_owned(),
         mobile_client_id: auth_manifest.resolved_mobile_client_id(&options.name)?,
         mobile_redirect_path: auth_manifest.resolved_mobile_redirect_path()?.to_owned(),
+        open_registration: auth_manifest.resolved_open_registration(options.auth)?,
         port_offset: ports.offset,
         postgres_host_port: ports.postgres,
         api_host_port: ports.api,

@@ -351,6 +351,15 @@ evidence = [
   { file = "scripts/keycloak-browser.sh", text = 'node "$auth_node/scripts/{name}"' },
 ]
 
+[[run]]
+step = "keycloak-browser"
+files = ["typescript/packages/auth-node/scripts/keycloak-second-tab.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "scripts/keycloak-browser.sh", text = "bash scripts/keycloak-second-tab.sh" },
+  { file = "scripts/keycloak-second-tab.sh", text = "node typescript/packages/auth-node/scripts/{name}" },
+]
+
 [[not_run]]
 files = ["agent-skills/tasks/*/solution/**"]
 reason = "part of a reference solution; `scripts/skill_tasks.py verify` runs it in a rendered product when a task changes and before a release"

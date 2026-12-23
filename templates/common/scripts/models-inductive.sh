@@ -37,7 +37,8 @@ install_apalache() {
   [ -f "$jar" ] && return 0
   download="$scratch/apalache"
   mkdir "$download"
-  curl --fail --silent --show-error --location --output "$download/apalache.tgz" "$apalache_url"
+  curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+    --output "$download/apalache.tgz" "$apalache_url"
   actual=$(sha256_of "$download/apalache.tgz")
   if [ "$actual" != "$apalache_sha256" ]; then
     echo "models-inductive: apalache $apalache_version has sha256 $actual, expected $apalache_sha256" >&2
