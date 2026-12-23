@@ -312,6 +312,17 @@ cluster_created=false
 artifacts_collected=false
 started=
 
+# k3d keeps the network when a container outside the cluster is still attached, such as the client of
+# an interrupted suite.
+remove_cluster_network() {
+  local network=k3d-$cluster_name containers container
+  containers=$(docker network inspect "$network" --format '{{range $id, $_ := .Containers}}{{$id}} {{end}}' 2>/dev/null) || return 0
+  for container in $containers; do
+    in_own_session docker network disconnect --force "$network" "$container" >/dev/null || true
+  done
+  in_own_session docker network rm "$network" >/dev/null
+}
+
 cleanup() {
   trap '' HUP INT TERM
   local status=$1 running
@@ -327,12 +338,13 @@ cleanup() {
   if [[ $keep_cluster == true ]]; then
     printf 'Kept cluster %s. KUBECONFIG=%s\n' "$cluster_name" "$kubeconfig"
   else
+    if [[ $local_registry_created == true && -n $local_registry_name ]]; then
+      in_own_session k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+    fi
     if [[ $cluster_created == true ]]; then
       in_own_session bash "$platform_dir/registry-mirrors.sh" detach "k3d-$cluster_name" || true
       in_own_session k3d cluster delete "$cluster_name" >/dev/null || ((status)) || status=1
-    fi
-    if [[ $local_registry_created == true && -n $local_registry_name ]]; then
-      in_own_session k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+      remove_cluster_network || ((status)) || status=1
     fi
     [[ -n $snapshot_container ]] && in_own_session docker rm -f -v "$snapshot_container" >/dev/null 2>&1 || true
     [[ -n $state_dir ]] && rm -rf -- "$state_dir"

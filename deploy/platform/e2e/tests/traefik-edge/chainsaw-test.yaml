@@ -384,7 +384,7 @@ spec:
               clients="$NAMESPACE-client-a $NAMESPACE-client-b"
               trap 'docker rm -f $clients >/dev/null 2>&1 || true' EXIT
               for client in $clients; do
-                docker run -d --name "$client" --network "$network" --entrypoint sleep localhost/baukit-e2e/echo:local 170 >/dev/null
+                docker run -d --rm --name "$client" --network "$network" --entrypoint sleep localhost/baukit-e2e/echo:local 170 >/dev/null
               done
               # Usage: request CLIENT NODE [CURL ARGUMENT]...
               request() {
