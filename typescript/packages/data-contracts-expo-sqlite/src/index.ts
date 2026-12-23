@@ -1,5 +1,6 @@
 import {
   type KeyValueStore,
+  type MaybePromise,
   type OpenScopedPersistenceContext,
   type RecordStore,
   type ReentrantStorageTransaction,
@@ -15,7 +16,6 @@ import {
   type ExpoSqliteDatabase,
   QueuedDatabase,
   type SQLiteFileConnection,
-  TransactionScope,
   fileScope,
 } from './queued-database.js';
 import {
@@ -27,6 +27,7 @@ import {
   type StatementScope,
   write,
 } from './statements.js';
+import { TransactionScope } from './transaction-scope.js';
 
 export type { ExpoSqliteDatabase } from './queued-database.js';
 export { deleteExpoSqliteDatabase, type ExpoSqliteFiles } from './database-files.js';
@@ -87,8 +88,10 @@ class ExpoSqliteTransaction<T extends StoredRecord> implements ReentrantStorageT
     }
   }
 
-  public finish(): void {
-    this.scope.finish();
+  public complete<TResult>(
+    operation: (context: ReentrantStorageTransaction<T>) => MaybePromise<TResult>,
+  ): Promise<TResult> {
+    return this.scope.complete(() => operation(this));
   }
 }
 
@@ -150,17 +153,19 @@ export class ExpoSqliteStore<T extends StoredRecord> implements TransactionalSto
   private async runExclusive<TResult>(
     operation: (context: ReentrantStorageTransaction<T>) => Promise<TResult> | TResult,
   ): Promise<TResult> {
-    let transaction: ExpoSqliteTransaction<T> | undefined;
-    let outcome: { value: TResult } | undefined;
+    let outcome: PromiseSettledResult<TResult> | undefined;
     try {
       await this.queued.database.withExclusiveTransactionAsync(async (connection) => {
-        transaction = new ExpoSqliteTransaction<T>(connection, this.namespace);
-        outcome = { value: await operation(transaction) };
+        const transaction = new ExpoSqliteTransaction<T>(connection, this.namespace);
+        [outcome] = await Promise.allSettled([transaction.complete(operation)]);
+        if (outcome.status === 'rejected') {
+          throw outcome.reason;
+        }
       });
-    } finally {
-      transaction?.finish();
+    } catch (cause) {
+      throw outcome?.status === 'rejected' ? outcome.reason : cause;
     }
-    if (outcome === undefined) {
+    if (outcome?.status !== 'fulfilled') {
       throw new Error('SQLite transaction completed without a callback result.');
     }
     return outcome.value;
