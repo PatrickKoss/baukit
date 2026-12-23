@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `ClerkWebClient.login()` also names the redirect URI for a new account. Before, someone who created an account on the page of Clerk came back to the page they had left instead of the redirect URI.
 - `OidcError` is the class that `@baukit/auth-native` exports too. Before, each package had its own, and in the web build of a mobile app the functions of `@baukit/auth-native` did not know the errors of the browser client. The app then showed `OIDC login failed.` for each of them, renewed a refused session again and again, and did not open the saved profile during an outage.
 - `ClerkWebClient` rejects with an `OidcError`, no longer with the errors of Clerk. `handleCallback()` and `accessToken()` reject with a retryable `refresh_failed` and `login()` with a retryable `authorization_failed` when Clerk cannot be reached or gives no answer within 15 seconds. When Clerk says that the session is over, `accessToken()` resolves `undefined` and emits `refresh_rejected`.
 - `WorkOsWebClient` no longer looks signed out when the page loads while WorkOS cannot be reached. `handleCallback()` and `accessToken()` reject with a retryable `refresh_failed` for a browser that had an account, and `login()` rejects with an `OidcError`. `logout()` rejects with `logout_failed` then, because AuthKit would sign the account in again at the next page load.
