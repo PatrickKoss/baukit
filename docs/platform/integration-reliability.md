@@ -74,15 +74,15 @@ use std::time::Duration;
 use baukit_jobs::JobError;
 
 fn classify_rate_limit(retry_after: Duration) -> JobError {
-    JobError::retryable_after("provider rate limit", retry_after)
+    JobError::retryable_after("provider_rate_limited", retry_after)
 }
 
 fn classify_unavailable() -> JobError {
-    JobError::retryable("provider unavailable")
+    JobError::retryable("provider_unavailable")
 }
 
 fn classify_revoked() -> JobError {
-    JobError::permanent("provider authorization revoked")
+    JobError::permanent("provider_revoked")
 }
 ```
 
@@ -90,7 +90,7 @@ Backoff, `Retry-After` handling, deferrals and the mapping of `EgressError` with
 follow the [resilience contract](./resilience-contract.md#mapping-an-open-circuit-in-a-job-handler).
 The persisted `max_attempts` cap stays authoritative.
 
-Terminal work stays in the existing `failed` lifecycle state. `Job.failure_reason` is `JobFailureReason::Permanent` for a non-retryable handler result and `JobFailureReason::AttemptsExhausted` when retryable work or an expired final lease consumes the cap. `last_error` is bounded diagnostic text, not a machine classification or localized message. Do not introduce `dead_letter` as another state.
+Terminal work stays in the existing `failed` lifecycle state. `Job.failure_reason` is `JobFailureReason::Permanent` for a non-retryable handler result and `JobFailureReason::AttemptsExhausted` when retryable work or an expired final lease consumes the cap. `last_error` is bounded diagnostic text, not a machine classification or localized message. The worker logs one line for each failed attempt, with the message of the `JobError` as `error_code` when it is a snake_case code, see [the jobs guide](../guide/jobs.md#write-the-handler). Return codes, not provider texts. Do not introduce `dead_letter` as another state.
 
 Query pending and failed work in product operations surfaces so retry schedules, attempt counts, last safe diagnostics, and terminal reasons are inspectable. Cancellation, timeout, and lease recovery must not bypass the attempt cap.
 
