@@ -9,6 +9,7 @@ use baukit_credential_vault::{
 };
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::task::TaskTracker;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use super::{
@@ -313,10 +314,13 @@ where
             scope_id,
             claim_id: Uuid::new_v4(),
         };
-        let attempt = tokio::spawn(async move {
-            let _counted = counted;
-            parts.attempt(&claim, seen).await
-        });
+        let attempt = tokio::spawn(
+            async move {
+                let _counted = counted;
+                parts.attempt(&claim, seen).await
+            }
+            .in_current_span(),
+        );
         attempt.await.unwrap_or_else(|error| {
             tracing::error!(%error, "the task of a token renewal ended early");
             Err(RenewalStoreError("the renewal ended early".into()).into())

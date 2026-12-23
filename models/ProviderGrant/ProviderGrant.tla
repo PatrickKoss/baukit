@@ -6,7 +6,7 @@
 \* Mutant: models/ProviderGrant/ProviderGrant.tla: `vault = read[r] \/ ~Versioned` -> `vault # 0`
 \* Mutant: models/ProviderGrant/ProviderGrant.tla: `vault = read[r] \/ ~Versioned` -> `vault <= read[r]`
 \* Mutant: models/ProviderGrant/ProviderGrant.tla: `/\ read[r] # refused` -> `/\ TRUE`
-\* Omits: rust/crates/baukit-integrations/src/token_renewal/store.rs::forget (it deletes the row of a removed connection only when no claim runs, and no token of a removed connection comes back)
+\* Omits: rust/crates/baukit-integrations/src/token_renewal/postgres.rs::forget (it deletes the row of a removed connection only when no claim runs, and no token of a removed connection comes back)
 \* Synced: 753a2109c01918d196349ffa6fe350c1e94de166
 (* The provider accepts a refresh token once. It revokes the whole grant when
    it sees an older one of that grant. A renewal claims the connection, reads
