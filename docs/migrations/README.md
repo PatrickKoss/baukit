@@ -360,6 +360,24 @@ crates and packages your product uses.
     - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
     - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
       a 409 answer.
+42. Platform operators with `components/tenant-database`: the processes of a product get database logins that cannot
+    change tables, and the migrate Job gets one that can. An update of the component alone takes the tables away from
+    the running product, so move each database first. The order is in
+    [Move a database whose logins own the schema](../../deploy/platform/components/tenant-database/README.md#move-a-database-whose-logins-own-the-schema):
+    1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
+       `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, or CNPG may put the old
+       owner back.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
+       `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
+       `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
+       `components/tenant-database-certificate`, set `migration.clientCertificateSecretRef.name: platform-db-<name>-migrate-direct`
+       instead of the second value.
+    4. Run `finish-move.sql`. Only this takes the owner's rights from the logins of the processes. Then run the query
+       from the README, which must return no row.
+
+    To go back after the last step, run `GRANT <database>_schema TO <database>`. A dedicated cluster changes nothing until you set
+    `backing.postgres.dedicated.urlSecretRef`.
 
 ## Upgrading to 0.51.4
 
