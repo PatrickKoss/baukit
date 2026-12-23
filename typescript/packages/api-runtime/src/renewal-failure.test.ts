@@ -18,7 +18,7 @@ class SignInServiceError extends Error {
   }
 }
 
-type EndingHook = 'onProfileErased' | 'onUnauthorizedExhausted';
+type EndingHook = 'onOtherProfileErased' | 'onProfileErased' | 'onUnauthorizedExhausted';
 type DeviceOptions = Partial<Omit<AccountBoundApiRuntimeOptions, EndingHook>>;
 
 function device(options: DeviceOptions = {}, isBound = true) {

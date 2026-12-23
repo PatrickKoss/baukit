@@ -90,7 +90,7 @@ it('runs only the hook that ends the session for the current profile', async () 
 });
 
 it.each<[string, Session, number]>([
-  ['another profile', B, 1],
+  ['the profile of a replaced session', { ...A, token: B.token }, 1],
   ['nothing for the current profile', A, 0],
 ])('after an abort during the check it reports %s', async (_which, next, reports) => {
   const controller = new AbortController();
