@@ -433,24 +433,28 @@ describe('a page on a slow network', () => {
   });
 });
 
-it('gives the fallbacks to pages only', async () => {
+it('never answers a stored path that is not a page with a fallback page', async () => {
   vi.useFakeTimers();
+  const request = { url: `${APP_ORIGIN}/runtime-config.json` };
   const { network, open } = worker(
     {
       navigationFallback: SHELL,
       navigationTimeoutFallback: SHELL,
-      staticStrategy: CACHE_STRATEGIES.networkFirst,
+      storedPaths: ['/runtime-config.json'],
     },
     { [SHELL]: 'shell' },
   );
-  let respond: (value: Answer) => void = () => undefined;
-  network.mockReturnValue(
+  network.mockReturnValueOnce(
     new Promise((resolve) => {
-      respond = resolve;
+      setTimeout(() => {
+        resolve(answer('slow', { redirected: true }));
+      }, 5_000);
     }),
   );
-  const body = open({ url: `${APP_ORIGIN}/icon.png` });
-  await vi.advanceTimersByTimeAsync(4_000);
-  respond(answer('slow'));
+  const body = open(request);
+  await vi.advanceTimersByTimeAsync(5_000);
   await expect(body).resolves.toBe('slow');
+
+  network.mockRejectedValue(new Error('offline'));
+  await expect(open(request)).rejects.toThrow('offline');
 });
