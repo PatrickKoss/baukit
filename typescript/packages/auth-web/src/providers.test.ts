@@ -208,6 +208,22 @@ describe.each([
     expect(expired).not.toHaveBeenCalled();
   });
 
+  it('ends the session of a caller without types that names nobody', async () => {
+    const client = create();
+    await client.handleCallback();
+    const expired = vi.fn();
+    client.subscribeSessionExpired(expired);
+
+    // @ts-expect-error -- the types demand `erased`, and a caller in plain JavaScript can leave it out
+    client.clearSession({ reason: 'profile_erased' });
+
+    expect(client.hasSession()).toBe(false);
+    expect(expired).toHaveBeenCalledExactlyOnceWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+    });
+  });
+
   it('emits profile_erased once and isolates throwing listeners', async () => {
     const client = create();
     await client.handleCallback();

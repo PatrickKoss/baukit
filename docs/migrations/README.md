@@ -644,6 +644,15 @@ After the bump, run the steps that release branches often miss before you start 
       the call that ended the session.
     - Web apps with sign-in: pass `client: authClient` in `web/src/auth-session.ts` too, and copy
       `web/src/account-erasure.test.tsx`.
+67. Apps with sign-in: `clearSession({ reason: 'profile_erased', erased })` requires `erased`. Before, a call without it
+    could end the session and leave the data of the deleted profile on the device.
+    - In `onProfileErased`, pass `erased: { profileId: context.subject, account: context.refusedAccount }`.
+    - Do not read the account from the client in the event. The client has no session by then, and after a late call it
+      already has the next person.
+    - `deleteProfile` in `mobile/src/delete-profile.ts` and `web/src/delete-profile.ts` requires `profileId`. Copy both
+      with their tests and `web/src/delete-profile-route.tsx`. Pass the profile whose local data is open.
+    - In `authenticated-api.ts`, type `clearSession` of `AuthTokenClient` with `ClearSessionOptions` from
+      `@baukit/api-runtime`, and remove your own `ErasedProfile`.
 
 ## Upgrading to 0.51.4
 

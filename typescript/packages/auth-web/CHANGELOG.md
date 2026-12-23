@@ -25,6 +25,7 @@
 
 ### Changed
 
+- Breaking: `clearSession({ reason: 'profile_erased', erased })` requires `erased`. Without it a listener cannot tell whose data to delete, because the client has no session any more when it runs. In `onProfileErased` pass `{ profileId: context.subject, account: context.refusedAccount }`. After an account deletion in the app pass `{ profileId }`. A call without types that leaves it out still ends the session.
 - The message of `invalid_token_response` is `The sign-in service returned an invalid token response.`, the same as in `@baukit/auth-native`. `OidcErrorCode` has the codes of both packages.
 - `localStorage[<storageKeyPrefix>:force-login]` holds the time of the sign-out. It was `1`.
 - `sessionStorage` has the new flags `<storageKeyPrefix>:sign-in-repeated` and `<storageKeyPrefix>:sign-in-answered-elsewhere`.

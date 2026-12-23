@@ -7,6 +7,7 @@ import {
 } from './account-state.js';
 import { clerkWithHeldStorage, oidcSignedInAsAlice } from './test-support/sign-in-clients.js';
 
+const ERASURE = { reason: 'profile_erased', erased: { profileId: 'alice' } } as const;
 const REASONS = ['refresh_rejected', 'profile_erased'] as const;
 
 function named({ session, ended }: AccountState): string {
@@ -25,7 +26,7 @@ describe('the account state of an OIDC client', () => {
     const { states } = statesOf(client);
 
     const { held, ending, signingIn } = await whileBobSignsIn(() =>
-      reason === 'profile_erased' ? client.clearSession({ reason }) : refuseRefresh(),
+      reason === 'profile_erased' ? client.clearSession(ERASURE) : refuseRefresh(),
     );
     held.settle();
     await Promise.all([ending, signingIn]);
@@ -36,7 +37,7 @@ describe('the account state of an OIDC client', () => {
   it('keeps the end when the client says again that nobody is signed in', async () => {
     const { client } = await oidcSignedInAsAlice();
     const { states } = statesOf(client);
-    await client.clearSession({ reason: 'profile_erased' });
+    await client.clearSession(ERASURE);
 
     await client.clearSession();
 
@@ -46,7 +47,7 @@ describe('the account state of an OIDC client', () => {
   it('forgets the end after the next session and its sign-out', async () => {
     const { client } = await oidcSignedInAsAlice();
     const { states } = statesOf(client);
-    await client.clearSession({ reason: 'profile_erased' });
+    await client.clearSession(ERASURE);
     await client.signIn();
 
     await client.signOut();
@@ -69,7 +70,7 @@ describe('the account state of an OIDC client', () => {
     const { states, unsubscribe } = statesOf(client);
 
     unsubscribe();
-    await client.clearSession({ reason: 'profile_erased' });
+    await client.clearSession(ERASURE);
 
     expect(states).toEqual(['alice']);
   });
@@ -81,7 +82,7 @@ it.each(REASONS)('tells %s of a Clerk client, then the next account', async (rea
   sdk.isRevoked = reason === 'refresh_rejected';
   const ending = sdk.isRevoked
     ? client.accessToken({ forceRefresh: true })
-    : client.clearSession({ reason });
+    : client.clearSession(ERASURE);
   await vi.waitFor(() => {
     expect(states.at(-1)).toBe(reason);
   });

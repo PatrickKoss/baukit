@@ -225,10 +225,11 @@ retryable error and open local data from the account hint.
 
 `onSessionExpired()` (alias `subscribeSessionExpired()`) reports `refresh_rejected`,
 `profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
-own `logout()` and plain `clearSession()` emit nothing. Pass `erased` with the profile and account of the
-refused request to `clearSession({ reason: 'profile_erased', erased })`, and the event carries it. Other tabs
-report `profile_erased` only when `erased` names a profile or an account. Without `erased` they report
-`signed_out` and keep their local data, because a tab must not erase its own last profile for another one.
+own `logout()` and plain `clearSession()` emit nothing. `clearSession({ reason: 'profile_erased', erased })`
+requires `erased` with the profile and account of the refused request, and the event carries it. The client
+can't add it. When the call comes late, it knows only the person who is signed in by then, and their data would
+go. Other tabs report `profile_erased` only when `erased` names a profile or an account. Without a name they
+report `signed_out` and keep their local data, because a tab must not erase its own last profile for another one.
 In `onProfileErased` of `@baukit/api-runtime`, pass
 `erased: { profileId: context.subject, account: context.refusedAccount }`. After an account deletion in the
 app, pass `erased: { profileId }`. `accessToken()` is an alias of

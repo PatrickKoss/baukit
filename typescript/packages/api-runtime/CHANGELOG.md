@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Breaking: `ClearSessionOptions` is a union that requires `erased` with the reason `profile_erased`. An interface can no longer extend it.
 - When `onUnauthorized` rejects, the caller gets a `NetworkError` with that error as its `cause`. Before, the error was dropped and the caller got the 401, so a failed token renewal looked like a refusal. The same goes for a `tokenProvider` that rejects, before the first send or after the hook returned `'retry-once'`. The message of that error is `API credentials could not be renewed`, and `aborted` is `false` also when the sign-in service ran into a time limit. Before, a failure before the first send had the message of an API that cannot be reached, or passed on a `NetworkError` of the provider. The request is not sent again and `onUnauthorizedExhausted` does not run. The 401 stays when the session is over: the hook returns `'handled'`, or one of the two rejects and `tokenProvider` then answers `null`. If your hook throws to say that the session is over, let it return `'handled'`.
 
 ### Added

@@ -303,7 +303,7 @@ three clocks; the timestamp comparison alone cannot remove this residual risk.
 
 Shared SSO clients must use `prompt=login` after `profile_erased`. A silent login
 or refresh returns the old `auth_time`. Use
-`clearSession({ reason: 'profile_erased' })` in auth-web and auth-native so the
+`clearSession({ reason: 'profile_erased', erased })` in auth-web and auth-native so the
 next login requires fresh authentication. `iat` cannot replace `auth_time`
 because refresh changes the token's issuance time.
 

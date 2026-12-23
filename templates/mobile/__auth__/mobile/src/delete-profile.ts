@@ -95,8 +95,8 @@ async function erasePreferences(subject: string): Promise<void> {
 }
 
 export function deleteProfile(options: {
-  /** Local partition key; set it so a crash after the server erase still wipes local data. */
-  readonly profileId?: string;
+  /** The confirmed profile. A crash after the server erase and the end of the session wipe its local data. */
+  readonly profileId: string;
   readonly subject: string;
   readonly client: ProfileErasureClient;
   readonly eraseLocalPartition: () => Promise<void>;
@@ -104,9 +104,7 @@ export function deleteProfile(options: {
 }): ReturnType<typeof eraseProductProfile> {
   let keyCleanupError: ProfileErasureKeyCleanupError | undefined;
   return eraseProductProfile({
-    ...(options.profileId === undefined
-      ? {}
-      : { erasureMarker: { subject: options.profileId, store: profileErasureMarker } }),
+    erasureMarker: { subject: options.profileId, store: profileErasureMarker },
     eraseServerProfile: async () => {
       try {
         return await options.client.erase();
@@ -136,7 +134,7 @@ export function deleteProfile(options: {
     signOut: () =>
       createAccountSession(authClient, options.subject).clearSession({
         reason: 'profile_erased',
-        ...(options.profileId === undefined ? {} : { erased: { profileId: options.profileId } }),
+        erased: { profileId: options.profileId },
       }),
   });
 }

@@ -12,6 +12,7 @@
 
 ### Changed
 
+- `clearSession({ reason: 'profile_erased', erased })` requires `erased`, and `deleteProfile` requires `profileId`. An end of the session without a name could leave the data of a deleted profile on the device. Copy `web/src/delete-profile.ts`, its test, `web/src/delete-profile-route.tsx`, and merge `AuthTokenClient` in `web/src/authenticated-api.ts`.
 - "Create account" first asks the provider whether the browser is signed in there. The app says "Opening registration…" until the form opens. `sign-in/port.ts` has the new method `opensRegistration()`, and `settings/copy.ts` the text `openingRegistration` (en, de).
 - `createAuthenticatedApiRuntime` requires `sessionSubject`, and `apiFetch` is an `AccountBoundFetch`.
 

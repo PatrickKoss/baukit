@@ -46,12 +46,23 @@ describe('an erasure that ends the session of other tabs', () => {
     expect(other.hasSession()).toBe(false);
   });
 
-  it.each([undefined, {}])('is a sign-out in other tabs without a name: %j', async (erased) => {
+  it('is a sign-out in other tabs when the refused request knew nobody', async () => {
     const { client, events } = await twoTabs();
 
-    client.clearSession({ reason: 'profile_erased', erased });
+    client.clearSession({ reason: 'profile_erased', erased: {} });
     await Promise.resolve();
 
+    expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
+  });
+
+  it('is a sign-out in other tabs when a caller without types leaves out the name', async () => {
+    const { client, events } = await twoTabs();
+
+    // @ts-expect-error -- the types demand `erased`, and a caller in plain JavaScript can leave it out
+    client.clearSession({ reason: 'profile_erased' });
+    await Promise.resolve();
+
+    expect(client.hasSession()).toBe(false);
     expect(events).toEqual([{ type: 'session-expired', reason: 'signed_out' }]);
   });
 

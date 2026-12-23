@@ -281,7 +281,10 @@ describe('NativeOidcClient', () => {
       signIns.push(test.client.signIn());
     });
 
-    await test.client.clearSession({ reason: 'profile_erased' });
+    await test.client.clearSession({
+      reason: 'profile_erased',
+      erased: { profileId: 'profile' },
+    });
 
     await expect(Promise.all(signIns)).resolves.toMatchObject([{ status: 'success' }]);
     expect(test.browser.authorizationRequests.at(-1)?.prompt).toBe('login');
@@ -300,12 +303,18 @@ describe('NativeOidcClient', () => {
     test.client.subscribeSessionExpired(throwing);
     test.client.subscribeSessionExpired(expired);
 
-    await expect(test.client.clearSession({ reason: 'profile_erased' })).resolves.toBeUndefined();
+    await expect(
+      test.client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile' } }),
+    ).resolves.toBeUndefined();
 
     expect(test.storage.values.has(sessionKey)).toBe(false);
     expect(throwing).toHaveBeenCalledTimes(1);
     expect(expired).toHaveBeenCalledTimes(1);
-    expect(expired).toHaveBeenCalledWith({ type: 'session-expired', reason: 'profile_erased' });
+    expect(expired).toHaveBeenCalledWith({
+      type: 'session-expired',
+      reason: 'profile_erased',
+      erased: { profileId: 'profile' },
+    });
     expect(observed).toEqual([undefined]);
     expect(test.storage.values.get(forceLoginKey)).toBe('1');
     await test.client.clearSession();
@@ -338,7 +347,10 @@ describe('NativeOidcClient', () => {
         ...(failure === 'exchange' ? { tokenResponses: [{ access_token: false }] } : {}),
         ...(failure === 'userinfo' ? { userInfo: { sub: '' } } : {}),
       });
-      await test.client.clearSession({ reason: 'profile_erased' });
+      await test.client.clearSession({
+        reason: 'profile_erased',
+        erased: { profileId: 'profile' },
+      });
       test.browser.authorizationResults = [
         failure === 'provider'
           ? { type: 'error' }

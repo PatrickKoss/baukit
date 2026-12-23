@@ -186,7 +186,9 @@ class Device {
     if (this.#erased.has(caller)) return;
     this.#erased.add(caller);
     this.#emit('ProfileDeleted', { subject: account.subject, token: caller });
-    await this.#end(account, () => account.clearSession({ reason: 'profile_erased' }));
+    await this.#end(account, () =>
+      account.clearSession({ reason: 'profile_erased', erased: { profileId: account.subject } }),
+    );
   }
 
   async #entitlement(account: AccountSession) {

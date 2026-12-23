@@ -119,7 +119,11 @@ export function apiOf(account: AccountSession, server: FakeAccountServer): Fetch
     fetch: server.fetch,
     retry: false,
     tokenProvider: async () => (await account.accessToken()) ?? null,
-    onProfileErased: () => account.clearSession({ reason: 'profile_erased' }),
+    onProfileErased: ({ subject, refusedAccount }) =>
+      account.clearSession({
+        reason: 'profile_erased',
+        erased: { profileId: subject, account: refusedAccount },
+      }),
     onUnauthorized: async () => {
       const token = await account.accessToken({ forceRefresh: true });
       return token === undefined ? 'handled' : 'retry-once';

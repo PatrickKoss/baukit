@@ -381,6 +381,24 @@ it('deletes the erased account when the next session arrives before the end is r
   await app.unmount();
 });
 
+it('deletes the erased account when the app shows a sign-out before the reason arrives', async () => {
+  const { app, database } = await openApp('account-m', 'profile-m');
+  await act(() => {
+    mockEndSession();
+  });
+  expect(mockScreen.auth?.sessionExpiredReason).toBeUndefined();
+  expect(mockDeleteDatabase).not.toHaveBeenCalled();
+
+  await act(() => {
+    mockExpire({ reason: 'profile_erased', erased: { profileId: 'profile-m' } });
+  });
+
+  await waitFor(() => {
+    expect(mockDeleteDatabase.mock.calls).toEqual([[database]]);
+  });
+  await app.unmount();
+});
+
 describe.each(Object.entries(wayBack))('a session that %s', (_name, signInAgain) => {
   it.each([
     { end: { reason: 'refresh_rejected' }, deletes: false },

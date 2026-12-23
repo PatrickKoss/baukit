@@ -3,21 +3,12 @@ import type {
   AccountBoundApiRuntime,
   ApiEnvironmentConfig,
   ApiRuntimeOptions,
+  ClearSessionOptions,
   FetchImplementation,
-  TokenAccount,
 } from '@baukit/api-runtime';
 
-/** The profile the server erased, as the refused request knew it. */
-export interface ErasedProfile {
-  readonly profileId?: string | undefined;
-  readonly account?: TokenAccount | undefined;
-}
-
 export interface AuthTokenClient {
-  clearSession(options?: {
-    readonly reason?: 'profile_erased';
-    readonly erased?: ErasedProfile;
-  }): void | Promise<void>;
+  clearSession(options?: ClearSessionOptions): void | Promise<void>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
 }
 

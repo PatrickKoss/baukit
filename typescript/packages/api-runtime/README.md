@@ -411,7 +411,9 @@ The runtime reads it when a request starts, before each send and after each 401.
   been confirmed since then. The next request of the current profile decides.
   `context.refusedAccount` holds the account of the refused token, unless the token is opaque. Pass both on
   as `erased` of `clearSession()`, and the local data of another profile stays:
-  `{ profileId: subject, account: refusedAccount }`.
+  `{ profileId: subject, account: refusedAccount }`. `ClearSessionOptions` requires `erased` with the reason
+  `profile_erased`. Only the refused request knows who was erased, because another person can be signed in by
+  the time `clearSession()` runs.
 - **The first profile request can miss the erasure.** It starts with an unset subject, so the hook runs
   with `subject: undefined`, and only while `tokenProvider` still answers with the refused token, or with
   none when the request had none. When the token was renewed during that request, no hook runs. The next

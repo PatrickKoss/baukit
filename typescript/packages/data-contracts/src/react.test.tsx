@@ -44,8 +44,8 @@ function setUp(
   return { ...hook, close, erase };
 }
 
-async function ready(profileId: string) {
-  const hook = setUp(profileId);
+async function ready(profileId: string, account?: PersistenceSession['account']) {
+  const hook = setUp(profileId, account);
   await waitFor(() => {
     expect(hook.result.current.state).toMatchObject({ partition: { subject: profileId } });
   });
@@ -286,6 +286,37 @@ describe('useSessionPersistence', () => {
       expect(close).toHaveBeenCalledOnce();
       expect(erase).toHaveBeenCalledOnce();
     });
+
+    it.each([
+      ['profile', true, { profileId: 'profile-a' }],
+      ['profile', false, { profileId: 'profile-a' }],
+      ['account', true, { account: ACCOUNT_A }],
+      ['account', false, { account: ACCOUNT_A }],
+    ] as const)(
+      'erases the %s of an end after a rendered sign-out, with the client: %s',
+      async (_name, hasClient, erased) => {
+        const { result, rerender, erase, close, client, end } = hasClient
+          ? await readyWithClient('profile-a', ACCOUNT_A)
+          : { ...(await ready('profile-a', ACCOUNT_A)), client: undefined, end: () => undefined };
+        rerender({ ...NOBODY, client });
+        await waitFor(() => {
+          expect(close).toHaveBeenCalledOnce();
+        });
+        expect(result.current.state.status).toBe('signed-out');
+        expect(erase).not.toHaveBeenCalled();
+
+        act(() => {
+          end({ reason: 'profile_erased', erased });
+          rerender({ ...NOBODY, sessionExpiredReason: 'profile_erased', erased, client });
+        });
+
+        await waitFor(() => {
+          expect(erase).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ subject: 'profile-a' }),
+          );
+        });
+      },
+    );
 
     it('leaves every other end to the rendered session', async () => {
       const { result, end } = await readyWithClient('profile-a', ACCOUNT_A);
