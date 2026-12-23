@@ -68,12 +68,14 @@ describe('announce on native', () => {
 });
 
 describe('announce on React Native Web', () => {
-  it('writes into the live region instead of the native API', () => {
+  it('writes into the live region instead of the native API', async () => {
     announce('  Import complete  ', { assertive: true, liveRegionId: 'product-announcer' });
 
     expect(announceForAccessibility).not.toHaveBeenCalled();
     expect(announceForAccessibilityWithOptions).not.toHaveBeenCalled();
-    expect(region('product-announcer')?.textContent).toBe('Import complete');
+    await vi.waitFor(() => {
+      expect(region('product-announcer')?.textContent).toBe('Import complete');
+    });
     expect(region('product-announcer')?.getAttribute('aria-live')).toBe('assertive');
   });
 });
