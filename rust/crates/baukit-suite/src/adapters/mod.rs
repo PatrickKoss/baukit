@@ -1,4 +1,6 @@
 #[cfg(feature = "http")]
+mod authorize_request;
+#[cfg(feature = "http")]
 pub mod http;
 #[cfg(feature = "http")]
 mod http_support;

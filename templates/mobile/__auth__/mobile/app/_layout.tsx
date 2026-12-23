@@ -38,7 +38,7 @@ function AuthGate() {
   );
   const signedIn = auth.accessToken !== undefined;
   const showsScreens = useAccountGuard(auth.subject) && signedIn;
-  useLinkForOneAccount(showsScreens);
+  useLinkForOneAccount(signedIn ? auth.subject : undefined);
 {% if context.pwa and not context.web %}  useWebSignInReturn(showsScreens, auth);
 {% endif %}  const persistence = {
     profileId,

@@ -21,11 +21,16 @@ async function responseError(response: Response): Promise<SuiteFlowError> {
  * `code` and `details` of the Baukit error envelope, or with `suite_unavailable` without one.
  */
 export function suiteFetchTransport(options: {
-  readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
+  /** `createApiRuntime` and `createApiFetch` of `@baukit/api-runtime` return it with `sessionSubject`. */
+  readonly fetch: {
+    (input: string, init: RequestInit): Promise<Response>;
+    readonly accountBound: true;
+  };
   /** Goes in front of every path, such as `/api/v1`. */
   readonly basePath: string;
 }): SuiteTransport {
   return {
+    accountBound: options.fetch.accountBound,
     async request(method, path, body): Promise<unknown> {
       const response = await options.fetch(`${options.basePath}${path}`, {
         method,

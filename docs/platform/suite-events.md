@@ -112,6 +112,10 @@ Allow its origin in the product's CORS policy and register its exact token
 callback with the product's public OAuth client before switching the URL.
 The hosted registry and product registry must agree on product IDs, API bases
 and event directions. Callbacks and PKCE exchange still belong to the products.
+A page that approves because the preview said `autoApprove`, without a click,
+sends `automatic: true` to `POST /suite/authorizations`. The product then answers
+409 `suite_link_account_mismatch` when the hint does not name the account of the
+token, for example because another account signed in after the preview.
 
 `@baukit/suite-client` exports `suiteAuthorizeUrl(peer, input, options)` and
 `validateSuiteAuthorizePeer(peer, options)`. The peer uses `webUrl` and optional
@@ -372,7 +376,8 @@ labels.
    the outbox owner lock. The row lock also waits for inserts that reference the
    owner. Product erasure then deletes its rows. Preserve
    this lock order when adding owner foreign keys.
-9. Add `@baukit/suite-client` to the client. Supply authenticated transport,
+9. Add `@baukit/suite-client` to the client. Supply authenticated transport from
+   `@baukit/api-runtime` with `sessionSubject`, a check for the signed-in account,
    persistent OAuth state, same-tab web redirects and native auth-session
    adapters. Use `SuiteSession.connect(peerApp)` and `handleRedirect(url)`;
    render `SuiteAuthorizeMachine`, `SuiteLinkedMachine` and `ConnectedApps`.

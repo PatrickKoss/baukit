@@ -1,4 +1,8 @@
-import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
+import {
+  OriginCooldown,
+  type AccountBoundFetch,
+  type FetchImplementation,
+} from '@baukit/api-runtime';
 import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
@@ -31,7 +35,10 @@ const api = createAuthenticatedApiRuntime({
   environment: import.meta.env.MODE,
   cooldown: apiCooldown,
 });
-export const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
+export const apiFetch: AccountBoundFetch = Object.assign(
+  trackApiAvailability(api.fetch, apiAvailability),
+  { accountBound: api.fetch.accountBound },
+);
 
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');

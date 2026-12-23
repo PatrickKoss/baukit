@@ -377,6 +377,7 @@ describe('with a profile that the server confirmed earlier', () => {
             : Promise.resolve('token'),
         clearSession: () => undefined,
       },
+      sessionSubject: () => 'profile-a',
       baseUrl: 'https://api.example.test',
       environment: 'test',
       fetch: server.fetch,

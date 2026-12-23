@@ -51,13 +51,26 @@ await storage.withTransaction((transaction) =>
 
 Compose transactional repositories from that scoped context. A call on the
 root `storage` object is an independent transaction and is serialized behind
-transactions that already started. Transaction contexts must not be retained
-after their callback ends.
+transactions that already started. Do not wait for a root call inside the
+callback. IndexedDB starts the root call only after the open transaction has
+ended, so the browser commits what the callback wrote until then, the root call
+is stored too, and `withTransaction` rejects with `storage_closed` or
+`PrematureCommitError`.
+
+The context belongs to its transaction, not to Dexie's promise zone. Call it
+only from the callback. A browser accepts a request only while the transaction
+is active, so a call from an event handler or a timer rejects with
+`storage_closed`, stores nothing and leaves the transaction as it was. A call
+the browser accepts commits or rolls back with the transaction.
+Once the callback settles, the context rejects every call with `storage_closed`.
+Await each call inside the callback. A chain that starts its next call after the
+callback has settled is refused. Awaiting a call of an open or failed
+transaction elsewhere does not affect later root calls.
 
 Prepare network, native, crypto, filesystem, or other external promise results
-before opening a write transaction. Dexie tracks its own promise zone, but an
-unrelated promise layer can let the browser's IndexedDB request queue drain and
-auto-commit early. Keep the callback limited to the complete local write set.
+before opening a write transaction. While the callback waits for anything other
+than a call on its context, the browser's IndexedDB request queue drains and the
+transaction commits early. Keep the callback limited to the complete local write set.
 
 Do not blanket-ignore Dexie's `PrematureCommitError`. That error can mean the
 browser committed only an early subset of the intended writes. Treating it as

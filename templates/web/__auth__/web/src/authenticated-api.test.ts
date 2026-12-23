@@ -16,10 +16,24 @@ const unauthorized = {
 function runtimeWith(accessToken: AuthTokenClient['accessToken'], fetch: MockFetch) {
   return createAuthenticatedApiRuntime({
     auth: { accessToken, clearSession: () => undefined },
+    sessionSubject: () => 'profile-a',
     baseUrl: 'https://api.example.test',
     environment: 'test',
     fetch: fetch.fetch,
   });
+}
+
+/** Hands out an expired token until the caller asks for a refresh. */
+function expiredSession() {
+  let token = 'expired-token';
+  return vi.fn<AuthTokenClient['accessToken']>((options) => {
+    if (options?.forceRefresh === true) token = 'fresh-token';
+    return Promise.resolve(token);
+  });
+}
+
+function refreshesOf(accessToken: ReturnType<typeof expiredSession>): number {
+  return accessToken.mock.calls.filter(([options]) => options?.forceRefresh === true).length;
 }
 
 describe('createAuthenticatedApiRuntime', () => {
@@ -27,10 +41,7 @@ describe('createAuthenticatedApiRuntime', () => {
     const fetch = new MockFetch()
       .enqueueJson(unauthorized, { status: 401 })
       .enqueueJson({ id: 'user-1', subject: 'subject-1' });
-    const accessToken = vi
-      .fn<AuthTokenClient['accessToken']>()
-      .mockResolvedValueOnce('expired-token')
-      .mockResolvedValue('fresh-token');
+    const accessToken = expiredSession();
 
     await expect(runtimeWith(accessToken, fetch).fetch('/me')).resolves.toHaveProperty(
       'status',
@@ -39,7 +50,7 @@ describe('createAuthenticatedApiRuntime', () => {
     expect(fetch.requests).toHaveLength(2);
     expect(fetch.request(0).headers.get('authorization')).toBe('Bearer expired-token');
     expect(fetch.request(1).headers.get('authorization')).toBe('Bearer fresh-token');
-    expect(accessToken).toHaveBeenNthCalledWith(2, { forceRefresh: true });
+    expect(refreshesOf(accessToken)).toBe(1);
   });
 
   it('passes the traceparent provider through to every request', async () => {
@@ -47,6 +58,7 @@ describe('createAuthenticatedApiRuntime', () => {
     const traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
     const runtime = createAuthenticatedApiRuntime({
       auth: { accessToken: () => Promise.resolve(undefined), clearSession: () => undefined },
+      sessionSubject: () => 'profile-a',
       baseUrl: 'https://api.example.test',
       environment: 'test',
       fetch: fetch.fetch,
@@ -62,16 +74,13 @@ describe('createAuthenticatedApiRuntime', () => {
     const fetch = new MockFetch()
       .enqueueJson(unauthorized, { status: 401 })
       .enqueueJson(unauthorized, { status: 401 });
-    const accessToken = vi
-      .fn<AuthTokenClient['accessToken']>()
-      .mockResolvedValueOnce('expired-token')
-      .mockResolvedValue('fresh-token');
+    const accessToken = expiredSession();
 
     await expect(runtimeWith(accessToken, fetch).fetch('/me')).rejects.toMatchObject({
       status: 401,
     });
     expect(fetch.requests).toHaveLength(2);
-    expect(accessToken).toHaveBeenCalledTimes(3);
+    expect(refreshesOf(accessToken)).toBe(1);
   });
 
   it('sends no credentials and does not replay without a session', async () => {
@@ -92,6 +101,7 @@ describe('createAuthenticatedApiRuntime', () => {
     try {
       const runtime = createAuthenticatedApiRuntime({
         auth: { accessToken: () => Promise.resolve('token'), clearSession: () => undefined },
+        sessionSubject: () => 'profile-a',
         baseUrl: 'https://api.example.test',
         environment: 'test',
       });
@@ -116,6 +126,7 @@ it('says that a renewal failed instead of handing the 401 to the caller', async 
       clearSession,
     },
     onProfileErased,
+    sessionSubject: () => 'profile-a',
     baseUrl: 'https://api.example.test',
     environment: 'test',
     fetch: fetch.fetch,
@@ -173,6 +184,7 @@ it('clears an erased profile session and uses the signed-out route without refre
   const runtime = createAuthenticatedApiRuntime({
     auth: { accessToken, clearSession },
     onProfileErased,
+    sessionSubject: () => 'profile-a',
     baseUrl: 'https://api.example.test',
     environment: 'test',
     fetch: fetch.fetch,
@@ -181,11 +193,10 @@ it('clears an erased profile session and uses the signed-out route without refre
   expect(clearSession).toHaveBeenCalledTimes(1);
   expect(clearSession).toHaveBeenCalledWith({
     reason: 'profile_erased',
-    erased: { profileId: undefined, account: undefined },
+    erased: { profileId: 'profile-a', account: undefined },
   });
   expect(onProfileErased).toHaveBeenCalledTimes(1);
   expect(order).toEqual(['clear', 'signed-out']);
-  expect(accessToken).toHaveBeenCalledTimes(1);
   expect(accessToken).not.toHaveBeenCalledWith({ forceRefresh: true });
   expect(fetch.requests).toHaveLength(1);
 });

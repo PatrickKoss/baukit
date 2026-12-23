@@ -143,11 +143,26 @@ crates and packages your product uses.
     - Every sign-in provider: copy the new `mobile/src/web-sign-in-return.ts` and
       `mobile/src/web-sign-in-link.test.tsx`, and `mobile/src/sign-in-return.ts` and
       `mobile/src/session-restore.test.tsx`. In `mobile/app/_layout.tsx` call
-      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount(showsScreens)`. In
+      `useWebSignInReturn(showsScreens, auth)` after `useLinkForOneAccount`. In
       `mobile/app/(auth)/sign-in.tsx` import `rememberSignInReturn` and `useReturnTo` from `web-sign-in-return` and
       read `returnTo` as the template does. Add `SIGN_IN_QUERY` and `parseSignInReturn` to `mobile/src/routes.ts`. Mock
       `./web-sign-in-return` in `mobile/src/account-erasure.test.tsx` and
       `mobile/src/authenticated-layout.test.tsx`, as the template does.
+    - `useSignInReturn` now waits for the `state` event of the navigation container before it decides. Without this,
+      the web build could open the start screen instead of the opened page when the session came back at once. Copy the
+      new `mobile/src/session-before-router.test.tsx`. Do not add a `router.replace` to the page that is already open.
+      It mounts the screen again, and typed text is lost. A test of yours that mocks `expo-router` and expects a
+      `replace` has to call the listener that `addListener` of `useNavigationContainerRef` gets.
+    - Without a web build too: `useLinkForOneAccount` takes the signed-in account instead of a boolean. In
+      `mobile/app/_layout.tsx` call `useLinkForOneAccount(signedIn ? auth.subject : undefined)`, and copy
+      `mobile/src/sign-in-return.ts` and the new `mobile/src/link-next-account.test.tsx`. The link of one account then
+      stays closed for the next one, also when React changes the account in a transition.
+    - Without a web build too: copy `mobile/src/opened-link.ts` and `opened-link.test.ts`. The app now remembers the link
+      that started it apart from the last link it received while it ran, so neither opens again for the next account.
+      A newer link that waits for the sign-in also stays when Android creates the activity anew.
+      One limit stays. If the user closes the app with Back, Android can keep its process. When the next account then
+      taps the link that the account before used last, or the one that started the app, the app cannot tell it from the
+      old one and opens the start screen. A second tap in the running app opens it.
     - Name the query parameters that a page needs after the sign-in, or they are gone and nothing fails. Search your
       code for every query that you pass to `rememberSignInReturn` or as `returnTo`, and for every link to a route in
       `LINKABLE_ROUTES` that has one, for example in an email. Add each parameter to `SIGN_IN_QUERY`, such as
@@ -182,8 +197,9 @@ crates and packages your product uses.
     `SuiteLinkedMachine` itself passes `platform`.
 21. Mobile apps with `@baukit/data-contracts-expo-sqlite`: await every statement and every nested `transaction()` inside
     a transaction callback. Code that left one running can now get a rejected transaction where it used to commit. A
-    storage adapter of your own has to pass the four new cases of the transaction contract suite in
-    `@baukit/data-contracts/vitest`.
+    storage adapter of your own has to pass the new cases of the transaction contract suite in
+    `@baukit/data-contracts/vitest`. A fake of `ExpoSqliteDatabase` that you wrote for tests needs
+    `isInTransactionAsync()`.
 22. Mobile apps with text fields: wrap the outermost `ScrollView` of each native page, modal and dialog that has one in
     `KeyboardAwareView`, and spread `keyboardAwareScrollProps` onto that `ScrollView`. Both come from
     `@baukit/a11y-core/native`. Remove your own `KeyboardAvoidingView` or keyboard padding there. Each `Modal` needs its
@@ -288,6 +304,31 @@ crates and packages your product uses.
     `.pf-v5-c-form-control:focus-within { z-index: 1; }`, or the "Show" button covers its right edge. Delete a rule of
     your own that adds the gap above "Try another way", and your changed copy of `test-keycloak-theme-patches.sh` if a
     second service with a fixed host port was its reason.
+36. Web apps with `@baukit/data-contracts-dexie`: search your code for `withTransaction`. Inside the callback use only
+    the context, call it from the callback itself and await each call. A call on the store in there does not join the
+    transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
+    from an event handler, a timer or after the callback ended rejects with `storage_closed`.
+38. Apps that link with other apps: roll the backend out before the web app. The new web app sends `automatic: true`
+    with an approval the user did not click, and an older backend answers that with 422. Then, in the app:
+    - Where you call `new SuiteClient(transport)`, pass a second argument that says whether the account of this client
+      is still signed in, such as `() => currentSubject() === subject`. `createSuiteRuntime` does it for you.
+    - `suiteFetchTransport` takes only the `fetch` of an `@baukit/api-runtime` runtime with `sessionSubject`. With another
+      `fetch`, a request can leave with the token of an account that signed in while the token was read. In
+      `authenticated-api.ts` make `sessionSubject` required, pass it on without a condition and return
+      `AccountBoundApiRuntime`. In `api.ts` keep the mark on the wrapper:
+      `Object.assign(trackApiAvailability(api.fetch, apiAvailability), { accountBound: api.fetch.accountBound })`. The
+      templates have both changes.
+    - If you implement `SuiteTransport` yourself, add `accountBound: true`, and only when its requests really go
+      through such a `fetch`.
+    - Handle the new state `ended` of `SuiteAuthorizeMachine` and `useSuiteAuthorize`. Another account signed in. Show no
+      error and nothing of the old account. Offer to load the page again.
+    - If you use `SuiteAuthorizeMachine` without the React hook, build one per account and call `end()` when the page
+      closes or the account changes.
+    - Run the cases of `@baukit/suite-client/conformance` against your authorize and linked page. The package README
+      describes the adapter.
+    - In Rust, add `automatic: false` where you build an `AuthorizationRequest` yourself.
+    - Generate your OpenAPI document and its client again. `POST /suite/authorizations` has a new optional field and
+      a 409 answer.
 
 ## Upgrading to 0.51.4
 
@@ -523,7 +564,10 @@ Work through the parts in order. The numbers run through all of them.
     `0027_platform.sql`. The fresh render calls that one `0028_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
-    are already stuck. Then list the ones that need work:
+    are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for
+    `ErasureService::erase`, which writes both in one transaction. If your code creates the job later than the
+    operation, leave the last `UPDATE` out of your copy, or it marks deletions that are under way as failed. Then
+    list the ones that need work:
 
     ```sql
     SELECT operation.id, job.id AS job_id
