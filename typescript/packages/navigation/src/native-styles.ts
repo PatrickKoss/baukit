@@ -9,7 +9,13 @@ export const styles = StyleSheet.create({
   },
   railTarget: { flexDirection: 'row', alignItems: 'center' },
   collapsedTarget: { justifyContent: 'center' },
-  barTarget: { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1 },
+  barTarget: {
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flex: 1,
+    paddingHorizontal: NAVIGATION_BAR_DIMENSIONS.barTargetPadding,
+  },
   bar: {
     flexDirection: 'column',
     minHeight: NAVIGATION_DIMENSIONS.nativeBar,
@@ -22,9 +28,7 @@ export const styles = StyleSheet.create({
   slot: { minWidth: 0, flexShrink: 1 },
   barBrand: { flexShrink: 0 },
   railItems: { flex: 1 },
-  barItems: { width: '100%', flexGrow: 0, flexShrink: 0 },
-  barContent: { flexDirection: 'row', flexGrow: 1, minWidth: '100%' },
-  barSection: { flex: 1, minWidth: NAVIGATION_DIMENSIONS.target },
+  barItems: { width: '100%', flexDirection: 'row', flexGrow: 0, flexShrink: 0 },
   children: { marginLeft: 20, paddingLeft: 8, borderLeftWidth: 1 },
   profile: { position: 'relative', marginTop: 'auto', paddingTop: 8, borderTopWidth: 1 },
   avatar: {
