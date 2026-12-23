@@ -6,6 +6,24 @@
 
 - `SuiteLinkedMachine` takes `platform`. On `web` its `login` state returns to `/suite/linked` without the
   query, so the one-time code of a connection no longer reaches `sessionStorage` during a sign-in.
+- `SuiteClient` requires a second argument, `isCurrentIdentity`, that says whether its account is still
+  signed in. Every request of the client fails with `unauthenticated` once it answers `false`.
+- `SuiteAuthorizeMachine` belongs to the account of its client. When that account is gone it stays `failed`
+  with `unauthenticated`, sends nothing more, and does not return the redirect of an earlier approval again.
+
+### Added
+
+- `SuiteAuthorizeMachine.end()` and `ended`. An ended machine sends nothing and drops late answers.
+- `SuiteClient.isCurrentIdentity()` and the type `SuiteIdentityCheck`.
+- An approval that the user did not click carries `automatic: true`. The server has to be on the same release.
+- `@baukit/suite-client/conformance` checks the authorize and the linked page of a product while another
+  account signs in.
+
+### Fixed
+
+- `useSuiteAuthorize` sends no approval after its page closed or another account signed in, also when the
+  preview was still loading. A sign-in in another tab counts too. The name of the account and the peer leave
+  the screen with the account.
 
 ## 0.51.4
 
