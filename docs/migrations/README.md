@@ -433,7 +433,8 @@ After the bump, run the steps that release branches often miss before you start 
     1. As a superuser run `move-owner.sql` from the component. It gives the database and its tables to the new role
        `<database>_schema`. Right after it set `spec.owner: <database>_schema` on the `Database`, because CNPG puts the old
        owner back at the next change of that object.
-    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login.
+    2. Release a migration that grants the tables to the group `<product>_app`, still with the owner login. It is
+       `backend/migrations/0031_app_role_grants.sql` of the render, under the next free number of the product.
     3. Update `kyverno-policies`. Then add `appRole` to the ConfigMap, add `components/tenant-database-group`, update the component, and set
        `backing.postgres.passwordSecretRef.name: platform-db-<name>-app` and
        `backing.postgres.shared.migration.passwordSecretRef.name: platform-db-<name>-migrate` in one commit. With
@@ -559,7 +560,61 @@ After the bump, run the steps that release branches often miss before you start 
 
       Change an erasure statement in `data-inventory.toml` and in the source together, because `baukit check` compares
       them. Tables that no client pulls can keep `now()`. Leave migrations that already ran unchanged.
-52. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
+52. Backends: the API, the worker and the purges use a database login that cannot change tables. Only the migrate
+    binary logs in as the owner. The login is `<product>_app`, with `_` for each `-` in the name. Create the role on a
+    server before you release the migration of the first point, because the migration stops without it.
+    - Copy `backend/migrations/0031_app_role_grants.sql` from the render under your next free number, and correct its
+      name in the comment of `postgres/initdb/20-app-role.sql`. Add a `REVOKE` for each append-only table of your own.
+    - Take over `postgres/initdb/10-owner.sql` and `20-app-role.sql`, the `db-up` and `migrate` targets of the
+      `Makefile`, and the login `<product>_app` in `compose.yaml`, `.env.example` and, with a mobile app,
+      `mobile/scripts/qa/services.sh`. Change your own `.env` too.
+    - On every machine with an existing volume run `make db-up` before `make migrate`. Without it the migration stops
+      with `role <product>_app is missing`.
+    - In `migrate.rs` call `baukit_trace::database::create_events_table` behind the feature `trace-validation`. Add
+      the optional dependency `baukit-trace` and the feature lines to the `Cargo.toml` of the bin crate.
+    - Take over `backend/tests/support/database.rs`, `backend/tests/app_role.rs` and, with sign-in,
+      `backend/tests/signed_in_processes.rs`. Start test databases through `support::database`. Use `owner_pool` only
+      for setup that the product itself must not do. A test that then fails with `permission denied` shows a
+      statement that would fail in production too.
+    - Take over `scripts/backend-image-smoke.sh`, which uses both logins.
+    - Dedicated PostgreSQL: create `app-login.enc.yaml` with the Secret `<app>-postgres-login` as
+      `deploy/gitops/README.md` shows, and take over `managed.roles` and `backing.postgres.dedicated.urlSecretRef`. An
+      existing cluster gets the role from `managed.roles`, because `postInitApplicationSQL` runs only on a new one.
+      Let that change arrive before the release with the migration.
+    - Shared PostgreSQL: follow the order in step 43. The migrate Job gets its login from
+      `backing.postgres.shared.migration`. Without it the Job uses the login of the processes, which then has to own
+      the tables.
+    - If `baukit check` reports a grant on a guarded table, revoke that right in a new migration, as 0031 does. The
+      audit purge may keep `UPDATE (payload)` on `baukit_audit_entries`.
+    - With TimescaleDB, check `timescaledb_information.job_stats` for failed jobs. Its policies run as the owner of the
+      table, so a table that a migration gave to a `NOLOGIN` role keeps its old rows for ever.
+    - A `pg_dump` of one database holds no roles. Create the role before you restore one.
+53. Mobile and web apps: a page that shows one record starts anew when the address names another one. Before, a link
+    could swap the record under an open form, and the form saved the draft of A into B.
+    - Mobile: list your pages with `git ls-files 'mobile/app/**' | grep '\['`. Each of them with a form, a selection
+      or loaded data in its state has the fault in a section, in the tabs and in any nested navigator. On the root
+      `Stack` only `dismissTo` and `useGoUp` cause it.
+    - Set `screenLayout={pageOfOneRecord}` from `@baukit/navigation/expo-router` on `Tabs` and on the `Stack` of each
+      section. Without sign-in also set it on the root `Stack`. With sign-in keep `pageOfOneAccount` there and copy
+      `mobile/src/page-of-one-account.tsx` with its test, because it includes the new layout. In your own tests that mock
+      `@baukit/navigation/expo-router`, spread `jest.requireActual` of the module, as `memory-route.test.tsx` does.
+    - If you have such a layout of your own, replace it with the import and delete the file. Keep your tests of the
+      pages. If you combined it with another layout, pass that one as `children`, as in the guide. A `key={id}` on a
+      page can go once its navigator has the layout, but not where the id comes from the query.
+    - A flow whose steps share their state, such as `setup/[step]`, and a page that waits for an outside service must
+      keep their state. Leave them out by their route name, as the guide shows. In the root `Stack` of an app with
+      sign-in they get `flowOfOneAccount`. Look for these pages before you set the layout.
+    - The layout does not stop a request of the closed page. Check that each late write to a cache, a draft store or the
+      database uses the id it started with.
+    - Web: copy `web/src/route-state-view.tsx` and its test, and pass `record={id}` to each `DetailRouteStateView`. With
+      a router of your own, follow [Screens that show one record](../guide/navigation.md#screens-that-show-one-record).
+54. Mobile and web apps with the compact bar: the bar no longer scrolls sideways at a large text size. The labels shrink
+    until all entries fit.
+    - Remove a test or a Maestro step that scrolls the bar.
+    - If your CSS sets the font size of `.bk-navigation-item` in the bar, multiply it by
+      `var(--bk-navigation-label-scale, 1)`.
+    - Look at the bar once at the largest text size of a phone. Shorten a label that ends in an ellipsis there.
+58. Web and mobile apps: pin Node and corepack in `mise.toml`, so the local gate uses the versions of the workflows.
     - Put these lines at the start of `[tools]`, in this order. If you pinned Node yourself, replace your line. When
       `node` comes first, mise uses an older corepack that somebody installed into the Node folder. A `postinstall`
       of `node` does not run again for a Node that is already installed.

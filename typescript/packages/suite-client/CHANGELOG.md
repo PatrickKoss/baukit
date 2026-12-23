@@ -32,6 +32,10 @@
 
 ### Fixed
 
+- `useSuiteLinked` completes the callback of the next connection when the router keeps the page open for it.
+  Before, the page only knew the first callback, and the new connection was not finished.
+- `useSuiteAuthorize` shows the next request that arrives while the account switches. Before, the sign-in
+  led back to the request before.
 - A connect no longer opens the other app or the sign-in window after the user left the screen or the
   account changed while it was prepared. `useConnectedApps` drops it on unmount and `deactivate()` with the
   account. The record is deleted and no notice appears.

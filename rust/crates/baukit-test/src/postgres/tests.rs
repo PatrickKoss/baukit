@@ -278,6 +278,47 @@ async fn an_app_role_without_default_grants_has_only_the_rights_of_the_migration
 }
 
 #[cfg(feature = "sqlx-postgres")]
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
+async fn fixtures_that_start_together_share_the_app_role_of_the_server()
+-> Result<(), Box<dyn std::error::Error>> {
+    const FIXTURES: usize = 12;
+    let server = own_postgres().await?;
+    let directory = migrations(&[(
+        "0001_app_role.sql",
+        "DO $$ BEGIN \
+             IF to_regrole('shop_app') IS NULL THEN RAISE EXCEPTION 'role is missing'; END IF; \
+             EXECUTE format('GRANT CONNECT ON DATABASE %I TO shop_app', current_database()); \
+         END $$; \
+         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO shop_app; \
+         CREATE TABLE receipts (id INT);",
+    )])?;
+    let options = PostgresTestOptions::new()
+        .with_migrations(directory.path())
+        .with_migration_owner(PostgresMigrationOwner::default())
+        .with_app_role(PostgresAppRole::new("shop_app", "app")?.with_migration_grants_only());
+    let local = tokio::task::LocalSet::new();
+    let mut starting = tokio::task::JoinSet::new();
+    for _ in 0..FIXTURES {
+        let fixture = options
+            .clone()
+            .start_shared(server.connection_url().to_owned());
+        starting.spawn_local_on(fixture, &local);
+    }
+    for fixture in local.run_until(starting.join_all()).await {
+        let fixture = fixture?;
+        let app_url = fixture.app_connection_url().ok_or("missing app URL")?;
+        let mut app = sqlx::PgConnection::connect(app_url).await?;
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM receipts")
+            .fetch_one(&mut app)
+            .await?;
+        assert_eq!(rows, 0);
+        app.close().await?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "sqlx-postgres")]
 fn migrations(files: &[(&str, &str)]) -> Result<tempfile::TempDir, std::io::Error> {
     let directory = tempfile::tempdir()?;
     for (name, sql) in files {

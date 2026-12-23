@@ -1,6 +1,5 @@
 use std::{
     error::Error,
-    path::PathBuf,
     sync::{Arc, atomic::Ordering},
 };
 
@@ -28,6 +27,7 @@ use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_bin::platform::{PlatformServices, compose};
 
 use crate::support::{
+    database,
     erasure::erasure_api,
     organization_hub::{Hub, ORGANIZATION, RECEIVER_SECRET, settings},
     telemetry::{CAPTURE_LOCK, prometheus_handle},
@@ -223,14 +223,7 @@ async fn deliver_change(
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_hub_event_evicts_only_the_cached_membership_it_names() -> Result<(), Box<dyn Error>> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-    let fixture = baukit_test::start_postgres_with_owner_migrations(
-        &migrations,
-        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
-    )
-    .await?;
-    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
-    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let (_fixture, pool) = database::start().await?;
     let hub = Hub::default();
     hub.set("suite|alice", Some("member"))?;
     hub.set("suite|bob", Some("admin"))?;

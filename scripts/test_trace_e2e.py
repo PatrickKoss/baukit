@@ -848,6 +848,8 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         for collected, expected in (
             (own, 0),
             (f"{own}\n{own}", 0),
+            (refused("JobLease", "rejected at line 2", "Extend"), 0),
+            (refused("SyncPull", "rejected at line 2", "Extend"), 4),
             (refused("JobLease", "rejected at line 2", "Claim"), 4),
             (refused("JobLease", "invalid at line 2: unknown event", "Complete"), 4),
             (refused("SyncPull", "rejected at line 2", "Complete"), 4),
@@ -861,13 +863,14 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
 
     def test_the_guide_lists_the_event_of_every_revert(self) -> None:
         targets = re.findall(
-            r'^    ([a-z-]+)\) echo "[a-z0-9-]+ (\w+) (\w+)" ;;$', SCRIPT.read_text(), re.M
+            r'^    ([a-z-]+)\) echo "[a-z0-9-]+ (\w+) ([\w|]+)" ;;$', SCRIPT.read_text(), re.M
         )
         guide = (ROOT / "docs/guide/jobs.md").read_text()
         reverts = re.search(r'^REVERTS="([^"]+)"', SCRIPT.read_text(), re.M)[1].split()
         self.assertEqual(sorted(name for name, _, _ in targets), sorted(reverts))
-        for name, model, event in targets:
-            self.assertIn(f"| `{name}` | {model} | `{event}` |", guide)
+        for name, model, events in targets:
+            listed = " or ".join(f"`{event}`" for event in events.split("|"))
+            self.assertIn(f"| `{name}` | {model} | {listed} |", guide)
 
     def test_a_revert_is_not_caught_when_the_scenario_stopped_before_its_fault(self) -> None:
         own = refused("JobLease", "rejected at line 2", "Complete")

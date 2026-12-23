@@ -138,8 +138,8 @@ between modes is that one entry plus a data migration.
 
 | Service | Mode | Component | URL comes from |
 |---|---|---|---|
-| Postgres | shared (default) | none | `{{ context.app_env }}__DATABASE__URL` in `{{ context.app_name }}-runtime`, a database and role on the platform cluster `postgres/postgres-cluster` |
-| Postgres | dedicated | `backing/postgres-dedicated` | key `uri` of the CNPG Secret `{{ context.app_name }}-postgres-app` |
+| Postgres | shared (default) | none | `{{ context.app_env }}__DATABASE__URL` in `{{ context.app_name }}-runtime`, a database on the platform cluster `postgres/postgres-cluster`. See "Migrations and roles" for the logins. |
+| Postgres | dedicated | `backing/postgres-dedicated` | key `uri` of Secret `{{ context.app_name }}-postgres-login`, and of the CNPG Secret `{{ context.app_name }}-postgres-app` for the migrate Job |
 | Redis | off{% if not context.auth_enabled %} (default){% endif %} | none | not set |
 | Redis | shared | `backing/redis-shared` | `{{ context.app_env }}__RATE_LIMIT__REDIS_URL` in Secret `{{ context.app_name }}-redis` |
 | Redis | dedicated{% if context.auth_enabled %} (default){% endif %} | `backing/redis-dedicated` | the chart, pointing at its own Redis |
@@ -165,6 +165,15 @@ printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: {{ context.app_name }}-
     --filename-override "$dir/backup-credentials.enc.yaml" /dev/stdin > "$dir/backup-credentials.enc.yaml"
 ```
 
+Create the login of the processes the same way. CNPG gives the role `{{ context.app_crate }}_app` the password from this Secret:
+
+```sh
+password=$(openssl rand -hex 32)
+printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: {{ context.app_name }}-postgres-login\n  labels:\n    cnpg.io/reload: "true"\ntype: kubernetes.io/basic-auth\nstringData:\n  username: {{ context.app_crate }}_app\n  password: %s\n  uri: postgresql://{{ context.app_crate }}_app:%s@{{ context.app_name }}-postgres-rw:5432/app\n' "$password" "$password" |
+  sops --config deploy/gitops/.sops.yaml --encrypt --input-type yaml --output-type yaml \
+    --filename-override "$dir/app-login.enc.yaml" /dev/stdin > "$dir/app-login.enc.yaml"
+```
+
 The Cluster carries `kustomize.toolkit.fluxcd.io/prune: disabled`, so removing the component keeps the
 data. Delete the Cluster by hand once the data has moved.
 
@@ -177,10 +186,30 @@ no data; with `redis.replicas` 1 it is one pod, with an odd 3 or more it runs Se
 
 ## Migrations and roles
 
-The migrate Job connects as the database owner: the tenant role on shared Postgres, `app` on a dedicated
-cluster. Neither is a superuser, and neither has `CREATEDB`, `REPLICATION` or `BYPASSRLS`. The local
-compose stack and the generated tests migrate as an `app` role with the same rights, so a migration that
-needs a superuser fails in `make test` before it reaches a cluster. The owner owns the database and its
+Two logins reach the database. The migrate Job owns the tables. The API{% if context.worker %}, the worker{% endif %} and the purges log in as
+`{{ context.app_crate }}_app`, or as a member of it, and have only the rights that the migrations grant: they read and
+write rows, but cannot create, alter, drop or truncate a table. `backend/migrations/0031_app_role_grants.sql`
+holds the grants. A table of a later migration gets its rights from the default privileges there. Revoke what
+the processes must not do in the migration that creates the table.
+
+| Mode | Processes | Migrate Job |
+|---|---|---|
+| dedicated | `{{ context.app_crate }}_app`, from Secret `{{ context.app_name }}-postgres-login` | `app`, from CNPG's Secret `{{ context.app_name }}-postgres-app` |
+| shared | the URL in `{{ context.app_name }}-runtime` or `backing.postgres.passwordSecretRef`, a login in the group `{{ context.app_crate }}_app` | `backing.postgres.shared.migration` of the chart |
+
+On shared Postgres, name the group `{{ context.app_crate }}_app` as `appRole` of the tenant database in the platform
+repository, then set the logins it creates in the HelmRelease. Without `backing.postgres.shared.migration` the
+migrate Job uses the login of the processes, which then has to own the tables.
+
+The migrations fail with `role {{ context.app_crate }}_app is missing` when the server has no such role. The compose database
+gets it from `make db-up`, also on an old volume, and a dedicated cluster from `managed.roles`. Both can run again
+at any time. A restored backup of the whole cluster brings its roles along. A `pg_dump` of one database does not,
+so create the role before you restore one.
+
+The owner is `app` on a dedicated cluster and the schema role of the tenant on shared Postgres. Neither is a superuser, and neither has `CREATEDB`, `REPLICATION` or `BYPASSRLS`. The local
+compose stack and the generated tests migrate as an `app` role with the same rights and run the product as
+`{{ context.app_crate }}_app`, so a migration that needs a superuser and a query that lacks a grant fail in `make test`
+before they reach a cluster. The owner owns the database and its
 `public` schema, so it can create tables, functions, policies and trusted extensions such as `pgcrypto`.
 Untrusted extensions such as `timescaledb` belong in the Cluster's `postInitApplicationSQL`.
 
@@ -202,7 +231,7 @@ kubectl exec -n {{ context.app_name }}-testing {{ context.app_name }}-postgres-1
   psql -U postgres -d app -c 'ALTER ROLE app CREATEROLE'
 ```
 
-Don't list `app` under the Cluster's `managed.roles`. CNPG then owns its memberships and revokes the ones
+Don't list `app` under the Cluster's `managed.roles`, only `{{ context.app_crate }}_app`. CNPG then owns its memberships and revokes the ones
 migrations grant it on the next reconcile. Since PostgreSQL 16 the owner holds only `ADMIN` on the roles it
 creates, so migrations follow three rules:
 
@@ -212,6 +241,16 @@ creates, so migrations follow three rules:
   `SET createrole_self_grant = 'set, inherit'` before the `CREATE ROLE` statements.
 - Before handing objects in `public` to `r`, run `GRANT CREATE ON SCHEMA public TO r`. A superuser skips
   that check, the owner does not.
+
+With TimescaleDB, don't hand a hypertable to a `NOLOGIN` role. Retention and other policies run as the owner of the
+table, and TimescaleDB starts no job for a role that cannot log in. `ALTER TABLE ... OWNER TO` reports nothing, the
+job fails later. Look for failed jobs after such a migration:
+
+```sql
+SELECT job_id, hypertable_name, last_run_status, total_failures
+FROM timescaledb_information.job_stats
+WHERE total_failures > 0;
+```
 
 ## Secrets
 

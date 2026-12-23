@@ -25,7 +25,7 @@ database=$(printf %s "$name" | tr - _)
 # No rate limits, because a 429 hides what the operation answers, and hub mode, because
 # only a configured hub mounts the documented /platform/inbound route.
 backend_environment() {
-  export "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database"
+  export "${env_prefix}__DATABASE__URL=postgres://${database}_app:app@postgres:5432/$database"
   export "${env_prefix}__RATE_LIMIT__REDIS_URL=redis://redis:6379/"
   for scope in IDENTITY IP; do
     export "${env_prefix}__RATE_LIMIT__${scope}__ENABLED=false"
@@ -64,7 +64,7 @@ stop_api() {
 run_inside() {
   repo_root=$1 fixture=$2 binaries=$3 report_dir=$4
   backend_environment
-  "$binaries/migrate"
+  env "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database" "$binaries/migrate"
   "$binaries/api" >"$report_dir/api.log" 2>&1 &
   api_pid=$!
   trap stop_api EXIT

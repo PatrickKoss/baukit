@@ -1,7 +1,9 @@
-import type { ReactElement, ReactNode } from 'react';
+import { Fragment, type ReactElement, type ReactNode } from 'react';
 import type { DetailRouteState } from '@baukit/navigation';
 
 interface DetailRouteStateViewProps<T> {
+  /** The id from the address. Another one starts the page anew, so a draft of the last record goes. */
+  readonly record: string;
   readonly state: DetailRouteState<T>;
   readonly onExit: () => void;
   readonly renderReady: (value: T) => ReactNode;
@@ -13,12 +15,13 @@ interface ExitControlProps {
 }
 
 export function DetailRouteStateView<T>({
+  record,
   state,
   onExit,
   renderReady,
 }: DetailRouteStateViewProps<T>): ReactNode {
   if (state.status === 'ready') {
-    return renderReady(state.value);
+    return <Fragment key={record}>{renderReady(state.value)}</Fragment>;
   }
 
   const content = {

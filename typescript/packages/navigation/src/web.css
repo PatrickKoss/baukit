@@ -107,7 +107,12 @@
   justify-content: center;
   gap: 2px;
   padding: 4px 2px;
-  font-size: 0.6875rem;
+  font-size: calc(0.6875rem * var(--bk-navigation-label-scale, 1));
+}
+.bk-navigation[data-layout='bar'][data-measuring] .bk-navigation-label {
+  width: max-content;
+  max-width: none;
+  font-weight: var(--bk-typography-weight-bold);
 }
 .bk-navigation[data-layout='rail'] {
   inset: 0 auto 0 0;
