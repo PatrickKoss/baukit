@@ -31,7 +31,7 @@ import threading
 import time
 import tomllib
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -152,6 +152,13 @@ DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
 DEFAULT_WORKER_MEMORY_MB = 1024
 DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
+DEFAULT_MAX_CORES = {
+    "android-boot": 4,
+    "android-e2e": 8,
+    "playwright": 8,
+    "webkit-repeats": 8,
+}
+BROWSER_STEPS = frozenset({"playwright", "webkit-repeats"})
 # Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 DEVICE_BROKER_VARIABLE = "BAUKIT_QA_DEVICE_BROKER"
@@ -961,16 +968,20 @@ def light_settings(settings: dict) -> frozenset[str]:
     return frozenset(settings.get("quality", {}).get("light", []))
 
 
+def emulator_count(settings: dict, environment: dict[str, str]) -> int:
+    return int(
+        environment.get("BAUKIT_QA_ANDROID_EMULATORS")
+        or settings.get("quality", {}).get("android_emulators", DEFAULT_ANDROID_EMULATORS)
+    )
+
+
 def emulator_cores(settings: dict, environment: dict[str, str]) -> int:
     configured = environment.get("BAUKIT_GATE_EMULATOR_CORES") or settings.get("quality", {}).get(
         "emulator_cores"
     )
     if configured:
         return int(configured)
-    emulators = environment.get("BAUKIT_QA_ANDROID_EMULATORS") or settings.get("quality", {}).get(
-        "android_emulators", DEFAULT_ANDROID_EMULATORS
-    )
-    return CORES_PER_EMULATOR * int(emulators)
+    return CORES_PER_EMULATOR * emulator_count(settings, environment)
 
 
 def min_cores(settings: dict) -> dict[str, int]:
@@ -979,6 +990,39 @@ def min_cores(settings: dict) -> dict[str, int]:
 
 def max_cores(settings: dict) -> dict[str, int]:
     return dict(settings.get("quality", {}).get("max_cores", {}))
+
+
+@dataclass(frozen=True)
+class CoreCaps:
+    """The most worker cores of each step, and the steps whose cap is a default."""
+
+    cores: dict[str, int]
+    defaults: frozenset[str]
+
+
+def core_caps(settings: dict, names: Iterable[str], environment: dict[str, str]) -> CoreCaps:
+    """The product's own caps, and the defaults of the named steps it does not cap.
+
+    A default steps aside for whatever else asks for more cores: the step's minimum, the cores its
+    emulators need, and a browser worker count the product raised.
+    """
+    configured = max_cores(settings)
+    minimums = min_cores(settings)
+    browser_workers = worker_caps(settings).get("E2E_WORKERS", 1)
+    emulators = max(
+        emulator_cores(settings, environment),
+        CORES_PER_EMULATOR * emulator_count(settings, environment),
+    )
+    defaults = {
+        name: max(
+            DEFAULT_MAX_CORES[name],
+            minimums.get(name, 1),
+            browser_workers if name in BROWSER_STEPS else emulators,
+        )
+        for name in names
+        if name in DEFAULT_MAX_CORES and name not in configured
+    }
+    return CoreCaps(configured | defaults, frozenset(defaults))
 
 
 def core_table_error(settings: dict, steps: list[Step], key: str) -> str | None:
@@ -2319,7 +2363,8 @@ def worker_budget(
         pool,
     )
     budget.require_minimums(min_cores(settings))
-    budget.cap_cores(max_cores(settings))
+    caps = core_caps(settings, [item.step.name for item in planned], environment)
+    budget.cap_cores(caps.cores)
     extras.extend(cost_lines(step_costs(settings)))
     if pool is not None:
         extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
@@ -2341,7 +2386,10 @@ def worker_budget(
         minimums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.minimums.items()))
         extras.append(f"workers: minimum cores, held back until the step starts: {minimums}")
     if budget.maximums:
-        maximums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.maximums.items()))
+        maximums = ", ".join(
+            f"{name} {cores}{' (default)' if name in caps.defaults else ''}"
+            for name, cores in sorted(budget.maximums.items())
+        )
         extras.append(f"workers: most cores a step gets, step costs on top: {maximums}")
     return budget
 
