@@ -528,7 +528,10 @@ Work through the parts in order. The numbers run through all of them.
     `0027_platform.sql`. The fresh render calls that one `0028_platform.sql`. Keep your file and its path in
     `baukit.toml`, and do not copy the render's. Apply the migration before the new binary starts. Without it, an
     account deletion whose job somebody cancels stays `pending` for ever. The migration also repairs deletions that
-    are already stuck. Then list the ones that need work:
+    are already stuck. It treats every pending deletion without a pending or running job as stuck. That is right for
+    `ErasureService::erase`, which writes both in one transaction. If your code creates the job later than the
+    operation, leave the last `UPDATE` out of your copy, or it marks deletions that are under way as failed. Then
+    list the ones that need work:
 
     ```sql
     SELECT operation.id, job.id AS job_id
