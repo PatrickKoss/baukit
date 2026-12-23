@@ -185,11 +185,45 @@ only right if the peer is the client.
 With the Service's default `externalTrafficPolicy: Cluster`, the svclb pod and
 kube-proxy SNAT every connection, even on a single node: Traefik sees a pod or
 node address and every client of that node shares one bucket. The base sets
-`externalTrafficPolicy: Local`, so ServiceLB hands the connection to a Traefik
-pod on the same node with the client address intact. ServiceLB then lists in
-the Service status only the nodes that run a Traefik pod. A node without one
-still forwards, but SNATs again, so point DNS only at the addresses in
-`kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress}'`.
+`externalTrafficPolicy: Local`. On a node with a Traefik pod, kube-proxy then
+hands the connection to that pod with the client address intact, before it
+reaches the svclb pod.
+
+On a node without a Traefik pod the svclb pod takes the connection and forwards
+it to a Traefik pod elsewhere from its own pod address. Traefik would see a
+`10.42.x.x` client: an IP allowlist with the pod network would admit everybody,
+and all clients of that node would share one rate-limit bucket. The
+NetworkPolicy `deny-traefik-servicelb-ingress` in `kube-system`
+(`servicelb-network-policy.yaml`) therefore denies all ingress to the svclb pods
+of this Service. It needs the k3s network policy controller, so do not pass
+`--disable-network-policy`.
+
+- **A node without a Traefik pod refuses 80 and 443.** Its own address is dead
+  until a Traefik pod runs there. The policy follows the pod: when Traefik moves,
+  the old node starts to refuse and the new one answers.
+- **Point DNS only at nodes that run Traefik.** ServiceLB lists them in
+  `kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress}'`.
+  To keep every node's address alive, run a Traefik pod on every node.
+- **A new svclb pod is open for a moment.** k3s applies a NetworkPolicy shortly
+  after a pod starts. On a three-node k3d cluster, a node without a Traefik pod
+  answered 2 or 3 requests with the masked address, in under a second, each time
+  its svclb pod was replaced. Do not make an allowlist with the pod network the
+  only protection of a route.
+
+The policy selects only the svclb pods of `traefik/traefik`. Give another
+`LoadBalancer` Service that needs the client address both
+`externalTrafficPolicy: Local` and `allocateLoadBalancerNodePorts: false`. Its
+svclb pods forward to the node port, so without one they have no target, and a
+node without a pod of the Service refuses. With `externalTrafficPolicy: Cluster`
+the address is masked on every node, whatever the node port setting.
+
+`allocateLoadBalancerNodePorts: false` does not take the port from a Service that
+already has one. Remove it once for each port:
+
+```sh
+kubectl -n <namespace> patch svc <name> --type json \
+  -p '[{"op":"remove","path":"/spec/ports/0/nodePort"}]'
+```
 
 `ports.web.forwardedHeaders` and `ports.websecure.forwardedHeaders` trust no
 peer (`trustedIPs: []`, `insecure: false`), so Traefik drops a client-sent
@@ -213,6 +247,8 @@ clients on the k3d Docker network reach ServiceLB directly.
 the headers and the access log on a live cluster. Its `client-ip-preserved`
 step calls the LoadBalancer address from two containers on the k3d network and
 expects the backend to see each container's own address in `X-Forwarded-For`.
+`deploy/platform/e2e/run.sh --three-nodes` runs the same step against every
+node. There a node without a Traefik pod must refuse the connection.
 
 ## Local default certificate
 

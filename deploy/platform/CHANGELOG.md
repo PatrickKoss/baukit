@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- The `traefik` base adds the NetworkPolicy `deny-traefik-servicelb-ingress` in `kube-system`. On a k3s node without a Traefik pod, ServiceLB forwarded requests from its own pod address, so an IP allowlist with the pod network admitted everybody and all clients of that node shared one rate-limit bucket. Such a node now refuses 80 and 443. Before you update, point DNS only at nodes that run a Traefik pod.
+
 ## [0.51.4] - 2026-12-23
 
 ### Fixed

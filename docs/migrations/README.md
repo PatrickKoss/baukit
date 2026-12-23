@@ -293,6 +293,12 @@ crates and packages your product uses.
     the context, call it from the callback itself and await each call. A call on the store in there does not join the
     transaction. The browser then commits what the callback wrote so far, and `withTransaction` rejects. A context call
     from an event handler, a timer or after the callback ended rejects with `storage_closed`.
+37. Platform operators with more than one k3s node: before the update, compare your DNS records and health checks with
+    `kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress}'` and remove every node that is
+    not in the list. A node without a Traefik pod refuses 80 and 443 from now on. Until now it answered, but Traefik
+    saw a pod address instead of the client. If you need every node's address, run a Traefik pod on every node. The
+    `traefik` base brings the NetworkPolicy, so there is nothing to copy. For a `LoadBalancer` Service of your own, see
+    [Client IP](../../deploy/platform/traefik/README.md#client-ip).
 
 ## Upgrading to 0.51.4
 
