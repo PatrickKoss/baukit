@@ -64,6 +64,7 @@ three_node_server_taint='--node-taint=node-role.kubernetes.io/control-plane:NoSc
 three_node_suites=(
   "$e2e_dir/tests/netpol"
   "$e2e_dir/tests/admission"
+  "$e2e_dir/tests/traefik-edge"
   "$e2e_dir/node-tests/webhook-placement"
   "$e2e_dir/node-tests/postgres-replica-failover"
 )
