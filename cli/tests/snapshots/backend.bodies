@@ -4342,7 +4342,7 @@ rpo = "15m"
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 2414 data-inventory.toml
+=== 2469 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -4361,7 +4361,7 @@ store = "app-functionality"
 purpose = "service"
 retention = "until the user deletes the item"
 legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { delete = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL" }
+erasure = { delete = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = GREATEST(now(), items.updated_at + interval '1 millisecond'), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL" }
 export = { route = "GET /items" }
 
 [tables.items.columns]
